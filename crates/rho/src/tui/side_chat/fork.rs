@@ -155,7 +155,7 @@ async fn worker(
                 }
             },
             routed = next_routed(fork.as_mut()) => match routed {
-                Some(Routed::Event { seq, event }) => {
+                Some(Routed::Event { seq, event, .. }) => {
                     let Some(open) = fork.as_mut() else {
                         continue;
                     };

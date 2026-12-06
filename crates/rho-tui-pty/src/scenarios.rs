@@ -87,6 +87,8 @@ mod mcp;
 mod mcp_composer;
 mod mcp_secret;
 mod mermaid;
+#[cfg(unix)]
+mod message_origins;
 mod minimal_mode;
 mod model_cycle_reasoning;
 mod model_prompts;
@@ -568,6 +570,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_restart::SCENARIO,
     #[cfg(unix)]
     daemon_restart_mcp::SCENARIO,
+    #[cfg(unix)]
+    message_origins::SCENARIO,
     #[cfg(unix)]
     daemon_build_skew::SCENARIO,
     #[cfg(unix)]

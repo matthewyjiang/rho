@@ -13,7 +13,7 @@ use super::{
     event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
     program_status::ProgramStatus,
     settings_screen::SettingsUpdate,
-    App, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
+    App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
 };
 use rho_protocol::display::Presentation;
 
@@ -42,6 +42,18 @@ impl App {
                 DaemonView::User(text) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
+                }
+                DaemonView::Sent(card) => {
+                    self.finish_streams();
+                    self.insert_entry(&Entry::Tool(
+                        ToolEntry::new(
+                            Presentation::Notification(card),
+                            /*expanded*/ false,
+                            /*image*/ None,
+                            /*started_at*/ None,
+                        )
+                        .folded(CardFold::Line),
+                    ));
                 }
                 // A `/compact` turn's only text is its reply, which says
                 // again what the card shows.

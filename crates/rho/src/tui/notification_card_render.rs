@@ -11,6 +11,7 @@ use super::{
     render::{push_wrapped_text, truncate_one_line, LineFill},
     theme::Theme,
     tool_card_render::CardSections,
+    CardFold,
 };
 
 pub(super) fn notification_card_sections(
@@ -18,7 +19,11 @@ pub(super) fn notification_card_sections(
     width: usize,
     preview_lines: usize,
     expanded: bool,
+    fold: CardFold,
 ) -> CardSections {
+    if fold == CardFold::Line {
+        return line_card_sections(message, width, expanded);
+    }
     let received = matches!(message.delivery, NotificationDelivery::Received);
     let rail_width = if received { 2 } else { 0 };
     let content_width = width.saturating_sub(rail_width + 2).max(1);
@@ -54,20 +59,7 @@ pub(super) fn notification_card_sections(
     push_indented(&mut lines, &subtitle, content_width, Theme::dim());
 
     let mut body = Vec::new();
-    let markdown = message.markdown_body();
-    // Empty bodies (e.g. a silent process) would otherwise render a blank row.
-    if !markdown.trim().is_empty() {
-        push_wrapped_markdown_without_copy_button(
-            &mut body,
-            &safe_message_text(&markdown),
-            content_width,
-            &mut CodeFenceState::default(),
-            StreamLineStart::Fresh,
-        );
-    }
-    for line in &mut body {
-        line.spans.insert(0, Span::raw("  "));
-    }
+    push_markdown_body(&mut body, message, content_width);
     let budget = preview_lines.max(1);
     let hidden = body.len().saturating_sub(budget);
     let show_full_body = expanded || matches!(message.preview, NotificationPreview::Full);
@@ -99,6 +91,55 @@ pub(super) fn notification_card_sections(
         facts: Vec::new(),
         body,
         last_fact_is_end: false,
+    }
+}
+
+/// A card that shows as its title line until expanded, as a message
+/// relayed into the conversation does: `↳ <title>`, then, expanded, its
+/// subtitle and whole body.
+fn line_card_sections(message: &NotificationCard, width: usize, expanded: bool) -> CardSections {
+    let content_width = width.saturating_sub(2).max(1);
+    let header = vec![Line::from(vec![
+        Span::styled("↳ ", Theme::accent()),
+        Span::styled(
+            truncate_one_line(&safe_message_text(&message.title), content_width),
+            Theme::tool_primary(),
+        ),
+    ])];
+    let mut body = Vec::new();
+    if expanded {
+        if let Some(subtitle) = &message.subtitle {
+            push_indented(&mut body, subtitle, content_width, Theme::dim());
+        }
+        push_markdown_body(&mut body, message, content_width);
+    }
+    CardSections {
+        header,
+        header_links: Vec::new(),
+        facts: Vec::new(),
+        body,
+        last_fact_is_end: false,
+    }
+}
+
+/// Pushes `message`'s body as Markdown, indented, wrapped to `width`;
+/// nothing for an empty body (e.g. a silent process), which would otherwise
+/// render a blank row.
+fn push_markdown_body(lines: &mut Vec<Line<'static>>, message: &NotificationCard, width: usize) {
+    let markdown = message.markdown_body();
+    if markdown.trim().is_empty() {
+        return;
+    }
+    let start = lines.len();
+    push_wrapped_markdown_without_copy_button(
+        lines,
+        &safe_message_text(&markdown),
+        width,
+        &mut CodeFenceState::default(),
+        StreamLineStart::Fresh,
+    );
+    for line in &mut lines[start..] {
+        line.spans.insert(0, Span::raw("  "));
     }
 }
 

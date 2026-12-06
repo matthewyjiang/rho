@@ -31,9 +31,9 @@ use std::{
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
     CompactionStatus, CompactionTrigger, ContentBlock, InputRequest, InputRequestId, JobState,
-    LoginId, LoginOutcome, LoginPrompt, MessageId, PlanEntry, PlanStatus, Replay, RetryReason,
-    SessionEvent, SessionId, SteerId, ToolCallId as WireCallId, ToolCallUpdate, ToolContent,
-    ToolStatus, TurnId, TurnOutcome,
+    LoginId, LoginOutcome, LoginPrompt, MessageId, MessageOrigin, PlanEntry, PlanStatus, Replay,
+    RetryReason, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId, ToolCallUpdate,
+    ToolContent, ToolStatus, TurnId, TurnOutcome,
 };
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
@@ -41,6 +41,7 @@ use super::{
     activity::ProviderRetryHint,
     compaction_display::{CompactionDisplayFacts, CompactionUiOutcome},
     daemon_inputs::{AnswerRefusal, OpenInputs},
+    sent_message::user_view,
     StreamKind,
 };
 use crate::{
@@ -96,8 +97,11 @@ pub(super) enum DaemonView {
     Clear,
     /// Drop input prompts before rebuilding them from a tail replay.
     InputsReset,
-    /// A user message, as the transcript shows it.
+    /// A user message the person wrote, as the transcript shows it.
     User(String),
+    /// A user message another session sent or rho wrote, as the card that
+    /// names who wrote it ([`super::sent_message`]).
+    Sent(Box<rho_protocol::display::NotificationCard>),
     /// More of the agent's reply or reasoning. `opens` starts a new
     /// transcript row, as a new message does, instead of extending the last.
     /// `replayed` text was said before this TUI followed: history, to
@@ -427,8 +431,13 @@ impl DaemonEvents {
         self.inputs.refused(id, refusal)
     }
 
-    /// What `event` changes.
-    pub(super) fn map(&mut self, event: SessionEvent) -> Vec<DaemonView> {
+    /// What `event` changes. `origin` is who wrote a user message the
+    /// person did not, as the daemon sends it beside the event.
+    pub(super) fn map(
+        &mut self,
+        event: SessionEvent,
+        origin: Option<MessageOrigin>,
+    ) -> Vec<DaemonView> {
         // Whatever a replay holds after a `/compact` turn's unshown rest
         // comes after that turn.
         let mut views: Vec<_> = (self.compact_turn == CompactTurn::RestedUnshown)
@@ -436,11 +445,11 @@ impl DaemonEvents {
             .flatten()
             .into_iter()
             .collect();
-        views.extend(self.map_event(event));
+        views.extend(self.map_event(event, origin));
         views
     }
 
-    fn map_event(&mut self, event: SessionEvent) -> Vec<DaemonView> {
+    fn map_event(&mut self, event: SessionEvent, origin: Option<MessageOrigin>) -> Vec<DaemonView> {
         let missing_reply = self.reply.observe(&event);
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
@@ -455,7 +464,7 @@ impl DaemonEvents {
                 );
                 let text = user_text(&content);
                 if !text.is_empty() {
-                    views.push(DaemonView::User(text));
+                    views.push(user_view(text, origin.as_ref()));
                 }
                 views
             }

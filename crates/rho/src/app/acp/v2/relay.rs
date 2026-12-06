@@ -289,7 +289,7 @@ impl Relay {
         }
         while let Some(next) = routed.recv().await {
             match next {
-                Routed::Event { seq, event } => {
+                Routed::Event { seq, event, .. } => {
                     if lock(&self.state).released {
                         return Next::Stop(Stopped::Released);
                     }

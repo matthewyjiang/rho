@@ -195,6 +195,7 @@ mod scrollback_feed;
 mod scrollbar;
 mod secret_ask;
 mod send_confirm;
+mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_picker;

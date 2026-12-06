@@ -175,7 +175,7 @@ fn map(steps: Vec<Step>) -> Vec<DaemonView> {
     let mut views = Vec::new();
     for step in steps {
         match step {
-            Step::Event(event) => views.extend(events.map(event)),
+            Step::Event(event) => views.extend(events.map(event, /*origin*/ None)),
             Step::Reset => views.push(events.replay(Replay::Reset)),
             Step::Tail => views.push(events.replay(Replay::Tail)),
             Step::Attached(inputs, state) => {
@@ -222,10 +222,13 @@ fn replayed_text_is_marked_until_the_replay_ends() {
         Some(TurnId::new(TURN)),
         /*turn_since*/ None,
     );
-    let during = replayed(events.map(chunk("m1")));
+    let during = replayed(events.map(chunk("m1"), /*origin*/ None));
     events.end_replay();
 
-    assert_eq!((during, replayed(events.map(chunk("m2")))), (true, false));
+    assert_eq!(
+        (during, replayed(events.map(chunk("m2"), /*origin*/ None))),
+        (true, false)
+    );
 }
 
 // Covers: a `/compact` turn is over once its job rests or the next prompt
@@ -338,7 +341,7 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         Some(TurnId::new(TURN)),
         /*turn_since*/ None,
     );
-    let replayed = events.map(retry(RetryReason::RateLimit, None));
+    let replayed = events.map(retry(RetryReason::RateLimit, None), /*origin*/ None);
     events.end_replay();
     let live: Vec<_> = [
         retry(RetryReason::RateLimit, Some(5_000)),
@@ -346,7 +349,7 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         retry(RetryReason::RequestFailed, None),
     ]
     .into_iter()
-    .flat_map(|event| events.map(event))
+    .flat_map(|event| events.map(event, /*origin*/ None))
     .collect();
 
     assert_eq!(

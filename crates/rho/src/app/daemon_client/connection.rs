@@ -24,7 +24,8 @@ use std::{
 use rho_protocol::{
     methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
     DaemonInfo, DaemonNotification, DetachReason, JobChangedParams, LoginId, LoginOutcome,
-    LoginPrompt, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
+    LoginPrompt, MessageOrigin, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent,
+    SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
@@ -47,8 +48,13 @@ pub(crate) enum DaemonError {
 
 /// What the router reads for a session.
 pub(crate) enum Routed {
-    /// One event of the session's stream, with its sequence number.
-    Event { seq: Seq, event: SessionEvent },
+    /// One event of the session's stream, with its sequence number and,
+    /// for a user message the person did not write, who did.
+    Event {
+        seq: Seq,
+        event: SessionEvent,
+        origin: Option<MessageOrigin>,
+    },
     /// The daemon ended the session's attachment.
     Detached(DetachReason),
     /// The connection the session was attached on closed.
@@ -167,7 +173,7 @@ impl Daemon {
         let closed = CancellationToken::new();
         let (fences, fence_receiver) = mpsc::unbounded_channel();
         tokio::spawn(tokio::task::unconstrained(route(
-            notifications,
+            notifications.with_session_event_envelopes(),
             fence_receiver,
             Arc::clone(&self.routes),
             closed.clone(),
@@ -377,11 +383,21 @@ async fn route(
 fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
     let routes = lock(routes);
     let (session, routed) = match notification {
+        // Opted out of by the router's envelopes; kept for exhaustiveness.
         DaemonNotification::SessionEvent(params) => (
             params.session,
             Routed::Event {
                 seq: params.seq,
                 event: params.event,
+                origin: None,
+            },
+        ),
+        DaemonNotification::SessionEventEnvelope(envelope) => (
+            envelope.params.session,
+            Routed::Event {
+                seq: envelope.params.seq,
+                event: envelope.params.event,
+                origin: envelope.origin,
             },
         ),
         DaemonNotification::SessionDetached(params) => {

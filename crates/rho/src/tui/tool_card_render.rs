@@ -165,6 +165,7 @@ pub(super) fn paint_entry_sections(
                 width,
                 max_tool_output_lines,
                 tool.expanded,
+                tool.fold,
             ),
             toggleable: true,
         },
