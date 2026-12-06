@@ -1,5 +1,7 @@
 ---
 // One shell command on a single line with a copy button.
+import CopyButton from './CopyButton.astro'
+
 interface Props {
   cmd: string
 }
@@ -8,11 +10,35 @@ interface Props {
 <div class="cmd">
   <span class="cmd__prompt" aria-hidden="true">$</span>
   <code class="cmd__text">{Astro.props.cmd}</code>
-  <button class="cmd__copy" type="button" aria-label="Copy command" data-copy={Astro.props.cmd}>
-    <svg viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></g></svg>
-  </button>
+  <CopyButton text={Astro.props.cmd} />
 </div>
 
-<script>
-  import './copy'
-</script>
+<style>
+  .cmd {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    max-width: 100%;
+    padding: 0.4rem 0.4rem 0.4rem 1rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line);
+    background: var(--cmd-bg);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--fg);
+  }
+  .cmd__prompt {
+    color: var(--accent-text);
+    user-select: none;
+  }
+  .cmd__text {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+    min-width: 0;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+</style>

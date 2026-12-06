@@ -4,8 +4,9 @@
 // the primary pill, all from the site config.
 //
 // Wide screens show one row. Below 50rem the section links drop to a second
-// row so every one stays reachable; theme.css raises --sl-nav-height to match.
-import Search from '@astrojs/starlight/components/Search.astro'
+// row so every one stays reachable; tokens.css raises --sl-nav-height to match.
+import config from 'virtual:starlight/user-config'
+import Search from 'virtual:starlight/components/Search'
 import ThemeToggle from './ThemeToggle.astro'
 import Mark from './Mark.astro'
 import GitHubIcon from './GitHubIcon.astro'
@@ -15,6 +16,9 @@ import { base, currentNavItem, siteHref } from '../config'
 const route = Astro.locals.starlightRoute
 const isLanding = route.entry.data.template === 'splash'
 const current = isLanding ? undefined : currentNavItem(site.nav, route.id)
+// Same rule as Starlight's own Header: Pagefind on, or a site-provided Search.
+const shouldRenderSearch =
+  config.pagefind || config.components.Search !== '@astrojs/starlight/components/Search.astro'
 ---
 
 <div class="tb">
@@ -27,8 +31,8 @@ const current = isLanding ? undefined : currentNavItem(site.nav, route.id)
       site.nav.map((item) => (
         <a
           href={siteHref(item.href)}
-          class:list={['tb__link', { 'is-current': item === current }]}
-          aria-current={item === current ? 'page' : undefined}
+          class="tb__link"
+          aria-current={item === current ? 'true' : undefined}
         >
           {item.label}
           {item.external && (
@@ -41,7 +45,7 @@ const current = isLanding ? undefined : currentNavItem(site.nav, route.id)
     }
   </nav>
   <div class="tb__tools">
-    <Search />
+    {shouldRenderSearch && <Search />}
     <ThemeToggle />
     <a class="tb__icon" href={site.repo} aria-label="GitHub">
       <GitHubIcon />
@@ -97,7 +101,7 @@ const current = isLanding ? undefined : currentNavItem(site.nav, route.id)
     color: var(--fg);
     background: var(--tb-hover);
   }
-  .tb__link.is-current {
+  .tb__link[aria-current] {
     color: var(--fg);
     background: var(--tb-active);
   }

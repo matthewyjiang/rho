@@ -19,6 +19,8 @@ export type SiteMark = { glyph: string } | { image: string }
 
 export type SiteConfig = {
   title: string
+  /** One-line pitch: the homepage hero and the site's meta description. */
+  description: string
   repo: string
   /** Tile beside the name in the top bar and above the homepage wordmark. */
   mark: SiteMark
@@ -28,7 +30,7 @@ export type SiteConfig = {
   cta: { label: string; href: string }
 }
 
-/** Site base with a trailing slash, such as `/rho/`. */
+/** Site base with a trailing slash, such as `/docs/`. */
 export const base = import.meta.env.BASE_URL.replace(/\/?$/, '/')
 
 /** Resolve a site path against the base; leave absolute URLs alone. */

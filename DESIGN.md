@@ -275,12 +275,20 @@ Starlight Header override used on every page. Section links are pills that
 fill faintly on hover; the current section (longest matching page-id prefix
 from the site config) keeps that fill. Search is Starlight's own Pagefind
 search, restyled as a pill with its shortcut, shrinking to an icon below
-50rem. The theme toggle is a two-state moon/sun button (`ThemeToggle.astro`,
+60rem (where the one-row bar runs out of room). The theme toggle is a two-state moon/sun button (`ThemeToggle.astro`,
 replacing Starlight's three-way select). One primary pill ends the bar.
 
 ### Theme
 `ThemeProvider.astro` sets `data-theme` before first paint: the stored choice
 if it is `light`, else dark. No flash, no system preference.
+
+### Homepage frame (`landing/Landing.astro`)
+A site's homepage is one `<Landing>`: it renders through Starlight's
+`StarlightPage` with the splash template (top bar and search, no sidebar),
+lets the content run full width, and styles plain links and inline code in
+the page's own copy. Every landing component carries its own scoped styles,
+so nothing homepage-specific loads on doc pages or leaks into Starlight's
+own pages.
 
 ### Hero (`landing/Hero.astro`)
 Optional notice pill (accent tag plus a short line), mark tile, wordmark,
@@ -294,9 +302,9 @@ light capture exists it swaps in with the mode. Captions are small, `fg-3`,
 centred.
 
 ### Homepage blocks
-`Section` (title, optional lede), `Points` (bold lead-in plus one or two
-sentences, two columns from 44rem), `Install` (CSS-only tabs over copyable
-command panels), `Paths` (hairline-separated guide rows with an arrow that
+`Section` (title, optional `lede` slot), `Points` of `Point` (bold lead-in
+plus one or two sentences in the slot, two columns from 44rem), `Install`
+(CSS-only tabs over copyable command panels, any number of tabs), `Paths` (hairline-separated guide rows with an arrow that
 nudges on hover) and `SiteFooter` (link columns and a licence line).
 
 ### Doc chrome

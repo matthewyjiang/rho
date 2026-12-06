@@ -32,6 +32,8 @@ import Default from '@astrojs/starlight/components/MarkdownContent.astro'
       for (const el of diagrams) el.dataset.rendered = ''
     }
 
+    // Measure labels in Inter, not the fallback face.
+    await document.fonts.ready
     await render()
     new MutationObserver(render).observe(document.documentElement, {
       attributes: true,

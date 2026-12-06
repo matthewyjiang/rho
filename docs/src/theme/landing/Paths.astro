@@ -1,9 +1,10 @@
 ---
 // Guide index: a row per reader path, linking into the docs.
+import { siteHref } from '../config'
+
 interface Props {
   items: { title: string; detail: string; href: string }[]
 }
-import { siteHref } from '../config'
 ---
 
 <ul class="paths">
@@ -19,3 +20,56 @@ import { siteHref } from '../config'
     ))
   }
 </ul>
+
+<style>
+  .paths {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--line);
+  }
+  .paths li {
+    border-bottom: 1px solid var(--line);
+  }
+  .paths__row {
+    display: grid;
+    grid-template-columns: minmax(10rem, 15rem) 1fr auto;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 1.05rem 0.25rem;
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .paths__title {
+    font-weight: 600;
+  }
+  .paths__detail {
+    color: var(--fg-2);
+    font-size: 0.92rem;
+  }
+  .paths__arrow {
+    width: 1rem;
+    height: 1rem;
+    color: var(--fg-3);
+    transition:
+      transform 0.2s ease,
+      color 0.2s ease;
+  }
+  .paths__row:hover .paths__arrow {
+    transform: translateX(3px);
+    color: var(--accent-text);
+  }
+  @media (max-width: 40rem) {
+    .paths__row {
+      grid-template-columns: 1fr auto;
+      gap: 0.2rem 1rem;
+    }
+    .paths__detail {
+      grid-row: 2;
+    }
+    .paths__arrow {
+      grid-row: 1 / span 2;
+      grid-column: 2;
+    }
+  }
+</style>

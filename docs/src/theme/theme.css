@@ -1,7 +1,7 @@
 /*
  * Aurora chrome and doc pages: base rules, pills, the frosted top bar,
  * sidebar, content, tables, code, Mermaid and the faint glow behind doc pages.
- * Colours come from tokens.css; the homepage pieces live in landing.css.
+ * Colours come from tokens.css; homepage pieces style themselves (landing/).
  */
 
 html {
@@ -118,7 +118,9 @@ site-search > button[data-open-modal] kbd {
   font-size: 0.7rem;
   color: var(--fg-3);
 }
-@media (min-width: 50rem) {
+/* The full search box needs room the one-row bar only has from 60rem; below
+   that it is an icon button. */
+@media (min-width: 60rem) {
   site-search > button[data-open-modal] {
     width: 13rem;
     justify-content: flex-start;
@@ -127,13 +129,17 @@ site-search > button[data-open-modal] kbd {
     margin-inline-start: auto;
   }
 }
-@media (max-width: 49.99rem) {
+@media (max-width: 59.99rem) {
   site-search > button[data-open-modal] {
     border: 0;
     background: transparent;
     width: 2rem;
     padding: 0;
     justify-content: center;
+  }
+  /* Starlight's search script sets an inline display on the shortcut kbd. */
+  site-search > button[data-open-modal] > :is(span, kbd) {
+    display: none !important;
   }
 }
 site-search dialog {
@@ -238,6 +244,7 @@ h1#_top {
   font-weight: 600;
 }
 .sl-markdown-content pre.mermaid {
+  overflow-x: auto;
   display: flex;
   justify-content: center;
   padding: 1.5rem;
@@ -286,9 +293,6 @@ mobile-starlight-toc nav {
 .sl-markdown-content .mermaid svg {
   max-width: 100%;
   height: auto;
-}
-.sl-markdown-content pre.mermaid {
-  overflow-x: auto;
 }
 /* Hide the diagram source until MarkdownContent.astro swaps in the SVG. */
 .sl-markdown-content pre.mermaid:not([data-rendered]) {

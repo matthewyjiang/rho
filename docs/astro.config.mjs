@@ -95,10 +95,10 @@ export default defineConfig({
     indexPagesIntegration(),
     starlight({
       title: site.title,
-      description: 'A fast Rust agent harness with a small footprint and opinionated defaults.',
+      description: site.description,
       // The top bar draws its own GitHub link; this one shows in the mobile menu.
       social: [{ icon: 'github', label: 'GitHub', href: site.repo }],
-      editLink: { baseUrl: 'https://github.com/matthewyjiang/rho/edit/main/docs/' },
+      editLink: { baseUrl: `${site.repo}/edit/main/docs/` },
       lastUpdated: true,
       expressiveCode: {
         // Keep a leading `# file` comment in the code, as VitePress did.
@@ -121,7 +121,6 @@ export default defineConfig({
         './src/theme/fonts.css',
         './src/theme/tokens.css',
         './src/theme/theme.css',
-        './src/theme/landing.css',
       ],
       components: {
         Header: './src/theme/components/Header.astro',

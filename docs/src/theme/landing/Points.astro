@@ -1,18 +1,21 @@
 ---
-// A list of short claims, each a bold lead-in and one or two sentences.
-// Body strings may hold inline links and <code>.
-interface Props {
-  items: { title: string; body: string }[]
-}
+// A grid of short claims; each child is a <Point>.
 ---
 
-<ul class="points">
-  {
-    Astro.props.items.map((it) => (
-      <li class="points__item">
-        <h3 class="points__title">{it.title}</h3>
-        <p class="points__body" set:html={it.body} />
-      </li>
-    ))
+<ul class="points"><slot /></ul>
+
+<style>
+  .points {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 2.25rem 3rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
-</ul>
+  @media (min-width: 44rem) {
+    .points {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>
