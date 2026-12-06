@@ -17,8 +17,9 @@ use std::{
 use rho_protocol::{
     Caller, ConnectionId, DeviceListParams, DeviceListResponse, DevicePairParams,
     DevicePairResponse, DevicePushRegisterParams, DevicePushRegisterResponse,
-    DevicePushUnregisterParams, DevicePushUnregisterResponse, DeviceRevokeParams,
-    DeviceRevokeResponse, DeviceService, ErrorCode, RpcError,
+    DevicePushReloadParams, DevicePushReloadResponse, DevicePushUnregisterParams,
+    DevicePushUnregisterResponse, DeviceRevokeParams, DeviceRevokeResponse, DeviceService,
+    ErrorCode, RpcError,
 };
 
 use super::{
@@ -34,13 +35,24 @@ use crate::app::daemon_http::{
 
 /// The daemon's answers to `rho/device/*`, which the machine hands out,
 /// and the bridge devices with a connection open now.
-#[derive(Default)]
 pub(super) struct Devices {
     /// Each open connection the bridge opened, and the device it named.
     bridged: Mutex<HashMap<ConnectionId, String>>,
+    /// Push notifications, which `rho/device/push/reload` turns on and off.
+    push: std::sync::Arc<crate::app::push::Push>,
 }
 
 impl Devices {
+    /// The devices, whose `rho/device/push/reload` turns `push` on and off.
+    /// Reads nothing: the daemon loads push's setup once it runs
+    /// ([`reload_push`]).
+    pub(super) fn new(push: std::sync::Arc<crate::app::push::Push>) -> Self {
+        Self {
+            bridged: Mutex::default(),
+            push,
+        }
+    }
+
     /// The devices with a connection open now.
     fn connected(&self) -> BTreeSet<String> {
         self.bridged
@@ -151,6 +163,37 @@ impl DeviceService for Devices {
             "registered a device for push"
         );
         Ok(DevicePushRegisterResponse::registered(device).with_moved_from(moved))
+    }
+
+    async fn push_reload(
+        &self,
+        caller: Caller,
+        _: DevicePushReloadParams,
+    ) -> Result<DevicePushReloadResponse, RpcError> {
+        log_call(&caller, "reloaded push's setup");
+        let push = std::sync::Arc::clone(&self.push);
+        let reloaded = off_workers(move || {
+            // A credential store that does not open leaves push off, said.
+            open_store()?;
+            super::push::reload_push(&push).map_err(|error| {
+                RpcError::new(
+                    ErrorCode::InternalError,
+                    format!("push stays off: {error:#}"),
+                )
+            })
+        })
+        .await?;
+        let on = log_failure(&caller, "reload push's setup", reloaded)?;
+        tracing::info!(
+            on,
+            "push notifications are {}",
+            if on { "on" } else { "off" }
+        );
+        Ok(if on {
+            DevicePushReloadResponse::on()
+        } else {
+            DevicePushReloadResponse::off()
+        })
     }
 
     async fn push_unregister(

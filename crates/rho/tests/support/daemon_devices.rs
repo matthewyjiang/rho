@@ -478,3 +478,130 @@ async fn a_device_registers_itself_for_push() {
         .unwrap();
     assert_eq!(pushes(list().await.unwrap()), [(tablet_name, None)]);
 }
+
+/// A P-256 key in the shape of Apple's `.p8` files, made for these tests;
+/// it signs nothing outside them.
+const TEST_P8: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgGy8N8oPYOAPl2DSL
+JSjIMNCZSB2LUW/TTl3UcfAJY7ihRANCAAR0i0WJ8MPUJ/Lm1mZtTVD/8FxHZTj0
++xbmUklmcKwMFJbd4LiFNfmKmWYgXhX/tCSsTnHbqQ/MAF4AbsUUJCRd
+-----END PRIVATE KEY-----
+";
+
+/// Runs `rho daemon push ARGS` in the sandbox: whether it succeeded, and
+/// what it printed.
+fn rho_push(sandbox: &Sandbox, args: &[&str]) -> (bool, String) {
+    let output = sandbox
+        .rho("fixed")
+        .args(["daemon", "push"])
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.success(), text)
+}
+
+// Covers: push setup and remove change a running daemon without a
+// restart: the hello names `push` from the connection after setup and no
+// longer after remove, which leaves no entry in the store, while the first
+// connection, and every turn, carry on; the key goes only into the
+// credential store, never config.toml; a
+// key that is not a .p8 is refused before anything is saved; and the CLI
+// without a daemon just writes the store, which the next daemon reads.
+// Owner: daemon push setup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn push_setup_and_remove_reach_a_running_daemon_without_a_restart() {
+    let sandbox = Sandbox::new();
+    // The daemon's store is the one its config names, as a user sets it;
+    // `rho daemon push` writes there whatever its shell's
+    // `RHO_CREDENTIAL_STORE` says.
+    sandbox.set_config("bypass", "");
+    let config = std::fs::read_to_string(&sandbox.isolated.config_path).unwrap();
+    std::fs::write(
+        &sandbox.isolated.config_path,
+        config.replace("[behavior]\n", "[behavior]\ncredential_store = \"file\"\n"),
+    )
+    .unwrap();
+    let key = sandbox.isolated.home.join("AuthKey_ABC123DEFG.p8");
+    std::fs::write(&key, TEST_P8).unwrap();
+    let key = key.display().to_string();
+    let setup = [
+        "setup",
+        "--key",
+        &key,
+        "--key-id",
+        "ABC123DEFG",
+        "--team-id",
+        "TEAM456HIJ",
+        "--topic",
+        "com.matthewyjiang.rho",
+    ];
+
+    // No daemon: setup writes the store; the next daemon starts with it.
+    let (saved, said) = rho_push(&sandbox, &setup);
+    assert!(saved, "{said}");
+    let first = sandbox.start_daemon("fixed").await;
+    let started = daemon_pid(&first).await;
+    // The daemon reads push's setup beside serving: a hello soon names it.
+    sandbox
+        .poll_until("a hello to name push", async || {
+            let client = sandbox.connect().await;
+            client
+                .daemon_features()
+                .contains(&DaemonFeature::Push)
+                .then_some(())
+        })
+        .await;
+
+    let (removed, said) = rho_push(&sandbox, &["remove"]);
+    assert!(removed, "{said}");
+    let after_remove = sandbox.connect().await;
+    assert!(!after_remove
+        .daemon_features()
+        .contains(&DaemonFeature::Push));
+    // Removed means no entry, which a daemon would read at every start.
+    let store = FileCredentialStore::with_rho_home(sandbox.isolated.rho_home()).unwrap();
+    assert_eq!(store.get_secret_fresh("daemon-push-apns").unwrap(), None);
+
+    let not_a_key = sandbox.isolated.home.join("not-a-key.p8");
+    std::fs::write(&not_a_key, "hello").unwrap();
+    let mut bad = setup;
+    let not_a_key = not_a_key.display().to_string();
+    bad[2] = &not_a_key;
+    let (refused, _) = rho_push(&sandbox, &bad);
+    assert!(!refused);
+    assert!(!sandbox
+        .connect()
+        .await
+        .daemon_features()
+        .contains(&DaemonFeature::Push));
+
+    let (saved, said) = rho_push(&sandbox, &setup);
+    assert!(saved, "{said}");
+    let after_setup = sandbox.connect().await;
+    assert!(after_setup.daemon_features().contains(&DaemonFeature::Push));
+    // The same daemon, and the first connection still answers.
+    assert_eq!(
+        [daemon_pid(&after_setup).await, daemon_pid(&first).await],
+        [started, started]
+    );
+
+    let config = std::fs::read_to_string(&sandbox.isolated.config_path).unwrap();
+    assert!(!config.contains("PRIVATE KEY") && !config.contains("ABC123DEFG"));
+}
+
+/// The pid of the daemon `client` reaches, which fails if it does not
+/// answer.
+async fn daemon_pid(client: &Client) -> u32 {
+    client
+        .request::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
+        .await
+        .expect("the connection answers")
+        .pid
+}

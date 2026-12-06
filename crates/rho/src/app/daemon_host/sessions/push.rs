@@ -1,0 +1,108 @@
+//! The sessions' side of push notifications (`app/push`): a change of a
+//! loaded session's input requests that starts a waiting spell, as the
+//! feed decides it, schedules the spell's push, which does nothing while
+//! push is off.
+
+use std::{sync::Arc, time::Duration};
+
+use crate::{
+    app::push::{trigger::due_for, Push, PushContext, StoreContext},
+    credential_store::UntrackedCredentialStore,
+};
+
+/// Where a session's spells go to push.
+pub(super) struct SessionPush {
+    push: Arc<Push>,
+    context: Arc<dyn PushContext>,
+    /// The grace period in place of the settings', for a test.
+    grace: Option<Duration>,
+}
+
+impl SessionPush {
+    pub(super) fn new(push: Arc<Push>, context: Arc<dyn PushContext>) -> Self {
+        Self {
+            push,
+            context,
+            grace: None,
+        }
+    }
+}
+
+impl super::Sessions {
+    /// The context the daemon's pushes read the devices from.
+    pub(super) fn push_context(&self) -> Arc<dyn PushContext> {
+        Arc::new(StoreContext(UntrackedCredentialStore))
+    }
+}
+
+impl super::LoadedSession {
+    /// Links the session to push with `context` and a grace period of
+    /// `grace`, as the daemon does as it loads one with its settings': for
+    /// tests that load sessions themselves.
+    #[cfg(test)]
+    pub(super) fn link_push(
+        &self,
+        push: Arc<Push>,
+        context: Arc<dyn PushContext>,
+        grace: Duration,
+    ) {
+        let _ = self.push.set(SessionPush {
+            grace: Some(grace),
+            ..SessionPush::new(push, context)
+        });
+    }
+
+    /// The session's id as the wire names it.
+    fn wire_id(&self) -> rho_protocol::SessionId {
+        rho_protocol::SessionId::new(self.id.as_str())
+    }
+
+    /// Publishes `events`, one change of the session's input requests, and
+    /// schedules the push of a waiting spell the change started. While push
+    /// is off it does nothing beyond the feed's own check of its requests.
+    pub(super) fn publish_inputs(self: &Arc<Self>, events: Vec<rho_protocol::SessionEvent>) {
+        if let Some(started) = self.feed.publish_inputs(events) {
+            self.schedule_push(&started);
+        }
+    }
+
+    /// Schedules the push of the spell `started` began: after the grace
+    /// period it goes if push is still on and the request still waits on the
+    /// person. Builds nothing while push is off.
+    pub(super) fn schedule_push(self: &Arc<Self>, started: &rho_protocol::InputRequest) {
+        let Some(session_push) = self.push.get() else {
+            return;
+        };
+        if !session_push.push.is_on() {
+            return;
+        }
+        let due = due_for(&self.wire_id(), started);
+        let request = due.request;
+        let (waiting, titled) = (Arc::downgrade(self), Arc::downgrade(self));
+        // Read as the spell starts, so a change applies to the next one; a
+        // config that does not load keeps the default.
+        let settings = Arc::clone(&self.settings);
+        let fixed = session_push.grace;
+        let grace = async move {
+            if let Some(fixed) = fixed {
+                return fixed;
+            }
+            let seconds = settings.agent_config().await.map_or(
+                crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
+                |config| config.push_grace_secs,
+            );
+            Duration::from_secs(seconds)
+        };
+        session_push.push.schedule(
+            due,
+            Arc::clone(&session_push.context),
+            grace,
+            move || {
+                waiting
+                    .upgrade()
+                    .is_some_and(|session| session.feed.waits_on_person(request))
+            },
+            move || titled.upgrade().and_then(|session| session.feed.name()),
+        );
+    }
+}

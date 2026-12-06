@@ -947,6 +947,8 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
 mod history;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_spells.rs"]
+mod spells;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 

@@ -47,8 +47,7 @@ use std::{
 };
 
 use rho_protocol::{
-    DetachReason, ErrorCode, RpcError, SessionAnswerParams, SessionAnswerResponse,
-    SessionCancelParams, SessionCancelResponse, SessionHoldParams, SessionHoldResponse,
+    DetachReason, ErrorCode, RpcError, SessionCancelParams, SessionCancelResponse,
     SessionSurfaceActionParams, SessionSurfaceActionResponse, TurnOutcome,
 };
 use rho_sdk::{CancellationToken, SessionId};
@@ -82,6 +81,7 @@ mod acp_steer;
 mod acp_tools;
 mod acp_turns;
 mod agent_activity;
+mod answer;
 mod answer_question;
 mod attach;
 mod awaited;
@@ -132,6 +132,7 @@ mod processes;
 mod prompt_keys;
 mod pull_request_wake;
 mod pull_requests;
+mod push;
 mod queued;
 mod reopen;
 mod restart_notice;
@@ -251,6 +252,9 @@ pub(super) struct Sessions {
     browsers: Option<Arc<crate::browser::Browsers>>,
     /// The background build of the sessions search index (see [`search`]).
     index_build: search::IndexBuild,
+    /// Push notifications, which the sessions' waiting spells schedule;
+    /// off until push is set up.
+    push: Arc<crate::app::push::Push>,
     /// The calls each session has yet to take in turn, in the order the
     /// daemon read them (see [`line`]).
     lines: line::Lines,
@@ -358,6 +362,9 @@ struct LoadedSession {
     /// what its turn under way owes the session that started it (see
     /// [`peer_wake`]).
     peer_wake: peer_wake::PeerWake,
+    /// Where its waiting spells go to push, set once the
+    /// daemon loads it; a test's session has none (see [`push`]).
+    push: std::sync::OnceLock<push::SessionPush>,
 }
 
 /// The state a session's turn lock guards.
@@ -479,6 +486,7 @@ impl LoadedSession {
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
             cache_warm,
+            push: std::sync::OnceLock::new(),
             held_context: Mutex::new(held_context),
             peer_wake,
             child_questions,
@@ -705,6 +713,7 @@ impl Sessions {
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
             browsers,
             index_build: search::IndexBuild::default(),
+            push: Arc::default(),
             lines: line::Lines::default(),
             #[cfg(test)]
             hold_changes: tokio::sync::RwLock::new(()),
@@ -722,6 +731,12 @@ impl Sessions {
     /// The daemon's settings.
     pub(super) fn settings(&self) -> &ConfigStore {
         &self.settings
+    }
+
+    /// Push notifications, which the daemon host shares with the machine's
+    /// `rho/device/push/reload`.
+    pub(super) fn push(&self) -> &Arc<crate::app::push::Push> {
+        &self.push
     }
 
     /// Whether the daemon has any session loaded.
@@ -809,6 +824,10 @@ impl Sessions {
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);
+                    let _ = entry.push.set(push::SessionPush::new(
+                        Arc::clone(&self.push),
+                        self.push_context(),
+                    ));
                     loaded.insert(session, Arc::clone(&entry));
                     // Before its first activity: questions it waits on keep
                     // it from reading as settled.
@@ -857,24 +876,6 @@ impl Sessions {
         Ok(SessionCancelResponse {})
     }
 
-    /// Hands a client's answer to one of a session's open input requests
-    /// (#1660). The first answer wins: a later one finds the request gone.
-    pub(super) async fn answer(
-        &self,
-        params: SessionAnswerParams,
-    ) -> Result<SessionAnswerResponse, RpcError> {
-        let Some(session) = self.loaded_session(&params.session).await? else {
-            return Err(inputs::not_open(params.request));
-        };
-        match params.answer {
-            rho_protocol::InputAnswer::Secret { value } => {
-                secret_answer::answer(&session, params.request, value).await?;
-            }
-            answer => session.change_inputs(|inputs| inputs.answer(params.request, answer))?,
-        }
-        Ok(SessionAnswerResponse {})
-    }
-
     /// Hands a session what the user did on an A2UI surface its `ui` tool
     /// showed. The `ui` call waiting on the surface returns it; with none,
     /// the session's next turn delivers it, which the idle watcher starts
@@ -893,19 +894,6 @@ impl Sessions {
             .act(&params.surface, &params.action, params.data_model)
             .map_err(invalid)?;
         Ok(SessionSurfaceActionResponse {})
-    }
-
-    /// Stops one of a session's open input requests from timing out, for a
-    /// client whose user started on it (#1660).
-    pub(super) async fn hold(
-        &self,
-        params: SessionHoldParams,
-    ) -> Result<SessionHoldResponse, RpcError> {
-        let Some(session) = self.loaded_session(&params.session).await? else {
-            return Err(inputs::not_open(params.request));
-        };
-        session.change_inputs(|inputs| inputs.hold(params.request))?;
-        Ok(SessionHoldResponse {})
     }
 
     /// Stops every session for the daemon's exit, beginning the stop if

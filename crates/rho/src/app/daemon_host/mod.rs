@@ -45,6 +45,7 @@ mod auth;
 mod compression;
 mod configured;
 mod devices;
+mod features;
 mod hooks_config;
 mod hooks_file;
 mod hooks_store;
@@ -64,6 +65,7 @@ mod mcp_secrets;
 mod models;
 mod plugins;
 mod providers;
+mod push;
 mod runtimes;
 mod sessions;
 mod settings;
@@ -172,41 +174,9 @@ pub(super) struct DaemonHost {
     sync: sync::SecretSync,
     /// Answers host calls.
     machine: machine::Machine,
-}
-
-/// What this daemon names in its hello: every [`DaemonFeature`] it does,
-/// and [`DaemonFeature::Browser`] only when built with the `browser`
-/// feature.
-fn features() -> BTreeSet<DaemonFeature> {
-    let mut features = BTreeSet::from([
-        DaemonFeature::DaemonUpdate,
-        DaemonFeature::DaemonUpdateCheck,
-        DaemonFeature::DeferredToolOutput,
-        DaemonFeature::Devices,
-        DaemonFeature::EntryCursors,
-        DaemonFeature::Host,
-        DaemonFeature::HostForge,
-        DaemonFeature::HostFs,
-        DaemonFeature::HostGit,
-        DaemonFeature::HostShell,
-        DaemonFeature::HostStreamQueuedReads,
-        DaemonFeature::HostShellForeground,
-        DaemonFeature::JobChanges,
-        DaemonFeature::MessageOrigins,
-        DaemonFeature::PromptRetries,
-        DaemonFeature::ReplayWindows,
-        DaemonFeature::SetupModels,
-        DaemonFeature::StartedSessionRuntimes,
-        DaemonFeature::SteerAttachments,
-        DaemonFeature::StoppingNotice,
-        DaemonFeature::SystemPrompts,
-        DaemonFeature::ToldStarter,
-        DaemonFeature::HeldQuestions,
-    ]);
-    if cfg!(feature = "browser") {
-        features.insert(DaemonFeature::Browser);
-    }
-    features
+    /// Push: the sessions schedule it, `rho/device/push/reload` and the
+    /// start ([`Self::load_push`], in `push.rs`) turn it on and off.
+    push: Arc<crate::app::push::Push>,
 }
 
 impl DaemonHost {
@@ -232,6 +202,7 @@ impl DaemonHost {
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
         sessions.resume_after_restart(interrupted_by_restart);
         sessions.note_restart_notices();
+        let push = Arc::clone(sessions.push());
         let logins = Arc::new(Logins::new());
         let upgrades = Arc::new(Upgrades::default());
         let daemon = Daemon {
@@ -265,7 +236,8 @@ impl DaemonHost {
             jobs,
             store_environment,
             sync: sync::SecretSync::default(),
-            machine: machine::Machine::new(rho_home, daemon),
+            machine: machine::Machine::new(rho_home, daemon).with_push(Arc::clone(&push)),
+            push,
         }
     }
 
@@ -528,7 +500,7 @@ impl Service for DaemonHost {
     }
 
     fn features(&self) -> BTreeSet<DaemonFeature> {
-        features()
+        self.features_now()
     }
 
     // Asked once per connection as the transport closes them, by when the
@@ -986,7 +958,3 @@ impl Service for DaemonHost {
         self.sessions.close_browser(params).await
     }
 }
-
-#[cfg(test)]
-#[path = "mod_tests.rs"]
-mod tests;

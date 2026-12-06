@@ -98,6 +98,7 @@ cycle_permission_mode = "alt+m"
 | Concurrent agents, subagents, rewind | [Behavior](#behavior) |
 | Where session worktrees start | [Git](#git) |
 | Questionnaire timeout | [Questionnaire timeout](#questionnaire-timeout) |
+| Push notification grace period | [Push notifications](#push-notifications) |
 | Prompt templates | [Prompt templates](#prompt-templates) |
 | Project and global instructions | [AGENTS.md](#project-and-global-instructions), `/init`, and `/remember [global] <text>` |
 | Model-scoped system instructions | [Model prompts](/configuration/model-prompts) |
@@ -495,3 +496,14 @@ Negative values, fractions, and strings are invalid. In `/config` → **Agent** 
 The session enforces the timeout even with no client attached, using the value it opened with. Once you start filling in the form, it waits for your answer.
 
 What the TUI shows, and what does not count as consent: [Questionnaire fallbacks](/interactive-tui#questionnaire-fallbacks).
+
+## Push notifications
+
+`push.grace_secs` is how long a request you must answer waits before the daemon sends its [push notification](/push#when-the-daemon-sends), so one you answer at your desk doesn't buzz your phone. It defaults to `10` seconds, from `0` to `3600`; `0` sends at once. It matters only once push is set up (`rho daemon push setup`).
+
+```toml
+[push]
+grace_secs = 30
+```
+
+In `/config` → **Notifications** → **Push grace period**, enter the seconds. A change applies from the next request that starts a notification, without a restart. The 10-second default is not measured yet; it will be sized on a phone.
