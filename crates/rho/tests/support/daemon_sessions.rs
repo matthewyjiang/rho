@@ -563,7 +563,8 @@ impl Sandbox {
 /// A `codemode` call, with provider id `id`, whose script calls tool `name`
 /// with `arguments`, as an agent calls a tool that is not declared. The
 /// script fails when the call does, so the codemode result's status is the
-/// call's.
+/// call's. `arguments` is written into the script as JSON, which Starlark
+/// reads only while it holds no `true`, `false` or `null`.
 pub(super) fn through_codemode(
     id: &str,
     name: &str,

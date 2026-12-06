@@ -421,6 +421,8 @@ fn completed_tool_call(
 /// A `codemode` call whose script calls `name` with `arguments` and prints
 /// its content, as a model calls a tool that is not declared. The script
 /// fails when the call does, so the result's status is the call's.
+/// `arguments` is written into the script as JSON, which Starlark reads
+/// only while it holds no `true`, `false` or `null`.
 fn completed_codemode_call(
     id: &str,
     name: &str,

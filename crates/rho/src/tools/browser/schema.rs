@@ -140,11 +140,9 @@ impl Action {
         }
     }
 
-    /// The `offered` tools' line in the system prompt's list of tools
-    /// reached through `codemode`. [`Self::offered`] always offers
-    /// `navigate`.
-    /// The browser's "More tools" line: the first few tab tools by name,
-    /// since a script's `list_tools()` names them all.
+    /// The browser's "More tools" line: `navigate`, which
+    /// [`Self::offered`] always offers, then the first few tab tools by
+    /// name, since a script's `list_tools()` names them all.
     pub(super) fn summary(offered: &[Self]) -> String {
         const NAMED: usize = 4;
         let others: Vec<&str> = offered
