@@ -1,13 +1,44 @@
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { defineRouteMiddleware, type StarlightRouteData } from '@astrojs/starlight/route-data'
-import { appSidebar, sidebarFor } from './nav'
+import { sidebarHalf } from './nav'
 
 type Entry = StarlightRouteData['sidebar'][number]
+type Link = Extract<Entry, { type: 'link' }>
+type PrevNext = StarlightRouteData['entry']['data']['prev']
 
 /** Link entries in sidebar order, for prev/next. */
-function links(entries: Entry[]): Extract<Entry, { type: 'link' }>[] {
+function links(entries: Entry[]): Link[] {
   return entries.flatMap((entry) => (entry.type === 'link' ? [entry] : links(entry.entries)))
+}
+
+/**
+ * Copy of `entries` with only the first link to `href` current. Starlight marks
+ * one link current across both sidebar halves, so on `/sdk/` it can be the
+ * app half's "Rust SDK" link instead of the SDK half's "Overview".
+ */
+function markCurrent(entries: Entry[], href: string | undefined): Entry[] {
+  let found = false
+  const mark = (list: Entry[]): Entry[] =>
+    list.map((entry) => {
+      if (entry.type === 'group') return { ...entry, entries: mark(entry.entries) }
+      const isCurrent = !found && entry.href === href
+      found ||= isCurrent
+      return { ...entry, isCurrent }
+    })
+  return mark(entries)
+}
+
+/** Apply a page's `prev`/`next` frontmatter to a sidebar neighbour, as Starlight does. */
+function withFrontmatter(link: Link | undefined, config: PrevNext): Link | undefined {
+  if (config === false) return undefined
+  if (typeof config === 'string') return link && { ...link, label: config }
+  if (typeof config === 'object') {
+    const href = config.link ?? link?.href
+    const label = config.label ?? link?.label
+    return href && label ? { type: 'link', href, label, isCurrent: false, badge: undefined, attrs: {} } : undefined
+  }
+  return link
 }
 
 /**
@@ -25,19 +56,16 @@ function lastCommitDate(filePath: string): Date | undefined {
 
 export const onRequest = defineRouteMiddleware((context) => {
   const route = context.locals.starlightRoute
-  const pathname = context.url.pathname.replace(/^\/rho/, '').replace(/\.html$/, '') || '/'
+  const { data, filePath } = route.entry
 
-  // Keep the app or the SDK half of the combined sidebar (see nav.ts).
-  route.sidebar =
-    sidebarFor(pathname) === 'sdk'
-      ? route.sidebar.slice(appSidebar.length)
-      : route.sidebar.slice(0, appSidebar.length)
+  const currentHref = links(route.sidebar).find((entry) => entry.isCurrent)?.href
+  route.sidebar = markCurrent(sidebarHalf(route.sidebar, route.id), currentHref)
   const pages = links(route.sidebar)
   const current = pages.findIndex((entry) => entry.isCurrent)
   route.pagination = {
-    prev: current > 0 ? pages[current - 1] : undefined,
-    next: current > -1 ? pages[current + 1] : undefined,
+    prev: withFrontmatter(current > 0 ? pages[current - 1] : undefined, data.prev),
+    next: withFrontmatter(current > -1 ? pages[current + 1] : undefined, data.next),
   }
 
-  route.lastUpdated ??= lastCommitDate(route.entry.filePath)
+  if (data.lastUpdated !== false) route.lastUpdated ??= lastCommitDate(filePath)
 })

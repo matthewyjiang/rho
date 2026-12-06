@@ -2,6 +2,9 @@
   "name": "rho-docs",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
   "scripts": {
     "docs:dev": "astro dev --root docs",
     "docs:build": "astro build --root docs && node docs/scripts/check-url-parity.mjs",

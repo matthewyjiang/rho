@@ -4,6 +4,8 @@ description: A fast Rust agent harness with a small footprint and opinionated de
 template: splash
 editUrl: false
 lastUpdated: false
+prev: false
+next: false
 hero:
   title: Rho
   tagline: A fast Rust agent harness with a small footprint and opinionated defaults.
@@ -12,7 +14,7 @@ hero:
       link: /rho/getting-started
       icon: right-arrow
     - text: Rust SDK
-      link: /rho/sdk
+      link: /rho/sdk/
       variant: minimal
 ---
 

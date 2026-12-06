@@ -5,14 +5,15 @@ import path from 'node:path'
 import { toString } from 'mdast-util-to-string'
 import { visit } from 'unist-util-visit'
 
+const UNSAFE_SCHEME = /^\s*(javascript|vbscript|file|data):/i
 const INCLUDE = /^<!--\s*@include:\s*(.+?)(?:\{(\d*),(\d*)\})?\s*-->$/
-const CHANGELOG = /(^|\/)changelog\.md$/
 
 /**
  * Expand VitePress `<!--@include: path{start,end}-->` lines (1-based, end
- * optional) into parsed markdown. In changelog pages, render raw HTML as text:
- * Release Please copies commit prose such as `Vec<ContentBlock>` into the crate
- * changelogs unescaped, and a browser would read it as a tag.
+ * optional) into parsed markdown. Raw HTML in the included file renders as
+ * text: the includes are the crate changelogs, where Release Please copies
+ * commit prose such as `Vec<ContentBlock>` unescaped, and a browser would read
+ * it as a tag.
  */
 export function remarkIncludes() {
   const processor = this
@@ -25,15 +26,12 @@ export function remarkIncludes() {
       const lines = fs.readFileSync(source, 'utf8').split('\n')
       const text = lines.slice(start ? Number(start) - 1 : 0, end ? Number(end) : undefined).join('\n')
       const included = processor.parse(text)
+      visit(included, 'html', (html) => {
+        html.type = 'text'
+      })
       parent.children.splice(index, 1, ...included.children)
       return index + included.children.length
     })
-
-    if (CHANGELOG.test(file.path)) {
-      visit(tree, 'html', (node) => {
-        node.type = 'text'
-      })
-    }
   }
 }
 
@@ -80,8 +78,16 @@ export function remarkMermaid() {
   return (tree) => {
     visit(tree, 'code', (node, index, parent) => {
       if (node.lang !== 'mermaid' || !parent) return
-      const escaped = node.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      parent.children[index] = { type: 'html', value: `<pre class="mermaid">${escaped}</pre>` }
+      // A `code` node always renders as <pre><code>, so swap in a node that
+      // renders only from its hast data.
+      parent.children[index] = {
+        type: 'mermaid',
+        data: {
+          hName: 'pre',
+          hProperties: { className: ['mermaid'] },
+          hChildren: [{ type: 'text', value: node.value }],
+        },
+      }
     })
   }
 }
@@ -90,7 +96,7 @@ export function remarkMermaid() {
  * Resolve site links the way VitePress did: `/page` and `./page.md` are
  * relative to the site root and the current page, and gain the site base.
  * Pages render at extensionless URLs (`/rho/installation`), index pages at
- * their folder (`/rho/providers`).
+ * their folder (`/rho/providers/`).
  *
  * @param {{ base: string, contentDir: string }} options base like `/rho`;
  *   contentDir is the absolute folder the pages live in.
@@ -100,15 +106,24 @@ export function remarkSiteLinks({ base, contentDir }) {
   return (tree, file) => {
     const page = path.relative(contentDir, file.path).split(path.sep).join('/')
     const pageDir = `${origin}/${path.posix.dirname(page)}/`.replace(/\/\.\/$/, '/')
-    visit(tree, ['link', 'definition', 'image'], (node) => {
+    visit(tree, ['link', 'definition', 'image'], (node, index, parent) => {
       const href = node.url
+      // Drop script-running targets, as markdown-it did: the changelog pages
+      // include commit prose nobody reviews as markup.
+      if (UNSAFE_SCHEME.test(href ?? '')) {
+        if (node.type === 'link' && parent) {
+          parent.children.splice(index, 1, ...node.children)
+          return index
+        }
+        node.url = ''
+        return
+      }
       if (!href || href.startsWith('#') || /^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith('//')) return
       // Astro bundles relative images itself; only root paths need the base.
       if (node.type === 'image' && !href.startsWith('/')) return
       const url = new URL(href, pageDir)
-      let pathname = url.pathname.replace(/\.(md|html)$/, '').replace(/\/index$/, '/')
-      if (pathname.length > 1) pathname = pathname.replace(/\/$/, '')
-      node.url = `${base}${pathname === '/' ? '/' : pathname}${url.search}${url.hash}`
+      const pathname = url.pathname.replace(/\.(md|html)$/, '').replace(/\/index$/, '/')
+      node.url = `${base}${pathname}${url.search}${url.hash}`
     })
   }
 }

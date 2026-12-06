@@ -7,7 +7,7 @@ const href = (link: string) => (link === '/' ? `${base}/` : `${base}${link}`)
 const current = Astro.url.pathname.replace(/\.html$/, '')
 ---
 
-<nav class="rho-top-nav" aria-label="Main">
+<nav class="rho-top-nav" aria-label="Site">
   {
     topNav.map((item) =>
       'link' in item ? (

@@ -2,7 +2,7 @@
 //
 // Starlight has one sidebar, but the site shows two: the SDK sidebar on
 // `/sdk/` pages and the app sidebar everywhere else. Both go to Starlight as
-// one list; `src/routeData.ts` keeps the half that matches the current page.
+// one list (`sidebar`); `src/routeData.ts` keeps the half `sidebarHalf` picks.
 
 type Link = { label: string; link: string }
 type Group = { label: string; collapsed?: boolean; items: SidebarItem[] }
@@ -42,7 +42,7 @@ export const appSidebar: Group[] = [
       {
         label: 'Providers',
         collapsed: true,
-        items: [{ label: 'Provider index', link: '/providers' }, ...providerItems],
+        items: [{ label: 'Provider index', link: '/providers/' }, ...providerItems],
       },
     ],
   },
@@ -169,7 +169,7 @@ export const appSidebar: Group[] = [
     items: [
       { label: 'Development', link: '/development' },
       { label: 'App changelog', link: '/changelog' },
-      { label: 'Rust SDK', link: '/sdk' },
+      { label: 'Rust SDK', link: '/sdk/' },
     ],
   },
 ]
@@ -178,7 +178,7 @@ export const sdkSidebar: Group[] = [
   {
     label: 'SDK guide',
     items: [
-      { label: 'Overview', link: '/sdk' },
+      { label: 'Overview', link: '/sdk/' },
       { label: 'Installation and support', link: '/sdk/installation' },
       { label: 'Concepts and ownership', link: '/sdk/concepts' },
       { label: 'Providers', link: '/sdk/providers' },
@@ -216,9 +216,16 @@ export const sdkSidebar: Group[] = [
   },
 ]
 
-/** Which sidebar a page shows, by its path without the base. */
-export function sidebarFor(pathname: string): 'app' | 'sdk' {
-  return pathname === '/sdk' || pathname.startsWith('/sdk/') ? 'sdk' : 'app'
+/** Both sidebars, app first, as Starlight's `sidebar` config. */
+export const sidebar = [...appSidebar, ...sdkSidebar]
+
+/**
+ * The entries of Starlight's built `sidebar` that a page shows, by the page's
+ * content id (`sdk`, `sdk/installation`, `installation`).
+ */
+export function sidebarHalf<T>(entries: T[], pageId: string): T[] {
+  const sdk = pageId === 'sdk' || pageId.startsWith('sdk/')
+  return sdk ? entries.slice(appSidebar.length) : entries.slice(0, appSidebar.length)
 }
 
 export type NavItem = Link | { label: string; items: Link[] }
@@ -242,11 +249,11 @@ export const topNav: NavItem[] = [
     label: 'Providers',
     items: [
       { label: 'Authentication and models', link: '/authentication-and-models' },
-      { label: 'Provider index', link: '/providers' },
+      { label: 'Provider index', link: '/providers/' },
       ...providerItems,
     ],
   },
-  { label: 'Rust SDK', link: '/sdk' },
+  { label: 'Rust SDK', link: '/sdk/' },
   {
     label: 'Changelog',
     items: [

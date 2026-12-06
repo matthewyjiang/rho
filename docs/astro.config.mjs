@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'astro/config'
 import starlight from '@astrojs/starlight'
 import { unified } from '@astrojs/markdown-remark'
-import { appSidebar, sdkSidebar } from './src/nav.ts'
+import { sidebar } from './src/nav.ts'
 import {
   remarkHeadingIds,
   remarkIncludes,
@@ -45,12 +45,33 @@ function installScriptsIntegration() {
   }
 }
 
+/**
+ * Move folder index pages (`providers/index.md`, built as `providers.html`)
+ * to `providers/index.html`, where VitePress served them as `/rho/providers/`.
+ * Runs before Starlight's Pagefind step so search indexes the final paths.
+ */
+function indexPagesIntegration() {
+  return {
+    name: 'rho-index-pages',
+    hooks: {
+      'astro:build:done': ({ dir }) => {
+        const dist = fileURLToPath(dir)
+        const pages = fs.globSync('*/**/index.md', { cwd: docsDir, exclude: ['src/**', 'dist/**', 'public/**', 'node_modules/**'] })
+        for (const page of pages) {
+          const folder = path.dirname(page)
+          fs.renameSync(path.join(dist, `${folder}.html`), path.join(dist, folder, 'index.html'))
+        }
+      },
+    },
+  }
+}
+
 export default defineConfig({
   site: 'https://matthewyjiang.github.io',
   base,
   // Pages render to `installation.html` and link as `/rho/installation`, the
   // URLs the old VitePress build (`cleanUrls`) served. GitHub Pages answers
-  // both forms from the one file.
+  // both forms from the one file. Folder index pages: see indexPagesIntegration.
   trailingSlash: 'ignore',
   build: { format: 'preserve' },
   markdown: {
@@ -69,6 +90,7 @@ export default defineConfig({
   vite: { define: { 'import.meta.env.RHO_DOCS_DIR': JSON.stringify(docsDir) } },
   integrations: [
     installScriptsIntegration(),
+    indexPagesIntegration(),
     starlight({
       title: 'Rho',
       description: 'A fast Rust agent harness with a small footprint and opinionated defaults.',
@@ -81,7 +103,7 @@ export default defineConfig({
       // Pages live in docs/ itself, not src/content/docs, so Starlight's
       // asides and heading links must be told to process them.
       markdown: { processedDirs: ['.'] },
-      sidebar: [...appSidebar, ...sdkSidebar],
+      sidebar,
       routeMiddleware: './src/routeData.ts',
       customCss: ['./src/theme/fonts.css', './src/theme/theme.css'],
       components: {
