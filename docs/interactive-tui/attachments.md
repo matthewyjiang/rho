@@ -1,4 +1,6 @@
-# Attachments
+---
+title: Attachments
+---
 
 Parent: [Interactive TUI](/interactive-tui).
 

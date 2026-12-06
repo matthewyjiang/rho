@@ -1,4 +1,6 @@
-# Installation
+---
+title: Installation
+---
 
 Install the latest prebuilt Rho binary on Apple Silicon macOS and x86_64 Linux:
 

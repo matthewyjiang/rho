@@ -1,4 +1,6 @@
-# Auto compaction
+---
+title: Auto compaction
+---
 
 Parent: [Configuration](/configuration).
 

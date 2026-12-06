@@ -1,4 +1,6 @@
-# Authentication and models
+---
+title: Authentication and models
+---
 
 Rho supports several providers with different auth modes. This page covers the concepts shared across all of them. For provider-specific login, logout, environment overrides, and model selection, see the [provider index](/providers/) or the individual [provider pages](#providers).
 

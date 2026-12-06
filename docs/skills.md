@@ -1,4 +1,6 @@
-# Skills
+---
+title: Skills
+---
 
 Skills give Rho reusable instructions for a task. Each skill lives in a
 `SKILL.md` file. Rho shows the model each skill's name and description through

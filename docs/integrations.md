@@ -1,4 +1,6 @@
-# Integrations
+---
+title: Integrations
+---
 
 Rho ships host and shell integrations in the binary. You do not install a plugin store or run init hooks for the pieces below.
 

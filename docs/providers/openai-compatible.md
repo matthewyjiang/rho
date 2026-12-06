@@ -1,4 +1,6 @@
-# Custom OpenAI-compatible hosts
+---
+title: Custom OpenAI-compatible hosts
+---
 
 You can point Rho at any local or remote host that speaks OpenAI Chat Completions or the OpenAI Responses API. Add a name and a base URL in config, or create a host from `/login` with **Custom · Chat Completions** or **Custom · Responses**. Requests send an `Authorization` header only when you store an API key.
 

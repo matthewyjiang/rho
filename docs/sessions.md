@@ -1,4 +1,6 @@
-# Sessions
+---
+title: Sessions
+---
 
 Rho persists interactive conversation history so you can resume work later.
 

@@ -1,4 +1,6 @@
-# Activity rail
+---
+title: Activity rail
+---
 
 Parent: [Interactive TUI](/interactive-tui).
 

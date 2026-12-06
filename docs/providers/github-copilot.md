@@ -1,4 +1,6 @@
-# GitHub Copilot
+---
+title: GitHub Copilot
+---
 
 GitHub Copilot uses GitHub device-code auth. Rho talks to GitHub Copilot endpoints, not GitHub Models endpoints. For shared concepts such as credential storage and model selection, see [authentication and models](/authentication-and-models).
 

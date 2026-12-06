@@ -1,4 +1,6 @@
-# Claude Code as a runtime
+---
+title: Claude Code as a runtime
+---
 
 Parent: [Agents and delegation](/subagents).
 

@@ -1,4 +1,6 @@
-# Rust SDK
+---
+title: Rust SDK
+---
 
 `rho-sdk` is Rho's embeddable, headless Rust agent runtime. It provides provider-neutral messages, sessions, completion and streaming runs, custom provider and tool extension points, cancellation, retractable steering, host input, compaction, workspace policy, approvals, lifecycle hooks, provider-free tool hosts, usage recording, diagnostics, and versioned snapshots.
 

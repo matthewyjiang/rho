@@ -1,4 +1,6 @@
-# Agent Client Protocol
+---
+title: Agent Client Protocol
+---
 
 Parent: [Integrations](/integrations).
 

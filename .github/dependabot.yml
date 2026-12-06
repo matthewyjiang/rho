@@ -42,7 +42,7 @@ updates:
           - minor
           - patch
 
-  # VitePress docs site.
+  # Astro docs site.
   - package-ecosystem: npm
     directory: /
     schedule:

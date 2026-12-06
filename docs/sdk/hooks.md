@@ -1,4 +1,6 @@
-# SDK hooks
+---
+title: SDK hooks
+---
 
 Typed lifecycle hooks let a trusted host observe what a run does and, for one pre-action event, deny a tool capability. They are an enforcement and observation layer, not a workflow engine and not a permission grant.
 

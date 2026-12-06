@@ -1,4 +1,6 @@
-# Agent definition schema
+---
+title: Agent definition schema
+---
 
 Parent: [Agents and delegation](/subagents).
 

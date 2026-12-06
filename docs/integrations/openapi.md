@@ -1,4 +1,6 @@
-# OpenAPI
+---
+title: OpenAPI
+---
 
 Rho can turn an [OpenAPI](https://www.openapis.org/) 3.0 or 3.1 spec into read-only REST tools. Each `GET` and `HEAD` operation becomes one tool. Write methods (`POST`, `PUT`, `PATCH`, `DELETE`) are never registered.
 

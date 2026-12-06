@@ -1,4 +1,6 @@
-# Workflows
+---
+title: Workflows
+---
 
 Rho workflows run a fixed directed acyclic graph of agent and command nodes.
 You write the graph in Starlark. Rho evaluates the source and explicit inputs

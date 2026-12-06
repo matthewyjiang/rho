@@ -24,12 +24,12 @@ Rho comes with the developer tools you already use, integrated with no configura
 
 - Developers work in terminals, editors, CI, and local git worktrees.
 - Primary product surfaces: interactive TUI (`rho`), automation (`rho run`), workflows, configuration under `~/.rho`, and Rust host embedding via `rho-sdk`.
-- Docs ship as a VitePress site (`docs/`, base `/rho/`) with local search, Mermaid diagrams, and install scripts served from the site root.
+- Docs ship as an Astro + Starlight site (`docs/`, base `/rho/`) with Pagefind search, Mermaid diagrams, and install scripts served from the site root.
 - Real product imagery is terminal-dark (GitHub-adjacent charcoal, cyan/green status accents).
 
 ## Capabilities and Constraints
 
-- Stack is fixed: VitePress default theme extended via `docs/.vitepress/theme`.
+- Stack is fixed: Astro + Starlight, with shared styling in `docs/src/theme`.
 - Site must remain useful in both light and dark color schemes.
 - Do not invent customers, benchmarks, pricing, or unverified claims. Existing proof assets may be used and restyled.
 - Navigation may be rewritten; product facts in markdown pages remain authoritative unless deliberately edited.
