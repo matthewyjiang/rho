@@ -10,11 +10,13 @@ use futures_util::{SinkExt, StreamExt};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     frame_channel,
-    methods::{DeviceList, DevicePair, DevicePushRegister, DevicePushUnregister, DeviceRevoke},
-    AnyPairing, Client, ClientHello, ClientInfo, CodePairing, DaemonFeature, DeviceListParams,
-    DevicePairParams, DevicePushRegisterParams, DevicePushRegisterResponse,
+    methods::{
+        DeviceList, DevicePair, DevicePushRegister, DevicePushUnregister, DeviceRevoke, Status,
+    },
+    AnyPairing, Client, ClientHello, ClientInfo, CodePairing, CredentialStoreKind, DaemonFeature,
+    DeviceListParams, DevicePairParams, DevicePushRegisterParams, DevicePushRegisterResponse,
     DevicePushUnregisterParams, DeviceRevokeParams, ErrorCode, PairRequest, PairResponse,
-    PushEnvironment, PAIRING_CODE_TTL_SECS,
+    PushEnvironment, StatusParams, PAIRING_CODE_TTL_SECS,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -54,9 +56,10 @@ fn install_bridge_record(sandbox: &Sandbox, url: &str, listen: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-// Covers: a connected frontend pairs a device: without a bridge set up the
-// daemon refuses with `BridgeNotSetUp` and mints nothing; once setup
-// recorded the bridge, each pairing answers a v2 string for that bridge
+// Covers: a connected frontend pairs a device: without a bridge set up, or
+// one that recorded its credential store, the daemon refuses with
+// `BridgeNotSetUp` and mints nothing; once both are recorded, each pairing
+// answers a v2 string for that bridge
 // holding a fresh code that expires in 10 minutes, the store keeps only
 // its hash, and a name `rho daemon token` would refuse is refused. The
 // hello names `devices`, and an agent's connection may not pair.
@@ -78,6 +81,24 @@ async fn a_connected_client_pairs_a_device_with_a_one_time_code() {
 
     let bridge_url = "wss://devbox.example.com/rho/ws";
     install_bridge_record(&sandbox, bridge_url, "127.0.0.1:8766");
+    // No bridge has said which store it reads its tokens from yet, so the
+    // daemon cannot tell where to mint the code.
+    let unrecorded = client
+        .request::<DevicePair>(&DevicePairParams::unnamed())
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    assert_eq!(unrecorded.code, ErrorCode::BridgeNotSetUp.code());
+    // What `rho daemon serve` records as it starts, on the sandbox's file
+    // store, with this test standing for the running bridge.
+    std::fs::write(
+        sandbox.isolated.rho_home().join("daemon/bridge-store.json"),
+        format!(
+            r#"{{"credential_store":"file","pid":{}}}"#,
+            std::process::id()
+        ),
+    )
+    .unwrap();
     let before = unix_now();
     let mut codes = Vec::new();
     for params in [
@@ -477,4 +498,113 @@ async fn a_device_registers_itself_for_push() {
         .await
         .unwrap();
     assert_eq!(pushes(list().await.unwrap()), [(tablet_name, None)]);
+}
+
+// Covers: the bridge reads its tokens from the store its own
+// RHO_CREDENTIAL_STORE picks, which the daemon it auto-starts does not
+// inherit (#1779), so the daemon's own store is another. Pairing, listing
+// and revoking act on the bridge's store anyway: a code the daemon mints
+// redeems on the bridge, the new device registers for push as paired, and
+// once it is revoked the bridge closes its WebSocket and refuses its token
+// on the next upgrade, even after a second bridge on another store failed
+// to start.
+// Owner: daemon device pairing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn devices_act_on_the_store_of_the_bridge_that_started_the_daemon() {
+    let sandbox = Sandbox::new();
+    let address = format!("127.0.0.1:{}", free_port());
+    install_bridge_record(&sandbox, &format!("ws://{address}/ws"), &address);
+    // The sandbox runs every rho with RHO_CREDENTIAL_STORE=file, as setup
+    // writes it into the bridge's service.
+    let mut bridge = tokio::process::Command::from(sandbox.rho("fixed"));
+    bridge
+        .args(["daemon", "serve", "--http", &address])
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut bridge = bridge.spawn().unwrap();
+    let mut stderr = BufReader::new(bridge.stderr.take().unwrap()).lines();
+    tokio::time::timeout(DEADLINE, stderr.next_line())
+        .await
+        .expect("the bridge says where it listens")
+        .unwrap();
+    // A device paired on the bridge's machine, as `rho daemon bridge pair`
+    // does, whose connection starts the daemon.
+    let mut rotate = sandbox.rho("fixed");
+    rotate
+        .args(["daemon", "token", "rotate", "desk"])
+        .stdout(Stdio::piped());
+    let rotated = rotate.output().unwrap();
+    assert!(rotated.status.success(), "{rotated:?}");
+    let desk_token = String::from_utf8(rotated.stdout).unwrap();
+    let (desk, _) = connect_over_bridge(&address, desk_token.trim(), "desk").await;
+    let daemon_store = desk.request::<Status>(&StatusParams {}).await.unwrap();
+    assert_eq!(daemon_store.credential_store.store, CredentialStoreKind::Os);
+
+    let paired = desk
+        .request::<DevicePair>(&DevicePairParams::named("phone"))
+        .await
+        .unwrap();
+    let Ok(AnyPairing::Code(pairing)) = paired.pairing.parse::<AnyPairing>() else {
+        panic!("a v2 pairing string, not {:?}", paired.pairing);
+    };
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let redeemed = http
+        .post(pairing.redeem_url())
+        .json(&PairRequest::new(&pairing.code, "Test Phone"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(redeemed.status().as_u16(), 200);
+    let phone_token: PairResponse = redeemed.json().await.unwrap();
+    let (phone, phone_closed) = connect_over_bridge(&address, &phone_token.token, "phone").await;
+    // Kept beside the device's token, which the daemon finds there.
+    let registered = phone
+        .request::<DevicePushRegister>(&DevicePushRegisterParams::new(
+            "apns-1",
+            PushEnvironment::Sandbox,
+            "QxDul9iMwfCIpVdsd6sM9cOseX89lROcbIS1QpxZZio",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(registered, DevicePushRegisterResponse::registered("phone"));
+
+    // A second bridge, on the OS store, that cannot listen where the first
+    // does: it must leave the first one's record.
+    let second = sandbox
+        .rho("fixed")
+        .env("RHO_CREDENTIAL_STORE", "os")
+        .args(["daemon", "serve", "--http", &address])
+        .status()
+        .unwrap();
+    assert!(!second.success());
+
+    let revoked = desk
+        .request::<DeviceRevoke>(&DeviceRevokeParams::new("phone"))
+        .await
+        .unwrap();
+    assert!(revoked.revoked);
+    let closed = tokio::time::timeout(DEADLINE, phone_closed)
+        .await
+        .expect("the bridge closes a revoked device's WebSocket")
+        .unwrap();
+    let upgrade = http
+        .get(format!("http://{address}/ws"))
+        .bearer_auth(&phone_token.token)
+        .send()
+        .await
+        .unwrap();
+    let listed = desk
+        .request::<DeviceList>(&DeviceListParams::default())
+        .await
+        .unwrap();
+    let names: Vec<_> = listed
+        .devices
+        .iter()
+        .map(|device| device.name.as_str())
+        .collect();
+    assert_eq!(
+        (closed, upgrade.status().as_u16(), names),
+        (Some(CloseCode::Policy), 401, vec!["desk"])
+    );
 }

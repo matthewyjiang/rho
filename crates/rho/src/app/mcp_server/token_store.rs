@@ -74,11 +74,16 @@ pub(crate) fn save<S: StoredSet>(set: &S, store: &dyn CredentialStore) -> anyhow
 pub(crate) fn update<S: StoredSet, T>(
     change: impl FnOnce(&mut S) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    update_at(
-        &UntrackedCredentialStore,
-        &account_lock_path(S::LOCK_FILE, S::GUARDED)?,
-        change,
-    )
+    update_in(&UntrackedCredentialStore, change)
+}
+
+/// [`update`] in `store`, as the daemon changes the bridge's devices in
+/// the store the bridge reads rather than its own.
+pub(crate) fn update_in<S: StoredSet, T>(
+    store: &dyn CredentialStore,
+    change: impl FnOnce(&mut S) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    update_at(store, &account_lock_path(S::LOCK_FILE, S::GUARDED)?, change)
 }
 
 fn update_at<S: StoredSet, T>(

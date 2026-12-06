@@ -75,7 +75,7 @@ fn validate(server: &str, name: &str) -> Result<(), RpcError> {
 }
 
 /// Moves to the store the daemon's config selects now.
-pub(super) fn open_store() -> Result<(), RpcError> {
+fn open_store() -> Result<(), RpcError> {
     credential_writes::load_config_and_store(&repository())
         .map(drop)
         .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))

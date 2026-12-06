@@ -26,6 +26,7 @@ mod in_place;
 #[path = "update_unattended.rs"]
 mod unattended;
 pub(crate) use check::{run_check, CheckFormat, UpdateCheck};
+pub(crate) use in_place::process_runs;
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
 pub(crate) use unattended::{check_unattended, update_unattended, Lands, Unattended};

@@ -1,9 +1,15 @@
 //! `rho/device/*`: the devices paired with the daemon's WebSocket bridge
 //! (`docs/bridge.md`, "Pairing from a connected client"). Pairing mints a
-//! one-time code in the credential store the daemon's config selects, which
-//! the new device redeems on the bridge for a token of its own. Listing
-//! reads the tokens and marks the devices connected now; revoking deletes
-//! one.
+//! one-time code, which the new device redeems on the bridge for a token
+//! of its own. Listing reads the tokens and marks the devices connected
+//! now; revoking deletes one.
+//!
+//! Each acts on the credential store the bridge reads its tokens from, as
+//! the bridge recorded it ([`bridge_store`]), never the daemon's own, which
+//! may be another: a revoke there would answer `revoked` while the bridge
+//! still accepted the token. A push registration is kept beside its
+//! device's token. With no bridge's record, each is refused as
+//! [`ErrorCode::BridgeNotSetUp`] and changes nothing.
 //!
 //! Each call is logged with who made it, never with the code it mints, and
 //! a failure is logged with why, as a pairing that did not happen leaves
@@ -11,7 +17,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use rho_protocol::{
@@ -20,16 +26,17 @@ use rho_protocol::{
     DevicePushUnregisterParams, DevicePushUnregisterResponse, DeviceRevokeParams,
     DeviceRevokeResponse, DeviceService, ErrorCode, RpcError,
 };
+use rho_providers::credentials::CredentialStore;
 
-use super::{
-    auth::off_workers,
-    jobs::unix_now,
-    mcp_secrets::{open_store, store_error},
-};
-use crate::app::daemon_http::{
-    device_pair::{self, PairRefused},
-    devices::{self, PushRefused},
-    pairing_codes::DeviceName,
+use super::{auth::off_workers, jobs::unix_now, mcp_secrets::store_error};
+use crate::{
+    app::daemon_http::{
+        bridge_store,
+        device_pair::{self, PairRefused},
+        devices::{self, PushRefused},
+        pairing_codes::DeviceName,
+    },
+    daemon::DaemonPaths,
 };
 
 /// The daemon's answers to `rho/device/*`, which the machine hands out,
@@ -77,8 +84,7 @@ impl DeviceService for Devices {
         log_call(&caller, "listed the paired devices");
         let connected = self.connected();
         let listed = off_workers(move || {
-            open_store()?;
-            devices::list(&connected).map_err(store_error)
+            devices::list(open_bridge_store()?.as_ref(), &connected).map_err(store_error)
         })
         .await?;
         let listed = log_failure(&caller, "list the paired devices", listed)?;
@@ -94,8 +100,7 @@ impl DeviceService for Devices {
         let DeviceRevokeParams { name, .. } = params;
         let device = name.clone();
         let revoked = off_workers(move || {
-            open_store()?;
-            devices::revoke(&name).map_err(store_error)
+            devices::revoke(open_bridge_store()?.as_ref(), &name).map_err(store_error)
         })
         .await?;
         let revoked = log_failure(&caller, "revoke a device", revoked)?;
@@ -129,17 +134,19 @@ impl DeviceService for Devices {
         } = params;
         let registering = device.clone();
         let moved = off_workers(move || {
-            open_store()?;
-            devices::register_push(&registering, token, environment, key).map_err(|refused| {
-                match refused {
-                    PushRefused::Invalid(why) => RpcError::new(ErrorCode::InvalidParams, why),
-                    // Revoked while it registered: it is no bridge device now.
-                    refused @ PushRefused::NotPaired(_) => {
-                        RpcError::new(ErrorCode::NotABridgeDevice, refused.to_string())
+            let store = open_bridge_store()?;
+            devices::register_push(store.as_ref(), &registering, token, environment, key).map_err(
+                |refused| {
+                    match refused {
+                        PushRefused::Invalid(why) => RpcError::new(ErrorCode::InvalidParams, why),
+                        // Revoked while it registered: it is no bridge device now.
+                        refused @ PushRefused::NotPaired(_) => {
+                            RpcError::new(ErrorCode::NotABridgeDevice, refused.to_string())
+                        }
+                        PushRefused::Failed(error) => store_error(error),
                     }
-                    PushRefused::Failed(error) => store_error(error),
-                }
-            })
+                },
+            )
         })
         .await?;
         let moved = log_failure(&caller, "register a device for push", moved)?;
@@ -161,8 +168,8 @@ impl DeviceService for Devices {
         let device = own_device(&caller, "unregister from push")?;
         let unregistering = device.clone();
         let removed = off_workers(move || {
-            open_store()?;
-            devices::unregister_push(&unregistering).map_err(store_error)
+            devices::unregister_push(open_bridge_store()?.as_ref(), &unregistering)
+                .map_err(store_error)
         })
         .await?;
         let removed = log_failure(&caller, "unregister a device from push", removed)?;
@@ -249,20 +256,37 @@ fn log_failure<T>(caller: &Caller, what: &str, answer: Result<T, RpcError>) -> R
     answer
 }
 
+/// The credential store the bridge reads its tokens from, opened;
+/// [`ErrorCode::BridgeNotSetUp`] when no bridge recorded one.
+fn open_bridge_store() -> Result<Arc<dyn CredentialStore>, RpcError> {
+    let paths = DaemonPaths::of_this_process().map_err(store_error)?;
+    bridge_store::open(&paths.state_dir)
+        .map_err(store_error)?
+        .ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::BridgeNotSetUp,
+                "no bridge that records which credential store it reads its tokens from runs on this rho home, so the daemon cannot tell where its devices are; start the bridge, or restart it if it runs an earlier rho, or set one up with `rho daemon bridge setup`",
+            )
+        })
+}
+
 /// Mints a code for a device `name`d, or naming itself, in the store the
-/// daemon's config selects now.
+/// bridge redeems it in.
 async fn mint(name: Option<String>) -> Result<DevicePairResponse, RpcError> {
     let name = match name {
         Some(name) => DeviceName::chosen(name)
             .map_err(|error| RpcError::new(ErrorCode::InvalidParams, format!("{error:#}")))?,
         None => DeviceName::FromDevice,
     };
+    let refused = |refused| match refused {
+        PairRefused::NoBridge(why) => RpcError::new(ErrorCode::BridgeNotSetUp, why),
+        PairRefused::Failed(error) => store_error(error),
+    };
     off_workers(move || {
-        open_store()?;
-        let paired = device_pair::pair(name, unix_now()).map_err(|refused| match refused {
-            PairRefused::NoBridge(why) => RpcError::new(ErrorCode::BridgeNotSetUp, why),
-            PairRefused::Failed(error) => store_error(error),
-        })?;
+        // The setup's record first: its refusal says more than the store's.
+        let url = device_pair::bridge_url().map_err(refused)?;
+        let store = open_bridge_store()?;
+        let paired = device_pair::pair(store.as_ref(), url, name, unix_now()).map_err(refused)?;
         if paired.pruned > 0 {
             tracing::debug!(pruned = paired.pruned, "pruned expired pairing codes");
         }
