@@ -1,181 +1,179 @@
-// Rho's sidebar. Links are site paths without the `/rho` base. The top bar's
-// section links live in src/site.ts.
+// Rho's site sections: each top bar link and the sidebar its pages show.
+// Links are site paths without the `/rho` base.
 //
-// Starlight has one sidebar, but the site shows two: the SDK sidebar on
-// `/sdk/` pages and the app sidebar everywhere else. Both go to Starlight as
-// one list (`sidebar`); `src/routeData.ts` keeps the half `sidebarHalf` picks.
+// Starlight has one sidebar, but each section here has its own. All of them go
+// to Starlight as one list (`sidebar`); `src/routeData.ts` keeps the part
+// `sectionSidebar` picks. A page belongs to the section whose top bar item
+// marks itself current there, so the top bar and the sidebar always agree.
+// A page may appear in more than one sidebar; it shows its own section's.
+
+import { currentNavItem, type NavItem } from './theme/config'
 
 type Link = { label: string; link: string }
 type Group = { label: string; collapsed?: boolean; items: SidebarItem[] }
 type SidebarItem = Link | Group
 
-const providerItems: Link[] = [
-  { label: 'OpenAI', link: '/providers/openai' },
-  { label: 'OpenAI (Codex OAuth)', link: '/providers/openai-codex' },
-  { label: 'OpenAI-compatible hosts', link: '/providers/openai-compatible' },
-  { label: 'Anthropic', link: '/providers/anthropic' },
-  { label: 'Google Gemini', link: '/providers/google-gemini' },
-  { label: 'GitHub Copilot', link: '/providers/github-copilot' },
-  { label: 'Ollama', link: '/providers/ollama' },
-  { label: 'Ollama Cloud', link: '/providers/ollama-cloud' },
-  { label: 'OpenRouter', link: '/providers/openrouter' },
-  { label: 'Poolside', link: '/providers/poolside' },
-  { label: 'Moonshot and Kimi Code', link: '/providers/moonshot-kimi' },
-  { label: 'Qwen Token Plan', link: '/providers/qwen-token-plan' },
-  { label: 'Meta', link: '/providers/meta' },
-  { label: 'MiniMax', link: '/providers/minimax' },
-  { label: 'Mistral AI', link: '/providers/mistral' },
-  { label: 'TypeSafe', link: '/providers/typesafe' },
-  { label: 'OpenCode Go', link: '/providers/opencode-go' },
-  { label: 'OpenCode Zen', link: '/providers/opencode-zen' },
-  { label: 'SpaceXSI', link: '/providers/xai' },
-]
+/** A top bar item and the sidebar its pages show. */
+type Section = NavItem & { sidebar: SidebarItem[] }
 
-export const appSidebar: Group[] = [
+const docsSidebar: Group[] = [
   {
     label: 'Start',
     items: [
-      { label: 'Overview', link: '/' },
       { label: 'Getting started', link: '/getting-started' },
       { label: 'Installation', link: '/installation' },
-      { label: 'Upgrading to Rho 3', link: '/upgrading-to-3' },
       { label: 'Authentication and models', link: '/authentication-and-models' },
-      {
-        label: 'Providers',
-        collapsed: true,
-        items: [{ label: 'Provider index', link: '/providers/' }, ...providerItems],
-      },
+      { label: 'Upgrading to Rho 3', link: '/upgrading-to-3' },
     ],
   },
   {
-    label: 'Use Rho',
+    label: 'Interactive TUI',
+    collapsed: true,
     items: [
-      {
-        label: 'Interactive TUI',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/interactive-tui' },
-          { label: 'Activity rail', link: '/interactive-tui/activity' },
-          { label: 'Attachments', link: '/interactive-tui/attachments' },
-          { label: 'Transcript display', link: '/interactive-tui/transcript' },
-          { label: 'Theme', link: '/interactive-tui/theme' },
-          { label: 'Mermaid diagrams', link: '/interactive-tui/mermaid' },
-          { label: 'Math rendering', link: '/interactive-tui/math' },
-        ],
-      },
+      { label: 'Overview', link: '/interactive-tui' },
       { label: 'Inline shell', link: '/inline-shell' },
-      { label: 'Automation and CLI', link: '/automation-cli' },
-      {
-        label: 'Workflows',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/workflows' },
-          { label: 'Authoring', link: '/workflows/authoring' },
-          { label: 'Runtime', link: '/workflows/runtime' },
-        ],
-      },
-      { label: 'Sessions', link: '/sessions' },
-      {
-        label: 'Daemon',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/daemon' },
-          { label: 'Bridge setup', link: '/bridge' },
-          { label: 'Push notifications', link: '/push' },
-          { label: 'MCP server', link: '/mcp-server' },
-          { label: 'Protocol', link: '/protocol' },
-        ],
-      },
-      {
-        label: 'Integrations',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/integrations' },
-          { label: 'Herdr', link: '/integrations/herdr' },
-          { label: 'RTK', link: '/integrations/rtk' },
-          { label: 'Model Context Protocol', link: '/integrations/mcp' },
-          { label: 'OpenAPI', link: '/integrations/openapi' },
-          {
-            label: 'Agent Client Protocol',
-            collapsed: true,
-            items: [
-              { label: 'Overview', link: '/integrations/acp' },
-              { label: 'T3 Code', link: '/integrations/acp/t3-code' },
-              { label: 'Host reference', link: '/integrations/acp/reference' },
-            ],
-          },
-          { label: 'Agent Plugins', link: '/integrations/plugins' },
-          { label: 'Grok Bot', link: '/integrations/grok-bot' },
-          { label: 'Community', link: '/integrations/community' },
-        ],
-      },
+      { label: 'Activity rail', link: '/interactive-tui/activity' },
+      { label: 'Attachments', link: '/interactive-tui/attachments' },
+      { label: 'Transcript display', link: '/interactive-tui/transcript' },
+      { label: 'Theme', link: '/interactive-tui/theme' },
+      { label: 'Mermaid diagrams', link: '/interactive-tui/mermaid' },
+      { label: 'Math rendering', link: '/interactive-tui/math' },
     ],
   },
   {
-    label: 'Customize',
+    label: 'Run and automate',
+    collapsed: true,
     items: [
-      {
-        label: 'Configuration',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/configuration' },
-          { label: 'Permission modes', link: '/configuration/permissions' },
-          { label: 'Advisor mode', link: '/configuration/advisor-mode' },
-          { label: 'Model prompts', link: '/configuration/model-prompts' },
-          { label: 'Web search', link: '/configuration/web-search' },
-          { label: 'Auto compaction', link: '/configuration/compaction' },
-          { label: 'Full example', link: '/configuration/full-example' },
-        ],
-      },
-      {
-        label: 'Tools and workspace',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/tools-workspace' },
-          { label: 'Edit formats', link: '/tools-workspace/edit-format' },
-          { label: 'Search tools', link: '/tools-workspace/search' },
-          { label: 'Documents and images', link: '/tools-workspace/documents-and-images' },
-          { label: 'Web access', link: '/tools-workspace/web-access' },
-          { label: 'Browser', link: '/tools-workspace/browser' },
-          { label: 'Background processes', link: '/tools-workspace/background-processes' },
-          { label: 'Codemode', link: '/tools-workspace/codemode' },
-        ],
-      },
-      { label: 'Skills', link: '/skills' },
-      {
-        label: 'Hooks',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/hooks' },
-          { label: 'Protocol', link: '/hooks/protocol' },
-        ],
-      },
-      {
-        label: 'Subagents',
-        collapsed: true,
-        items: [
-          { label: 'Overview', link: '/subagents' },
-          { label: 'Definition schema', link: '/subagents/definition-schema' },
-          { label: 'Binding and security', link: '/subagents/binding-and-security' },
-          { label: 'Claude Code runtime', link: '/subagents/claude-cli' },
-          { label: 'Antigravity runtime', link: '/subagents/antigravity' },
-          { label: 'Attachment and artifacts', link: '/subagents/attachment-and-artifacts' },
-        ],
-      },
+      { label: 'Automation and CLI', link: '/automation-cli' },
+      { label: 'Workflows', link: '/workflows' },
+      { label: 'Workflow authoring', link: '/workflows/authoring' },
+      { label: 'Workflow runtime', link: '/workflows/runtime' },
+      { label: 'Sessions', link: '/sessions' },
       { label: 'Usage ledger', link: '/usage-ledger' },
     ],
   },
   {
+    label: 'Daemon',
+    collapsed: true,
+    items: [
+      { label: 'Overview', link: '/daemon' },
+      { label: 'Bridge setup', link: '/bridge' },
+      { label: 'Push notifications', link: '/push' },
+      { label: 'MCP server', link: '/mcp-server' },
+      { label: 'Protocol', link: '/protocol' },
+    ],
+  },
+  {
+    label: 'Agents',
+    collapsed: true,
+    items: [
+      { label: 'Subagents', link: '/subagents' },
+      { label: 'Definition schema', link: '/subagents/definition-schema' },
+      { label: 'Binding and security', link: '/subagents/binding-and-security' },
+      { label: 'Claude Code runtime', link: '/subagents/claude-cli' },
+      { label: 'Antigravity runtime', link: '/subagents/antigravity' },
+      { label: 'Attachment and artifacts', link: '/subagents/attachment-and-artifacts' },
+      { label: 'Advisor mode', link: '/configuration/advisor-mode' },
+    ],
+  },
+  {
+    label: 'Configure',
+    collapsed: true,
+    items: [
+      { label: 'Configuration', link: '/configuration' },
+      { label: 'Permission modes', link: '/configuration/permissions' },
+      { label: 'Model prompts', link: '/configuration/model-prompts' },
+      { label: 'Web search', link: '/configuration/web-search' },
+      { label: 'Auto compaction', link: '/configuration/compaction' },
+      { label: 'Full example', link: '/configuration/full-example' },
+      { label: 'Skills', link: '/skills' },
+      { label: 'Hooks', link: '/hooks' },
+      { label: 'Hook protocol', link: '/hooks/protocol' },
+    ],
+  },
+  {
+    label: 'Tools and workspace',
+    collapsed: true,
+    items: [
+      { label: 'Overview', link: '/tools-workspace' },
+      { label: 'Edit formats', link: '/tools-workspace/edit-format' },
+      { label: 'Search tools', link: '/tools-workspace/search' },
+      { label: 'Documents and images', link: '/tools-workspace/documents-and-images' },
+      { label: 'Web access', link: '/tools-workspace/web-access' },
+      { label: 'Browser', link: '/tools-workspace/browser' },
+      { label: 'Background processes', link: '/tools-workspace/background-processes' },
+      { label: 'Codemode', link: '/tools-workspace/codemode' },
+    ],
+  },
+  {
+    label: 'Integrations',
+    collapsed: true,
+    items: [
+      { label: 'Overview', link: '/integrations' },
+      { label: 'Herdr', link: '/integrations/herdr' },
+      { label: 'RTK', link: '/integrations/rtk' },
+      { label: 'Model Context Protocol', link: '/integrations/mcp' },
+      { label: 'OpenAPI', link: '/integrations/openapi' },
+      {
+        label: 'Agent Client Protocol',
+        collapsed: true,
+        items: [
+          { label: 'Overview', link: '/integrations/acp' },
+          { label: 'T3 Code', link: '/integrations/acp/t3-code' },
+          { label: 'Host reference', link: '/integrations/acp/reference' },
+        ],
+      },
+      { label: 'Agent Plugins', link: '/integrations/plugins' },
+      { label: 'Grok Bot', link: '/integrations/grok-bot' },
+      { label: 'Community', link: '/integrations/community' },
+    ],
+  },
+  {
     label: 'Project',
+    collapsed: true,
     items: [
       { label: 'Development', link: '/development' },
       { label: 'App changelog', link: '/changelog' },
-      { label: 'Rust SDK', link: '/sdk/' },
     ],
   },
 ]
 
-export const sdkSidebar: Group[] = [
+const providersSidebar: Group[] = [
+  {
+    label: 'Setup',
+    items: [
+      { label: 'Authentication and models', link: '/authentication-and-models' },
+      { label: 'Provider index', link: '/providers/' },
+      { label: 'OpenAI-compatible hosts', link: '/providers/openai-compatible' },
+      { label: 'Request compression', link: '/providers/request-compression' },
+    ],
+  },
+  {
+    label: 'Providers',
+    items: [
+      { label: 'OpenAI', link: '/providers/openai' },
+      { label: 'OpenAI (Codex OAuth)', link: '/providers/openai-codex' },
+      { label: 'Anthropic', link: '/providers/anthropic' },
+      { label: 'Google Gemini', link: '/providers/google-gemini' },
+      { label: 'GitHub Copilot', link: '/providers/github-copilot' },
+      { label: 'Ollama', link: '/providers/ollama' },
+      { label: 'Ollama Cloud', link: '/providers/ollama-cloud' },
+      { label: 'OpenRouter', link: '/providers/openrouter' },
+      { label: 'Poolside', link: '/providers/poolside' },
+      { label: 'Moonshot and Kimi Code', link: '/providers/moonshot-kimi' },
+      { label: 'Qwen Token Plan', link: '/providers/qwen-token-plan' },
+      { label: 'Meta', link: '/providers/meta' },
+      { label: 'MiniMax', link: '/providers/minimax' },
+      { label: 'Mistral AI', link: '/providers/mistral' },
+      { label: 'TypeSafe', link: '/providers/typesafe' },
+      { label: 'OpenCode Go', link: '/providers/opencode-go' },
+      { label: 'OpenCode Zen', link: '/providers/opencode-zen' },
+      { label: 'SpaceXSI', link: '/providers/xai' },
+    ],
+  },
+]
+
+const sdkSidebar: Group[] = [
   {
     label: 'SDK guide',
     items: [
@@ -207,24 +205,51 @@ export const sdkSidebar: Group[] = [
       { label: 'SDK changelog', link: '/sdk/changelog' },
     ],
   },
+]
+
+const changelogSidebar: Link[] = [
+  { label: 'App changelog', link: '/changelog' },
+  { label: 'SDK changelog', link: '/sdk/changelog' },
+]
+
+/**
+ * Top bar items, left to right. `match` lists page id prefixes; the longest
+ * match wins, so `/sdk/changelog` is a Changelog page, not a Rust SDK one.
+ */
+const sections: Section[] = [
+  { label: 'Docs', href: 'getting-started', match: [''], sidebar: docsSidebar },
   {
-    label: 'Rho app docs',
-    items: [
-      { label: 'Getting started', link: '/getting-started' },
-      { label: 'Interactive TUI', link: '/interactive-tui' },
-      { label: 'Automation and CLI', link: '/automation-cli' },
-    ],
+    label: 'Providers',
+    href: 'providers/',
+    match: ['providers', 'authentication-and-models'],
+    sidebar: providersSidebar,
+  },
+  { label: 'Rust SDK', href: 'sdk/', match: ['sdk'], sidebar: sdkSidebar },
+  {
+    label: 'Changelog',
+    href: 'changelog',
+    match: ['changelog', 'sdk/changelog'],
+    sidebar: changelogSidebar,
   },
 ]
 
-/** Both sidebars, app first, as Starlight's `sidebar` config. */
-export const sidebar = [...appSidebar, ...sdkSidebar]
+/** The top bar's section links (src/site.ts hands them to the theme). */
+export const nav: NavItem[] = sections.map(({ sidebar: _, ...item }) => item)
+
+/** Every section's sidebar, in section order, as Starlight's `sidebar` config. */
+export const sidebar: SidebarItem[] = sections.flatMap((section) => section.sidebar)
 
 /**
  * The entries of Starlight's built `sidebar` that a page shows, by the page's
- * content id (`sdk`, `sdk/installation`, `installation`).
+ * content id (`sdk`, `sdk/installation`, `installation`). Starlight builds one
+ * entry per config item, so section offsets carry over.
  */
-export function sidebarHalf<T>(entries: T[], pageId: string): T[] {
-  const sdk = pageId === 'sdk' || pageId.startsWith('sdk/')
-  return sdk ? entries.slice(appSidebar.length) : entries.slice(0, appSidebar.length)
+export function sectionSidebar<T>(entries: T[], pageId: string): T[] {
+  // Docs matches every page, so some section always matches.
+  const current = currentNavItem(sections, pageId)
+  const index = Math.max(0, sections.findIndex((section) => section === current))
+  const start = sections
+    .slice(0, index)
+    .reduce((offset, { sidebar }) => offset + sidebar.length, 0)
+  return entries.slice(start, start + sections[index].sidebar.length)
 }

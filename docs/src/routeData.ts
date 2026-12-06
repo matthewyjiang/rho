@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { defineRouteMiddleware, type StarlightRouteData } from '@astrojs/starlight/route-data'
-import { sidebarHalf } from './nav'
+import { sectionSidebar } from './nav'
 
 type Entry = StarlightRouteData['sidebar'][number]
 type Link = Extract<Entry, { type: 'link' }>
@@ -14,8 +14,9 @@ function links(entries: Entry[]): Link[] {
 
 /**
  * Copy of `entries` with only the first link to `href` current. Starlight marks
- * one link current across both sidebar halves, so on `/sdk/` it can be the
- * app half's "Rust SDK" link instead of the SDK half's "Overview".
+ * one link current across all section sidebars, and a page can sit in more
+ * than one (`/changelog` is in Docs and Changelog), so it can pick a link in
+ * a sidebar the page does not show.
  */
 function markCurrent(entries: Entry[], href: string | undefined): Entry[] {
   let found = false
@@ -59,7 +60,7 @@ export const onRequest = defineRouteMiddleware((context) => {
   const { data, filePath } = route.entry
 
   const currentHref = links(route.sidebar).find((entry) => entry.isCurrent)?.href
-  route.sidebar = markCurrent(sidebarHalf(route.sidebar, route.id), currentHref)
+  route.sidebar = markCurrent(sectionSidebar(route.sidebar, route.id), currentHref)
   const pages = links(route.sidebar)
   const current = pages.findIndex((entry) => entry.isCurrent)
   route.pagination = {
