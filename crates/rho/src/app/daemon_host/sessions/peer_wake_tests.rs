@@ -5,6 +5,7 @@ use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, IdempotencyKey, InputAnswer, InputRequestId,
     SessionPromptParams, SessionSetup, TurnId,
 };
+use rho_sdk::model::Message;
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
@@ -933,7 +934,7 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
             ScriptedForge::new(),
         );
         let provider = Arc::new(HangUntilCancel);
-        let (record, opened) = opened_unadded(
+        let (record, mut opened) = opened_unadded(
             &sessions,
             &root,
             Load::Waking,
@@ -941,6 +942,21 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
             /*parent*/ None,
         )
         .await;
+        // History, as a session that started a turn elsewhere has, so the
+        // daemon's delivery turn continues it and waits on the model until
+        // cancelled. Without it that turn fails at once, and a prompt sent
+        // once it failed starts its own turn instead of being refused.
+        opened
+            .engine
+            .as_rho_mut()
+            .unwrap()
+            .append_context(
+                "earlier work".into(),
+                Message::user_text("earlier work"),
+                /*display_key*/ None,
+                [],
+            )
+            .unwrap();
         // A session it started, whose end it has yet to hear, as after a
         // restart.
         let child = JobRecord::new_session(
@@ -979,7 +995,7 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
         // the prompt's turn starts.
         tokio::task::yield_now().await;
         let prompted = prompt(&sessions, &session, /*key*/ None).await.map(|_| ());
-        session.cancel_turn();
+        cancel(&sessions, &session).await;
 
         assert_eq!(prompted, expected, "{first:?}");
     }
