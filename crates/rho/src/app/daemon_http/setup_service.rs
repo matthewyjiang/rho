@@ -43,15 +43,30 @@ impl Installed {
         }
     }
 
-    /// Where `rho daemon bridge pair` pairs with the bridge: refused, as an
-    /// [`Unpairable`], unless setup installed it and recorded where.
-    pub(super) fn pair_with(&self) -> anyhow::Result<PairWith> {
+    /// Where `rho daemon bridge pair` pairs with the bridge: refused as
+    /// [`NoPairWith::Unpairable`] unless setup installed it and recorded
+    /// where, and as [`NoPairWith::Unreadable`] when that record does not
+    /// parse.
+    pub(super) fn pair_with(&self) -> Result<PairWith, NoPairWith> {
         match self {
             Self::Absent => Err(Unpairable::NotInstalled.into()),
             Self::ByHand => Err(Unpairable::ByHand.into()),
-            Self::BySetup(text) => Ok(PairWith::read(text)?.ok_or(Unpairable::Unrecorded)?),
+            Self::BySetup(text) => PairWith::read(text)
+                .map_err(NoPairWith::Unreadable)?
+                .ok_or(Unpairable::Unrecorded.into()),
         }
     }
+}
+
+/// Why [`Installed::pair_with`] found nowhere to pair with.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum NoPairWith {
+    /// What is installed cannot be paired with: what to run instead.
+    #[error(transparent)]
+    Unpairable(#[from] Unpairable),
+    /// Setup's record in the service file does not parse.
+    #[error(transparent)]
+    Unreadable(anyhow::Error),
 }
 
 /// Why `rho daemon bridge pair` cannot pair with what is installed.

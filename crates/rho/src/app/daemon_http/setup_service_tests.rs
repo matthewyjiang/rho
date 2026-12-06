@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{render, Installed, PairWith, ServiceSpec, Unpairable};
+use super::{render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
 use crate::daemon::{ServiceFiles, ServiceManager};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
@@ -194,10 +194,9 @@ fn pair_finds_where_clients_reach_the_installed_bridge() {
         .map(|line| format!("{line}\n"))
         .collect();
     let pairs = |installed: Installed| {
-        installed.pair_with().map_err(|error| {
-            *error
-                .downcast_ref::<Unpairable>()
-                .unwrap_or_else(|| panic!("not an Unpairable: {error:#}"))
+        installed.pair_with().map_err(|error| match error {
+            NoPairWith::Unpairable(unpairable) => unpairable,
+            NoPairWith::Unreadable(error) => panic!("not an Unpairable: {error:#}"),
         })
     };
     assert_eq!(
