@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- Inter's ρ (SIL OFL 1.1) at weight 650, outlined. Its ink sits halfway between the centre of its box and its centroid. -->
+  <!-- Inter's ρ (SIL OFL 1.1) at weight 650, outlined. Its ink sits halfway between the centre of its box and its centroid. Fills match the dark-mode mark-bg and mark-fg tokens in src/theme/tokens.css. -->
   <rect class="mark-tile" width="32" height="32" rx="8" fill="#f5f3f0"/>
   <path class="mark-ink" fill="#0c0b0f" d="M10.67 24.77V14.43Q10.67 12.54 11.36 11.12Q12.05 9.71 13.33 8.92Q14.61 8.13 16.4 8.13Q18.13 8.13 19.41 8.88Q20.69 9.63 21.41 11.03Q22.13 12.44 22.13 14.4Q22.13 16.29 21.48 17.66Q20.84 19.02 19.72 19.76Q18.61 20.49 17.21 20.49Q16.2 20.49 15.52 20.15Q14.84 19.81 14.43 19.32Q14.01 18.83 13.79 18.37H13.68V24.77ZM16.34 18.05Q17.22 18.05 17.83 17.57Q18.43 17.08 18.74 16.23Q19.05 15.38 19.05 14.28Q19.05 13.2 18.75 12.36Q18.45 11.52 17.85 11.05Q17.25 10.57 16.36 10.57Q15.49 10.57 14.87 11.02Q14.26 11.48 13.94 12.31Q13.62 13.14 13.62 14.28Q13.62 15.39 13.94 16.25Q14.25 17.1 14.86 17.58Q15.47 18.05 16.34 18.05Z"/>
 </svg>
