@@ -89,7 +89,9 @@ pub struct HelloQuery {
     /// The daemon cannot tell the bridge's connection from another of the
     /// same user's processes, so it trusts this only as far as it trusts
     /// that user: it marks the caller's own device
-    /// ([`crate::Caller::bridge_device`]) and grants nothing.
+    /// ([`crate::Caller::bridge_device`]), which decides only which device
+    /// a call acting for the caller's own device acts for, such as a push
+    /// registration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_device: Option<String>,
 }

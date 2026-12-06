@@ -32,11 +32,9 @@ pub(crate) struct DaemonTokenSet {
 /// what is known of the device holding it (`rho/device/list`). Each field
 /// after the hash is optional, so a record an earlier rho saved loads, and
 /// describes the token's current secret: a rotation clears what was known
-/// of the device that held the last one.
-//
-// P4 adds the device's push registration here, optional like these: its
-// APNs token and environment, and the public key notification titles are
-// sealed to.
+/// of the device that held the last one. A device's push registration is
+/// kept apart, bound to the hash ([`super::push_registrations`]), so a
+/// rho that predates it, rewriting this set, cannot drop it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DaemonTokenRecord {
     pub(crate) name: String,
@@ -116,6 +114,15 @@ impl DaemonTokenSet {
             token.last_seen = Some(now);
         }
         true
+    }
+
+    /// The hex SHA-256 of token `name`'s secret, while it exists: what a
+    /// push registration binds to, so a rotation or revocation ends it.
+    pub(crate) fn secret_hash(&self, name: &str) -> Option<&str> {
+        self.tokens
+            .iter()
+            .find(|token| token.name == name)
+            .map(|token| token.sha256.as_str())
     }
 
     /// Whether token `name` exists.

@@ -3714,6 +3714,11 @@
           "type": "string"
         },
         {
+          "const": "push",
+          "description": "Push is set up on its machine, so it sends notifications to the\ndevices that registered ([`super::DEVICE_PUSH_REGISTER`]): a client\noffers push only once the daemon names it. A daemon names it from\nthe hello after push is set up, and no longer from the one after it\nis removed; nothing tells a connection already open. A daemon\nbefore this feature answers the push methods with\n[`crate::ErrorCode::MethodNotFound`], though it names\n[`DaemonFeature::Devices`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4195,6 +4200,17 @@
             "string",
             "null"
           ]
+        },
+        "push": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PushEnvironment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The device is registered for push notifications\n([`DEVICE_PUSH_REGISTER`]), in this environment."
         }
       },
       "required": [
@@ -4260,6 +4276,66 @@
       "required": [
         "pairing",
         "expires_at"
+      ],
+      "type": "object"
+    },
+    "DevicePushRegisterParams": {
+      "description": "Params of [`DEVICE_PUSH_REGISTER`]. The device registered is always the\ncaller's own ([`crate::Caller::bridge_device`]), never one these name.\n`Debug` leaves the token out.",
+      "properties": {
+        "key": {
+          "description": "The device's X25519 public key, 32 bytes, unpadded base64url, which\nnotifications' content is sealed to ([`crate::PushContent`]). The\ndevice keeps the private key.",
+          "type": "string"
+        },
+        "push_environment": {
+          "$ref": "#/$defs/PushEnvironment",
+          "description": "Which of the push service's environments `token` is for. Not named\n`environment`, which every request that carries one holds the\nclient's environment variables in, and the bridge fills."
+        },
+        "token": {
+          "description": "The push service's token for the device, as the platform gives it\n(APNs: the device token's hex): at most 512 ASCII letters, digits,\n`-` or `_`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "push_environment",
+        "key"
+      ],
+      "type": "object"
+    },
+    "DevicePushRegisterResponse": {
+      "description": "Result of [`DEVICE_PUSH_REGISTER`].",
+      "properties": {
+        "device": {
+          "description": "The caller's device, which the registration is now on.",
+          "type": "string"
+        },
+        "moved_from": {
+          "description": "Another device whose registration held the same push token, which\nmoved to this one: a push token reaches one device.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "DevicePushUnregisterParams": {
+      "description": "Params of [`DEVICE_PUSH_UNREGISTER`].",
+      "type": "object"
+    },
+    "DevicePushUnregisterResponse": {
+      "description": "Result of [`DEVICE_PUSH_UNREGISTER`].",
+      "properties": {
+        "unregistered": {
+          "description": "The device had a registration, now gone. `false` when it had none,\nwhich is no error.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unregistered"
       ],
       "type": "object"
     },
@@ -5911,7 +5987,7 @@
       "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info and bridge_device to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
         "bridge_device": {
-          "description": "The bridge device whose token opened the connection: the name of\nthe token `rho daemon serve --http` authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]) and grants nothing.",
+          "description": "The bridge device whose token opened the connection: the name of\nthe token `rho daemon serve --http` authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]), which decides only which device\na call acting for the caller's own device acts for, such as a push\nregistration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.",
           "type": [
             "string",
             "null"
@@ -12249,6 +12325,23 @@
         }
       ],
       "description": "What a review said. Protocol minors may add verdicts."
+    },
+    "PushEnvironment": {
+      "anyOf": [
+        {
+          "enum": [
+            "sandbox",
+            "production"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which push service environment a token belongs to: Apple's sandbox for\ndevelopment builds, production for TestFlight and the App Store."
     },
     "Question": {
       "description": "One question, with the choices it offers.",
@@ -20803,6 +20896,9 @@
     "-32053": {
       "name": "ModelRequired"
     },
+    "-32039": {
+      "name": "NotABridgeDevice"
+    },
     "-32032": {
       "name": "NotDriver"
     },
@@ -21133,6 +21229,22 @@
       },
       "result": {
         "$ref": "#/$defs/DevicePairResponse"
+      }
+    },
+    "rho/device/push/register": {
+      "params": {
+        "$ref": "#/$defs/DevicePushRegisterParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DevicePushRegisterResponse"
+      }
+    },
+    "rho/device/push/unregister": {
+      "params": {
+        "$ref": "#/$defs/DevicePushUnregisterParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DevicePushUnregisterResponse"
       }
     },
     "rho/device/revoke": {

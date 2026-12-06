@@ -141,6 +141,7 @@ const appSidebar: DefaultTheme.SidebarItem[] = [
         items: [
           { text: 'Overview', link: '/daemon' },
           { text: 'Bridge setup', link: '/bridge' },
+          { text: 'Push notifications', link: '/push' },
           { text: 'MCP server', link: '/mcp-server' },
           { text: 'Protocol', link: '/protocol' },
         ],

@@ -5198,10 +5198,13 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.13.0"
+version = "1.14.0"
 dependencies = [
  "base64 0.23.1",
+ "getrandom 0.4.3",
+ "hpke",
  "pretty_assertions",
+ "rand_core 0.10.1",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -5211,6 +5214,7 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+ "zeroize",
  "zstd",
 ]
 

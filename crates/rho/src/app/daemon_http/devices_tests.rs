@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::Device;
 
 use super::devices;
-use crate::app::daemon_http::tokens::DaemonTokenSet;
+use crate::app::daemon_http::{push_registrations::PushRegistrations, tokens::DaemonTokenSet};
 
 // Covers: the list shows each token as a device with what its record
 // knows, last seen included, sorted by name, connected exactly when a
@@ -23,7 +23,7 @@ fn the_list_shows_each_tokens_record() {
     tokens.rotate_at("desk", 1_700_000_000).unwrap();
     let connected = BTreeSet::from(["phone".to_owned()]);
     assert_eq!(
-        devices(&tokens, &connected),
+        devices(&tokens, PushRegistrations::default(), &connected),
         [
             Device::new("desk").with_paired_at(Some(1_700_000_000)),
             Device::new("old-laptop"),

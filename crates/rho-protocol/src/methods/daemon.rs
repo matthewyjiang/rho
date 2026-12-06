@@ -356,6 +356,15 @@ pub enum DaemonFeature {
     /// ignores `from` and marks no message, so every user message looks like
     /// the person's.
     MessageOrigins,
+    /// Push is set up on its machine, so it sends notifications to the
+    /// devices that registered ([`super::DEVICE_PUSH_REGISTER`]): a client
+    /// offers push only once the daemon names it. A daemon names it from
+    /// the hello after push is set up, and no longer from the one after it
+    /// is removed; nothing tells a connection already open. A daemon
+    /// before this feature answers the push methods with
+    /// [`crate::ErrorCode::MethodNotFound`], though it names
+    /// [`DaemonFeature::Devices`].
+    Push,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
