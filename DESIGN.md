@@ -15,6 +15,7 @@ colors:
   accent-hover: "#ff8579"
   accent-ink: "#1f0906"
   accent-text: "#ff9086"
+  glow-coral: "#ff6b5e"
   glow-violet: "#6d5dfc"
   glow-amber: "#ffb36b"
   topbar: "rgba(12, 11, 15, 0.55)"
@@ -180,17 +181,20 @@ Warm near-black and warm off-white grounds, soft text greys, and one coral
 accent. Glow colours exist only to light the hero.
 
 ### Primary
-- **Coral** (`#ff6b5e` dark / `#cf3a2f` light): primary pill, focus rings, the
-  `$` prompt, current table-of-contents entry, link underlines (at 50%). Light
-  mode runs deeper so white pill text passes AA (4.88:1, hover `#b8322a`
-  5.95:1). Its text variant (`#ff9086` / `#c3362b`) is for accent text on the
-  ground, where the fill colour would fail contrast.
+- **Coral** (`#ff6b5e` dark / `#cf3a2f` light): primary pill, focus rings,
+  hovered link underlines. Light mode runs darker so white pill text passes AA
+  (4.88:1, hover `#b8322a` 5.95:1). Resting link underlines and the selection
+  tint use the coral at 50% / 16% in dark; light mode builds them from the
+  lighter `#e5463a` at 45% / 12%.
+- **Coral text** (`#ff9086` / `#c3362b`): the `$` prompt, current
+  table-of-contents entry and other accent text on the ground, where the fill
+  colour would fail contrast or sit too near 4.5:1 to carry text.
 
 ### Glow
 - **Coral** (`#ff6b5e` / `#e5463a`), **Violet** (`#6d5dfc` / `#8c80ff`) and
   **Amber** (`#ffb36b` / `#ffc38a`): the three hero blobs. Opacity 0.55 in
-  dark, 0.32 in light; amber runs at a little over half that. Light mode keeps
-  the lighter coral here; only its accent deepened.
+  dark, 0.32 in light; amber runs at a little over half that. In light mode the
+  glow coral is lighter than the button accent.
 
 ### Neutral
 - **Ground** (`#0c0b0f` / `#faf8f5`) and **Raised** (`#17161c` / `#ffffff`):
