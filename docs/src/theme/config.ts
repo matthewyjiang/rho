@@ -15,7 +15,14 @@ export type NavItem = {
   external?: boolean
 }
 
-export type SiteMark = { glyph: string } | { image: string }
+export type SiteMark =
+  /** An image shown as drawn, such as an app icon: a site path under `public/`. */
+  | { image: string }
+  /**
+   * SVG markup inlined in the tile. Its elements with class `mark-tile` and
+   * `mark-ink` take the theme's mark colours, so the mark follows the mode.
+   */
+  | { svg: string }
 
 export type SiteConfig = {
   title: string
