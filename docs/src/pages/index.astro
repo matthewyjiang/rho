@@ -1,0 +1,191 @@
+---
+// rho's homepage. Renders through StarlightPage so it gets the shared top bar
+// and working search; the splash template drops the sidebar. Facts come from
+// the README and crates/rho/Cargo.toml (version, licence).
+import fs from 'node:fs'
+import path from 'node:path'
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+import Hero from '../theme/landing/Hero.astro'
+import Shot from '../theme/landing/Shot.astro'
+import Section from '../theme/landing/Section.astro'
+import Points from '../theme/landing/Points.astro'
+import Split from '../theme/landing/Split.astro'
+import Paths from '../theme/landing/Paths.astro'
+import Install from '../theme/landing/Install.astro'
+import SiteFooter from '../theme/landing/SiteFooter.astro'
+import { siteHref } from '../theme/config'
+import { site } from '../site'
+
+const cargoToml = fs.readFileSync(path.resolve(import.meta.env.RHO_DOCS_DIR, '../crates/rho/Cargo.toml'), 'utf8')
+const field = (name: string) => {
+  const value = cargoToml.match(new RegExp(`^${name} = "(.+)"$`, 'm'))?.[1]
+  if (!value) throw new Error(`crates/rho/Cargo.toml has no ${name}`)
+  return value
+}
+const version = field('version')
+// `MIT AND Apache-2.0` in SPDX; either licence applies to readers.
+const licence = field('license').replace(' AND ', ' and ')
+const pitch = 'A fast Rust agent harness with a small footprint and opinionated defaults.'
+---
+
+<StarlightPage
+  frontmatter={{
+    title: site.title,
+    description: pitch,
+    template: 'splash',
+    pagefind: false,
+    editUrl: false,
+    lastUpdated: false,
+    prev: false,
+    next: false,
+    tableOfContents: false,
+  }}
+>
+  <div class="landing not-content">
+    <Hero
+      title={site.title}
+      pitch={pitch}
+      notice={{ tag: 'Rho 3', text: 'Sessions keep running after you quit', href: 'upgrading-to-3' }}
+      actions={[
+        { label: 'Get started', href: 'getting-started', kind: 'primary' },
+        { label: 'GitHub', href: site.repo, kind: 'ghost', icon: 'github' },
+      ]}
+      meta={[`v${version}`, 'macOS, Linux and Windows', licence]}
+      install="curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh"
+    />
+
+    <Shot
+      class="shot--hero"
+      eager
+      dark="assets/rho-ui-demo.svg"
+      light="assets/rho-ui-demo-light.svg"
+      width={1008}
+      height={868}
+      alt="Rho terminal UI showing a request-ID middleware edit with read, edit, and test tool cards"
+      caption="The interactive TUI after a request-ID middleware turn, captured from the PTY test harness."
+    />
+
+    <Section title="Why Rho">
+      <Points
+        items={[
+          { title: 'Native Rust CLI', body: 'Size-optimized release builds with a terminal-first interface.' },
+          {
+            title: 'Bring your own provider',
+            body: `OpenAI, Kimi, SpaceXSI, Anthropic, Gemini, Copilot, Ollama, Ollama Cloud, OpenRouter, and more. Use API keys or subscription plans. <a href="${siteHref('providers/')}">Providers</a>`,
+          },
+          {
+            title: 'Sessions outlive the terminal',
+            body: `Sessions run in a per-user background <a href="${siteHref('daemon')}">daemon</a>, so a turn keeps going after you quit the TUI. <code>rho --resume</code> reattaches to it.`,
+          },
+          {
+            title: 'Embeddable SDK',
+            body: `Build headless Rust agents with explicit providers, tools, sessions, and cancellation. <a href="${siteHref('sdk/')}">Rust SDK</a>`,
+          },
+        ]}
+      />
+    </Section>
+
+    <Section title="Orchestrate agents across providers" wide>
+      <Split
+        shot={{ dark: 'assets/subagent-panel.png', alt: 'Rho subagent panel listing delegated agent runs', width: 1400, height: 820 }}
+      >
+        <p>
+          Delegate work across providers, including <a href={siteHref('subagents/claude-cli')}>Claude Code agents</a> backed by your
+          Claude subscription.
+        </p>
+        <p>
+          Each agent can bind its own provider and model, while Rho keeps fan-out, attach, cancel, and the session tree.{' '}
+          <a href={siteHref('subagents')}>Set up agents</a>
+        </p>
+      </Split>
+    </Section>
+
+    <Section
+      title="Your tools, no setup"
+      lede="Rho comes with the developer tools you already use, integrated with no configuration."
+    >
+      <Points
+        items={[
+          {
+            title: 'Built-in RTK',
+            body: `When the <code>rtk</code> binary is on your PATH, Rho rewrites shell commands for you. No <code>rtk init</code>, no host hooks. <a href="${siteHref('integrations/rtk')}">RTK</a>`,
+          },
+          {
+            title: 'Built-in Herdr',
+            body: `Under Herdr, Rho reports agent state, restores sessions, and handles host image paste. No extra integration. <a href="${siteHref('integrations/herdr')}">Herdr</a>`,
+          },
+          {
+            title: 'Coding tools included',
+            body: 'Read, edit, search, shell, web, skills, and workflows ship with Rho. Install, sign in, work.',
+          },
+        ]}
+      />
+    </Section>
+
+    <Section title="Install" id="install">
+      <Install
+        name="rho-install"
+        tabs={[
+          { label: 'macOS and Linux', lines: ['curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh'] },
+          { label: 'Windows', lines: ['irm https://matthewyjiang.github.io/rho/install.ps1 | iex'] },
+          { label: 'Scoop', lines: ['scoop bucket add rho https://github.com/matthewyjiang/rho', 'scoop install rho'] },
+          {
+            label: 'Fedora',
+            lines: [
+              'sudo dnf config-manager addrepo --from-repofile=https://repo.matthewyjiang.com/mjiang-extras.repo',
+              'sudo dnf install rho-coding-agent',
+            ],
+          },
+          { label: 'Cargo', lines: ['cargo install rho-coding-agent'] },
+        ]}
+      >
+        Then run <code>rho</code>. <a href={siteHref('installation')}>Installation</a> covers every method, and
+        <a href={siteHref('authentication-and-models')}>Authentication and models</a> covers sign-in.
+      </Install>
+    </Section>
+
+    <Section title="Guides">
+      <Paths
+        items={[
+          { title: 'Install and first run', detail: 'Install, sign in, pick a model', href: 'getting-started' },
+          { title: 'Terminal UI', detail: 'Interactive TUI, inline shell, sessions', href: 'interactive-tui' },
+          { title: 'Automation and CI', detail: 'rho run, workflows, scripting', href: 'automation-cli' },
+          { title: 'Configure and extend', detail: 'Config, tools, skills, hooks, subagents, plugins', href: 'configuration' },
+          { title: 'Embed in Rust', detail: 'rho-sdk providers, tools, sessions, events', href: 'sdk/' },
+          { title: 'Contribute', detail: 'Development guide and changelogs', href: 'development' },
+        ]}
+      />
+    </Section>
+
+    <SiteFooter
+      columns={[
+        {
+          title: 'Start',
+          links: [
+            { label: 'Getting started', href: 'getting-started' },
+            { label: 'Installation', href: 'installation' },
+            { label: 'Providers', href: 'providers/' },
+          ],
+        },
+        {
+          title: 'Use',
+          links: [
+            { label: 'Interactive TUI', href: 'interactive-tui' },
+            { label: 'Workflows', href: 'workflows' },
+            { label: 'Configuration', href: 'configuration' },
+          ],
+        },
+        {
+          title: 'Project',
+          links: [
+            { label: 'Rust SDK', href: 'sdk/' },
+            { label: 'Changelog', href: 'changelog' },
+            { label: 'GitHub', href: site.repo },
+            { label: 'rho-ui', href: 'https://matthewyjiang.github.io/rho-ui/' },
+          ],
+        },
+      ]}
+      note={`Rho is open source under ${licence}.`}
+    />
+  </div>
+</StarlightPage>

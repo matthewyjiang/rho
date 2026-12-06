@@ -1,0 +1,21 @@
+---
+// Guide index: a row per reader path, linking into the docs.
+interface Props {
+  items: { title: string; detail: string; href: string }[]
+}
+import { siteHref } from '../config'
+---
+
+<ul class="paths">
+  {
+    Astro.props.items.map((p) => (
+      <li>
+        <a class="paths__row" href={siteHref(p.href)}>
+          <span class="paths__title">{p.title}</span>
+          <span class="paths__detail">{p.detail}</span>
+          <svg class="paths__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4 12.5 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </a>
+      </li>
+    ))
+  }
+</ul>

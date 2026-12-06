@@ -1,0 +1,18 @@
+---
+// A homepage section: heading, optional lede, then content.
+interface Props {
+  title: string
+  lede?: string
+  id?: string
+  wide?: boolean
+}
+const { title, lede, id, wide } = Astro.props
+---
+
+<section class:list={['sec', { 'sec--wide': wide }]} id={id}>
+  <header class="sec__head">
+    <h2 class="sec__title">{title}</h2>
+    {lede && <p class="sec__lede" set:html={lede} />}
+  </header>
+  <div class="sec__body"><slot /></div>
+</section>

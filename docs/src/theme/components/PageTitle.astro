@@ -1,0 +1,9 @@
+---
+// Starlight PageTitle override: the homepage (splash template) draws its own
+// wordmark heading, so it skips the default page title.
+import Default from '@astrojs/starlight/components/PageTitle.astro'
+
+const isLanding = Astro.locals.starlightRoute.entry.data.template === 'splash'
+---
+
+{!isLanding && <Default />}

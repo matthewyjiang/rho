@@ -1,107 +1,343 @@
 /*
-  Shared site styling: today's red accent and fonts on Starlight's defaults.
-  The theme PR replaces this with the new look.
-*/
+ * Aurora chrome and doc pages: base rules, pills, the frosted top bar,
+ * sidebar, content, tables, code, Mermaid and the faint glow behind doc pages.
+ * Colours come from tokens.css; the homepage pieces live in landing.css.
+ */
 
-:root {
-  --sl-font: 'Public Sans', ui-sans-serif, system-ui, sans-serif;
-  --sl-font-mono: 'Source Code Pro', ui-monospace, monospace;
-
-  /* Dark mode (Starlight's :root default) */
-  --sl-color-accent-low: #3a1412;
-  --sl-color-accent: #e63228;
-  --sl-color-accent-high: #ff8a82;
+html {
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';
+}
+::selection {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+* {
+  scrollbar-color: var(--line-strong) transparent;
 }
 
-:root[data-theme='light'] {
-  --sl-color-accent-low: #fbd9d6;
-  --sl-color-accent: #e63228;
-  --sl-color-accent-high: #8f1712;
+/* ---------- Shared controls ---------- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.5rem;
+  padding: 0 1.15rem;
+  border-radius: var(--r-pill);
+  font-size: 0.9rem;
+  font-weight: 550;
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+.pill svg {
+  width: 1rem;
+  height: 1rem;
+}
+.pill--sm {
+  height: 2rem;
+  padding: 0 0.9rem;
+  font-size: 0.82rem;
+}
+.pill--primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.pill--primary:hover {
+  background: var(--accent-hover);
+  color: var(--accent-ink);
+}
+.pill--ghost {
+  background: var(--pill-ghost-bg);
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+.pill--ghost:hover {
+  border-color: var(--fg-3);
+  color: var(--fg);
 }
 
-/* Mermaid diagrams, rendered in the browser by MarkdownContent.astro. */
+/* ---------- Top bar (Header override) ---------- */
+header.header {
+  background: var(--tb-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  border-bottom: 1px solid var(--tb-line);
+  padding-block: 0;
+}
+@media (max-width: 49.99rem) {
+  /* Header.astro reserves room for the menu button in its first row only,
+     so the second row (section links) gets the full width. */
+  :root[data-has-sidebar] header.header {
+    padding-inline-end: var(--sl-nav-pad-x);
+  }
+  .sl-menu-button {
+    top: calc((var(--tb-row) - var(--sl-menu-button-size)) / 2);
+  }
+}
+/* Sidebar menu button (mobile): match the top bar's quiet icon buttons. */
+.sl-menu-button,
+:root[data-theme='light'] .sl-menu-button {
+  background: transparent;
+  color: var(--tb-link);
+  box-shadow: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+}
+.sl-menu-button:has(~ :popover-open),
+:root[data-theme='light'] .sl-menu-button:has(~ :popover-open) {
+  background: var(--tb-active);
+  color: var(--fg);
+}
+site-search > button[data-open-modal] {
+  height: 2rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--search-bg);
+  color: var(--fg-2);
+  font-size: 0.82rem;
+  padding-inline: 0.75rem 0.4rem;
+  gap: 0.5rem;
+}
+site-search > button[data-open-modal]:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+site-search > button[data-open-modal] kbd {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  color: var(--fg-3);
+}
+@media (min-width: 50rem) {
+  site-search > button[data-open-modal] {
+    width: 13rem;
+    justify-content: flex-start;
+  }
+  site-search > button[data-open-modal] > kbd {
+    margin-inline-start: auto;
+  }
+}
+@media (max-width: 49.99rem) {
+  site-search > button[data-open-modal] {
+    border: 0;
+    background: transparent;
+    width: 2rem;
+    padding: 0;
+    justify-content: center;
+  }
+}
+site-search dialog {
+  border-radius: var(--r-panel);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-raised);
+}
+
+/* ---------- Doc pages ---------- */
+/* Solid behind the mobile menu; clear on wide screens so the glow shows. */
+.sidebar-pane {
+  background: var(--bg);
+}
+@media (min-width: 50rem) {
+  .sidebar-pane {
+    background: transparent;
+  }
+}
+.sidebar-content {
+  padding-top: 1.5rem;
+}
+.sidebar-content .top-level > li > details > summary .group-label > span,
+.sidebar-content .group-label .large {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--fg-3);
+}
+.sidebar-content a {
+  font-size: 0.875rem;
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.65rem;
+  color: var(--fg-2);
+}
+.sidebar-content a:hover {
+  color: var(--fg);
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover {
+  background: var(--side-active-bg);
+  color: var(--side-active-fg);
+  font-weight: 550;
+}
+.sidebar-content ul ul {
+  border-inline-start-color: var(--line);
+}
+
+.sl-markdown-content {
+  color: var(--fg-body);
+}
+.sl-markdown-content :is(h2, h3, h4) {
+  color: var(--fg);
+  letter-spacing: -0.02em;
+  font-weight: 640;
+}
+.sl-markdown-content h2 {
+  margin-top: 2.75rem;
+}
+h1#_top {
+  font-weight: 680;
+  letter-spacing: -0.035em;
+  color: var(--fg);
+}
+.sl-markdown-content a {
+  color: var(--fg);
+  text-decoration-color: var(--accent-line);
+  text-underline-offset: 0.2em;
+}
+.sl-markdown-content a:hover {
+  color: var(--accent-text);
+  text-decoration-color: var(--accent);
+}
+.sl-markdown-content code:not(:where(.not-content *, pre code)) {
+  border-radius: 0.35rem;
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.86em;
+}
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  overflow: hidden;
+  font-size: 0.9rem;
+}
+.sl-markdown-content :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0.6rem 0.9rem;
+}
+.sl-markdown-content tr:last-child td {
+  border-bottom: 0;
+}
+.sl-markdown-content th {
+  background: var(--surface);
+  color: var(--fg);
+  font-weight: 600;
+}
 .sl-markdown-content pre.mermaid {
   display: flex;
   justify-content: center;
-  padding: 1rem;
-  background: transparent;
-  border: 1px solid var(--sl-color-hairline);
-  overflow-x: auto;
+  padding: 1.5rem;
+  border-radius: var(--r-panel);
+  border: 1px solid var(--line);
+  background: var(--code-bg);
+}
+.expressive-code .frame {
+  --ec-brdCol: var(--line);
+}
+.expressive-code pre {
+  background: var(--code-bg) !important;
+  border-color: var(--line) !important;
+}
+.right-sidebar {
+  border-inline-start: 0;
+}
+.right-sidebar-panel h2 {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.right-sidebar-panel a {
+  color: var(--fg-2);
+  font-size: 0.83rem;
+}
+.right-sidebar-panel a[aria-current='true'] {
+  color: var(--accent-text);
+}
+mobile-starlight-toc nav {
+  background: var(--tb-bg);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border-color: var(--line);
+}
+.pagination-links a {
+  border-radius: var(--r-panel);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.pagination-links a:hover {
+  border-color: var(--line-strong);
 }
 
-/* Hide the diagram source until mermaid swaps in the SVG. */
-.sl-markdown-content pre.mermaid:not([data-rendered]) {
-  color: transparent;
-}
-
-.sl-markdown-content pre.mermaid svg {
+/* Mermaid: restyle the rendered SVG from the theme tokens so it follows both modes. */
+.sl-markdown-content .mermaid svg {
   max-width: 100%;
   height: auto;
 }
-
-/* Top nav (TopNav.astro): same links and menus as the old VitePress nav. */
-.rho-top-nav {
-  display: none;
-  gap: 1.25rem;
-  align-items: center;
-  font-size: var(--sl-text-sm);
+.sl-markdown-content pre.mermaid {
+  overflow-x: auto;
+}
+/* Hide the diagram source until MarkdownContent.astro swaps in the SVG. */
+.sl-markdown-content pre.mermaid:not([data-rendered]) {
+  color: transparent;
+}
+.mermaid :is(.node rect, .node polygon, .node path, rect.basic, .statediagram-state rect) {
+  fill: var(--bg-raised) !important;
+  stroke: var(--line-strong) !important;
+}
+.mermaid :is(.nodeLabel, .edgeLabel, .label, text, tspan, span, p) {
+  color: var(--fg-body) !important;
+  fill: var(--fg-body) !important;
+}
+.mermaid :is(.edgeLabel, .edgeLabel p, .edgeLabel span, .labelBkg) {
+  background: var(--bg) !important;
+  color: var(--fg-2) !important;
+}
+.mermaid .edgeLabel rect {
+  fill: var(--bg) !important;
+}
+.mermaid :is(.flowchart-link, .transition, path.relation, .edgePath path) {
+  stroke: var(--fg-3) !important;
+}
+.mermaid :is(marker path, .arrowheadPath, marker) {
+  fill: var(--fg-3) !important;
+  stroke: var(--fg-3) !important;
+}
+.mermaid :is(.state-start, .start-state, circle.state-start) {
+  fill: var(--fg) !important;
+  stroke: var(--fg) !important;
 }
 
-@media (min-width: 72rem) {
-  .rho-top-nav {
-    display: flex;
-  }
+/* Doc pages carry a faint wash of the same glow under the frosted bar. */
+body:not(:has(.landing))::before {
+  content: '';
+  position: fixed;
+  z-index: 0;
+  inset: -30vh -10vw auto;
+  height: 70vh;
+  background:
+    radial-gradient(closest-side at 28% 55%, color-mix(in srgb, var(--glow-a) 22%, transparent), transparent),
+    radial-gradient(closest-side at 78% 45%, color-mix(in srgb, var(--glow-b) 18%, transparent), transparent);
+  filter: blur(30px);
+  pointer-events: none;
 }
-
-.rho-top-nav a,
-.rho-top-nav summary {
-  color: var(--sl-color-gray-2);
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
+:root[data-theme='light'] body:not(:has(.landing))::before {
+  opacity: 0.7;
 }
-
-.rho-top-nav a:hover,
-.rho-top-nav summary:hover,
-.rho-top-nav a[aria-current='page'] {
-  color: var(--sl-color-white);
-}
-
-.rho-top-nav details {
+.page {
   position: relative;
-}
-
-.rho-top-nav summary {
-  list-style: none;
-}
-
-.rho-top-nav summary::-webkit-details-marker {
-  display: none;
-}
-
-.rho-top-nav summary::after {
-  content: ' ▾';
-  font-size: 0.75em;
-}
-
-.rho-top-nav details ul {
-  position: absolute;
-  top: calc(100% + 0.75rem);
-  left: -0.75rem;
-  z-index: 10;
-  min-width: 14rem;
-  max-height: 70vh;
-  overflow-y: auto;
-  margin: 0;
-  padding: 0.5rem 0;
-  list-style: none;
-  background: var(--sl-color-bg-nav);
-  border: 1px solid var(--sl-color-hairline-shade);
-  border-radius: 0.5rem;
-  box-shadow: var(--sl-shadow-md);
-}
-
-.rho-top-nav details li a {
-  display: block;
-  padding: 0.35rem 1rem;
+  z-index: 1;
 }

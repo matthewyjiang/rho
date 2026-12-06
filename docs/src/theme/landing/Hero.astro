@@ -1,0 +1,62 @@
+---
+// Homepage hero: ambient glow, mark tile, big centred wordmark, one-line pitch,
+// pill actions, a meta line, and an optional copyable install command.
+// Hrefs are site paths or absolute URLs (see ../config.ts).
+import Mark from '../components/Mark.astro'
+import CopyCommand from './CopyCommand.astro'
+import GitHubIcon from '../components/GitHubIcon.astro'
+import { siteHref } from '../config'
+
+export interface Action {
+  label: string
+  href: string
+  kind: 'primary' | 'ghost'
+  icon?: 'github' | 'arrow'
+}
+interface Props {
+  title: string
+  pitch: string
+  actions: Action[]
+  meta: string[]
+  install?: string
+  notice?: { tag: string; text: string; href: string }
+}
+const { title, pitch, actions, meta, install, notice } = Astro.props
+---
+
+<section class="hero">
+  <div class="glow" aria-hidden="true">
+    <span class="glow__a"></span><span class="glow__b"></span><span class="glow__c"></span>
+  </div>
+  <div class="hero__inner">
+    {
+      notice && (
+        <a class="notice" href={siteHref(notice.href)}>
+          <span class="notice__tag">{notice.tag}</span>
+          <span class="notice__text">{notice.text}</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </a>
+      )
+    }
+    <Mark size="lg" />
+    <h1 class="hero__title">{title}</h1>
+    <p class="hero__pitch">{pitch}</p>
+    <div class="hero__actions">
+      {
+        actions.map((a) => (
+          <a class:list={['pill', `pill--${a.kind}`]} href={siteHref(a.href)}>
+            {a.icon === 'github' && <GitHubIcon />}
+            {a.label}
+            {a.icon === 'arrow' && (
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4 12.5 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            )}
+          </a>
+        ))
+      }
+    </div>
+    <p class="hero__meta">
+      {meta.map((m, i) => <span class:list={{ 'hero__meta-lead': i === 0 }}>{m}</span>)}
+    </p>
+    {install && <div class="hero__install"><CopyCommand cmd={install} /></div>}
+  </div>
+</section>

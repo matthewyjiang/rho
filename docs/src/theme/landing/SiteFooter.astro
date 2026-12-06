@@ -1,0 +1,26 @@
+---
+// Homepage footer: columns of links and a licence line.
+interface Props {
+  columns: { title: string; links: { label: string; href: string }[] }[]
+  note: string
+}
+import { siteHref } from '../config'
+---
+
+<footer class="foot">
+  <div class="foot__cols">
+    {
+      Astro.props.columns.map((c) => (
+        <div class="foot__col">
+          <h2 class="foot__title">{c.title}</h2>
+          <ul>
+            {c.links.map((l) => (
+              <li><a href={siteHref(l.href)}>{l.label}</a></li>
+            ))}
+          </ul>
+        </div>
+      ))
+    }
+  </div>
+  <p class="foot__note">{Astro.props.note}</p>
+</footer>

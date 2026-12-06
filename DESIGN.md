@@ -1,315 +1,326 @@
 ---
 name: Rho Docs
-description: Print-specimen docs for a lightweight Rust agent harness — newsprint, rich black, one synthetic red.
+description: Aurora - a dark-led docs theme with a soft colour glow behind a big centred wordmark, shared by the rho and rho-ui sites.
 colors:
-  newsprint: "#f2efe6"
-  ink: "#121212"
-  ink-soft: "#3a3834"
-  accent: "#e63228"
-  accent-deep: "#c41f1a"
-  accent-bright: "#ff4d42"
-  ink-plate: "#121212"
-  ink-plate-fg: "#f2efe6"
-  code-block-light: "#f3f0e6"
-  tip: "#0b6e4f"
-  tip-dark: "#3ecf8e"
-  warning: "#9a6700"
-  dark-newsprint: "#121110"
-  dark-ink: "#f0ebe1"
-  dark-ink-soft: "#c2bbb0"
-  dark-accent: "#ff5a4f"
-  dark-accent-deep: "#e63228"
-  dark-ink-plate: "#050505"
-  dark-code-block: "#0a0908"
+  bg: "#0c0b0f"
+  bg-raised: "#17161c"
+  fg: "#f5f3f0"
+  fg-body: "#d9d6d2"
+  fg-2: "#aaa6a1"
+  fg-3: "#8a8681"
+  line: "rgba(255, 255, 255, 0.08)"
+  line-strong: "rgba(255, 255, 255, 0.16)"
+  surface: "rgba(255, 255, 255, 0.05)"
+  accent: "#ff6b5e"
+  accent-hover: "#ff8579"
+  accent-ink: "#1f0906"
+  accent-text: "#ff9086"
+  glow-violet: "#6d5dfc"
+  glow-amber: "#ffb36b"
+  topbar: "rgba(12, 11, 15, 0.55)"
+  mark-tile: "#f5f3f0"
   proof-plate: "#0d1117"
-  proof-plate-light: "#ffffff"
-  white: "#ffffff"
-  white-short: "#fff"
+  light-bg: "#faf8f5"
+  light-bg-raised: "#ffffff"
+  light-fg: "#16141a"
+  light-fg-body: "#2e2b33"
+  light-fg-2: "#5a5660"
+  light-fg-3: "#6d6973"
+  light-accent: "#e5463a"
+  light-accent-hover: "#cf3a2f"
+  light-accent-ink: "#ffffff"
+  light-accent-text: "#c3362b"
+  light-glow-violet: "#8c80ff"
+  light-glow-amber: "#ffc38a"
+  light-topbar: "rgba(250, 248, 245, 0.62)"
+  light-mark-tile: "#16141a"
+  light-proof-plate: "#ffffff"
 typography:
-  display:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontWeight: 700
-    letterSpacing: "-0.025em"
-    lineHeight: 1.2
+  wordmark:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(4.75rem, 14vw, 9.5rem)"
+    fontWeight: 640
+    letterSpacing: "-0.04em"
+    lineHeight: 0.95
+  section-title:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(1.6rem, 3vw, 2.2rem)"
+    fontWeight: 650
+    letterSpacing: "-0.03em"
+    lineHeight: 1.15
+  doc-h1:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(2rem, 3.4vw, 2.6rem)"
+    fontWeight: 680
+    letterSpacing: "-0.035em"
+  doc-h2:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.5rem"
+    fontWeight: 640
+    letterSpacing: "-0.02em"
   body:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.02rem"
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1rem"
     fontWeight: 400
     lineHeight: 1.7
-  mono:
-    fontFamily: "Source Code Pro, ui-monospace, monospace"
-    fontWeight: 500
-  glyph:
-    fontFamily: "ui-sans-serif, system-ui, Segoe UI, Helvetica Neue, Arial, sans-serif"
-    fontWeight: 700
-  home-lede:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "clamp(1.45rem, 2.6vw, 2.05rem)"
-    fontWeight: 700
-    letterSpacing: "-0.025em"
-    lineHeight: 1.18
-  doc-h1:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "clamp(1.85rem, 3vw, 2.35rem)"
-    fontWeight: 700
-    letterSpacing: "-0.025em"
-    lineHeight: 1.2
-  doc-h2:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.35rem"
-    fontWeight: 700
-  doc-h3:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.12rem"
-    fontWeight: 700
-  home-h2:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "clamp(1.25rem, 2vw, 1.5rem)"
-    fontWeight: 700
-  wordmark-sm:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.05rem"
-    fontWeight: 700
-  wordmark-md:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.35rem"
-    fontWeight: 700
-  wordmark-lg:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "clamp(2.4rem, 6vw, 4rem)"
-    fontWeight: 700
-  wordmark-xl:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "clamp(2.75rem, 7vw, 5rem)"
-    fontWeight: 700
-  label:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.8rem"
-    fontWeight: 700
-    letterSpacing: "0.04em"
-  label-menu:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.72rem"
-    fontWeight: 700
-    letterSpacing: "0.04em"
+    fontFeature: "'cv11', 'ss01', 'ss03'"
+  pitch:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "clamp(1.02rem, 1.6vw, 1.15rem)"
+    lineHeight: 1.55
   nav:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.92rem"
-    fontWeight: 600
-  nav-screen:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 600
-  button:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.95rem"
-    fontWeight: 600
-  search:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.88rem"
-    fontWeight: 600
-  caption:
-    fontFamily: "Source Code Pro, ui-monospace, monospace"
-    fontSize: "0.78rem"
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.875rem"
     fontWeight: 500
-  kbd:
-    fontFamily: "Source Code Pro, ui-monospace, monospace"
-    fontSize: "0.72rem"
+  label:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.75rem"
     fontWeight: 600
-  path-detail:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.92rem"
-    fontWeight: 400
-  menu-link:
-    fontFamily: "Public Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.9rem"
-    fontWeight: 500
-  code-inline:
-    fontFamily: "Source Code Pro, ui-monospace, monospace"
-    fontSize: "0.9em"
-    fontWeight: 500
-  code-block:
-    fontFamily: "Source Code Pro, ui-monospace, monospace"
-    fontSize: "0.88em"
-    fontWeight: 400
-  install-code:
-    fontFamily: "Source Code Pro, ui-monospace, monospace"
-    fontSize: "clamp(0.72rem, 1.65vw, 0.86rem)"
-    fontWeight: 500
+  meta:
+    fontFamily: "Inter Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.8rem"
+  mono:
+    fontFamily: "JetBrains Mono Variable, ui-monospace, monospace"
+    fontSize: "0.86em"
 rounded:
-  none: "0px"
+  pill: "999px"
+  panel: "14px"
+  tile: "18px"
+  chip: "0.35rem"
 spacing:
-  rule: "1px"
-  home-max: "1120px"
-  layout-max: "1480px"
-  section-y: "2.25rem"
-  path-pad: "1rem"
+  topbar: "3.75rem"
+  topbar-row-mobile: "3.5rem"
+  content: "46rem"
+  sidebar: "17.5rem"
+  home-max: "64rem"
+  section-y: "7rem"
 components:
-  button-primary:
+  pill-primary:
     backgroundColor: "{colors.accent}"
-    textColor: "{colors.white}"
-    rounded: "{rounded.none}"
-    padding: "0.65rem 1.15rem"
-    height: "2.75rem"
-  button-primary-hover:
-    backgroundColor: "{colors.accent-deep}"
-    textColor: "{colors.white}"
-    rounded: "{rounded.none}"
-  button-alt:
-    backgroundColor: "transparent"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-    padding: "0.65rem 1.15rem"
-    height: "2.75rem"
-  button-alt-hover:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.newsprint}"
-    rounded: "{rounded.none}"
-  code-fence:
-    backgroundColor: "{colors.code-block-light}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-  proof-plate:
+    textColor: "{colors.accent-ink}"
+    rounded: "{rounded.pill}"
+    height: "2.5rem"
+    padding: "0 1.15rem"
+  pill-primary-hover:
+    backgroundColor: "{colors.accent-hover}"
+    textColor: "{colors.accent-ink}"
+  pill-ghost:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.fg}"
+    rounded: "{rounded.pill}"
+    height: "2.5rem"
+  pill-small:
+    rounded: "{rounded.pill}"
+    height: "2rem"
+    padding: "0 0.9rem"
+  topbar:
+    backgroundColor: "{colors.topbar}"
+    height: "{spacing.topbar}"
+  topbar-link:
+    textColor: "{colors.fg-2}"
+    typography: "{typography.nav}"
+    rounded: "{rounded.pill}"
+    padding: "0.375rem 0.625rem"
+  mark-tile:
+    backgroundColor: "{colors.mark-tile}"
+    textColor: "{colors.bg}"
+    rounded: "{rounded.tile}"
+    size: "4.25rem"
+  copy-command:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.fg}"
+    rounded: "{rounded.pill}"
+  panel:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.panel}"
+  proof-frame:
     backgroundColor: "{colors.proof-plate}"
-    rounded: "{rounded.none}"
-  path-row:
-    textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-    padding: "1rem 0"
+    rounded: "{rounded.panel}"
 ---
 
 # Design System: Rho Docs
 
 ## Overview
 
-**Creative North Star: "Print Specimen"**
+**Creative North Star: "Aurora"**
 
-Rho’s documentation site is a type specimen for a native binary — not a SaaS marketing page. Surfaces read like newsprint laid out with hairline rules, rich black ink, and a single synthetic red used sparingly for status and action. The home page is a first viewport of proof: large wordmark, job line, install command as a code plate, dual actions, and a terminal TUI capture. Interior pages stay calm enough to read for a long time while still belonging to the same sheet.
+A dark room with a soft light behind the name. The homepage opens on a big
+centred wordmark with three blurred colour blobs (the accent, a violet, an
+amber) drifting slowly behind it, a one-line pitch, two small pill buttons and
+a quiet meta line (version, platforms, licence). The real product sits right
+under the fold: the terminal UI captured from the PTY test harness, in a
+rounded frame that the glow spills onto. Doc pages keep only a faint wash of
+the same light under a frosted top bar, so long reading stays calm.
 
-Personality is direct and technical. Density is measured: tight within a group, generous between sections, no soft glass, no gradient theater. Light and dark are both first-class; dark is charcoal newsprint with lifted red, not a pure OLED invert.
+Dark leads. A first-time visitor gets dark mode whatever their system says;
+the toggle in the top bar switches to light and remembers it. Light mode keeps
+the same geometry on warm paper, with a weaker glow.
+
+The theme is shared. Both docs sites (rho and rho-ui) run Astro + Starlight
+and look the same; only their content differs. rho holds the canonical theme
+in `docs/src/theme/`; rho-ui copies that folder byte for byte (its
+`docs/src/theme/SOURCE.md` names the rho commit, and a sync script refreshes
+it). Nothing in the theme names a site. A site hands it data through
+`docs/src/site.ts` (`SiteConfig` in `docs/src/theme/config.ts`): title, repo,
+mark, top-bar links, the primary pill. Sidebars, homepage content, site config
+and logos stay outside the theme.
 
 **Key Characteristics:**
-- Newsprint ground + rich black ink + one synthetic red
-- Square corners everywhere (radius 0)
-- Hairline rules and ink underlines instead of shadows
-- Public Sans for UI/body; Source Code Pro for code
-- Proof lives in theme-matched terminal plates (dark + light SVG captures), not lifestyle imagery
-- VitePress default theme extended — identity in tokens and chrome, not a from-scratch app shell
+- Near-black ground, one coral accent, glow in three hues behind the hero only
+- Inter for everything readable, JetBrains Mono for code and commands
+- Pills for actions and links in the top bar; 14px panels for code, tables, captures
+- Frosted, translucent top bar on every page, homepage included
+- Proof by real captures (PTY harness SVGs, screenshots), never illustrations
+- Same accent on both sites; rho-ui has no colour of its own
 
 ## Colors
 
-A warm paper field with near-black ink and a single signal red. Semantic greens/ambers exist only for tip/warning callouts.
+Warm near-black and warm off-white grounds, soft text greys, and one coral
+accent. Glow colours exist only to light the hero.
 
 ### Primary
-- **Specimen Red** (`#e63228` / dark `#ff5a4f`): Primary actions, active nav, focus rings, wordmark ρ glyph. Rarity is the point.
-- **Specimen Red Deep** (`#c41f1a` / dark `#e63228`): Hover/active deepen of the accent.
+- **Coral** (`#ff6b5e` dark / `#e5463a` light): primary pill, focus rings, the
+  `$` prompt, current table-of-contents entry, link underlines (at 50%). Its
+  text variant (`#ff9086` / `#c3362b`) is for accent text on the ground, where
+  the fill colour would fail contrast.
+
+### Glow
+- **Coral, Violet** (`#6d5dfc` / `#8c80ff`) and **Amber** (`#ffb36b` /
+  `#ffc38a`): the three hero blobs. Opacity 0.55 in dark, 0.32 in light; amber
+  runs at a little over half that.
 
 ### Neutral
-- **Newsprint** (`#f2efe6` / dark `#121110`): Page background.
-- **Ink** (`#121212` / dark `#f0ebe1`): Primary text, heavy rules, alt-button hover fill.
-- **Ink Soft** (`#3a3834` / dark `#c2bbb0`): Secondary text, captions, sidebar section labels.
-- **Ink Plate** (`#121212` fg `#f2efe6`): Reserved for inverted specimen blocks when needed.
-- **Code Block Light** (`#f3f0e6`): Light-mode fence plate (keeps Shiki light tokens contrasted).
-- **Code Block Dark** (`#0a0908`): Dark-mode fence plate.
-- **Proof Plate** (`#0d1117` dark / `#ffffff` light): Terminal capture frame behind the TUI SVG.
+- **Ground** (`#0c0b0f` / `#faf8f5`) and **Raised** (`#17161c` / `#ffffff`):
+  page and dialogs.
+- **Text** in four steps: `fg` for headings and current items, `fg-body` for
+  reading copy, `fg-2` for secondary text and nav, `fg-3` for labels and meta.
+- **Lines and surfaces** are white (dark) or ink (light) at low alpha, so they
+  sit on the glow without muddy boxes.
+- **Proof plate** (`#0d1117` / `#ffffff`): the frame behind the terminal
+  capture, matching the SVG's own background.
 
 ### Named Rules
-**The One Red Rule.** Synthetic red is the only brand chroma on chrome and actions. Do not introduce a second brand hue for links, charts, or decoration.
+**The One Accent Rule.** Coral is the only brand colour on chrome and actions,
+on both sites. Do not add a second brand hue, per-site accents or rainbow
+badges.
 
-**The Paper Rule.** Backgrounds stay newsprint (or charcoal newsprint). Do not drift to pure white, pure black, or cool gray SaaS surfaces.
+**The Glow Lives Up Top Rule.** Full glow belongs to the homepage hero and the
+capture under it. Doc pages get one faint, fixed wash (two radial gradients at
+about 20%) under the top bar. No glow on cards, buttons, text or sidebars.
 
 ## Typography
 
-**Display Font:** Public Sans (ui-sans-serif, system-ui)
-**Body Font:** Public Sans (ui-sans-serif, system-ui)
-**Mono Font:** Source Code Pro (ui-monospace, monospace)
-
-**Character:** Industrial grotesque clarity — self-hosted, no Inter, no system-display costume. Open features `ss01` and `cv11` stay on for body UI. The ρ glyph in the wordmark uses a system UI sans because Public Sans is Latin-only.
+**Sans:** Inter Variable (self-hosted via fontsource), features `cv11`,
+`ss01`, `ss03`.
+**Mono:** JetBrains Mono Variable, for code, inline code, the install command
+and kbd keys.
 
 ### Hierarchy
-- **Home wordmark** (700, clamp 2.75rem–5rem, tight tracking): ρ + Rho lockup.
-- **Home lede** (700, clamp 1.45rem–2.05rem, ~16em max, balanced wrap): Job line under the mark.
-- **Doc H1** (700, clamp 1.85rem–2.35rem, ink underline rule beneath): Page title.
-- **Doc H2** (700, 1.35rem, hairline rule above): Section starts.
-- **Body** (400, 1.02rem / 1.7, measure guided toward ~72ch): Reading copy.
-- **Label** (700, ~0.8rem, +0.04em, uppercase): Sidebar section heads, menu group titles.
-- **Mono** (500–600, Source Code Pro): Fences, inline code, proof captions, kbd keys.
+- **Wordmark** (640, up to 9.5rem, -0.04em, line-height 0.95): the site name
+  on the homepage, under the mark tile.
+- **Section title** (650, up to 2.2rem, -0.03em, balanced wrap): homepage
+  sections, centred.
+- **Doc H1** (680, up to 2.6rem, -0.035em), **H2** (640, 1.5rem, -0.02em),
+  **H3** (1.2rem).
+- **Body** (400, 1rem, line-height 1.7, 46rem column).
+- **Pitch** (up to 1.15rem, `fg-2`, max 34rem, balanced wrap).
+- **Label** (600, 0.75rem, `fg-3`, sentence case): sidebar groups, "On this
+  page", footer column heads.
+- **Meta** (0.8rem, `fg-3`, dot separators; the version leads in 600 with
+  tabular numbers).
 
 ### Named Rules
-**The No-Costume Mono Rule.** Monospace is for code, data, and measurement captions — never for marketing headlines.
-
-**The Tracking Floor.** Letter-spacing does not go tighter than about -0.03em on UI type; display stays near -0.025em.
+**The Mono Is For Code Rule.** Monospace marks things you type or read from a
+terminal. Never use it for headings or marketing lines.
 
 ## Layout
 
-VitePress shell with a custom full-bleed home (`layout: page`). Content max for home bands is **1120px**; global VP layout max is **1480px**. Home hero becomes two columns from **900px** (copy | proof). Guide paths become two columns from **720px**. Docs sidebar and outline follow VP breakpoints (~960px+).
-
-Spacing rhythm: section padding ~2.25–3.25rem vertical; path rows 1rem vertical with hairline separators; groups tight, bands separated by full-width rules. Body paragraphs prefer a readable measure; tables and fences may span the content column.
+- Top bar: 3.75rem, full width. Brand, section links, then search, toggle,
+  GitHub and the primary pill on the right. Below 50rem it becomes two rows:
+  brand, icons and the pill on a 3.5rem first row, the section links on a
+  second row that scrolls sideways if a site ever has too many. Every link
+  stays reachable at 390px. `--sl-nav-height` grows to match, so Starlight's
+  sidebar, mobile table of contents and page offset follow.
+- Homepage: hero at least `min(56rem, 92vh)` tall, content centred; the proof
+  capture overlaps the hero by 5rem, max 68rem wide. Sections are max 64rem,
+  7rem apart, titles centred (a `wide` section starts left for text beside a
+  capture).
+- Doc pages: Starlight's three columns. 17.5rem sidebar, 46rem content, table
+  of contents on the right from Starlight's breakpoints.
 
 ## Elevation & Depth
 
-**Flat by default.** Depth is ink, not shadow: 1px hairline borders, solid nav (never translucent), tonal soft fills for code chips and search selection. No drop shadows on cards, menus, or fences.
-
-### Named Rules
-**The No-Glass Rule.** No backdrop blur, no frosted nav over scrolling content. Nav is opaque newsprint/charcoal always.
-
-**The Hairline Rule.** Separation is a 1px rule at ~12–16% ink — not a soft gray card edge and not a colored left bar.
+Depth comes from light and translucency, not stacked shadows.
+- The top bar and mobile table of contents are translucent ground with
+  `backdrop-filter: blur(18px) saturate(1.5)` and a hairline under them.
+- The proof capture and the hero mark tile carry one long soft shadow each;
+  nothing else does. Cards, pagination and code blocks are flat with hairlines.
+- The glow is a separate layer behind content (`z-index: -1` on the hero; a
+  fixed `body::before` on doc pages under the page frame).
 
 ## Shapes
 
-**Radius is zero** across buttons, fences, search, menus, images, pagers, and appearance strips. The only intentional round control is the small appearance *switch* thumb (native toggle affordance). Borders are 1px; proof and terminal imagery sit in hard rectangular plates.
+- **Pills** (fully round) for actions, top-bar links, the search box, the
+  install command, install tabs and the toggle.
+- **Panels** (14px) for code blocks, tables, Mermaid diagrams, captures,
+  pagination links and the search dialog.
+- **Tiles** (18px; about 8px at top-bar size) for the site mark.
+- **Chips** (0.35rem) for inline code.
+- Borders are 1px hairlines at low alpha.
 
 ## Components
 
-### Buttons
-- **Shape:** Square (`border-radius: 0`), min-height 2.75rem, display face weight 600.
-- **Primary:** Specimen red fill, white label; hover deepens to accent-deep.
-- **Alt / secondary:** Transparent with ink border; hover inverts to ink fill + newsprint text.
-- **Focus:** 2px specimen-red outline, 2px offset (global `:focus-visible`).
+### Top bar (`components/Header.astro`)
+Starlight Header override used on every page. Section links are pills that
+fill faintly on hover; the current section (longest matching page-id prefix
+from the site config) keeps that fill. Search is Starlight's own Pagefind
+search, restyled as a pill with its shortcut, shrinking to an icon below
+50rem. The theme toggle is a two-state moon/sun button (`ThemeToggle.astro`,
+replacing Starlight's three-way select). One primary pill ends the bar.
 
-### Code fences
-- Square plate, 1px ink-tinted border, theme-matched block background.
-- Copy control is square and icon-only on success — no expanding “Copied!” pill.
-- Home install fence reuses VP fence markup so copy behavior stays native.
+### Theme
+`ThemeProvider.astro` sets `data-theme` before first paint: the stored choice
+if it is `light`, else dark. No flash, no system preference.
 
-### Proof plate
-- Hard ink border; dark well `#0d1117` or light well `#ffffff` from the matching SVG; linked to Interactive TUI docs.
-- Mono caption under the frame (“Interactive TUI”).
+### Hero (`landing/Hero.astro`)
+Optional notice pill (accent tag plus a short line), mark tile, wordmark,
+pitch, pill actions, meta line, then the copyable install command (mono, `$`
+prompt in accent, copy button). The glow blobs drift over 26 seconds and stop
+under `prefers-reduced-motion`.
 
-### Path list (home Guides)
-- Rule-separated rows, not cards: title + detail + red arrow.
-- Hover shifts title to specimen red; no fill flash, no shadow.
+### Captures (`landing/Shot.astro`, `landing/Split.astro`)
+Real captures in a 14px frame with a hairline and one soft shadow. When a
+light capture exists it swaps in with the mode. Captions are small, `fg-3`,
+centred.
 
-### Navigation
-- Solid newsprint bar, hairline bottom rule, wordmark mark + SR title.
-- Active items and outline links use specimen red.
-- Sidebar level-0 labels are uppercase specimen labels; level-1+ are sentence case.
-- Desktop flyouts and mobile nav screen: square plates, hairline borders, no soft shadow.
-- Search trigger: square bordered control with mono ⌘K keys.
-
-### Wordmark
-- ρ (accent) + “Rho” (ink). Sizes: sm (nav), md, lg, xl (home).
-- `decorative` mode for nav (parent owns the accessible name); labeled mode for home `<h1>`.
+### Homepage blocks
+`Section` (title, optional lede), `Points` (bold lead-in plus one or two
+sentences, two columns from 44rem), `Install` (CSS-only tabs over copyable
+command panels), `Paths` (hairline-separated guide rows with an arrow that
+nudges on hover) and `SiteFooter` (link columns and a licence line).
 
 ### Doc chrome
-- H1 sits on a heavy ink underline; H2 opens with a hairline rule above.
-- Inline code: square chip, hairline border, soft ink wash.
-- Tables: hairline grid, slightly inked header row, subtle zebra.
-- Pagers: square bordered links; title in display face.
+Sidebar links are 0.875rem `fg-2` with a soft filled pill for the current
+page; group labels use the label style. Links in content are `fg` with an
+accent underline that strengthens on hover. Tables sit in a 14px panel with a
+filled header row. Code blocks use Expressive Code with GitHub dark/light
+themes on the theme's code background. Mermaid diagrams render in the browser
+(`MarkdownContent.astro`), re-render on toggle, and `theme.css` repaints
+nodes, labels and edges from the tokens so both modes match.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep corners at 0px and separate regions with hairline rules.
-- **Do** use specimen red only for primary action, active state, focus, and the ρ glyph.
-- **Do** ship light and dark with the same geometry; only ink/paper/accent shift.
-- **Do** put product proof in theme-matched terminal plates (SVG/PNG captures), not stock illustration.
-- **Do** prefer VitePress structural components restyled with tokens over one-off card grids.
+- **Do** keep everything shared in `docs/src/theme/` and pass site differences
+  in through `SiteConfig`. Change the theme in rho, then sync rho-ui.
+- **Do** keep dark as the default and make every change work in both modes.
+- **Do** use real captures: regenerate the TUI plate with
+  `scripts/check_docs_ui_demo.sh --write`.
+- **Do** keep the top bar usable at 390px; check that nothing overflows.
 
 ### Don't:
-- **Don't** introduce rounded SaaS chrome, glass blur, gradient text, or soft multi-shadow cards.
-- **Don't** add a second brand color or rainbow provider badges as identity.
-- **Don't** use monospace for marketing headlines or section titles.
-- **Don't** invent metrics, customers, or competitive claims in the UI.
-- **Don't** lock the site to dark-only or light-only.
-- **Don't** replace factual doc copy during visual work without an explicit content edit.
+- **Don't** put glow anywhere but the hero and the faint doc-page wash.
+- **Don't** add a second accent, per-site colours, gradient text or glass cards.
+- **Don't** use monospace for headings or pitch lines.
+- **Don't** name a site, its pages or its colours inside `docs/src/theme/`.
+- **Don't** invent metrics, testimonials or claims in homepage copy.

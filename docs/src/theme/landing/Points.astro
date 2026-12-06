@@ -1,0 +1,18 @@
+---
+// A list of short claims, each a bold lead-in and one or two sentences.
+// Body strings may hold inline links and <code>.
+interface Props {
+  items: { title: string; body: string }[]
+}
+---
+
+<ul class="points">
+  {
+    Astro.props.items.map((it) => (
+      <li class="points__item">
+        <h3 class="points__title">{it.title}</h3>
+        <p class="points__body" set:html={it.body} />
+      </li>
+    ))
+  }
+</ul>

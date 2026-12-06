@@ -1,4 +1,5 @@
-// Rho's sidebar and top nav. Links are site paths without the `/rho` base.
+// Rho's sidebar. Links are site paths without the `/rho` base. The top bar's
+// section links live in src/site.ts.
 //
 // Starlight has one sidebar, but the site shows two: the SDK sidebar on
 // `/sdk/` pages and the app sidebar everywhere else. Both go to Starlight as
@@ -227,38 +228,3 @@ export function sidebarHalf<T>(entries: T[], pageId: string): T[] {
   const sdk = pageId === 'sdk' || pageId.startsWith('sdk/')
   return sdk ? entries.slice(appSidebar.length) : entries.slice(0, appSidebar.length)
 }
-
-export type NavItem = Link | { label: string; items: Link[] }
-
-export const topNav: NavItem[] = [
-  { label: 'Getting started', link: '/getting-started' },
-  {
-    label: 'Guide',
-    items: [
-      { label: 'Interactive TUI', link: '/interactive-tui' },
-      { label: 'Automation and CLI', link: '/automation-cli' },
-      { label: 'Workflows', link: '/workflows' },
-      { label: 'Configuration', link: '/configuration' },
-      { label: 'Tools and workspace', link: '/tools-workspace' },
-      { label: 'Subagents', link: '/subagents' },
-      { label: 'Sessions', link: '/sessions' },
-      { label: 'Integrations', link: '/integrations' },
-    ],
-  },
-  {
-    label: 'Providers',
-    items: [
-      { label: 'Authentication and models', link: '/authentication-and-models' },
-      { label: 'Provider index', link: '/providers/' },
-      ...providerItems,
-    ],
-  },
-  { label: 'Rust SDK', link: '/sdk/' },
-  {
-    label: 'Changelog',
-    items: [
-      { label: 'App changelog', link: '/changelog' },
-      { label: 'SDK changelog', link: '/sdk/changelog' },
-    ],
-  },
-]
