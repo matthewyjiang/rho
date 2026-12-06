@@ -438,6 +438,8 @@ pub(super) struct ToolEntry {
     /// through [`Self::new`] drops it automatically.
     pub(in crate::tui) presentation: rho_protocol::display::Presentation,
     pub(in crate::tui) expanded: bool,
+    /// How a notification card shows while collapsed.
+    pub(in crate::tui) fold: CardFold,
     pub(in crate::tui) image: Option<FeedImage>,
     /// Wall clock for live shell elapsed (`timeout … · 1.2s`) while a shell
     /// call runs. Set when a tool starts running; preserved across card
@@ -452,6 +454,7 @@ impl Clone for ToolEntry {
         Self {
             presentation: self.presentation.clone(),
             expanded: self.expanded,
+            fold: self.fold,
             image: self.image.clone(),
             started_at: self.started_at,
             render_cache: None,
@@ -477,11 +480,29 @@ impl ToolEntry {
         Self {
             presentation: presentation.into(),
             expanded,
+            fold: CardFold::Preview,
             image,
             started_at,
             render_cache: None,
         }
     }
+
+    /// The entry, its notification card showing as `fold` says while
+    /// collapsed.
+    pub(in crate::tui) fn folded(mut self, fold: CardFold) -> Self {
+        self.fold = fold;
+        self
+    }
+}
+
+/// How a collapsed notification card shows; expanded, it shows whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum CardFold {
+    /// Its routing, and its body up to the preview budget.
+    Preview,
+    /// Its title alone, on one line, as a message relayed into the
+    /// conversation shows ([`super::sent_message`]).
+    Line,
 }
 
 #[derive(Clone, Debug)]

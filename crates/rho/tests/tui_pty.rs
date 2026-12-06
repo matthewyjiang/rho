@@ -1549,6 +1549,15 @@ fn daemon_restart_keeps_the_tui_following_its_session() {
     assert_pass("daemon_restart");
 }
 
+// Covers: a steer another session sends shows as a one-line card naming
+// its sender, expandable, live and on replay, and rho's restart turn as the
+// notice live clients see, also when the session is resumed.
+// Owner: interactive TUI as a daemon client (message origins)
+#[test]
+fn message_origins_show_who_wrote_a_message() {
+    assert_pass("message_origins");
+}
+
 // Covers: a TUI whose daemon is another build of its protocol version says
 // so at launch, with what `rho daemon restart` would interrupt (#1776).
 // Owner: interactive TUI as a daemon client

@@ -603,7 +603,7 @@ impl DaemonSession {
                 return;
             };
             match next {
-                Some(Routed::Event { seq, event }) => {
+                Some(Routed::Event { seq, event, origin }) => {
                     let part = attachment.position.observe(seq);
                     match &event {
                         rho_protocol::SessionEvent::TitleChanged { .. } => attachment.saved = true,
@@ -612,7 +612,7 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    views.extend(attachment.events.map(event));
+                    views.extend(attachment.events.map(event, origin));
                     if let Part::Replayed { left: 0, .. } = part {
                         views.extend(attachment.events.end_replay());
                     }

@@ -95,6 +95,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_restart::run(runner);
     }
     #[cfg(unix)]
+    if name == super::message_origins::SCENARIO.id {
+        return super::message_origins::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_build_skew::SCENARIO.id {
         return super::daemon_build_skew::run(runner);
     }
