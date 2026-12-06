@@ -332,9 +332,14 @@ async fn issue_pairing(
             setup_service::log_location(service, home)
         )
     })?;
-    let machine = gethostname::gethostname().to_string_lossy().into_owned();
-    let machine = machine.split('.').next().unwrap_or_default().to_owned();
-    println!("{}", Pairing::new(target.url.clone(), token, machine));
+    println!(
+        "{}",
+        Pairing::new(
+            target.url.clone(),
+            token,
+            super::device_pair::machine_name()
+        )
+    );
     Ok(())
 }
 
