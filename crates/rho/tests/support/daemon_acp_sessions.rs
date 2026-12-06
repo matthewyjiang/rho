@@ -1473,7 +1473,8 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
 // Covers: a new session on a runtime whose program the client's machine
 // lacks, asked for by `runtime` or by the runtime's built-in `agent`, is
 // refused at once, with the reason the runtime list gives, and leaves no
-// job, rather than opening and failing its first turn.
+// job, rather than opening and failing its first turn. The reason says the
+// program was looked for on the PATH the client sent.
 // Owner: daemon session open (sessions/new.rs), with runtimes.rs's reason.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
@@ -1487,15 +1488,29 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
         .chain([("PATH".to_owned(), empty_bin.display().to_string())])
         .collect();
     let client = sandbox.start_daemon("tool-call").await;
-    let listed = client
+    let reasons: std::collections::HashMap<_, _> = client
         .request::<RuntimeList>(&RuntimeListParams::new(no_claude.clone()))
         .await
         .unwrap()
         .runtimes
         .into_iter()
-        .find(|runtime| runtime.runtime == AgentRuntime::ClaudeCli)
-        .and_then(|runtime| runtime.unavailable)
-        .expect("the list says the machine cannot run Claude Code");
+        .filter_map(|runtime| Some((runtime.runtime, runtime.unavailable?)))
+        .collect();
+    // Each reason names the program and that it was looked for on the PATH
+    // the client sent, which a desktop app's may lack where its user's
+    // terminal has it.
+    for (runtime, program) in [
+        (AgentRuntime::ClaudeCli, "claude-agent-acp"),
+        (AgentRuntime::Antigravity, "agy"),
+    ] {
+        assert!(
+            reasons.get(&runtime).is_some_and(|reason| {
+                reason.contains(&format!("{program} not found on the PATH the client sent"))
+            }),
+            "{runtime:?}: {reasons:?}"
+        );
+    }
+    let listed = reasons[&AgentRuntime::ClaudeCli].clone();
 
     let mut refused = Vec::new();
     for (runtime, agent) in [

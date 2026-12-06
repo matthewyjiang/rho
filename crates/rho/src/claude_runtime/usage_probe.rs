@@ -93,7 +93,7 @@ pub(crate) enum UsageProbeOutcome {
 pub(crate) async fn fetch_usage() -> Result<UsageProbeOutcome, UsageProbeError> {
     let adapter = match executable::resolve(&Ambient::ThisProcess) {
         Ok(adapter) => adapter,
-        Err(ClaudeAuthError::BinaryMissing) => return Ok(UsageProbeOutcome::Unavailable),
+        Err(ClaudeAuthError::BinaryMissing { .. }) => return Ok(UsageProbeOutcome::Unavailable),
         Err(error) => return Err(error.into()),
     };
     if !auth::query_executable(&adapter).await?.logged_in {

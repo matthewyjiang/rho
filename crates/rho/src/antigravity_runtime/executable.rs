@@ -2,7 +2,10 @@
 
 use std::ffi::OsString;
 
-use crate::{cli_runtime::CliExecutable, session_environment::Ambient};
+use crate::{
+    cli_runtime::CliExecutable,
+    session_environment::{Ambient, PathOwner},
+};
 
 use super::agent_file::RunAgent;
 
@@ -20,14 +23,18 @@ pub(crate) const LOGIN_ARGS: &[&str] = &["acp", "--login"];
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AntigravityExecutableError {
-    #[error("antigravity: {AGY_PROGRAM} is not installed; install agy 1.5.0 or later")]
-    BinaryMissing,
+    /// `agy` is not on the `PATH` `searched`.
+    #[error("antigravity: {AGY_PROGRAM} not found on {searched}; install agy 1.5.0 or later")]
+    BinaryMissing { searched: PathOwner },
 }
 
 /// Locate `agy` on the `PATH` of `environment`, the one it will run in.
 pub(crate) fn resolve(environment: &Ambient) -> Result<CliExecutable, AntigravityExecutableError> {
-    CliExecutable::resolve_in(AGY_PROGRAM, environment.path().as_deref())
-        .ok_or(AntigravityExecutableError::BinaryMissing)
+    CliExecutable::resolve_in(AGY_PROGRAM, environment.path().as_deref()).ok_or(
+        AntigravityExecutableError::BinaryMissing {
+            searched: environment.path_owner(),
+        },
+    )
 }
 
 /// `agy acp` with Rho's settings directory; every run adds its agent.

@@ -116,6 +116,16 @@ impl Ambient {
         self.read_os("PATH")
     }
 
+    /// Whose [`Self::path`] it is, for an error saying a program is not on
+    /// it: a daemon client's may differ from the one its user's terminal
+    /// has, as a desktop app's does.
+    pub(crate) fn path_owner(&self) -> PathOwner {
+        match self {
+            Self::ThisProcess => PathOwner::ThisProcess,
+            Self::Client(_) => PathOwner::Client,
+        }
+    }
+
     /// The environment tools' processes start with: this one without
     /// provider credentials, so commands cannot read API keys, and with
     /// `temp_dir` as their temp directory. This process's credential names
@@ -171,6 +181,25 @@ impl Ambient {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
         ))
+    }
+}
+
+/// Whose `PATH` a program was looked up on ([`Ambient::path_owner`]), as
+/// an error about a missing program names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PathOwner {
+    /// This process's own.
+    ThisProcess,
+    /// The one a daemon client sent, which the daemon searched in its place.
+    Client,
+}
+
+impl fmt::Display for PathOwner {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::ThisProcess => "PATH",
+            Self::Client => "the PATH the client sent",
+        })
     }
 }
 

@@ -13,6 +13,7 @@ use crate::{
     },
     claude_runtime::auth::ClaudeProbeSnapshot,
     plugins::{PluginOrigin, PluginReportEntry, PluginScope, PluginStatus},
+    session_environment::PathOwner,
     tools::mcp::{
         report::{ConnectedServerReport, McpLiveServerState},
         McpServerReport, McpSessionReport, McpTransportSummary,
@@ -262,7 +263,9 @@ fn antigravity_row_reports_install_and_sign_in() {
     let cases = [
         (
             Err(AntigravityProbeError::Missing(
-                AntigravityExecutableError::BinaryMissing,
+                AntigravityExecutableError::BinaryMissing {
+                    searched: PathOwner::ThisProcess,
+                },
             )),
             DoctorStatus::Info,
             "not installed",

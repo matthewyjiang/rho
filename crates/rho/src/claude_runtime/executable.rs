@@ -24,6 +24,9 @@ pub(crate) const INSTALL_HINT: &str =
 /// run in. On Windows, prefer real binaries and then `.cmd` / `.ps1` shims
 /// that Rust's bare-name lookup will not find.
 pub(crate) fn resolve(environment: &Ambient) -> Result<CliExecutable, ClaudeAuthError> {
-    CliExecutable::resolve_in(ADAPTER_PROGRAM, environment.path().as_deref())
-        .ok_or(ClaudeAuthError::BinaryMissing)
+    CliExecutable::resolve_in(ADAPTER_PROGRAM, environment.path().as_deref()).ok_or(
+        ClaudeAuthError::BinaryMissing {
+            searched: environment.path_owner(),
+        },
+    )
 }
