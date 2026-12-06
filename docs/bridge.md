@@ -25,7 +25,7 @@ The pairing string is the only thing on stdout, so a script can capture it.
    - **Linux:** the systemd user unit `~/.config/systemd/user/rho-daemon-http.service`, enabled and started. If [linger](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20USER%E2%80%A6) is off, setup turns it on, so the bridge starts at boot and keeps running after you log out. Where it can't turn linger on, setup says so; run `sudo loginctl enable-linger $USER`.
    - **macOS:** the launchd agent `~/Library/LaunchAgents/dev.rho.daemon-http.plist`, loaded. It logs to `~/Library/Logs/rho-daemon-http.log`.
 
-   The service runs the `rho` you ran setup with, with your shell's `PATH`, so the sessions it starts find the same tools. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
+   The service runs the `rho` you ran setup with, with your shell's `PATH`, which the daemon's own lookups use. The sessions rho-ui and the mobile app open run with the machine's login environment instead, as over ssh: its `PATH` is what your login files (`~/.profile`, `~/.zprofile`, `~/.bash_profile`) build, so set up tools there, not only in `~/.zshrc` or `~/.bashrc`. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
 
    A service file you saved by hand under that name is left alone: setup stops with an error and `remove` skips it. Move it aside to let setup manage the bridge.
 3. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices under names of their own.

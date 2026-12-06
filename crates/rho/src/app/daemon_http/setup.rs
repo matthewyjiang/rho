@@ -214,8 +214,9 @@ fn installed_rho() -> anyhow::Result<PathBuf> {
 }
 
 /// The variables the service runs with: this shell's `PATH`, which the
-/// sessions it starts look tools up on, and which rho home and credential
-/// store it serves.
+/// daemon's own lookups and the sessions of clients that send no
+/// environment look tools up on (rho-ui and rho-mobile send the machine's
+/// login environment), and which rho home and credential store it serves.
 fn service_environment() -> Vec<(String, String)> {
     ["PATH", "RHO_HOME", "RHO_CREDENTIAL_STORE"]
         .into_iter()
