@@ -72,13 +72,17 @@
   --search-bg: rgba(255, 255, 255, 0.55);
   --pill-ghost-bg: rgba(255, 255, 255, 0.55);
 
-  --accent: #e5463a;
-  --accent-hover: #cf3a2f;
+  /* Dark enough that white button text passes AA (4.88:1, hover 5.95:1). */
+  --accent: #cf3a2f;
+  --accent-hover: #b8322a;
   --accent-ink: #ffffff;
   --accent-text: #c3362b;
+  /* Tints keep the lighter #e5463a base; they never sit behind text. */
   --accent-soft: rgba(229, 70, 58, 0.12);
   --accent-line: rgba(229, 70, 58, 0.45);
 
+  /* The glow uses the lighter coral, not the darker button accent. */
+  --glow-a: #e5463a;
   --glow-b: #8c80ff;
   --glow-c: #ffc38a;
   --glow-alpha: 0.32;
