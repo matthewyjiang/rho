@@ -108,7 +108,7 @@ impl SdkTool for SdkSkillTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         rho_sdk::model::ToolSpec {
             name: "skill".into(),
-            description: "Load the instructions for a skill listed under available skills, by its exact name. Returns the SKILL.md body without its YAML frontmatter; for file-backed skills, relative paths inside it resolve against the skill's directory. Unknown names return an error. Output beyond the tool-output limit is truncated.".into(),
+            description: "Load the instructions for a skill listed under Skills, by its exact name. Returns the SKILL.md body without its YAML frontmatter; for file-backed skills, relative paths inside it resolve against the skill's directory. Unknown names return an error. Output beyond the tool-output limit is truncated.".into(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {

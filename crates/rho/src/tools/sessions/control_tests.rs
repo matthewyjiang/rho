@@ -46,3 +46,64 @@ fn describe_says_each_distinct_text_once() {
 
     assert_eq!(described, expected);
 }
+
+// Covers: the core's protocol schema reaches the model without its docs or
+// wire-only shapes: nullable arguments read as their type, string-const
+// variants read as one flat enum without the variant kept only for reading
+// newer daemons, nested docs go while the argument's own description and an
+// argument named `description` stay, and other shapes are left alone.
+// Owner: sessions tool schema, projecting the core's argument schemas.
+#[test]
+fn compact_strips_protocol_docs_and_flattens_wire_shapes() {
+    let cases = [
+        (
+            json!({"description": "", "anyOf": [{"description": "doc", "oneOf": [
+                {"type": "string", "enum": ["running", "done"]},
+                {"description": "doc", "type": "string", "const": "idle"},
+                {"type": "string", "const": "unknown", "x-rho-other": true},
+            ]}, {"type": "null"}], "default": null}),
+            json!({"description": "", "type": "string", "enum": ["running", "done", "idle"]}),
+        ),
+        (
+            json!({"description": "", "type": ["integer", "null"], "format": "uint64", "minimum": 0, "default": null}),
+            json!({"description": "", "type": "integer", "minimum": 0}),
+        ),
+        (
+            json!({"description": "", "type": "object", "additionalProperties": {"description": "doc", "type": "array", "items": {"type": "string", "x-note": 1}}}),
+            json!({"description": "", "type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}),
+        ),
+        (
+            json!({"type": "object", "properties": {"description": {"description": "doc", "type": "string"}}}),
+            json!({"type": "object", "properties": {"description": {"type": "string"}}}),
+        ),
+        (
+            json!({"oneOf": [{"type": "integer", "const": 1}, {"type": "string", "const": "a"}]}),
+            json!({"oneOf": [{"type": "integer", "const": 1}, {"type": "string", "const": "a"}]}),
+        ),
+        (
+            json!({"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]}),
+            json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}),
+        ),
+    ];
+
+    let compacted: Vec<Value> = cases
+        .iter()
+        .map(|(argument, _)| {
+            let mut argument = argument.clone();
+            compact(&mut argument);
+            argument
+        })
+        .collect();
+    let expected: Vec<Value> = cases.iter().map(|(_, expected)| expected.clone()).collect();
+
+    assert_eq!(compacted, expected);
+    assert_eq!(
+        [
+            "The first.\nThe   second. The third.",
+            "One sentence, no stop",
+            "Ends here.",
+        ]
+        .map(first_sentence),
+        ["The first.", "One sentence, no stop", "Ends here."].map(String::from)
+    );
+}

@@ -12,7 +12,8 @@ use std::path::Path;
 
 use super::{
     agent_instruction_paths, project_instructions::AGENTS_MD_HEADER, push_context_file,
-    push_delegation_guidance, read_existing_files, skill_listing, RENDERING_GUIDANCE,
+    push_delegation_guidance, read_existing_files, skill_listing, AGENT_OR_SESSION_GUIDANCE,
+    RENDERING_GUIDANCE,
 };
 use crate::{
     acp_runtime::agent_tools::McpToolNaming,
@@ -101,10 +102,6 @@ fn ui_tool(naming: McpToolNaming) -> String {
     )
 }
 
-/// How a child's result reaches an agent that runs a daemon session on
-/// another runtime: as a background result, as [`served_tools`] says.
-const SESSION_COMPLETIONS: &str = "A child's result comes as one of rho's background results. When you need a child's result before you answer, keep working on what does not depend on it, so the result can arrive during this turn, or check on it with `agents` (action `status`), which hands over the result once the run finished. Do not declare the task complete while required children are still running. Subagents share the workspace, so avoid overlapping edits.";
-
 /// The instructions for an agent whose session `definition` text describes,
 /// working in `cwd`, with `home`'s `~/.rho/AGENTS.md`, served `served` of
 /// rho's tools, if any, on a runtime that reads `project` and `skills` as
@@ -130,7 +127,10 @@ pub(crate) fn agent_session_instructions(
             text.push('\n');
         }
         if served.serves("agent") {
-            push_delegation_guidance(&mut text, SESSION_COMPLETIONS);
+            push_delegation_guidance(&mut text);
+            if served.serves("sessions") {
+                text.push_str(AGENT_OR_SESSION_GUIDANCE);
+            }
         }
     }
     let paths = match project {

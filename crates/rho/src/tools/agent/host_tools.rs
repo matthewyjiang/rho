@@ -176,7 +176,7 @@ impl Tool for HostAgentTool {
     fn spec(&self) -> ToolSpec {
         agent_spec(
             &self.advertised,
-            " The host runs the child in the background and returns its task id immediately. The result arrives as your next turn; continue independent work or end your turn to wait. Never sleep or poll for results, and do not declare the task complete before required children finish. Parent cancellation and shutdown do not stop host-managed children; use agents stop explicitly.",
+            " The host runs the child, and its result arrives as your next turn: continue other work or end your turn, and never sleep or poll. Cancelling or shutting down this session does not stop it; stop it with `agents`.",
             WorktreeArgument::Absent,
         )
     }

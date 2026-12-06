@@ -14,34 +14,25 @@ use super::exposure::CodeModeSurface;
 /// Model-facing contract. Batching guidance lives here and in the system
 /// prompt so models fan out independent calls instead of issuing them in turn.
 const DESCRIPTION: &str = "\
-Run a Starlark (Python-like) script that calls other tools. Only the script's output reaches you, \
-so use it to batch independent calls, chain dependent ones, and filter large results.
-Tool calls return native Starlark dictionaries with string keys \"is_error\", \"content\", and \
-\"data\". Use bracket indexing, not dot access. JSON objects in data and discovery entries \
-are also dictionaries; JSON arrays are lists.
+Run a Starlark (Python-like) script that calls other tools. Only its `print()` lines and then \
+the global `result` (as JSON) reach you, so use it to batch independent calls, chain dependent \
+ones and filter large results.
 Example:
-for response in call_tools([(\"read_file\", {\"path\": \"a.rs\"}), (\"grep\", {\"pattern\": \"todo\"})]):
-    print(response[\"content\"])
-- `call_tools([(name, args), ...])` runs independent calls concurrently and returns their results \
-in order. Prefer it whenever calls do not depend on each other.
-- `call_tool(name, args)` runs one call using the exact tool name and an argument dictionary. \
-There is no `tools` namespace.
-- Each result dictionary contains `\"is_error\"`, `\"content\"` (the text you would see), and \
-`\"data\"` (the tool's structured value or None). Check `\"is_error\"` before using a result \
-and check that `\"data\"` is not None before indexing it.
+for r in call_tools([(\"read_file\", {\"path\": \"a.rs\"}), (\"grep\", {\"pattern\": \"todo\"})]):
+    print(r[\"content\"])
+- `call_tools([(name, args), ...])` runs calls concurrently and returns results in order; \
+`call_tool(name, args)` runs one. Use exact tool names; there is no `tools` namespace.
+- A result is a dictionary with `\"is_error\"`, `\"content\"` (the text you would see) and \
+`\"data\"` (the structured value, or None). Use bracket indexing, and check `\"is_error\"` \
+before using a result.
 - `list_tools()` and `search_tools(query)` return `[{name, description}]`; `describe_tool(name)` \
-adds the `parameters` schema and the `returns` schema of a successful result's `\"data\"` \
-(None for text-only tools).
-- Script discovery is read-only: it does not load tools for direct calls. Use top-level \
-`tool_search` to load matches for direct calls on the next model request, or call any discovered \
-tool inside this script with `call_tool` or `call_tools` without loading it.
-- Output: `print()` lines, then the global `result` as JSON. Other variable names are your choice.
-- Starlark has `def`, `for`, `if`, comprehensions, and f-strings, but no `while`, `try`, imports, \
-or exceptions; to loop until a condition holds, use `for _ in range(N):` with `break`. At most \
-64 nested calls per script.
-- Nested calls follow the session's permissions and pause for approvals. Scripts get no process \
-exit notifications: for a process result named `response`, poll using \
-`response[\"data\"][\"next_cursor\"]` until `response[\"data\"][\"state\"]` is no longer running or starting.";
+adds the `parameters` and `returns` schemas. They cover every tool, loaded or not, and load \
+nothing: a script can call any tool it finds.
+- Starlark has `def`, `for`, `if`, comprehensions and f-strings, but no `while`, `try`, imports \
+or exceptions: loop with `for _ in range(N):` and `break`. At most 64 calls per script.
+- Calls keep your permissions and pause for approvals. A script gets no process exit \
+notifications: poll a process result's `[\"data\"][\"next_cursor\"]` until \
+`[\"data\"][\"state\"]` is no longer running or starting.";
 
 #[derive(Deserialize)]
 struct Args {
