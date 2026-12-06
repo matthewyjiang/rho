@@ -1,23 +1,28 @@
 //! The devices paired with the bridge, as `rho/device/list`,
 //! `rho/device/revoke` and `rho/device/push/*` see them: one per daemon
 //! HTTP token ([`DaemonTokenSet`]), with its push registration
-//! ([`PushRegistrations`]), in the credential store rho opened.
+//! ([`PushRegistrations`]), in the credential store the bridge reads its
+//! tokens from ([`super::bridge_store`]).
 
 use std::collections::BTreeSet;
 
 use rho_protocol::{check_push_key, Device, PushEnvironment};
+use rho_providers::credentials::CredentialStore;
 
 use super::{
     push_registrations::{self, NewRegistration, NotPaired, PushRegistrations},
     tokens::{unix_now, DaemonTokenSet},
 };
-use crate::{app::mcp_server::token_store, credential_store::UntrackedCredentialStore};
+use crate::app::mcp_server::token_store;
 
-/// Every paired device, by name, `connected` naming those with a
-/// connection open through the bridge now.
-pub(crate) fn list(connected: &BTreeSet<String>) -> anyhow::Result<Vec<Device>> {
-    let tokens: DaemonTokenSet = token_store::load(&UntrackedCredentialStore)?;
-    let pushes: PushRegistrations = token_store::load(&UntrackedCredentialStore)?;
+/// Every device paired in `store`, by name, `connected` naming those with
+/// a connection open through the bridge now.
+pub(crate) fn list(
+    store: &dyn CredentialStore,
+    connected: &BTreeSet<String>,
+) -> anyhow::Result<Vec<Device>> {
+    let tokens: DaemonTokenSet = token_store::load(store)?;
+    let pushes: PushRegistrations = token_store::load(store)?;
     Ok(devices(&tokens, pushes, connected))
 }
 
@@ -53,10 +58,10 @@ pub(super) fn devices(
     devices
 }
 
-/// Deletes device `name`'s token; whether it was paired. Its connections
-/// close once the bridge reads the tokens again.
-pub(crate) fn revoke(name: &str) -> anyhow::Result<bool> {
-    token_store::update(|tokens: &mut DaemonTokenSet| Ok(tokens.revoke(name)))
+/// Deletes device `name`'s token from `store`; whether it was paired
+/// there. Its connections close once the bridge reads the tokens again.
+pub(crate) fn revoke(store: &dyn CredentialStore, name: &str) -> anyhow::Result<bool> {
+    token_store::update_in(store, |tokens: &mut DaemonTokenSet| Ok(tokens.revoke(name)))
 }
 
 /// The longest push token a device may register.
@@ -76,9 +81,11 @@ pub(crate) enum PushRefused {
     Failed(anyhow::Error),
 }
 
-/// Registers device `device` for push to `token` in `environment`, sealed
-/// to `key`; the device the push token moved from, if any.
+/// Registers device `device`, paired in `store`, for push to `token` in
+/// `environment`, sealed to `key`; the device the push token moved from,
+/// if any.
 pub(crate) fn register_push(
+    store: &dyn CredentialStore,
     device: &str,
     token: String,
     environment: PushEnvironment,
@@ -113,8 +120,8 @@ pub(crate) fn register_push(
     };
     // A device not paired is an error inside the update, so nothing is
     // saved for it.
-    token_store::update(|pushes: &mut PushRegistrations| {
-        let tokens: DaemonTokenSet = token_store::load(&UntrackedCredentialStore)?;
+    token_store::update_in(store, |pushes: &mut PushRegistrations| {
+        let tokens: DaemonTokenSet = token_store::load(store)?;
         pushes
             .register(&tokens, device, new)
             .map_err(anyhow::Error::new)
@@ -125,10 +132,11 @@ pub(crate) fn register_push(
     })
 }
 
-/// Removes device `device`'s push registration; whether it had one.
-pub(crate) fn unregister_push(device: &str) -> anyhow::Result<bool> {
-    token_store::update(|pushes: &mut PushRegistrations| {
-        let tokens: DaemonTokenSet = token_store::load(&UntrackedCredentialStore)?;
+/// Removes device `device`'s push registration from `store`; whether it
+/// had one.
+pub(crate) fn unregister_push(store: &dyn CredentialStore, device: &str) -> anyhow::Result<bool> {
+    token_store::update_in(store, |pushes: &mut PushRegistrations| {
+        let tokens: DaemonTokenSet = token_store::load(store)?;
         Ok(pushes.unregister(&tokens, device, /*token*/ None))
     })
 }

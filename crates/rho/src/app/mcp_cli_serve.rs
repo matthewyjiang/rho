@@ -177,5 +177,7 @@ fn token_list(tokens: &TokenSet) -> serde_json::Value {
 /// Opens the credential store the selected config chooses, as every rho
 /// process does before it reads a secret.
 pub(super) fn open_credential_store(cli: &Cli) -> anyhow::Result<()> {
-    ConfigRepository::new(cli.config.clone()).open_credential_store()
+    ConfigRepository::new(cli.config.clone())
+        .open_credential_store()
+        .map(drop)
 }

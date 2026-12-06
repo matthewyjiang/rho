@@ -87,7 +87,7 @@ Pair reads where clients reach the bridge from the service file setup wrote. If 
 
 A client already connected to the machine, over ssh or the bridge, can pair a new device without a terminal on the machine. It asks the daemon for a one-time code with `rho/device/pair` ([protocol](/protocol#pairing-a-device)) and shows the answer as a pairing string and a QR code. The new device [redeems the code](#redeeming-a-code) on the bridge for a token of its own.
 
-- **One-time and short-lived.** The code is 128 random bits, good once and for 10 minutes. The daemon keeps only its hash, in your credential store, and drops expired codes.
+- **One-time and short-lived.** The code is 128 random bits, good once and for 10 minutes. The daemon keeps only its hash, in the bridge's credential store, and drops expired codes.
 - **Names.** The device names itself when it redeems the code, and a name another device already holds gets a suffix rather than replacing it. A client or script can choose the name when it asks for the code instead; a device already paired under that name is then replaced, but only once the code is redeemed.
 - **Needs a bridge set up here.** The pairing string carries the address setup recorded, so the daemon refuses to pair until `rho daemon bridge setup` has run with this rho.
 
@@ -122,6 +122,8 @@ Any connected client can list the paired devices with `rho/device/list` and unpa
 - **Whether it is connected now**, through the bridge.
 
 **Any device can revoke any device, its own included.** Tokens have no scopes: every paired device has full control of rho on this machine, so any of them could also mint itself a new token. Revoking answers first, then the bridge closes the device's connections within 5 seconds.
+
+**Pairing, listing and revoking use the bridge's credential store**, the one its service picks with `RHO_CREDENTIAL_STORE` or `--config`, even when the daemon's own is another. The bridge records which store it reads as it starts, and while no bridge that recorded one runs, these calls refuse and change nothing. A second bridge on the same rho home must read the same store, or it refuses to start.
 
 #### Which device is "this device"
 

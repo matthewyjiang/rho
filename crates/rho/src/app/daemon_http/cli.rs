@@ -4,6 +4,7 @@
 use rho_protocol::ClientEnvironment;
 
 use super::{
+    bridge_store,
     server::{serve_http, HttpOptions, RECHECK_INTERVAL},
     tokens::DaemonTokenSet,
 };
@@ -14,7 +15,7 @@ use crate::{
     },
     cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
     credential_store::UntrackedCredentialStore,
-    daemon::Executable,
+    daemon::{DaemonPaths, Executable},
 };
 
 /// `rho daemon serve --http`: exposes the local daemon over HTTP WebSockets.
@@ -23,7 +24,18 @@ use crate::{
 pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<()> {
     // Taken first, before anything this process starts could inherit it.
     let inherited_listener = http_upgrade::take_over(args.listener_fd, args.predecessor).await?;
-    ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    // Before the first connection, so the daemon never pairs or revokes a
+    // device in another store. A bridge that then fails to listen leaves a
+    // record only where no running bridge had one, and its pid stops
+    // running, so it names no store.
+    let paths = DaemonPaths::of_this_process()?;
+    paths.prepare_state_dir()?;
+    let bridge = bridge_store::Recording {
+        pid: std::process::id(),
+        predecessor: args.predecessor,
+    };
+    bridge_store::record(&paths.state_dir, store, bridge)?;
     let mut signals = ShutdownSignals::install()?;
     let upgrade = Executable::of_this_process()
         .inspect_err(|error| {

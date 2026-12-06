@@ -3709,6 +3709,11 @@
           "type": "string"
         },
         {
+          "const": "devices_in_bridge_store",
+          "description": "Its `rho/device/*` act on the credential store the bridge reads its\ntokens from, as the bridge recorded it, so a revoke answers `revoked`\nonly once the bridge no longer has the token. With no bridge's\nrecord, each is refused as [`crate::ErrorCode::BridgeNotSetUp`]. An\nearlier daemon acts on its own store, which may be another, as when\nthe bridge's service sets `RHO_CREDENTIAL_STORE`: its revoke may\nanswer `revoked` while the bridge still accepts the token.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold DevicesInBridgeStore into Devices, which then means the bridge's store.\n\nWhat [`Self::Devices`] means cannot change in a minor, so a client\ntells a daemon whose revoke it can trust by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "message_origins",
           "description": "It reads [`super::SessionPromptQuery::from`] and\n[`super::SessionSteerQuery::from`], and marks each user message\nanother session sent, or rho wrote, with\n[`super::SessionEventEnvelope::origin`] and\n[`super::HistoryEvent::origin`], live and on replay. An earlier daemon\nignores `from` and marks no message, so every user message looks like\nthe person's.",
           "type": "string"

@@ -21,6 +21,7 @@
 //!   cannot be read closes them with `1011`).
 
 mod bridge;
+pub(super) mod bridge_store;
 pub(super) mod cli;
 pub(super) mod device_pair;
 pub(super) mod devices;

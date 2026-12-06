@@ -42,8 +42,10 @@ impl ConfigRepository {
     }
 
     /// Opens the credential store this config chooses, as every rho process
-    /// does before it reads a secret.
-    pub(crate) fn open_credential_store(&self) -> anyhow::Result<()> {
+    /// does before it reads a secret, and says which it opened.
+    pub(crate) fn open_credential_store(
+        &self,
+    ) -> anyhow::Result<rho_providers::credentials::CredentialStoreBackend> {
         let path = self.configured_path()?;
         let mut config = self.load()?;
         crate::credential_store::initialize_from_config(&mut config, &path)
