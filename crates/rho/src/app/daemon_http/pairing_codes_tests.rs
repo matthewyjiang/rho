@@ -1,9 +1,15 @@
 use pretty_assertions::assert_eq;
+use rho_protocol::PairingCode;
 
 use super::{CodeRefused, DeviceName, PairingCodeSet};
 
 /// The time every test starts at, in Unix seconds.
 const MINTED_AT: u64 = 1_800_000_000;
+
+/// A well-formed code no set issued.
+fn unknown_code() -> PairingCode {
+    "rho_code_00000000000000000000000000000000".parse().unwrap()
+}
 
 // Covers: a code redeems once, as the name it was minted with, and is gone
 // after, so a second redeem of the same code, which a replay or a second
@@ -23,10 +29,10 @@ fn a_code_redeems_once() {
     let later = MINTED_AT + 1;
     assert_eq!(
         [
-            codes.take(named.code.secret(), later),
-            codes.take(unnamed.code.secret(), later),
-            codes.take(named.code.secret(), later),
-            codes.take("rho_code_00000000000000000000000000000000", later),
+            codes.take(&named.code, later),
+            codes.take(&unnamed.code, later),
+            codes.take(&named.code, later),
+            codes.take(&unknown_code(), later),
         ],
         [
             Ok(DeviceName::Chosen("laptop".to_owned())),
@@ -51,26 +57,20 @@ fn a_code_expires_after_ten_minutes_and_expired_codes_are_pruned() {
     let pruned = codes.mint(DeviceName::FromDevice, MINTED_AT).unwrap();
     assert_eq!(last_second.expires_at, expiry);
     assert_eq!(
-        codes.take(last_second.code.secret(), expiry - 1),
+        codes.take(&last_second.code, expiry - 1),
         Ok(DeviceName::FromDevice)
     );
-    assert_eq!(
-        codes.take(expired.code.secret(), expiry),
-        Err(CodeRefused::Expired)
-    );
+    assert_eq!(codes.take(&expired.code, expiry), Err(CodeRefused::Expired));
     // Presenting the expired code pruned the third one, expired as well.
-    assert_eq!(
-        codes.take(pruned.code.secret(), expiry),
-        Err(CodeRefused::Unknown)
-    );
+    assert_eq!(codes.take(&pruned.code, expiry), Err(CodeRefused::Unknown));
 
     let stale = codes.mint(DeviceName::FromDevice, MINTED_AT).unwrap();
     let fresh = codes.mint(DeviceName::FromDevice, expiry).unwrap();
     assert_eq!(fresh.pruned, 1);
     assert_eq!(
         [
-            codes.take(stale.code.secret(), expiry),
-            codes.take(fresh.code.secret(), expiry),
+            codes.take(&stale.code, expiry),
+            codes.take(&fresh.code, expiry),
         ],
         [Err(CodeRefused::Unknown), Ok(DeviceName::FromDevice)]
     );

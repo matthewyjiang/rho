@@ -107,9 +107,9 @@ Content-Type: application/json
 A `200` answers `{"token": "rho_daemon_…", "name": "Matthews-iPhone"}`: the device's own token, sent as `Authorization: Bearer` on every upgrade from then on, and the name `rho daemon token list` shows it under. The answer is marked `Cache-Control: no-store`.
 
 - **Once.** The code is spent on its first use, whatever the answer. A second try gets `403`, and an expired code `410`; either needs a new pairing string.
-- **The device's name.** Letters, digits, `-` and `_` are kept, and other runs of characters become one `-`, up to 64 characters. A name another device holds gets `-2`, `-3`, and so on. A name chosen when the code was minted wins over the device's, and replaces the device paired under it: its open connections close within 5 seconds.
+- **The device's name.** Letters, digits, `-` and `_` are kept, and other runs of characters become one `-`, up to 64 characters. A name another device holds gets `-2`, `-3`, and so on. A name chosen when the code was minted wins over the device's, and replaces the device paired under it: its open connections close within 6 seconds.
 - **`platform`** is optional, up to 32 plain characters, and kept on the device's record.
-- **Other refusals.** A body that is not JSON gets `415`, one over 4 KiB or missing `code` or `device_name` gets `400`. The bridge logs each refusal with the caller's address, never the code.
+- **Other refusals.** A body that is not JSON gets `415`, and one over 4 KiB, missing `code` or `device_name`, or whose code is not `rho_code_` and 32 hex digits gets `400`. The bridge redeems at most 8 codes at once and answers `503` with `Retry-After: 1` past that. It logs refusals with the caller's address, never the code: the first 10 a minute, then one line saying the rest are left out, and the next minute's first line says how many were.
 
 ### Seeing and revoking devices
 
@@ -121,7 +121,7 @@ Any connected client can list the paired devices with `rho/device/list` and unpa
 - **When it was last seen**: when it last opened a connection through the bridge, refreshed about once a minute while one stays open.
 - **Whether it is connected now**, through the bridge.
 
-**Any device can revoke any device, its own included.** Tokens have no scopes: every paired device has full control of rho on this machine, so any of them could also mint itself a new token. Revoking answers first, then the bridge closes the device's connections within 5 seconds.
+**Any device can revoke any device, its own included.** Tokens have no scopes: every paired device has full control of rho on this machine, so any of them could also mint itself a new token. Revoking answers first. Within 5 seconds the bridge stops taking the device's requests, delivers what the daemon already has for it, and closes its connections, within 6 seconds in all.
 
 #### Which device is "this device"
 
