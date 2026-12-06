@@ -2,9 +2,16 @@
 // Starlight's page body plus the Mermaid renderer. Pages mark diagrams as
 // <pre class="mermaid">; theme.css restyles the SVG from the theme tokens.
 import Default from '@astrojs/starlight/components/MarkdownContent.astro'
+
+// Tables keep `display: table` so their rows fill the column, but a table box
+// can't scroll. Each one gets a `.table-scroll` box (theme.css) instead, so a
+// table wider than the column scrolls there and never pushes the page sideways.
+const html = (await Astro.slots.render('default'))
+  .replace(/<table\b/g, '<div class="table-scroll"><table')
+  .replace(/<\/table>/g, '</table></div>')
 ---
 
-<Default {...Astro.props}><slot /></Default>
+<Default {...Astro.props}><Fragment set:html={html} /></Default>
 
 <script>
   const diagrams = [...document.querySelectorAll<HTMLElement>('pre.mermaid')]

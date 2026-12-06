@@ -238,14 +238,18 @@ h1#_top:not(.hero__title) {
   font-size: 0.8em;
   white-space: nowrap;
 }
+/* The panel around each table. MarkdownContent wraps every table in it, since
+   a table box can't scroll: one wider than the column scrolls here. */
+.sl-markdown-content .table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+}
 .sl-markdown-content table {
   display: table;
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--r-panel);
-  overflow: hidden;
   font-size: 0.9rem;
 }
 .sl-markdown-content :is(th, td) {
