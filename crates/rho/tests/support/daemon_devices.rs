@@ -56,6 +56,20 @@ fn install_bridge_record(sandbox: &Sandbox, url: &str, listen: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// Records, as `rho daemon serve` does as it starts, that the bridge reads
+/// its tokens from the sandbox's file store, with this test standing for
+/// the running bridge.
+fn record_file_bridge(sandbox: &Sandbox) {
+    std::fs::write(
+        sandbox.isolated.rho_home().join("daemon/bridge-store.json"),
+        format!(
+            r#"{{"credential_store":"file","pid":{}}}"#,
+            std::process::id()
+        ),
+    )
+    .unwrap();
+}
+
 // Covers: a connected frontend pairs a device: without a bridge set up, or
 // one that recorded its credential store, the daemon refuses with
 // `BridgeNotSetUp` and mints nothing; once both are recorded, each pairing
@@ -89,16 +103,7 @@ async fn a_connected_client_pairs_a_device_with_a_one_time_code() {
         .map_err(rpc_error)
         .unwrap_err();
     assert_eq!(unrecorded.code, ErrorCode::BridgeNotSetUp.code());
-    // What `rho daemon serve` records as it starts, on the sandbox's file
-    // store, with this test standing for the running bridge.
-    std::fs::write(
-        sandbox.isolated.rho_home().join("daemon/bridge-store.json"),
-        format!(
-            r#"{{"credential_store":"file","pid":{}}}"#,
-            std::process::id()
-        ),
-    )
-    .unwrap();
+    record_file_bridge(&sandbox);
     let before = unix_now();
     let mut codes = Vec::new();
     for params in [
@@ -143,6 +148,45 @@ async fn a_connected_client_pairs_a_device_with_a_one_time_code() {
             ErrorCode::CapabilityRequired.code()
         ]
     );
+}
+
+// Covers: a device call that changes nothing leaves the store the bridge
+// recorded unwritten: revoking a name no device holds saves nothing.
+// Owner: the daemon's device methods, whose writes go through
+// `token_store::update_in` to the store `bridge_store::open` picks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revoke_that_revokes_nothing_writes_nothing() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    install_bridge_record(
+        &sandbox,
+        "wss://devbox.example.com/rho/ws",
+        "127.0.0.1:8766",
+    );
+    record_file_bridge(&sandbox);
+    // A pairing, so the store's file exists.
+    client
+        .request::<DevicePair>(&DevicePairParams::unnamed())
+        .await
+        .unwrap();
+    let secrets = sandbox.isolated.rho_home().join("credentials/secrets.json");
+    // Long ago, so any write moves it. Read back by path, as the store
+    // replaces the file on a write.
+    let planted = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&secrets)
+        .unwrap()
+        .set_modified(planted)
+        .unwrap();
+    let modified = || std::fs::metadata(&secrets).unwrap().modified().unwrap();
+    assert_eq!(modified(), planted);
+
+    let revoked = client
+        .request::<DeviceRevoke>(&DeviceRevokeParams::new("nobody"))
+        .await
+        .unwrap();
+    assert_eq!((revoked.revoked, modified()), (false, planted));
 }
 
 fn unix_now() -> u64 {

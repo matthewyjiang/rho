@@ -8,10 +8,11 @@ use std::{
 
 use anyhow::Context;
 use bytes::Bytes;
+use futures_util::FutureExt as _;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use rho_protocol::{ClientEnvironment, PairResponse};
+use rho_protocol::ClientEnvironment;
 use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -25,7 +26,7 @@ use tokio_tungstenite::tungstenite::{
 use super::{
     bridge::Relayed,
     bridge::{close_frame, relay_websocket},
-    redeem::{self, RedeemRefused, PAIR_ENDPOINT},
+    redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
 use crate::app::{
@@ -34,7 +35,7 @@ use crate::app::{
         Refusal, LOOPBACK_HOSTS,
     },
     http_upgrade::{adopted_listener, Drain, Upgrade},
-    mcp_server::token_store,
+    mcp_server::token_store::Accounts,
 };
 
 /// WebSocket endpoint path served by `rho daemon serve --http`.
@@ -78,26 +79,17 @@ pub(super) trait DaemonConnector: Send + Sync + 'static {
 
 /// How the HTTP server loads the active bearer token set: on each upgrade,
 /// once more when its WebSocket starts relaying, and again whenever the set
-/// may have changed, so a revoked or rotated token's WebSockets close. It
-/// also redeems pairing codes, which add a token to the set.
+/// may have changed, so a revoked or rotated token's WebSockets close.
 pub(super) trait TokenLoader: Send + Sync + 'static {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>>;
 
     /// Resolves once the set may have changed since this was called.
     fn changed(&self) -> BoxFuture<()>;
 
-    /// Takes pairing code `code`, which is spent whatever follows, and
-    /// gives the device it pairs, which calls itself `device_name`, a token
-    /// ([`redeem::pair_device`]).
-    fn redeem(
-        &self,
-        code: String,
-        device_name: String,
-        platform: Option<String>,
-    ) -> BoxFuture<Result<PairResponse, RedeemRefused>>;
-
     /// Records that the token whose secret is `presented` reached the
-    /// bridge now, as its record's `last_seen`.
+    /// bridge now, as its record's `last_seen`. The future is spawned, so
+    /// it may outlive the WebSocket; unlike a redeem it is not counted in
+    /// the drain, since a write cut short leaves the last one in place.
     fn seen(&self, presented: &str) -> BoxFuture<anyhow::Result<()>>;
 }
 
@@ -121,37 +113,30 @@ pub(super) const LAST_SEEN_INTERVAL: Duration = Duration::from_secs(60);
 // hundred open WebSockets spend about 10 ms a second on it at most.
 pub(super) const RECHECK_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Production loader: reads the credential store fresh each time, since
-/// `rho daemon token` changes it from another process, which tells this one
-/// nothing.
-struct StoreTokenLoader;
+/// Production loader: reads rho's credential store fresh each time, since
+/// `rho daemon token` changes it from another process, which tells this
+/// one nothing.
+struct StoreTokenLoader(Accounts);
 
 impl TokenLoader for StoreTokenLoader {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
-        Box::pin(token_store::load_fresh::<DaemonTokenSet>())
+        let accounts = self.0.clone();
+        Box::pin(async move { accounts.load_fresh().await })
     }
 
     fn changed(&self) -> BoxFuture<()> {
         Box::pin(tokio::time::sleep(RECHECK_INTERVAL))
     }
 
-    fn redeem(
-        &self,
-        code: String,
-        device_name: String,
-        platform: Option<String>,
-    ) -> BoxFuture<Result<PairResponse, RedeemRefused>> {
-        Box::pin(redeem::redeem_in_store(code, device_name, platform))
-    }
-
     fn seen(&self, presented: &str) -> BoxFuture<anyhow::Result<()>> {
-        let presented = presented.to_owned();
+        let (accounts, presented) = (self.0.clone(), presented.to_owned());
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                token_store::update(|tokens: &mut DaemonTokenSet| {
-                    Ok(tokens.mark_seen(&presented, super::tokens::unix_now()))
-                })
-                .map(drop)
+                accounts
+                    .update(|tokens: &mut DaemonTokenSet| {
+                        Ok(tokens.mark_seen(&presented, super::tokens::unix_now()))
+                    })
+                    .map(drop)
             })
             .await?
         })
@@ -167,23 +152,31 @@ impl TokenLoader for StoreTokenLoader {
 /// could not authenticate without it, so an open one must not outlive it.
 ///
 /// While the token authenticates, it also refreshes the token's
-/// `last_seen`, at most every [`LAST_SEEN_INTERVAL`]. A failed refresh is
-/// logged and tried again at the next re-check; it never closes the
-/// WebSocket.
+/// `last_seen`, at most every [`LAST_SEEN_INTERVAL`], beside the checks
+/// rather than in their way: a write waits for the store's lock, which a
+/// `rho daemon token` command may hold, and a revocation must not wait
+/// behind it. One write runs at a time. A failed refresh is logged and
+/// tried again at the next re-check; it never closes the WebSocket.
 async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, token_name: &str) -> CloseFrame {
     let mut refreshed: Option<tokio::time::Instant> = None;
+    let mut writing: Option<tokio::task::JoinHandle<anyhow::Result<()>>> = None;
     loop {
+        if let Some(written) = writing.as_mut().and_then(|write| write.now_or_never()) {
+            writing = None;
+            if let Err(error) = written.map_err(anyhow::Error::from).and_then(|done| done) {
+                tracing::warn!(
+                    token = %token_name,
+                    "could not record when daemon token was last seen: {error:#}"
+                );
+                refreshed = None;
+            }
+        }
         match tokens.load().await {
             Ok(set) if set.authenticate(presented).is_some() => {
                 let due = refreshed.is_none_or(|at| at.elapsed() >= LAST_SEEN_INTERVAL);
-                if due {
-                    match tokens.seen(presented).await {
-                        Ok(()) => refreshed = Some(tokio::time::Instant::now()),
-                        Err(error) => tracing::warn!(
-                            token = %token_name,
-                            "could not record when daemon token was last seen: {error:#}"
-                        ),
-                    }
+                if due && writing.is_none() {
+                    refreshed = Some(tokio::time::Instant::now());
+                    writing = Some(tokio::spawn(tokens.seen(presented)));
                 }
             }
             Ok(_) => {
@@ -223,8 +216,10 @@ pub(super) struct ServerState<C, T> {
     host_env: Map<String, Value>,
     connector: C,
     tokens: T,
-    /// Counts each open WebSocket as a call under way, and tells each to
-    /// close once the server stops or upgrades.
+    /// Answers `POST /pair`.
+    redeemer: Redeemer,
+    /// Counts each open WebSocket and each redeem as a call under way, and
+    /// tells each WebSocket to close once the server stops or upgrades.
     pub(super) drain: Drain,
 }
 
@@ -235,7 +230,9 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
         environment: ClientEnvironment,
         connector: C,
         tokens: T,
+        accounts: Accounts,
     ) -> Arc<Self> {
+        let drain = Drain::new();
         Arc::new(Self {
             allowed_hosts,
             allowed_origins,
@@ -245,7 +242,8 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
                 .collect(),
             connector,
             tokens,
-            drain: Drain::new(),
+            redeemer: Redeemer::new(accounts, drain.calls()),
+            drain,
         })
     }
 }
@@ -292,12 +290,14 @@ pub(crate) async fn serve_http(
             "rho daemon serve: plain HTTP/WS on a network address: anyone who can read traffic on that network can read requests, bearer tokens included"
         );
     }
+    let accounts = Accounts::rho();
     let state = ServerState::new(
         allowed_hosts,
         allowed_origins,
         environment,
         LocalDaemonConnector,
-        StoreTokenLoader,
+        StoreTokenLoader(accounts.clone()),
+        accounts,
     );
     let Some(upgrade) = options.upgrade else {
         accept_until(&listener, &state, shutdown).await?;
@@ -324,12 +324,13 @@ pub(crate) async fn serve_http(
 }
 
 /// Closes every open WebSocket once the daemon has answered what it sent,
-/// waiting at most [`DRAIN_TIMEOUT`].
+/// and lets each pairing code's redeem under way finish, waiting at most
+/// [`DRAIN_TIMEOUT`].
 async fn stop(drain: &Drain) {
     let left = drain.settle(DRAIN_TIMEOUT).await;
     if left > 0 {
         eprintln!(
-            "rho daemon serve: {left} WebSockets still open after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); closing them"
+            "rho daemon serve: {left} WebSockets or redeems still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
         );
     }
 }
@@ -402,13 +403,13 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         .and_then(|()| check_origin(&request, &state.allowed_origins))
     {
         if path == PAIR_ENDPOINT {
-            eprintln!("rho daemon serve: refused a pairing from {peer}: {reason}");
+            state.redeemer.refused(peer, reason);
         }
         return refusal(status, reason);
     }
     // The one request served without a token: the device has none yet.
     if path == PAIR_ENDPOINT {
-        return redeem::serve(&state.tokens, request, peer).await;
+        return state.redeemer.serve(request, peer).await;
     }
     let Some(presented) = bearer_token(&request) else {
         return unauthorized("missing bearer token");

@@ -28,6 +28,7 @@ pub(super) mod devices;
 pub(super) mod pairing_codes;
 mod push_registrations;
 mod redeem;
+mod refusals;
 mod server;
 #[cfg(unix)]
 pub(super) mod setup;
@@ -35,4 +36,6 @@ pub(super) mod setup;
 mod setup_overlay;
 #[cfg(unix)]
 mod setup_service;
+#[cfg(test)]
+mod test_store;
 mod tokens;
