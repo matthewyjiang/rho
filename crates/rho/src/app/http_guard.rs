@@ -224,16 +224,21 @@ fn canonical_origin(raw: &str) -> Option<String> {
     Some(origin.ascii_serialization())
 }
 
+/// The longest name [`validate_name`] takes.
+pub(crate) const NAME_MAX: usize = 64;
+
 /// Refuses a `kind` name (a token's, a webhook's, a remote's) that refusals
 /// and lists could not show plainly.
 pub(crate) fn validate_name(kind: &str, name: &str) -> anyhow::Result<()> {
     let valid = !name.is_empty()
-        && name.len() <= 64
+        && name.len() <= NAME_MAX
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if !valid {
-        anyhow::bail!("{kind} name {name:?} must be 1 to 64 ASCII letters, digits, '-', or '_'");
+        anyhow::bail!(
+            "{kind} name {name:?} must be 1 to {NAME_MAX} ASCII letters, digits, '-', or '_'"
+        );
     }
     Ok(())
 }
@@ -248,22 +253,36 @@ pub(crate) fn sha256_hex(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-/// The token in `tokens` whose secret `presented` is, if any, by comparing
-/// `presented`'s hash against every token's, each in constant time, so the
-/// time taken does not tell which matched.
+/// The token in `tokens` whose secret `presented` is, if any, as
+/// [`position_by_secret`] finds it.
 pub(crate) fn find_by_secret<'a, T>(
     tokens: &'a [T],
     presented: &str,
     sha256: impl Fn(&T) -> &str,
 ) -> Option<&'a T> {
+    position_by_secret(tokens, presented, sha256).map(|index| &tokens[index])
+}
+
+/// Where in `secrets` the one whose secret `presented` is sits, if any, by
+/// comparing `presented`'s hash against every one's, each in constant time
+/// and without stopping at a match, so the time taken does not tell which
+/// matched.
+pub(crate) fn position_by_secret<T>(
+    secrets: &[T],
+    presented: &str,
+    sha256: impl Fn(&T) -> &str,
+) -> Option<usize> {
     let presented = sha256_hex(presented);
-    tokens.iter().fold(None, |found, token| {
-        if crate::secrets::constant_time_eq(sha256(token).as_bytes(), presented.as_bytes()) {
-            Some(token)
-        } else {
-            found
-        }
-    })
+    secrets
+        .iter()
+        .enumerate()
+        .fold(None, |found, (index, secret)| {
+            if crate::secrets::constant_time_eq(sha256(secret).as_bytes(), presented.as_bytes()) {
+                Some(index)
+            } else {
+                found
+            }
+        })
 }
 
 #[cfg(test)]

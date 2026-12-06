@@ -15,7 +15,7 @@ use rho_protocol::{PairingCode, PAIRING_CODE_TTL_SECS};
 use serde::{Deserialize, Serialize};
 
 use crate::app::{
-    http_guard::{sha256_hex, validate_name},
+    http_guard::{position_by_secret, sha256_hex, validate_name},
     mcp_server::token_store::StoredSet,
 };
 
@@ -129,25 +129,14 @@ impl PairingCodeSet {
     /// through. The code is gone afterwards, whether it was good or
     /// expired, and so are the other expired ones; a code that matched
     /// nothing, with nothing expired, leaves the set as it was, so the
-    /// store is not written. The secret is compared with every code's in
-    /// constant time, so the time taken does not tell which matched.
+    /// store is not written. The secret is found as [`position_by_secret`]
+    /// finds one, in constant time.
     pub(crate) fn take(
         &mut self,
         presented: &PairingCode,
         now: u64,
     ) -> Result<DeviceName, CodeRefused> {
-        let presented = sha256_hex(presented.secret());
-        let found = self
-            .codes
-            .iter()
-            .enumerate()
-            .fold(None, |found, (index, code)| {
-                if crate::secrets::constant_time_eq(code.sha256.as_bytes(), presented.as_bytes()) {
-                    Some(index)
-                } else {
-                    found
-                }
-            });
+        let found = position_by_secret(&self.codes, presented.secret(), |code| &code.sha256);
         let taken = found.map(|index| self.codes.remove(index));
         self.prune(now);
         let taken = taken.ok_or(CodeRefused::Unknown)?;
