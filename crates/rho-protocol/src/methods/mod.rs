@@ -45,6 +45,7 @@
 //! | [`SESSION_BACKGROUND_LIST`] | [`SessionBackgroundListParams`] | [`SessionBackgroundListResponse`] |
 //! | [`SESSION_BACKGROUND_STOP`] | [`SessionBackgroundStopParams`] | [`SessionBackgroundStopResponse`] |
 //! | [`SESSION_BACKGROUND_HOLD`] | [`SessionBackgroundHoldParams`] | [`SessionBackgroundHoldResponse`] |
+//! | [`SESSION_BACKGROUND_ENDED`] | [`SessionBackgroundEndedParams`] | [`SessionBackgroundEndedResponse`] |
 //! | [`SESSION_PULL_REQUEST_LIST`] | [`SessionPullRequestListParams`] | [`SessionPullRequestListResponse`] |
 //! | [`SESSION_PULL_REQUEST_SHOW`] | [`SessionPullRequestShowParams`] | [`SessionPullRequestShowResponse`] |
 //! | [`SESSION_PULL_REQUEST_LINK`] | [`SessionPullRequestLinkParams`] | [`SessionPullRequestLinkResponse`] |
@@ -589,6 +590,7 @@ protocol! {
         SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse as SessionBackgroundListAnswer,
         SessionBackgroundStop = SESSION_BACKGROUND_STOP: SessionBackgroundStopParams => SessionBackgroundStopResponse,
         SessionBackgroundHold = SESSION_BACKGROUND_HOLD: SessionBackgroundHoldParams => SessionBackgroundHoldResponse,
+        SessionBackgroundEnded = SESSION_BACKGROUND_ENDED: SessionBackgroundEndedParams => SessionBackgroundEndedResponse,
         SessionPullRequestList = SESSION_PULL_REQUEST_LIST: SessionPullRequestListParams => SessionPullRequestListResponse,
         SessionPullRequestShow = SESSION_PULL_REQUEST_SHOW: SessionPullRequestShowParams => SessionPullRequestShowResponse,
         SessionPullRequestLink = SESSION_PULL_REQUEST_LINK: SessionPullRequestLinkParams => SessionPullRequestLinkResponse,

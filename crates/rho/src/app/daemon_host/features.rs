@@ -13,6 +13,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::DaemonUpdateCheck,
         DaemonFeature::DeferredToolOutput,
         DaemonFeature::Devices,
+        DaemonFeature::EndedBackground,
         DaemonFeature::DevicesInBridgeStore,
         DaemonFeature::EntryCursors,
         DaemonFeature::Host,

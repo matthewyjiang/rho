@@ -1,8 +1,10 @@
 //! A loaded session's background work: the processes, workflow runs and
 //! subagents its turns started that run on their own. Its clients follow it
 //! as [`wire::SessionEvent::Background`], list every session's with
-//! [`wire::SESSION_BACKGROUND_LIST`], and stop one piece with
-//! [`wire::SESSION_BACKGROUND_STOP`].
+//! [`wire::SESSION_BACKGROUND_LIST`], stop one piece with
+//! [`wire::SESSION_BACKGROUND_STOP`], and list what ended with
+//! [`wire::SESSION_BACKGROUND_ENDED`], which the watcher records (see
+//! `background_history`).
 //!
 //! The work is reported as a turn begins, so a client hears how the work a
 //! delivery turn takes ended first; as a turn ends, so it hears what the
@@ -20,6 +22,7 @@ use tokio::sync::watch;
 
 use super::{
     awaited::{self, AwaitedWork},
+    background_history::{LoadHistory, Sighting},
     LoadedSession, Sessions,
 };
 use crate::{
@@ -190,26 +193,53 @@ impl SessionBackground {
             .clone()
     }
 
-    /// The work as a client sees it: processes, then workflow runs, then
-    /// subagents, each oldest first.
-    fn snapshot(&self) -> Vec<wire::BackgroundWork> {
+    /// The work as a client sees it: what runs, and what ended whose result
+    /// the session's model has yet to be given; processes, then workflow
+    /// runs, then subagents, each oldest first.
+    fn pending(&self) -> Vec<wire::BackgroundWork> {
         let sources = self.sources();
+        let session = self.session_id.as_str();
         let processes = sources
             .processes
             .iter()
             .flat_map(ProcessManager::live_summaries)
             .map(process_work);
-        let workflows = self
-            .workflows
-            .rail_summaries(&self.session_id)
-            .into_iter()
-            .map(workflow_work);
+        let workflows = self.workflows.rail_summaries(session);
+        let workflows = workflows.into_iter().map(workflow_work);
         let subagents = sources
             .subagents
             .iter()
-            .flat_map(|subagents| subagents.background(&self.session_id))
+            .flat_map(|subagents| subagents.background(session))
             .map(subagent_work);
         processes.chain(workflows).chain(subagents).collect()
+    }
+
+    /// Gives `history` all the session's tools keep of their work, so it
+    /// records what started and ended: delivered work too, so an end a poll
+    /// took before this look is still recorded. Each piece comes with when
+    /// its latest run started, which tells a resumed workflow or a
+    /// followed-up subagent from its earlier run under the same id.
+    pub(super) fn record(&self, history: &LoadHistory) {
+        let sources = self.sources();
+        let session = self.session_id.as_str();
+        let processes = sources
+            .processes
+            .iter()
+            .flat_map(ProcessManager::kept_summaries)
+            .map(|(started, process)| Sighting::new(process_work(process), started));
+        let workflows = self.workflows.kept_summaries(session).into_iter();
+        let workflows = workflows.map(|(started, run)| Sighting::new(workflow_work(run), started));
+        let subagents = sources
+            .subagents
+            .iter()
+            .flat_map(|subagents| subagents.kept_children(session))
+            .map(|(started, child)| Sighting::new(subagent_work(child), started));
+        history.observe(
+            &processes
+                .chain(workflows)
+                .chain(subagents)
+                .collect::<Vec<_>>(),
+        );
     }
 
     /// Resolves once a process, subagent or workflow run may have started
@@ -300,7 +330,7 @@ impl LoadedSession {
     /// Tells the session's clients its background work, if it changed
     /// since they were last told.
     pub(super) fn report_background(&self) {
-        self.feed.update_background(|| self.background.snapshot());
+        self.feed.update_background(|| self.background.pending());
     }
 }
 
@@ -308,7 +338,8 @@ impl Sessions {
     /// Starts `session`'s background watcher. Call once, as the session is
     /// added.
     pub(super) fn watch_background(&self, session: &Arc<LoadedSession>) {
-        let watcher = watch(Arc::downgrade(session));
+        let history = self.background_history.load(&session.id);
+        let watcher = watch(Arc::downgrade(session), history);
         let dropped = session.background.dropped.clone();
         tokio::spawn(async move {
             tokio::select! {
@@ -344,6 +375,16 @@ impl Sessions {
             .collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
         wire::SessionBackgroundListAnswer::new(sessions)
+    }
+
+    /// `rho/session/background/ended`: the session's ended work, loaded or
+    /// not.
+    pub(in crate::app::daemon_host) fn background_ended(
+        &self,
+        params: &wire::SessionBackgroundEndedParams,
+    ) -> Result<wire::SessionBackgroundEndedResponse, RpcError> {
+        let session = super::reopen::parse_session(&params.session)?;
+        Ok(self.background_history.ended(&session))
     }
 
     /// `rho/session/background/stop`.
@@ -389,10 +430,10 @@ impl Sessions {
     }
 }
 
-/// Reports `session`'s background work each time it may have changed,
-/// until the session is gone. Holds the session weakly, so it never keeps
-/// one loaded.
-async fn watch(session: Weak<LoadedSession>) {
+/// Reports `session`'s background work each time it may have changed, and
+/// records what started and ended in `history`, until the session is gone.
+/// Holds the session weakly, so it never keeps one loaded.
+async fn watch(session: Weak<LoadedSession>, history: LoadHistory) {
     loop {
         // Subscribed before the report, so a change in between still wakes
         // the next look.
@@ -402,6 +443,7 @@ async fn watch(session: Weak<LoadedSession>) {
             };
             let changes = session.background.changes();
             session.report_background();
+            session.background.record(&history);
             session.report_activity();
             changes
         };
@@ -467,3 +509,7 @@ fn subagent_work(child: BackgroundChild) -> wire::BackgroundWork {
         exit_code: None,
     }
 }
+
+#[cfg(test)]
+#[path = "background_tests.rs"]
+mod tests;

@@ -761,10 +761,29 @@ impl SubagentManager {
     /// The children of session `session_id` whose result it has yet to be
     /// given: running, or finished and undelivered, oldest first.
     pub(crate) fn background(&self, session_id: &str) -> Vec<BackgroundChild> {
+        let children = self.children(session_id, |entry| !entry.observed);
+        children.into_iter().map(|(_, child)| child).collect()
+    }
+
+    /// Every child of session `session_id` the registry keeps, delivered or
+    /// not, oldest first, each with when its latest run started: a follow-up
+    /// runs a child again under its id. The daemon reads it to record each
+    /// run's end.
+    pub(crate) fn kept_children(&self, session_id: &str) -> Vec<(Instant, BackgroundChild)> {
+        self.children(session_id, |_| true)
+    }
+
+    /// The children of session `session_id` that `wanted` keeps, oldest
+    /// first, each with when its latest run started.
+    fn children(
+        &self,
+        session_id: &str,
+        wanted: impl Fn(&AgentEntry) -> bool,
+    ) -> Vec<(Instant, BackgroundChild)> {
         let entries = self.inner.lock().expect("delegated registry lock");
         let mut children: Vec<_> = entries
             .iter()
-            .filter(|(_, entry)| entry.session_id == session_id && !entry.observed)
+            .filter(|(_, entry)| entry.session_id == session_id && wanted(entry))
             .map(|(id, entry)| {
                 let status = entry.handle.status();
                 let title = entry.display_title(status.title);
@@ -785,7 +804,7 @@ impl SubagentManager {
             })
             .collect();
         children.sort_by(|(left, a), (right, b)| left.cmp(right).then_with(|| a.run.cmp(&b.run)));
-        children.into_iter().map(|(_, child)| child).collect()
+        children
     }
 
     /// Asks running child `id` of session `session_id` to stop, without

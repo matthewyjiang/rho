@@ -54,6 +54,11 @@ impl Record {
         terminal(self.state) && !self.observed
     }
 
+    /// Live, or finished with its result not yet delivered: a host rail row.
+    fn on_rail(&self) -> bool {
+        !terminal(self.state) || self.result_pending()
+    }
+
     fn host_timing(&self) -> (u64, Option<u64>) {
         if terminal(self.state) {
             let elapsed = self
@@ -513,17 +518,34 @@ impl ProcessManager {
     ///
     /// Host UI uses this to render the activity rail. It is not a tool action.
     pub(crate) fn live_summaries(&self) -> Vec<super::LiveProcessSummary> {
-        self.summaries(|_| true)
+        self.summaries(Record::on_rail)
     }
 
     /// [`Self::live_summaries`] of tasks only: the processes a session
     /// waits on, never its services.
     pub(crate) fn task_summaries(&self) -> Vec<super::LiveProcessSummary> {
-        self.summaries(ProcessRole::is_task)
+        self.summaries(|record| record.role.is_task() && record.on_rail())
     }
 
-    /// [`Self::live_summaries`] of the processes whose role `wanted` keeps.
-    fn summaries(&self, wanted: impl Fn(ProcessRole) -> bool) -> Vec<super::LiveProcessSummary> {
+    /// Every process the manager still keeps, oldest first, each with when
+    /// it started: those of [`Self::live_summaries`] and those whose result
+    /// was delivered, until pruned. The daemon reads it to record each
+    /// process's end, which a poll may deliver before the rail is read.
+    pub(crate) fn kept_summaries(&self) -> Vec<(Instant, super::LiveProcessSummary)> {
+        self.started_summaries(|_| true)
+    }
+
+    /// The summaries of the records `wanted` keeps, oldest first.
+    fn summaries(&self, wanted: impl Fn(&Record) -> bool) -> Vec<super::LiveProcessSummary> {
+        let started = self.started_summaries(wanted).into_iter();
+        started.map(|(_, summary)| summary).collect()
+    }
+
+    /// [`Self::summaries`], each with when its process started.
+    fn started_summaries(
+        &self,
+        wanted: impl Fn(&Record) -> bool,
+    ) -> Vec<(Instant, super::LiveProcessSummary)> {
         let records = {
             let inner = self.inner.lock().unwrap();
             inner.records.values().cloned().collect::<Vec<_>>()
@@ -532,10 +554,10 @@ impl ProcessManager {
             .into_iter()
             .filter_map(|record| {
                 let record = record.lock().unwrap();
-                let is_terminal = terminal(record.state);
-                if !wanted(record.role) || (is_terminal && !record.result_pending()) {
+                if !wanted(&record) {
                     return None;
                 }
+                let is_terminal = terminal(record.state);
                 let (elapsed_seconds, quiet_seconds) = record.host_timing();
                 let exit_code = is_terminal.then_some(record.exit_code).flatten();
                 Some((
@@ -553,7 +575,9 @@ impl ProcessManager {
             })
             .collect::<Vec<_>>();
         live.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-        live.into_iter().map(|(_, _, summary)| summary).collect()
+        live.into_iter()
+            .map(|(started, _, summary)| (started, summary))
+            .collect()
     }
 
     /// Records that tool call `call` started process `process`, which

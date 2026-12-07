@@ -53,7 +53,7 @@ mode = "off"
 "#;
 
 /// A one-node workflow whose agent replies from the fixture provider.
-const WORKFLOW: &str = r#"def build(inputs):
+pub(super) const WORKFLOW: &str = r#"def build(inputs):
     return workflow(name = "daemon-run", nodes = [
         agent(
             name = "inspect",
@@ -76,7 +76,7 @@ description: Fixture agent a session is saved as
 Archive.
 ";
 
-const WORKFLOW_AGENT: &str = "---
+pub(super) const WORKFLOW_AGENT: &str = "---
 description: Fixture agent for a daemon workflow run
 ---
 

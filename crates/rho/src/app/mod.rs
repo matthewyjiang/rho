@@ -70,6 +70,7 @@ pub(crate) mod runtime_child_host;
 pub(crate) mod self_questions;
 pub(crate) mod session_control;
 mod session_events;
+pub(crate) mod session_files;
 pub(crate) mod session_mcp;
 mod session_options;
 mod session_runtime;

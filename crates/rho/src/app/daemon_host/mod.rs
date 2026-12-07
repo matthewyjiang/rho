@@ -607,6 +607,13 @@ impl Service for DaemonHost {
         self.sessions.background_hold(params).await
     }
 
+    async fn session_background_ended(
+        &self,
+        params: rho_protocol::SessionBackgroundEndedParams,
+    ) -> Result<rho_protocol::SessionBackgroundEndedResponse, RpcError> {
+        self.sessions.background_ended(&params)
+    }
+
     async fn list_session_pull_requests(
         &self,
         params: rho_protocol::SessionPullRequestListParams,
