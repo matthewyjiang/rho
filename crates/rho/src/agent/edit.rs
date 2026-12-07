@@ -790,11 +790,9 @@ impl std::fmt::Display for SaveDefinitionError {
         match self {
             Self::Validation(message) => write!(formatter, "agent validation failed: {message}"),
             Self::Conflict => write!(formatter, "agent file changed since editing began"),
-            Self::Busy => write!(
-                formatter,
-                "could not write agent file: another rho process is editing it"
-            ),
-            Self::Write(message) => write!(formatter, "could not write agent file: {message}"),
+            // Worded without a verb: a save and a delete both report these.
+            Self::Busy => write!(formatter, "another rho process is editing the agent file"),
+            Self::Write(message) => write!(formatter, "{message}"),
         }
     }
 }

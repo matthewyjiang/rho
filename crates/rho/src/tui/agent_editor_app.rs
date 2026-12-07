@@ -499,7 +499,7 @@ impl App {
                 self.set_status("agent save conflict");
             }
             Err(error @ (SaveDefinitionError::Write(_) | SaveDefinitionError::Busy)) => {
-                self.insert_entry(&Entry::Error(error.to_string()));
+                self.insert_entry(&Entry::Error(format!("could not save agent: {error}")));
                 self.reopen_agent_field_picker(AGENT_FIELD_SAVE);
                 self.set_status("agent save failed");
             }
