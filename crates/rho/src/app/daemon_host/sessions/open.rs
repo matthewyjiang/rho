@@ -494,8 +494,9 @@ fn reading_trust(stored: &StoredSession) -> anyhow::Result<ProjectTrusts> {
 }
 
 /// Opens `stored`, one of `here`'s, only to read what it saved, its
-/// children sharing `children`, the pool of the job its turns are: it starts none of its MCP servers, OpenAPI sources, or hooks, sees
-/// no client's environment (see [`SessionEnvironment::for_reading`]), and
+/// children sharing `children`, the pool of the job its turns are: it
+/// starts none of its MCP servers, OpenAPI sources, or hooks, sees no
+/// client's environment (see [`SessionEnvironment::for_reading`]), and
 /// takes no setup but what its file keeps. Its agents are found under
 /// [`reading_trust`], with [`config_for_saved`]. Fails as [`open_session`]
 /// does.
