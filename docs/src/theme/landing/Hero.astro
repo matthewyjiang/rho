@@ -236,6 +236,10 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
     color: var(--accent-text);
     font-weight: 600;
   }
+  /* Light accent text sits near 4.5:1 on that fill; darken it toward the ink for margin. */
+  :global(:root[data-theme='light']) .notice__tag {
+    color: color-mix(in srgb, var(--accent-text) 85%, var(--fg));
+  }
   .notice svg {
     width: 0.85rem;
     height: 0.85rem;
