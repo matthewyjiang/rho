@@ -161,7 +161,7 @@ have one, and any other file gets a generic file icon. Set `icons` in
 
 | Value | Icons |
 | --- | --- |
-| `auto` (default) | On in terminals that bundle Nerd Font symbols, so they draw whatever font you use: Ghostty, WezTerm 20220319 or later, kitty 0.36 or later, and rho-ui. Off inside tmux or screen, and in any other terminal |
+| `auto` (default) | On in terminals that bundle Nerd Font symbols, so they draw whatever font you use: Ghostty, WezTerm 20220319 or later, kitty 0.36 or later, and Rho UI. Off inside tmux or screen, and in any other terminal |
 | `nerd` | On outside minimal mode. Use it when your terminal font is a Nerd Font, or inside tmux in one of the terminals above |
 | `plain` | Off |
 

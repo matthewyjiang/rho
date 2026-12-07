@@ -123,7 +123,7 @@ refuses them.
 The daemon runs one browser, started on the first browser call and closed
 once no session has used it for [`browser.unload_idle_after`](/configuration#browser)
 (5 minutes by default). A client watching one of a session's tabs, such as
-rho-ui's browser panel, counts as using it, so the browser stays open while
+Rho UI's browser panel, counts as using it, so the browser stays open while
 you watch. Each session gets a browser context of its own, so
 sessions share no cookies or storage with each other, and the browser's
 profile is fresh and empty, so nothing is shared with your own browser.
@@ -133,7 +133,7 @@ When the browser closed since a session's last call, because it went idle or
 crashed, the next call starts it again and tells the model that the session's
 earlier tabs and references are gone.
 
-You can take a session's browser over from a client such as rho-ui and drive
+You can take a session's browser over from a client such as Rho UI and drive
 its tabs yourself: click, type, scroll, navigate, and open or close tabs. This
 works in any session rho's own loop runs, also one whose agent's `tools:` leave
 out the browser, such as the built-in `lead`; its agent still can't browse. While
