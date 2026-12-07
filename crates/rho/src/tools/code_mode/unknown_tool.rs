@@ -9,23 +9,34 @@
 
 use std::fmt;
 
-/// A nested call to a name no script tool has.
+use super::exposure::is_orchestration_tool;
+
+/// A nested call to a name that is not a script tool.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct UnknownTool {
-    requested: String,
-    /// The one registered name that ends the requested one after a `_`
-    /// (which covers `__`), or `None` when none or several do.
-    suggestion: Option<String>,
+pub(super) enum UnknownTool {
+    /// `codemode` or `tool_search`: a script cannot run a script or search
+    /// for itself; it calls `call_tool` and `search_tools` instead.
+    SelfCall(String),
+    Unregistered {
+        requested: String,
+        /// The one registered name that ends the requested one after a `_`
+        /// (which covers `__`), or `None` when none or several do.
+        suggestion: Option<String>,
+    },
 }
 
 impl UnknownTool {
-    /// `Ok` when `requested` is registered; otherwise the error, with a
+    /// `Ok` when `requested` is registered; otherwise the error: a self-call
+    /// for `codemode` or `tool_search`, else an unregistered name, with a
     /// suggestion when exactly one registered name is a delimited suffix of
     /// `requested`.
     pub(super) fn check<'a>(
         requested: &str,
         registered: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), Self> {
+        if is_orchestration_tool(requested) {
+            return Err(Self::SelfCall(requested.to_owned()));
+        }
         let mut suffixes = Vec::new();
         for name in registered {
             if name == requested {
@@ -38,7 +49,7 @@ impl UnknownTool {
                 suffixes.push(name);
             }
         }
-        Err(Self {
+        Err(Self::Unregistered {
             requested: requested.to_owned(),
             suggestion: match suffixes[..] {
                 [only] => Some(only.to_owned()),
@@ -50,14 +61,24 @@ impl UnknownTool {
 
 impl fmt::Display for UnknownTool {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "tool '{}' is not registered; scripts call tools by the names `list_tools()` returns, which can differ from the names your tools are declared under",
-            self.requested
-        )?;
-        match &self.suggestion {
-            Some(name) => write!(formatter, ". Did you mean `{name}`?"),
-            None => Ok(()),
+        match self {
+            Self::SelfCall(name) => write!(
+                formatter,
+                "a script cannot call `{name}`; it calls tools with `call_tool` and finds them with `search_tools`"
+            ),
+            Self::Unregistered {
+                requested,
+                suggestion,
+            } => {
+                write!(
+                    formatter,
+                    "tool '{requested}' is not registered; scripts call tools by the names `list_tools()` returns, which can differ from the names your tools are declared under"
+                )?;
+                match suggestion {
+                    Some(name) => write!(formatter, ". Did you mean `{name}`?"),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }

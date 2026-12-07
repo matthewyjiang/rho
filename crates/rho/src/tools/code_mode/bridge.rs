@@ -192,9 +192,10 @@ impl ToolHostBridge {
             log.records.push(record);
             log.records.len() - 1
         };
-        // The child host holds exactly the script tools, so an unknown name,
-        // including codemode's own, fails here with what the model likely
-        // meant instead of the host's bare refusal.
+        // The child host holds exactly the script tools, so a call to
+        // `codemode` or `tool_search` fails here as a self-call, and another
+        // unknown name with what the model likely meant, instead of the
+        // host's bare refusal.
         let result: Result<ToolOutput, BridgeError> = async {
             UnknownTool::check(&name, self.tools.iter().map(ScriptTool::name))
                 .map_err(BridgeError::UnknownTool)?;
