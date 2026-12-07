@@ -231,10 +231,14 @@ const { title, pitch, actions, meta, install, notice } = Astro.props
   .notice__tag {
     padding: 0.12rem 0.55rem;
     border-radius: var(--r-pill);
-    /* Opaque, unlike --accent-soft: accent text stays above 4.5:1 in both modes. */
+    /* Opaque, unlike --accent-soft, so the glow behind it never moves the text contrast. */
     background: color-mix(in srgb, var(--accent) 8%, var(--bg));
     color: var(--accent-text);
     font-weight: 600;
+  }
+  /* Light --accent-text on this fill is only 4.57:1; mixing 15% --fg in gives 5.62:1. */
+  :global(:root[data-theme='light']) .notice__tag {
+    color: color-mix(in srgb, var(--accent-text) 85%, var(--fg));
   }
   .notice svg {
     width: 0.85rem;

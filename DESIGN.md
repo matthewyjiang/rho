@@ -305,9 +305,10 @@ so nothing homepage-specific loads on doc pages or leaks into Starlight's
 own pages.
 
 ### Hero (`landing/Hero.astro`)
-Optional notice pill (accent tag plus a short line), mark tile, wordmark,
-pitch, pill actions, meta line, then the copyable install command (mono, `$`
-prompt in accent, copy button). A command too long for the pill fades at the
+Optional notice pill (accent tag plus a short line; the tag sits on an opaque
+8% accent fill, with light-mode text darkened to `#a93128`, 5.6:1), mark tile,
+wordmark, pitch, pill actions, meta line, then the copyable install command
+(mono, `$` prompt in accent, copy button). A command too long for the pill fades at the
 edge it scrolls toward. Copy buttons show a check for a moment and announce
 "Copied" to screen readers. The glow blobs drift over 26 seconds and stop
 under `prefers-reduced-motion`.
