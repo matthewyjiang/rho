@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.14.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.13.0...rho-protocol-v1.14.0) (2026-12-07)
+
+
+### Features
+
+* **daemon:** keep and list each session's ended background work ([#2372](https://github.com/matthewyjiang/rho/issues/2372)) ([bc6d770](https://github.com/matthewyjiang/rho/commit/bc6d770c3758835c98ca1c59bf8097e52bad7027))
+* **daemon:** keep each session's seen state so Done is the same on every client ([#2373](https://github.com/matthewyjiang/rho/issues/2373)) ([6c435f5](https://github.com/matthewyjiang/rho/commit/6c435f50010babcee828102abb5aa94ff6a7e1df))
+* **daemon:** send push notifications through APNs when a session needs you ([#2324](https://github.com/matthewyjiang/rho/issues/2324)) ([57e5f8b](https://github.com/matthewyjiang/rho/commit/57e5f8b7fc99d5d8afc7d16a957323abacfe0e87))
+* **protocol:** register a device for push, with content sealed to its own key ([#2323](https://github.com/matthewyjiang/rho/issues/2323)) ([7b596c8](https://github.com/matthewyjiang/rho/commit/7b596c87304066383f7d05b6f6be2d147cfd68e9))
+
+
+### Bug Fixes
+
+* **daemon:** harden POST /pair: parse first, save only a take, cap redeems, drain them ([#2353](https://github.com/matthewyjiang/rho/issues/2353)) ([3b023f6](https://github.com/matthewyjiang/rho/commit/3b023f6e91b10378d8452dc1f2ac4337e1cd3919))
+* **daemon:** name Rho UI in the bridge pairing output ([#2375](https://github.com/matthewyjiang/rho/issues/2375)) ([33e105c](https://github.com/matthewyjiang/rho/commit/33e105c8d2bf2c928f612b5716b1a0cd27a682a6))
+* **daemon:** never reuse an input request id within a session ([#2360](https://github.com/matthewyjiang/rho/issues/2360)) ([870b97d](https://github.com/matthewyjiang/rho/commit/870b97de573d7e128334c57ca15fcf46615b91f2))
+* **daemon:** pair, list and revoke devices in the bridge's credential store ([#2352](https://github.com/matthewyjiang/rho/issues/2352)) ([4a6b517](https://github.com/matthewyjiang/rho/commit/4a6b517a5571e92131fe2f239cd8ad0a876a2e29))
+
 ## [1.13.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.12.0...rho-protocol-v1.13.0) (2026-12-06)
 
 
