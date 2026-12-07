@@ -557,6 +557,9 @@ pub(super) const OPEN_AGENTS_PICKER_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::TypeIntoField("compaction"),
+    // Built-in prompts that mention compaction match too; the internal
+    // section sorts last.
+    Step::Key(Key::End),
     Step::WaitText {
         text: "Internal agent that writes text summaries",
         timeout: SETTLE,

@@ -44,6 +44,7 @@ use futures_util::{
 };
 use rho_protocol::{
     methods::{
+        AGENTS_FILE_DELETE, AGENTS_FILE_GET, AGENTS_FILE_SET, AGENTS_LIST, AGENTS_MODEL_SET,
         AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST, AUTH_LOGIN, AUTH_LOGOUT, HELLO, HOOKS_LIST,
         MCP_LIST, MCP_PROBE, MODEL_LIST, MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST,
         PLUGINS_SET_ENABLED, PLUGINS_UPDATE, RUNTIME_LIST, SESSION_ATTACH, SESSION_FORK,
@@ -118,7 +119,7 @@ pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
 
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
-const ENVIRONMENT_METHODS: [&str; 19] = [
+const ENVIRONMENT_METHODS: [&str; 24] = [
     SESSION_NEW,
     SESSION_FORK,
     SESSION_PROMPT,
@@ -138,6 +139,11 @@ const ENVIRONMENT_METHODS: [&str; 19] = [
     PLUGINS_INSTALL,
     PLUGINS_UPDATE,
     PLUGINS_SET_ENABLED,
+    AGENTS_LIST,
+    AGENTS_MODEL_SET,
+    AGENTS_FILE_GET,
+    AGENTS_FILE_SET,
+    AGENTS_FILE_DELETE,
 ];
 
 /// WebSocket configuration sized to match `rho-protocol`'s 16 MiB message cap.

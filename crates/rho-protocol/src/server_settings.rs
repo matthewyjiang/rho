@@ -3,6 +3,7 @@
 //! and `rho/hooks/list`, the MCP servers and hooks the configuration sets
 //! up, `rho/hooks/file/*`, the user's hooks file as text,
 //! `rho/hooks/config/*`, a hooks file one hook at a time,
+//! `rho/agents/*`, the agents and the user's agent files,
 //! `rho/plugins/*`, the agent plugins and managing them, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
 //! [`SettingsService`] methods every [`crate::Service`] answers, and
@@ -21,7 +22,8 @@ use crate::{
 
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
 /// `rho/mcp/config/*`, `rho/hooks/list`, `rho/hooks/file/*`,
-/// `rho/hooks/config/*`, `rho/plugins/*`, and `rho/sync/*`, which
+/// `rho/hooks/config/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`,
+/// which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
 /// in its own task, overlapping within a connection and across
 /// connections. Each method answers [`crate::ErrorCode::MethodNotFound`]
@@ -167,6 +169,56 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<HooksConfigSetResponse, RpcError>> + Send {
         let _ = params;
         unsupported(HOOKS_CONFIG_SET)
+    }
+
+    /// Answers `rho/agents/list`: the agents a session would load.
+    fn list_agents(
+        &self,
+        params: AgentsListParams,
+    ) -> impl Future<Output = Result<AgentsListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AGENTS_LIST)
+    }
+
+    /// Handles `rho/agents/model/set`: set or clear an internal or plugin
+    /// agent's model override in `config.toml`.
+    fn set_agent_model(
+        &self,
+        params: AgentsModelSetParams,
+    ) -> impl Future<Output = Result<AgentsModelSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AGENTS_MODEL_SET)
+    }
+
+    /// Answers `rho/agents/file/get`: an agent's definition file as text,
+    /// with its revision.
+    fn read_agent_file(
+        &self,
+        params: AgentsFileGetParams,
+    ) -> impl Future<Output = Result<AgentsFileGetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AGENTS_FILE_GET)
+    }
+
+    /// Handles `rho/agents/file/set`: replace one of the user's agent files
+    /// when the params' revision is current and the text passes the
+    /// editor's checks.
+    fn write_agent_file(
+        &self,
+        params: AgentsFileSetParams,
+    ) -> impl Future<Output = Result<AgentsFileSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AGENTS_FILE_SET)
+    }
+
+    /// Handles `rho/agents/file/delete`: delete one of the user's agent
+    /// files.
+    fn delete_agent_file(
+        &self,
+        params: AgentsFileDeleteParams,
+    ) -> impl Future<Output = Result<AgentsFileDeleteResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AGENTS_FILE_DELETE)
     }
 
     /// Answers `rho/plugins/list`: the agent plugins a session would find.

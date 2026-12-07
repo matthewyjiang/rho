@@ -1,6 +1,6 @@
 //! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
-//! `rho/hooks/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
-//! request to the module that owns it.
+//! `rho/hooks/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each
+//! method hands its request to the module that owns it.
 
 use super::*;
 
@@ -83,6 +83,38 @@ impl SettingsService for DaemonHost {
         params: HooksConfigSetParams,
     ) -> Result<HooksConfigSetResponse, RpcError> {
         hooks_config::set(&self.hooks_store, params).await
+    }
+
+    async fn list_agents(&self, params: AgentsListParams) -> Result<AgentsListResponse, RpcError> {
+        agents::list(params, self.sessions.settings()).await
+    }
+
+    async fn set_agent_model(
+        &self,
+        params: AgentsModelSetParams,
+    ) -> Result<AgentsModelSetResponse, RpcError> {
+        agents::set_model(params, self.sessions.settings()).await
+    }
+
+    async fn read_agent_file(
+        &self,
+        params: AgentsFileGetParams,
+    ) -> Result<AgentsFileGetResponse, RpcError> {
+        agents_file::get(params).await
+    }
+
+    async fn write_agent_file(
+        &self,
+        params: AgentsFileSetParams,
+    ) -> Result<AgentsFileSetResponse, RpcError> {
+        agents_file::set(params, &self.sessions).await
+    }
+
+    async fn delete_agent_file(
+        &self,
+        params: AgentsFileDeleteParams,
+    ) -> Result<AgentsFileDeleteResponse, RpcError> {
+        agents_file::delete(params, &self.sessions).await
     }
 
     async fn list_plugins(

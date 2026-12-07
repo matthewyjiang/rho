@@ -22,6 +22,8 @@ pub(crate) const RHO_EXTENSION_NAMESPACE: &str = "io.github.matthewyjiang.rho";
 /// Agent definition files from one active plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PluginAgentFiles {
+    /// The name of the plugin that ships them.
+    pub(crate) plugin: String,
     /// Regular `*.md` files directly in the plugin's agents directory, in
     /// name order. Each is an absolute, filesystem-resolved path (no symlink
     /// in any component), which [`Self::read_sources`] relies on because it
@@ -84,6 +86,7 @@ impl PluginAgentTiers {
 /// component types do: a wrong-kind or escaping location invalidates only
 /// agents, and a symlinked file skips only that file (spec §4.1, §6.2).
 pub(super) fn discover_plugin_agents(
+    plugin: &str,
     root: &Path,
     problems: &mut Vec<String>,
 ) -> Option<PluginAgentFiles> {
@@ -134,5 +137,8 @@ pub(super) fn discover_plugin_agents(
             )),
         }
     }
-    Some(PluginAgentFiles { files })
+    Some(PluginAgentFiles {
+        plugin: plugin.to_owned(),
+        files,
+    })
 }

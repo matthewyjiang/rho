@@ -46,8 +46,8 @@ use self::{
 use crate::{
     app::agent_concurrency::AgentConcurrency,
     config::{
-        agent_revision, agent_schema, agent_values, apply_agent_changes, resolve_document,
-        ChangeError, Config, ConfigDocument, ConfigError, ConfigWarning,
+        agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
+        resolve_document, ChangeError, Config, ConfigDocument, ConfigError, ConfigWarning,
     },
 };
 
@@ -215,6 +215,27 @@ impl ConfigStore {
         let (_, revision) = self.save_agent(&mut file, edit, loaded)?;
         file.run.landed(admitted, revision.clone());
         Ok(ConfigSetResponse { revision })
+    }
+
+    /// Applies the typed `edit` to `config.toml` under the agent lock,
+    /// writing only what it changed, and publishes the agent namespace's
+    /// new state, as `rho/config/set` does for the settings it names.
+    /// Returns the config the file now loads as. Like a table write, it
+    /// leaves pending `rho/config/set` revisions good unless it moved a key
+    /// a setting reads.
+    pub(in crate::app::daemon_host) async fn edit_agent(
+        &self,
+        edit: impl FnOnce(&mut Config),
+    ) -> Result<Arc<Config>, RpcError> {
+        let mut file = self.agent.lock().await;
+        // Locked before the read, so the change lands on the file as it is.
+        let mut opened = Edit::open(&self.agent_path)?;
+        let ((), loaded) = apply_config_edit(&mut opened.doc, edit).map_err(change_error)?;
+        self.save_agent(&mut file, opened, loaded)?;
+        Ok(self
+            .config()
+            .clone()
+            .expect("a saved config was just published"))
     }
 
     /// Saves a change to `config.toml` that loads as `loaded`, under the

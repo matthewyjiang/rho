@@ -119,24 +119,59 @@ fn write_model(model: &ModelSetting, doc: &mut ConfigDocument, key: &str) {
     }
 }
 
-fn model_wire(model: &ModelSetting) -> SettingValue {
-    SettingValue::Model(match model {
-        ModelSetting::Rho {
-            provider, model, ..
-        } => rho_protocol::ModelSelection::Rho {
-            provider: provider.clone(),
-            model: model.clone(),
-        },
-        ModelSetting::ClaudeCli { model } => rho_protocol::ModelSelection::ClaudeCli {
-            model: model.clone(),
-        },
-    })
+impl ModelSetting {
+    /// The model as the protocol carries it, without its auth.
+    pub(crate) fn selection(&self) -> rho_protocol::ModelSelection {
+        match self {
+            Self::Rho {
+                provider, model, ..
+            } => rho_protocol::ModelSelection::Rho {
+                provider: provider.clone(),
+                model: model.clone(),
+            },
+            Self::ClaudeCli { model } => rho_protocol::ModelSelection::ClaudeCli {
+                model: model.clone(),
+            },
+        }
+    }
+
+    /// The protocol's `selection`. A Rho model keeps `current`'s auth while
+    /// its provider stays, else names none: the protocol picks no auth, so
+    /// the loader fills one in, which a session settles on the provider's
+    /// auth with credentials.
+    pub(crate) fn from_selection(
+        selection: &rho_protocol::ModelSelection,
+        current: Option<&ModelSetting>,
+    ) -> Self {
+        match selection {
+            rho_protocol::ModelSelection::Rho { provider, model } => {
+                let auth = match current {
+                    Some(Self::Rho {
+                        provider: current,
+                        auth,
+                        ..
+                    }) if current == provider => auth.clone(),
+                    _ => None,
+                };
+                Self::Rho {
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    auth,
+                }
+            }
+            rho_protocol::ModelSelection::ClaudeCli { model } => Self::ClaudeCli {
+                model: model.clone(),
+            },
+        }
+    }
 }
 
-/// The protocol `value` as a model `spec` allows. A Rho model keeps
-/// `current`'s auth while its provider stays, else names none: the
-/// protocol picks no auth, so the loader fills one in, which a session
-/// settles on the provider's auth with credentials.
+fn model_wire(model: &ModelSetting) -> SettingValue {
+    SettingValue::Model(model.selection())
+}
+
+/// The protocol `value` as a model `spec` allows, as
+/// [`ModelSetting::from_selection`] reads it.
 fn model_from_wire(
     value: &SettingValue,
     spec: &ModelSpec,
@@ -152,26 +187,7 @@ fn model_from_wire(
     if !spec.runtimes.contains(&runtime) {
         return Err("does not run on that runtime".into());
     }
-    Ok(match selection {
-        rho_protocol::ModelSelection::Rho { provider, model } => {
-            let auth = match current {
-                Some(ModelSetting::Rho {
-                    provider: current,
-                    auth,
-                    ..
-                }) if current == provider => auth.clone(),
-                _ => None,
-            };
-            ModelSetting::Rho {
-                provider: provider.clone(),
-                model: model.clone(),
-                auth,
-            }
-        }
-        rho_protocol::ModelSelection::ClaudeCli { model } => ModelSetting::ClaudeCli {
-            model: model.clone(),
-        },
-    })
+    Ok(ModelSetting::from_selection(selection, current))
 }
 
 /// Removes a model's leaves, leaving the other settings of its table,

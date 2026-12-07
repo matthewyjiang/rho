@@ -4,34 +4,10 @@
 //! `.agents/agents`) asks for confirmation, then removes the definition file.
 //! Shared, built-in, workflow, and internal agents are refused.
 
-use std::path::PathBuf;
-
 use super::{
-    agent_picker::AgentAccess, App, ComposerMode, Entry, InlineChoice, InlineChoiceOption,
-    InlineChoicePending, UiPicker,
+    App, ComposerMode, Entry, InlineChoice, InlineChoiceOption, InlineChoicePending, UiPicker,
 };
-use crate::agent::{AgentCatalog, AgentOrigin};
-
-/// The agent file a pending delete confirmation will remove.
-#[derive(Debug)]
-pub(super) struct AgentDeleteTarget {
-    pub(super) id: String,
-    pub(super) origin: AgentOrigin,
-    pub(super) path: PathBuf,
-}
-
-/// The file deleting `id` would remove, when it is one of the user's agents.
-/// Internal agents are not in `find`, so they are never deletable.
-fn delete_target(catalog: &AgentCatalog, id: &str) -> Option<AgentDeleteTarget> {
-    let entry = catalog.find(id).ok()?;
-    let editable = AgentAccess::of(entry) == AgentAccess::Editable;
-    let path = entry.metadata.path.clone().filter(|_| editable)?;
-    Some(AgentDeleteTarget {
-        id: id.to_string(),
-        origin: entry.metadata.origin,
-        path,
-    })
-}
+use crate::agent::UserAgentFile;
 
 impl App {
     /// Handles Delete in the `/agents` picker.
@@ -42,7 +18,7 @@ impl App {
         let Some(catalog) = self.load_agents_or_report() else {
             return Ok(());
         };
-        let Some(target) = delete_target(&catalog, &id) else {
+        let Ok(target) = UserAgentFile::find(&catalog, &id) else {
             self.set_status("only your agents can be deleted");
             return Ok(());
         };
@@ -80,7 +56,7 @@ impl App {
     pub(super) fn submit_delete_agent_choice(
         &mut self,
         value: &str,
-        target: AgentDeleteTarget,
+        target: UserAgentFile,
         parent: Option<Box<UiPicker>>,
     ) {
         if value != "delete" {
@@ -88,15 +64,12 @@ impl App {
             return;
         }
         let cursor = parent.as_deref().map(UiPicker::cursor);
-        // Re-authorize: the directory may have changed behind the prompt.
-        let removed = crate::agent::authorize_existing_agent_file(
-            target.origin,
-            &target.path,
+        // Re-authorized: the directory may have changed behind the prompt.
+        let removed = target.delete(
             &self.info.runtime.cwd,
             crate::paths::home_dir().as_deref(),
-        )
-        .map_err(anyhow::Error::from)
-        .and_then(|_| std::fs::remove_file(&target.path).map_err(anyhow::Error::from));
+            /*unchanged*/ |_| true,
+        );
         if let Err(error) = removed {
             self.insert_entry(&Entry::Error(format!(
                 "could not delete agent {}: {error}",

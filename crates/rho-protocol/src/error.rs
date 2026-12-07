@@ -84,12 +84,28 @@ error_codes! {
         InvalidParams = -32602,
         /// The daemon failed while handling a valid request.
         InternalError = -32603,
+        /// The agent definition a `rho/agents/file/set` sends does not
+        /// parse, defines another agent than the one named, or fails the
+        /// `/agents` editor's checks; the message says why. Nothing was
+        /// written.
+        AgentInvalid = -32086,
+        /// The agent a `rho/agents/*` request names cannot be changed that
+        /// way: a model override for an agent that takes none, a file write
+        /// or delete for an agent that is not one of the user's own files,
+        /// or a file read of an internal agent, which has none. Its
+        /// `access` in `rho/agents/list` says what it allows.
+        AgentNotEditable = -32056,
         /// The agent a new or reopened session would run as is defined on
         /// another runtime than rho's, which runs a session only as its
         /// built-in agent: open the session with
         /// [`crate::SessionNewQuery::runtime`] instead. `data` is a
         /// [`crate::AgentNotForSessions`] naming the agent and its runtime.
         AgentNotForSessions = -32034 => crate::AgentNotForSessions,
+        /// No agent of the id a `rho/agents/*` request names loads for the
+        /// params' workspace and environment, or a file skipped for an
+        /// error keeps that id unavailable (`rho/agents/list` lists it
+        /// among the skipped files).
+        AgentNotFound = -32060,
         /// The daemon cannot tell where a new device reaches its WebSocket
         /// bridge, so [`crate::DEVICE_PAIR`] minted no code: no bridge was
         /// set up with `rho daemon bridge setup`, or one was set up by hand
@@ -108,10 +124,11 @@ error_codes! {
         /// The settings changed since the revision a `rho/config/set` was
         /// made against, or the table since the one a `rho/config/table/set`
         /// was, or a hooks file since the one a `rho/hooks/file/set` or
-        /// `rho/hooks/config/set` was, or another writer holds the file, so
-        /// the daemon wrote nothing. Read them again (`rho/config/get`,
-        /// `rho/config/table/get`, or the hooks file's get), then send the
-        /// change again.
+        /// `rho/hooks/config/set` was, or an agent file since the one a
+        /// `rho/agents/file/set` or `rho/agents/file/delete` was, or
+        /// another writer holds the file, so the daemon wrote nothing. Read
+        /// them again (`rho/config/get`, `rho/config/table/get`, or the
+        /// file's get), then send the change again.
         ConfigConflict = -32021,
         /// The settings file is not valid TOML, or does not load for keys
         /// the change leaves alone, so the daemon wrote nothing. Fix the

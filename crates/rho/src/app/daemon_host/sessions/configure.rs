@@ -32,7 +32,7 @@
 //! each session it starts, with [`set_up_started_session`], through these
 //! same changes.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, SessionConfigureParams, SessionConfigureResponse,
@@ -140,6 +140,31 @@ impl Sessions {
                 ErrorCode::InternalError,
                 "the rewind was applied but said nothing",
             )),
+        }
+    }
+
+    /// Tells every loaded session that delegates to read the agent
+    /// definitions again, as `SessionChange::AgentCatalog` does, after a
+    /// `rho/agents/file/*` change: each once its turn under way is done, so
+    /// a busy session never holds up the request. A session whose model
+    /// already knows the agents it would read records nothing.
+    pub(in crate::app::daemon_host) fn agent_catalog_changed(self: &Arc<Self>) {
+        let ids: Vec<wire::SessionId> = self
+            .loaded()
+            .iter()
+            .filter(|(_, session)| session.require(wire::SessionCapability::Delegation).is_ok())
+            .map(|(id, _)| crate::app::daemon_host::wire::session_to_wire(id.clone()))
+            .collect();
+        for id in ids {
+            let sessions = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Err(error) = sessions
+                    .apply_change(&id, Change::AgentCatalog, /*after_compaction*/ false)
+                    .await
+                {
+                    tracing::debug!(%error, session = %id.as_str(), "could not tell the session about the agent change");
+                }
+            });
         }
     }
 

@@ -41,6 +41,8 @@ use crate::{
     daemon::{DaemonLock, Ending, Shutdown},
 };
 
+mod agents;
+mod agents_file;
 mod auth;
 mod compression;
 mod configured;

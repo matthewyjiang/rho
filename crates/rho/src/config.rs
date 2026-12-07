@@ -75,8 +75,9 @@ mod wire;
 #[cfg(test)]
 pub(crate) use wire::default_fits_kind;
 pub(crate) use wire::{
-    agent_revision, agent_schema, agent_values, apply_agent_changes, client_specs_problem,
-    spec_values, write_changes,
+    agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
+    client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
+    write_changes,
 };
 
 #[path = "config_migrate_2x.rs"]
@@ -594,15 +595,13 @@ impl Config {
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
         let original = doc.text();
-        let invalid = |errors: Vec<ConfigError>| {
-            load::errors_error(&errors).context(format!("invalid config file {}", path.display()))
-        };
-        let (before, _) = load::resolve(&doc).map_err(invalid)?;
-        let mut after = before.clone();
-        let value = edit(&mut after);
-        load::save_diff(&before, &after, &mut doc)?;
-        load::resolve(&doc)
-            .map_err(|errors| load::errors_error(&errors).context("the change was not saved"))?;
+        let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {
+            ChangeError::FileInvalid(errors) => load::errors_error(&errors)
+                .context(format!("invalid config file {}", path.display())),
+            ChangeError::Refused(errors) => {
+                load::errors_error(&errors).context("the change was not saved")
+            }
+        })?;
         if doc.text() != original {
             doc.write(path)?;
         }

@@ -205,7 +205,7 @@ fn save_lock_survives_drop_and_rejects_a_contender() {
     };
 
     let contender = save_definition(&rho_draft(), &path, "");
-    assert!(matches!(contender, Err(SaveDefinitionError::Write(_))));
+    assert!(matches!(contender, Err(SaveDefinitionError::Busy)));
     assert!(!path.exists());
 
     drop(held);

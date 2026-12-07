@@ -13,13 +13,14 @@ use rho_protocol::{
     ConfigCategory, ConfigRevision, ConfigSchema, ModelRuntime, ModelSelection, SettingChange,
     SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
 };
+use rho_providers::reasoning::ReasoningLevel;
 use toml_edit::Value;
 
 use super::{
     document::{shown, ConfigDocument},
     entries, load,
-    registry::AGENT_SETTINGS,
-    setting::{save_settings, AnySetting, ConfigError},
+    registry::{internal_agent_model, set_internal_agent_model, AGENT_SETTINGS},
+    setting::{save_settings, AnySetting, ConfigError, ModelSetting},
     ChangeError, Config, ConfigWarning,
 };
 
@@ -172,6 +173,52 @@ pub(crate) fn apply_agent_changes(
     let resolved = load::resolve(&edited).map_err(ChangeError::Refused)?;
     *doc = edited;
     Ok(resolved)
+}
+
+/// Applies the typed `edit` to the config `doc` loads as, then writes back
+/// only what it changed, keeping the rest of the file: [`Config::edit`]
+/// for a caller that holds the document, such as the daemon's settings
+/// store. Returns the edit's value and the config `doc` now loads as;
+/// `doc` is left as it was when the file or the edited config does not
+/// load.
+pub(crate) fn apply_config_edit<T>(
+    doc: &mut ConfigDocument,
+    edit: impl FnOnce(&mut Config) -> T,
+) -> Result<(T, (Config, Vec<ConfigWarning>)), ChangeError> {
+    let (before, _) = load::resolve(doc).map_err(ChangeError::FileInvalid)?;
+    let mut after = before.clone();
+    let value = edit(&mut after);
+    let mut edited = doc.clone();
+    load::save_diff(&before, &after, &mut edited)
+        .map_err(|error| ChangeError::Refused(vec![ConfigError::unkeyed(format!("{error:#}"))]))?;
+    let resolved = load::resolve(&edited).map_err(ChangeError::Refused)?;
+    *doc = edited;
+    Ok((value, resolved))
+}
+
+/// Agent `id`'s `[internal_agents]` model, as `rho/config/get` reads a
+/// model setting: an `@alias` model keeps its alias.
+pub(crate) fn internal_agent_selection(config: &Config, id: &str) -> Option<ModelSelection> {
+    internal_agent_model(config, id).map(|model| model.selection())
+}
+
+/// Replaces agent `id`'s `[internal_agents]` entry with `selection` and
+/// `reasoning`, fitted to the levels the model takes, or removes it for no
+/// `selection`. Set as `rho/config/set` sets the advisor's model, a Rho
+/// model keeps the entry's auth while the provider stays.
+pub(crate) fn set_internal_agent_override(
+    config: &mut Config,
+    id: &str,
+    selection: Option<&ModelSelection>,
+    reasoning: Option<ReasoningLevel>,
+) {
+    let current = internal_agent_model(config, id);
+    let model =
+        selection.map(|selection| ModelSetting::from_selection(selection, current.as_ref()));
+    set_internal_agent_model(config, id, model);
+    if let Some(entry) = config.internal_agents.get_mut(id) {
+        entry.reasoning = crate::agent::fit_internal_agent_reasoning(entry, reasoning);
+    }
 }
 
 /// Refuses a conversation model `value` set on `after` that loading would

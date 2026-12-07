@@ -721,7 +721,7 @@ fn endpoint_url(url: &Option<String>) -> Result<(), String> {
     }
 }
 
-fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSetting> {
+pub(super) fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSetting> {
     let selection = config.internal_agents.get(id)?;
     Some(match &selection.target {
         InternalAgentTarget::Rho(rho) => ModelSetting::Rho {
@@ -739,7 +739,7 @@ fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSetting> {
 }
 
 /// Replaces an internal agent's model, keeping its reasoning override.
-fn set_internal_agent_model(config: &mut Config, id: &str, model: Option<ModelSetting>) {
+pub(super) fn set_internal_agent_model(config: &mut Config, id: &str, model: Option<ModelSetting>) {
     // A choice, or a reset, replaces an entry waiting for a conversation
     // model.
     config.waiting_internal_agents.remove(id);
