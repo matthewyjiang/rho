@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/matthewyjiang/rho/compare/rho-a2ui-v0.1.0...rho-a2ui-v0.1.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **daemon:** name Rho UI in the bridge pairing output ([#2375](https://github.com/matthewyjiang/rho/issues/2375)) ([33e105c](https://github.com/matthewyjiang/rho/commit/33e105c8d2bf2c928f612b5716b1a0cd27a682a6))
+
 ## 0.1.0 (2026-11-16)
 
 

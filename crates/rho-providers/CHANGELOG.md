@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.10.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.9.0...rho-providers-v3.10.0) (2026-12-07)
+
+
+### Features
+
+* **codemode:** keep rarely used tools behind codemode so searches never break the prompt cache ([#2362](https://github.com/matthewyjiang/rho/issues/2362)) ([e3a9f9f](https://github.com/matthewyjiang/rho/commit/e3a9f9f62706cd50b5915e92d97a8280c38c03f9))
+
 ## [3.9.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.8.0...rho-providers-v3.9.0) (2026-12-06)
 
 

@@ -1,5 +1,39 @@
 # Changelog
 
+## [3.14.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.13.0...rho-coding-agent-v3.14.0) (2026-12-07)
+
+
+### Features
+
+* **agents:** trim the lead, orchestrator and pr-worker texts to what drives behavior ([#2350](https://github.com/matthewyjiang/rho/issues/2350)) ([72153fb](https://github.com/matthewyjiang/rho/commit/72153fbd65111ab58a4ab0b5a91dd0791a64ece3))
+* **codemode:** keep rarely used tools behind codemode so searches never break the prompt cache ([#2362](https://github.com/matthewyjiang/rho/issues/2362)) ([e3a9f9f](https://github.com/matthewyjiang/rho/commit/e3a9f9f62706cd50b5915e92d97a8280c38c03f9))
+* **daemon:** keep and list each session's ended background work ([#2372](https://github.com/matthewyjiang/rho/issues/2372)) ([bc6d770](https://github.com/matthewyjiang/rho/commit/bc6d770c3758835c98ca1c59bf8097e52bad7027))
+* **daemon:** keep each session's seen state so Done is the same on every client ([#2373](https://github.com/matthewyjiang/rho/issues/2373)) ([6c435f5](https://github.com/matthewyjiang/rho/commit/6c435f50010babcee828102abb5aa94ff6a7e1df))
+* **daemon:** push when a question a session held comes back to the person ([#2333](https://github.com/matthewyjiang/rho/issues/2333)) ([4fa06f2](https://github.com/matthewyjiang/rho/commit/4fa06f26b0a6bfeb71101b65fbfaa13d77107542))
+* **daemon:** send push notifications through APNs when a session needs you ([#2324](https://github.com/matthewyjiang/rho/issues/2324)) ([57e5f8b](https://github.com/matthewyjiang/rho/commit/57e5f8b7fc99d5d8afc7d16a957323abacfe0e87))
+* **prompt:** trim the base prompt and the longest tool descriptions ([#2356](https://github.com/matthewyjiang/rho/issues/2356)) ([b3cd446](https://github.com/matthewyjiang/rho/commit/b3cd4460eb290a92d3da78d0b9fce3b4cd8811c0))
+* **protocol:** register a device for push, with content sealed to its own key ([#2323](https://github.com/matthewyjiang/rho/issues/2323)) ([7b596c8](https://github.com/matthewyjiang/rho/commit/7b596c87304066383f7d05b6f6be2d147cfd68e9))
+
+
+### Bug Fixes
+
+* **codemode:** name the tool a script likely meant when it calls an unregistered name ([#2369](https://github.com/matthewyjiang/rho/issues/2369)) ([426722c](https://github.com/matthewyjiang/rho/commit/426722cd09a9ee8764a1abc6764d4e40a7970cc0))
+* **daemon:** harden POST /pair: parse first, save only a take, cap redeems, drain them ([#2353](https://github.com/matthewyjiang/rho/issues/2353)) ([3b023f6](https://github.com/matthewyjiang/rho/commit/3b023f6e91b10378d8452dc1f2ac4337e1cd3919))
+* **daemon:** name Rho UI in the bridge pairing output ([#2375](https://github.com/matthewyjiang/rho/issues/2375)) ([33e105c](https://github.com/matthewyjiang/rho/commit/33e105c8d2bf2c928f612b5716b1a0cd27a682a6))
+* **daemon:** never reuse an input request id within a session ([#2360](https://github.com/matthewyjiang/rho/issues/2360)) ([870b97d](https://github.com/matthewyjiang/rho/commit/870b97de573d7e128334c57ca15fcf46615b91f2))
+* **daemon:** pair, list and revoke devices in the bridge's credential store ([#2352](https://github.com/matthewyjiang/rho/issues/2352)) ([4a6b517](https://github.com/matthewyjiang/rho/commit/4a6b517a5571e92131fe2f239cd8ad0a876a2e29))
+* **daemon:** say a missing agent program was looked for on the client's PATH ([#2361](https://github.com/matthewyjiang/rho/issues/2361)) ([c8ae97e](https://github.com/matthewyjiang/rho/commit/c8ae97ed4720f764a8b35ff41d6a54ce0ea5259f))
+* **daemon:** start the login shell from the system's PATH, not the daemon's ([#2364](https://github.com/matthewyjiang/rho/issues/2364)) ([f6c65aa](https://github.com/matthewyjiang/rho/commit/f6c65aa3b755ff8746104b7ef894b0fc2e3bbd21))
+* **tui:** show a started session as starting, not finished, before its first turn ([#2374](https://github.com/matthewyjiang/rho/issues/2374)) ([4d5ef18](https://github.com/matthewyjiang/rho/commit/4d5ef18e77c97ee2e0f38acc1e3dfdd8ad07fcdb))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.9.0 to 3.10.0
+    * rho-a2ui bumped from 0.1.0 to 0.1.1
+
 ## [3.13.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.12.0...rho-coding-agent-v3.13.0) (2026-12-06)
 
 
