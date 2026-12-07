@@ -55,11 +55,18 @@ impl LoadedSession {
     pub(super) fn give_held(
         self: &Arc<Self>,
         requests: &[wire::InputRequestId],
-        from: Option<&wire::SessionId>,
-        to: Option<&wire::SessionId>,
+        from: Option<&wire::SessionAddress>,
+        to: Option<&wire::SessionAddress>,
         kept: Kept,
     ) -> Vec<(wire::InputRequestId, wire::QuestionAsk)> {
-        let (moved, started) = self.feed.move_held(requests, from, to);
+        // Its requests name a holder by session id alone: only one of this
+        // daemon's sessions holds a question.
+        let named = |holder: &wire::SessionAddress| {
+            debug_assert_eq!(&holder.machine, self.jobs.here().id());
+            holder.session.clone()
+        };
+        let (from, to) = (from.map(named), to.map(named));
+        let (moved, started) = self.feed.move_held(requests, from.as_ref(), to.as_ref());
         if let Some(started) = started {
             self.schedule_push(started);
         }
@@ -110,11 +117,12 @@ impl LoadedSession {
             });
         let holder = self.peer_wake.owner();
         for (asking, requests) in held {
+            let asked_by = asking.address();
             // No turn of this session saw it yet.
             if self
                 .peer_wake
                 .inbox()
-                .is_some_and(|inbox| inbox.holds_notice_of(asking.id.as_str()))
+                .is_some_and(|inbox| inbox.holds_notice_of(asked_by))
             {
                 self.peer_wake.hold_questions(&asking, requests);
                 continue;
@@ -125,8 +133,8 @@ impl LoadedSession {
                 continue;
             };
             let held_by = HeldBy {
-                session: starter.id.clone(),
-                passed_by: Some(self.id.clone()),
+                session: starter.peer_wake.owner().clone(),
+                passed_by: Some(holder.clone()),
             };
             let moved = asking.give_held(
                 &requests,
@@ -144,12 +152,12 @@ impl LoadedSession {
             // whole model turn between two statements.
             for (request, question) in &moved {
                 inbox.tell_held(
-                    asking.id.as_str(),
+                    asked_by,
                     asking.feed.name(),
                     *request,
                     ask_of(question),
                     Some(PassedUp {
-                        by: holder.to_string(),
+                        by: holder.clone(),
                         note: note.clone(),
                     }),
                 );

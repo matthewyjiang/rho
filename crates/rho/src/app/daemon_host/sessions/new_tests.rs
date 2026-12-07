@@ -24,7 +24,9 @@ use crate::{
 /// A daemon's sessions with nothing loaded, recording jobs under `home`.
 fn new_sessions(home: &TempDir) -> Arc<Sessions> {
     Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     )

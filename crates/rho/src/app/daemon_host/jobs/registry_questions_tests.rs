@@ -31,7 +31,7 @@ fn asked(name: &str) -> SavedQuestion {
 
 /// A registry over a store in `home`, as each daemon opens it.
 fn open(home: &TempDir) -> JobRegistry {
-    JobRegistry::open(JobStore::open(home.path()).unwrap())
+    JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap())
 }
 
 fn session_job() -> JobRecord {
@@ -68,8 +68,8 @@ fn a_sessions_questions_outlive_the_daemon_until_a_turn_takes_their_answers() {
         Close(&'static str),
     }
     use Step::{Answer, Ask, Close, Give};
-    let starter = rho_sdk::SessionId::new();
-    let lead = rho_sdk::SessionId::new();
+    let starter = crate::app::mesh::here::Here::for_tests().address(&rho_sdk::SessionId::new());
+    let lead = crate::app::mesh::here::Here::for_tests().address(&rho_sdk::SessionId::new());
     let held_by = |holder| match holder {
         Holder::Starter => Some(HeldBy {
             session: starter.clone(),
@@ -162,7 +162,7 @@ fn a_stop_names_the_open_question_it_waits_on() {
     for (questions, expected) in cases {
         let name = format!("{questions:?}");
         let home = TempDir::new().unwrap();
-        let starter = rho_sdk::SessionId::new();
+        let starter = crate::app::mesh::here::Here::for_tests().address(&rho_sdk::SessionId::new());
         let job = session_job();
         let id = job.id.clone();
         let registry = open(&home);

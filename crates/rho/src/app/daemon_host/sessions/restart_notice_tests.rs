@@ -73,7 +73,9 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            Arc::new(JobRegistry::open(
+                JobStore::open_for_tests(home.path()).unwrap(),
+            )),
             home.path(),
             forge.clone(),
         );
@@ -96,13 +98,14 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
             }
         };
         sessions.jobs.set_title(&id, "worker");
-        sessions.jobs.set_reports_to(&id, Some(&starter.id));
+        let starter_address = sessions.jobs.here().address(&starter.id);
+        sessions.jobs.set_reports_to(&id, Some(&starter_address));
         let pull_requests = sessions.pull_requests.inbox(&session, root.path());
         watch_for_tests(&forge, &pull_requests).await;
         let (end, change) = match child {
             Cancelled => (TurnEnd::Cancelled, WordChange::Keep),
             OwesWord => {
-                sessions.jobs.owe_word(&id, &starter.id);
+                sessions.jobs.owe_word(&id, &starter_address);
                 let answer = WordChange::Answered {
                     answer: "pushed".into(),
                 };
@@ -151,7 +154,7 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
         let again = inbox.take().notices;
 
         let notice = |event| PeerNotice {
-            session: session.to_string(),
+            session: sessions.jobs.here().address(&session),
             name: Some("worker".into()),
             event,
         };

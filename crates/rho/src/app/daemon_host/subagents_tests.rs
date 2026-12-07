@@ -132,7 +132,9 @@ async fn wait_for_state(registry: &JobRegistry, id: &JobId, state: JobState) {
 #[tokio::test(flavor = "current_thread")]
 async fn a_child_job_shows_as_its_task_until_its_run_is_titled() {
     let home = TempDir::new().unwrap();
-    let registry = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let registry = Arc::new(JobRegistry::open(
+        JobStore::open_for_tests(home.path()).unwrap(),
+    ));
     let subagents = Subagents::new(Arc::clone(&registry), CancellationToken::new());
     let SubagentPool::Shared { observer, .. } = subagents.pool_for(JobId::generate()) else {
         panic!("the daemon shares its pool");
@@ -180,7 +182,9 @@ async fn a_child_job_shows_as_its_task_until_its_run_is_titled() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_child_job_reports_its_queue_place_until_it_runs() {
     let home = TempDir::new().unwrap();
-    let registry = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let registry = Arc::new(JobRegistry::open(
+        JobStore::open_for_tests(home.path()).unwrap(),
+    ));
     let stopping = CancellationToken::new();
     let subagents = Subagents::new(Arc::clone(&registry), stopping.clone());
     subagents.concurrency().set_total(1);
@@ -240,7 +244,9 @@ async fn a_child_job_reports_its_queue_place_until_it_runs() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_followed_run_lists_its_model_and_title() {
     let home = TempDir::new().unwrap();
-    let registry = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let registry = Arc::new(JobRegistry::open(
+        JobStore::open_for_tests(home.path()).unwrap(),
+    ));
     let subagents = Subagents::new(Arc::clone(&registry), CancellationToken::new());
     let SubagentPool::Shared { observer, .. } = subagents.pool_for(JobId::generate()) else {
         panic!("the daemon shares its pool");

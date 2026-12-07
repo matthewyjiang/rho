@@ -26,7 +26,9 @@ use crate::{
 async fn a_watch_the_daemon_cannot_start_says_why() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );

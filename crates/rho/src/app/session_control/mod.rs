@@ -578,10 +578,7 @@ impl SessionControl {
         session: &SessionId,
         content: Vec<ContentBlock>,
     ) -> Result<(), ControlError> {
-        let registration = caller
-            .told
-            .as_ref()
-            .map(|inbox| inbox.register(session.as_str()));
+        let registration = caller.told.as_ref().map(|inbox| inbox.register(session));
         let mut query = SessionPromptQuery::from(SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
             session: session.clone(),

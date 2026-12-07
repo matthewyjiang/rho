@@ -38,12 +38,12 @@ use rho_protocol::{
         NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
         NotificationSubject, NotificationTone, NotificationVisibility,
     },
-    AnswerStop, IdempotencyKey, InputRequestId, SessionId,
+    AnswerStop, IdempotencyKey, InputRequestId, SessionAddress, SessionId,
 };
 use tokio::sync::Notify;
 
 use crate::{
-    app::{prompt_content::longest_backtick_run, starter_report::ReportKind},
+    app::{mesh::here::Here, prompt_content::longest_backtick_run, starter_report::ReportKind},
     cli_runtime::stream_format::truncate,
     display_transcript::NotificationRow,
     subagent::format_elapsed_secs,
@@ -62,13 +62,15 @@ const DETAIL_CHARS: usize = 160;
 
 /// One starter session's notices of the turns it started. Cheap to clone;
 /// clones share the notices.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct PeerInbox {
     shared: Arc<Shared>,
 }
 
-#[derive(Default)]
 struct Shared {
+    /// The daemon the starter is a session of, whose sessions its
+    /// `sessions` calls start turns in.
+    here: Here,
     state: Mutex<State>,
     /// Told when a notice arrives or is put back.
     arrived: Arc<Notify>,
@@ -84,15 +86,15 @@ struct State {
     /// How many started turns still owe a notice.
     owed: usize,
     /// The prompts registered whose turn has yet to start: the prompted
-    /// session's id and the prompt's idempotency key.
-    registered: HashSet<(String, IdempotencyKey)>,
+    /// session and the prompt's idempotency key.
+    registered: HashSet<(SessionAddress, IdempotencyKey)>,
 }
 
 /// What a started session's turn did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PeerNotice {
-    /// The started session's id.
-    pub(crate) session: String,
+    /// The started session.
+    pub(crate) session: SessionAddress,
     /// What names it: its title, else its first message.
     pub(crate) name: Option<String>,
     pub(crate) event: PeerEvent,
@@ -104,7 +106,7 @@ pub(crate) struct PeerNotice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PassedUp {
     /// The session that held it.
-    pub(crate) by: String,
+    pub(crate) by: SessionAddress,
     /// That session's last answer, if its turn answered: what it makes of
     /// the question.
     pub(crate) note: Option<String>,
@@ -238,7 +240,7 @@ impl fmt::Debug for Receipts {
 /// claimed is gone already.
 pub(crate) struct Registration {
     inbox: PeerInbox,
-    entry: (String, IdempotencyKey),
+    entry: (SessionAddress, IdempotencyKey),
 }
 
 /// A started session's turn that owes its starter a notice. Dropping it
@@ -246,7 +248,7 @@ pub(crate) struct Registration {
 /// turn ends.
 pub(crate) struct Expectation {
     inbox: PeerInbox,
-    session: String,
+    session: SessionAddress,
 }
 
 impl PeerInbox {
@@ -259,12 +261,23 @@ impl PeerInbox {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Registers this session's prompt of session `session`, about to be
-    /// sent with the registration's key: the turn the daemon starts for it
-    /// claims the registration.
-    pub(crate) fn register(&self, session: &str) -> Registration {
+    /// The inbox of a session of `here`, the daemon.
+    pub(crate) fn of(here: Here) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                here,
+                state: Mutex::default(),
+                arrived: Arc::default(),
+            }),
+        }
+    }
+
+    /// Registers this session's prompt of session `session`, one of its own
+    /// daemon's, about to be sent with the registration's key: the turn the
+    /// daemon starts for it claims the registration.
+    pub(crate) fn register(&self, session: &SessionId) -> Registration {
         let entry = (
-            session.to_owned(),
+            self.shared.here.at(session.clone()),
             IdempotencyKey::new(format!("{KEY_PREFIX}{}", uuid::Uuid::new_v4().simple())),
         );
         self.state().registered.insert(entry.clone());
@@ -277,9 +290,13 @@ impl PeerInbox {
     /// What session `session`'s turn, which a prompt naming `key` just
     /// started, owes this inbox, if this inbox registered that prompt. Uses
     /// the registration up.
-    pub(crate) fn claim(&self, session: &str, key: &IdempotencyKey) -> Option<Expectation> {
+    pub(crate) fn claim(
+        &self,
+        session: &SessionAddress,
+        key: &IdempotencyKey,
+    ) -> Option<Expectation> {
         let mut state = self.state();
-        if !state.registered.remove(&(session.to_owned(), key.clone())) {
+        if !state.registered.remove(&(session.clone(), key.clone())) {
             return None;
         }
         drop(state);
@@ -288,11 +305,11 @@ impl PeerInbox {
 
     /// What session `session`'s turn owes this inbox, for a turn that
     /// continues one that owed it, which a restart interrupted.
-    pub(crate) fn expect(&self, session: &str) -> Expectation {
+    pub(crate) fn expect(&self, session: &SessionAddress) -> Expectation {
         self.state().owed += 1;
         Expectation {
             inbox: self.clone(),
-            session: session.to_owned(),
+            session: session.clone(),
         }
     }
 
@@ -304,11 +321,12 @@ impl PeerInbox {
     }
 
     /// [`Self::register`] and [`Self::claim`] at once, for tests that start
-    /// no turn.
+    /// no turn, of session `session` of the daemon tests share.
     #[cfg(test)]
     pub(crate) fn expect_for_tests(&self, session: &str) -> Expectation {
-        let registration = self.register(session);
-        self.claim(session, &registration.key())
+        let session = SessionId::new(session);
+        let registration = self.register(&session);
+        self.claim(&self.shared.here.at(session), &registration.key())
             .expect("a registered prompt is claimed")
     }
 
@@ -372,14 +390,14 @@ impl PeerInbox {
     /// once it is delivered.
     pub(crate) fn tell_ended(
         &self,
-        session: &str,
+        session: &SessionAddress,
         name: Option<String>,
         end: PeerTurnEnd,
         receipt: Receipt,
     ) {
         self.queue(
             PeerNotice {
-                session: session.to_owned(),
+                session: session.clone(),
                 name,
                 event: PeerEvent::TurnEnded(end),
             },
@@ -393,7 +411,7 @@ impl PeerInbox {
     /// `receipt` runs once it is delivered.
     pub(crate) fn tell_stopped(
         &self,
-        session: &str,
+        session: &SessionAddress,
         name: Option<String>,
         stop: Stop,
         receipt: Receipt,
@@ -405,7 +423,7 @@ impl PeerInbox {
         };
         self.queue(
             PeerNotice {
-                session: session.to_owned(),
+                session: session.clone(),
                 name,
                 event,
             },
@@ -414,11 +432,11 @@ impl PeerInbox {
     }
 
     /// Whether a notice of session `session` waits that no turn took.
-    pub(crate) fn holds_notice_of(&self, session: &str) -> bool {
+    pub(crate) fn holds_notice_of(&self, session: &SessionAddress) -> bool {
         self.state()
             .notices
             .iter()
-            .any(|notice| notice.session == session)
+            .any(|notice| notice.session == *session)
     }
 
     /// Tells this inbox that session `session`, `name`d, which reports to
@@ -428,14 +446,14 @@ impl PeerInbox {
     /// tells more of it (see [`Self::queue`]).
     pub(crate) fn tell_restarted(
         &self,
-        session: &str,
+        session: &SessionAddress,
         name: Option<String>,
         pull_requests: Vec<String>,
         receipt: Receipt,
     ) -> bool {
         self.queue(
             PeerNotice {
-                session: session.to_owned(),
+                session: session.clone(),
                 name,
                 event: PeerEvent::Restarted { pull_requests },
             },
@@ -449,7 +467,7 @@ impl PeerInbox {
     /// starter (see `daemon_host::sessions::held_questions`).
     pub(crate) fn tell_held(
         &self,
-        session: &str,
+        session: &SessionAddress,
         name: Option<String>,
         request: InputRequestId,
         ask: String,
@@ -457,7 +475,7 @@ impl PeerInbox {
     ) {
         self.queue(
             PeerNotice {
-                session: session.to_owned(),
+                session: session.clone(),
                 name,
                 event: PeerEvent::WaitingForInput {
                     request,
@@ -495,6 +513,14 @@ impl PeerInbox {
         }
         self.shared.arrived.notify_waiters();
         true
+    }
+}
+
+/// An inbox of a session of the daemon tests share.
+#[cfg(test)]
+impl Default for PeerInbox {
+    fn default() -> Self {
+        Self::of(Here::for_tests())
     }
 }
 
@@ -636,9 +662,10 @@ impl PeerNotice {
     /// The session's line of the model's text: who it is, its state as
     /// `sessions wait` names it, and what the state leaves out.
     fn summary(&self) -> String {
+        let session = &self.session.session;
         let name = match self.name.as_deref() {
-            Some(name) => format!("session {} ({})", self.session, detail_line(name)),
-            None => format!("session {}", self.session),
+            Some(name) => format!("session {session} ({})", detail_line(name)),
+            None => format!("session {session}"),
         };
         let Reading { state, said, .. } = self.reading();
         format!("{name}: {state}{said}")
@@ -665,7 +692,7 @@ impl PeerNotice {
                         .as_ref()
                         .map_or_else(String::new, |passed| format!(
                             ", passed up to you by session {}, which left it unanswered",
-                            passed.by
+                            passed.by.session
                         )),
                 ),
                 label: "Waiting for an answer",
@@ -820,19 +847,19 @@ impl PeerNotice {
 
     /// The session whose output [`Self::text`] quotes: the one the notice
     /// is of, but for a question passed up, whose note is its passer's.
-    fn quoted_from(&self) -> &str {
+    fn quoted_from(&self) -> &SessionId {
         match &self.event {
             PeerEvent::WaitingForInput {
                 passed_up: Some(passed),
                 ..
-            } => &passed.by,
+            } => &passed.by.session,
             PeerEvent::TurnEnded(_)
             | PeerEvent::WaitingForInput {
                 passed_up: None, ..
             }
             | PeerEvent::Unreported { .. }
             | PeerEvent::StoppedAsking { .. }
-            | PeerEvent::Restarted { .. } => &self.session,
+            | PeerEvent::Restarted { .. } => &self.session.session,
         }
     }
 
@@ -842,7 +869,7 @@ impl PeerNotice {
     fn row(&self) -> NotificationRow {
         let reading = self.reading();
         let subject = NotificationSubject::Session {
-            id: SessionId::new(self.session.clone()),
+            id: self.session.session.clone(),
         };
         NotificationRow::single(self.card(&reading), subject, reading.outcome)
     }
@@ -861,23 +888,24 @@ impl PeerNotice {
                 NotificationPreview::Full,
             ),
         };
+        let session = self.session.session.to_string();
         let name = self
             .name
             .as_deref()
-            .map_or_else(|| self.session.clone(), detail_line);
+            .map_or_else(|| session.clone(), detail_line);
         NotificationCard {
             title: format!("{label} · {name}"),
-            sender: self.session.clone(),
+            sender: session.clone(),
             recipient: "parent".into(),
             delivery: NotificationDelivery::Received,
             tone: *tone,
             preview,
             visibility: NotificationVisibility::Conversation,
-            reference: Some(self.session.clone()),
+            reference: Some(session.clone()),
             subtitle: None,
             body,
             output: None,
-            details: vec![format!("session: {}", self.session)],
+            details: vec![format!("session: {session}")],
         }
     }
 }

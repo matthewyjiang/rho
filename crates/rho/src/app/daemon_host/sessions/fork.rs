@@ -93,11 +93,11 @@ impl Sessions {
         let opened = open_session(
             Opening::Fork(stored),
             &with,
-            &self.subagents,
+            self.subagents.pool_for(job.clone()),
+            self.jobs.here(),
             self.run_services(),
             &self.settings,
             global,
-            &job,
         )
         .await?;
         // Held before the fork is added, so even a prompt from a client that

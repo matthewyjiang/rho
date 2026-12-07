@@ -61,7 +61,9 @@ async fn end_turn(session: &LoadedSession) {
 async fn a_prompt_sent_again_with_its_key_starts_no_second_turn() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );

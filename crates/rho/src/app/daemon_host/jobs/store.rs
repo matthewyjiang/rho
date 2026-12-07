@@ -14,13 +14,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{JobId, JobRecord};
-use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
+use super::{recorded, JobId, JobRecord};
+use crate::{
+    app::mesh::here::Here,
+    config_writer::{write_bytes_atomically_with_durability, WriteDurability},
+};
 
 /// The directory of job records.
 #[derive(Clone, Debug)]
 pub(in crate::app::daemon_host) struct JobStore {
     dir: PathBuf,
+    /// The daemon whose records these are, whose own sessions they name by
+    /// bare id (see `recorded.rs`).
+    here: Here,
 }
 
 /// The suffix of a record file. The atomic writer's temp files end in
@@ -28,21 +34,33 @@ pub(in crate::app::daemon_host) struct JobStore {
 const RECORD_SUFFIX: &str = ".json";
 
 impl JobStore {
-    /// The store in the daemon's `state_dir`, its directory created private.
-    /// Records name the user's workspaces and sessions; they stay private
-    /// because the store sits inside the state dir, which taking the daemon
-    /// lock checked is private.
-    pub(in crate::app::daemon_host) fn open(state_dir: &Path) -> io::Result<Self> {
+    /// The store of `here`, the daemon, in its `state_dir`, its directory
+    /// created private. Records name the user's workspaces and sessions;
+    /// they stay private because the store sits inside the state dir, which
+    /// taking the daemon lock checked is private.
+    pub(in crate::app::daemon_host) fn open(state_dir: &Path, here: Here) -> io::Result<Self> {
         let dir = state_dir.join("jobs");
         crate::daemon::create_private_dir(&dir)?;
-        Ok(Self { dir })
+        Ok(Self { dir, here })
+    }
+
+    /// The store in `state_dir` of the daemon tests share
+    /// ([`Here::for_tests`]).
+    #[cfg(test)]
+    pub(in crate::app::daemon_host) fn open_for_tests(state_dir: &Path) -> io::Result<Self> {
+        Self::open(state_dir, Here::for_tests())
+    }
+
+    /// The daemon whose records these are.
+    pub(in crate::app::daemon_host) fn here(&self) -> &Here {
+        &self.here
     }
 
     /// Replaces `record`'s file. The file is flushed before the rename and
     /// the directory after it: a later daemon trusts the record to say what
     /// this one ran.
     pub(in crate::app::daemon_host) fn write(&self, record: &JobRecord) -> io::Result<()> {
-        let mut contents = serde_json::to_vec_pretty(record)?;
+        let mut contents = recorded::within(&self.here, || serde_json::to_vec_pretty(record))?;
         contents.push(b'\n');
         write_bytes_atomically_with_durability(
             &self.path_of(&record.id),
@@ -74,7 +92,7 @@ impl JobStore {
             else {
                 continue;
             };
-            match read_record(&path, stem) {
+            match recorded::within(&self.here, || read_record(&path, stem)) {
                 Ok(record) => records.push(record),
                 Err(error) => {
                     tracing::warn!(path = %path.display(), %error, "skipping unreadable job record");

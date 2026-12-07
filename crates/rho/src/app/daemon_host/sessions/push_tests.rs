@@ -36,7 +36,9 @@ fn pushed_to(sessions: &Sessions) -> Vec<String> {
 #[test]
 fn pushes_go_to_the_devices_registered_in_the_bridges_store() {
     let home = TempDir::new().unwrap();
-    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let jobs = Arc::new(JobRegistry::open(
+        JobStore::open_for_tests(home.path()).unwrap(),
+    ));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     // The bridge's store: the file store of the rho home it serves, which
     // this test's process does not select for itself.

@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use rho_protocol::SessionAddress;
 use serde::{Deserialize, Serialize};
 
 use crate::app::peer_sessions::Stop;
@@ -24,7 +25,8 @@ use crate::app::daemon_host::jobs::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::app::daemon_host) struct OwedWord {
     /// The session it reports to.
-    pub(in crate::app::daemon_host) starter: rho_sdk::SessionId,
+    #[serde(with = "super::super::recorded")]
+    pub(in crate::app::daemon_host) starter: SessionAddress,
     #[serde(flatten)]
     pub(in crate::app::daemon_host) word: Word,
 }
@@ -88,10 +90,10 @@ pub(in crate::app::daemon_host) enum Delivered {
     /// The notice of turn `turn`'s end.
     End {
         turn: rho_protocol::TurnId,
-        starter: rho_sdk::SessionId,
+        starter: SessionAddress,
     },
     /// The notice that the session stopped without a report.
-    Stopped { starter: rho_sdk::SessionId },
+    Stopped { starter: SessionAddress },
 }
 
 /// A session that stopped without a report, its starter to be told (see
@@ -110,7 +112,7 @@ pub(in crate::app::daemon_host) struct StoppedWord {
 /// [`JobRegistry::reporters`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) struct Reporter {
-    pub(in crate::app::daemon_host) starter: rho_sdk::SessionId,
+    pub(in crate::app::daemon_host) starter: SessionAddress,
     pub(in crate::app::daemon_host) session: rho_sdk::SessionId,
     pub(in crate::app::daemon_host) title: Option<String>,
 }
@@ -121,7 +123,7 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn set_reports_to(
         &self,
         id: &JobId,
-        starter: Option<&rho_sdk::SessionId>,
+        starter: Option<&SessionAddress>,
     ) {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {
@@ -170,7 +172,7 @@ impl JobRegistry {
         &self,
         id: &JobId,
         turn: &rho_protocol::TurnId,
-        starter: &rho_sdk::SessionId,
+        starter: &SessionAddress,
     ) {
         let mut jobs = self.lock();
         if let Some(record) = jobs.get_mut(id) {
@@ -184,7 +186,7 @@ impl JobRegistry {
 
     /// Records that job `id`'s session, which reports to `starter`, owes it
     /// a report: `starter` just asked it for work.
-    pub(in crate::app::daemon_host) fn owe_word(&self, id: &JobId, starter: &rho_sdk::SessionId) {
+    pub(in crate::app::daemon_host) fn owe_word(&self, id: &JobId, starter: &SessionAddress) {
         let mut jobs = self.lock();
         if let Some(record) = jobs.get_mut(id) {
             record.word = Some(OwedWord {
@@ -209,7 +211,7 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn stop_unreported(
         &self,
         id: &JobId,
-    ) -> Option<(rho_sdk::SessionId, String)> {
+    ) -> Option<(SessionAddress, String)> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id)?;
         let owed = record.word.as_mut()?;
@@ -233,7 +235,7 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn stop_word(
         &self,
         id: &JobId,
-        starter: &rho_sdk::SessionId,
+        starter: &SessionAddress,
     ) -> Option<StoppedWord> {
         stop(&self.store, self.lock().get_mut(id)?, starter)
     }
@@ -242,7 +244,7 @@ impl JobRegistry {
     /// but those `skip` names, as one this daemon has loaded.
     pub(in crate::app::daemon_host) fn stop_words(
         &self,
-        starter: &rho_sdk::SessionId,
+        starter: &SessionAddress,
         skip: impl Fn(&rho_sdk::SessionId) -> bool,
     ) -> Vec<StoppedWord> {
         let mut jobs = self.lock();
@@ -288,18 +290,14 @@ impl JobRegistry {
     }
 
     /// The session job `id`'s last turn tells of its end, if one does.
-    pub(in crate::app::daemon_host) fn starter_of(&self, id: &JobId) -> Option<rho_sdk::SessionId> {
+    pub(in crate::app::daemon_host) fn starter_of(&self, id: &JobId) -> Option<SessionAddress> {
         self.lock().get(id)?.turn.as_ref()?.starter.clone()
     }
 
     /// What job `id`'s last turn owes `starter`, whose call started it or
     /// the interrupted turn it continues. Call under the job's session's
     /// turn lock, which the turn ends under.
-    pub(in crate::app::daemon_host) fn owing(
-        &self,
-        id: &JobId,
-        starter: &rho_sdk::SessionId,
-    ) -> Owing {
+    pub(in crate::app::daemon_host) fn owing(&self, id: &JobId, starter: &SessionAddress) -> Owing {
         let jobs = self.lock();
         let Some(record) = jobs.get(id) else {
             return Owing::Nothing;
@@ -325,7 +323,7 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn untold_end(
         &self,
         id: &JobId,
-        starter: &rho_sdk::SessionId,
+        starter: &SessionAddress,
     ) -> Option<UntoldEnd> {
         untold(id, self.lock().get(id)?, starter)
     }
@@ -339,7 +337,7 @@ impl JobRegistry {
     /// notice is [`Self::delivered`].
     pub(in crate::app::daemon_host) fn untold_ends(
         &self,
-        starter: &rho_sdk::SessionId,
+        starter: &SessionAddress,
         skip: impl Fn(&rho_sdk::SessionId) -> bool,
     ) -> Vec<UntoldEnd> {
         let jobs = self.lock();
@@ -390,7 +388,7 @@ pub(in crate::app::daemon_host) enum Owing {
 
 /// Job `id`'s last turn's end, `record`'s, if `starter` has yet to take
 /// it.
-fn untold(id: &JobId, record: &JobRecord, starter: &rho_sdk::SessionId) -> Option<UntoldEnd> {
+fn untold(id: &JobId, record: &JobRecord, starter: &SessionAddress) -> Option<UntoldEnd> {
     let JobSubject::Session { session } = &record.subject else {
         return None;
     };
@@ -413,11 +411,7 @@ fn untold(id: &JobId, record: &JobRecord, starter: &rho_sdk::SessionId) -> Optio
 
 /// Records that `record`'s session, which reports to `starter`, stopped
 /// without a report (see [`JobRegistry::stop_word`]).
-fn stop(
-    store: &JobStore,
-    record: &mut JobRecord,
-    starter: &rho_sdk::SessionId,
-) -> Option<StoppedWord> {
+fn stop(store: &JobStore, record: &mut JobRecord, starter: &SessionAddress) -> Option<StoppedWord> {
     let JobSubject::Session { session } = &record.subject else {
         return None;
     };

@@ -28,6 +28,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use rho_protocol::SessionAddress;
 use rho_sdk::SessionId;
 
 use super::{super::jobs::Reporter, Sessions};
@@ -38,7 +39,7 @@ use crate::app::peer_sessions::{PeerInbox, Receipt};
 #[derive(Default)]
 pub(super) struct RestartNotices(Arc<Mutex<Noted>>);
 
-type Noted = HashMap<SessionId, Vec<Reporter>>;
+type Noted = HashMap<SessionAddress, Vec<Reporter>>;
 
 impl RestartNotices {
     fn lock(&self) -> MutexGuard<'_, Noted> {
@@ -46,7 +47,7 @@ impl RestartNotices {
     }
 
     /// What runs once the notice of `session` reaches `starter`.
-    fn receipt(&self, starter: &SessionId, session: &SessionId) -> Receipt {
+    fn receipt(&self, starter: &SessionAddress, session: &SessionId) -> Receipt {
         let noted = Arc::downgrade(&self.0);
         let (starter, session) = (starter.clone(), session.clone());
         Receipt::new(move || {
@@ -63,7 +64,7 @@ fn lock(noted: &Mutex<Noted>) -> MutexGuard<'_, Noted> {
 }
 
 /// `starter` needs no telling of `session` any more.
-fn forget(noted: &mut Noted, starter: &SessionId, session: &SessionId) {
+fn forget(noted: &mut Noted, starter: &SessionAddress, session: &SessionId) {
     if let Some(sessions) = noted.get_mut(starter) {
         sessions.retain(|reporter| reporter.session != *session);
         if sessions.is_empty() {
@@ -92,7 +93,7 @@ impl Sessions {
     /// `starter` was told the rest (see `peer_wake`).
     pub(super) fn tell_restarted(
         &self,
-        starter: &SessionId,
+        starter: &SessionAddress,
         inbox: &PeerInbox,
         wakes: impl Fn(&SessionId) -> bool,
     ) {
@@ -105,7 +106,8 @@ impl Sessions {
             };
             let told = !unmerged.is_empty() && {
                 let receipt = self.restart_notices.receipt(starter, &session);
-                inbox.tell_restarted(session.as_str(), title, unmerged, receipt)
+                let address = self.jobs.here().address(&session);
+                inbox.tell_restarted(&address, title, unmerged, receipt)
             };
             if !told {
                 forget(&mut self.restart_notices.lock(), starter, &session);

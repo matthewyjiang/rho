@@ -65,6 +65,7 @@ use crate::{
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
+        mesh::here::Here,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
         sdk_config::WorkspaceOptions,
@@ -216,6 +217,8 @@ pub(super) struct ToolsSetup<'a> {
     /// request's answer goes back (see `budget`), and whose activity the
     /// tools count (see `agent_activity`).
     pub(super) model_slot: Arc<ModelSlot>,
+    /// The daemon, whose sessions the session's `sessions` calls start.
+    pub(super) here: Here,
 }
 
 impl ToolsSetup<'_> {
@@ -248,6 +251,7 @@ impl ToolsSetup<'_> {
             surfaces,
             idle,
             model_slot,
+            here,
         } = self;
         let cwd = file.cwd().to_path_buf();
         let surface_support = match surfaces {
@@ -294,7 +298,7 @@ impl ToolsSetup<'_> {
         // Only a session the daemon wakes hears of the turns it starts in
         // other sessions, as a Rho session (see `peer_wake`).
         let peers = match idle {
-            IdleDelivery::WakeTurn => Some(PeerInbox::default()),
+            IdleDelivery::WakeTurn => Some(PeerInbox::of(here)),
             IdleDelivery::NextPrompt => None,
         };
         if let Some(inbox) = &peers {

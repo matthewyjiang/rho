@@ -315,16 +315,17 @@ async fn run_foreground(
     // Everything the host needs is open before the socket is published, so
     // a client never reaches a daemon that cannot serve it.
     open_credential_store();
-    let jobs = JobRecords::open(&lock, &paths.state_dir, startup).with_context(|| {
+    let identity = crate::app::mesh::identity::load_or_create(
+        &paths.state_dir,
+        crate::app::daemon_http::device_pair::machine_name,
+    )?;
+    let here = crate::app::mesh::here::Here::new(identity.id.clone());
+    let jobs = JobRecords::open(&lock, &paths.state_dir, here, startup).with_context(|| {
         format!(
             "could not open the daemon's job records in {}",
             paths.state_dir.display()
         )
     })?;
-    let identity = crate::app::mesh::identity::load_or_create(
-        &paths.state_dir,
-        crate::app::daemon_http::device_pair::machine_name,
-    )?;
     let bound = match inherited {
         None => daemon::bind(paths, lock)?,
         Some(socket) => daemon::rebind(paths, lock, socket)?,

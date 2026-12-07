@@ -7,7 +7,9 @@ use rho_protocol::{
     AnswerStop, InputRequestId, SessionId,
 };
 
-use super::{PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt};
+use super::{
+    PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt, SessionAddress,
+};
 use crate::{
     app::{
         boundary_results::BoundaryResults, boundary_sources::Reserved, starter_report::ReportKind,
@@ -118,12 +120,12 @@ fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
                 .expect_for_tests("worker")
                 .tell_waiting(/*title*/ None, request, ask),
             Some(note) => inbox.tell_held(
-                "worker",
+                &at("worker"),
                 /*name*/ None,
                 request,
                 ask,
                 Some(PassedUp {
-                    by: "orchestrator".into(),
+                    by: at("orchestrator"),
                     note: Some(note.into()),
                 }),
             ),
@@ -245,7 +247,7 @@ fn a_notice_reads_as_what_its_session_did() {
     for (event, tone, outcome, urgency) in cases {
         let name = format!("{event:?}");
         let notice = PeerNotice {
-            session: "child".into(),
+            session: at("child"),
             name: None,
             event,
         };
@@ -286,9 +288,15 @@ enum Step {
     Restore,
 }
 
+/// Session `session` of the daemon tests share.
+fn at(session: &str) -> SessionAddress {
+    crate::app::mesh::here::Here::for_tests()
+        .address(&rho_sdk::SessionId::from_string(session).expect("a session id"))
+}
+
 fn asking(session: &str, request: u64) -> PeerNotice {
     PeerNotice {
-        session: session.into(),
+        session: at(session),
         name: None,
         event: PeerEvent::WaitingForInput {
             request: InputRequestId(request),
@@ -300,7 +308,7 @@ fn asking(session: &str, request: u64) -> PeerNotice {
 
 fn ended(session: &str) -> PeerNotice {
     PeerNotice {
-        session: session.into(),
+        session: at(session),
         name: None,
         event: PeerEvent::TurnEnded(PeerTurnEnd::Cancelled),
     }
@@ -384,11 +392,11 @@ fn a_turn_owes_a_notice_until_it_ends_or_goes() {
     let inbox = PeerInbox::default();
     let expecting = || (inbox.expecting(), inbox.outstanding());
 
-    let refused = inbox.register("a");
+    let refused = inbox.register(&SessionId::new("a"));
     let key = refused.key();
     let while_registered = expecting();
     drop(refused);
-    let claimed_after_refusal = inbox.claim("a", &key).is_some();
+    let claimed_after_refusal = inbox.claim(&at("a"), &key).is_some();
     let owed = inbox.expect_for_tests("a");
     let while_owed = expecting();
     owed.tell_ended(
@@ -470,7 +478,12 @@ fn a_receipt_runs_once_its_notice_is_delivered() {
             let receipt = Receipt::new(move || {
                 ran.fetch_add(1, Ordering::Relaxed);
             });
-            inbox.tell_ended("a", /*name*/ None, PeerTurnEnd::Cancelled, receipt);
+            inbox.tell_ended(
+                &at("a"),
+                /*name*/ None,
+                PeerTurnEnd::Cancelled,
+                receipt,
+            );
         }
         let mut batch = PeerBatch::default();
         for step in steps {

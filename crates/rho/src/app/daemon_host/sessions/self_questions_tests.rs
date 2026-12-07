@@ -52,7 +52,9 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
     ] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            Arc::new(JobRegistry::open(
+                JobStore::open_for_tests(home.path()).unwrap(),
+            )),
             home.path(),
             ScriptedForge::new(),
         );
@@ -67,7 +69,10 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
         let job = record.id.clone();
         // Its last turn answered without a report, as before a restart.
         sessions.jobs.register(record).unwrap();
-        sessions.jobs.owe_word(&job, &rho_sdk::SessionId::new());
+        sessions.jobs.owe_word(
+            &job,
+            &sessions.jobs.here().address(&rho_sdk::SessionId::new()),
+        );
         sessions
             .jobs
             .start_turn(

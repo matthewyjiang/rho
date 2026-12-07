@@ -183,7 +183,7 @@ impl Sessions {
         let Some(starter) = self.jobs.starter_of(&session.job) else {
             return;
         };
-        let loaded = self.loaded().get(&starter).cloned();
+        let loaded = self.loaded_at(&self.loaded(), &starter).cloned();
         if let Some(inbox) = loaded
             .as_ref()
             .and_then(|starter| starter.peer_wake.inbox())

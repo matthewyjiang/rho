@@ -68,7 +68,9 @@ fn replayed(session: &LoadedSession) -> Vec<(String, MessageId)> {
 async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );
@@ -148,7 +150,9 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
 async fn a_rewind_held_to_a_tip_the_conversation_left_is_conversation_moved() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );

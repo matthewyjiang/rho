@@ -876,7 +876,9 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
         tempfile::TempDir::new().unwrap(),
     );
     let sessions = Sessions::new(
-        std::sync::Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        std::sync::Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );
@@ -1009,7 +1011,9 @@ async fn an_approval_a_person_must_answer_reaches_push() {
         tempfile::TempDir::new().unwrap(),
     );
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );

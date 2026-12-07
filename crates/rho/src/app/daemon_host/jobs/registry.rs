@@ -95,8 +95,9 @@ pub(in crate::app::daemon_host) enum StartTurnError {
 /// ([`JobRegistry::may_answer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum AnswerRefused {
-    /// The answering session did not start the asking one: the asking job
-    /// has no parent, its parent is gone, or it writes another session.
+    /// The answering session did not start the asking one: it is another
+    /// machine's, the asking job has no parent, its parent is gone, or it
+    /// writes another session.
     NotStarter,
     /// The answering session started the asking one, but the grant it runs
     /// under may only watch sessions.
@@ -308,6 +309,11 @@ impl JobRegistry {
         })
     }
 
+    /// The daemon whose jobs these are.
+    pub(in crate::app::daemon_host) fn here(&self) -> &crate::app::mesh::here::Here {
+        self.store.here()
+    }
+
     /// Job `id` as the registry has it now.
     pub(in crate::app::daemon_host) fn get(&self, id: &JobId) -> Option<JobRecord> {
         self.lock().get(id).cloned()
@@ -497,22 +503,24 @@ impl JobRegistry {
     }
 
     /// Refuses session `by`'s answer to a question of the session whose
-    /// turns job `asking` runs, unless the job that started `asking` writes
-    /// `by`, as a session job or a subagent run does, and the grant that
-    /// job runs under ([`Self::runs_under`]) may act on sessions. Only
-    /// the grant's access counts, not the workspaces it reaches: starting
-    /// the asking session already took reaching its workspace.
+    /// turns job `asking` runs, unless `by` is one of this daemon's sessions,
+    /// the job that started `asking` writes it, as a session job or a
+    /// subagent run does, and the grant that job runs under
+    /// ([`Self::runs_under`]) may act on sessions. Only the grant's access
+    /// counts, not the workspaces it reaches: starting the asking session
+    /// already took reaching its workspace.
     pub(in crate::app::daemon_host) fn may_answer(
         &self,
         asking: &JobId,
-        by: &rho_sdk::SessionId,
+        by: &rho_protocol::SessionAddress,
     ) -> Result<(), AnswerRefused> {
+        let by = self.here().local(by).ok_or(AnswerRefused::NotStarter)?;
         let jobs = self.lock();
         let starter = jobs
             .get(asking)
             .and_then(|record| record.parent.as_ref())
             .and_then(|parent| jobs.get(parent))
-            .filter(|parent| parent.subject.session() == Some(by))
+            .filter(|parent| parent.subject.session() == Some(&by))
             .ok_or(AnswerRefused::NotStarter)?;
         acts_on_sessions(&jobs, &starter.id)
     }

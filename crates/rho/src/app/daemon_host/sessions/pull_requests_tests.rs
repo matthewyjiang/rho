@@ -23,7 +23,9 @@ const NOW: u64 = 1_700_000_000_000;
 /// Sessions in a daemon whose rho home is `home`, reading `forge`.
 fn daemon_sessions(home: &TempDir, forge: &Arc<ScriptedForge>) -> Arc<Sessions> {
     Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         forge.clone(),
     )

@@ -48,7 +48,9 @@ struct Daemon {
 impl Daemon {
     fn new() -> Self {
         let home = TempDir::new().unwrap();
-        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+        let jobs = Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        ));
         let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
         Self {
             home,

@@ -186,7 +186,7 @@ impl Sessions {
         let Some(HeldBy { session, passed_by }) = held_by else {
             return;
         };
-        let holder = self.loaded().get(&session).cloned();
+        let holder = self.loaded_at(&self.loaded(), &session).cloned();
         let Some((holder, inbox)) = holder
             .filter(|holder| self.jobs.may_act_on_sessions(&holder.job).is_ok())
             .and_then(|holder| {
@@ -197,7 +197,12 @@ impl Sessions {
             return;
         };
         let to = holder.peer_wake.owner();
-        let from = asking.feed.holder_of(request);
+        // The person, or one of this daemon's sessions, which the request
+        // names by session id.
+        let from = asking
+            .feed
+            .holder_of(request)
+            .map(|held_by| self.jobs.here().at(held_by));
         if from.as_ref() == Some(to) {
             return;
         }
@@ -205,11 +210,11 @@ impl Sessions {
         let moved = asking.give_held(&[request], from.as_ref(), Some(to), Kept::InMemory);
         for (request, question) in &moved {
             let passed_up = passed_by.as_ref().map(|by| PassedUp {
-                by: by.to_string(),
+                by: by.clone(),
                 note: None,
             });
             inbox.tell_held(
-                asking.id.as_str(),
+                asking.address(),
                 asking.feed.name(),
                 *request,
                 ask_of(question),

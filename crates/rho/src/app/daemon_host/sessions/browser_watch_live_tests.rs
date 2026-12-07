@@ -199,7 +199,9 @@ async fn a_watch_streams_a_tab_by_its_clients_acks_while_holding_the_browser() {
     )
     .unwrap();
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );
@@ -340,7 +342,9 @@ async fn a_watch_sends_the_cursor_under_the_persons_pointer() {
     )
     .unwrap();
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        Arc::new(JobRegistry::open(
+            JobStore::open_for_tests(home.path()).unwrap(),
+        )),
         home.path(),
         ScriptedForge::new(),
     );

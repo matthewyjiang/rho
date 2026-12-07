@@ -263,11 +263,11 @@ impl Sessions {
                 model: opens_on,
             },
             &with,
-            &self.subagents,
+            self.subagents.pool_for(job.clone()),
+            self.jobs.here(),
             self.run_services(),
             &self.settings,
             global,
-            &job,
         )
         .await
         .map_err(|error| worktree::kept(error, worktree.as_ref()))?;

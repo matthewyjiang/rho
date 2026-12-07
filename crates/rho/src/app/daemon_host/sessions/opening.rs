@@ -24,6 +24,7 @@ use super::{
 use crate::{
     app::{
         daemon_host::wire::state_event,
+        mesh::here::Here,
         session_events::{LiveEvents, SavedTurn},
         session_mcp::SessionMcp,
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
@@ -140,11 +141,12 @@ pub(super) struct EngineParts {
 }
 
 impl EngineParts {
-    /// Rho's loop running the session: its watchers and views, and its
-    /// opening feed, its turns recorded on `job`.
+    /// Rho's loop running the session, one of `here`'s: its watchers and
+    /// views, and its opening feed, its turns recorded on `job`.
     pub(super) fn rho(
         mut runtime: Box<SessionRuntime>,
         job: &JobRecord,
+        here: &Here,
         config: &Config,
         auths: &[String],
         wakes: &WakeDir,
@@ -154,7 +156,7 @@ impl EngineParts {
             wake: T3Wake::of(&runtime, wakes).map(tokio::sync::Mutex::new),
             idle_wake: IdleWatch::of(&runtime),
             cache_warm: KeepWarm::of(&runtime),
-            peer_wake: PeerWake::of(runtime.session_id(), &runtime),
+            peer_wake: PeerWake::of(here.address(runtime.session_id()), &runtime),
             child_questions: ChildQuestions::of(&mut runtime),
             own_questions: OwnQuestions::of(&runtime),
             handle: runtime.handle(),
@@ -167,13 +169,19 @@ impl EngineParts {
         }
     }
 
-    /// An agent of another runtime running the session's turns, recorded on
-    /// `job`, under the config at `config_path`: its opening feed, the
-    /// background work and subagents' questions of the tools it is served,
-    /// the idle watcher and the notices of the turns it starts in other
-    /// sessions where the daemon wakes it (see `acp_background`), and none
-    /// of the other watchers and views of Rho's own loop.
-    pub(super) fn acp(mut turns: Box<AcpTurns>, job: &JobRecord, config_path: &Path) -> Self {
+    /// An agent of another runtime running the session, one of `here`'s,
+    /// its turns recorded on `job`, under the config at `config_path`: its
+    /// opening feed, the background work and subagents' questions of the
+    /// tools it is served, the idle watcher and the notices of the turns it
+    /// starts in other sessions where the daemon wakes it (see
+    /// `acp_background`), and none of the other watchers and views of Rho's
+    /// own loop.
+    pub(super) fn acp(
+        mut turns: Box<AcpTurns>,
+        job: &JobRecord,
+        here: &Here,
+        config_path: &Path,
+    ) -> Self {
         let background = acp_background::background(turns.session_id().to_string(), turns.served());
         let peers = turns.served().and_then(ServedTools::peers).cloned();
         Self {
@@ -182,7 +190,11 @@ impl EngineParts {
             cache_warm: None,
             // Only Rho's loop reports to a starter: the parser refuses
             // `starter_hears: reports` on another runtime.
-            peer_wake: PeerWake::new(turns.session_id(), peers, /*report*/ None),
+            peer_wake: PeerWake::new(
+                here.address(turns.session_id()),
+                peers,
+                /*report*/ None,
+            ),
             child_questions: turns
                 .served_mut()
                 .and_then(ServedTools::take_child_questions)

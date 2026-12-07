@@ -60,7 +60,10 @@ impl Sessions {
                     self.jobs.may_act_on_sessions(&job)
                 })
             }
-            Some(_) | None => self.jobs.may_answer(&asking.job, &answering),
+            Some(_) | None => {
+                let answering = self.jobs.here().address(&answering);
+                self.jobs.may_answer(&asking.job, &answering)
+            }
         };
         allowed
             .map_err(|refused| {
