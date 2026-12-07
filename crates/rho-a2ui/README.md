@@ -1,6 +1,6 @@
 # rho-a2ui
 
-The [A2UI](https://a2ui.org) v1.0 core of [Rho](https://github.com/matthewyjiang/rho), for its daemon and its clients, such as rho-ui. It has no GUI code and depends on no other rho crate. It is tested against the conformance suites Google publishes with A2UI, vendored unmodified under `vendor/a2ui`.
+The [A2UI](https://a2ui.org) v1.0 core of [Rho](https://github.com/matthewyjiang/rho), for its daemon and its clients, such as Rho UI. It has no GUI code and depends on no other rho crate. It is tested against the conformance suites Google publishes with A2UI, vendored unmodified under `vendor/a2ui`.
 
 So far it holds:
 

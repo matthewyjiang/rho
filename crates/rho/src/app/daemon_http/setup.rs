@@ -296,7 +296,7 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     )
     .await?;
     eprintln!(
-        "the bridge serves {} as {}; paste the line above in rho-ui. It holds token {:?} and is shown only this once: running setup again replaces it.",
+        "the bridge serves {} as {}; paste the line above in Rho UI. It holds token {:?} and is shown only this once: running setup again replaces it.",
         plan.url, service.unit, args.token
     );
     Ok(())
@@ -375,7 +375,7 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
     ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     issue_pairing(&service, &home, &target, name, "rho daemon bridge pair").await?;
     eprintln!(
-        "paired {name:?} with the bridge at {}; paste the line above in rho-ui on that device. It is shown only this once: running pair again with this name replaces it.",
+        "paired {name:?} with the bridge at {}; paste the line above in Rho UI on that device. It is shown only this once: running pair again with this name replaces it.",
         target.url
     );
     Ok(())

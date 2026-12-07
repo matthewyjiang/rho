@@ -1,7 +1,7 @@
 # rho-protocol
 
 The versioned JSON-RPC protocol between the [Rho](https://github.com/matthewyjiang/rho)
-daemon and its frontends: the Rho TUI, rho-ui, the `rho acp` adapter, and MCP.
+daemon and its frontends: the Rho TUI, Rho UI, the `rho acp` adapter, and MCP.
 
 - Newline-delimited JSON-RPC 2.0 over any `AsyncRead`/`AsyncWrite` stream.
 - Every connection starts with `rho/hello`. The protocol is unstable while
