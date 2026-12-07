@@ -4,9 +4,11 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{Delivered, OwedWord, StarterNotice, Word, WordChange};
-use crate::app::mesh::addressed::Addressed;
 use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord},
+    app::{
+        daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord},
+        mesh::addressed::Addressed,
+    },
     caller_context::CallerContext,
 };
 

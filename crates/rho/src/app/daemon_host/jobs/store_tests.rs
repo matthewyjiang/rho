@@ -9,7 +9,7 @@ use crate::app::{
         HeldBy, JobId, JobRecord, JobState, OwedWord, QuestionState, SavedQuestion, TurnEnd,
         TurnRecord, Word,
     },
-    mesh::addressed::Addressed,
+    mesh::addressed::{here, Addressed},
 };
 
 fn record(state: JobState) -> JobRecord {
@@ -161,7 +161,6 @@ fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address
     });
     let path = home.path().join("jobs").join(format!("{id}.json"));
     fs::write(&path, serde_json::to_vec(&earlier).unwrap()).unwrap();
-    let here = |id: &str| Addressed::Here(rho_sdk::SessionId::from_string(id).unwrap());
     let mut expected = JobRecord::new_session(
         id,
         PathBuf::from("/work"),

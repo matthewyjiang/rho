@@ -731,7 +731,7 @@ fn only_the_starting_session_may_answer_with_write_access() {
         Addressed::There(rho_protocol::SessionAddress::new(machine, session))
     };
     let cases = [
-        ("the starter", &worker, here(&lead), Ok(())),
+        ("the starter", &worker, here(&lead), Ok(true)),
         (
             "the starter's id on another machine",
             &worker,
@@ -746,7 +746,12 @@ fn only_the_starting_session_may_answer_with_write_access() {
         ),
         ("a sibling", &worker, here(&sibling), Err(NotStarter)),
         ("a grandparent", &grandchild, here(&lead), Err(NotStarter)),
-        ("a subagent run", &subagents_worker, here(&subagent), Ok(())),
+        (
+            "a subagent run",
+            &subagents_worker,
+            here(&subagent),
+            Ok(true),
+        ),
         (
             "a subagent run whose session's job is gone",
             &orphan_subagents_worker,
@@ -792,7 +797,10 @@ fn only_the_starting_session_may_answer_with_write_access() {
 
     let decided: Vec<_> = cases
         .iter()
-        .map(|(case, asking, by, _)| (*case, registry.may_answer(&asking.id, by)))
+        .map(|(case, asking, by, _)| {
+            let decided = registry.may_answer(&asking.id, by);
+            (*case, decided.map(|id| Some(id) == by.local()))
+        })
         .collect();
     let expected: Vec<_> = cases
         .iter()

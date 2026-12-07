@@ -892,7 +892,7 @@ impl Sessions {
     }
 
     /// The session `session` names, if it is one of this daemon's and
-    /// loaded.
+    /// loaded. Takes `loaded`, so not for a caller holding it.
     fn loaded_at(&self, session: &Addressed) -> Option<Arc<LoadedSession>> {
         let session = session.local()?;
         self.loaded().get(session).cloned()

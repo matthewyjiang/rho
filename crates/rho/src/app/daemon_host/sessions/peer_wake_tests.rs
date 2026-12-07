@@ -21,7 +21,6 @@ use super::super::{
     },
     LoadedSession, Sessions,
 };
-use crate::app::mesh::addressed::Addressed;
 use crate::{
     app::{
         daemon_host::{
@@ -31,6 +30,7 @@ use crate::{
             },
             wire::session_to_wire,
         },
+        mesh::addressed::{here, Addressed},
         peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
         pull_requests::ScriptedForge,
         session_runtime::{HangUntilCancel, SessionEvent, TurnControl},
@@ -1160,7 +1160,7 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
         for turn in turns {
             // Every turn of a reporting session owes its starter.
             *wake.owed() = Some(super::Owed {
-                notice: starter.expect(crate::app::mesh::addressed::here("child")),
+                notice: starter.expect(here("child")),
                 starter: starter_id.clone(),
                 session: std::sync::Weak::new(),
             });

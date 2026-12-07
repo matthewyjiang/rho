@@ -15,7 +15,6 @@ use super::{
     RunShape, SessionBuild, SessionLaunch, SessionPermission, SessionRole, SessionRuntime,
     SessionStorage, StartedSessions, UnattendedApprovals,
 };
-use crate::app::mesh::addressed::Addressed;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
@@ -23,6 +22,7 @@ use crate::{
     },
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
+        mesh::addressed::Addressed,
         pull_requests::PullRequestInbox,
         session_assembly::BuiltSession,
     },

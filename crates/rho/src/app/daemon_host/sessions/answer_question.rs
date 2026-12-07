@@ -62,7 +62,8 @@ impl Sessions {
             }
             Some(_) | None => self
                 .jobs
-                .may_answer(&asking.job, &Addressed::Here(answering)),
+                .may_answer(&asking.job, &Addressed::Here(answering))
+                .map(|_| ()),
         };
         allowed
             .map_err(|refused| {

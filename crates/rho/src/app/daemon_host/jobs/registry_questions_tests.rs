@@ -5,12 +5,12 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::{HeldBy, QuestionState, SavedQuestion};
-use crate::app::mesh::addressed::Addressed;
 use crate::{
     app::{
         daemon_host::jobs::{
             JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
         },
+        mesh::addressed::Addressed,
         peer_sessions::Stop,
         self_questions::QuestionId,
     },

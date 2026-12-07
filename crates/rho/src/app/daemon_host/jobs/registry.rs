@@ -504,12 +504,12 @@ impl JobRegistry {
     /// or a subagent run does, and the grant that job runs under
     /// ([`Self::runs_under`]) may act on sessions. Only the grant's access
     /// counts, not the workspaces it reaches: starting the asking session
-    /// already took reaching its workspace.
-    pub(in crate::app::daemon_host) fn may_answer(
+    /// already took reaching its workspace. Gives `by`'s id when it may.
+    pub(in crate::app::daemon_host) fn may_answer<'by>(
         &self,
         asking: &JobId,
-        by: &Addressed,
-    ) -> Result<(), AnswerRefused> {
+        by: &'by Addressed,
+    ) -> Result<&'by rho_sdk::SessionId, AnswerRefused> {
         let by = match by {
             Addressed::Here(by) => by,
             Addressed::There(_) => return Err(AnswerRefused::NotStarter),
@@ -521,7 +521,7 @@ impl JobRegistry {
             .and_then(|parent| jobs.get(parent))
             .filter(|parent| parent.subject.session() == Some(by))
             .ok_or(AnswerRefused::NotStarter)?;
-        acts_on_sessions(&jobs, &starter.id)
+        acts_on_sessions(&jobs, &starter.id).map(|()| by)
     }
 
     /// Refuses unless the grant job `job` runs under ([`Self::runs_under`])

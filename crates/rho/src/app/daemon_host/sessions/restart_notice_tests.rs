@@ -10,12 +10,12 @@ use super::super::{
     test_sessions::{load, Load},
     Sessions,
 };
-use crate::app::mesh::addressed::Addressed;
 use crate::{
     app::{
         daemon_host::jobs::{
             JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
         },
+        mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerNotice},
         pull_requests::ScriptedForge,
     },

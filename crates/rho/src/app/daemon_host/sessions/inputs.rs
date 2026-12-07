@@ -643,16 +643,12 @@ impl LoadedSession {
         let owed = self.peer_wake.owed();
         // Nor one it may not answer: it is another machine's, did not start
         // this session, or may not act on sessions.
-        // One it may answer is one of this daemon's, whose id marks the
-        // requests it holds.
         let told = owed
             .as_ref()
-            .filter(|owed| {
-                !questions.is_empty() && self.jobs.may_answer(&self.job, owed.starter()).is_ok()
-            })
-            .and_then(|owed| Some((owed, owed.starter().local()?)));
-        if let Some((owed, starter)) = told {
-            super::peer_wake::mark_told(&mut events, &questions, starter);
+            .filter(|_| !questions.is_empty())
+            .and_then(|owed| Some((owed, self.jobs.may_answer(&self.job, owed.starter()).ok()?)));
+        if let Some((owed, starter_id)) = told {
+            super::peer_wake::mark_told(&mut events, &questions, starter_id);
             let held_by = HeldBy {
                 session: owed.starter().clone(),
                 passed_by: None,
