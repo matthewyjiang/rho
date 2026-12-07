@@ -51,7 +51,9 @@ fn live(turn_ms: Option<u64>) -> JobLive {
 // Covers: a started session's rail row says what its job is doing: queued,
 // working, waiting on a person (its own request or a question its subagent
 // asked), asking its parent (a question the daemon gave the session that
-// started it), idle between turns, or how its turn ended; it keeps the time its
+// started it), starting (opened moments ago, its first turn not begun yet),
+// resting idle (it changed since it opened, or opened long ago), or how its
+// turn ended; it keeps the time its
 // turn ran once the turn ends, and a queued turn's time is how long it has
 // waited. It is named as `/jobs` names it: by its agent unless that is the
 // default, then its title, else its id; a job with no session has no row.
@@ -94,8 +96,24 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             live: Some(asked),
             ..job(JobState::Running)
         },
-        // The turn ended: the time the last list gave stays.
+        // Idle since it changed (its conversation moved): it rests, and the
+        // time the last list gave stays.
         job(JobState::Idle),
+        // Opened moments ago, its first turn not begun: it is starting, with
+        // no turn time yet.
+        JobSummary {
+            session: Some(SessionId::new("0f6d944a-68a7-4d13-8a3e-5054a7c5aa81")),
+            created_at: NOW - 2,
+            updated_at: NOW - 2,
+            ..job(JobState::Idle)
+        },
+        // Opened long ago and never prompted: it rests.
+        JobSummary {
+            session: Some(SessionId::new("0f6d944a-68a7-4d13-8a3e-5054a7c5aa81")),
+            created_at: NOW - 30,
+            updated_at: NOW - 30,
+            ..job(JobState::Idle)
+        },
         job(JobState::Queued),
         JobSummary {
             child: Some(
@@ -137,6 +155,8 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             row(None, "Bench the parser", RailState::Working, Some(12)),
             row(None, "Bench the parser", RailState::NeedsInput, Some(9)),
             row(None, "session 5054a7c5", RailState::Idle, Some(9)),
+            row(None, "session 0f6d944a", RailState::Starting, None),
+            row(None, "session 0f6d944a", RailState::Idle, None),
             row(None, "session 5054a7c5", RailState::Queued, Some(4)),
             row(
                 Some("Claude Code"),

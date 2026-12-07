@@ -12,7 +12,7 @@ use rho_protocol::{JobState, JobSummary, SessionId};
 use super::{
     agent_rail::{RailState, StartedSession},
     daemon_job::{self, ChildAgent, Waits},
-    daemon_jobs::shows_on_rail,
+    daemon_jobs::{shows_on_rail, ENDED_RETENTION},
     App,
 };
 
@@ -77,7 +77,7 @@ fn started_session(
     if let Some(ms) = turn {
         times.insert(session.clone(), Duration::from_millis(ms));
     }
-    let state = state(job);
+    let state = state(job, now);
     let elapsed = match state {
         RailState::Queued => Some(Duration::from_secs(now.saturating_sub(job.updated_at))),
         RailState::Starting
@@ -103,8 +103,8 @@ fn started_session(
     })
 }
 
-/// What a started session's job says it is doing.
-fn state(job: &JobSummary) -> RailState {
+/// What a started session's job says it is doing at `now` (Unix seconds).
+fn state(job: &JobSummary, now: u64) -> RailState {
     match daemon_job::waits_on(job) {
         Some(Waits::Person) => return RailState::NeedsInput,
         Some(Waits::Session) => return RailState::AsksSession,
@@ -113,6 +113,7 @@ fn state(job: &JobSummary) -> RailState {
     match job.state {
         JobState::Queued => RailState::Queued,
         JobState::Running | JobState::WaitingForInput => RailState::Working,
+        JobState::Idle if about_to_start(job, now) => RailState::Starting,
         JobState::Idle => RailState::Idle,
         JobState::Completed => RailState::Done,
         JobState::Failed | JobState::TimedOut => RailState::Failed,
@@ -121,6 +122,16 @@ fn state(job: &JobSummary) -> RailState {
         // has nothing to wait on (see `daemon_jobs::may_still_change`).
         _ => RailState::Stopped,
     }
+}
+
+/// Whether `job`, idle, is a session about to take its first prompt:
+/// `session_control::new_session` opens a session, then starts its first
+/// turn, so its job has not changed since it opened, and it opened within
+/// [`ENDED_RETENTION`] of `now`. An idle job that changed since, as one
+/// whose conversation moved does, or whose first prompt never came, rests.
+fn about_to_start(job: &JobSummary, now: u64) -> bool {
+    job.updated_at == job.created_at
+        && now.saturating_sub(job.created_at) < ENDED_RETENTION.as_secs()
 }
 
 #[cfg(test)]
