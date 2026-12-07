@@ -19,6 +19,7 @@ use super::call_log::{NestedCallRecord, NestedCallStatus};
 use super::exposure::{CodeModeSurface, ScriptTool, ToolCatalogEntry};
 use super::search::search_entries;
 use super::shown::Shown;
+use super::unknown_tool::UnknownTool;
 use crate::tools::mcp::exported_name::resolve_foreign_spelling;
 
 pub(crate) const CODEMODE_TOOL_NAME: &str = "codemode";
@@ -31,6 +32,10 @@ pub(super) enum BridgeError {
     Cancelled,
     #[error("codemode: nested call budget exceeded (limit {max}, requested {requested})")]
     CallLimit { max: usize, requested: usize },
+    /// Not a `source`: a raised script error prints its source chain, which
+    /// would repeat the hint.
+    #[error("codemode: {0}")]
+    UnknownTool(UnknownTool),
     #[error("codemode: ToolHost error: {0}")]
     Host(#[from] SdkError),
 }
@@ -92,8 +97,8 @@ impl ToolHostBridge {
     /// as T3 Code's `mcp__t3_code__<tool>`, resolves when it names exactly one
     /// tool; anything else, including an exact name, passes through unchanged.
     /// Nested hosts, hooks, and approvals only ever see the registered name.
-    /// This is the only name-shaped policy codemode applies, and the MCP
-    /// module owns it.
+    /// This is the only name-shaped policy that changes which tool runs, and
+    /// the MCP module owns it; [`UnknownTool`] only suggests a name.
     fn resolve<'a>(&'a self, name: &'a str) -> &'a str {
         resolve_foreign_spelling(name, self.tools.iter().map(ScriptTool::name)).unwrap_or(name)
     }
@@ -187,14 +192,18 @@ impl ToolHostBridge {
             log.records.push(record);
             log.records.len() - 1
         };
-        // Unknown (including recursive) names are rejected by the child host.
-        let result = match self.host.start(ToolHostCall::new(name, arguments)) {
-            Ok(run) => {
-                self.report(index, |_, _| {}).await;
-                self.run_nested(run, index).await.map_err(BridgeError::from)
-            }
-            Err(error) => Err(error.into()),
-        };
+        // The child host holds exactly the script tools, so a call to
+        // `codemode` or `tool_search` fails here as a self-call, and another
+        // unknown name with what the model likely meant, instead of the
+        // host's bare refusal.
+        let result: Result<ToolOutput, BridgeError> = async {
+            UnknownTool::check(&name, self.tools.iter().map(ScriptTool::name))
+                .map_err(BridgeError::UnknownTool)?;
+            let run = self.host.start(ToolHostCall::new(name, arguments))?;
+            self.report(index, |_, _| {}).await;
+            Ok(self.run_nested(run, index).await?)
+        }
+        .await;
         let cancelled = self.parent.cancellation().is_cancelled();
         self.report(index, |record, shown| {
             if let Ok(output) = &result {

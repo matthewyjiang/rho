@@ -187,7 +187,7 @@ impl CodeModeSurface {
     }
 }
 
-fn is_orchestration_tool(name: &str) -> bool {
+pub(super) fn is_orchestration_tool(name: &str) -> bool {
     matches!(name, CODEMODE_TOOL_NAME | TOOL_SEARCH_NAME)
 }
 

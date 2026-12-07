@@ -9,6 +9,7 @@ mod search;
 mod shown;
 mod tool;
 mod tool_search;
+mod unknown_tool;
 
 pub(crate) use bridge::CODEMODE_TOOL_NAME;
 pub(crate) use exposure::{CodeModeSurface, ContextExposure, ScriptTool};
