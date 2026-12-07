@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::session_runtime::{
         test_support::built_on, PlanReport, SessionEvent, SessionRuntime, SessionStorage, Turn,
-        TurnControl, TurnIo, TurnOutcome, TurnView,
+        TurnControl, TurnIo, TurnOutcome, TurnStart, TurnView,
     },
     config::Config,
     permission::PermissionMode,
@@ -35,12 +35,13 @@ fn propose_plan() -> ScriptedTurn {
     )]))
 }
 
-/// A plan-mode runtime with `exit_plan_mode` on `turns`, whose plan prompts
-/// go to the host as permission requests.
-async fn plan_mode_runtime(
+/// A saved, tool-less session with no system prompt, whose model answers
+/// with `turns`; `tools` may give it tools.
+async fn saved_runtime(
     root: &Path,
     config: &Config,
     turns: Vec<ScriptedTurn>,
+    tools: impl FnOnce(&mut AppToolSet),
 ) -> SessionRuntime {
     let stored = StoredSession::create_in_root(root, root).unwrap();
     let id = rho_sdk::SessionId::from_string(stored.id()).unwrap();
@@ -49,8 +50,21 @@ async fn plan_mode_runtime(
         turns,
     ));
     let mut built = built_on(config, id, provider).await;
-    built.tools = AppToolSet::disabled().with_plan_exit_host(config);
-    let mut runtime = SessionRuntime::for_tests(built, SessionStorage::saved(stored), config);
+    tools(&mut built.tools);
+    SessionRuntime::for_tests(built, SessionStorage::saved(stored), config)
+}
+
+/// A plan-mode runtime with `exit_plan_mode` on `turns`, whose plan prompts
+/// go to the host as permission requests.
+async fn plan_mode_runtime(
+    root: &Path,
+    config: &Config,
+    turns: Vec<ScriptedTurn>,
+) -> SessionRuntime {
+    let mut runtime = saved_runtime(root, config, turns, |tools| {
+        *tools = AppToolSet::disabled().with_plan_exit_host(config);
+    })
+    .await;
     // Entering plan mode rebuilds the SDK runtime with the tools, as a
     // host's mode change does, and the session keeps the mode with its
     // file from then on.
@@ -231,4 +245,43 @@ async fn the_plan_handoff_follows_the_decision_and_the_turn() {
         drop(prompt);
         runtime.shutdown().await;
     }
+}
+
+// Covers: a turn that continues an empty conversation, as the daemon's
+// delivery turn does once a session that has no system prompt was rewound
+// to before its first turn, runs and saves what the model answered. A miss
+// fails it with "could not continue session: it has no history", and the
+// background result it was started to deliver never reaches the model.
+// Owner: session runtime prompt turns
+#[tokio::test]
+async fn a_continuation_of_an_empty_conversation_runs_and_saves_its_rows() {
+    let config = Config::with_model("test", "model", "none");
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = saved_runtime(root.path(), &config, vec![text("delivered")], |_| {}).await;
+    let mut view = PlanView {
+        answer: PlanExitDecision::keep_planning(),
+        cancel_before_handoff: false,
+        hosted: Vec::new(),
+    };
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+
+    let ended = runtime
+        .run_prompt_turn(&mut view, &prompt, TurnStart::Continue, &config)
+        .await;
+
+    let saved: Vec<_> = runtime
+        .saved_history()
+        .unwrap()
+        .display_rows()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.message)
+        .collect();
+    let history = runtime.history_for_tests();
+    assert_eq!(
+        (ended_as(&ended), history.len(), saved),
+        ("completed", 1, history)
+    );
+    drop(prompt);
+    runtime.shutdown().await;
 }

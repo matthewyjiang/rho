@@ -183,10 +183,16 @@ impl SessionRuntime {
     pub(super) fn install_continuation_checkpoint(&mut self) -> anyhow::Result<TurnCheckpoint> {
         let stored = self.stored()?.cloned();
         let history = self.built.session.history();
-        let Some(last) = history.last() else {
-            anyhow::bail!("could not continue session: it has no history");
+        // An empty conversation, as one rewound to before its first turn
+        // with no system prompt, still takes the results a delivery brings.
+        let anchor = match history.last() {
+            Some(last) => Anchor::Input {
+                message: last.clone(),
+                at: history.len() - 1,
+            },
+            None => Anchor::Empty { first: None },
         };
-        let display = TurnDisplay::continuing(last.clone(), history.len() - 1);
+        let display = TurnDisplay::continuing(anchor);
         self.install_checkpoint(stored, Rollback::Never, display)
     }
 
@@ -563,23 +569,22 @@ impl SessionStore for CheckpointStore {
 
 /// The display rows one turn has and has not written.
 ///
-/// History from `history_start` on is this turn: the model's copy of the
-/// user's message, then everything the run appends. The run pushes that copy
-/// before its first save. Display shows the user's message as sent in its
-/// place, then the appended rows as they are, except that background results
-/// show the rows recorded for them.
+/// The turn's rows follow its [`Anchor`] in history: the model's copy of the
+/// user's message, which the run pushes before its first save, then
+/// everything the run appends. Display shows the user's message as sent in
+/// its place, then the appended rows as they are, except that background
+/// results show the rows recorded for them.
 /// A compaction can rewrite history before or during the turn, so once the
-/// model's copy is no longer at `history_start`, appended rows are lost and
-/// the turn falls back to its recorded results and final reply.
+/// anchor no longer holds, appended rows are lost and the turn falls back to
+/// its recorded results and final reply.
 #[derive(Debug)]
 struct TurnDisplay {
     /// The user's message as sent, until a save writes it.
     unsaved_user: Option<Message>,
     /// Who wrote the user's message, when the person did not.
     user_origin: Option<MessageOrigin>,
-    /// The model's copy of the user's message.
-    input: Message,
-    history_start: usize,
+    /// What the turn's rows follow in history.
+    anchor: Anchor,
     followed: Followed,
     /// Background results applied and not yet written: the model's copy
     /// and the row shown for it, in the order the run applied them.
@@ -602,10 +607,34 @@ struct Steered {
     origin: Option<MessageOrigin>,
 }
 
+/// What a turn's rows follow in history, which tells whether history still
+/// extends the turn.
+#[derive(Debug)]
+enum Anchor {
+    /// The turn's input `message` at `at`: the model's copy of the user's
+    /// message, or the last row of the history a continuation continues.
+    Input { message: Message, at: usize },
+    /// Nothing: a continuation of an empty conversation, whose rows begin
+    /// history. `first` is the first of them once a save wrote it.
+    Empty { first: Option<Message> },
+}
+
+impl Anchor {
+    /// Where the turn's rows begin in `history`; `None` once history no
+    /// longer extends the turn.
+    fn rows_start(&self, history: &[Message]) -> Option<usize> {
+        match self {
+            Self::Input { message, at } => (history.get(*at) == Some(message)).then_some(at + 1),
+            Self::Empty { first: None } => Some(0),
+            Self::Empty { first: Some(first) } => (history.first() == Some(first)).then_some(0),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Followed {
-    /// History extends this turn; this many rows after the input are
-    /// written, with `counted` replies and steers among them.
+    /// History extends this turn; this many of its rows are written,
+    /// with `counted` replies and steers among them.
     Tracking { written: usize, counted: Counted },
     /// History stopped extending this turn.
     Lost,
@@ -631,6 +660,9 @@ struct PendingRows {
     marks: DisplayMarks,
     applied_written: usize,
     followed: Followed,
+    /// The first of the turn's rows in history, once it has one, for an
+    /// [`Anchor::Empty`] turn that has yet to hold to it.
+    first: Option<Message>,
 }
 
 impl TurnDisplay {
@@ -643,8 +675,10 @@ impl TurnDisplay {
         Self {
             unsaved_user: Some(user),
             user_origin,
-            input,
-            history_start,
+            anchor: Anchor::Input {
+                message: input,
+                at: history_start,
+            },
             followed: Followed::Tracking {
                 written: 0,
                 counted: Counted::default(),
@@ -681,7 +715,13 @@ impl TurnDisplay {
                 marks,
                 applied_written,
                 followed: Followed::Lost,
+                first: None,
             };
+        };
+        // History's first row is the turn's own once it has one.
+        let first = match &self.anchor {
+            Anchor::Empty { first: None } => history.first().cloned(),
+            Anchor::Empty { first: Some(_) } | Anchor::Input { .. } => None,
         };
         let mut taken = 0;
         for row in appended {
@@ -726,18 +766,18 @@ impl TurnDisplay {
                 written: written + taken,
                 counted,
             },
+            first,
         }
     }
 
-    /// A turn that continues `history` whose last row, `input`, sits at
-    /// `history_start`: there is no user message to write, and the rows
-    /// the run appends after `input` are the turn's.
-    fn continuing(input: Message, history_start: usize) -> Self {
+    /// A turn that continues history from `anchor`: there is no user
+    /// message to write, and the rows the run appends after it are the
+    /// turn's.
+    fn continuing(anchor: Anchor) -> Self {
         Self {
             unsaved_user: None,
             user_origin: None,
-            input,
-            history_start,
+            anchor,
             followed: Followed::Tracking {
                 written: 0,
                 counted: Counted::default(),
@@ -758,14 +798,21 @@ impl TurnDisplay {
         self.unsaved_user = None;
         self.applied.drain(..pending.applied_written);
         self.followed = pending.followed;
+        if let (Anchor::Empty { first }, Some(row)) = (&mut self.anchor, pending.first) {
+            *first = Some(row);
+        }
     }
 
     /// Where this turn's input sits in `history` when everything after it is
     /// model replies without tool calls; `None` once the turn ran tools, took
     /// steering or background input, or was compacted.
     fn prompt_only_start(&self, history: &[Message]) -> Option<usize> {
-        let start = self.history_start;
-        if history.get(start) != Some(&self.input) {
+        // An empty anchor has no input row to roll back to.
+        let Anchor::Input { message, at: start } = &self.anchor else {
+            return None;
+        };
+        let start = *start;
+        if history.get(start) != Some(message) {
             return None;
         }
         history[start + 1..]
@@ -786,17 +833,14 @@ impl TurnDisplay {
         self.appended(history).is_some()
     }
 
-    /// The rows after this turn's input that no save has written, how many
+    /// The turn's rows that no save has written, how many
     /// before them were, and the replies and steers among those. `None` once
     /// history no longer extends this turn.
     fn appended<'h>(&self, history: &'h [Message]) -> Option<(&'h [Message], usize, Counted)> {
         let Followed::Tracking { written, counted } = self.followed else {
             return None;
         };
-        if history.get(self.history_start) != Some(&self.input) {
-            return None;
-        }
-        let rows = history.get(self.history_start + 1 + written..)?;
+        let rows = history.get(self.anchor.rows_start(history)? + written..)?;
         Some((rows, written, counted))
     }
 }
