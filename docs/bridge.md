@@ -2,13 +2,13 @@
 title: Bridge setup
 ---
 
-rho-ui reaches a machine over ssh or over that machine's [WebSocket bridge](/daemon#over-http), `rho daemon serve --http`. You set up a bridge once, on the machine, with one command:
+Rho UI reaches a machine over ssh or over that machine's [WebSocket bridge](/daemon#over-http), `rho daemon serve --http`. You set up a bridge once, on the machine, with one command:
 
 ```bash
 rho daemon bridge setup
 ```
 
-It leaves the bridge running as a service that comes back after a reboot, and prints a pairing string: one line that starts with `rho_pair_`. Paste it into rho-ui's **Add machine**. The string holds the bridge's address and a token that grants full access to your user on this machine, and it is shown only this once. Treat it like a password.
+It leaves the bridge running as a service that comes back after a reboot, and prints a pairing string: one line that starts with `rho_pair_`. Paste it into Rho UI's **Add machine**. The string holds the bridge's address and a token that grants full access to your user on this machine, and it is shown only this once. Treat it like a password.
 
 ```text
 $ rho daemon bridge setup
@@ -20,12 +20,12 @@ The pairing string is the only thing on stdout, so a script can capture it.
 
 ## What it does
 
-1. **Picks an address.** By default, this machine's [Tailscale](https://tailscale.com) or [NetBird](https://netbird.io) address on port 8766. Setup asks `tailscale status --json`, then `netbird status --json`. It also allows the overlay's DNS names for the machine, such as `devbox.tail1234.ts.net` and `devbox`, so rho-ui can use those instead of the IP. To choose the address yourself, see [Choosing the address](#choosing-the-address).
+1. **Picks an address.** By default, this machine's [Tailscale](https://tailscale.com) or [NetBird](https://netbird.io) address on port 8766. Setup asks `tailscale status --json`, then `netbird status --json`. It also allows the overlay's DNS names for the machine, such as `devbox.tail1234.ts.net` and `devbox`, so Rho UI can use those instead of the IP. To choose the address yourself, see [Choosing the address](#choosing-the-address).
 2. **Installs the service** that runs `rho daemon serve --http` on that address, under the name [Running as a service](/daemon#running-as-a-service) gives it, so `rho doctor` and `rho uninstall` find it:
    - **Linux:** the systemd user unit `~/.config/systemd/user/rho-daemon-http.service`, enabled and started. If [linger](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20USER%E2%80%A6) is off, setup turns it on, so the bridge starts at boot and keeps running after you log out. Where it can't turn linger on, setup says so; run `sudo loginctl enable-linger $USER`.
    - **macOS:** the launchd agent `~/Library/LaunchAgents/dev.rho.daemon-http.plist`, loaded. It logs to `~/Library/Logs/rho-daemon-http.log`.
 
-   The service runs the `rho` you ran setup with, with your shell's `PATH`, which the daemon's own lookups use. The sessions rho-ui and the mobile app open run with the machine's login environment instead, as over ssh: its `PATH` is what your login files (`~/.profile`, `~/.zprofile`, `~/.bash_profile`) build, so set up tools there, not only in `~/.zshrc` or `~/.bashrc`. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
+   The service runs the `rho` you ran setup with, with your shell's `PATH`, which the daemon's own lookups use. The sessions Rho UI and the mobile app open run with the machine's login environment instead, as over ssh: its `PATH` is what your login files (`~/.profile`, `~/.zprofile`, `~/.bash_profile`) build, so set up tools there, not only in `~/.zshrc` or `~/.bashrc`. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
 
    A service file you saved by hand under that name is left alone: setup stops with an error and `remove` skips it. Move it aside to let setup manage the bridge.
 3. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices under names of their own.
@@ -34,24 +34,24 @@ The pairing string is the only thing on stdout, so a script can capture it.
 
 ## Choosing the address
 
-| Flag | Listens on | rho-ui connects to |
+| Flag | Listens on | Rho UI connects to |
 | --- | --- | --- |
 | *(none)* | the Tailscale or NetBird address, port 8766 | `ws://<that address>:8766/ws` |
 | `--http 192.168.1.20:8766` | that address, which must be loopback or private: `10/8`, `172.16/12`, `192.168/16`, `100.64/10`, or IPv6 ULA | `ws://192.168.1.20:8766/ws` |
 | `--url wss://devbox.example.com/rho/ws` | `127.0.0.1:8766`, or the loopback address `--http` names | that `wss://` address, through your TLS proxy |
 
 - **Port in use.** If the port is taken, setup stops before installing anything, and a bridge it set up earlier keeps running as it was. Pass `--http` with another port, such as `--http 100.101.102.103:8767`. Overlay names are still allowed on the overlay's own address.
-- **Access policies.** If your Tailscale or NetBird network limits which ports its peers can reach, allow TCP to the bridge's port from the machine that runs rho-ui. Otherwise the overlay drops the connection without a word: the bridge never sees it, and rho-ui gives up after 15 seconds of no answer.
+- **Access policies.** If your Tailscale or NetBird network limits which ports its peers can reach, allow TCP to the bridge's port from the machine that runs Rho UI. Otherwise the overlay drops the connection without a word: the bridge never sees it, and Rho UI gives up after 15 seconds of no answer.
 - **Extra `Host` names.** `--allow-host <name>` allows another `Host` header, as with `rho daemon serve`. You can repeat it.
 - **Through a proxy.** With `--url`, the URL's host name is allowed as `Host`. Put a TLS-terminating proxy at that address that forwards WebSocket upgrades, `Authorization` header included, to the loopback address.
 
 ### What it refuses
 
-- **A public address with `--http`.** rho-ui would send the token over the internet in plain `ws://`. Use `--url wss://…` behind a TLS proxy instead.
+- **A public address with `--http`.** Rho UI would send the token over the internet in plain `ws://`. Use `--url wss://…` behind a TLS proxy instead.
 - **A `--url` that isn't `wss://`.** For an overlay or LAN address, use `--http`.
 - **No address at all.** Without Tailscale or NetBird running, setup needs `--http` or `--url`.
 
-rho-ui has rules of its own for `ws://`: loopback and Tailscale are fine as they are, any other private network needs a one-time confirmation that you trust it, and a public address needs `wss://`.
+Rho UI has rules of its own for `ws://`: loopback and Tailscale are fine as they are, any other private network needs a one-time confirmation that you trust it, and a public address needs `wss://`.
 
 ## Credentials on Linux
 
@@ -64,7 +64,7 @@ rho daemon bridge setup
 
 ## Running it again
 
-Running setup again is safe, and it always prints a new pairing string. Only the token's hash is kept, so the old string can't be shown again. Re-pair rho-ui with the new string: the old one stops working within 5 seconds.
+Running setup again is safe, and it always prints a new pairing string. Only the token's hash is kept, so the old string can't be shown again. Re-pair Rho UI with the new string: the old one stops working within 5 seconds.
 
 The service is rewritten and restarted only when what it runs changed: another address, another allowed host, another `rho` path or `PATH`. If nothing changed, setup only starts it, in case it's stopped.
 
@@ -72,7 +72,7 @@ Re-run setup after you move `rho`, for example when mise or Homebrew installs an
 
 ## Pairing more devices
 
-Give each device that runs rho-ui its own token name, and pair it with:
+Give each device that runs Rho UI its own token name, and pair it with:
 
 ```bash
 rho daemon bridge pair laptop
@@ -154,4 +154,4 @@ This stops and deletes the service, then revokes the `rho-ui` token (`--token` n
 
 ## By hand {#by-hand}
 
-On Windows, setup has no service manager to install into. Run the bridge yourself, as [Over HTTP](/daemon#over-http) describes: `rho daemon token rotate <name>` prints a token, and `rho daemon serve --http <address>` runs the bridge. Add the machine in rho-ui with that address and token. NSSM or WinSW can keep the bridge running, but restart that service after each update ([Over HTTP](/daemon#over-http) explains why).
+On Windows, setup has no service manager to install into. Run the bridge yourself, as [Over HTTP](/daemon#over-http) describes: `rho daemon token rotate <name>` prints a token, and `rho daemon serve --http <address>` runs the bridge. Add the machine in Rho UI with that address and token. NSSM or WinSW can keep the bridge running, but restart that service after each update ([Over HTTP](/daemon#over-http) explains why).
