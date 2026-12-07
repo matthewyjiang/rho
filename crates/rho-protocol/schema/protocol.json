@@ -8939,6 +8939,213 @@
       ],
       "type": "object"
     },
+    "LinkGrant": {
+      "description": "What a linked machine may do on the machine that keeps the grant, which\nenforces it. A new link may start sessions, up to\n[`PermissionMode::Bypass`], in any folder ([`Self::default`]); the\nmachine that keeps it may lower it ([`MESH_GRANT_SET`]). Protocol minors\nmay add fields, which a reader that does not know them ignores where it\nonly shows a grant. Where a grant is set or reported, a field it does\nnot know is refused instead ([`Self::from_value_strictly`]), and a kept\ngrant it cannot read allows nothing, as a newer rho's narrowing field\nmust never be dropped and leave a wider grant.",
+      "properties": {
+        "folders": {
+          "description": "The folders, canonical on this machine, a session it starts here may\nwork in, each with everything under it; absent for any folder.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "max_permission_mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "The most permissive mode a session it starts or prompts here runs\nin. From least to most permissive, the modes are\n[`PermissionMode::Plan`], [`PermissionMode::Supervised`],\n[`PermissionMode::AllowEdits`], [`PermissionMode::Auto`] and\n[`PermissionMode::Bypass`]; a session it starts opens in the lower\nof the mode it would have and this."
+        },
+        "sessions": {
+          "description": "Whether it may start, prompt, steer, cancel and answer sessions\nhere. Without it, it may only list, read and wait for them.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessions",
+        "max_permission_mode"
+      ],
+      "type": "object"
+    },
+    "LinkState": {
+      "anyOf": [
+        {
+          "description": "Connected since `since`, in Unix seconds, `rtt_ms` milliseconds\napart when last measured.",
+          "properties": {
+            "kind": {
+              "const": "online",
+              "type": "string"
+            },
+            "rtt_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "since": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "since"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A connection is being made.",
+          "properties": {
+            "kind": {
+              "const": "connecting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It said it was going to sleep at `since`, in Unix seconds, and has\nbeen quiet since.",
+          "properties": {
+            "kind": {
+              "const": "asleep",
+              "type": "string"
+            },
+            "since": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "since"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Quiet since `since`, in Unix seconds, without saying why.",
+          "properties": {
+            "kind": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "since": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "since"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its rho, of `version`, cannot keep a link with this one.",
+          "properties": {
+            "kind": {
+              "const": "needs_update",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "version"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "This machine keeps no connection to it, as a daemon that does not\nyet keep links up.",
+          "properties": {
+            "kind": {
+              "const": "not_connected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a linked machine and this one are connected, as this one sees\nit. Protocol minors may add states."
+    },
+    "LinkedMachine": {
+      "description": "A machine linked with this one, as this one knows it. Protocol minors\nmay add optional fields.",
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "Its daemon's id, and the name it gave itself when it linked."
+        },
+        "linked_at": {
+          "description": "Unix time, in seconds, when the two were linked.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "may_here": {
+          "$ref": "#/$defs/LinkGrant",
+          "description": "What it may do on this machine, which this machine enforces."
+        },
+        "may_there": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkGrant"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What this machine may do on it, as it last reported; absent until\nit has. Only it can change that."
+        },
+        "name": {
+          "description": "What this machine calls it, which the other `rho/mesh/*` methods\ntake: its own name, or, when another linked machine holds that,\nthe name with `-2`, `-3`, … added.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/LinkState",
+          "description": "Whether the two are connected now."
+        },
+        "url": {
+          "description": "Where this machine reaches its bridge. Absent while it has none\nthis machine knows of; it can still reach this one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "name",
+        "state",
+        "may_here",
+        "linked_at"
+      ],
+      "type": "object"
+    },
     "LinkedPullRequest": {
       "description": "A pull request linked to a session.",
       "properties": {
@@ -10091,6 +10298,151 @@
         }
       ],
       "description": "How a session reaches a server, as its configuration says."
+    },
+    "MeshGrantGetParams": {
+      "description": "Params of [`MESH_GRANT_GET`].",
+      "properties": {
+        "machine": {
+          "description": "The machine, by [`LinkedMachine::name`] or its daemon's id. One not\nlinked is [`crate::ErrorCode::MachineNotLinked`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "MeshGrantResponse": {
+      "description": "Result of [`MESH_GRANT_GET`] and [`MESH_GRANT_SET`].",
+      "properties": {
+        "grant": {
+          "$ref": "#/$defs/LinkGrant",
+          "description": "What the machine may do here now."
+        }
+      },
+      "required": [
+        "grant"
+      ],
+      "type": "object"
+    },
+    "MeshGrantSetParams": {
+      "description": "Params of [`MESH_GRANT_SET`].",
+      "properties": {
+        "grant": {
+          "$ref": "#/$defs/LinkGrant",
+          "description": "What it may do here from now on. Each folder must be an existing\ndirectory on this machine, kept canonical; a mode this daemon does\nnot know is [`crate::ErrorCode::InvalidParams`]. It holds for what\nthe machine asks from now on. A field this daemon does not know is\n[`crate::ErrorCode::InvalidParams`], never dropped."
+        },
+        "machine": {
+          "description": "The machine, as [`MeshGrantGetParams::machine`] names it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "grant"
+      ],
+      "type": "object"
+    },
+    "MeshLinkCodeParams": {
+      "description": "Params of [`MESH_LINK_CODE`].",
+      "type": "object"
+    },
+    "MeshLinkCodeResponse": {
+      "description": "Result of [`MESH_LINK_CODE`]. Protocol minors may add optional fields.\n`Debug` leaves the pairing string out, as it carries the code.",
+      "properties": {
+        "expires_at": {
+          "description": "Unix time, in seconds, after which the code is no longer good,\n[`super::PAIRING_CODE_TTL_SECS`] after it was minted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pairing": {
+          "description": "The version-2 pairing string, `rho_pair_2_…`, for linking\n([`crate::PairingIntent::Link`], naming this daemon): the bridge's\naddress, the one-time code and the machine's name. Show it only to\nthe person linking: it is a secret until redeemed, which\n[`MESH_LINK`] on the other machine does.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pairing",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "MeshLinkParams": {
+      "description": "Params of [`MESH_LINK`]. `Debug` leaves the pairing string out.",
+      "properties": {
+        "pairing": {
+          "description": "The pairing string [`MESH_LINK_CODE`] answered on the other\nmachine. A device's pairing string is refused as\n[`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pairing"
+      ],
+      "type": "object"
+    },
+    "MeshLinkResponse": {
+      "description": "Result of [`MESH_LINK`]. Protocol minors may add optional fields.",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/LinkedMachine",
+          "description": "The machine now linked, as [`MESH_LIST`] lists it."
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "MeshListParams": {
+      "description": "Params of [`MESH_LIST`].",
+      "type": "object"
+    },
+    "MeshListResponse": {
+      "description": "Result of [`MESH_LIST`]. Protocol minors may add optional fields.",
+      "properties": {
+        "machines": {
+          "description": "Every machine linked with this one, by [`LinkedMachine::name`].",
+          "items": {
+            "$ref": "#/$defs/LinkedMachine"
+          },
+          "type": "array"
+        },
+        "this_machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "This machine, as every hello names it."
+        }
+      },
+      "required": [
+        "this_machine",
+        "machines"
+      ],
+      "type": "object"
+    },
+    "MeshUnlinkParams": {
+      "description": "Params of [`MESH_UNLINK`].",
+      "properties": {
+        "machine": {
+          "description": "The machine, by [`LinkedMachine::name`] or its daemon's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "MeshUnlinkResponse": {
+      "description": "Result of [`MESH_UNLINK`].",
+      "properties": {
+        "unlinked": {
+          "description": "A machine of that name was linked and is no longer. `false` when\nnone was, which is no error, so an unlink may be sent again.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unlinked"
+      ],
+      "type": "object"
     },
     "MessageId": {
       "description": "Identifies one message in a session's event stream: chunks with the\nsame id extend one message.",
@@ -21817,11 +22169,17 @@
     "-32014": {
       "name": "KeyRefused"
     },
+    "-32046": {
+      "name": "LinkFailed"
+    },
     "-32017": {
       "name": "LoginBusy"
     },
     "-32018": {
       "name": "LoginNotFound"
+    },
+    "-32048": {
+      "name": "MachineNotLinked"
     },
     "-32601": {
       "name": "MethodNotFound"
@@ -22490,6 +22848,54 @@
       },
       "result": {
         "$ref": "#/$defs/McpSecretSetResponse"
+      }
+    },
+    "rho/mesh/grant/get": {
+      "params": {
+        "$ref": "#/$defs/MeshGrantGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshGrantResponse"
+      }
+    },
+    "rho/mesh/grant/set": {
+      "params": {
+        "$ref": "#/$defs/MeshGrantSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshGrantResponse"
+      }
+    },
+    "rho/mesh/link": {
+      "params": {
+        "$ref": "#/$defs/MeshLinkParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshLinkResponse"
+      }
+    },
+    "rho/mesh/link_code": {
+      "params": {
+        "$ref": "#/$defs/MeshLinkCodeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshLinkCodeResponse"
+      }
+    },
+    "rho/mesh/list": {
+      "params": {
+        "$ref": "#/$defs/MeshListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshListResponse"
+      }
+    },
+    "rho/mesh/unlink": {
+      "params": {
+        "$ref": "#/$defs/MeshUnlinkParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshUnlinkResponse"
       }
     },
     "rho/model/list": {

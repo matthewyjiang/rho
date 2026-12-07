@@ -1,0 +1,148 @@
+//! The `rho/mesh/*` calls, which link this daemon with the other rho
+//! daemons of the same person: the [`MeshService`] that answers them, which
+//! [`crate::HostService::mesh`] hands out, and decoding and running them
+//! for [`crate::server_calls`], behind one of its variants.
+//!
+//! They are not host calls ([`crate::server_host::HostCall`]): listing and
+//! reading a grant need no capability, and later methods are made by the
+//! linked machines themselves, whose connections are agents'. Those that
+//! act for a person need [`ClientCapability::Answer`], as
+//! [`crate::declared`] gates each by name.
+
+use std::future::Future;
+
+use serde_json::Value;
+
+use crate::methods::*;
+use crate::{
+    server_codec::{decode_params, unsupported},
+    server_host::Caller,
+    ErrorCode, RpcError,
+};
+
+/// The daemon's answers to `rho/mesh/*`. Each method answers
+/// [`ErrorCode::MethodNotFound`] unless overridden. An implementor logs who
+/// made each call that changes a link ([`Caller`]) and never logs a secret
+/// it hands out or receives.
+pub trait MeshService: Send + Sync {
+    /// Answers `rho/mesh/link_code`: mints a one-time code that links
+    /// another machine with this one, and answers the pairing string that
+    /// holds it.
+    fn link_code(
+        &self,
+        caller: Caller,
+        params: MeshLinkCodeParams,
+    ) -> impl Future<Output = Result<MeshLinkCodeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_LINK_CODE)
+    }
+
+    /// Answers `rho/mesh/link`: links this machine with the one whose link
+    /// code the params' pairing string holds.
+    fn link(
+        &self,
+        caller: Caller,
+        params: MeshLinkParams,
+    ) -> impl Future<Output = Result<MeshLinkResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_LINK)
+    }
+
+    /// Answers `rho/mesh/list`: this machine and every machine linked with
+    /// it.
+    fn list(
+        &self,
+        caller: Caller,
+        params: MeshListParams,
+    ) -> impl Future<Output = Result<MeshListResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_LIST)
+    }
+
+    /// Answers `rho/mesh/unlink`: forgets a linked machine and revokes the
+    /// token it reaches this one with.
+    fn unlink(
+        &self,
+        caller: Caller,
+        params: MeshUnlinkParams,
+    ) -> impl Future<Output = Result<MeshUnlinkResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_UNLINK)
+    }
+
+    /// Answers `rho/mesh/grant/get`: what a linked machine may do here.
+    fn grant_get(
+        &self,
+        caller: Caller,
+        params: MeshGrantGetParams,
+    ) -> impl Future<Output = Result<MeshGrantResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_GRANT_GET)
+    }
+
+    /// Answers `rho/mesh/grant/set`: changes what a linked machine may do
+    /// here.
+    fn grant_set(
+        &self,
+        caller: Caller,
+        params: MeshGrantSetParams,
+    ) -> impl Future<Output = Result<MeshGrantResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_GRANT_SET)
+    }
+}
+
+/// A `rho/mesh/*` call whose params decoded.
+pub(crate) enum MeshCall {
+    LinkCode(MeshLinkCodeParams),
+    Link(MeshLinkParams),
+    List(MeshListParams),
+    Unlink(MeshUnlinkParams),
+    GrantGet(MeshGrantGetParams),
+    GrantSet(MeshGrantSetParams),
+}
+
+impl MeshCall {
+    /// Every method named under it is a mesh call.
+    pub(crate) const PREFIX: &str = "rho/mesh/";
+
+    /// Decodes a request for a method named under [`Self::PREFIX`], or
+    /// refuses one this crate does not know.
+    pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
+        match method {
+            MESH_LINK_CODE => decode_params::<MeshLinkCode>(params).map(Self::LinkCode),
+            MESH_LINK => decode_params::<MeshLink>(params).map(Self::Link),
+            MESH_LIST => decode_params::<MeshList>(params).map(Self::List),
+            MESH_UNLINK => decode_params::<MeshUnlink>(params).map(Self::Unlink),
+            MESH_GRANT_GET => decode_params::<MeshGrantGet>(params).map(Self::GrantGet),
+            MESH_GRANT_SET => decode_params::<MeshGrantSet>(params).map(Self::GrantSet),
+            method => Err(RpcError::new(
+                ErrorCode::MethodNotFound,
+                format!("unknown method {method}"),
+            )),
+        }
+    }
+
+    /// Runs the call, which `caller` made, returning its answer.
+    pub(crate) async fn run(
+        self,
+        mesh: &impl MeshService,
+        caller: Caller,
+    ) -> Result<Value, RpcError> {
+        let call = caller.clone();
+        match self {
+            Self::LinkCode(params) => {
+                call.answer::<MeshLinkCode>(mesh.link_code(caller, params).await)
+            }
+            Self::Link(params) => call.answer::<MeshLink>(mesh.link(caller, params).await),
+            Self::List(params) => call.answer::<MeshList>(mesh.list(caller, params).await),
+            Self::Unlink(params) => call.answer::<MeshUnlink>(mesh.unlink(caller, params).await),
+            Self::GrantGet(params) => {
+                call.answer::<MeshGrantGet>(mesh.grant_get(caller, params).await)
+            }
+            Self::GrantSet(params) => {
+                call.answer::<MeshGrantSet>(mesh.grant_set(caller, params).await)
+            }
+        }
+    }
+}

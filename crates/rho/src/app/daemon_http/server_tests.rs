@@ -319,6 +319,7 @@ impl TestHarness {
             },
             loader,
             accounts.clone(),
+            std::path::PathBuf::new(),
         );
         let server = tokio::spawn({
             let state = Arc::clone(&state);
@@ -744,6 +745,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
                 admitted: AtomicBool::new(false),
             },
             accounts.clone(),
+            std::path::PathBuf::new(),
         );
         let (stop, stopped) = oneshot::channel::<()>();
         let server = tokio::spawn(async move {
@@ -833,6 +835,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         InMemoryConnector { service: daemon },
         SharedTokenLoader::new(accounts.clone()),
         accounts,
+        std::path::PathBuf::new(),
     );
     let (upgrade_tx, replaced) = oneshot::channel::<String>();
     let server = tokio::spawn({

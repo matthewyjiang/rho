@@ -425,7 +425,7 @@ struct Bridge {
 /// would; the bridge and its address. It binds port 0, a free port it
 /// picks itself and then says, so nothing can take it between choosing
 /// and binding.
-async fn serve_bridge(sandbox: &Sandbox) -> (tokio::process::Child, String) {
+pub(super) async fn serve_bridge(sandbox: &Sandbox) -> (tokio::process::Child, String) {
     let mut bridge = tokio::process::Command::from(sandbox.rho("fixed"));
     bridge
         .args(["daemon", "serve", "--http", "127.0.0.1:0"])

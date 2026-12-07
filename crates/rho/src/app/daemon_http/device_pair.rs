@@ -1,14 +1,24 @@
-//! The bridge's side of `rho/device/pair`: where a new device reaches the
-//! bridge, as `rho daemon bridge setup` recorded it, and minting the
-//! one-time code it redeems there ([`PairingCodeSet`]).
+//! The bridge's side of `rho/device/pair` and `rho/mesh/link_code`: where
+//! a new device or another machine reaches the bridge, as
+//! `rho daemon bridge setup` recorded it, and minting the one-time code it
+//! redeems there ([`PairingCodeSet`]).
 
-use rho_protocol::{BridgeUrl, CodePairing};
+use rho_protocol::{BridgeUrl, CodePairing, DaemonIdentity};
 use rho_providers::credentials::CredentialStore;
 
 use super::pairing_codes::{DeviceName, PairingCodeSet};
 use crate::app::mcp_server::token_store;
 
-/// A device's pairing, minted.
+/// What a code is minted for.
+#[derive(Debug)]
+pub(crate) enum Minting {
+    /// Pairing a device, whose token is named as it says.
+    Device(DeviceName),
+    /// Linking another machine with this daemon, which the string names.
+    Link(DaemonIdentity),
+}
+
+/// A pairing, minted.
 #[derive(Debug)]
 pub(crate) struct Paired {
     /// The version-2 pairing string's contents, code included.
@@ -28,19 +38,27 @@ pub(crate) enum PairRefused {
     Failed(anyhow::Error),
 }
 
-/// Mints a code, good from `now`, that pairs a device named as `name` says
-/// with the bridge at `url` ([`bridge_url`]), in `store`, where that bridge
-/// redeems it.
+/// Mints a code, good from `now`, for what `minting` says, with the bridge
+/// at `url` ([`bridge_url`]), in `store`, where that bridge redeems it. A
+/// device's string names the machine by its host name, a link string by
+/// its daemon's identity.
 pub(crate) fn pair(
     store: &dyn CredentialStore,
     url: BridgeUrl,
-    name: DeviceName,
+    minting: Minting,
     now: u64,
 ) -> Result<Paired, PairRefused> {
-    let minted = token_store::update_in(store, |codes: &mut PairingCodeSet| codes.mint(name, now))
-        .map_err(PairRefused::Failed)?;
+    let minted = token_store::update_in(store, |codes: &mut PairingCodeSet| match &minting {
+        Minting::Device(name) => codes.mint(name.clone(), now),
+        Minting::Link(_) => codes.mint_link(now),
+    })
+    .map_err(PairRefused::Failed)?;
+    let pairing = match minting {
+        Minting::Device(_) => CodePairing::new(url, minted.code, machine_name()),
+        Minting::Link(this) => CodePairing::new(url, minted.code, this.name).for_link(this.id),
+    };
     Ok(Paired {
-        pairing: CodePairing::new(url, minted.code, machine_name()),
+        pairing,
         expires_at: minted.expires_at,
         pruned: minted.pruned,
     })

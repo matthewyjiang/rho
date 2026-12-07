@@ -1,6 +1,7 @@
-//! HTTP/1.1 + WebSocket server for `rho daemon serve --http`: `GET /ws`,
-//! and `POST /pair`, where a new device redeems a pairing code
-//! ([`super::redeem`]).
+//! HTTP/1.1 + WebSocket server for `rho daemon serve --http`: `GET /ws`;
+//! `POST /pair`, where a new device redeems a pairing code
+//! ([`super::redeem`]); and `POST /link` and `POST /link/finish`, where
+//! another machine links with this one ([`super::link_redeem`]).
 
 use std::{
     convert::Infallible, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration,
@@ -36,6 +37,7 @@ use crate::app::{
     },
     http_upgrade::{adopted_listener, Drain, Upgrade},
     mcp_server::token_store::Accounts,
+    mesh::link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
 };
 
 /// WebSocket endpoint path served by `rho daemon serve --http`.
@@ -216,7 +218,7 @@ pub(super) struct ServerState<C, T> {
     host_env: Map<String, Value>,
     connector: C,
     tokens: T,
-    /// Answers `POST /pair`.
+    /// Answers `POST /pair`, `POST /link` and `POST /link/finish`.
     redeemer: Redeemer,
     /// Counts each open WebSocket and each redeem as a call under way, and
     /// tells each WebSocket to close once the server stops or upgrades.
@@ -231,6 +233,7 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
         connector: C,
         tokens: T,
         accounts: Accounts,
+        state_dir: std::path::PathBuf,
     ) -> Arc<Self> {
         let drain = Drain::new();
         Arc::new(Self {
@@ -242,7 +245,7 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
                 .collect(),
             connector,
             tokens,
-            redeemer: Redeemer::new(accounts, drain.calls()),
+            redeemer: Redeemer::new(accounts, drain.calls(), state_dir),
             drain,
         })
     }
@@ -291,6 +294,9 @@ pub(crate) async fn serve_http(
         );
     }
     let accounts = Accounts::rho();
+    let state_dir = crate::daemon::DaemonPaths::of_this_process()
+        .context("could not find the rho home's daemon state")?
+        .state_dir;
     let state = ServerState::new(
         allowed_hosts,
         allowed_origins,
@@ -298,6 +304,7 @@ pub(crate) async fn serve_http(
         LocalDaemonConnector,
         StoreTokenLoader(accounts.clone()),
         accounts,
+        state_dir,
     );
     let Some(upgrade) = options.upgrade else {
         accept_until(&listener, &state, shutdown).await?;
@@ -390,26 +397,62 @@ where
     }
 }
 
+/// What the bridge serves at a path.
+#[derive(Clone, Copy)]
+enum Route {
+    /// `GET /ws`, with a device's token.
+    WebSocket,
+    /// `POST /pair`, without one.
+    Pair,
+    /// `POST /link`, without one.
+    Link,
+    /// `POST /link/finish`, with the token `POST /link` handed out.
+    LinkFinish,
+}
+
+impl Route {
+    fn of(path: &str) -> Option<Self> {
+        match path {
+            ENDPOINT => Some(Self::WebSocket),
+            PAIR_ENDPOINT => Some(Self::Pair),
+            LINK_ENDPOINT => Some(Self::Link),
+            LINK_FINISH_ENDPOINT => Some(Self::LinkFinish),
+            _ => None,
+        }
+    }
+    /// Whether the [`super::redeem::Redeemer`] serves it, logging its
+    /// refusals.
+    fn is_redeem(self) -> bool {
+        match self {
+            Self::WebSocket => false,
+            Self::Pair | Self::Link | Self::LinkFinish => true,
+        }
+    }
+}
+
 async fn handle<C: DaemonConnector, T: TokenLoader>(
     state: Arc<ServerState<C, T>>,
     request: Request<Incoming>,
     peer: SocketAddr,
 ) -> Response<Body> {
-    let path = request.uri().path();
-    if path != ENDPOINT && path != PAIR_ENDPOINT {
+    let Some(route) = Route::of(request.uri().path()) else {
         return refusal(StatusCode::NOT_FOUND, "not found");
-    }
+    };
     if let Err(Refusal { status, reason }) = check_host(&request, &state.allowed_hosts)
         .and_then(|()| check_origin(&request, &state.allowed_origins))
     {
-        if path == PAIR_ENDPOINT {
+        if route.is_redeem() {
             state.redeemer.refused(peer, reason);
         }
         return refusal(status, reason);
     }
-    // The one request served without a token: the device has none yet.
-    if path == PAIR_ENDPOINT {
-        return state.redeemer.serve(request, peer).await;
+    // Served without a device's token: a new device or machine has none
+    // yet, and a link's finish brings a linked machine's own.
+    match route {
+        Route::Pair => return state.redeemer.serve(request, peer).await,
+        Route::Link => return state.redeemer.serve_link(request, peer).await,
+        Route::LinkFinish => return state.redeemer.serve_link_finish(request, peer).await,
+        Route::WebSocket => {}
     }
     let Some(presented) = bearer_token(&request) else {
         return unauthorized("missing bearer token");

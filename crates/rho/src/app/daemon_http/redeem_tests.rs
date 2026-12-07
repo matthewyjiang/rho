@@ -5,7 +5,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{header, Request, StatusCode};
 use pretty_assertions::assert_eq;
 
-use super::{pair_device, platform, token_name, Redeemer, MAX_REDEEMS};
+use super::{pair_device, platform, token_name, Redeemer, FALLBACK_NAME, MAX_REDEEMS};
 use crate::app::{
     daemon_http::{
         pairing_codes::{DeviceName, PairingCodeSet},
@@ -54,7 +54,7 @@ async fn answer(redeemer: &Redeemer, code: &str) -> (StatusCode, String) {
 #[tokio::test]
 async fn a_code_that_does_not_parse_never_reaches_the_store() {
     let (store, accounts, _locks) = CodesStore::accounts();
-    let redeemer = Redeemer::new(accounts, InFlight::default());
+    let redeemer = Redeemer::new(accounts, InFlight::default(), std::path::PathBuf::new());
     let refused = [
         "",
         "rho_code_",
@@ -79,7 +79,7 @@ async fn a_code_that_does_not_parse_never_reaches_the_store() {
 async fn a_code_that_matches_nothing_is_not_saved() {
     let (store, accounts, _locks) = CodesStore::accounts();
     let code = mint(&accounts);
-    let redeemer = Redeemer::new(accounts, InFlight::default());
+    let redeemer = Redeemer::new(accounts, InFlight::default(), std::path::PathBuf::new());
     let before = store.reads_and_writes();
     let unknown = answer(&redeemer, "rho_code_00000000000000000000000000000000")
         .await
@@ -105,7 +105,7 @@ async fn a_code_that_matches_nothing_is_not_saved() {
 async fn redeems_past_the_limit_are_refused_naming_it() {
     let (store, accounts, _locks) = CodesStore::accounts();
     let codes: Vec<String> = (0..MAX_REDEEMS).map(|_| mint(&accounts)).collect();
-    let redeemer = Redeemer::new(accounts, InFlight::default());
+    let redeemer = Redeemer::new(accounts, InFlight::default(), std::path::PathBuf::new());
     let held = store.hold();
     // One poll takes a redeem as far as the store, its permit held.
     let mut under_way: Vec<_> = codes
@@ -151,7 +151,7 @@ async fn a_dropped_redeem_holds_off_a_drain_until_it_is_saved() {
     let (store, accounts, _locks) = CodesStore::accounts();
     let code = mint(&accounts);
     let drain = Drain::new();
-    let redeemer = Redeemer::new(accounts.clone(), drain.calls());
+    let redeemer = Redeemer::new(accounts.clone(), drain.calls(), std::path::PathBuf::new());
     let held = store.hold();
     let mut request = Box::pin(answer(&redeemer, &code));
     assert!(futures_util::poll!(&mut request).is_pending());
@@ -183,7 +183,7 @@ fn a_device_name_is_made_a_token_name() {
         (long.as_str(), &long[..64]),
     ];
     for (device, expected) in cases {
-        let name = token_name(device);
+        let name = token_name(device, FALLBACK_NAME);
         assert_eq!(name, expected, "{device:?}");
         crate::app::http_guard::validate_name("token", &name).unwrap();
     }

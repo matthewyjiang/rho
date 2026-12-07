@@ -1,6 +1,10 @@
-//! One-time pairing codes (`rho/device/pair`), kept in rho's credential
-//! store under an account of their own, apart from the bridge's tokens
-//! ([`super::tokens`]).
+//! One-time pairing codes (`rho/device/pair`, `rho/mesh/link_code`), kept
+//! in rho's credential store under an account of their own, apart from the
+//! bridge's tokens ([`super::tokens`]).
+//!
+//! Each code records what it was minted for: pairing a device, or linking
+//! another machine. Presented for the other, it is refused, and dies all
+//! the same, so a link code never becomes a device's full-access token.
 //!
 //! A code is 128 random bits, kept only as its SHA-256, good once and for
 //! [`PAIRING_CODE_TTL_SECS`]. Being that long, it needs no limit on
@@ -37,14 +41,32 @@ pub(crate) struct PairingCodeSet {
 }
 
 /// One pairing code: the hex SHA-256 of its secret, the name it gives the
-/// device's token if one was chosen, and when it expires.
+/// device's token if one was chosen, what it is for, and when it expires.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct PairingCodeRecord {
     sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    /// A device's code, as every code an earlier rho minted was, saves none.
+    #[serde(default, skip_serializing_if = "CodeIntent::is_device")]
+    intent: CodeIntent,
     /// Unix seconds; the code is good while the time is before it.
     expires_at: u64,
+}
+
+/// What a code was minted for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CodeIntent {
+    #[default]
+    Device,
+    Link,
+}
+
+impl CodeIntent {
+    fn is_device(&self) -> bool {
+        *self == Self::Device
+    }
 }
 
 impl StoredSet for PairingCodeSet {
@@ -94,6 +116,12 @@ pub(crate) enum CodeRefused {
     /// The code expired before it was presented.
     #[error("the pairing code expired; pair the device again")]
     Expired,
+    /// A link code presented to pair a device.
+    #[error("the code links a machine, not a device; redeem it with `rho/mesh/link` on the other machine")]
+    ForLink,
+    /// A device's code presented to link a machine.
+    #[error("the code pairs a device, not a machine; mint a link code with `rho/mesh/link_code`")]
+    ForDevice,
 }
 
 impl PairingCodeSet {
@@ -104,6 +132,21 @@ impl PairingCodeSet {
             DeviceName::Chosen(name) => Some(name),
             DeviceName::FromDevice => None,
         };
+        self.mint_for(CodeIntent::Device, name, now)
+    }
+
+    /// Mints a code that links another machine with this one, good as a
+    /// device's is.
+    pub(crate) fn mint_link(&mut self, now: u64) -> anyhow::Result<MintedCode> {
+        self.mint_for(CodeIntent::Link, /*name*/ None, now)
+    }
+
+    fn mint_for(
+        &mut self,
+        intent: CodeIntent,
+        name: Option<String>,
+        now: u64,
+    ) -> anyhow::Result<MintedCode> {
         let pruned = self.prune(now);
         let code: PairingCode = format!(
             "{}{}",
@@ -116,6 +159,7 @@ impl PairingCodeSet {
         self.codes.push(PairingCodeRecord {
             sha256: sha256_hex(code.secret()),
             name,
+            intent,
             expires_at,
         });
         Ok(MintedCode {
@@ -136,6 +180,29 @@ impl PairingCodeSet {
         presented: &PairingCode,
         now: u64,
     ) -> Result<DeviceName, CodeRefused> {
+        let taken = self.take_for(CodeIntent::Device, presented, now)?;
+        Ok(taken
+            .name
+            .map_or(DeviceName::FromDevice, DeviceName::Chosen))
+    }
+
+    /// Takes link code `presented`, at `now`, as [`Self::take`] takes a
+    /// device's: the seam `POST /link` redeems through.
+    pub(crate) fn take_link(
+        &mut self,
+        presented: &PairingCode,
+        now: u64,
+    ) -> Result<(), CodeRefused> {
+        self.take_for(CodeIntent::Link, presented, now).map(drop)
+    }
+
+    /// Takes `presented`, refusing it unless it was minted for `intent`.
+    fn take_for(
+        &mut self,
+        intent: CodeIntent,
+        presented: &PairingCode,
+        now: u64,
+    ) -> Result<PairingCodeRecord, CodeRefused> {
         let found = position_by_secret(&self.codes, presented.secret(), |code| &code.sha256);
         let taken = found.map(|index| self.codes.remove(index));
         self.prune(now);
@@ -143,9 +210,13 @@ impl PairingCodeSet {
         if now >= taken.expires_at {
             return Err(CodeRefused::Expired);
         }
-        Ok(taken
-            .name
-            .map_or(DeviceName::FromDevice, DeviceName::Chosen))
+        if taken.intent != intent {
+            return Err(match taken.intent {
+                CodeIntent::Device => CodeRefused::ForDevice,
+                CodeIntent::Link => CodeRefused::ForLink,
+            });
+        }
+        Ok(taken)
     }
 
     /// Removes the codes expired at `now`; returns how many.

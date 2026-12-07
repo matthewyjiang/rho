@@ -140,9 +140,32 @@ A pairing string is `rho_pair_<version>_` and the base64url of a JSON object:
 | Version | Object | Printed by |
 | --- | --- | --- |
 | 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup`, `rho daemon bridge pair` |
-| 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client) to [redeem](#redeeming-a-code), the machine's name | `rho/device/pair` |
+| 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client) to [redeem](#redeeming-a-code), the machine's name; a link string adds `"kind": "link"` and `daemon_id` | `rho/device/pair`; `rho/mesh/link_code` for a link string |
 
-A client that reads only version 1 refuses a version-2 string as one from a newer rho and asks to be updated.
+A client that reads only version 1 refuses a version-2 string as one from a newer rho and asks to be updated. A version-2 string with `"kind": "link"` links another machine ([Machines](/mesh)) and names the daemon that minted it, which must answer as that `daemon_id`. A client that does not know `kind` reads it as a device's string, and the bridge refuses its code at `POST /pair`; a `kind` the client does not know otherwise is refused.
+
+### Redeeming a link code
+
+Another machine redeems a link code beside the WebSocket too, in two requests to the same address with the last path segment `link` and then `link/finish`, such as `http://100.101.102.103:8766/link`. Both pass the same `Host` and `Origin` checks, share the redeems' limit of 8 at once, and are answered `Cache-Control: no-store`.
+
+```http
+POST /link HTTP/1.1
+Content-Type: application/json
+
+{"code": "rho_code_…", "machine": {"id": "6f1c2a9e-…", "name": "mac"}}
+```
+
+A `200` answers `{"machine": {"id", "name"}, "token": "rho_daemon_…", "grant": {…}}`: this machine's daemon, the token the other machine reaches it with, and what the other may do here. The code is spent on its first use, as a device's is; a device's code gets `403`, an expired one `410`, a machine naming this machine's own id `400`, and one this machine is linked with already `409`, as a link is replaced only once a person unlinks it. The other machine then sends, with that token as `Authorization: Bearer`:
+
+```http
+POST /link/finish HTTP/1.1
+Content-Type: application/json
+Authorization: Bearer rho_daemon_…
+
+{"token": "rho_daemon_…", "url": "ws://100.75.181.167:8766/ws", "grant": {…}}
+```
+
+the token this machine reaches it with, where its bridge is, if it has one, and what this machine may do there. A `200` answers `{}`, and finishes the link once: a token no machine with a link to finish holds gets `401`. The machine redeeming the code follows no redirect, so the code and its token go only to the address the string names. The token a linked machine holds is not a device's: the bridge keeps it with the link, not among `rho daemon token`'s, and does not open the WebSocket to it.
 
 ## Undoing it
 

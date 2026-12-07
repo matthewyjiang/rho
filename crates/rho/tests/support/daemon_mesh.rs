@@ -1,0 +1,340 @@
+//! Linking two machines (`rho/mesh/*`), through two real daemons in
+//! sandboxed homes, each with its own credential store: one with a real
+//! `rho daemon serve --http` on loopback, whose link code the other
+//! redeems at that bridge (`POST /link`, then `POST /link/finish`).
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::{
+        DevicePair, MeshGrantGet, MeshGrantSet, MeshLink, MeshLinkCode, MeshList, MeshUnlink,
+    },
+    AnyPairing, Client, CodePairing, DaemonId, DaemonIdentity, DevicePairParams, ErrorCode,
+    LinkGrant, LinkedMachine, MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams,
+    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode,
+};
+use rho_providers::credentials::{CredentialStore, FileCredentialStore};
+
+use super::{auth::rpc_error, devices::serve_bridge, sessions::Sandbox};
+
+/// A daemon id neither machine has.
+const ANOTHER_DAEMON: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
+
+/// Two machines: `there`, whose daemon has a bridge on loopback, and
+/// `here`, whose daemon has none, each with a frontend connected directly,
+/// as over ssh.
+struct Machines {
+    here: Machine,
+    there: Machine,
+    /// Where `there`'s bridge listens.
+    address: String,
+    http: reqwest::Client,
+    _bridge: tokio::process::Child,
+}
+
+struct Machine {
+    sandbox: Sandbox,
+    client: Client,
+}
+
+impl Machine {
+    async fn start() -> Self {
+        let sandbox = Sandbox::new();
+        let client = sandbox.start_daemon("fixed").await;
+        Self { sandbox, client }
+    }
+
+    fn identity(&self) -> DaemonIdentity {
+        self.client
+            .daemon_identity()
+            .expect("the daemon names itself")
+            .clone()
+    }
+
+    async fn list(&self) -> Vec<LinkedMachine> {
+        let listed = self
+            .client
+            .request::<MeshList>(&MeshListParams::default())
+            .await
+            .unwrap();
+        assert_eq!(listed.this_machine, self.identity());
+        listed.machines
+    }
+
+    /// Unlinks `machine`: whether it was linked.
+    async fn unlink(&self, machine: &str) -> bool {
+        self.client
+            .request::<MeshUnlink>(&MeshUnlinkParams::new(machine))
+            .await
+            .unwrap()
+            .unlinked
+    }
+
+    /// The token this machine reaches the machine it linked with with, as
+    /// its credential store keeps it.
+    fn dial_token(&self) -> String {
+        let store = FileCredentialStore::with_rho_home(self.sandbox.isolated.rho_home()).unwrap();
+        let links: serde_json::Value =
+            serde_json::from_str(&store.get_secret_fresh("mesh-links").unwrap().unwrap()).unwrap();
+        links["links"][0]["dial_token"]
+            .as_str()
+            .expect("the link holds a token to reach the other machine with")
+            .to_owned()
+    }
+}
+
+impl Machines {
+    async fn start() -> Self {
+        let there = Machine::start().await;
+        let (bridge, address) = serve_bridge(&there.sandbox).await;
+        let here = Machine::start().await;
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        Self {
+            here,
+            there,
+            address,
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            _bridge: bridge,
+        }
+    }
+
+    /// A fresh link code from `there`.
+    async fn link_code(&self) -> CodePairing {
+        let minted = self
+            .there
+            .client
+            .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
+            .await
+            .unwrap();
+        code_pairing(&minted.pairing)
+    }
+
+    /// A fresh device code from `there`.
+    async fn device_code(&self) -> CodePairing {
+        let paired = self
+            .there
+            .client
+            .request::<DevicePair>(&DevicePairParams::unnamed())
+            .await
+            .unwrap();
+        code_pairing(&paired.pairing)
+    }
+
+    /// `here` links with what `pairing` says.
+    async fn link(&self, pairing: &CodePairing) -> Result<LinkedMachine, rho_protocol::RpcError> {
+        self.here
+            .client
+            .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
+            .await
+            .map(|linked| linked.machine)
+            .map_err(rpc_error)
+    }
+
+    /// The status `there`'s bridge answers an upgrade to its WebSocket
+    /// sent with bearer `token`.
+    async fn websocket_status(&self, token: &str) -> u16 {
+        self.http
+            .get(format!("http://{}/ws", self.address))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+}
+
+fn code_pairing(pairing: &str) -> CodePairing {
+    match pairing.parse::<AnyPairing>() {
+        Ok(AnyPairing::Code(pairing)) => pairing,
+        other => panic!("a v2 pairing string, not {other:?}"),
+    }
+}
+
+// Covers: a person links two machines once, with a link code minted on the
+// one with a bridge and redeemed on the other, and each then lists the
+// other with what a new link may do, both ways: start sessions, up to
+// Bypass, in any folder; the one with no bridge is listed without one.
+// The string must be a link code naming the daemon its bridge answers as:
+// a device's string is refused before anything is sent, a device's code
+// is refused by the bridge, and a bridge that answers as another daemon is
+// sent nothing more and leaves nothing linked here, as is one naming this
+// machine itself, before anything is sent. A link code is refused as a
+// device's at `POST /pair`. The token a linked machine reaches the other's
+// bridge with is no device's: the bridge does not open its WebSocket to
+// it. Linking the two again while they are linked is refused.
+// Owner: daemon mesh links, through the bridge's link exchange.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_machines_link_both_ways_once() {
+    let machines = Machines::start().await;
+    let (here, there) = (machines.here.identity(), machines.there.identity());
+
+    let device_string = machines
+        .link(&machines.device_code().await)
+        .await
+        .unwrap_err();
+    let device_code = machines.device_code().await;
+    let device_code_as_link = machines
+        .link(
+            &CodePairing::new(device_code.url, device_code.code, device_code.name)
+                .for_link(there.id.clone()),
+        )
+        .await
+        .unwrap_err();
+    let link = machines.link_code().await;
+    let as_device = machines
+        .http
+        .post(link.redeem_url())
+        .json(&PairRequest::new(&link.code, "Phone"))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
+    let naming = |pairing: CodePairing, id: &str| {
+        CodePairing::new(pairing.url, pairing.code, pairing.name)
+            .for_link(DaemonId::new(id).unwrap())
+    };
+    let named_another = machines
+        .link(&naming(machines.link_code().await, ANOTHER_DAEMON))
+        .await
+        .unwrap_err();
+    let named_itself = machines
+        .link(&naming(machines.link_code().await, here.id.as_str()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (
+            device_string.code,
+            device_code_as_link.code,
+            as_device,
+            named_another.code,
+            named_itself.code,
+        ),
+        (
+            ErrorCode::InvalidParams.code(),
+            ErrorCode::LinkFailed.code(),
+            403,
+            ErrorCode::LinkFailed.code(),
+            ErrorCode::InvalidParams.code(),
+        )
+    );
+    assert_eq!(machines.here.list().await, []);
+
+    let linked = machines.link(&machines.link_code().await).await.unwrap();
+    let bridge_url = format!("ws://{}/ws", machines.address);
+    let expected_there = LinkedMachine::new(
+        there.clone(),
+        &there.name,
+        LinkGrant::default(),
+        linked.linked_at,
+    )
+    .with_url(Some(bridge_url))
+    .with_may_there(Some(LinkGrant::default()));
+    assert_eq!(linked, expected_there);
+    assert_eq!(machines.here.list().await, [expected_there]);
+    let listed_there = machines.there.list().await;
+    let [listed_here] = listed_there.as_slice() else {
+        panic!("one linked machine, not {listed_there:?}");
+    };
+    assert_eq!(
+        listed_here,
+        &LinkedMachine::new(
+            here.clone(),
+            &here.name,
+            LinkGrant::default(),
+            listed_here.linked_at
+        )
+        .with_may_there(Some(LinkGrant::default()))
+    );
+    assert_eq!(
+        (
+            machines.websocket_status(&machines.here.dial_token()).await,
+            machines
+                .link(&machines.link_code().await)
+                .await
+                .map_err(|error| error.code),
+        ),
+        (401, Err(ErrorCode::LinkFailed.code()))
+    );
+}
+
+// Covers: the machine that keeps a grant lowers it, kept with its folders
+// canonical, and reads it back; an agent may read it but not change it,
+// nor unlink; a machine not linked is named in the error. Unlinking forgets
+// the machine, and only once both have unlinked do they link again: a
+// machine still linked on the far side is refused there.
+// Owner: daemon mesh grants and unlink.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
+    let machines = Machines::start().await;
+    machines.link(&machines.link_code().await).await.unwrap();
+    let here = machines.here.identity();
+    let there = &machines.there;
+    let lowered = LinkGrant::default()
+        .up_to(PermissionMode::AllowEdits)
+        .in_folders(vec![there.sandbox.workspace.join(".")]);
+    let set = there
+        .client
+        .request::<MeshGrantSet>(&MeshGrantSetParams::new(&here.name, lowered))
+        .await
+        .unwrap();
+    let kept = LinkGrant::default()
+        .up_to(PermissionMode::AllowEdits)
+        .in_folders(vec![there.sandbox.workspace.canonicalize().unwrap()]);
+    let agent = there.sandbox.connect_as_agent().await;
+    let read = agent
+        .request::<MeshGrantGet>(&MeshGrantGetParams::new(here.id.to_string()))
+        .await
+        .unwrap();
+    assert_eq!((set.grant, read.grant), (kept.clone(), kept));
+
+    let agent_set = agent
+        .request::<MeshGrantSet>(&MeshGrantSetParams::new(&here.name, LinkGrant::default()))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    let agent_unlink = agent
+        .request::<MeshUnlink>(&MeshUnlinkParams::new(&here.name))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    let stranger = there
+        .client
+        .request::<MeshGrantGet>(&MeshGrantGetParams::new("nobody"))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    assert_eq!(
+        [agent_set.code, agent_unlink.code, stranger.code],
+        [
+            ErrorCode::CapabilityRequired.code(),
+            ErrorCode::CapabilityRequired.code(),
+            ErrorCode::MachineNotLinked.code(),
+        ]
+    );
+
+    let unlinked_here = machines.here.unlink(&machines.there.identity().name).await;
+    let one_side = machines
+        .link(&machines.link_code().await)
+        .await
+        .map_err(|error| error.code);
+    let unlinked_there = there.unlink(&here.name).await;
+    let listed = there.list().await;
+    let both_sides = machines.link(&machines.link_code().await).await;
+    assert_eq!(
+        (
+            unlinked_here,
+            one_side,
+            unlinked_there,
+            listed,
+            both_sides.map(|linked| linked.identity.id).ok(),
+        ),
+        (
+            true,
+            Err(ErrorCode::LinkFailed.code()),
+            true,
+            Vec::new(),
+            Some(machines.there.identity().id),
+        )
+    );
+}

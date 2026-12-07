@@ -148,13 +148,29 @@ fn running(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
 /// opened, as whatever acts on the bridge's devices must: `rho/device/*`
 /// and push. `None` when no bridge that recorded one runs.
 pub(crate) fn open(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialStore>>> {
-    let Some(running) = running(&crate::daemon::state_dir(rho_home))? else {
-        return Ok(None);
-    };
-    Ok(Some(match running.backend {
+    running(&crate::daemon::state_dir(rho_home))?
+        .map(|running| open_backend(rho_home, running.backend))
+        .transpose()
+}
+
+/// The store the last bridge to start on `rho_home` read its tokens from,
+/// opened, whether or not it still runs, as the links between machines
+/// are kept beside its tokens and outlive a stopped bridge. `None` when no
+/// bridge that records one has started there.
+pub(crate) fn open_recorded(rho_home: &Path) -> anyhow::Result<Option<Arc<dyn CredentialStore>>> {
+    recorded(&crate::daemon::state_dir(rho_home))?
+        .map(|recorded| open_backend(rho_home, recorded.backend))
+        .transpose()
+}
+
+fn open_backend(
+    rho_home: &Path,
+    backend: CredentialStoreBackend,
+) -> anyhow::Result<Arc<dyn CredentialStore>> {
+    Ok(match backend {
         CredentialStoreBackend::File => Arc::new(FileCredentialStore::with_rho_home(rho_home)?),
         CredentialStoreBackend::Os => open_credential_store(CredentialStoreBackend::Os)?,
-    }))
+    })
 }
 
 #[cfg(test)]

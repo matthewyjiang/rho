@@ -59,6 +59,7 @@ const docsSidebar: Group[] = [
       { label: 'Overview', link: '/daemon' },
       { label: 'Bridge setup', link: '/bridge' },
       { label: 'Push notifications', link: '/push' },
+      { label: 'Machines', link: '/mesh' },
       { label: 'MCP server', link: '/mcp-server' },
       { label: 'Protocol', link: '/protocol' },
     ],

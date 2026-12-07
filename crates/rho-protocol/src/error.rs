@@ -191,6 +191,12 @@ error_codes! {
         /// The provider refused the API key, so the daemon saved nothing
         /// (#1662).
         KeyRefused = -32014,
+        /// [`crate::MESH_LINK`] could not link the machine its pairing
+        /// string names: its bridge could not be reached, refused the code
+        /// (expired, used, or minted for a device), or answered as another
+        /// daemon than the string names. The message says which. This
+        /// machine kept nothing; link again with a new string.
+        LinkFailed = -32046,
         /// The daemon is already signing in to that auth profile, for this
         /// client or another (#1662). Wait for that login to finish, then
         /// start again.
@@ -198,6 +204,9 @@ error_codes! {
         /// No login under way has that id: it already ended, or never
         /// existed (#1662).
         LoginNotFound = -32018,
+        /// No machine linked with this one has the name or daemon id a
+        /// `rho/mesh/*` request names ([`crate::MESH_LIST`] lists them).
+        MachineNotLinked = -32048,
         /// The daemon could not open the session, new or saved, because it
         /// would run on the conversation model and none is chosen: the agent
         /// [`crate::methods::CONVERSATION_MODEL`] setting is unset. A session

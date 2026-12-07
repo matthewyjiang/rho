@@ -172,6 +172,12 @@ const NEEDS_ANSWER: &[&str] = &[
     // secrets.
     MCP_CONFIG_SET,
     MCP_PROBE,
+    // A link lets another machine start sessions here, with a credential
+    // of its own, and a grant says how far; only a person decides either.
+    MESH_GRANT_SET,
+    MESH_LINK,
+    MESH_LINK_CODE,
+    MESH_UNLINK,
     // An approval or a plan approval waits for a person.
     SESSION_ANSWER,
     SESSION_HOLD,

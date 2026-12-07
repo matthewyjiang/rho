@@ -121,6 +121,7 @@ mod server_host_forge;
 mod server_host_fs;
 mod server_host_git;
 mod server_host_shell;
+mod server_mesh;
 mod server_outbox;
 mod server_read;
 mod server_route;
@@ -159,7 +160,7 @@ pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
 pub use pairing::{
     AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,
-    PairingCode, PairingCodeError, PairingError,
+    PairingCode, PairingCodeError, PairingError, PairingIntent,
 };
 pub use pairing_redeem::{PairRequest, PairResponse};
 pub use push_payload::{
@@ -179,6 +180,7 @@ pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
 pub use server_host_git::GitService;
 pub use server_host_shell::ShellService;
+pub use server_mesh::MeshService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
 pub use subscription::{
