@@ -399,6 +399,12 @@ pub enum DaemonFeature {
     /// so a client tells a daemon whose ids it can trust by this name until
     /// then.
     UniqueInputIds,
+    /// It keeps each session's ended background work, across the session's
+    /// unloads and its own restarts, and serves
+    /// [`super::SESSION_BACKGROUND_ENDED`]. An earlier daemon lists a
+    /// piece of work only until the session's model has its result, and
+    /// answers the method with [`crate::ErrorCode::MethodNotFound`].
+    EndedBackground,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

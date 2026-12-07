@@ -685,6 +685,11 @@
           "type": "string"
         },
         {
+          "const": "lost",
+          "description": "It ended out of the daemon's sight, so how is unknown: the daemon\nstopped or died while it ran, or lost track of it. Only\n[`SESSION_BACKGROUND_ENDED`] lists it.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -3729,6 +3734,11 @@
           "type": "string"
         },
         {
+          "const": "ended_background",
+          "description": "It keeps each session's ended background work, across the session's\nunloads and its own restarts, and serves\n[`super::SESSION_BACKGROUND_ENDED`]. An earlier daemon lists a\npiece of work only until the session's model has its result, and\nanswers the method with [`crate::ErrorCode::MethodNotFound`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4474,6 +4484,51 @@
         }
       ],
       "description": "What a diff row represents, which decides its sign and color."
+    },
+    "EndedBackgroundWork": {
+      "description": "One piece of a session's ended background work: as the session's\nbackground work listed it last, and when it ran.",
+      "properties": {
+        "ended_at": {
+          "description": "Unix time, in seconds, when the daemon saw it end. Absent for\n[`BackgroundStatus::Lost`] work, whose end it never saw.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "description": "A process's exit code, once it exited with one.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "item": {
+          "$ref": "#/$defs/BackgroundItem"
+        },
+        "started_at": {
+          "description": "Unix time, in seconds, when the daemon first saw it: as it started,\nunless it started and ended between two of the daemon's looks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/BackgroundStatus"
+        },
+        "title": {
+          "description": "What it shows as: a process's command line, a workflow's name, a\nsubagent's title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "title",
+        "status",
+        "started_at"
+      ],
+      "type": "object"
     },
     "EngineUnsupported": {
       "description": "The `data` of a [`crate::ErrorCode::EngineUnsupported`] error: the\ncapability the request needs, which the session's runtime lacks. The\nerror's message is why, as [`SessionCapabilityStatus::unavailable`]\nsays it.",
@@ -13939,6 +13994,47 @@
       ],
       "type": "object"
     },
+    "SessionBackgroundEndedParams": {
+      "description": "Params of [`SESSION_BACKGROUND_ENDED`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionBackgroundEndedResponse": {
+      "description": "Result of [`SESSION_BACKGROUND_ENDED`]: a point-in-time read, not a\nsubscription.",
+      "properties": {
+        "dropped": {
+          "description": "How many older pieces the daemon dropped to keep at most `limit`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "How many ended pieces the daemon keeps per session.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "work": {
+          "description": "The session's ended work in the order the daemon saw it end, oldest\nfirst. Work whose end the daemon missed\n([`BackgroundStatus::Lost`]) comes where the daemon found it gone.\nA piece the session's model has yet to be given the result of is\nlisted here and in the session's background work both.",
+          "items": {
+            "$ref": "#/$defs/EndedBackgroundWork"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "work",
+        "limit"
+      ],
+      "type": "object"
+    },
     "SessionBackgroundHoldParams": {
       "description": "Params of [`SESSION_BACKGROUND_HOLD`].",
       "properties": {
@@ -21648,6 +21744,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionAttachAnswer"
+      }
+    },
+    "rho/session/background/ended": {
+      "params": {
+        "$ref": "#/$defs/SessionBackgroundEndedParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionBackgroundEndedResponse"
       }
     },
     "rho/session/background/hold": {

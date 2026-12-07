@@ -1,6 +1,7 @@
 //! A session's background work: what its turns started that runs on its
 //! own, which attached clients follow and may stop, and any client lists
-//! for every loaded session at once.
+//! for every loaded session at once, and what of it ended, which the daemon
+//! keeps for each session.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,92 @@ pub const SESSION_BACKGROUND_HOLD: &str = "rho/session/background/hold";
 ///
 /// `JobLive` is not `#[non_exhaustive]`, so a field is a major change.
 pub const SESSION_BACKGROUND_LIST: &str = "rho/session/background/list";
+
+/// List the background work a session ran that has ended, loaded or not:
+/// how each piece ended, and when. The daemon keeps each session's ended
+/// work across its unloads and its restarts, so a client that was away
+/// while the work started and ended still learns of it. The newest
+/// [`SessionBackgroundEndedResponse::limit`] are kept; the answer counts
+/// the older ones dropped. What still runs is not listed here: an attach,
+/// [`super::SessionEvent::Background`] and [`SESSION_BACKGROUND_LIST`]
+/// tell it. A session the daemon never saw run background work, or does
+/// not know, lists none. Work only a session run outside the daemon
+/// started, as by a TUI without one, is not kept. A daemon that does not
+/// name [`super::DaemonFeature::EndedBackground`] answers
+/// [`crate::ErrorCode::MethodNotFound`].
+pub const SESSION_BACKGROUND_ENDED: &str = "rho/session/background/ended";
+
+/// Params of [`SESSION_BACKGROUND_ENDED`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionBackgroundEndedParams {
+    pub session: SessionId,
+}
+
+impl SessionBackgroundEndedParams {
+    pub fn new(session: SessionId) -> Self {
+        Self { session }
+    }
+}
+
+/// Result of [`SESSION_BACKGROUND_ENDED`]: a point-in-time read, not a
+/// subscription.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionBackgroundEndedResponse {
+    /// The session's ended work in the order the daemon saw it end, oldest
+    /// first. Work whose end the daemon missed
+    /// ([`BackgroundStatus::Lost`]) comes where the daemon found it gone.
+    /// A piece the session's model has yet to be given the result of is
+    /// listed here and in the session's background work both.
+    pub work: Vec<EndedBackgroundWork>,
+    /// How many older pieces the daemon dropped to keep at most `limit`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dropped: u64,
+    /// How many ended pieces the daemon keeps per session.
+    pub limit: u32,
+}
+
+impl SessionBackgroundEndedResponse {
+    pub fn new(work: Vec<EndedBackgroundWork>, dropped: u64, limit: u32) -> Self {
+        Self {
+            work,
+            dropped,
+            limit,
+        }
+    }
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+/// One piece of a session's ended background work: as the session's
+/// background work listed it last, and when it ran.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct EndedBackgroundWork {
+    /// Never [`BackgroundStatus::Running`].
+    #[serde(flatten)]
+    pub work: BackgroundWork,
+    /// Unix time, in seconds, when the daemon first saw it: as it started,
+    /// unless it started and ended between two of the daemon's looks.
+    pub started_at: u64,
+    /// Unix time, in seconds, when the daemon saw it end. Absent for
+    /// [`BackgroundStatus::Lost`] work, whose end it never saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
+}
+
+impl EndedBackgroundWork {
+    pub fn new(work: BackgroundWork, started_at: u64, ended_at: Option<u64>) -> Self {
+        Self {
+            work,
+            started_at,
+            ended_at,
+        }
+    }
+}
 
 /// Params of [`SESSION_BACKGROUND_LIST`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -289,6 +376,10 @@ pub enum BackgroundStatus {
     Failed,
     /// Someone stopped it.
     Cancelled,
+    /// It ended out of the daemon's sight, so how is unknown: the daemon
+    /// stopped or died while it ran, or lost track of it. Only
+    /// [`SESSION_BACKGROUND_ENDED`] lists it.
+    Lost,
     /// A status a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -300,7 +391,7 @@ impl BackgroundStatus {
     /// counts as running, so unknown work never looks finished.
     pub fn is_running(self) -> bool {
         match self {
-            Self::Completed | Self::Failed | Self::Cancelled => false,
+            Self::Completed | Self::Failed | Self::Cancelled | Self::Lost => false,
             Self::Running | Self::Unknown => true,
         }
     }

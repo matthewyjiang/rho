@@ -507,6 +507,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_BACKGROUND_HOLD)
     }
 
+    /// Handles `rho/session/background/ended`: list the background work a
+    /// session ran that has ended.
+    fn session_background_ended(
+        &self,
+        params: SessionBackgroundEndedParams,
+    ) -> impl Future<Output = Result<SessionBackgroundEndedResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_BACKGROUND_ENDED)
+    }
+
     /// Handles `rho/session/pull_request/list`: lease and list the sessions' pull requests.
     fn list_session_pull_requests(
         &self,

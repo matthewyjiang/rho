@@ -247,8 +247,9 @@ impl Sessions {
             ExactDelete::NothingSaved if loaded.is_some() => 0,
             ExactDelete::NothingSaved => return Err(not_found(&id)),
         };
-        // A T3 wake watcher's recorded wait, and the pull requests a session
-        // linked, go with it and the sessions it owns.
+        // A T3 wake watcher's recorded wait, the pull requests a session
+        // linked, and its ended background work go with it and the sessions
+        // it owns.
         let owned = unloaded
             .iter()
             .map(|session| &session.id)
@@ -256,6 +257,7 @@ impl Sessions {
         for gone in std::iter::once(&id).chain(owned) {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
+            self.background_history.forget(gone);
         }
         tracing::info!(session = %id, child_sessions, "deleted session");
         Ok(SessionDeleteResponse {})

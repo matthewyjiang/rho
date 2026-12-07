@@ -269,14 +269,31 @@ impl WorkflowRunTracker {
 
     /// Active and finished-undelivered rows belonging to this parent session.
     pub(crate) fn rail_summaries(&self, session_id: &str) -> Vec<WorkflowRailSummary> {
+        let rows = self.summaries(session_id, |entry| {
+            entry.finished.is_none() || !entry.observed
+        });
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// Every run of this parent session the tracker keeps, delivered or
+    /// not, oldest first, each with when it last started: a resume runs a
+    /// run again under its id. The daemon reads it to record each run's end.
+    pub(crate) fn kept_summaries(&self, session_id: &str) -> Vec<(Instant, WorkflowRailSummary)> {
+        self.summaries(session_id, |_| true)
+    }
+
+    /// The rows of this parent session's runs that `wanted` keeps, oldest
+    /// first, each with when the run last started.
+    fn summaries(
+        &self,
+        session_id: &str,
+        wanted: impl Fn(&WorkflowEntry) -> bool,
+    ) -> Vec<(Instant, WorkflowRailSummary)> {
         let inner = self.inner.lock().expect("workflow tracker lock");
         let mut entries = inner
             .runs
             .values()
-            .filter(|entry| {
-                entry.session_id.as_deref() == Some(session_id)
-                    && (entry.finished.is_none() || !entry.observed)
-            })
+            .filter(|entry| entry.session_id.as_deref() == Some(session_id) && wanted(entry))
             .collect::<Vec<_>>();
         entries.sort_by(|a, b| {
             a.started
@@ -285,23 +302,28 @@ impl WorkflowRunTracker {
         });
         entries
             .into_iter()
-            .map(|entry| WorkflowRailSummary {
-                run_id: entry.run_id.clone(),
-                workflow_name: entry.workflow_name.clone(),
-                lifecycle: entry.lifecycle,
-                outcome: entry.outcome,
-                failed: entry
-                    .finished
-                    .as_ref()
-                    .is_some_and(|snapshot| snapshot.error.is_some()),
-                completed_tasks: completed_tasks(&entry.tasks),
-                total_tasks: entry.tasks.len(),
-                active_task: active_task(&entry.tasks),
-                elapsed_seconds: entry
-                    .finished_at
-                    .unwrap_or_else(Instant::now)
-                    .duration_since(entry.started)
-                    .as_secs(),
+            .map(|entry| {
+                (
+                    entry.started,
+                    WorkflowRailSummary {
+                        run_id: entry.run_id.clone(),
+                        workflow_name: entry.workflow_name.clone(),
+                        lifecycle: entry.lifecycle,
+                        outcome: entry.outcome,
+                        failed: entry
+                            .finished
+                            .as_ref()
+                            .is_some_and(|snapshot| snapshot.error.is_some()),
+                        completed_tasks: completed_tasks(&entry.tasks),
+                        total_tasks: entry.tasks.len(),
+                        active_task: active_task(&entry.tasks),
+                        elapsed_seconds: entry
+                            .finished_at
+                            .unwrap_or_else(Instant::now)
+                            .duration_since(entry.started)
+                            .as_secs(),
+                    },
+                )
             })
             .collect()
     }

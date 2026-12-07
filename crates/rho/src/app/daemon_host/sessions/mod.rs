@@ -46,10 +46,7 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{
-    ErrorCode, RpcError, SessionCancelParams, SessionCancelResponse, SessionSurfaceActionParams,
-    SessionSurfaceActionResponse, TurnOutcome,
-};
+use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnOutcome};
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
@@ -86,6 +83,7 @@ mod answer_question;
 mod attach;
 mod awaited;
 mod background;
+mod background_history;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -148,6 +146,7 @@ mod started_agent;
 mod steer;
 mod stop;
 mod store;
+mod surfaces;
 mod t3_wake;
 #[cfg(test)]
 mod test_events;
@@ -238,6 +237,8 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
+    /// Each session's ended background work (see [`background_history`]).
+    background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
     /// it.
     browsers: Option<Arc<crate::browser::Browsers>>,
@@ -707,6 +708,9 @@ impl Sessions {
             restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
+            background_history: background_history::BackgroundHistory::open(
+                &rho_home.join("daemon"),
+            ),
             browsers,
             index_build: search::IndexBuild::default(),
             push: Arc::default(),
@@ -854,26 +858,6 @@ impl Sessions {
             session.cancel_turn();
         }
         Ok(SessionCancelResponse {})
-    }
-
-    /// Hands a session what the user did on an A2UI surface its `ui` tool
-    /// showed. The `ui` call waiting on the surface returns it; with none,
-    /// the session's next turn delivers it, which the idle watcher starts
-    /// where the session's client asked for that (see [`idle_wake`]).
-    pub(super) async fn surface_action(
-        &self,
-        params: SessionSurfaceActionParams,
-    ) -> Result<SessionSurfaceActionResponse, RpcError> {
-        let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
-        let surfaces = self
-            .loaded_session(&params.session)
-            .await?
-            .and_then(|session| session.background.surfaces())
-            .ok_or_else(|| invalid(format!("the session has no surface `{}`", params.surface)))?;
-        surfaces
-            .act(&params.surface, &params.action, params.data_model)
-            .map_err(invalid)?;
-        Ok(SessionSurfaceActionResponse {})
     }
 
     /// Takes each session, loaded as its id, out of `loaded` and marks it

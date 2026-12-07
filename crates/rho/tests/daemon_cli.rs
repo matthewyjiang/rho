@@ -27,7 +27,8 @@
 //! costs the daemon in memory is in [`memory`]; a session's pull requests,
 //! which clients list, show, link and unlink, are in [`pull_requests`]; the
 //! ids of a session's input requests across its reloads are in
-//! [`input_ids`].
+//! [`input_ids`]; a session's ended background work, which a client that
+//! came later lists, is in [`ended_background`].
 
 use std::{
     fs::File,
@@ -136,6 +137,11 @@ mod mcp;
 #[cfg(unix)]
 #[path = "support/daemon_child_delivery.rs"]
 mod child_delivery;
+
+// Unix: its background process is a shell command.
+#[cfg(unix)]
+#[path = "support/daemon_ended_background.rs"]
+mod ended_background;
 
 #[path = "support/daemon_config.rs"]
 mod config;

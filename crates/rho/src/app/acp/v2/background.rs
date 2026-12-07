@@ -240,6 +240,7 @@ fn finalization(work: &BackgroundWork) -> Option<v2::SessionUpdate> {
                 // cannot tell; it did end, and claiming a failure would be
                 // a guess.
                 BackgroundStatus::Completed
+                | BackgroundStatus::Lost
                 | BackgroundStatus::Unknown
                 | BackgroundStatus::Running => v2::ToolCallStatus::Completed,
                 // A status a newer daemon sends.
@@ -269,7 +270,7 @@ pub(super) fn subagent_idle(status: BackgroundStatus) -> v2::StateUpdate {
         BackgroundStatus::Completed => Some(v2::StopReason::EndTurn),
         BackgroundStatus::Cancelled => Some(v2::StopReason::Cancelled),
         BackgroundStatus::Failed => Some(v2::StopReason::Error(v2::ErrorStopReason::new())),
-        BackgroundStatus::Unknown | BackgroundStatus::Running => None,
+        BackgroundStatus::Lost | BackgroundStatus::Unknown | BackgroundStatus::Running => None,
         // A status a newer daemon sends.
         _ => None,
     };

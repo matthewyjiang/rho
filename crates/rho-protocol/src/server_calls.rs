@@ -43,6 +43,7 @@ pub(crate) enum ServiceCall {
     ListSessionBackground,
     SessionBackgroundStop(SessionBackgroundStopParams),
     SessionBackgroundHold(SessionBackgroundHoldParams),
+    SessionBackgroundEnded(SessionBackgroundEndedParams),
     ListSessionPullRequests(SessionPullRequestListParams),
     ShowSessionPullRequest(SessionPullRequestShowParams),
     LinkSessionPullRequest(SessionPullRequestLinkParams),
@@ -179,6 +180,9 @@ impl ServiceCall {
             SESSION_BACKGROUND_HOLD => {
                 decode_params::<SessionBackgroundHold>(params).map(Self::SessionBackgroundHold)
             }
+            SESSION_BACKGROUND_ENDED => {
+                decode_params::<SessionBackgroundEnded>(params).map(Self::SessionBackgroundEnded)
+            }
             SESSION_PULL_REQUEST_LIST => {
                 decode_params::<SessionPullRequestList>(params).map(Self::ListSessionPullRequests)
             }
@@ -283,6 +287,7 @@ impl ServiceCall {
             | Self::SessionProcesses(SessionProcessesParams { session, .. })
             | Self::SessionBackgroundStop(SessionBackgroundStopParams { session, .. })
             | Self::SessionBackgroundHold(SessionBackgroundHoldParams { session })
+            | Self::SessionBackgroundEnded(SessionBackgroundEndedParams { session, .. })
             | Self::ShowSessionPullRequest(SessionPullRequestShowParams { session, .. })
             | Self::LinkSessionPullRequest(SessionPullRequestLinkParams { session, .. })
             | Self::UnlinkSessionPullRequest(SessionPullRequestUnlinkParams { session, .. })
@@ -394,6 +399,7 @@ impl ServiceCall {
             | Self::ListSessionBackground
             | Self::SessionBackgroundStop(_)
             | Self::SessionBackgroundHold(_)
+            | Self::SessionBackgroundEnded(_)
             | Self::ListSessionPullRequests(_)
             | Self::ShowSessionPullRequest(_)
             | Self::LinkSessionPullRequest(_)
@@ -532,6 +538,9 @@ impl ServiceCall {
             ),
             Self::SessionBackgroundHold(params) => encode_result::<SessionBackgroundHold>(
                 &service.session_background_hold(params).await?,
+            ),
+            Self::SessionBackgroundEnded(params) => encode_result::<SessionBackgroundEnded>(
+                &service.session_background_ended(params).await?,
             ),
             Self::ListSessionPullRequests(params) => encode_result::<SessionPullRequestList>(
                 &service.list_session_pull_requests(params).await?,

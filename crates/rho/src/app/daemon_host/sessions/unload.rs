@@ -193,6 +193,7 @@ impl Sessions {
             let record = self.jobs.get(&session.job);
             self.jobs.remove(&session.job);
             self.pull_requests.forget(id);
+            self.background_history.forget(id);
             let kept = match record {
                 Some(record) => self.prune_worktree(&record, Prune::Now).await,
                 None => None,
