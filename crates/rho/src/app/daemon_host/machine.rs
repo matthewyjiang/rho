@@ -29,6 +29,7 @@ use super::{
     machine_forge::Web,
     machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
+    mesh::Mesh,
 };
 
 /// How long the login shell may take to print its environment.
@@ -83,12 +84,20 @@ pub(super) struct Machine {
     shells: Shells,
     /// Answers `rho/device/*`, knowing the bridge devices connected now.
     devices: Devices,
+    /// Answers `rho/mesh/*`.
+    mesh: Mesh,
 }
 
 impl Machine {
     /// The machine, whose `rho/device/push/reload` turns `push` on and off.
     pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
         self.devices = Devices::new(push);
+        self
+    }
+
+    /// The machine of the daemon `identity`, which its links name.
+    pub(super) fn with_identity(mut self, identity: rho_protocol::DaemonIdentity) -> Self {
+        self.mesh = Mesh::of(identity);
         self
     }
 }
@@ -191,6 +200,8 @@ impl Machine {
             shells: Shells::default(),
             // Off; the daemon's machine hands over its push.
             devices: Devices::new(std::sync::Arc::default()),
+            // None; the daemon's machine hands over its identity.
+            mesh: Mesh::default(),
         }
     }
 
@@ -351,6 +362,11 @@ impl HostService for Machine {
     /// Answered in `devices.rs`.
     fn devices(&self) -> &impl DeviceService {
         &self.devices
+    }
+
+    /// Answered in `mesh.rs`.
+    fn mesh(&self) -> &impl rho_protocol::MeshService {
+        &self.mesh
     }
 }
 

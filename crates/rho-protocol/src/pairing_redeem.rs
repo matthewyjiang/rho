@@ -7,8 +7,9 @@
 //! [`CodePairing::redeem_url`] and reads a [`PairResponse`] from a `200`.
 //! The code dies on that first use, whatever the answer. Other answers are
 //! a short reason as text: `400` for a request that is not one, `403` for a
-//! code the machine did not issue or that was already used, `410` for an
-//! expired one; a new pairing string is needed for either of those. A
+//! code the machine did not issue, that was already used, or that links a
+//! machine rather than pairing a device, `410` for an expired one; a new
+//! pairing string is needed for any of those. A
 //! `503` says the bridge is busy redeeming other codes: try again after
 //! its `Retry-After`.
 
@@ -31,18 +32,7 @@ impl CodePairing {
     /// `wss://devbox.example.com/rho/ws` at
     /// `https://devbox.example.com/rho/pair`.
     pub fn redeem_url(&self) -> String {
-        let mut url = url::Url::parse(self.url.as_str()).expect("a bridge URL is a URL");
-        let scheme = if self.url.is_secure() {
-            "https"
-        } else {
-            "http"
-        };
-        url.set_scheme(scheme)
-            .expect("ws, wss, http and https are all special schemes");
-        if let Ok(mut segments) = url.path_segments_mut() {
-            segments.pop_if_empty().pop().push(PAIR_SEGMENT);
-        }
-        url.into()
+        self.url.beside(PAIR_SEGMENT)
     }
 }
 

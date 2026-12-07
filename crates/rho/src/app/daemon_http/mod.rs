@@ -25,9 +25,10 @@ pub(super) mod bridge_store;
 pub(super) mod cli;
 pub(super) mod device_pair;
 pub(super) mod devices;
+mod link_redeem;
 pub(super) mod pairing_codes;
 mod push_registrations;
-mod redeem;
+pub(super) mod redeem;
 mod refusals;
 mod server;
 #[cfg(unix)]

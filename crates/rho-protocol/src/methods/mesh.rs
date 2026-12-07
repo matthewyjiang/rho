@@ -1,11 +1,32 @@
 //! Machines: a person's rho daemons, which each name themselves to their
 //! clients with a [`DaemonIdentity`] and may be linked to one another
-//! (see [`super::DaemonFeature::Mesh`]).
+//! (see [`super::DaemonFeature::Mesh`]): `rho/mesh/*`.
+//!
+//! A link joins two machines both ways, and a person makes it once. On one
+//! machine, [`MESH_LINK_CODE`] mints a one-time code, answered as a
+//! version-2 pairing string for linking ([`crate::PairingIntent::Link`]).
+//! On the other, [`MESH_LINK`] redeems it: that daemon checks the far side
+//! answers as the daemon the string names, and the two hand each other a
+//! token to reach the other's bridge with and what each lets the other do.
+//! Each then keeps a record of the other, which [`MESH_LIST`] lists and
+//! [`MESH_UNLINK`] removes.
+//!
+//! What a linked machine may do on this one is a [`LinkGrant`], kept and
+//! enforced by this machine: [`MESH_GRANT_GET`] reads it and
+//! [`MESH_GRANT_SET`] changes it. The other machine shows it as it was
+//! last reported.
+//!
+//! Linking, unlinking and changing a grant each act for a person, so each
+//! needs [`super::ClientCapability::Answer`]; listing and reading a grant
+//! do not. Answers that carry a secret are never compressed with other
+//! messages.
 
-use std::fmt;
+use std::{fmt, path::PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use super::PermissionMode;
 
 /// A daemon's stable id: a UUID the daemon makes once for its rho home and
 /// keeps, in the lowercase hyphenated form. It names the daemon for as long
@@ -89,6 +110,430 @@ impl DaemonIdentity {
         Self {
             id,
             name: name.into(),
+        }
+    }
+}
+
+/// Mint a one-time code that links another machine with this one.
+pub const MESH_LINK_CODE: &str = "rho/mesh/link_code";
+
+/// Link this machine with the one whose link code a pairing string holds.
+pub const MESH_LINK: &str = "rho/mesh/link";
+
+/// List this machine and the machines linked with it.
+pub const MESH_LIST: &str = "rho/mesh/list";
+
+/// Unlink a machine: forget it, and revoke the token it reaches this one
+/// with.
+pub const MESH_UNLINK: &str = "rho/mesh/unlink";
+
+/// Read what a linked machine may do on this one.
+pub const MESH_GRANT_GET: &str = "rho/mesh/grant/get";
+
+/// Change what a linked machine may do on this one.
+pub const MESH_GRANT_SET: &str = "rho/mesh/grant/set";
+
+/// Params of [`MESH_LINK_CODE`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshLinkCodeParams {}
+
+/// Result of [`MESH_LINK_CODE`]. Protocol minors may add optional fields.
+/// `Debug` leaves the pairing string out, as it carries the code.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshLinkCodeResponse {
+    /// The version-2 pairing string, `rho_pair_2_…`, for linking
+    /// ([`crate::PairingIntent::Link`], naming this daemon): the bridge's
+    /// address, the one-time code and the machine's name. Show it only to
+    /// the person linking: it is a secret until redeemed, which
+    /// [`MESH_LINK`] on the other machine does.
+    pub pairing: String,
+    /// Unix time, in seconds, after which the code is no longer good,
+    /// [`super::PAIRING_CODE_TTL_SECS`] after it was minted.
+    pub expires_at: u64,
+}
+
+impl MeshLinkCodeResponse {
+    /// The link code `pairing`, good until `expires_at`.
+    pub fn new(pairing: impl Into<String>, expires_at: u64) -> Self {
+        Self {
+            pairing: pairing.into(),
+            expires_at,
+        }
+    }
+}
+
+impl fmt::Debug for MeshLinkCodeResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MeshLinkCodeResponse")
+            .field("pairing", &"..")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// Params of [`MESH_LINK`]. `Debug` leaves the pairing string out.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshLinkParams {
+    /// The pairing string [`MESH_LINK_CODE`] answered on the other
+    /// machine. A device's pairing string is refused as
+    /// [`crate::ErrorCode::InvalidParams`].
+    pub pairing: String,
+}
+
+impl MeshLinkParams {
+    /// Linking with the machine whose link code `pairing` holds.
+    pub fn new(pairing: impl Into<String>) -> Self {
+        Self {
+            pairing: pairing.into(),
+        }
+    }
+}
+
+impl fmt::Debug for MeshLinkParams {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MeshLinkParams")
+            .field("pairing", &"..")
+            .finish()
+    }
+}
+
+/// Result of [`MESH_LINK`]. Protocol minors may add optional fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshLinkResponse {
+    /// The machine now linked, as [`MESH_LIST`] lists it.
+    pub machine: LinkedMachine,
+}
+
+impl MeshLinkResponse {
+    /// Linked with `machine`.
+    pub fn new(machine: LinkedMachine) -> Self {
+        Self { machine }
+    }
+}
+
+/// Params of [`MESH_LIST`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshListParams {}
+
+/// Result of [`MESH_LIST`]. Protocol minors may add optional fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshListResponse {
+    /// This machine, as every hello names it.
+    pub this_machine: DaemonIdentity,
+    /// Every machine linked with this one, by [`LinkedMachine::name`].
+    pub machines: Vec<LinkedMachine>,
+}
+
+impl MeshListResponse {
+    /// This machine, `this_machine`, linked with `machines`.
+    pub fn new(this_machine: DaemonIdentity, machines: Vec<LinkedMachine>) -> Self {
+        Self {
+            this_machine,
+            machines,
+        }
+    }
+}
+
+/// A machine linked with this one, as this one knows it. Protocol minors
+/// may add optional fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LinkedMachine {
+    /// Its daemon's id, and the name it gave itself when it linked.
+    pub identity: DaemonIdentity,
+    /// What this machine calls it, which the other `rho/mesh/*` methods
+    /// take: its own name, or, when another linked machine holds that,
+    /// the name with `-2`, `-3`, … added.
+    pub name: String,
+    /// Where this machine reaches its bridge. Absent while it has none
+    /// this machine knows of; it can still reach this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Whether the two are connected now.
+    pub state: LinkState,
+    /// What it may do on this machine, which this machine enforces.
+    pub may_here: LinkGrant,
+    /// What this machine may do on it, as it last reported; absent until
+    /// it has. Only it can change that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_there: Option<LinkGrant>,
+    /// Unix time, in seconds, when the two were linked.
+    pub linked_at: u64,
+}
+
+impl LinkedMachine {
+    /// The machine `identity`, called `name` here, linked at `linked_at`,
+    /// which may do `may_here` on this machine; not connected, its bridge
+    /// and what this machine may do on it not known.
+    pub fn new(
+        identity: DaemonIdentity,
+        name: impl Into<String>,
+        may_here: LinkGrant,
+        linked_at: u64,
+    ) -> Self {
+        Self {
+            identity,
+            name: name.into(),
+            url: None,
+            state: LinkState::NotConnected,
+            may_here,
+            may_there: None,
+            linked_at,
+        }
+    }
+
+    /// The machine, whose bridge this one reaches at `url`, if known.
+    pub fn with_url(self, url: Option<String>) -> Self {
+        Self { url, ..self }
+    }
+
+    /// The machine, in `state`.
+    pub fn with_state(self, state: LinkState) -> Self {
+        Self { state, ..self }
+    }
+
+    /// The machine, which last reported that this one may do `may_there`
+    /// on it, if it has.
+    pub fn with_may_there(self, may_there: Option<LinkGrant>) -> Self {
+        Self { may_there, ..self }
+    }
+}
+
+/// Whether a linked machine and this one are connected, as this one sees
+/// it. Protocol minors may add states.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LinkState {
+    /// Connected since `since`, in Unix seconds, `rtt_ms` milliseconds
+    /// apart when last measured.
+    Online {
+        since: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rtt_ms: Option<u64>,
+    },
+    /// A connection is being made.
+    Connecting,
+    /// It said it was going to sleep at `since`, in Unix seconds, and has
+    /// been quiet since.
+    Asleep { since: u64 },
+    /// Quiet since `since`, in Unix seconds, without saying why.
+    Unreachable { since: u64 },
+    /// Its rho, of `version`, cannot keep a link with this one.
+    NeedsUpdate { version: String },
+    /// This machine keeps no connection to it, as a daemon that does not
+    /// yet keep links up.
+    NotConnected,
+    /// A state a newer daemon names.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// What a linked machine may do on the machine that keeps the grant, which
+/// enforces it. A new link may start sessions, up to
+/// [`PermissionMode::Bypass`], in any folder ([`Self::default`]); the
+/// machine that keeps it may lower it ([`MESH_GRANT_SET`]). Protocol minors
+/// may add fields, which a reader that does not know them ignores where it
+/// only shows a grant. Where a grant is set or reported, a field it does
+/// not know is refused instead ([`Self::from_value_strictly`]), and a kept
+/// grant it cannot read allows nothing, as a newer rho's narrowing field
+/// must never be dropped and leave a wider grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LinkGrant {
+    /// Whether it may start, prompt, steer, cancel and answer sessions
+    /// here. Without it, it may only list, read and wait for them.
+    pub sessions: bool,
+    /// The most permissive mode a session it starts or prompts here runs
+    /// in. From least to most permissive, the modes are
+    /// [`PermissionMode::Plan`], [`PermissionMode::Supervised`],
+    /// [`PermissionMode::AllowEdits`], [`PermissionMode::Auto`] and
+    /// [`PermissionMode::Bypass`]; a session it starts opens in the lower
+    /// of the mode it would have and this.
+    pub max_permission_mode: PermissionMode,
+    /// The folders, canonical on this machine, a session it starts here may
+    /// work in, each with everything under it; absent for any folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<Vec<PathBuf>>,
+}
+
+impl Default for LinkGrant {
+    /// What a new link may do: start sessions, up to
+    /// [`PermissionMode::Bypass`], in any folder.
+    fn default() -> Self {
+        Self {
+            sessions: true,
+            max_permission_mode: PermissionMode::Bypass,
+            folders: None,
+        }
+    }
+}
+
+impl LinkGrant {
+    /// The grant, whose sessions run at most in `mode`.
+    pub fn up_to(self, mode: PermissionMode) -> Self {
+        Self {
+            max_permission_mode: mode,
+            ..self
+        }
+    }
+
+    /// The grant, limited to sessions in `folders`.
+    pub fn in_folders(self, folders: Vec<PathBuf>) -> Self {
+        Self {
+            folders: Some(folders),
+            ..self
+        }
+    }
+
+    /// The grant, which may not start or drive sessions, only read them.
+    pub fn without_sessions(self) -> Self {
+        Self {
+            sessions: false,
+            ..self
+        }
+    }
+    /// The grant `value` holds, refusing a field this rho does not know,
+    /// as [`MESH_GRANT_SET`] takes a grant and a linked machine's report
+    /// of one is read.
+    pub fn from_value_strictly(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value::<StrictGrant>(value).map(Self::from)
+    }
+}
+
+/// A [`LinkGrant`] as it is set or reported: every field known.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictGrant {
+    sessions: bool,
+    max_permission_mode: PermissionMode,
+    #[serde(default)]
+    folders: Option<Vec<PathBuf>>,
+}
+
+impl From<StrictGrant> for LinkGrant {
+    fn from(grant: StrictGrant) -> Self {
+        let StrictGrant {
+            sessions,
+            max_permission_mode,
+            folders,
+        } = grant;
+        Self {
+            sessions,
+            max_permission_mode,
+            folders,
+        }
+    }
+}
+
+/// [`MeshGrantSetParams::grant`], read as [`LinkGrant::from_value_strictly`]
+/// reads one.
+fn strict_grant<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<LinkGrant, D::Error> {
+    StrictGrant::deserialize(deserializer).map(LinkGrant::from)
+}
+
+/// Params of [`MESH_UNLINK`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshUnlinkParams {
+    /// The machine, by [`LinkedMachine::name`] or its daemon's id.
+    pub machine: String,
+}
+
+impl MeshUnlinkParams {
+    /// Unlinking `machine`.
+    pub fn new(machine: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+        }
+    }
+}
+
+/// Result of [`MESH_UNLINK`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshUnlinkResponse {
+    /// A machine of that name was linked and is no longer. `false` when
+    /// none was, which is no error, so an unlink may be sent again.
+    pub unlinked: bool,
+}
+
+impl MeshUnlinkResponse {
+    /// The machine was linked, and is no longer.
+    pub fn unlinked() -> Self {
+        Self { unlinked: true }
+    }
+
+    /// No machine of that name was linked.
+    pub fn was_not_linked() -> Self {
+        Self { unlinked: false }
+    }
+}
+
+/// Params of [`MESH_GRANT_GET`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshGrantGetParams {
+    /// The machine, by [`LinkedMachine::name`] or its daemon's id. One not
+    /// linked is [`crate::ErrorCode::MachineNotLinked`].
+    pub machine: String,
+}
+
+impl MeshGrantGetParams {
+    /// Reading what `machine` may do here.
+    pub fn new(machine: impl Into<String>) -> Self {
+        Self {
+            machine: machine.into(),
+        }
+    }
+}
+
+/// Result of [`MESH_GRANT_GET`] and [`MESH_GRANT_SET`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshGrantResponse {
+    /// What the machine may do here now.
+    pub grant: LinkGrant,
+}
+
+impl MeshGrantResponse {
+    /// The machine may do `grant` here.
+    pub fn new(grant: LinkGrant) -> Self {
+        Self { grant }
+    }
+}
+
+/// Params of [`MESH_GRANT_SET`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshGrantSetParams {
+    /// The machine, as [`MeshGrantGetParams::machine`] names it.
+    pub machine: String,
+    /// What it may do here from now on. Each folder must be an existing
+    /// directory on this machine, kept canonical; a mode this daemon does
+    /// not know is [`crate::ErrorCode::InvalidParams`]. It holds for what
+    /// the machine asks from now on. A field this daemon does not know is
+    /// [`crate::ErrorCode::InvalidParams`], never dropped.
+    #[serde(deserialize_with = "strict_grant")]
+    #[schemars(with = "LinkGrant")]
+    pub grant: LinkGrant,
+}
+
+impl MeshGrantSetParams {
+    /// Letting `machine` do `grant` here.
+    pub fn new(machine: impl Into<String>, grant: LinkGrant) -> Self {
+        Self {
+            machine: machine.into(),
+            grant,
         }
     }
 }

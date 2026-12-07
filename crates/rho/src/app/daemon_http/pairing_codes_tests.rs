@@ -86,3 +86,31 @@ fn a_chosen_name_is_checked_before_minting() {
         assert!(DeviceName::chosen(bad.to_owned()).is_err(), "{bad:?}");
     }
 }
+
+// Covers: a code is refused for what it was not minted for, a link code
+// presented to pair a device and a device's code presented to link a
+// machine, and dies all the same, so it cannot be tried the other way.
+// Owner: daemon_http::pairing_codes.
+#[test]
+fn a_code_redeems_only_for_what_it_was_minted_for() {
+    let mut codes = PairingCodeSet::default();
+    let link = codes.mint_link(MINTED_AT).unwrap();
+    let device = codes.mint(DeviceName::FromDevice, MINTED_AT).unwrap();
+    let later = MINTED_AT + 1;
+    assert_eq!(
+        (
+            codes.take(&link.code, later),
+            codes.take_link(&device.code, later),
+            codes.take_link(&link.code, later),
+            codes.take(&device.code, later),
+        ),
+        (
+            Err(CodeRefused::ForLink),
+            Err(CodeRefused::ForDevice),
+            Err(CodeRefused::Unknown),
+            Err(CodeRefused::Unknown),
+        )
+    );
+    let good = codes.mint_link(MINTED_AT).unwrap();
+    assert_eq!(codes.take_link(&good.code, later), Ok(()));
+}

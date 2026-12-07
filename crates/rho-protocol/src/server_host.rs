@@ -20,6 +20,7 @@ use crate::{
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
     server_host_shell::{ShellCall, ShellService},
+    server_mesh::MeshService,
     ConnectionId, ErrorCode, RpcError,
 };
 
@@ -297,6 +298,14 @@ pub trait HostService: Send + Sync {
     fn devices(&self) -> &impl DeviceService {
         &NoHost
     }
+
+    /// What answers `rho/mesh/*`, the machines linked with the daemon's.
+    /// Not host calls, though they come from here: see
+    /// [`crate::MeshService`]. A host that keeps this answers each with
+    /// [`ErrorCode::MethodNotFound`].
+    fn mesh(&self) -> &impl MeshService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -314,6 +323,8 @@ impl ForgeService for NoHost {}
 impl ShellService for NoHost {}
 
 impl DeviceService for NoHost {}
+
+impl MeshService for NoHost {}
 
 /// A host call whose params decoded.
 pub(crate) enum HostCall {

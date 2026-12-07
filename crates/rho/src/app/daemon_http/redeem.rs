@@ -1,7 +1,8 @@
 //! `POST /pair`: a new device redeems the one-time code `rho/device/pair`
 //! minted ([`PairingCodeSet`]) for a bridge token of its own. It has no
-//! token yet, so this is the one request the bridge serves without one,
-//! after the same `Host` and `Origin` checks as `GET /ws`.
+//! token yet, so the bridge serves it without one, after the same `Host`
+//! and `Origin` checks as `GET /ws`, as it serves another machine's link
+//! (`super::link_redeem`), which shares the [`Redeemer`]'s guards.
 //!
 //! The code dies on its first use, whatever the answer: it is taken from
 //! the store, and that saved, before the device's token is minted. Being
@@ -19,6 +20,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{header, Method, Request, Response, StatusCode};
 use rho_protocol::{PairRequest, PairResponse, PairingCode};
+use serde::de::DeserializeOwned;
 use tokio::sync::Semaphore;
 
 use super::{
@@ -63,10 +65,14 @@ enum RedeemRefused {
     Failed(anyhow::Error),
 }
 
-/// What `POST /pair` shares across requests: the accounts codes and
-/// tokens are kept in, the redeems under way, and the refusals logged.
+/// What the requests served without a device's token share (`POST /pair`,
+/// `POST /link`, `POST /link/finish`): the accounts codes, tokens and links
+/// are kept in, the redeems under way, and the refusals logged.
 pub(super) struct Redeemer {
-    accounts: Accounts,
+    pub(super) accounts: Accounts,
+    /// The daemon's state directory, where its identity is, which a link
+    /// answers.
+    pub(super) state_dir: std::path::PathBuf,
     /// At most [`MAX_REDEEMS`] permits, one held by each redeem.
     under_way: Arc<Semaphore>,
     /// The server's calls under way, which a stop or an upgrade waits for:
@@ -110,7 +116,9 @@ fn pair_device(
 ) -> anyhow::Result<PairResponse> {
     let name = match name {
         DeviceName::Chosen(name) => name,
-        DeviceName::FromDevice => unclaimed(&token_name(device_name), tokens),
+        DeviceName::FromDevice => unclaimed(&token_name(device_name, FALLBACK_NAME), |name| {
+            tokens.contains(name)
+        }),
     };
     let token = tokens.rotate(&name)?;
     tokens.set_platform(&name, platform);
@@ -119,9 +127,9 @@ fn pair_device(
 
 /// `device_name` as a token name: letters, digits, `-` and `_` kept, a run
 /// of anything else between them made one `-`, and at most [`NAME_MAX`]
-/// long; [`FALLBACK_NAME`] when nothing is left. "Matthew's iPhone" is
-/// `Matthews-iPhone`.
-fn token_name(device_name: &str) -> String {
+/// long; `fallback` when nothing is left. "Matthew's iPhone" is
+/// `Matthews-iPhone`. A linked machine's name is made the same way.
+pub(crate) fn token_name(device_name: &str, fallback: &str) -> String {
     let mut name = String::new();
     let mut gap = false;
     for character in device_name.chars() {
@@ -140,16 +148,16 @@ fn token_name(device_name: &str) -> String {
     name.truncate(NAME_MAX);
     let name = name.trim_end_matches('-');
     if name.is_empty() {
-        FALLBACK_NAME.to_owned()
+        fallback.to_owned()
     } else {
         name.to_owned()
     }
 }
 
-/// `base`, or, when a token holds it, the first of `base-2`, `base-3`, …
-/// none holds, shortened to stay within [`NAME_MAX`].
-fn unclaimed(base: &str, tokens: &DaemonTokenSet) -> String {
-    if !tokens.contains(base) {
+/// `base`, or, when it is `taken`, the first of `base-2`, `base-3`, … not
+/// taken, shortened to stay within [`NAME_MAX`].
+pub(crate) fn unclaimed(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
         return base.to_owned();
     }
     (2_u32..)
@@ -158,7 +166,7 @@ fn unclaimed(base: &str, tokens: &DaemonTokenSet) -> String {
             let stem = &base[..base.len().min(NAME_MAX - suffix.len())];
             format!("{stem}{suffix}")
         })
-        .find(|name| !tokens.contains(name))
+        .find(|name| !taken(name))
         .expect("some suffix is free")
 }
 
@@ -177,10 +185,12 @@ fn platform(raw: Option<&str>) -> Option<String> {
 }
 
 impl Redeemer {
-    /// Redeems codes kept in `accounts`, counting each redeem in `calls`.
-    pub(super) fn new(accounts: Accounts, calls: InFlight) -> Self {
+    /// Redeems codes kept in `accounts`, counting each redeem in `calls`,
+    /// for the daemon whose state is in `state_dir`.
+    pub(super) fn new(accounts: Accounts, calls: InFlight, state_dir: std::path::PathBuf) -> Self {
         Self {
             accounts,
+            state_dir,
             under_way: Arc::new(Semaphore::new(MAX_REDEEMS)),
             calls,
             refusals: RefusalLog::new("refused pairings"),
@@ -205,33 +215,16 @@ impl Redeemer {
             self.refused(peer, reason);
             no_store(refusal(status, reason))
         };
-        if request.method() != Method::POST {
-            let mut response = refused(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
-            response
-                .headers_mut()
-                .insert(header::ALLOW, header::HeaderValue::from_static("POST"));
-            return response;
-        }
-        if !is_json(&request) {
-            return refused(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "send the pairing as application/json",
-            );
-        }
-        let Ok(body) = Limited::new(request.into_body(), MAX_BODY_BYTES)
-            .collect()
-            .await
-        else {
-            return refused(
-                StatusCode::BAD_REQUEST,
-                "the pairing's body could not be read, or is over 4 KiB",
-            );
-        };
-        let Ok(pair) = serde_json::from_slice::<PairRequest>(&body.to_bytes()) else {
-            return refused(
-                StatusCode::BAD_REQUEST,
+        let pair: PairRequest = match self
+            .read_json(
+                request,
+                peer,
                 "the pairing is not {code, device_name, platform}",
-            );
+            )
+            .await
+        {
+            Ok(pair) => pair,
+            Err(response) => return *response,
         };
         // Before the store: a code that cannot be one this machine issued
         // takes no lock and reads nothing.
@@ -239,33 +232,17 @@ impl Redeemer {
             Ok(code) => code,
             Err(error) => return refused(StatusCode::BAD_REQUEST, &error.to_string()),
         };
-        // Both held by the redeem itself, which runs to its end even when
-        // the device hangs up: the permit, so the limit bounds the store
-        // work under way, and the call, so a stop or an upgrade waits for
-        // it rather than ending the process between taking the code and
-        // saving the device's token.
-        let Ok(permit) = Arc::clone(&self.under_way).try_acquire_owned() else {
-            let mut response = refused(
-                StatusCode::SERVICE_UNAVAILABLE,
-                &format!(
-                    "the bridge is already redeeming MAX_REDEEMS ({MAX_REDEEMS}) pairing codes; try again"
-                ),
-            );
-            // The redeems under way end within about 10 ms (MAX_REDEEMS),
-            // so the shortest wait the header can say is plenty.
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
-            return response;
+        let held = match self.begin(peer) {
+            Ok(held) => held,
+            Err(response) => return *response,
         };
         let platform = platform(pair.platform.as_deref());
         let device_name = pair.device_name;
         let redeemed = tokio::task::spawn_blocking({
             let (accounts, device_name, platform) =
                 (self.accounts.clone(), device_name.clone(), platform.clone());
-            let call = self.calls.enter();
             move || {
-                let _held = (permit, call);
+                let _held = held;
                 redeem(&accounts, &code, &device_name, platform, unix_now())
             }
         })
@@ -277,31 +254,121 @@ impl Redeemer {
                     "rho daemon serve: paired device {:?} ({device_name:?}, platform {platform:?}) from {peer}",
                     paired.name
                 );
-                let body = serde_json::to_vec(&paired).expect("two strings encode");
-                let mut response = Response::new(Full::new(Bytes::from(body)).boxed());
-                response.headers_mut().insert(
-                    header::CONTENT_TYPE,
-                    header::HeaderValue::from_static("application/json"),
-                );
-                no_store(response)
+                json_answer(&paired)
             }
-            Err(RedeemRefused::Code(why @ CodeRefused::Unknown)) => {
-                refused(StatusCode::FORBIDDEN, &why.to_string())
-            }
-            Err(RedeemRefused::Code(why @ CodeRefused::Expired)) => {
-                refused(StatusCode::GONE, &why.to_string())
-            }
-            Err(RedeemRefused::Failed(error)) => {
-                self.failures.log(format_args!(
-                    "could not pair a device from {peer}: {error:#}"
-                ));
-                no_store(refusal(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "could not pair the device; the bridge's log says why",
-                ))
-            }
+            Err(RedeemRefused::Code(why)) => self.code_refused(peer, why),
+            Err(RedeemRefused::Failed(error)) => self.failed(peer, "pair a device", &error),
         }
     }
+
+    /// Reads `request`'s body, JSON of `T`, from `peer`, or answers why
+    /// not, saying the body is not `shape`: what each request the bridge
+    /// serves without a WebSocket reads first.
+    pub(super) async fn read_json<B, T: DeserializeOwned>(
+        &self,
+        request: Request<B>,
+        peer: SocketAddr,
+        shape: &str,
+    ) -> Result<T, Box<Response<Body>>>
+    where
+        B: hyper::body::Body,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let refused = |status: StatusCode, reason: &str| {
+            self.refused(peer, reason);
+            Box::new(no_store(refusal(status, reason)))
+        };
+        if request.method() != Method::POST {
+            let mut response = refused(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+            response
+                .headers_mut()
+                .insert(header::ALLOW, header::HeaderValue::from_static("POST"));
+            return Err(response);
+        }
+        if !is_json(&request) {
+            return Err(refused(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "send the body as application/json",
+            ));
+        }
+        let Ok(body) = Limited::new(request.into_body(), MAX_BODY_BYTES)
+            .collect()
+            .await
+        else {
+            return Err(refused(
+                StatusCode::BAD_REQUEST,
+                "the body could not be read, or is over 4 KiB",
+            ));
+        };
+        serde_json::from_slice::<T>(&body.to_bytes())
+            .map_err(|_| refused(StatusCode::BAD_REQUEST, shape))
+    }
+
+    /// What one request's store work holds while it runs, or the answer
+    /// that [`MAX_REDEEMS`] already run: the permit, so the limit bounds
+    /// the store work under way, and the call, so a stop or an upgrade
+    /// waits for it rather than ending the process between taking a code
+    /// and saving what it gives. Both are held by the work itself, which
+    /// runs to its end even when the client hangs up.
+    pub(super) fn begin(
+        &self,
+        peer: SocketAddr,
+    ) -> Result<impl Send + 'static, Box<Response<Body>>> {
+        let Ok(permit) = Arc::clone(&self.under_way).try_acquire_owned() else {
+            let reason = format!(
+                "the bridge is already redeeming MAX_REDEEMS ({MAX_REDEEMS}) pairing or link codes; try again"
+            );
+            self.refused(peer, &reason);
+            let mut response = no_store(refusal(StatusCode::SERVICE_UNAVAILABLE, &reason));
+            // The redeems under way end within about 10 ms (MAX_REDEEMS),
+            // so the shortest wait the header can say is plenty.
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+            return Err(Box::new(response));
+        };
+        Ok((permit, self.calls.enter()))
+    }
+
+    /// The answer to a code `peer` presented that was refused for `why`.
+    pub(super) fn code_refused(&self, peer: SocketAddr, why: CodeRefused) -> Response<Body> {
+        let status = match why {
+            CodeRefused::Unknown | CodeRefused::ForLink | CodeRefused::ForDevice => {
+                StatusCode::FORBIDDEN
+            }
+            CodeRefused::Expired => StatusCode::GONE,
+        };
+        let reason = why.to_string();
+        self.refused(peer, &reason);
+        no_store(refusal(status, &reason))
+    }
+
+    /// The answer to a request from `peer` the store failed, logged as a
+    /// refusal would be, saying the bridge could not `what`.
+    pub(super) fn failed(
+        &self,
+        peer: SocketAddr,
+        what: &str,
+        error: &anyhow::Error,
+    ) -> Response<Body> {
+        self.failures
+            .log(format_args!("could not {what} from {peer}: {error:#}"));
+        no_store(refusal(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("could not {what}; the bridge's log says why"),
+        ))
+    }
+}
+
+/// A `200` answering `body` as JSON, which no cache may keep.
+pub(super) fn json_answer(body: &impl serde::Serialize) -> Response<Body> {
+    let body = serde_json::to_vec(body).expect("an answer encodes");
+    let mut response = Response::new(Full::new(Bytes::from(body)).boxed());
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    no_store(response)
 }
 
 /// Whether `request` says its body is JSON. Requiring it keeps a browser
@@ -316,7 +383,7 @@ fn is_json<B>(request: &Request<B>) -> bool {
 }
 
 /// `response`, which no cache may keep.
-fn no_store(mut response: Response<Body>) -> Response<Body> {
+pub(super) fn no_store(mut response: Response<Body>) -> Response<Body> {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),

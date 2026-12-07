@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::{DaemonId, InvalidDaemonId};
+use super::{DaemonId, InvalidDaemonId, LinkGrant, MeshGrantResponse, MeshGrantSetParams};
 
 // Covers: a daemon id read from a peer or a file is a UUID, kept
 // lowercase so two spellings of one daemon's id compare equal; anything
@@ -34,5 +34,28 @@ fn a_daemon_id_is_a_hyphenated_uuid_kept_lowercase() {
     assert_eq!(
         DaemonId::new("workstation"),
         Err(InvalidDaemonId("workstation".to_owned()))
+    );
+}
+
+// Covers: a grant field this rho does not know, such as a newer rho's
+// narrowing one, is refused where a grant is set or a linked machine
+// reports one, so it never reads as the wider grant without it, and is
+// ignored where a grant is only shown, so a newer daemon's answer still
+// reads.
+// Owner: protocol parsing.
+#[test]
+fn an_unknown_grant_field_is_refused_where_set_and_ignored_where_shown() {
+    let newer = json!({"sessions": true, "max_permission_mode": "plan", "no_network": true});
+    let shown = LinkGrant::default().up_to(super::PermissionMode::Plan);
+    assert_eq!(
+        (
+            serde_json::from_value::<MeshGrantSetParams>(json!({"machine": "mac", "grant": newer}))
+                .is_err(),
+            LinkGrant::from_value_strictly(newer.clone()).is_err(),
+            serde_json::from_value::<MeshGrantResponse>(json!({"grant": newer}))
+                .map(|response| response.grant)
+                .ok(),
+        ),
+        (true, true, Some(shown))
     );
 }

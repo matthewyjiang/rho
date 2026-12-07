@@ -44,6 +44,7 @@ use crate::{
 mod agents;
 mod agents_file;
 mod auth;
+mod bridge_calls;
 mod compression;
 mod configured;
 mod devices;
@@ -64,6 +65,7 @@ mod machine_test_support;
 mod machine_update;
 mod mcp_probe;
 mod mcp_secrets;
+mod mesh;
 mod models;
 mod plugins;
 mod providers;
@@ -242,7 +244,9 @@ impl DaemonHost {
             jobs,
             store_environment,
             sync: sync::SecretSync::default(),
-            machine: machine::Machine::new(rho_home, daemon).with_push(Arc::clone(&push)),
+            machine: machine::Machine::new(rho_home, daemon)
+                .with_push(Arc::clone(&push))
+                .with_identity(identity.clone()),
             push,
             identity,
         }

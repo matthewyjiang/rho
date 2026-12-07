@@ -167,6 +167,10 @@ mod sync;
 #[cfg(unix)]
 #[path = "support/daemon_devices.rs"]
 mod devices;
+// Unix: it links with a machine whose bridge `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh.rs"]
+mod mesh;
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_started.rs"]

@@ -20,6 +20,12 @@
 //! | [`DEVICE_PUSH_REGISTER`] | [`DevicePushRegisterParams`] | [`DevicePushRegisterResponse`] |
 //! | [`DEVICE_PUSH_UNREGISTER`] | [`DevicePushUnregisterParams`] | [`DevicePushUnregisterResponse`] |
 //! | [`DEVICE_PUSH_RELOAD`] | [`DevicePushReloadParams`] | [`DevicePushReloadResponse`] |
+//! | [`MESH_LINK_CODE`] | [`MeshLinkCodeParams`] | [`MeshLinkCodeResponse`] |
+//! | [`MESH_LINK`] | [`MeshLinkParams`] | [`MeshLinkResponse`] |
+//! | [`MESH_LIST`] | [`MeshListParams`] | [`MeshListResponse`] |
+//! | [`MESH_UNLINK`] | [`MeshUnlinkParams`] | [`MeshUnlinkResponse`] |
+//! | [`MESH_GRANT_GET`] | [`MeshGrantGetParams`] | [`MeshGrantResponse`] |
+//! | [`MESH_GRANT_SET`] | [`MeshGrantSetParams`] | [`MeshGrantResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -569,6 +575,12 @@ protocol! {
         DevicePushRegister = DEVICE_PUSH_REGISTER: DevicePushRegisterParams => DevicePushRegisterResponse,
         DevicePushUnregister = DEVICE_PUSH_UNREGISTER: DevicePushUnregisterParams => DevicePushUnregisterResponse,
         DevicePushReload = DEVICE_PUSH_RELOAD: DevicePushReloadParams => DevicePushReloadResponse,
+        MeshLinkCode = MESH_LINK_CODE: MeshLinkCodeParams => MeshLinkCodeResponse,
+        MeshLink = MESH_LINK: MeshLinkParams => MeshLinkResponse,
+        MeshList = MESH_LIST: MeshListParams => MeshListResponse,
+        MeshUnlink = MESH_UNLINK: MeshUnlinkParams => MeshUnlinkResponse,
+        MeshGrantGet = MESH_GRANT_GET: MeshGrantGetParams => MeshGrantResponse,
+        MeshGrantSet = MESH_GRANT_SET: MeshGrantSetParams => MeshGrantResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

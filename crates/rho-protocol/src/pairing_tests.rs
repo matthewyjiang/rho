@@ -4,9 +4,9 @@ use serde_json::json;
 
 use super::{
     AnyPairing, BridgeTokenError, BridgeUrlError, CodePairing, Pairing, PairingCodeError,
-    PairingError,
+    PairingError, PairingIntent,
 };
-use crate::{PairRequest, PairResponse};
+use crate::{DaemonId, PairRequest, PairResponse};
 
 const SECRET: &str = "rho_daemon_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -239,9 +239,49 @@ fn a_v2_pairing_string_with_a_bad_code_is_refused() {
     }
 }
 
-// Covers: a device redeems the code over HTTP at the bridge's own host and
-// port, beside the WebSocket's path, also behind a TLS proxy's path, and
-// over TLS exactly when the WebSocket is.
+// Covers: a link string says it links the daemon it names, and reads back
+// so; a device's string, written as before, reads as a device's; a link
+// string without the daemon, or a kind this reader does not know, is
+// refused rather than read as a device's.
+// Owner: pairing string (pure).
+#[test]
+fn a_link_string_names_its_daemon_and_a_device_string_reads_as_before() {
+    let machine = DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").expect("a daemon id");
+    let link = code_pairing("ws://100.101.102.103:8766/ws").for_link(machine.clone());
+    let with = |extra: serde_json::Value| {
+        let mut payload =
+            json!({"url": "ws://100.101.102.103:8766/ws", "code": CODE, "name": "devbox"});
+        payload
+            .as_object_mut()
+            .expect("an object")
+            .extend(extra.as_object().expect("an object").clone());
+        encoded_as(2, payload)
+    };
+    let cases = [
+        (link.to_string(), Ok(PairingIntent::Link { machine })),
+        (with(json!({})), Ok(PairingIntent::Device)),
+        (with(json!({"kind": "link"})), Err(PairingError::Damaged)),
+        (
+            with(json!({"kind": "link", "daemon_id": "workstation"})),
+            Err(PairingError::Damaged),
+        ),
+        (
+            with(json!({"kind": "teleport", "daemon_id": "x"})),
+            Err(PairingError::UnknownKind),
+        ),
+    ];
+    for (text, expected) in cases {
+        let read = text.parse::<AnyPairing>().map(|pairing| match pairing {
+            AnyPairing::Code(code) => code.intent,
+            other => panic!("a code pairing, not {other:?}"),
+        });
+        assert_eq!(read, expected, "{text:?}");
+    }
+}
+
+// Covers: a device redeems the code, and a machine links, over HTTP at
+// the bridge's own host and port, beside the WebSocket's path, also behind
+// a TLS proxy's path, and over TLS exactly when the WebSocket is.
 // Owner: pairing string (pure).
 #[test]
 fn a_code_is_redeemed_beside_the_bridges_websocket() {
@@ -251,11 +291,15 @@ fn a_code_is_redeemed_beside_the_bridges_websocket() {
             redeem("ws://100.101.102.103:8766/ws"),
             redeem("ws://[fd7a:115c:a1e0::1]:8766/ws"),
             redeem("wss://devbox.example.com/rho/ws"),
+            code_pairing("wss://devbox.example.com/rho/ws")
+                .url
+                .beside("/link/finish"),
         ],
         [
             "http://100.101.102.103:8766/pair",
             "http://[fd7a:115c:a1e0::1]:8766/pair",
             "https://devbox.example.com/rho/pair",
+            "https://devbox.example.com/rho/link/finish",
         ]
     );
 }

@@ -56,6 +56,19 @@ pub(crate) fn load_or_create(
     Ok(DaemonIdentity::new(stored.id, name))
 }
 
+/// The identity kept in `state_dir`, named as [`load_or_create`] names it;
+/// `None` while the daemon has made none there. Never makes one: the
+/// bridge reads it so, as only the daemon, holding its lock, makes it.
+pub(crate) fn load(
+    state_dir: &Path,
+    host_name: impl FnOnce() -> String,
+) -> anyhow::Result<Option<DaemonIdentity>> {
+    let path = state_dir.join(FILE);
+    let stored = read(&path)
+        .with_context(|| format!("could not read the daemon's identity in {}", path.display()))?;
+    Ok(stored.map(|stored| DaemonIdentity::new(stored.id, stored.name.unwrap_or_else(host_name))))
+}
+
 fn read(path: &Path) -> anyhow::Result<Option<Stored>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
