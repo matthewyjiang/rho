@@ -156,11 +156,11 @@ impl Sessions {
         let opened = open_session(
             Opening::Saved(stored),
             with,
-            self.subagents.pool_for(job.clone()),
-            self.jobs.here(),
+            &self.subagents,
             self.run_services(),
             &self.settings,
             global,
+            &job,
         )
         .await?;
         let session = self.add(record, opened, first).await?;

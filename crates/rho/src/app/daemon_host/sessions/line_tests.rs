@@ -95,9 +95,7 @@ enum Seen {
 async fn a_prompt_read_after_a_change_runs_after_it_however_slow_the_change() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(
-            JobStore::open_for_tests(home.path()).unwrap(),
-        )),
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
         home.path(),
         ScriptedForge::new(),
     );

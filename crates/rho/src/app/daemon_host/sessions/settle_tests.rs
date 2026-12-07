@@ -101,9 +101,7 @@ impl Fixture {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(
-                JobStore::open_for_tests(home.path()).unwrap(),
-            )),
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
             forge.clone(),
         );

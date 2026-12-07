@@ -28,18 +28,20 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::SessionAddress;
 use rho_sdk::SessionId;
 
 use super::{super::jobs::Reporter, Sessions};
-use crate::app::peer_sessions::{PeerInbox, Receipt};
+use crate::app::{
+    mesh::addressed::Addressed,
+    peer_sessions::{PeerInbox, Receipt},
+};
 
 /// The sessions noted as the daemon started, by the session they report to,
 /// that their starter has yet to be told of.
 #[derive(Default)]
 pub(super) struct RestartNotices(Arc<Mutex<Noted>>);
 
-type Noted = HashMap<SessionAddress, Vec<Reporter>>;
+type Noted = HashMap<Addressed, Vec<Reporter>>;
 
 impl RestartNotices {
     fn lock(&self) -> MutexGuard<'_, Noted> {
@@ -47,7 +49,7 @@ impl RestartNotices {
     }
 
     /// What runs once the notice of `session` reaches `starter`.
-    fn receipt(&self, starter: &SessionAddress, session: &SessionId) -> Receipt {
+    fn receipt(&self, starter: &Addressed, session: &SessionId) -> Receipt {
         let noted = Arc::downgrade(&self.0);
         let (starter, session) = (starter.clone(), session.clone());
         Receipt::new(move || {
@@ -64,7 +66,7 @@ fn lock(noted: &Mutex<Noted>) -> MutexGuard<'_, Noted> {
 }
 
 /// `starter` needs no telling of `session` any more.
-fn forget(noted: &mut Noted, starter: &SessionAddress, session: &SessionId) {
+fn forget(noted: &mut Noted, starter: &Addressed, session: &SessionId) {
     if let Some(sessions) = noted.get_mut(starter) {
         sessions.retain(|reporter| reporter.session != *session);
         if sessions.is_empty() {
@@ -93,7 +95,7 @@ impl Sessions {
     /// `starter` was told the rest (see `peer_wake`).
     pub(super) fn tell_restarted(
         &self,
-        starter: &SessionAddress,
+        starter: &Addressed,
         inbox: &PeerInbox,
         wakes: impl Fn(&SessionId) -> bool,
     ) {
@@ -106,8 +108,7 @@ impl Sessions {
             };
             let told = !unmerged.is_empty() && {
                 let receipt = self.restart_notices.receipt(starter, &session);
-                let address = self.jobs.here().address(&session);
-                inbox.tell_restarted(&address, title, unmerged, receipt)
+                inbox.tell_restarted(&Addressed::Here(session.clone()), title, unmerged, receipt)
             };
             if !told {
                 forget(&mut self.restart_notices.lock(), starter, &session);

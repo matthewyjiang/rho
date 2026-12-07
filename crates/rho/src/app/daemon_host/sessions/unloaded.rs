@@ -74,8 +74,7 @@ impl Sessions {
         let job = last.unwrap_or_else(|| {
             JobRecord::new_session(JobId::generate(), stored.cwd().to_path_buf(), id.clone())
         });
-        let children = self.subagents.pool_for(job.id.clone());
-        let opened = open_to_read(stored, children, self.jobs.here(), &self.settings).await?;
+        let opened = open_to_read(stored, &self.subagents, &self.settings, &job.id).await?;
         // Read through `engine_replay` before this when an agent ran it.
         let Engine::Rho(runtime) = opened.engine else {
             return Err(RpcError::new(

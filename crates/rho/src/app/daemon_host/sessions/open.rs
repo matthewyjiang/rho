@@ -46,7 +46,7 @@ use std::{
 use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionSetup};
 
 use super::{
-    super::settings::ConfigStore,
+    super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
     acp_background, acp_tools,
     acp_turns::{self, Opener},
     budget::ModelSlot,
@@ -66,7 +66,7 @@ use crate::{
         },
         agent_reopen::{self, Instructions},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
-        mesh::here::Here,
+        mesh::addressed::Addressed,
         peer_sessions::PeerInbox,
         prompt_content::PromptContext,
         session_assembly::SignIn,
@@ -379,21 +379,20 @@ pub(super) async fn config_for_saved(settings: &ConfigStore) -> Result<Arc<Confi
         .map_err(|error| open_failed(error.into()))
 }
 
-/// Opens the session `opening` says, one of `here`'s, whose children share
-/// `children`, the pool of the job its turns are, with what `with` brings
-/// and `global`, read from `settings` by [`config_for_new`] or
-/// [`config_for_saved`].
+/// Opens the session `opening` says, whose turns are job `job`, with what
+/// `with` brings and `global`, read from `settings` by [`config_for_new`]
+/// or [`config_for_saved`].
 /// A new session's file is written with its first prompt. A setup the
 /// session cannot take is invalid params (see `setup.rs`); any other
 /// failure is `SessionOpenFailed`.
 pub(super) async fn open_session(
     opening: Opening,
     with: &OpenWith,
-    children: SubagentPool,
-    here: &Here,
+    subagents: &Subagents,
     services: RunServices<'_>,
     settings: &ConfigStore,
     global: Arc<Config>,
+    job: &JobId,
 ) -> Result<OpenedSession, RpcError> {
     let base = match &opening {
         Opening::New { .. } => Base::New,
@@ -419,8 +418,7 @@ pub(super) async fn open_session(
             services,
             opener,
         },
-        children,
-        here,
+        subagents.pool_for(job.clone()),
         settings,
         global,
     )
@@ -493,18 +491,17 @@ fn reading_trust(stored: &StoredSession) -> anyhow::Result<ProjectTrusts> {
     })
 }
 
-/// Opens `stored`, one of `here`'s, only to read what it saved, its
-/// children sharing `children`, the pool of the job its turns are: it
-/// starts none of its MCP servers, OpenAPI sources, or hooks, sees no
-/// client's environment (see [`SessionEnvironment::for_reading`]), and
+/// Opens `stored` only to read what it saved, its turns recorded on job
+/// `job`: it starts none of its MCP servers, OpenAPI sources, or hooks, sees
+/// no client's environment (see [`SessionEnvironment::for_reading`]), and
 /// takes no setup but what its file keeps. Its agents are found under
 /// [`reading_trust`], with [`config_for_saved`]. Fails as [`open_session`]
 /// does.
 pub(super) async fn open_to_read(
     stored: StoredSession,
-    children: SubagentPool,
-    here: &Here,
+    subagents: &Subagents,
     settings: &ConfigStore,
+    job: &JobId,
 ) -> Result<OpenedSession, RpcError> {
     let project_trust = reading_trust(&stored).map_err(open_failed)?;
     let setup = Setup::resolve(
@@ -518,8 +515,7 @@ pub(super) async fn open_to_read(
         SessionEnvironment::for_reading(project_trust),
         setup,
         Purpose::Read,
-        children,
-        here,
+        subagents.pool_for(job.clone()),
         settings,
         global,
     )
@@ -530,17 +526,13 @@ pub(super) async fn open_to_read(
 /// [`open_session`] and [`open_to_read`] once the setup resolved and
 /// `global` was read from `settings`, for `purpose`. The session's children
 /// share `subagent_pool`; its agent is found under `environment`'s project
-/// trust (#1779). `here` is the daemon, whose sessions the session's
-/// `sessions` calls start and a session that reports to its starter
-/// reports to.
-#[expect(clippy::too_many_arguments)]
+/// trust (#1779).
 async fn open_runtime(
     opening: Opening,
     environment: SessionEnvironment,
     setup: Setup,
     purpose: Purpose<'_>,
     subagent_pool: SubagentPool,
-    here: &Here,
     settings: &ConfigStore,
     global: Arc<Config>,
 ) -> anyhow::Result<OpenedSession> {
@@ -617,7 +609,7 @@ async fn open_runtime(
     // client asked. Its file decides on every open, so a reopen keeps them,
     // which a client's setup, never saved, could not: a prompt carries none.
     let starter_report = match (starter, agent.definition().starter_hears) {
-        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(here.address(&starter))),
+        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(Addressed::Here(starter))),
         (Some(_), StarterHears::TurnEnds) | (None, _) => None,
     };
     let idle_turns = match starter_report {
@@ -677,7 +669,6 @@ async fn open_runtime(
                 surfaces,
                 idle: acp_background::idle_delivery(background_wait),
                 model_slot: Arc::clone(&model_slot),
-                here: here.clone(),
             };
             let turns = acp_turns::open(opening, external, opener, tools)?;
             return Ok(OpenedSession {
@@ -751,7 +742,7 @@ async fn open_runtime(
     let (pull_requests, peer_sessions) = match background_wait {
         BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
-            Some(PeerInbox::of(here.clone())),
+            Some(PeerInbox::default()),
         ),
         BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None),
     };

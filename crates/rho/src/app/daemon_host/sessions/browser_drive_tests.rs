@@ -88,9 +88,7 @@ fn browser_that_cannot_start(home: &TempDir) -> SessionBrowser {
 
 fn sessions_in(home: &TempDir) -> Arc<Sessions> {
     Sessions::new(
-        Arc::new(JobRegistry::open(
-            JobStore::open_for_tests(home.path()).unwrap(),
-        )),
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
         home.path(),
         ScriptedForge::new(),
     )

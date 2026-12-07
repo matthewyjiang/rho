@@ -28,9 +28,7 @@ const TEST_BUDGET: Duration = Duration::from_secs(5);
 #[tokio::test]
 async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let session = load(&sessions, &root, Load::Saved).await;
     let ended_turn = session.engine.try_lock().unwrap();
@@ -66,9 +64,7 @@ async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session()
 #[tokio::test]
 async fn a_delete_takes_the_loaded_sessions_its_session_owns_at_any_depth() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let deleted = load(&sessions, &root, Load::Saved).await.id.clone();
     let other = load(&sessions, &root, Load::Saved).await.id.clone();

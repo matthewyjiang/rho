@@ -444,10 +444,8 @@ impl LoadedSession {
             model_slot,
         } = opened;
         let parts = match engine {
-            Engine::Rho(runtime) => {
-                EngineParts::rho(runtime, job, jobs.here(), &config, auths, wakes)
-            }
-            Engine::Acp(turns) => EngineParts::acp(turns, job, jobs.here(), settings.agent_path()),
+            Engine::Rho(runtime) => EngineParts::rho(runtime, job, &config, auths, wakes),
+            Engine::Acp(turns) => EngineParts::acp(turns, job, settings.agent_path()),
         };
         // A reopened session's ids go on from where its last load's left off.
         let inputs = Inputs::new(
@@ -890,16 +888,6 @@ impl Sessions {
         // The map is only inserted into, removed from, and drained, so a
         // panic cannot leave it half-changed.
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The session of `loaded`, [`Self::loaded`]'s map, at `address`: one
-    /// of this daemon's, loaded.
-    fn loaded_at<'a>(
-        &self,
-        loaded: &'a HashMap<SessionId, Arc<LoadedSession>>,
-        address: &rho_protocol::SessionAddress,
-    ) -> Option<&'a Arc<LoadedSession>> {
-        loaded.get(&self.jobs.here().local(address)?)
     }
 }
 

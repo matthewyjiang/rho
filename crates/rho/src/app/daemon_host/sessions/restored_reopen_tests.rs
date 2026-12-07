@@ -51,9 +51,7 @@ struct Reopened {
 #[tokio::test]
 async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let session = load(&sessions, &root, Load::Saved).await;
     let first = {

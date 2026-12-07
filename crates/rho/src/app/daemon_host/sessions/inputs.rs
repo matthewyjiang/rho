@@ -641,15 +641,17 @@ impl LoadedSession {
         // it is told of none, as of no approval.
         questions.retain(|(id, _)| !inputs.is_user_only(*id));
         let owed = self.peer_wake.owed();
-        // Nor one it may not answer: it did not start this session, or may
-        // not act on sessions.
+        // Nor one it may not answer: it is another machine's, did not start
+        // this session, or may not act on sessions.
         let told = owed.as_ref().filter(|owed| {
             !questions.is_empty() && self.jobs.may_answer(&self.job, owed.starter()).is_ok()
         });
-        if let Some(owed) = told {
-            super::peer_wake::mark_told(&mut events, &questions, owed.starter());
+        // One it may answer is one of this daemon's.
+        let told_here = told.and_then(|owed| Some((owed.starter(), owed.starter().local()?)));
+        if let Some((starter, id)) = told_here {
+            super::peer_wake::mark_told(&mut events, &questions, id);
             let held_by = HeldBy {
-                session: owed.starter().clone(),
+                session: starter.clone(),
                 passed_by: None,
             };
             let requests = questions.iter().map(|(id, _)| *id);

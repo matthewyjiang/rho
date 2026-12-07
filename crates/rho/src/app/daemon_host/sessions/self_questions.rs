@@ -186,7 +186,9 @@ impl Sessions {
         let Some(HeldBy { session, passed_by }) = held_by else {
             return;
         };
-        let holder = self.loaded_at(&self.loaded(), &session).cloned();
+        let holder = session
+            .local()
+            .and_then(|session| self.loaded().get(session).cloned());
         let Some((holder, inbox)) = holder
             .filter(|holder| self.jobs.may_act_on_sessions(&holder.job).is_ok())
             .and_then(|holder| {
@@ -197,12 +199,7 @@ impl Sessions {
             return;
         };
         let to = holder.peer_wake.owner();
-        // The person, or one of this daemon's sessions, which the request
-        // names by session id.
-        let from = asking
-            .feed
-            .holder_of(request)
-            .map(|held_by| self.jobs.here().at(held_by));
+        let from = asking.feed.holder_of(request);
         if from.as_ref() == Some(to) {
             return;
         }
@@ -214,7 +211,7 @@ impl Sessions {
                 note: None,
             });
             inbox.tell_held(
-                asking.address(),
+                &asking.address(),
                 asking.feed.name(),
                 *request,
                 ask_of(question),

@@ -40,9 +40,7 @@ impl Turn {
     /// The turn, and the slot it was admitted with, for [`Self::run`].
     pub(in super::super) async fn admitted() -> (Self, Budgeted) {
         let home = TempDir::new().unwrap();
-        let jobs = Arc::new(JobRegistry::open(
-            JobStore::open_for_tests(home.path()).unwrap(),
-        ));
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let subagents = Subagents::new(Arc::clone(&jobs), CancellationToken::new());
         subagents.concurrency().set_total(1);
         let record = JobRecord::new_session(

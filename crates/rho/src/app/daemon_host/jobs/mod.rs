@@ -20,9 +20,12 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::sessions::KeyDigest;
-use crate::{app::subagent_pool::RunStarter, caller_context::CallerContext, workflow::RunId};
+use crate::{
+    app::{mesh::addressed::Addressed, subagent_pool::RunStarter},
+    caller_context::CallerContext,
+    workflow::RunId,
+};
 
-mod recorded;
 mod registry;
 mod retention;
 mod state;
@@ -254,12 +257,8 @@ pub(super) struct JobRecord {
     /// knows whom to tell that it restarted (see
     /// `sessions/restart_notice.rs`). `None` for other sessions and jobs,
     /// and in a record an earlier daemon wrote until its session reopens.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        with = "recorded::option"
-    )]
-    pub(super) reports_to: Option<rho_protocol::SessionAddress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reports_to: Option<Addressed>,
     /// The questions a session that reports to its starter asked without
     /// waiting whose answers no turn took yet, oldest first (see
     /// `sessions/self_questions.rs`). Empty for other sessions and jobs.
@@ -343,12 +342,8 @@ pub(super) struct TurnRecord {
     /// notice was not delivered, as one the daemon's end interrupted, tells
     /// a starter that loads later, in this daemon or a later one (see
     /// [`JobRegistry::untold_ends`]).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        with = "recorded::option"
-    )]
-    pub(super) starter: Option<rho_protocol::SessionAddress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) starter: Option<Addressed>,
     /// What the turn reported to the session that started its session, for
     /// a session that reports to its starter, so a starter told of the end
     /// after a restart reads it as the report it was.

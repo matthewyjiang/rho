@@ -228,7 +228,7 @@ pub(in crate::app) async fn reporting_runtime_on(
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: Some(crate::app::starter_report::StarterReport::to(
-            crate::app::mesh::here::Here::for_tests().address(&rho_sdk::SessionId::new()),
+            crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new()),
         )),
         idle_turns: super::IdleTurns::Host,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)

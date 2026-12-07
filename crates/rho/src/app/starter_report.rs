@@ -10,10 +10,9 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use rho_protocol::SessionAddress;
 use serde::{Deserialize, Serialize};
 
-use super::self_questions::SelfQuestions;
+use super::{mesh::addressed::Addressed, self_questions::SelfQuestions};
 
 /// What a report says of the reporting session's work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,14 +46,14 @@ impl ReportKind {
 /// questions.
 #[derive(Clone, Debug)]
 pub(crate) struct StarterReport {
-    starter: SessionAddress,
+    starter: Addressed,
     marked: Arc<Mutex<Option<ReportKind>>>,
     questions: SelfQuestions,
 }
 
 impl StarterReport {
     /// The reports of a session that session `starter` started.
-    pub(crate) fn to(starter: SessionAddress) -> Self {
+    pub(crate) fn to(starter: Addressed) -> Self {
         Self {
             starter,
             marked: Arc::default(),
@@ -63,7 +62,7 @@ impl StarterReport {
     }
 
     /// The session the reports go to.
-    pub(crate) fn starter(&self) -> &SessionAddress {
+    pub(crate) fn starter(&self) -> &Addressed {
         &self.starter
     }
 

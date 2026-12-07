@@ -66,7 +66,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use rho_protocol::{self as wire, IdempotencyKey, SessionAddress};
+use rho_protocol::{self as wire, IdempotencyKey};
 use rho_sdk::SessionId;
 
 use super::{
@@ -75,6 +75,7 @@ use super::{
     LoadedSession, Sessions,
 };
 use crate::app::{
+    mesh::addressed::Addressed,
     peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt},
     session_runtime::SessionRuntime,
     starter_report::{ReportKind, StarterReport},
@@ -83,7 +84,7 @@ use crate::app::{
 /// A loaded session's part in telling sessions of the turns they started.
 pub(super) struct PeerWake {
     /// The session this is part of, as the questions it holds name it.
-    owner: SessionAddress,
+    owner: wire::SessionId,
     /// Where notices of the turns this session starts arrive, when its
     /// client asked for daemon turns.
     inbox: Option<PeerInbox>,
@@ -111,7 +112,7 @@ struct Holding {
 /// [`PeerWake::owed`]).
 pub(super) struct Owed {
     notice: Expectation,
-    starter: SessionAddress,
+    starter: Addressed,
     session: Weak<LoadedSession>,
 }
 
@@ -139,7 +140,7 @@ pub(super) enum TurnTells {
 
 impl Owed {
     /// The session whose call started the turn.
-    pub(super) fn starter(&self) -> &SessionAddress {
+    pub(super) fn starter(&self) -> &Addressed {
         &self.starter
     }
 
@@ -177,7 +178,7 @@ impl Owed {
 
 impl PeerWake {
     /// The part of session `owner`, whose runtime is `runtime`.
-    pub(super) fn of(owner: SessionAddress, runtime: &SessionRuntime) -> Self {
+    pub(super) fn of(owner: &SessionId, runtime: &SessionRuntime) -> Self {
         Self::new(
             owner,
             runtime.peer_sessions().cloned(),
@@ -190,12 +191,12 @@ impl PeerWake {
     /// reports in `report`, when it reports to its starter; its turns tell
     /// the session that started them either way.
     pub(super) fn new(
-        owner: SessionAddress,
+        owner: &SessionId,
         inbox: Option<PeerInbox>,
         report: Option<StarterReport>,
     ) -> Self {
         Self {
-            owner,
+            owner: wire::SessionId::new(owner.as_str()),
             inbox,
             owed: Mutex::new(None),
             held: Mutex::new(Vec::new()),
@@ -204,7 +205,7 @@ impl PeerWake {
     }
 
     /// The session this is part of, as the questions it holds name it.
-    pub(super) fn owner(&self) -> &SessionAddress {
+    pub(super) fn owner(&self) -> &wire::SessionId {
         &self.owner
     }
 
@@ -339,7 +340,7 @@ impl PeerWake {
     }
 
     /// The session that started this one, if this one reports to it.
-    pub(super) fn reports_to(&self) -> Option<&SessionAddress> {
+    pub(super) fn reports_to(&self) -> Option<&Addressed> {
         self.report.as_ref().map(StarterReport::starter)
     }
 
@@ -357,8 +358,8 @@ impl PeerWake {
     pub(super) fn tell_stopped(
         &self,
         name: Option<String>,
-        stop: impl FnOnce() -> Option<(SessionAddress, String)>,
-        receipt: impl FnOnce(SessionAddress) -> Receipt,
+        stop: impl FnOnce() -> Option<(Addressed, String)>,
+        receipt: impl FnOnce(Addressed) -> Receipt,
     ) {
         let mut owed = self.owed();
         let Some((starter, answer)) = stop() else {
@@ -407,10 +408,10 @@ impl Sessions {
         let loaded = self.loaded();
         let mut claimed = key.and_then(|key| {
             loaded.values().find_map(|loaded| {
-                let notice = loaded.peer_wake.inbox()?.claim(address, key)?;
+                let notice = loaded.peer_wake.inbox()?.claim(&address, key)?;
                 Some(Owed {
                     notice,
-                    starter: loaded.address().clone(),
+                    starter: loaded.address(),
                     session: Arc::downgrade(loaded),
                 })
             })
@@ -425,9 +426,10 @@ impl Sessions {
                 {
                     self.jobs.owe_word(&session.job, starter);
                 }
-                claimed = self.loaded_at(&loaded, starter).and_then(|loaded| {
+                let starter_loaded = starter.local().and_then(|starter| loaded.get(starter));
+                claimed = starter_loaded.and_then(|loaded| {
                     Some(Owed {
-                        notice: loaded.peer_wake.inbox()?.expect(address),
+                        notice: loaded.peer_wake.inbox()?.expect(&address),
                         starter: starter.clone(),
                         session: Arc::downgrade(loaded),
                     })
@@ -482,7 +484,7 @@ impl Sessions {
             let mut owed = session.peer_wake.owed();
             if owed.is_none() {
                 *owed = Some(Owed {
-                    notice: inbox.expect(session.address()),
+                    notice: inbox.expect(&session.address()),
                     starter: starter_address.clone(),
                     session: Arc::downgrade(starter),
                 });
@@ -495,7 +497,7 @@ impl Sessions {
             if self.restart_resumes.waits(&session.id) {
                 continue;
             }
-            let ended = match self.jobs.owing(&session.job, starter_address) {
+            let ended = match self.jobs.owing(&session.job, &starter_address) {
                 Owing::Nothing => false,
                 Owing::Running => {
                     owe_starter(session);
@@ -509,7 +511,7 @@ impl Sessions {
             let owes = self
                 .jobs
                 .word_of(&session.job)
-                .is_some_and(|owed| owed.starter == *starter_address);
+                .is_some_and(|owed| owed.starter == starter_address);
             if !owes {
                 continue;
             }
@@ -518,7 +520,7 @@ impl Sessions {
             // it tells as it reports or stops.
             if !ended && session.peer_wake.reports_to().is_some() && !session.nothing_may_wake() {
                 owe_starter(session);
-            } else if let Some(stopped) = self.jobs.stop_word(&session.job, starter_address) {
+            } else if let Some(stopped) = self.jobs.stop_word(&session.job, &starter_address) {
                 stops.push(stopped);
             }
         }
@@ -530,8 +532,8 @@ impl Sessions {
         };
         let wakes =
             |session: &SessionId| skip(session) || self.pull_requests.keeps_opening(session);
-        ends.extend(self.jobs.untold_ends(starter_address, skip));
-        stops.extend(self.jobs.stop_words(starter_address, wakes));
+        ends.extend(self.jobs.untold_ends(&starter_address, skip));
+        stops.extend(self.jobs.stop_words(&starter_address, wakes));
         // Stops first: an end of the same session replaces its stop, as the
         // fuller word, and both receipts run once it is delivered.
         for stopped in stops {
@@ -543,30 +545,29 @@ impl Sessions {
                 },
             );
             inbox.tell_stopped(
-                &self.jobs.here().address(&stopped.session),
+                &Addressed::Here(stopped.session),
                 stopped.title,
                 stopped.stop,
                 receipt,
             );
         }
         for end in ends {
-            self.tell_untold(inbox, starter_address, end);
+            self.tell_untold(inbox, &starter_address, end);
         }
         // Last: a session told anything else here is told that instead.
-        self.tell_restarted(starter_address, inbox, wakes);
+        self.tell_restarted(&starter_address, inbox, wakes);
     }
 
     /// Tells `inbox`, `starter`'s, of `end`, a turn's end it has yet to
     /// take, which the turn's job keeps until the notice is delivered.
-    pub(super) fn tell_untold(&self, inbox: &PeerInbox, starter: &SessionAddress, end: UntoldEnd) {
+    pub(super) fn tell_untold(&self, inbox: &PeerInbox, starter: &Addressed, end: UntoldEnd) {
         let peer_end = end.peer_end();
         let delivered = Delivered::End {
             turn: end.turn,
             starter: starter.clone(),
         };
         let receipt = receipt_on(&self.jobs, end.job, delivered);
-        let session = self.jobs.here().address(&end.session);
-        inbox.tell_ended(&session, end.title, peer_end, receipt);
+        inbox.tell_ended(&Addressed::Here(end.session), end.title, peer_end, receipt);
     }
 
     /// Makes `session`'s turn `turn`, which continues one a restart
@@ -579,15 +580,18 @@ impl Sessions {
         &self,
         session: &LoadedSession,
         turn: &wire::TurnId,
-        starter: SessionAddress,
+        starter: Addressed,
     ) {
-        let owed = self.loaded_at(&self.loaded(), &starter).and_then(|loaded| {
+        let loaded = self.loaded();
+        let starter_loaded = starter.local().and_then(|starter| loaded.get(starter));
+        let owed = starter_loaded.and_then(|loaded| {
             Some(Owed {
-                notice: loaded.peer_wake.inbox()?.expect(session.address()),
+                notice: loaded.peer_wake.inbox()?.expect(&session.address()),
                 starter: starter.clone(),
                 session: Arc::downgrade(loaded),
             })
         });
+        drop(loaded);
         self.jobs.owe_starter(&session.job, turn, &starter);
         if owed.is_some() {
             *session.peer_wake.owed() = owed;
@@ -596,9 +600,9 @@ impl Sessions {
 }
 
 impl LoadedSession {
-    /// The session's address: one of this daemon's.
-    pub(super) fn address(&self) -> &SessionAddress {
-        self.peer_wake.owner()
+    /// How the daemon names the session: as one of its own.
+    pub(super) fn address(&self) -> Addressed {
+        Addressed::Here(self.id.clone())
     }
 
     /// What runs once the notice `delivered` of the session's job reaches
@@ -643,16 +647,17 @@ pub(super) fn asked_questions(
 }
 
 /// Marks each request of `events` that `told` names as held by `starter`,
-/// which was told of it, by its session id, as requests name a holder.
+/// which was told of it, one of this daemon's sessions: a request names its
+/// holder by session id.
 pub(super) fn mark_told(
     events: &mut [wire::SessionEvent],
     told: &[(wire::InputRequestId, String)],
-    starter: &SessionAddress,
+    starter: &SessionId,
 ) {
     for event in events {
         if let wire::SessionEvent::InputRequested { request } = event {
             if told.iter().any(|(id, _)| *id == request.id) {
-                request.set_held_by(Some(starter.session.clone()));
+                request.set_held_by(Some(wire::SessionId::new(starter.as_str())));
             }
         }
     }

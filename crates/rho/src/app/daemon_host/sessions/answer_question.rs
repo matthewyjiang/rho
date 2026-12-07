@@ -61,7 +61,7 @@ impl Sessions {
                 })
             }
             Some(_) | None => {
-                let answering = self.jobs.here().address(&answering);
+                let answering = crate::app::mesh::addressed::Addressed::Here(answering);
                 self.jobs.may_answer(&asking.job, &answering)
             }
         };

@@ -9,7 +9,7 @@ use crate::app::{
         HeldBy, JobId, JobRecord, JobState, OwedWord, QuestionState, SavedQuestion, TurnEnd,
         TurnRecord, Word,
     },
-    mesh::here::Here,
+    mesh::addressed::Addressed,
 };
 
 fn record(state: JobState) -> JobRecord {
@@ -35,7 +35,7 @@ fn sorted(mut records: Vec<JobRecord>) -> Vec<JobRecord> {
 #[test]
 fn records_round_trip_and_rewrites_replace_them() {
     let home = TempDir::new().unwrap();
-    let store = JobStore::open_for_tests(home.path()).unwrap();
+    let store = JobStore::open(home.path()).unwrap();
     let failed = record(JobState::Ended(TurnEnd::Failed(
         "provider refused the request".into(),
     )));
@@ -61,7 +61,7 @@ fn records_round_trip_and_rewrites_replace_them() {
 #[test]
 fn unreadable_record_files_are_skipped() {
     let home = TempDir::new().unwrap();
-    let store = JobStore::open_for_tests(home.path()).unwrap();
+    let store = JobStore::open(home.path()).unwrap();
     assert_eq!(store.load().unwrap(), Vec::new());
 
     let kept = record(JobState::Ended(TurnEnd::Completed));
@@ -98,7 +98,7 @@ fn unreadable_record_files_are_skipped() {
 #[test]
 fn a_subagent_runs_worktree_and_starter_load_back_as_its_own() {
     let home = TempDir::new().unwrap();
-    let store = JobStore::open_for_tests(home.path()).unwrap();
+    let store = JobStore::open(home.path()).unwrap();
     let worktree = rho_protocol::SessionWorktree {
         branch: "rho/run".into(),
         path: PathBuf::from("/home/.rho/worktrees/run"),
@@ -137,8 +137,7 @@ fn a_subagent_runs_worktree_and_starter_load_back_as_its_own() {
 #[test]
 fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address() {
     let home = TempDir::new().unwrap();
-    let here = Here::for_tests();
-    let store = JobStore::open(home.path(), here.clone()).unwrap();
+    let store = JobStore::open(home.path()).unwrap();
     let id = JobId::generate();
     let earlier = serde_json::json!({
         "id": id,
@@ -162,7 +161,7 @@ fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address
     });
     let path = home.path().join("jobs").join(format!("{id}.json"));
     fs::write(&path, serde_json::to_vec(&earlier).unwrap()).unwrap();
-    let session = |id: &str| here.address(&rho_sdk::SessionId::from_string(id).unwrap());
+    let here = |id: &str| Addressed::Here(rho_sdk::SessionId::from_string(id).unwrap());
     let mut expected = JobRecord::new_session(
         id,
         PathBuf::from("/work"),
@@ -173,22 +172,22 @@ fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address
     expected.turn = Some(TurnRecord {
         id: rho_protocol::TurnId::new("turn"),
         began: true,
-        starter: Some(session("lead")),
+        starter: Some(here("lead")),
         ..TurnRecord::starting(/*key*/ None)
     });
     expected.word = Some(OwedWord {
-        starter: session("lead"),
+        starter: here("lead"),
         word: Word::Working,
     });
-    expected.reports_to = Some(session("lead"));
+    expected.reports_to = Some(here("lead"));
     expected.questions = vec![SavedQuestion {
         id: serde_json::from_value(serde_json::json!("question")).unwrap(),
         arguments: serde_json::json!({}),
         ask: "Which color?".into(),
         state: QuestionState::Open {
             held_by: Some(HeldBy {
-                session: session("lead"),
-                passed_by: Some(session("worker")),
+                session: here("lead"),
+                passed_by: Some(here("worker")),
             }),
         },
     }];
@@ -198,10 +197,10 @@ fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address
     let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let mut elsewhere = expected.clone();
     let mac = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
-    elsewhere.reports_to = Some(rho_protocol::SessionAddress::new(
+    elsewhere.reports_to = Some(Addressed::There(rho_protocol::SessionAddress::new(
         mac,
         rho_protocol::SessionId::new("lead"),
-    ));
+    )));
     store.write(&elsewhere).unwrap();
 
     assert_eq!(

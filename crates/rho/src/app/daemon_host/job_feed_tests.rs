@@ -46,9 +46,7 @@ async fn add_session_job(registry: &JobRegistry) -> String {
 #[tokio::test]
 async fn a_followed_list_moves_with_the_registry_across_followers() {
     let home = TempDir::new().unwrap();
-    let registry = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let registry = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(Arc::clone(&registry), home.path(), ScriptedForge::new());
     let feed = JobFeed::new(Arc::clone(&registry), sessions);
 

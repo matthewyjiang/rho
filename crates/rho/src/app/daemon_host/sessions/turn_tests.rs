@@ -285,9 +285,7 @@ async fn the_job_waits_for_input_while_any_request_is_open() {
     ];
     let root = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     for case in cases {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;
@@ -406,9 +404,7 @@ async fn the_turn_end_is_recorded_once_and_reaches_a_waiting_prompt() {
     ];
     let root = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     for case in cases {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;
@@ -439,9 +435,7 @@ async fn the_turn_end_is_recorded_once_and_reaches_a_waiting_prompt() {
 async fn a_cancel_before_the_prompt_begins_saves_nothing() {
     let root = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let job = started_job(&jobs);
     let session = loaded_session(root.path(), &jobs, job.clone()).await;
     let cancel = rho_sdk::CancellationToken::new();
@@ -497,9 +491,7 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
     for (host, prompt) in cases {
         let root = TempDir::new().unwrap();
         let home = TempDir::new().unwrap();
-        let jobs = Arc::new(JobRegistry::open(
-            JobStore::open_for_tests(home.path()).unwrap(),
-        ));
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let job = started_job(&jobs);
         let session = loaded_session_under(host, root.path(), &jobs, job.clone()).await;
 
@@ -602,9 +594,7 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
     ];
     let root = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     for case in cases {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;

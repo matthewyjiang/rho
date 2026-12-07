@@ -9,7 +9,7 @@ use super::{
 use crate::app::daemon_host::jobs::{
     Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
 };
-use crate::app::mesh::here::Here;
+use crate::app::mesh::addressed::Addressed;
 
 fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
     let mut states: Vec<_> = records
@@ -29,7 +29,7 @@ fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
 fn startup_interrupts_the_turns_a_dead_daemon_left_open() {
     use JobState::{Ended, Idle, Queued, Running, WaitingForInput};
     let home = TempDir::new().unwrap();
-    let store = JobStore::open_for_tests(home.path()).unwrap();
+    let store = JobStore::open(home.path()).unwrap();
     let failed = Ended(TurnEnd::Failed("provider refused the request".into()));
     let cases = [
         (Idle, Idle),
@@ -72,7 +72,7 @@ fn startup_interrupts_the_turns_a_dead_daemon_left_open() {
 #[test]
 fn a_turn_starts_only_when_none_is_in_progress() {
     let home = TempDir::new().unwrap();
-    let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let job = JobRecord::new_session(
         JobId::generate(),
         PathBuf::from("/work"),
@@ -139,7 +139,7 @@ fn a_turn_starts_only_when_none_is_in_progress() {
 #[test]
 fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
     let home = TempDir::new().unwrap();
-    let store = JobStore::open_for_tests(home.path()).unwrap();
+    let store = JobStore::open(home.path()).unwrap();
     let registry = JobRegistry::open(store.clone());
     let job = |state| JobRecord {
         state,
@@ -281,7 +281,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
     let mut expected = Vec::new();
     for (name, job, endings, ends, marked) in cases {
         let home = TempDir::new().unwrap();
-        let store = JobStore::open_for_tests(home.path()).unwrap();
+        let store = JobStore::open(home.path()).unwrap();
         let session = rho_sdk::SessionId::new();
         let job = job(&session);
         let id = job.id.clone();
@@ -323,7 +323,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
 #[test]
 fn an_upgrade_closes_the_registry_only_while_idle() {
     let home = TempDir::new().unwrap();
-    let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let job = JobRecord::new_session(
         JobId::generate(),
         PathBuf::from("/work"),
@@ -418,7 +418,7 @@ fn a_session_reopens_on_its_latest_job_unless_one_writes_it() {
     ];
     for (name, records, expected) in cases {
         let home = TempDir::new().unwrap();
-        let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+        let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
         for record in records {
             registry.register(record).unwrap();
         }
@@ -434,7 +434,7 @@ fn a_session_reopens_on_its_latest_job_unless_one_writes_it() {
 fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
     use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
     let home = TempDir::new().unwrap();
-    let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let job = JobRecord::new_session(
         JobId::generate(),
         PathBuf::from("/work"),
@@ -456,7 +456,7 @@ fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
         .unwrap();
     let under_way = registry.grant_of(&id);
     drop(registry);
-    let restarted = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
 
     assert_eq!(
         (opened, under_way, restarted.grant_of(&id)),
@@ -476,7 +476,7 @@ fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
 #[test]
 fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
     let home = TempDir::new().unwrap();
-    let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let session = rho_sdk::SessionId::new();
     let job = JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone());
     let id = job.id.clone();
@@ -484,7 +484,7 @@ fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
 
     registry.set_next_input_request(&id, rho_protocol::InputRequestId(3));
     drop(registry);
-    let restarted = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
 
     let SessionJob::Last(record) = restarted.session_job(&session) else {
         panic!("the restarted daemon reopens the session on its job");
@@ -516,7 +516,7 @@ fn a_jobs_grant_never_exceeds_its_limit() {
         },
     };
     let home = TempDir::new().unwrap();
-    let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let session = || {
         JobRecord::new_session(
             JobId::generate(),
@@ -552,7 +552,7 @@ fn a_jobs_grant_never_exceeds_its_limit() {
     let reopened = registry.grant_of(&child).unwrap();
     let unlimited = turn(&registry, &top_level, &CallerContext::ROOT);
     drop(registry);
-    let restarted = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let after_a_restart = turn(&restarted, &child, &CallerContext::ROOT);
 
     assert_eq!(
@@ -585,7 +585,7 @@ fn a_jobs_grant_never_exceeds_its_limit() {
 fn a_run_runs_under_the_session_whose_turn_runs_it() {
     use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
     let home = TempDir::new().unwrap();
-    let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let limited = CallerContext {
         depth: 1,
         scope: Scope {
@@ -668,7 +668,7 @@ fn only_the_starting_session_may_answer_with_write_access() {
     use super::AnswerRefused::{NoGrant, NotStarter, ReadOnly};
     use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
     let home = TempDir::new().unwrap();
-    let registry = JobRegistry::open(JobStore::open_for_tests(home.path()).unwrap());
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let grant = |access| CallerContext {
         depth: 1,
         scope: Scope {
@@ -715,18 +715,19 @@ fn only_the_starting_session_may_answer_with_write_access() {
         /*worktree*/ None,
     );
     let orphan_subagents_worker = session(Some(&orphan_subagent.id), Access::Write);
-    // The session each answering job writes, as this daemon's or as
-    // another machine's.
+    // The session each answering job writes, as this daemon's, and the
+    // session of that id on another machine.
     let here = |record: &JobRecord| {
         let session = record
             .subject
             .session()
             .expect("each answering job writes a session");
-        Here::for_tests().address(session)
+        Addressed::Here(session.clone())
     };
     let elsewhere = |record: &JobRecord| {
         let machine = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8");
-        rho_protocol::SessionAddress::new(machine.unwrap(), here(record).session)
+        let session = rho_protocol::SessionId::new(here(record).id());
+        Addressed::There(rho_protocol::SessionAddress::new(machine.unwrap(), session))
     };
     let cases = [
         ("the starter", &worker, here(&lead), Ok(())),

@@ -49,9 +49,7 @@ fn ids(records: Vec<JobRecord>) -> BTreeSet<String> {
 #[tokio::test]
 async fn a_session_idle_for_the_grace_leaves_and_no_other() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let busy = load(&sessions, &root, Load::Busy).await;
     let followed = load(&sessions, &root, Load::Saved).await;
@@ -110,9 +108,7 @@ async fn an_unloaded_session_keeps_its_opening_only_while_a_watch_can_wake_it() 
     let mut unloaded = Vec::new();
     for (loaded_as, watches, _) in cases {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-        let jobs = Arc::new(JobRegistry::open(
-            JobStore::open_for_tests(home.path()).unwrap(),
-        ));
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(jobs, home.path(), forge.clone());
         let session = load(&sessions, &root, loaded_as).await;
@@ -147,9 +143,7 @@ async fn an_unloaded_session_keeps_its_opening_only_while_a_watch_can_wake_it() 
 #[tokio::test]
 async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let jobs = Arc::new(JobRegistry::open(
-        JobStore::open_for_tests(home.path()).unwrap(),
-    ));
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let session = load(&sessions, &root, Load::Waking).await;
     {

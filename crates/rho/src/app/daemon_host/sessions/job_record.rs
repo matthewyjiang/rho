@@ -12,7 +12,7 @@ pub(super) struct JobOpening {
     /// The title it opens with, its saved one, if it has one.
     pub(super) title: Option<String>,
     /// The session it reports to, if it reports to its starter.
-    pub(super) reports_to: Option<rho_protocol::SessionAddress>,
+    pub(super) reports_to: Option<crate::app::mesh::addressed::Addressed>,
 }
 
 /// How a session's turns are recorded once it is added.

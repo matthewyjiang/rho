@@ -69,11 +69,6 @@ async fn prompt(
         .map_err(|error| error.error_code())
 }
 
-/// `session`'s address, a session of the daemon tests share.
-fn at(session: &rho_sdk::SessionId) -> wire::SessionAddress {
-    crate::app::mesh::here::Here::for_tests().address(session)
-}
-
 /// Prompts `session` as the `sessions` tool of the session whose inbox is
 /// `caller` does: registered first, the registration gone once the daemon
 /// answered.
@@ -82,7 +77,7 @@ async fn prompt_from(
     caller: &PeerInbox,
     session: &LoadedSession,
 ) -> Result<TurnId, Option<ErrorCode>> {
-    let registration = caller.register(&session_to_wire(session.id.clone()));
+    let registration = caller.register(session.address());
     prompt(sessions, session, Some(registration.key())).await
 }
 
@@ -161,7 +156,7 @@ async fn asking_starter(
 
 fn ended(session: &LoadedSession) -> PeerNotice {
     PeerNotice {
-        session: at(&session.id),
+        session: session.address(),
         // Untitled: named by its first message.
         name: Some(PROMPT.into()),
         event: PeerEvent::TurnEnded(PeerTurnEnd::Cancelled),
@@ -170,7 +165,7 @@ fn ended(session: &LoadedSession) -> PeerNotice {
 
 fn asking(session: &LoadedSession, request: u64) -> PeerNotice {
     PeerNotice {
-        session: at(&session.id),
+        session: session.address(),
         // Untitled: named by its first message.
         name: Some(PROMPT.into()),
         event: PeerEvent::WaitingForInput {
@@ -203,9 +198,7 @@ impl Fixture {
     async fn unwatched() -> Self {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(
-                JobStore::open_for_tests(home.path()).unwrap(),
-            )),
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
             ScriptedForge::new(),
         );
@@ -363,9 +356,7 @@ async fn only_the_turn_a_registered_prompt_starts_tells_the_starter() {
             }
             Key::ForAnother => {
                 let elsewhere = fixture.session().await;
-                let registration = fixture
-                    .inbox()
-                    .register(&session_to_wire(elsewhere.id.clone()));
+                let registration = fixture.inbox().register(elsewhere.address());
                 prompt(&fixture.sessions, &child, Some(registration.key())).await
             }
         };
@@ -402,7 +393,7 @@ async fn a_turn_tells_only_the_caller_whose_prompt_started_it() {
     // Each turn starts while the other caller holds a registration of the
     // child too, so a claim on the session alone tells the wrong caller of
     // one of the two turns, whichever inbox the daemon looks in first.
-    let second_registered = second.register(&session_to_wire(child.id.clone()));
+    let second_registered = second.register(child.address());
     prompt_from(&fixture.sessions, first, &child)
         .await
         .expect("the prompt starts a turn");
@@ -413,7 +404,7 @@ async fn a_turn_tells_only_the_caller_whose_prompt_started_it() {
     cancel(&fixture.sessions, &child).await;
     let told_of_the_first = (first.take().notices, second.take().notices);
     drop(second_registered);
-    let _first_registered = first.register(&session_to_wire(child.id.clone()));
+    let _first_registered = first.register(child.address());
     prompt_from(&fixture.sessions, second, &child)
         .await
         .expect("the prompt starts a turn");
@@ -808,9 +799,7 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
     for notice in [Notice::Delivered, Notice::Undelivered] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(
-                JobStore::open_for_tests(home.path()).unwrap(),
-            )),
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
             ScriptedForge::new(),
         );
@@ -822,7 +811,7 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
         // As `carry_starter` records it while the starter is not loaded.
         sessions
             .jobs
-            .owe_starter(&worker.job, &turn, &at(&starter.id));
+            .owe_starter(&worker.job, &turn, &starter.address());
 
         let starter = insert(&sessions, starter);
         // As the daemon's `add` does once it added the starter.
@@ -868,9 +857,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
     for child in [Child::Unloaded, Child::KeptForNews] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(
-                JobStore::open_for_tests(home.path()).unwrap(),
-            )),
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
             ScriptedForge::new(),
         );
@@ -880,7 +867,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
             JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone());
         let id = job.id.clone();
         sessions.jobs.register(job).unwrap();
-        sessions.jobs.owe_word(&id, &at(&starter.id));
+        sessions.jobs.owe_word(&id, &starter.address());
         sessions
             .jobs
             .start_turn(&id, TurnRecord::starting(/*key*/ None), CallerContext::ROOT)
@@ -915,7 +902,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         let again = inbox(&starter).take().notices;
 
         let stopped = PeerNotice {
-            session: at(&session),
+            session: crate::app::mesh::addressed::Addressed::Here(session.clone()),
             name: None,
             event: PeerEvent::Unreported {
                 answer: "pushed".into(),
@@ -944,9 +931,7 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
     ] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(
-                JobStore::open_for_tests(home.path()).unwrap(),
-            )),
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
             ScriptedForge::new(),
         );
@@ -989,7 +974,8 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
             .jobs
             .start_turn(&child_job, turn, CallerContext::ROOT)
             .unwrap();
-        let starter = at(record.subject.session().unwrap());
+        let starter =
+            crate::app::mesh::addressed::Addressed::Here(record.subject.session().unwrap().clone());
         sessions.jobs.owe_starter(&child_job, &turn_id, &starter);
         let notice = StarterNotice::Owed { report: None };
         sessions
@@ -1160,9 +1146,9 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
 
     for (reporting, turns, told, change) in cases {
         let name = format!("{told:?}");
-        let starter_id = at(&rho_sdk::SessionId::new());
+        let starter_id = crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new());
         let report = reporting.then(|| StarterReport::to(starter_id.clone()));
-        let wake = super::PeerWake::new(at(&rho_sdk::SessionId::new()), None, report.clone());
+        let wake = super::PeerWake::new(&rho_sdk::SessionId::new(), None, report.clone());
         let starter = PeerInbox::default();
         // Its starter's prompt owes the word; each turn starting resets it
         // to working until a report delivers it (see `jobs`).
@@ -1174,7 +1160,9 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
         for turn in turns {
             // Every turn of a reporting session owes its starter.
             *wake.owed() = Some(super::Owed {
-                notice: starter.expect(&at(&rho_sdk::SessionId::from_string("child").unwrap())),
+                notice: starter.expect(&crate::app::mesh::addressed::Addressed::Here(
+                    rho_sdk::SessionId::from_string("child").unwrap(),
+                )),
                 starter: starter_id.clone(),
                 session: std::sync::Weak::new(),
             });

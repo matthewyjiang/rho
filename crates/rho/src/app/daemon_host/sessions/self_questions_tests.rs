@@ -52,9 +52,7 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
     ] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(
-                JobStore::open_for_tests(home.path()).unwrap(),
-            )),
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
             ScriptedForge::new(),
         );
@@ -71,7 +69,7 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
         sessions.jobs.register(record).unwrap();
         sessions.jobs.owe_word(
             &job,
-            &sessions.jobs.here().address(&rho_sdk::SessionId::new()),
+            &crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new()),
         );
         sessions
             .jobs

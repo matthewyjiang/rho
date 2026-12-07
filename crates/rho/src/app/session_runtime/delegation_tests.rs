@@ -524,7 +524,7 @@ async fn rejected_boundary_restores_terminal_results() {
             .take()
             .notices
             .into_iter()
-            .map(|notice| notice.session.session.to_string())
+            .map(|notice| notice.session.id().to_owned())
             .collect::<Vec<_>>(),
     );
     assert_eq!(
@@ -570,7 +570,7 @@ async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
         .take()
         .notices
         .into_iter()
-        .map(|notice| (notice.session.session.to_string(), notice.name))
+        .map(|notice| (notice.session.id().to_owned(), notice.name))
         .collect();
     assert_eq!(
         peers,

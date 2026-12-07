@@ -43,9 +43,7 @@ fn told(session: &LoadedSession) -> Vec<wire::SessionBrowser> {
 async fn a_sessions_browser_changes_reach_its_clients() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(
-            JobStore::open_for_tests(home.path()).unwrap(),
-        )),
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
         home.path(),
         ScriptedForge::new(),
     );

@@ -125,18 +125,13 @@ pub(super) struct JobRecords {
 }
 
 impl JobRecords {
-    /// Opens the records of `here`, the daemon, in its `state_dir`, for a
-    /// daemon that started as `startup` says. Opening rewrites the records
-    /// of turns an earlier daemon left open, and clears the marks of the
-    /// turns a restart interrupted, so it takes the daemon lock, which
-    /// guards that directory, as proof the caller holds it.
-    pub(super) fn open(
-        _held: &DaemonLock,
-        state_dir: &Path,
-        here: crate::app::mesh::here::Here,
-        startup: Startup,
-    ) -> io::Result<Self> {
-        let store = JobStore::open(state_dir, here)?;
+    /// Opens the records in the daemon's `state_dir`, for a daemon that
+    /// started as `startup` says. Opening rewrites the records of turns an
+    /// earlier daemon left open, and clears the marks of the turns a restart
+    /// interrupted, so it takes the daemon lock, which guards that
+    /// directory, as proof the caller holds it.
+    pub(super) fn open(_held: &DaemonLock, state_dir: &Path, startup: Startup) -> io::Result<Self> {
+        let store = JobStore::open(state_dir)?;
         let jobs = JobRegistry::open(store);
         // Taken at every start, so only the daemon a restart re-executed
         // continues what that restart interrupted, and only once.
