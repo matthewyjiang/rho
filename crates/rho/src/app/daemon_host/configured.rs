@@ -50,6 +50,49 @@ pub(super) fn hooks(params: HooksListParams) -> Result<HooksListResponse, RpcErr
     )))
 }
 
+/// Where a `rho/plugins/*` or `rho/agents/*` request acts: the directory a
+/// session would open in, the daemon user's home standing in for an absent
+/// workspace, and the project trust the client grants.
+pub(super) struct Place {
+    pub(super) cwd: PathBuf,
+    /// Whether the params named the workspace `cwd` is, rather than the
+    /// home standing in for one.
+    pub(super) workspace: bool,
+    pub(super) home: Option<PathBuf>,
+    pub(super) trusts: ProjectTrusts,
+}
+
+impl Place {
+    pub(super) fn parse(
+        workspace: Option<&Path>,
+        environment: &ClientEnvironment,
+    ) -> Result<Self, RpcError> {
+        let (workspace, trusts) = parse(workspace, environment)?;
+        let home = crate::paths::home_dir();
+        let cwd = workspace
+            .clone()
+            .or_else(|| home.clone())
+            .ok_or_else(no_home)?;
+        Ok(Self {
+            cwd,
+            workspace: workspace.is_some(),
+            home,
+            trusts,
+        })
+    }
+
+    pub(super) fn home(&self) -> Result<&Path, RpcError> {
+        self.home.as_deref().ok_or_else(no_home)
+    }
+}
+
+fn no_home() -> RpcError {
+    RpcError::new(
+        ErrorCode::InternalError,
+        "could not determine the daemon user's home directory",
+    )
+}
+
 /// The workspace a session would open in, parsed as `rho/session/new`
 /// parses its `cwd`, and the project trust `environment` grants a session.
 pub(super) fn parse(

@@ -30,7 +30,7 @@ impl App {
                 return Ok(());
             }
         };
-        use crate::tui::agent_picker::AgentAccess;
+        use crate::agent::AgentAccess;
         let access = AgentAccess::of(entry);
         if access == AgentAccess::ModelOnly {
             self.open_catalog_agent_model_picker(entry);
@@ -498,10 +498,8 @@ impl App {
                 self.reopen_agent_field_picker(AGENT_FIELD_SAVE);
                 self.set_status("agent save conflict");
             }
-            Err(SaveDefinitionError::Write(message)) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not write agent file: {message}"
-                )));
+            Err(error @ (SaveDefinitionError::Write(_) | SaveDefinitionError::Busy)) => {
+                self.insert_entry(&Entry::Error(error.to_string()));
                 self.reopen_agent_field_picker(AGENT_FIELD_SAVE);
                 self.set_status("agent save failed");
             }

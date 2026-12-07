@@ -1,5 +1,227 @@
 {
   "$defs": {
+    "AgentAccess": {
+      "anyOf": [
+        {
+          "const": "editable",
+          "description": "One of the user's files (`~/.rho/agents` or the project's\n`.agents/agents`): [`AGENTS_FILE_SET`] and [`AGENTS_FILE_DELETE`].",
+          "type": "string"
+        },
+        {
+          "const": "model_only",
+          "description": "A plugin agent on rho's runtime: only its model override\n([`AGENTS_MODEL_SET`]).",
+          "type": "string"
+        },
+        {
+          "const": "internal",
+          "description": "An internal agent: only its model override ([`AGENTS_MODEL_SET`]).",
+          "type": "string"
+        },
+        {
+          "const": "read_only",
+          "description": "Nothing: a built-in, shared, or workflow agent, or a plugin agent on\nanother runtime.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What the user may change of an agent, as `/agents` decides it."
+    },
+    "AgentInfo": {
+      "description": "One agent, as the `/agents` detail pane shows it.",
+      "properties": {
+        "accepts_claude_cli": {
+          "description": "An internal agent whose override may name the Claude Code CLI\n([`ModelSelection::ClaudeCli`]). The daemon still offers it only\nwhere it can run the CLI.",
+          "type": "boolean"
+        },
+        "access": {
+          "$ref": "#/$defs/AgentAccess",
+          "description": "What the user may change."
+        },
+        "description": {
+          "type": "string"
+        },
+        "fast": {
+          "description": "Whether it runs in fast mode, override included.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "inherits_claude_config": {
+          "description": "Whether a Claude CLI agent reads the user's own Claude Code\nconfiguration; always false on other runtimes.",
+          "type": "boolean"
+        },
+        "model": {
+          "$ref": "#/$defs/AgentModel",
+          "description": "The model its definition names. An internal agent's is\n[`AgentModelPolicy::Inherit`]: it runs on its override, or else on\nthe conversation model unless [`Self::requires_own_model`]."
+        },
+        "model_override": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentModelOverride"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its `[internal_agents.<id>]` override, when one applies or is\nrefused. An entry for an id rho reserves, such as a built-in agent,\nnever applies and is not listed."
+        },
+        "origin": {
+          "$ref": "#/$defs/AgentOrigin"
+        },
+        "path": {
+          "description": "Its definition file on the daemon's machine; absent for a built-in\nor internal agent, which rho embeds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "description": "The name of the plugin that ships it, for a plugin origin.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "$ref": "#/$defs/AgentPrompt"
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reasoning level it runs at, override included; absent, it\ninherits its starter's."
+        },
+        "requires_own_model": {
+          "description": "An internal agent that runs only on its own override, never on the\nconversation model; it stays off until one is set, and its override\ncannot be cleared through [`AGENTS_MODEL_SET`].",
+          "type": "boolean"
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        },
+        "tools": {
+          "$ref": "#/$defs/AgentTools"
+        }
+      },
+      "required": [
+        "id",
+        "origin",
+        "access",
+        "runtime",
+        "description",
+        "model",
+        "requires_own_model",
+        "accepts_claude_cli",
+        "tools",
+        "fast",
+        "inherits_claude_config",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "AgentModel": {
+      "description": "The model an agent's definition names.",
+      "properties": {
+        "auth": {
+          "description": "The auth profile it pins, such as `xai-oauth`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "The model it names; absent for [`AgentModelPolicy::Inherit`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/AgentModelPolicy"
+        },
+        "provider": {
+          "description": "The provider it pins; absent for [`AgentModelPolicy::Inherit`], on\nanother runtime than rho's, or when the model alone is named.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "policy"
+      ],
+      "type": "object"
+    },
+    "AgentModelOverride": {
+      "description": "An agent's `[internal_agents.<id>]` override.",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/ModelSelection",
+          "description": "The model, as `rho/config/get` reads a model setting: an `@alias`\nmodel keeps its alias."
+        },
+        "problem": {
+          "description": "Why the override cannot apply, such as a Claude CLI model for a\nplugin agent, so a delegated run of the agent fails until it is\nchanged or cleared; absent when it applies.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its reasoning level; absent, the agent's own."
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    },
+    "AgentModelPolicy": {
+      "anyOf": [
+        {
+          "const": "inherit",
+          "description": "Runs on its starter's model.",
+          "type": "string"
+        },
+        {
+          "const": "prefer",
+          "description": "Runs on the named model when its starter can reach it, else on its\nstarter's.",
+          "type": "string"
+        },
+        {
+          "const": "require",
+          "description": "Runs only on the named model.",
+          "type": "string"
+        },
+        {
+          "const": "select",
+          "description": "Runs on the named model; the starter may choose another per call.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How an agent's definition picks its model."
+    },
     "AgentNotForSessions": {
       "description": "The `data` of a [`crate::ErrorCode::AgentNotForSessions`] error: the\nagent a session would run as, whose definition names another runtime\nthan rho's. Open the session with [`super::SessionNewQuery::runtime`]\nset to `runtime` instead, which runs that runtime's built-in agent.",
       "properties": {
@@ -17,6 +239,93 @@
         "runtime"
       ],
       "type": "object"
+    },
+    "AgentOrigin": {
+      "anyOf": [
+        {
+          "const": "internal",
+          "description": "Reserved agents rho runs itself, such as the advisor and the\nsession titler; no file defines them.",
+          "type": "string"
+        },
+        {
+          "const": "built_in",
+          "description": "Agents rho ships.",
+          "type": "string"
+        },
+        {
+          "const": "user_plugin",
+          "description": "An enabled user plugin (`~/.agents/plugins`).",
+          "type": "string"
+        },
+        {
+          "const": "project_plugin",
+          "description": "An enabled plugin of the workspace's project the client trusts.",
+          "type": "string"
+        },
+        {
+          "const": "agents_home",
+          "description": "`~/.agents/agents`, shared with other agent harnesses.",
+          "type": "string"
+        },
+        {
+          "const": "rho_home",
+          "description": "`~/.rho/agents`.",
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "A `.agents/agents` of the workspace's project the client trusts.",
+          "type": "string"
+        },
+        {
+          "const": "workflow",
+          "description": "Beside a workflow entry; only a workflow's plan loads these.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where an agent's definition comes from, which also orders precedence."
+    },
+    "AgentPrompt": {
+      "description": "An agent's prompt.",
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/AgentPromptPolicy"
+        },
+        "text": {
+          "description": "The prompt body; may be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy",
+        "text"
+      ],
+      "type": "object"
+    },
+    "AgentPromptPolicy": {
+      "anyOf": [
+        {
+          "const": "extend",
+          "description": "Appended to the system prompt.",
+          "type": "string"
+        },
+        {
+          "const": "replace",
+          "description": "Replaces the system prompt.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How an agent's prompt combines with rho's system prompt."
     },
     "AgentRuntime": {
       "anyOf": [
@@ -42,6 +351,317 @@
         }
       ],
       "description": "What runs a session's turns. On the wire it is the `runtime:` an agent\ndefinition names. Protocol minors may add values."
+    },
+    "AgentTools": {
+      "anyOf": [
+        {
+          "description": "Every tool of its runtime (`tools: all`).",
+          "properties": {
+            "type": {
+              "const": "all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only `names`, as its definition spells them; none when empty.",
+          "properties": {
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "only",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "names"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The tools an agent may use."
+    },
+    "AgentsFileDeleteParams": {
+      "description": "Params of [`AGENTS_FILE_DELETE`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "As [`AgentsModelSetParams::environment`]."
+        },
+        "id": {
+          "description": "The agent, by [`AgentInfo::id`]; it must be\n[`AgentAccess::Editable`], else\n[`crate::ErrorCode::AgentNotEditable`].",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The revision the client last read; a stale one is\n[`crate::ErrorCode::ConfigConflict`]. Absent, the file is deleted\nwhatever it holds, as `/agents` deletes it."
+        },
+        "workspace": {
+          "description": "As [`AgentsModelSetParams::workspace`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "AgentsFileDeleteResponse": {
+      "description": "Result of [`AGENTS_FILE_DELETE`].",
+      "properties": {
+        "path": {
+          "description": "The file deleted.",
+          "type": "string"
+        },
+        "revealed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The origin of the definition of the same id that now applies, which\nthe deleted file shadowed; absent when the id is gone."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "AgentsFileGetParams": {
+      "description": "Params of [`AGENTS_FILE_GET`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "As [`AgentsModelSetParams::environment`]."
+        },
+        "id": {
+          "description": "The agent, by [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "workspace": {
+          "description": "As [`AgentsModelSetParams::workspace`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "AgentsFileGetResponse": {
+      "description": "Result of [`AGENTS_FILE_GET`].",
+      "properties": {
+        "path": {
+          "description": "The file; absent for a built-in agent, whose text rho embeds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Send it with the next [`AGENTS_FILE_SET`] or [`AGENTS_FILE_DELETE`].\nIt changes with any byte of the file."
+        },
+        "text": {
+          "description": "The file's whole text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "AgentsFileSetParams": {
+      "description": "Params of [`AGENTS_FILE_SET`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "As [`AgentsModelSetParams::environment`]."
+        },
+        "id": {
+          "description": "The agent, by [`AgentInfo::id`]; it must be\n[`AgentAccess::Editable`], else\n[`crate::ErrorCode::AgentNotEditable`].",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The revision the text replaces. A stale one, or another rho process\nholding the file's edit lock, is\n[`crate::ErrorCode::ConfigConflict`]."
+        },
+        "text": {
+          "description": "The file's new text. Text that does not parse, defines another id,\nor fails the editor's checks (a description, a body for a replaced\nprompt, fast mode only where the model serves it, a tool for an\nAntigravity agent) is refused with\n[`crate::ErrorCode::AgentInvalid`] naming the problem.",
+          "type": "string"
+        },
+        "workspace": {
+          "description": "As [`AgentsModelSetParams::workspace`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "AgentsFileSetResponse": {
+      "description": "Result of [`AGENTS_FILE_SET`].",
+      "properties": {
+        "path": {
+          "description": "The file written.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The file's revision with the new text."
+        }
+      },
+      "required": [
+        "path",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "AgentsListParams": {
+      "description": "Params of [`AGENTS_LIST`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_AGENTS`\ndecides whether the project's agent files load, and\n`RHO_TRUST_PROJECT_PLUGINS` whether its plugins' agents do, as for a\nsession that client opens. Absent, neither does."
+        },
+        "workspace": {
+          "description": "The directory a session would open in, whose project's agents are\nlisted with the user's. Absent, the daemon user's home directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentsListResponse": {
+      "description": "Result of [`AGENTS_LIST`].",
+      "properties": {
+        "agents": {
+          "description": "Every agent, highest precedence origin first: workflow, project,\n`~/.rho/agents`, `~/.agents/agents`, project plugins, user plugins,\nbuilt-in, internal; by id within an origin.",
+          "items": {
+            "$ref": "#/$defs/AgentInfo"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "The definition files discovery skipped, in load order. The id a\nskipped file claims stays unavailable from its tier down, so a\nlower tier's agent of that id is not listed either.",
+          "items": {
+            "$ref": "#/$defs/SkippedAgentFile"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agents",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "AgentsModelSetParams": {
+      "description": "Params of [`AGENTS_MODEL_SET`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment, whose project trust decides the\nagent the id names, as for [`AGENTS_LIST`]."
+        },
+        "id": {
+          "description": "The agent, by [`AgentInfo::id`].",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The model to run it on. A Claude CLI model is refused with\n[`crate::ErrorCode::InvalidParams`] unless the agent\n[`AgentInfo::accepts_claude_cli`]. A Rho model keeps the override's\nauth while its provider stays, else takes the provider's default, as\n`rho/config/set` does. Absent clears the override, so the agent runs\non the model its definition names, or an internal agent on the\nconversation model; refused with\n[`crate::ErrorCode::InvalidParams`] for an agent that\n[`AgentInfo::requires_own_model`]."
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The override's reasoning level, fitted to the levels the model\ntakes, and dropped for a model that takes none. Absent, the agent's\nown. Only with a model."
+        },
+        "workspace": {
+          "description": "The directory a session would open in, which decides the agent the\nid names. Absent, the daemon user's home directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "AgentsModelSetResponse": {
+      "description": "Result of [`AGENTS_MODEL_SET`].",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentInfo",
+          "description": "The agent as [`AGENTS_LIST`] now lists it."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
     },
     "AnswerStop": {
       "anyOf": [
@@ -18604,6 +19224,31 @@
       ],
       "type": "object"
     },
+    "SkippedAgentFile": {
+      "description": "A definition file discovery skipped.",
+      "properties": {
+        "field": {
+          "description": "The frontmatter field at fault, when one is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Why it was skipped.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The file, or the agent directory that could not be read.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "message"
+      ],
+      "type": "object"
+    },
     "SkippedHooksFile": {
       "description": "A hooks file the session did not load because it does not trust the\nproject.",
       "properties": {
@@ -21021,11 +21666,20 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "errors": {
+    "-32086": {
+      "name": "AgentInvalid"
+    },
+    "-32056": {
+      "name": "AgentNotEditable"
+    },
     "-32034": {
       "data": {
         "$ref": "#/$defs/AgentNotForSessions"
       },
       "name": "AgentNotForSessions"
+    },
+    "-32060": {
+      "name": "AgentNotFound"
     },
     "-32058": {
       "name": "BridgeNotSetUp"
@@ -21191,6 +21845,46 @@
     }
   },
   "methods": {
+    "rho/agents/file/delete": {
+      "params": {
+        "$ref": "#/$defs/AgentsFileDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsFileDeleteResponse"
+      }
+    },
+    "rho/agents/file/get": {
+      "params": {
+        "$ref": "#/$defs/AgentsFileGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsFileGetResponse"
+      }
+    },
+    "rho/agents/file/set": {
+      "params": {
+        "$ref": "#/$defs/AgentsFileSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsFileSetResponse"
+      }
+    },
+    "rho/agents/list": {
+      "params": {
+        "$ref": "#/$defs/AgentsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsListResponse"
+      }
+    },
+    "rho/agents/model/set": {
+      "params": {
+        "$ref": "#/$defs/AgentsModelSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsModelSetResponse"
+      }
+    },
     "rho/auth/choose_store": {
       "params": {
         "$ref": "#/$defs/AuthChooseStoreParams"

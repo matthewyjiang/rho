@@ -2,8 +2,27 @@
 //! name order, so two changes that each add one merge cleanly: a list
 //! rustfmt wraps rewraps whole at one more name.
 
+pub use crate::methods::AgentAccess;
+pub use crate::methods::AgentInfo;
+pub use crate::methods::AgentModel;
+pub use crate::methods::AgentModelOverride;
+pub use crate::methods::AgentModelPolicy;
 pub use crate::methods::AgentNotForSessions;
+pub use crate::methods::AgentOrigin;
+pub use crate::methods::AgentPrompt;
+pub use crate::methods::AgentPromptPolicy;
 pub use crate::methods::AgentRuntime;
+pub use crate::methods::AgentTools;
+pub use crate::methods::AgentsFileDeleteParams;
+pub use crate::methods::AgentsFileDeleteResponse;
+pub use crate::methods::AgentsFileGetParams;
+pub use crate::methods::AgentsFileGetResponse;
+pub use crate::methods::AgentsFileSetParams;
+pub use crate::methods::AgentsFileSetResponse;
+pub use crate::methods::AgentsListParams;
+pub use crate::methods::AgentsListResponse;
+pub use crate::methods::AgentsModelSetParams;
+pub use crate::methods::AgentsModelSetResponse;
 pub use crate::methods::AnswerStop;
 pub use crate::methods::Applies;
 pub use crate::methods::ApprovalAsk;
@@ -592,6 +611,7 @@ pub use crate::methods::SetupModel;
 pub use crate::methods::ShellInputLimit;
 pub use crate::methods::SignIn;
 pub use crate::methods::SignInMethod;
+pub use crate::methods::SkippedAgentFile;
 pub use crate::methods::SkippedHooksFile;
 pub use crate::methods::StartedSessionDefaults;
 pub use crate::methods::StatusParams;
@@ -659,6 +679,11 @@ pub use crate::methods::WorktreePruneParams;
 pub use crate::methods::WorktreePruneResponse;
 pub use crate::methods::WorktreeReport;
 pub use crate::methods::WorktreeVerdict;
+pub use crate::methods::AGENTS_FILE_DELETE;
+pub use crate::methods::AGENTS_FILE_GET;
+pub use crate::methods::AGENTS_FILE_SET;
+pub use crate::methods::AGENTS_LIST;
+pub use crate::methods::AGENTS_MODEL_SET;
 pub use crate::methods::BROWSER_CLOSE;
 pub use crate::methods::BROWSER_CONTROL;
 pub use crate::methods::BROWSER_CURSOR;

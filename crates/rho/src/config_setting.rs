@@ -210,6 +210,14 @@ pub(crate) struct ConfigError {
 }
 
 impl ConfigError {
+    /// A problem of no one setting.
+    pub(crate) fn unkeyed(message: impl Into<String>) -> Self {
+        Self {
+            key: None,
+            message: message.into(),
+        }
+    }
+
     pub(crate) fn at(key: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             key: Some(key.into()),

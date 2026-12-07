@@ -145,6 +145,12 @@ fn needed_by(method: &str) -> Option<ClientCapability> {
 /// comment gives the reason for the entries under it, up to the next
 /// comment; an entry whose reason differs from its neighbours' gets its own.
 const NEEDS_ANSWER: &[&str] = &[
+    // An agent definition sets the prompt and tools of every later run of
+    // the agent, and an override picks the model it sends its context to,
+    // so a model must not choose them for itself.
+    AGENTS_FILE_DELETE,
+    AGENTS_FILE_SET,
+    AGENTS_MODEL_SET,
     // Driving a session's browser acts for the person watching it; watching
     // stays open.
     BROWSER_CLOSE,

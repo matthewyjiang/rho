@@ -81,6 +81,11 @@ pub(crate) enum ServiceCall {
     WriteHooksFile(HooksFileSetParams),
     GetHooksConfig(HooksConfigGetParams),
     SetHooksConfig(HooksConfigSetParams),
+    ListAgents(AgentsListParams),
+    SetAgentModel(AgentsModelSetParams),
+    ReadAgentFile(AgentsFileGetParams),
+    WriteAgentFile(AgentsFileSetParams),
+    DeleteAgentFile(AgentsFileDeleteParams),
     ListPlugins(PluginsListParams),
     InstallPlugin(PluginsInstallParams),
     UpdatePlugins(PluginsUpdateParams),
@@ -238,6 +243,13 @@ impl ServiceCall {
             HOOKS_FILE_SET => decode_params::<HooksFileSet>(params).map(Self::WriteHooksFile),
             HOOKS_CONFIG_GET => decode_params::<HooksConfigGet>(params).map(Self::GetHooksConfig),
             HOOKS_CONFIG_SET => decode_params::<HooksConfigSet>(params).map(Self::SetHooksConfig),
+            AGENTS_LIST => decode_params::<AgentsList>(params).map(Self::ListAgents),
+            AGENTS_MODEL_SET => decode_params::<AgentsModelSet>(params).map(Self::SetAgentModel),
+            AGENTS_FILE_GET => decode_params::<AgentsFileGet>(params).map(Self::ReadAgentFile),
+            AGENTS_FILE_SET => decode_params::<AgentsFileSet>(params).map(Self::WriteAgentFile),
+            AGENTS_FILE_DELETE => {
+                decode_params::<AgentsFileDelete>(params).map(Self::DeleteAgentFile)
+            }
             PLUGINS_LIST => decode_params::<PluginsList>(params).map(Self::ListPlugins),
             PLUGINS_INSTALL => decode_params::<PluginsInstall>(params).map(Self::InstallPlugin),
             PLUGINS_UPDATE => decode_params::<PluginsUpdate>(params).map(Self::UpdatePlugins),
@@ -335,6 +347,11 @@ impl ServiceCall {
             | Self::WriteHooksFile(_)
             | Self::GetHooksConfig(_)
             | Self::SetHooksConfig(_)
+            | Self::ListAgents(_)
+            | Self::SetAgentModel(_)
+            | Self::ReadAgentFile(_)
+            | Self::WriteAgentFile(_)
+            | Self::DeleteAgentFile(_)
             | Self::ListPlugins(_)
             | Self::InstallPlugin(_)
             | Self::UpdatePlugins(_)
@@ -441,6 +458,11 @@ impl ServiceCall {
             | Self::WriteHooksFile(_)
             | Self::GetHooksConfig(_)
             | Self::SetHooksConfig(_)
+            | Self::ListAgents(_)
+            | Self::SetAgentModel(_)
+            | Self::ReadAgentFile(_)
+            | Self::WriteAgentFile(_)
+            | Self::DeleteAgentFile(_)
             | Self::ListPlugins(_)
             | Self::InstallPlugin(_)
             | Self::UpdatePlugins(_)
@@ -642,6 +664,21 @@ impl ServiceCall {
             }
             Self::SetHooksConfig(params) => {
                 encode_result::<HooksConfigSet>(&service.write_hooks_config(params).await?)
+            }
+            Self::ListAgents(params) => {
+                encode_result::<AgentsList>(&service.list_agents(params).await?)
+            }
+            Self::SetAgentModel(params) => {
+                encode_result::<AgentsModelSet>(&service.set_agent_model(params).await?)
+            }
+            Self::ReadAgentFile(params) => {
+                encode_result::<AgentsFileGet>(&service.read_agent_file(params).await?)
+            }
+            Self::WriteAgentFile(params) => {
+                encode_result::<AgentsFileSet>(&service.write_agent_file(params).await?)
+            }
+            Self::DeleteAgentFile(params) => {
+                encode_result::<AgentsFileDelete>(&service.delete_agent_file(params).await?)
             }
             Self::ListPlugins(params) => {
                 encode_result::<PluginsList>(&service.list_plugins(params).await?)

@@ -89,6 +89,11 @@
 //! | [`HOOKS_FILE_SET`] | [`HooksFileSetParams`] | [`HooksFileSetResponse`] |
 //! | [`HOOKS_CONFIG_GET`] | [`HooksConfigGetParams`] | [`HooksConfigGetResponse`] |
 //! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
+//! | [`AGENTS_LIST`] | [`AgentsListParams`] | [`AgentsListResponse`] |
+//! | [`AGENTS_MODEL_SET`] | [`AgentsModelSetParams`] | [`AgentsModelSetResponse`] |
+//! | [`AGENTS_FILE_GET`] | [`AgentsFileGetParams`] | [`AgentsFileGetResponse`] |
+//! | [`AGENTS_FILE_SET`] | [`AgentsFileSetParams`] | [`AgentsFileSetResponse`] |
+//! | [`AGENTS_FILE_DELETE`] | [`AgentsFileDeleteParams`] | [`AgentsFileDeleteResponse`] |
 //! | [`PLUGINS_LIST`] | [`PluginsListParams`] | [`PluginsListResponse`] |
 //! | [`PLUGINS_INSTALL`] | [`PluginsInstallParams`] | [`PluginsInstallResponse`] |
 //! | [`PLUGINS_UPDATE`] | [`PluginsUpdateParams`] | [`PluginsUpdateResponse`] |
@@ -143,6 +148,7 @@
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Serialize};
 
+mod agents;
 mod auth;
 mod background;
 mod browser;
@@ -198,6 +204,7 @@ mod tool_output;
 mod tree;
 mod worktree;
 
+pub use agents::*;
 pub use auth::*;
 pub use background::*;
 pub use browser::*;
@@ -642,6 +649,11 @@ protocol! {
         HooksFileSet = HOOKS_FILE_SET: HooksFileSetParams => HooksFileSetResponse,
         HooksConfigGet = HOOKS_CONFIG_GET: HooksConfigGetParams => HooksConfigGetResponse,
         HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
+        AgentsList = AGENTS_LIST: AgentsListParams => AgentsListResponse,
+        AgentsModelSet = AGENTS_MODEL_SET: AgentsModelSetParams => AgentsModelSetResponse,
+        AgentsFileGet = AGENTS_FILE_GET: AgentsFileGetParams => AgentsFileGetResponse,
+        AgentsFileSet = AGENTS_FILE_SET: AgentsFileSetParams => AgentsFileSetResponse,
+        AgentsFileDelete = AGENTS_FILE_DELETE: AgentsFileDeleteParams => AgentsFileDeleteResponse,
         PluginsList = PLUGINS_LIST: PluginsListParams => PluginsListResponse,
         PluginsInstall = PLUGINS_INSTALL: PluginsInstallParams => PluginsInstallResponse,
         PluginsUpdate = PLUGINS_UPDATE: PluginsUpdateParams => PluginsUpdateResponse,

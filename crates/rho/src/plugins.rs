@@ -486,7 +486,7 @@ fn load_candidate(
     };
 
     let agents = if components.loads_agents() {
-        agents::discover_plugin_agents(&root, &mut problems)
+        agents::discover_plugin_agents(&manifest.name, &root, &mut problems)
     } else {
         None
     };

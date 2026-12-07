@@ -605,6 +605,7 @@ fn plugin_agents_load_contained_files_only() {
         discovery.agents,
         super::PluginAgentTiers {
             user: vec![super::PluginAgentFiles {
+                plugin: "agentic".into(),
                 files: vec![agents_dir.join("inside-agent.md")],
             }],
             project: Vec::new(),

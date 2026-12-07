@@ -539,7 +539,8 @@ impl AgentDefinition {
         }
     }
 
-    fn tool_names(&self) -> Vec<String> {
+    /// The tools the definition names; none for Rho's `all`.
+    pub(crate) fn tool_names(&self) -> Vec<String> {
         match &self.runtime {
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::All,
@@ -699,13 +700,38 @@ pub(crate) fn save_definition(
     original_contents: &str,
 ) -> Result<String, SaveDefinitionError> {
     let contents = canonical_definition_contents(draft, path)?;
+    replace_agent_file(path, &contents, |current| current == original_contents)?;
+    Ok(contents)
+}
+
+/// Replaces the agent file at `path` with `contents`, under its edit lock,
+/// when `unchanged` accepts what the file holds now (empty when missing).
+/// Refuses a destination that is a symlink or not a regular file.
+pub(super) fn replace_agent_file(
+    path: &Path,
+    contents: &str,
+    unchanged: impl FnOnce(&str) -> bool,
+) -> Result<(), SaveDefinitionError> {
     let _lock = acquire_agent_file_lock(path)?;
     let current = read_current_agent_file(path)?.unwrap_or_default();
-    if current != original_contents {
+    if !unchanged(&current) {
         return Err(SaveDefinitionError::Conflict);
     }
-    write_agent_file(path, contents.as_bytes())?;
-    Ok(contents)
+    write_agent_file(path, contents.as_bytes())
+}
+
+/// Removes the agent file at `path`, under its edit lock, when `unchanged`
+/// accepts what it holds now.
+pub(super) fn remove_agent_file(
+    path: &Path,
+    unchanged: impl FnOnce(&str) -> bool,
+) -> Result<(), SaveDefinitionError> {
+    let _lock = acquire_agent_file_lock(path)?;
+    let current = read_current_agent_file(path)?.unwrap_or_default();
+    if !unchanged(&current) {
+        return Err(SaveDefinitionError::Conflict);
+    }
+    fs::remove_file(path).map_err(|error| SaveDefinitionError::Write(error.to_string()))
 }
 
 pub(super) fn canonical_definition_contents(
@@ -721,7 +747,10 @@ pub(super) fn canonical_definition_contents(
 
 /// Share the stable instruction-file sidecar lock with other local editors.
 pub(super) fn acquire_agent_file_lock(path: &Path) -> Result<EditFileLock, SaveDefinitionError> {
-    acquire_edit_lock(path).map_err(|error| SaveDefinitionError::Write(error.to_string()))
+    acquire_edit_lock(path).map_err(|error| match error.kind() {
+        io::ErrorKind::WouldBlock => SaveDefinitionError::Busy,
+        _ => SaveDefinitionError::Write(error.to_string()),
+    })
 }
 
 pub(super) fn read_current_agent_file(path: &Path) -> Result<Option<String>, SaveDefinitionError> {
@@ -751,6 +780,8 @@ pub(super) fn write_agent_file(path: &Path, contents: &[u8]) -> Result<(), SaveD
 pub(crate) enum SaveDefinitionError {
     Validation(String),
     Conflict,
+    /// Another rho process holds the file's edit lock.
+    Busy,
     Write(String),
 }
 
@@ -759,6 +790,10 @@ impl std::fmt::Display for SaveDefinitionError {
         match self {
             Self::Validation(message) => write!(formatter, "agent validation failed: {message}"),
             Self::Conflict => write!(formatter, "agent file changed since editing began"),
+            Self::Busy => write!(
+                formatter,
+                "could not write agent file: another rho process is editing it"
+            ),
             Self::Write(message) => write!(formatter, "could not write agent file: {message}"),
         }
     }

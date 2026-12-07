@@ -239,13 +239,22 @@ pub(crate) fn carry_internal_agent_reasoning(
     selection: &InternalAgentModelConfig,
     previous: Option<&InternalAgentModelConfig>,
 ) -> Option<ReasoningLevel> {
+    fit_internal_agent_reasoning(selection, previous.and_then(|prev| prev.reasoning))
+}
+
+/// Reasoning override to store for `selection` when `requested` is asked
+/// for: fitted to the levels the selection takes, and `None` when it takes
+/// none or nothing was asked.
+pub(crate) fn fit_internal_agent_reasoning(
+    selection: &InternalAgentModelConfig,
+    requested: Option<ReasoningLevel>,
+) -> Option<ReasoningLevel> {
     let capabilities = internal_agent_reasoning_capabilities(selection);
     if capabilities == ReasoningCapabilities::NotConfigurable {
         return None;
     }
-    let requested = previous.and_then(|prev| prev.reasoning)?;
     capabilities
-        .resolve(requested, ReasoningRequestSource::PersistedOrDefault)
+        .resolve(requested?, ReasoningRequestSource::PersistedOrDefault)
         .effective()
 }
 

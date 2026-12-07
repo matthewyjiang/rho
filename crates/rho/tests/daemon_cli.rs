@@ -146,6 +146,8 @@ mod child_delivery;
 #[path = "support/daemon_ended_background.rs"]
 mod ended_background;
 
+#[path = "support/daemon_agents.rs"]
+mod agents;
 #[path = "support/daemon_config.rs"]
 mod config;
 #[path = "support/daemon_config_tables.rs"]

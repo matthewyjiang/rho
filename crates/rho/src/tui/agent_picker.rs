@@ -1,7 +1,7 @@
 use crate::{
     agent::{
-        effective_internal_agent_reasoning, internal_agent_accepts_claude_runtime,
-        internal_agent_requires_model, AgentCatalog, AgentCatalogEntry, AgentOrigin,
+        configured_model::{self, check_override_change, OverrideChange, OverrideState},
+        internal_agent_requires_model, AgentAccess, AgentCatalog, AgentCatalogEntry, AgentOrigin,
         AgentRuntimeSpec, ModelPolicy, ModelSelection, PromptPolicy,
     },
     config::{InternalAgentModelConfig, InternalAgentTarget},
@@ -119,38 +119,9 @@ pub(super) fn agent_picker(catalog: AgentCatalog, models: AgentModelView<'_>) ->
         })
 }
 
-/// What the user may do with an agent. One source of truth for the nav
-/// section, the Enter verb, and the origin markers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AgentAccess {
-    Editable,
-    Internal,
-    /// A read-only file whose model the user may still pick in `/agents`,
-    /// stored as an `[internal_agents.<id>]` override.
-    ModelOnly,
-    ReadOnly,
-}
-
+/// How `/agents` shows each [`AgentAccess`]: the nav marker, the Enter
+/// verb, and the detail tag.
 impl AgentAccess {
-    pub(super) fn of(entry: &AgentCatalogEntry) -> Self {
-        match entry.metadata.origin {
-            AgentOrigin::RhoHome | AgentOrigin::Project => Self::Editable,
-            AgentOrigin::Internal => Self::Internal,
-            // Only Rho agents take a model override at bind.
-            AgentOrigin::UserPlugin | AgentOrigin::ProjectPlugin => {
-                match entry.definition.runtime {
-                    AgentRuntimeSpec::Rho { .. } => Self::ModelOnly,
-                    AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
-                        Self::ReadOnly
-                    }
-                }
-            }
-            AgentOrigin::BuiltIn | AgentOrigin::AgentsHome | AgentOrigin::Workflow => {
-                Self::ReadOnly
-            }
-        }
-    }
-
     fn selection_verb(self) -> &'static str {
         match self {
             Self::Editable => "edit",
@@ -271,55 +242,38 @@ struct ModelFields {
 
 fn agent_model_fields(entry: &AgentCatalogEntry, models: &AgentModelView<'_>) -> ModelFields {
     let definition = &entry.definition;
-    if entry.metadata.origin == AgentOrigin::Internal {
-        return internal_agent_model_fields(entry, models);
-    }
-    let file_policy = definition.model_policy();
-    let configured = match crate::agent::configured_model(definition, models.internal_agents) {
-        Ok(configured) => configured,
-        // Bind refuses this agent until the entry goes, so say so here.
-        Err(_) => {
-            let reference = models
-                .internal_agents
-                .get(definition.id.as_str())
-                .map_or_else(String::new, InternalAgentModelConfig::display_reference);
-            return ModelFields {
-                model: DetailField::new("Model", reference, DetailTone::Warning)
-                    .with_note(format!("[internal_agents.{}] cannot apply", definition.id)),
-                reasoning: reasoning_field(definition.reasoning()),
-                fast: definition.fast(),
-            };
+    let state = configured_model::model_state(entry, models.internal_agents);
+    let model = match &state.entry {
+        OverrideState::Internal(configured) => {
+            internal_agent_model_field(definition.id.as_str(), *configured, models)
         }
-    };
-    let (policy, reasoning) = crate::agent::effective_rho_model(
-        &file_policy,
-        definition.reasoning(),
-        configured.as_ref(),
-    );
-    let model = model_policy_field(policy);
-    ModelFields {
+        // Bind refuses this agent until the entry goes, so say so here.
+        OverrideState::Refused {
+            entry: configured, ..
+        } => DetailField::new("Model", configured.display_reference(), DetailTone::Warning)
+            .with_note(format!("[internal_agents.{}] cannot apply", definition.id)),
+        OverrideState::Declared => model_policy_field(&definition.model_policy()),
         // Only plugin agents get the set/clear picker; for a file the user
         // can edit, name the entry that wins over its model.
-        model: match (configured.is_some(), entry.metadata.origin.is_plugin()) {
-            (true, true) => model.with_note("override"),
-            (true, false) => {
-                model.with_note(format!("override from [internal_agents.{}]", definition.id))
-            }
-            (false, _) => model,
-        },
-        reasoning: reasoning_field(reasoning),
-        fast: policy.selection().is_some_and(|selection| selection.fast),
+        OverrideState::Applies { policy, .. } if entry.metadata.origin.is_plugin() => {
+            model_policy_field(policy).with_note("override")
+        }
+        OverrideState::Applies { policy, .. } => model_policy_field(policy)
+            .with_note(format!("override from [internal_agents.{}]", definition.id)),
+    };
+    ModelFields {
+        model,
+        reasoning: reasoning_field(state.reasoning),
+        fast: state.fast,
     }
 }
 
-fn internal_agent_model_fields(
-    entry: &AgentCatalogEntry,
+fn internal_agent_model_field(
+    id: &str,
+    configured: Option<&InternalAgentModelConfig>,
     models: &AgentModelView<'_>,
-) -> ModelFields {
-    let definition = &entry.definition;
-    let id = definition.id.as_str();
-    let configured = models.internal_agents.get(id);
-    let model = match configured {
+) -> DetailField {
+    match configured {
         Some(selection) => {
             DetailField::new("Model", selection.display_reference(), DetailTone::Normal)
                 .with_note("override")
@@ -334,15 +288,6 @@ fn internal_agent_model_fields(
             DetailTone::Muted,
         )
         .with_note("conversation model"),
-    };
-    let reasoning = match configured {
-        Some(selection) => Some(effective_internal_agent_reasoning(id, selection)),
-        None => definition.reasoning(),
-    };
-    ModelFields {
-        model,
-        reasoning: reasoning_field(reasoning),
-        fast: definition.fast(),
     }
 }
 
@@ -432,13 +377,14 @@ pub(super) fn prompt_policy_parts(prompt: &PromptPolicy) -> (&'static str, &str)
     }
 }
 
-/// Whether this agent's picker offers Claude Code.
+/// Whether the picker of agent `id`, whose access is `access`, offers
+/// Claude Code.
 ///
 /// Both halves must hold: the agent has to accept a delegated run, and the
 /// `claude-agent-acp` adapter has to be installed. Offering rows Rho cannot run would
 /// move the failure to the first advisor call.
-fn claude_code_rows_for(id: &str) -> ClaudeCodeRows {
-    if internal_agent_accepts_claude_runtime(id)
+fn claude_code_rows_for(access: AgentAccess, id: &str) -> ClaudeCodeRows {
+    if check_override_change(access, id, OverrideChange::ClaudeCli).is_ok()
         && crate::claude_runtime::executable::resolve(
             &crate::session_environment::Ambient::ThisProcess,
         )
@@ -479,9 +425,14 @@ impl super::App {
     pub(super) fn internal_agent_model_picker(&mut self, target: AgentModelTarget) -> UiPicker {
         self.refresh_available_auths();
         let id = target.id.as_str();
-        let current = match &target.default {
-            AgentModelDefault::Internal => self.internal_agent_picker_model(id),
-            AgentModelDefault::Definition(model) => self.catalog_agent_picker_model(id, model),
+        let (access, current) = match &target.default {
+            AgentModelDefault::Internal => {
+                (AgentAccess::Internal, self.internal_agent_picker_model(id))
+            }
+            AgentModelDefault::Definition(model) => (
+                AgentAccess::ModelOnly,
+                self.catalog_agent_picker_model(id, model),
+            ),
         };
         let scope = self.resolved_model_picker_scope();
         let picker = super::model_picker::internal_agent_model_picker(
@@ -489,7 +440,7 @@ impl super::App {
                 agent_id: id,
                 current: current.current,
                 fallback: current.fallback,
-                claude_code: claude_code_rows_for(id),
+                claude_code: claude_code_rows_for(access, id),
                 favorite_models: &self.info.runtime.favorite_models,
                 available_auths: &self.available_auths,
                 scope,
@@ -503,7 +454,8 @@ impl super::App {
     /// Model shown as selected in an internal agent's picker, and whether the
     /// conversation-model row belongs there.
     fn internal_agent_picker_model(&self, id: &str) -> AgentPickerModel {
-        let requires_model = internal_agent_requires_model(id);
+        let requires_model =
+            check_override_change(AgentAccess::Internal, id, OverrideChange::Clear).is_err();
         match self.info.runtime.internal_agents.get(id) {
             Some(selection) => AgentPickerModel {
                 current: configured_selection(selection),

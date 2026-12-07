@@ -75,6 +75,14 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
 ];
 
+/// The definition file rho embeds for the built-in agent `id`.
+pub(crate) fn builtin_source(id: &str) -> Option<&'static str> {
+    BUILTINS
+        .iter()
+        .find(|(builtin, _)| *builtin == id)
+        .map(|(_, contents)| *contents)
+}
+
 /// Source kind, ordered from lowest to highest discovery precedence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AgentOrigin {
