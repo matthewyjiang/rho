@@ -15,6 +15,7 @@ use crate::{
         daemon_host::jobs::{
             JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
         },
+        mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerNotice},
         pull_requests::ScriptedForge,
     },
@@ -96,13 +97,13 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
             }
         };
         sessions.jobs.set_title(&id, "worker");
-        sessions.jobs.set_reports_to(&id, Some(&starter.id));
+        sessions.jobs.set_reports_to(&id, Some(&starter.address()));
         let pull_requests = sessions.pull_requests.inbox(&session, root.path());
         watch_for_tests(&forge, &pull_requests).await;
         let (end, change) = match child {
             Cancelled => (TurnEnd::Cancelled, WordChange::Keep),
             OwesWord => {
-                sessions.jobs.owe_word(&id, &starter.id);
+                sessions.jobs.owe_word(&id, &starter.address());
                 let answer = WordChange::Answered {
                     answer: "pushed".into(),
                 };
@@ -151,7 +152,7 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
         let again = inbox.take().notices;
 
         let notice = |event| PeerNotice {
-            session: session.to_string(),
+            session: Addressed::Here(session.clone()),
             name: Some("worker".into()),
             event,
         };

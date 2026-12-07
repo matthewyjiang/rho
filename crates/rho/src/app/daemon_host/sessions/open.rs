@@ -66,6 +66,7 @@ use crate::{
         },
         agent_reopen::{self, Instructions},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
+        mesh::addressed::Addressed,
         peer_sessions::PeerInbox,
         prompt_content::PromptContext,
         session_assembly::SignIn,
@@ -608,7 +609,7 @@ async fn open_runtime(
     // client asked. Its file decides on every open, so a reopen keeps them,
     // which a client's setup, never saved, could not: a prompt carries none.
     let starter_report = match (starter, agent.definition().starter_hears) {
-        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(starter)),
+        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(Addressed::Here(starter))),
         (Some(_), StarterHears::TurnEnds) | (None, _) => None,
     };
     let idle_turns = match starter_report {

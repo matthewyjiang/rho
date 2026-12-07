@@ -78,7 +78,9 @@ use super::{
     daemon_client::{Daemon, DaemonError},
 };
 use crate::{
-    app::{peer_sessions::Registration, session_options::OfferedModels},
+    app::{
+        mesh::addressed::Addressed, peer_sessions::Registration, session_options::OfferedModels,
+    },
     daemon::ConnectAs,
 };
 
@@ -578,10 +580,13 @@ impl SessionControl {
         session: &SessionId,
         content: Vec<ContentBlock>,
     ) -> Result<(), ControlError> {
-        let registration = caller
-            .told
-            .as_ref()
-            .map(|inbox| inbox.register(session.as_str()));
+        // Of a session of the daemon this core reaches, the only one it
+        // reaches yet. An id no session has, as an empty one, starts no
+        // turn that would claim it.
+        let registration = caller.told.as_ref().and_then(|inbox| {
+            let session = rho_sdk::SessionId::from_string(session.as_str()).ok()?;
+            Some(inbox.register(Addressed::Here(session)))
+        });
         let mut query = SessionPromptQuery::from(SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
             session: session.clone(),

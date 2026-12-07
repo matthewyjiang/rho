@@ -16,6 +16,7 @@ use crate::{
             JobRegistry, JobStore, QuestionState, SavedQuestion, StarterNotice, TurnEnd,
             TurnRecord, Word, WordChange,
         },
+        mesh::addressed::Addressed,
         pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
@@ -67,7 +68,9 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
         let job = record.id.clone();
         // Its last turn answered without a report, as before a restart.
         sessions.jobs.register(record).unwrap();
-        sessions.jobs.owe_word(&job, &rho_sdk::SessionId::new());
+        sessions
+            .jobs
+            .owe_word(&job, &Addressed::Here(rho_sdk::SessionId::new()));
         sessions
             .jobs
             .start_turn(

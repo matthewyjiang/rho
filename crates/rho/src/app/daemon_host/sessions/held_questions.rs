@@ -114,7 +114,7 @@ impl LoadedSession {
             if self
                 .peer_wake
                 .inbox()
-                .is_some_and(|inbox| inbox.holds_notice_of(asking.id.as_str()))
+                .is_some_and(|inbox| inbox.holds_notice_of(&asking.address()))
             {
                 self.peer_wake.hold_questions(&asking, requests);
                 continue;
@@ -125,8 +125,8 @@ impl LoadedSession {
                 continue;
             };
             let held_by = HeldBy {
-                session: starter.id.clone(),
-                passed_by: Some(self.id.clone()),
+                session: starter.address(),
+                passed_by: Some(self.address()),
             };
             let moved = asking.give_held(
                 &requests,
@@ -144,12 +144,12 @@ impl LoadedSession {
             // whole model turn between two statements.
             for (request, question) in &moved {
                 inbox.tell_held(
-                    asking.id.as_str(),
+                    asking.address(),
                     asking.feed.name(),
                     *request,
                     ask_of(question),
                     Some(PassedUp {
-                        by: holder.to_string(),
+                        by: self.address(),
                         note: note.clone(),
                     }),
                 );

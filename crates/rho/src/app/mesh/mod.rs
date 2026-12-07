@@ -2,4 +2,5 @@
 //! it holds the daemon's own identity (`identity.rs`), which every hello
 //! and status names.
 
+pub(crate) mod addressed;
 pub(super) mod identity;

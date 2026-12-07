@@ -4,7 +4,13 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::JobStore;
-use crate::app::daemon_host::jobs::{JobId, JobRecord, JobState, TurnEnd};
+use crate::app::{
+    daemon_host::jobs::{
+        HeldBy, JobId, JobRecord, JobState, OwedWord, QuestionState, SavedQuestion, TurnEnd,
+        TurnRecord, Word,
+    },
+    mesh::addressed::{here, Addressed},
+};
 
 fn record(state: JobState) -> JobRecord {
     JobRecord {
@@ -117,5 +123,87 @@ fn a_subagent_runs_worktree_and_starter_load_back_as_its_own() {
     assert_eq!(
         sorted(store.load().unwrap()),
         sorted(vec![run, runtime_child])
+    );
+}
+
+// Covers: a record names this daemon's sessions by bare id, as records did
+// before machines could be linked: a file an earlier rho wrote loads with
+// each starter, reporter and question holder as this daemon's session, and
+// the file this rho writes back is the same, so an earlier rho reads it too.
+// A session of another machine keeps its whole address. A miss loses a
+// starter's notice, a reporting session's word or a question's holder
+// across an upgrade or a downgrade.
+// Owner: daemon job store.
+#[test]
+fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let id = JobId::generate();
+    let earlier = serde_json::json!({
+        "id": id,
+        "kind": "session",
+        "session": "worker",
+        "state": "idle",
+        "workspace": "/work",
+        "parent": null,
+        "created_at": 1,
+        "updated_at": 2,
+        "turn": { "id": "turn", "began": true, "starter": "lead" },
+        "word": { "starter": "lead", "word": "working" },
+        "reports_to": "lead",
+        "questions": [{
+            "id": "question",
+            "arguments": {},
+            "ask": "Which color?",
+            "state": "open",
+            "held_by": { "session": "lead", "passed_by": "worker" },
+        }],
+    });
+    let path = home.path().join("jobs").join(format!("{id}.json"));
+    fs::write(&path, serde_json::to_vec(&earlier).unwrap()).unwrap();
+    let mut expected = JobRecord::new_session(
+        id,
+        PathBuf::from("/work"),
+        rho_sdk::SessionId::from_string("worker").unwrap(),
+    );
+    expected.created_at = 1;
+    expected.updated_at = 2;
+    expected.turn = Some(TurnRecord {
+        id: rho_protocol::TurnId::new("turn"),
+        began: true,
+        starter: Some(here("lead")),
+        ..TurnRecord::starting(/*key*/ None)
+    });
+    expected.word = Some(OwedWord {
+        starter: here("lead"),
+        word: Word::Working,
+    });
+    expected.reports_to = Some(here("lead"));
+    expected.questions = vec![SavedQuestion {
+        id: serde_json::from_value(serde_json::json!("question")).unwrap(),
+        arguments: serde_json::json!({}),
+        ask: "Which color?".into(),
+        state: QuestionState::Open {
+            held_by: Some(HeldBy {
+                session: here("lead"),
+                passed_by: Some(here("worker")),
+            }),
+        },
+    }];
+
+    let loaded = store.load().unwrap();
+    store.write(&expected).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut elsewhere = expected.clone();
+    let mac = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+    elsewhere.reports_to = Some(Addressed::There(rho_protocol::SessionAddress::new(
+        mac,
+        rho_protocol::SessionId::new("lead"),
+    )));
+    store.write(&elsewhere).unwrap();
+
+    assert_eq!(
+        (loaded, written, store.load().unwrap()),
+        (vec![expected], earlier, vec![elsewhere])
     );
 }

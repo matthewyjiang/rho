@@ -5,7 +5,10 @@ use tempfile::TempDir;
 
 use super::{Delivered, OwedWord, StarterNotice, Word, WordChange};
 use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord},
+    app::{
+        daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord},
+        mesh::addressed::Addressed,
+    },
     caller_context::CallerContext,
 };
 
@@ -169,7 +172,7 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
     for (name, steps, expected_stops, expected_word) in cases {
         let home = TempDir::new().unwrap();
         let open = || JobRegistry::open(JobStore::open(home.path()).unwrap());
-        let starter = rho_sdk::SessionId::new();
+        let starter = Addressed::Here(rho_sdk::SessionId::new());
         let job = JobRecord::new_session(
             JobId::generate(),
             PathBuf::from("/work"),
@@ -217,7 +220,7 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                 StopDelivered(to) => {
                     let starter = match to {
                         Starter::Its => starter.clone(),
-                        Starter::Another => rho_sdk::SessionId::new(),
+                        Starter::Another => Addressed::Here(rho_sdk::SessionId::new()),
                     };
                     registry.delivered(&id, &Delivered::Stopped { starter });
                 }

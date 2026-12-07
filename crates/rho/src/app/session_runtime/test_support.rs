@@ -22,6 +22,7 @@ use crate::{
     },
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
+        mesh::addressed::Addressed,
         pull_requests::PullRequestInbox,
         session_assembly::BuiltSession,
     },
@@ -228,7 +229,7 @@ pub(in crate::app) async fn reporting_runtime_on(
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: Some(crate::app::starter_report::StarterReport::to(
-            rho_sdk::SessionId::new(),
+            Addressed::Here(rho_sdk::SessionId::new()),
         )),
         idle_turns: super::IdleTurns::Host,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)

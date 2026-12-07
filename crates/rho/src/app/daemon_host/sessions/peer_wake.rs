@@ -75,6 +75,7 @@ use super::{
     LoadedSession, Sessions,
 };
 use crate::app::{
+    mesh::addressed::Addressed,
     peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt},
     session_runtime::SessionRuntime,
     starter_report::{ReportKind, StarterReport},
@@ -111,7 +112,7 @@ struct Holding {
 /// [`PeerWake::owed`]).
 pub(super) struct Owed {
     notice: Expectation,
-    starter: SessionId,
+    starter: Addressed,
     session: Weak<LoadedSession>,
 }
 
@@ -139,7 +140,7 @@ pub(super) enum TurnTells {
 
 impl Owed {
     /// The session whose call started the turn.
-    pub(super) fn starter(&self) -> &SessionId {
+    pub(super) fn starter(&self) -> &Addressed {
         &self.starter
     }
 
@@ -339,7 +340,7 @@ impl PeerWake {
     }
 
     /// The session that started this one, if this one reports to it.
-    pub(super) fn reports_to(&self) -> Option<&SessionId> {
+    pub(super) fn reports_to(&self) -> Option<&Addressed> {
         self.report.as_ref().map(StarterReport::starter)
     }
 
@@ -357,8 +358,8 @@ impl PeerWake {
     pub(super) fn tell_stopped(
         &self,
         name: Option<String>,
-        stop: impl FnOnce() -> Option<(SessionId, String)>,
-        receipt: impl FnOnce(SessionId) -> Receipt,
+        stop: impl FnOnce() -> Option<(Addressed, String)>,
+        receipt: impl FnOnce(Addressed) -> Receipt,
     ) {
         let mut owed = self.owed();
         let Some((starter, answer)) = stop() else {
@@ -402,14 +403,15 @@ impl Sessions {
         key: Option<&IdempotencyKey>,
     ) {
         let key = key.filter(|key| PeerInbox::may_claim(key));
+        let address = session.address();
         // The turn lock comes before `loaded`, never after.
         let loaded = self.loaded();
         let mut claimed = key.and_then(|key| {
             loaded.values().find_map(|loaded| {
-                let notice = loaded.peer_wake.inbox()?.claim(session.id.as_str(), key)?;
+                let notice = loaded.peer_wake.inbox()?.claim(&address, key)?;
                 Some(Owed {
                     notice,
-                    starter: loaded.id.clone(),
+                    starter: loaded.address(),
                     session: Arc::downgrade(loaded),
                 })
             })
@@ -424,10 +426,11 @@ impl Sessions {
                 {
                     self.jobs.owe_word(&session.job, starter);
                 }
-                claimed = loaded.get(starter).and_then(|loaded| {
+                let starter_loaded = starter.local().and_then(|starter| loaded.get(starter));
+                claimed = starter_loaded.and_then(|loaded| {
                     Some(Owed {
-                        notice: loaded.peer_wake.inbox()?.expect(session.id.as_str()),
-                        starter: loaded.id.clone(),
+                        notice: loaded.peer_wake.inbox()?.expect(address.clone()),
+                        starter: starter.clone(),
                         session: Arc::downgrade(loaded),
                     })
                 });
@@ -470,6 +473,7 @@ impl Sessions {
         let Some(inbox) = starter.peer_wake.inbox() else {
             return;
         };
+        let starter_address = starter.address();
         let others: Vec<Arc<LoadedSession>> = self
             .loaded()
             .values()
@@ -480,8 +484,8 @@ impl Sessions {
             let mut owed = session.peer_wake.owed();
             if owed.is_none() {
                 *owed = Some(Owed {
-                    notice: inbox.expect(session.id.as_str()),
-                    starter: starter.id.clone(),
+                    notice: inbox.expect(session.address()),
+                    starter: starter_address.clone(),
                     session: Arc::downgrade(starter),
                 });
             }
@@ -493,7 +497,7 @@ impl Sessions {
             if self.restart_resumes.waits(&session.id) {
                 continue;
             }
-            let ended = match self.jobs.owing(&session.job, &starter.id) {
+            let ended = match self.jobs.owing(&session.job, &starter_address) {
                 Owing::Nothing => false,
                 Owing::Running => {
                     owe_starter(session);
@@ -507,7 +511,7 @@ impl Sessions {
             let owes = self
                 .jobs
                 .word_of(&session.job)
-                .is_some_and(|owed| owed.starter == starter.id);
+                .is_some_and(|owed| owed.starter == starter_address);
             if !owes {
                 continue;
             }
@@ -516,7 +520,7 @@ impl Sessions {
             // it tells as it reports or stops.
             if !ended && session.peer_wake.reports_to().is_some() && !session.nothing_may_wake() {
                 owe_starter(session);
-            } else if let Some(stopped) = self.jobs.stop_word(&session.job, &starter.id) {
+            } else if let Some(stopped) = self.jobs.stop_word(&session.job, &starter_address) {
                 stops.push(stopped);
             }
         }
@@ -528,8 +532,8 @@ impl Sessions {
         };
         let wakes =
             |session: &SessionId| skip(session) || self.pull_requests.keeps_opening(session);
-        ends.extend(self.jobs.untold_ends(&starter.id, skip));
-        stops.extend(self.jobs.stop_words(&starter.id, wakes));
+        ends.extend(self.jobs.untold_ends(&starter_address, skip));
+        stops.extend(self.jobs.stop_words(&starter_address, wakes));
         // Stops first: an end of the same session replaces its stop, as the
         // fuller word, and both receipts run once it is delivered.
         for stopped in stops {
@@ -537,33 +541,33 @@ impl Sessions {
                 &self.jobs,
                 stopped.job,
                 Delivered::Stopped {
-                    starter: starter.id.clone(),
+                    starter: starter_address.clone(),
                 },
             );
             inbox.tell_stopped(
-                stopped.session.as_str(),
+                Addressed::Here(stopped.session),
                 stopped.title,
                 stopped.stop,
                 receipt,
             );
         }
         for end in ends {
-            self.tell_untold(inbox, &starter.id, end);
+            self.tell_untold(inbox, &starter_address, end);
         }
         // Last: a session told anything else here is told that instead.
-        self.tell_restarted(&starter.id, inbox, wakes);
+        self.tell_restarted(&starter_address, inbox, wakes);
     }
 
     /// Tells `inbox`, `starter`'s, of `end`, a turn's end it has yet to
     /// take, which the turn's job keeps until the notice is delivered.
-    pub(super) fn tell_untold(&self, inbox: &PeerInbox, starter: &SessionId, end: UntoldEnd) {
+    pub(super) fn tell_untold(&self, inbox: &PeerInbox, starter: &Addressed, end: UntoldEnd) {
         let peer_end = end.peer_end();
         let delivered = Delivered::End {
             turn: end.turn,
             starter: starter.clone(),
         };
         let receipt = receipt_on(&self.jobs, end.job, delivered);
-        inbox.tell_ended(end.session.as_str(), end.title, peer_end, receipt);
+        inbox.tell_ended(Addressed::Here(end.session), end.title, peer_end, receipt);
     }
 
     /// Makes `session`'s turn `turn`, which continues one a restart
@@ -576,13 +580,13 @@ impl Sessions {
         &self,
         session: &LoadedSession,
         turn: &wire::TurnId,
-        starter: SessionId,
+        starter: Addressed,
     ) {
-        let owed = self.loaded().get(&starter).and_then(|loaded| {
+        let owed = self.loaded_at(&starter).and_then(|loaded| {
             Some(Owed {
-                notice: loaded.peer_wake.inbox()?.expect(session.id.as_str()),
-                starter: loaded.id.clone(),
-                session: Arc::downgrade(loaded),
+                notice: loaded.peer_wake.inbox()?.expect(session.address()),
+                starter: starter.clone(),
+                session: Arc::downgrade(&loaded),
             })
         });
         self.jobs.owe_starter(&session.job, turn, &starter);
@@ -593,6 +597,11 @@ impl Sessions {
 }
 
 impl LoadedSession {
+    /// How the daemon names the session: as one of its own.
+    pub(super) fn address(&self) -> Addressed {
+        Addressed::Here(self.id.clone())
+    }
+
     /// What runs once the notice `delivered` of the session's job reaches
     /// its starter: the job no longer keeps it to tell again (see
     /// `jobs::Delivered`).
@@ -635,7 +644,8 @@ pub(super) fn asked_questions(
 }
 
 /// Marks each request of `events` that `told` names as held by `starter`,
-/// which was told of it.
+/// which was told of it, one of this daemon's sessions: a request names its
+/// holder by session id.
 pub(super) fn mark_told(
     events: &mut [wire::SessionEvent],
     told: &[(wire::InputRequestId, String)],

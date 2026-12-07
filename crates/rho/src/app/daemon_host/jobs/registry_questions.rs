@@ -6,7 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{persist, JobRecord, JobRegistry};
-use crate::app::{daemon_host::jobs::JobId, self_questions::QuestionId};
+use crate::app::{
+    daemon_host::jobs::JobId, mesh::addressed::Addressed, self_questions::QuestionId,
+};
 
 /// One question as the job keeps it ([`JobRecord::questions`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,11 +42,11 @@ pub(in crate::app::daemon_host) enum QuestionState {
 /// The session a question was given to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::app::daemon_host) struct HeldBy {
-    pub(in crate::app::daemon_host) session: rho_sdk::SessionId,
+    pub(in crate::app::daemon_host) session: Addressed,
     /// The session that passed it up, having left it unanswered; `None`
     /// when the asking session's starter was told of it as it was asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::app::daemon_host) passed_by: Option<rho_sdk::SessionId>,
+    pub(in crate::app::daemon_host) passed_by: Option<Addressed>,
 }
 
 impl JobRegistry {

@@ -1,7 +1,10 @@
 //! How a session's turns are recorded in the job registry once it is added.
 
 use super::{stopping, writing};
-use crate::app::daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob};
+use crate::app::{
+    daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob},
+    mesh::addressed::Addressed,
+};
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
@@ -12,7 +15,7 @@ pub(super) struct JobOpening {
     /// The title it opens with, its saved one, if it has one.
     pub(super) title: Option<String>,
     /// The session it reports to, if it reports to its starter.
-    pub(super) reports_to: Option<SessionId>,
+    pub(super) reports_to: Option<Addressed>,
 }
 
 /// How a session's turns are recorded once it is added.

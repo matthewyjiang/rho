@@ -9,6 +9,7 @@ use super::{
 use crate::app::daemon_host::jobs::{
     Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
 };
+use crate::app::mesh::addressed::Addressed;
 
 fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
     let mut states: Vec<_> = records
@@ -659,7 +660,8 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
 // answering a session nobody started are refused. A subagent run's session
 // that started one may answer, under the grant of the session running it,
 // and is refused once that session's job is gone; another session's
-// subagent run, and the starter's own subagent run, are not the starter.
+// subagent run, and the starter's own subagent run, are not the starter,
+// and neither is a session of another machine with the starter's id.
 // Owner: daemon job registry, the rule `rho/session/answer_question` checks.
 #[test]
 fn only_the_starting_session_may_answer_with_write_access() {
@@ -713,37 +715,68 @@ fn only_the_starting_session_may_answer_with_write_access() {
         /*worktree*/ None,
     );
     let orphan_subagents_worker = session(Some(&orphan_subagent.id), Access::Write);
+    // The session each answering job writes, as this daemon's, and the
+    // session of that id on another machine.
+    let here = |record: &JobRecord| {
+        let session = record
+            .subject
+            .session()
+            .expect("each answering job writes a session");
+        Addressed::Here(session.clone())
+    };
+    let elsewhere = |record: &JobRecord| {
+        let machine = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+        let session = record.subject.session().unwrap().as_str();
+        let session = rho_protocol::SessionId::new(session);
+        Addressed::There(rho_protocol::SessionAddress::new(machine, session))
+    };
     let cases = [
-        ("the starter", &worker, &lead, Ok(())),
-        ("a read-only starter", &watched, &watcher, Err(ReadOnly)),
-        ("a sibling", &worker, &sibling, Err(NotStarter)),
-        ("a grandparent", &grandchild, &lead, Err(NotStarter)),
-        ("a subagent run", &subagents_worker, &subagent, Ok(())),
+        ("the starter", &worker, here(&lead), Ok(true)),
+        (
+            "the starter's id on another machine",
+            &worker,
+            elsewhere(&lead),
+            Err(NotStarter),
+        ),
+        (
+            "a read-only starter",
+            &watched,
+            here(&watcher),
+            Err(ReadOnly),
+        ),
+        ("a sibling", &worker, here(&sibling), Err(NotStarter)),
+        ("a grandparent", &grandchild, here(&lead), Err(NotStarter)),
+        (
+            "a subagent run",
+            &subagents_worker,
+            here(&subagent),
+            Ok(true),
+        ),
         (
             "a subagent run whose session's job is gone",
             &orphan_subagents_worker,
-            &orphan_subagent,
+            here(&orphan_subagent),
             Err(NoGrant),
         ),
         (
             "another session's subagent run",
             &worker,
-            &siblings_subagent,
+            here(&siblings_subagent),
             Err(NotStarter),
         ),
         (
             "the starter's subagent run",
             &worker,
-            &subagent,
+            here(&subagent),
             Err(NotStarter),
         ),
         (
             "a starter whose job is gone",
             &orphan,
-            &lead,
+            here(&lead),
             Err(NotStarter),
         ),
-        ("nobody started it", &lead, &worker, Err(NotStarter)),
+        ("nobody started it", &lead, here(&worker), Err(NotStarter)),
     ];
     for record in [
         &lead,
@@ -765,11 +798,8 @@ fn only_the_starting_session_may_answer_with_write_access() {
     let decided: Vec<_> = cases
         .iter()
         .map(|(case, asking, by, _)| {
-            let by = by
-                .subject
-                .session()
-                .expect("each answering job writes a session");
-            (*case, registry.may_answer(&asking.id, by))
+            let decided = registry.may_answer(&asking.id, by);
+            (*case, decided.map(|id| Some(id) == by.local()))
         })
         .collect();
     let expected: Vec<_> = cases
