@@ -262,7 +262,7 @@ rho credential-store set file
 
 `rho daemon status` and `rho doctor` show which store the daemon uses and why it can't reach it.
 
-On macOS, only processes in your login at the Mac's screen can use the login keychain, which `gh`, 1Password's SSH agent, and other tools read. A client in an SSH login, as the desktop app's remote setup is, starts the daemon in that screen login through a launchd agent while you are logged in there, so the commands its sessions run can use the keychain. The daemon then stops when you log out at the screen; the next client starts it again. With nobody logged in at the screen, the daemon starts in the SSH login and can't use the keychain. `rho doctor` warns when the daemon runs outside your screen login, and `rho daemon restart` moves it there.
+On macOS, only processes in your login at the Mac's screen can use the login keychain, which `gh`, 1Password's SSH agent, and other tools read. A client in an SSH login, as Rho UI's remote setup is, starts the daemon in that screen login through a launchd agent while you are logged in there, so the commands its sessions run can use the keychain. The daemon then stops when you log out at the screen; the next client starts it again. With nobody logged in at the screen, the daemon starts in the SSH login and can't use the keychain. `rho doctor` warns when the daemon runs outside your screen login, and `rho daemon restart` moves it there.
 
 ## Configuration changes
 
