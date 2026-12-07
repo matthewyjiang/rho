@@ -10,6 +10,7 @@ use super::super::{
     test_sessions::{opened_unadded, Load},
     Sessions,
 };
+use crate::app::mesh::addressed::Addressed;
 use crate::{
     app::{
         daemon_host::jobs::{
@@ -67,10 +68,9 @@ async fn a_saved_question_keeps_a_reloaded_session_from_stopping() {
         let job = record.id.clone();
         // Its last turn answered without a report, as before a restart.
         sessions.jobs.register(record).unwrap();
-        sessions.jobs.owe_word(
-            &job,
-            &crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new()),
-        );
+        sessions
+            .jobs
+            .owe_word(&job, &Addressed::Here(rho_sdk::SessionId::new()));
         sessions
             .jobs
             .start_turn(

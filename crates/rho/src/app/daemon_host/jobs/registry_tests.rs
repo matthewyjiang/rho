@@ -725,9 +725,10 @@ fn only_the_starting_session_may_answer_with_write_access() {
         Addressed::Here(session.clone())
     };
     let elsewhere = |record: &JobRecord| {
-        let machine = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8");
-        let session = rho_protocol::SessionId::new(here(record).id());
-        Addressed::There(rho_protocol::SessionAddress::new(machine.unwrap(), session))
+        let machine = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+        let session = record.subject.session().unwrap().as_str();
+        let session = rho_protocol::SessionId::new(session);
+        Addressed::There(rho_protocol::SessionAddress::new(machine, session))
     };
     let cases = [
         ("the starter", &worker, here(&lead), Ok(())),

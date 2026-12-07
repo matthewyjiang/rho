@@ -58,7 +58,8 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    pull_requests::Forge, session_events::LiveEvents, session_runtime::SessionHandle,
+    mesh::addressed::Addressed, pull_requests::Forge, session_events::LiveEvents,
+    session_runtime::SessionHandle,
 };
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
@@ -888,6 +889,13 @@ impl Sessions {
         // The map is only inserted into, removed from, and drained, so a
         // panic cannot leave it half-changed.
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The session `session` names, if it is one of this daemon's and
+    /// loaded.
+    fn loaded_at(&self, session: &Addressed) -> Option<Arc<LoadedSession>> {
+        let session = session.local()?;
+        self.loaded().get(session).cloned()
     }
 }
 

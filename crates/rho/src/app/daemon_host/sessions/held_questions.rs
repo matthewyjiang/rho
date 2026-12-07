@@ -144,7 +144,7 @@ impl LoadedSession {
             // whole model turn between two statements.
             for (request, question) in &moved {
                 inbox.tell_held(
-                    &asking.address(),
+                    asking.address(),
                     asking.feed.name(),
                     *request,
                     ask_of(question),

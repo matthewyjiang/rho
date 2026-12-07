@@ -10,6 +10,7 @@ use super::super::{
     test_sessions::{load, Load},
     Sessions,
 };
+use crate::app::mesh::addressed::Addressed;
 use crate::{
     app::{
         daemon_host::jobs::{
@@ -151,7 +152,7 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
         let again = inbox.take().notices;
 
         let notice = |event| PeerNotice {
-            session: crate::app::mesh::addressed::Addressed::Here(session.clone()),
+            session: Addressed::Here(session.clone()),
             name: Some("worker".into()),
             event,
         };

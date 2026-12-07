@@ -12,6 +12,7 @@ use crate::{
     app::{
         agent_executor::AgentRunHandle,
         background_delivery::BackgroundSources,
+        mesh::addressed::{here, Addressed},
         peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
         subagent_manager::SubagentManager,
@@ -524,7 +525,7 @@ async fn rejected_boundary_restores_terminal_results() {
             .take()
             .notices
             .into_iter()
-            .map(|notice| notice.session.id().to_owned())
+            .map(|notice| notice.session)
             .collect::<Vec<_>>(),
     );
     assert_eq!(
@@ -533,7 +534,7 @@ async fn rejected_boundary_restores_terminal_results() {
             vec!["abc123".to_owned()],
             vec![process_id],
             vec!["wf-run".to_owned()],
-            vec!["started".to_owned()]
+            vec![here("started")]
         )
     );
 }
@@ -565,19 +566,19 @@ async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
     tell("third", None);
     drop(reserved);
 
-    let peers: Vec<(String, Option<String>)> = fixture
+    let peers: Vec<(Addressed, Option<String>)> = fixture
         .peers
         .take()
         .notices
         .into_iter()
-        .map(|notice| (notice.session.id().to_owned(), notice.name))
+        .map(|notice| (notice.session, notice.name))
         .collect();
     assert_eq!(
         peers,
         vec![
-            ("first".to_owned(), None),
-            ("second".to_owned(), Some("newer".to_owned())),
-            ("third".to_owned(), None),
+            (here("first"), None),
+            (here("second"), Some("newer".to_owned())),
+            (here("third"), None),
         ]
     );
 }

@@ -15,6 +15,7 @@ use super::{
     RunShape, SessionBuild, SessionLaunch, SessionPermission, SessionRole, SessionRuntime,
     SessionStorage, StartedSessions, UnattendedApprovals,
 };
+use crate::app::mesh::addressed::Addressed;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
@@ -228,7 +229,7 @@ pub(in crate::app) async fn reporting_runtime_on(
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: Some(crate::app::starter_report::StarterReport::to(
-            crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new()),
+            Addressed::Here(rho_sdk::SessionId::new()),
         )),
         idle_turns: super::IdleTurns::Host,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)

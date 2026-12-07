@@ -429,7 +429,7 @@ impl Sessions {
                 let starter_loaded = starter.local().and_then(|starter| loaded.get(starter));
                 claimed = starter_loaded.and_then(|loaded| {
                     Some(Owed {
-                        notice: loaded.peer_wake.inbox()?.expect(&address),
+                        notice: loaded.peer_wake.inbox()?.expect(address.clone()),
                         starter: starter.clone(),
                         session: Arc::downgrade(loaded),
                     })
@@ -484,7 +484,7 @@ impl Sessions {
             let mut owed = session.peer_wake.owed();
             if owed.is_none() {
                 *owed = Some(Owed {
-                    notice: inbox.expect(&session.address()),
+                    notice: inbox.expect(session.address()),
                     starter: starter_address.clone(),
                     session: Arc::downgrade(starter),
                 });
@@ -545,7 +545,7 @@ impl Sessions {
                 },
             );
             inbox.tell_stopped(
-                &Addressed::Here(stopped.session),
+                Addressed::Here(stopped.session),
                 stopped.title,
                 stopped.stop,
                 receipt,
@@ -567,7 +567,7 @@ impl Sessions {
             starter: starter.clone(),
         };
         let receipt = receipt_on(&self.jobs, end.job, delivered);
-        inbox.tell_ended(&Addressed::Here(end.session), end.title, peer_end, receipt);
+        inbox.tell_ended(Addressed::Here(end.session), end.title, peer_end, receipt);
     }
 
     /// Makes `session`'s turn `turn`, which continues one a restart
@@ -582,16 +582,13 @@ impl Sessions {
         turn: &wire::TurnId,
         starter: Addressed,
     ) {
-        let loaded = self.loaded();
-        let starter_loaded = starter.local().and_then(|starter| loaded.get(starter));
-        let owed = starter_loaded.and_then(|loaded| {
+        let owed = self.loaded_at(&starter).and_then(|loaded| {
             Some(Owed {
-                notice: loaded.peer_wake.inbox()?.expect(&session.address()),
+                notice: loaded.peer_wake.inbox()?.expect(session.address()),
                 starter: starter.clone(),
-                session: Arc::downgrade(loaded),
+                session: Arc::downgrade(&loaded),
             })
         });
-        drop(loaded);
         self.jobs.owe_starter(&session.job, turn, &starter);
         if owed.is_some() {
             *session.peer_wake.owed() = owed;

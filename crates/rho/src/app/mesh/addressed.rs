@@ -33,12 +33,11 @@ impl Addressed {
             Self::There(_) => None,
         }
     }
+}
 
-    /// The session's id on the machine it is on, as a notice names it.
-    pub(crate) fn id(&self) -> &str {
-        match self {
-            Self::Here(session) => session.as_str(),
-            Self::There(address) => address.session.as_str(),
-        }
-    }
+/// Session `session` of this daemon, for tests that name sessions by
+/// literal ids.
+#[cfg(test)]
+pub(crate) fn here(session: &str) -> Addressed {
+    Addressed::Here(rho_sdk::SessionId::from_string(session).expect("a session id"))
 }

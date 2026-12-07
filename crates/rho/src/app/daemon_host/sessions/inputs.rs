@@ -643,15 +643,18 @@ impl LoadedSession {
         let owed = self.peer_wake.owed();
         // Nor one it may not answer: it is another machine's, did not start
         // this session, or may not act on sessions.
-        let told = owed.as_ref().filter(|owed| {
-            !questions.is_empty() && self.jobs.may_answer(&self.job, owed.starter()).is_ok()
-        });
-        // One it may answer is one of this daemon's.
-        let told_here = told.and_then(|owed| Some((owed.starter(), owed.starter().local()?)));
-        if let Some((starter, id)) = told_here {
-            super::peer_wake::mark_told(&mut events, &questions, id);
+        // One it may answer is one of this daemon's, whose id marks the
+        // requests it holds.
+        let told = owed
+            .as_ref()
+            .filter(|owed| {
+                !questions.is_empty() && self.jobs.may_answer(&self.job, owed.starter()).is_ok()
+            })
+            .and_then(|owed| Some((owed, owed.starter().local()?)));
+        if let Some((owed, starter)) = told {
+            super::peer_wake::mark_told(&mut events, &questions, starter);
             let held_by = HeldBy {
-                session: starter.clone(),
+                session: owed.starter().clone(),
                 passed_by: None,
             };
             let requests = questions.iter().map(|(id, _)| *id);
@@ -667,7 +670,7 @@ impl LoadedSession {
         }
         // Once the job follows, so a starter that looks once told finds the
         // session waiting.
-        if let Some(owed) = told {
+        if let Some((owed, _)) = told {
             let requests: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
             owed.tell_questions(self.feed.name(), questions);
             owed.note_told(self, requests);

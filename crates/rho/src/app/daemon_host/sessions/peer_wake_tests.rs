@@ -21,6 +21,7 @@ use super::super::{
     },
     LoadedSession, Sessions,
 };
+use crate::app::mesh::addressed::Addressed;
 use crate::{
     app::{
         daemon_host::{
@@ -902,7 +903,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         let again = inbox(&starter).take().notices;
 
         let stopped = PeerNotice {
-            session: crate::app::mesh::addressed::Addressed::Here(session.clone()),
+            session: Addressed::Here(session.clone()),
             name: None,
             event: PeerEvent::Unreported {
                 answer: "pushed".into(),
@@ -974,8 +975,7 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
             .jobs
             .start_turn(&child_job, turn, CallerContext::ROOT)
             .unwrap();
-        let starter =
-            crate::app::mesh::addressed::Addressed::Here(record.subject.session().unwrap().clone());
+        let starter = Addressed::Here(record.subject.session().unwrap().clone());
         sessions.jobs.owe_starter(&child_job, &turn_id, &starter);
         let notice = StarterNotice::Owed { report: None };
         sessions
@@ -1146,7 +1146,7 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
 
     for (reporting, turns, told, change) in cases {
         let name = format!("{told:?}");
-        let starter_id = crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new());
+        let starter_id = Addressed::Here(rho_sdk::SessionId::new());
         let report = reporting.then(|| StarterReport::to(starter_id.clone()));
         let wake = super::PeerWake::new(&rho_sdk::SessionId::new(), None, report.clone());
         let starter = PeerInbox::default();
@@ -1160,9 +1160,7 @@ fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
         for turn in turns {
             // Every turn of a reporting session owes its starter.
             *wake.owed() = Some(super::Owed {
-                notice: starter.expect(&crate::app::mesh::addressed::Addressed::Here(
-                    rho_sdk::SessionId::from_string("child").unwrap(),
-                )),
+                notice: starter.expect(crate::app::mesh::addressed::here("child")),
                 starter: starter_id.clone(),
                 session: std::sync::Weak::new(),
             });

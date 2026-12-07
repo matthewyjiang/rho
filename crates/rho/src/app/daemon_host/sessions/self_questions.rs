@@ -186,9 +186,7 @@ impl Sessions {
         let Some(HeldBy { session, passed_by }) = held_by else {
             return;
         };
-        let holder = session
-            .local()
-            .and_then(|session| self.loaded().get(session).cloned());
+        let holder = self.loaded_at(&session);
         let Some((holder, inbox)) = holder
             .filter(|holder| self.jobs.may_act_on_sessions(&holder.job).is_ok())
             .and_then(|holder| {
@@ -211,7 +209,7 @@ impl Sessions {
                 note: None,
             });
             inbox.tell_held(
-                &asking.address(),
+                asking.address(),
                 asking.feed.name(),
                 *request,
                 ask_of(question),

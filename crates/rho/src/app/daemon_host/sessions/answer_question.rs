@@ -27,7 +27,7 @@ use super::{
     inputs::{self, AgentAnswerer},
     reopen, Sessions,
 };
-use crate::app::daemon_host::jobs::AnswerRefused;
+use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed};
 
 impl Sessions {
     /// Hands `by`'s answer to one of a session's open questions, when `by`
@@ -60,10 +60,9 @@ impl Sessions {
                     self.jobs.may_act_on_sessions(&job)
                 })
             }
-            Some(_) | None => {
-                let answering = crate::app::mesh::addressed::Addressed::Here(answering);
-                self.jobs.may_answer(&asking.job, &answering)
-            }
+            Some(_) | None => self
+                .jobs
+                .may_answer(&asking.job, &Addressed::Here(answering)),
         };
         allowed
             .map_err(|refused| {

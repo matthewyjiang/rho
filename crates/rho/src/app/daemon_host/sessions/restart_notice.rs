@@ -108,7 +108,7 @@ impl Sessions {
             };
             let told = !unmerged.is_empty() && {
                 let receipt = self.restart_notices.receipt(starter, &session);
-                inbox.tell_restarted(&Addressed::Here(session.clone()), title, unmerged, receipt)
+                inbox.tell_restarted(Addressed::Here(session.clone()), title, unmerged, receipt)
             };
             if !told {
                 forget(&mut self.restart_notices.lock(), starter, &session);

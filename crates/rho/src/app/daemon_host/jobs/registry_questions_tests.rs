@@ -5,6 +5,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::{HeldBy, QuestionState, SavedQuestion};
+use crate::app::mesh::addressed::Addressed;
 use crate::{
     app::{
         daemon_host::jobs::{
@@ -68,8 +69,8 @@ fn a_sessions_questions_outlive_the_daemon_until_a_turn_takes_their_answers() {
         Close(&'static str),
     }
     use Step::{Answer, Ask, Close, Give};
-    let starter = crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new());
-    let lead = crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new());
+    let starter = Addressed::Here(rho_sdk::SessionId::new());
+    let lead = Addressed::Here(rho_sdk::SessionId::new());
     let held_by = |holder| match holder {
         Holder::Starter => Some(HeldBy {
             session: starter.clone(),
@@ -162,7 +163,7 @@ fn a_stop_names_the_open_question_it_waits_on() {
     for (questions, expected) in cases {
         let name = format!("{questions:?}");
         let home = TempDir::new().unwrap();
-        let starter = crate::app::mesh::addressed::Addressed::Here(rho_sdk::SessionId::new());
+        let starter = Addressed::Here(rho_sdk::SessionId::new());
         let job = session_job();
         let id = job.id.clone();
         let registry = open(&home);

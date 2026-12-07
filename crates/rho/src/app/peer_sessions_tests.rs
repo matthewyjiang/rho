@@ -7,12 +7,11 @@ use rho_protocol::{
     AnswerStop, InputRequestId, SessionId,
 };
 
-use super::{
-    Addressed, PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt,
-};
+use super::{PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt};
 use crate::{
     app::{
-        boundary_results::BoundaryResults, boundary_sources::Reserved, starter_report::ReportKind,
+        boundary_results::BoundaryResults, boundary_sources::Reserved, mesh::addressed::here,
+        starter_report::ReportKind,
     },
     display_transcript::{DisplayRow, DisplayTranscript},
 };
@@ -120,7 +119,7 @@ fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
                 .expect_for_tests("worker")
                 .tell_waiting(/*title*/ None, request, ask),
             Some(note) => inbox.tell_held(
-                &here("worker"),
+                here("worker"),
                 /*name*/ None,
                 request,
                 ask,
@@ -286,11 +285,6 @@ enum Step {
     /// back.
     Take,
     Restore,
-}
-
-/// Session `session` of this daemon.
-fn here(session: &str) -> Addressed {
-    Addressed::Here(rho_sdk::SessionId::from_string(session).expect("a session id"))
 }
 
 fn asking(session: &str, request: u64) -> PeerNotice {
@@ -478,7 +472,7 @@ fn a_receipt_runs_once_its_notice_is_delivered() {
                 ran.fetch_add(1, Ordering::Relaxed);
             });
             inbox.tell_ended(
-                &here("a"),
+                here("a"),
                 /*name*/ None,
                 PeerTurnEnd::Cancelled,
                 receipt,
