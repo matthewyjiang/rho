@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.15.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.14.0...rho-coding-agent-v3.15.0) (2026-12-07)
+
+
+### Features
+
+* **protocol:** list agents and edit agent files over the daemon ([#2379](https://github.com/matthewyjiang/rho/issues/2379)) ([b01a3fd](https://github.com/matthewyjiang/rho/commit/b01a3fd8533504f339098754ad4f7cf97c276355))
+
+
+### Bug Fixes
+
+* **session:** let a delivery turn continue an empty conversation ([#2377](https://github.com/matthewyjiang/rho/issues/2377)) ([47b09cc](https://github.com/matthewyjiang/rho/commit/47b09ccd485b519cfd174963d1d0a1f5e6aee478))
+
 ## [3.14.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.13.0...rho-coding-agent-v3.14.0) (2026-12-07)
 
 

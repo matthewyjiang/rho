@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.14.0...rho-protocol-v1.15.0) (2026-12-07)
+
+
+### Features
+
+* **protocol:** list agents and edit agent files over the daemon ([#2379](https://github.com/matthewyjiang/rho/issues/2379)) ([b01a3fd](https://github.com/matthewyjiang/rho/commit/b01a3fd8533504f339098754ad4f7cf97c276355))
+
 ## [1.14.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.13.0...rho-protocol-v1.14.0) (2026-12-07)
 
 
