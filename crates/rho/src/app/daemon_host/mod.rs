@@ -812,6 +812,13 @@ impl Service for DaemonHost {
         self.sessions.mark(params).await
     }
 
+    async fn see_session(
+        &self,
+        params: SessionSeenParams,
+    ) -> Result<SessionSeenResponse, RpcError> {
+        self.sessions.see(params).await
+    }
+
     async fn delete_session(
         &self,
         params: SessionDeleteParams,

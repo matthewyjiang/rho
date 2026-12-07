@@ -30,6 +30,7 @@ fn job(id: &str, kind: JobKind, state: JobState, workspace: &str) -> JobSummary 
         worktree: None,
         worktree_stale: false,
         child: None,
+        seen: Default::default(),
     }
 }
 

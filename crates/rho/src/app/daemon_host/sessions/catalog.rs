@@ -1,8 +1,9 @@
 //! The session catalog over the socket (#1670, #1667): `rho/session/list`
 //! and `rho/session/list_detailed`, `rho/session/owned`,
-//! `rho/session/rename`, and `rho/session/delete`, over the session
-//! store's catalog, titles, and delete, which ACP's `session/list` and
-//! `session/delete` and `rho sessions` use too.
+//! `rho/session/rename`, `rho/session/seen`, and `rho/session/delete`, over
+//! the session store's catalog, titles, and delete, which ACP's
+//! `session/list` and `session/delete` and `rho sessions` use too, and the
+//! seen state the job of a session's turns keeps (`jobs/registry_seen.rs`).
 //!
 //! A rename tells a loaded session's attached clients the new title. A
 //! delete must unload a loaded session first, since its runtime holds the
@@ -21,7 +22,8 @@ use std::{num::NonZeroU32, num::NonZeroUsize, sync::Arc};
 use rho_protocol::{
     self as wire, DetachReason, ErrorCode, RpcError, SessionDeleteParams, SessionDeleteResponse,
     SessionListDetailedResponse, SessionListParams, SessionListResponse, SessionOwnedParams,
-    SessionOwnedResponse, SessionRenameParams, SessionRenameResponse,
+    SessionOwnedResponse, SessionRenameParams, SessionRenameResponse, SessionSeen,
+    SessionSeenParams, SessionSeenResponse,
 };
 use rho_sdk::SessionId;
 use tokio::sync::OwnedMutexGuard;
@@ -83,8 +85,15 @@ impl Sessions {
         })
         .await?
         .map_err(catalog_failed("list the sessions"))?;
+        let seen = self
+            .jobs
+            .seen_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         Ok(SessionListDetailedResponse::new(
-            page.sessions.into_iter().map(summary_to_wire).collect(),
+            page.sessions
+                .into_iter()
+                .zip(seen)
+                .map(|(summary, seen)| summary_to_wire(summary, seen))
+                .collect(),
             page.next_cursor,
         ))
     }
@@ -108,15 +117,43 @@ impl Sessions {
         let page = listed
             .map_err(catalog_failed("list the sessions a session owns"))?
             .ok_or_else(|| not_found(&owner))?;
+        let seen = self
+            .jobs
+            .seen_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         let sessions = page
             .sessions
             .into_iter()
-            .map(|summary| {
+            .zip(seen)
+            .map(|(summary, seen)| {
                 let owned_as = owned_as(summary.origin);
-                wire::OwnedSession::new(summary_to_wire(summary), owned_as)
+                wire::OwnedSession::new(summary_to_wire(summary, seen), owned_as)
             })
             .collect();
         Ok(SessionOwnedResponse::new(sessions, page.next_cursor))
+    }
+
+    /// Records that a person saw a session, on the job of its turns, whose
+    /// change the clients following the jobs receive. A session no job ran
+    /// a turn of is never Done, so seeing it records nothing.
+    pub(in crate::app::daemon_host) async fn see(
+        &self,
+        params: SessionSeenParams,
+    ) -> Result<SessionSeenResponse, RpcError> {
+        let id = parse_session(&params.session)?;
+        if let Some(seen) = self.jobs.see(&id) {
+            return Ok(SessionSeenResponse::new(seen));
+        }
+        let saved = {
+            let id = id.clone();
+            store_blocking("look the session up", move || {
+                StoredSession::workspace_of(id.as_str())
+            })
+            .await?
+        };
+        match saved {
+            Some(_) => Ok(SessionSeenResponse::new(SessionSeen::default())),
+            None => Err(not_found(&id)),
+        }
     }
 
     /// Saves a session's title, then tells the clients attached to it, if
@@ -550,7 +587,12 @@ fn owned_as(origin: Option<SessionOrigin>) -> wire::OwnedAs {
     }
 }
 
-pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionSummary {
+/// `summary` as a listed row, with `seen`, what the job of its turns says
+/// (`JobRegistry::seen_of`).
+pub(super) fn summary_to_wire(
+    summary: SessionSummary,
+    seen: SessionSeen,
+) -> wire::DetailedSessionSummary {
     let SessionSummary {
         id,
         path: _,
@@ -585,6 +627,7 @@ pub(super) fn summary_to_wire(summary: SessionSummary) -> wire::DetailedSessionS
     let engine = crate::agent::session_engine(agent.as_deref());
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
         .on_engine(engine.into())
+        .with_seen(seen)
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

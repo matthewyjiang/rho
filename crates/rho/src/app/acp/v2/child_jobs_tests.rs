@@ -28,6 +28,7 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: None,
+        seen: Default::default(),
     }
 }
 

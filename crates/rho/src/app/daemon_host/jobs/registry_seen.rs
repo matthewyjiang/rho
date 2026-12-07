@@ -1,0 +1,102 @@
+//! What says whether a session is Done ([`SessionSeen`]), kept on the job
+//! of its turns so it outlives the daemon's restarts and every client of
+//! the daemon reads the same: when the session's last turn ended, stamped
+//! as each transition moves the job ([`turn_moved`]), and when a person
+//! last saw the session after that (`rho/session/seen`).
+//!
+//! The rule is the one rho-ui kept on its own before: a turn's end makes
+//! the session Done, and seeing the session, or a new turn, clears it. A
+//! new turn clears both times, so a session at work is never Done and
+//! seeing it changes nothing: its turn's end, once it comes, is Done until
+//! a person sees it after.
+//! Seeing a session that is not Done writes nothing, so a client may say
+//! so each time it shows the session.
+
+use std::collections::HashMap;
+
+use rho_protocol::SessionSeen;
+
+use super::{persist, JobRegistry};
+use crate::app::daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobSubject};
+
+/// Moves a session job's seen state on by `event`, at `now_ms` (unix
+/// milliseconds): a turn that ends, however it ends, stamps its end, and
+/// one that starts or queues clears both times, since any seeing so far
+/// came before the end to come. Clearing the seeing too keeps a clock that
+/// steps back before that end from hiding its Done. A subagent's or
+/// workflow's end is for the session that started it to read, so their
+/// jobs keep none.
+pub(super) fn turn_moved(record: &mut JobRecord, event: &JobEvent, now_ms: u64) {
+    match record.subject {
+        JobSubject::Session { .. } => {}
+        JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => return,
+    }
+    match event {
+        JobEvent::TurnEnded(_) => record.seen.turn_ended_at_ms = Some(now_ms),
+        JobEvent::TurnStarted | JobEvent::TurnQueued => record.seen = SessionSeen::default(),
+        JobEvent::Admitted
+        | JobEvent::SlotWanted
+        | JobEvent::InputOpened
+        | JobEvent::InputSettled
+        | JobEvent::ConversationMoved => {}
+    }
+}
+
+/// The session `record`'s job runs the turns of, if it is a session job.
+fn turns_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
+    match &record.subject {
+        JobSubject::Session { session } => Some(session),
+        JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
+    }
+}
+
+impl JobRegistry {
+    /// Records that a person saw `session` now, on the latest job of its
+    /// turns, when its last turn ended since they last did, and wakes the
+    /// job list's followers. Answers what that job says after; `None` when
+    /// no job ran the session's turns.
+    pub(in crate::app::daemon_host) fn see(
+        &self,
+        session: &rho_sdk::SessionId,
+    ) -> Option<SessionSeen> {
+        let mut jobs = self.lock();
+        let record = jobs
+            .values_mut()
+            .filter(|record| turns_of(record) == Some(session))
+            .max_by(|a, b| a.order().cmp(&b.order()))?;
+        let unseen = record.seen.ended_unseen();
+        if let Some(ended) = record.seen.turn_ended_at_ms.filter(|_| unseen) {
+            // Never before the end it clears, should the clock have gone
+            // back since.
+            record.seen.seen_at_ms = Some(unix_now_ms().max(ended));
+            persist(&self.store, record);
+            self.changed.notify_waiters();
+        }
+        Some(record.seen)
+    }
+
+    /// The [`SessionSeen`] of each session `ids` names, in order, as the
+    /// latest job of its turns says; empty for a session no job ran the
+    /// turns of. One pass over the jobs, however many sessions are asked.
+    pub(in crate::app::daemon_host) fn seen_of<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<SessionSeen> {
+        let jobs = self.lock();
+        let mut latest: HashMap<&str, &JobRecord> = HashMap::new();
+        for record in jobs.values() {
+            let Some(session) = turns_of(record) else {
+                continue;
+            };
+            let later = latest
+                .get(session.as_str())
+                .is_none_or(|last| last.order() < record.order());
+            if later {
+                latest.insert(session.as_str(), record);
+            }
+        }
+        ids.into_iter()
+            .map(|id| latest.get(id).map(|record| record.seen).unwrap_or_default())
+            .collect()
+    }
+}

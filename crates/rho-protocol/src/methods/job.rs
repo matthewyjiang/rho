@@ -218,6 +218,13 @@ pub struct JobSummary {
     /// absent for a job a client started, and for a workflow run's drive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child: Option<ChildInfo>,
+    /// When a [`JobKind::Session`] job's last turn ended and a person last
+    /// saw its session since, which say whether it is Done
+    /// ([`super::SessionSeen::ended_unseen`]); empty for other jobs, and
+    /// from a daemon that does not name
+    /// [`super::DaemonFeature::SessionSeen`].
+    #[serde(flatten)]
+    pub seen: super::SessionSeen,
 }
 
 /// What a job is to the job that started it, as [`JobSummary::child`]

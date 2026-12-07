@@ -341,8 +341,7 @@ impl JobRegistry {
             if record.state.in_progress() {
                 return SessionJob::Busy(record.id.clone());
             }
-            let later = last
-                .is_none_or(|last| (last.created_at, &last.id) < (record.created_at, &record.id));
+            let later = last.is_none_or(|last| last.order() < record.order());
             if turns && later {
                 last = Some(record);
             }
@@ -835,13 +834,15 @@ impl JobRegistry {
 }
 
 /// Moves `record` on by `event`. An ended turn forgets the last one's
-/// outcome; [`JobRegistry::end_turn`] then records its own.
+/// outcome; [`JobRegistry::end_turn`] then records its own. A session's
+/// turn that starts or ends moves when it last ended ([`seen::turn_moved`]).
 fn apply(record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefused> {
     let drops_outcome = matches!(event, JobEvent::TurnEnded(_) | JobEvent::ConversationMoved);
-    record.state = record.state.after(event)?;
+    record.state = record.state.after(event.clone())?;
     if drops_outcome {
         record.outcome = None;
     }
+    seen::turn_moved(record, &event, super::unix_now_ms());
     record.updated_at = unix_now();
     Ok(())
 }
@@ -888,6 +889,9 @@ fn runs_under<'a>(
 #[path = "registry_questions.rs"]
 mod questions;
 pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQuestion};
+
+#[path = "registry_seen.rs"]
+mod seen;
 
 #[path = "registry_starter.rs"]
 mod starter;

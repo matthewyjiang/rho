@@ -165,12 +165,14 @@ impl Sessions {
         .await
         .map_err(|error| failed(&error.into()))?;
         let (page, indexing) = searched.map_err(refused)?;
+        let seen = (self.jobs).seen_of(page.hits.iter().map(|hit| hit.summary.id.as_str()));
         Ok(SessionSearchResponse::new(
             page.hits
                 .into_iter()
-                .map(|hit| {
+                .zip(seen)
+                .map(|(hit, seen)| {
                     SessionSearchHit::new(
-                        summary_to_wire(hit.summary),
+                        summary_to_wire(hit.summary, seen),
                         hit.matching_messages,
                         hit.excerpts,
                     )
