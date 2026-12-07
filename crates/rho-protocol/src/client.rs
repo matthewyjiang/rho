@@ -42,6 +42,8 @@ pub struct Client {
     features: BTreeSet<DaemonFeature>,
     /// The daemon's machine, as the hello's answer carried it.
     host_info: Option<HostInfo>,
+    /// Which daemon answered the hello, as its answer named it.
+    identity: Option<DaemonIdentity>,
 }
 
 /// The daemon's notifications on one connection, in the order it sent them.
@@ -405,6 +407,7 @@ impl Client {
             next_id: AtomicI64::new(1),
             features: BTreeSet::new(),
             host_info: None,
+            identity: None,
         };
         (this, receiver, io)
     }
@@ -444,9 +447,11 @@ impl Client {
                 features,
                 compression: _,
                 host_info,
+                identity,
             }) => {
                 self.features = features;
                 self.host_info = host_info;
+                self.identity = identity;
                 response
             }
             Err(ClientError::Rpc { method, error })
@@ -497,6 +502,16 @@ impl Client {
     /// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
     pub fn host_info(&self) -> Option<&HostInfo> {
         self.host_info.as_ref()
+    }
+
+    /// Which daemon the client reached, as its hello answer named it
+    /// ([`HelloAnswer::identity`]): none from a daemon that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make the daemon's identity a required field of HelloResponse.
+    pub fn daemon_identity(&self) -> Option<&DaemonIdentity> {
+        self.identity.as_ref()
     }
 
     /// Sends one request and waits for its response. Requests may overlap;

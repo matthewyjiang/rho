@@ -344,6 +344,47 @@ async fn daemon_status_counts_the_other_clients() {
     counts(2, "the daemon to count two other clients").await;
 }
 
+// Covers: the daemon names itself in its hello and in `rho daemon status
+// --json` with the identity it made for its rho home, its machine named by
+// the host name, and a daemon started again in that home names the same
+// one.
+// Owner: CLI process (daemon identity).
+#[tokio::test]
+async fn the_daemon_keeps_its_identity_across_restarts() {
+    let sandbox = Sandbox::new();
+    let status_identity = || {
+        let output = sandbox
+            .rho("fixed")
+            .args(["daemon", "status", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+        status["identity"].clone()
+    };
+
+    let first = sandbox.start_daemon("fixed").await;
+    let identity = first
+        .daemon_identity()
+        .cloned()
+        .expect("the hello names the daemon");
+    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    assert_eq!(identity.name, host.split('.').next().unwrap());
+    assert_eq!(status_identity(), serde_json::to_value(&identity).unwrap());
+
+    drop(first);
+    let stop = sandbox
+        .rho("fixed")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    let again = sandbox.start_daemon("fixed").await;
+    assert_eq!(again.daemon_identity(), Some(&identity));
+}
+
 // Covers: `rho daemon start` starts a daemon when none runs and exits once
 // it answers; run again, it exits 0 and leaves that daemon the only one
 // (#1730), and with `--json` it reports that daemon as running (#1997).

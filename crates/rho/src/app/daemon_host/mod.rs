@@ -179,12 +179,15 @@ pub(super) struct DaemonHost {
     /// Push: the sessions schedule it, `rho/device/push/reload` and the
     /// start ([`Self::load_push`], in `push.rs`) turn it on and off.
     push: Arc<crate::app::push::Push>,
+    /// Which daemon this is, as every hello and status names it.
+    identity: DaemonIdentity,
 }
 
 impl DaemonHost {
     /// A host for the daemon of `rho_home` listening on `socket` since
     /// `started_at` (Unix seconds), keeping its jobs in `jobs`, with
-    /// `store_environment` its parsed `RHO_CREDENTIAL_STORE`.
+    /// `store_environment` its parsed `RHO_CREDENTIAL_STORE`, naming itself
+    /// `identity`.
     /// `rho/daemon/stop` calls [`Self::begin_stop`], `rho/daemon/restart`
     /// [`Self::begin_restart`], and `rho/daemon/replace`
     /// [`Self::begin_replace`], which request `shutdown`, the transport's;
@@ -199,6 +202,7 @@ impl DaemonHost {
         started_at: u64,
         shutdown: Shutdown,
         store_environment: Option<CredentialStoreBackend>,
+        identity: DaemonIdentity,
     ) -> Self {
         let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
@@ -240,6 +244,7 @@ impl DaemonHost {
             sync: sync::SecretSync::default(),
             machine: machine::Machine::new(rho_home, daemon).with_push(Arc::clone(&push)),
             push,
+            identity,
         }
     }
 
@@ -383,6 +388,10 @@ impl Service for DaemonHost {
         // The asking connection is one of them.
         let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
         DaemonStatusAnswer::new(self.status().await, Some(others))
+    }
+
+    fn identity(&self) -> Option<DaemonIdentity> {
+        Some(self.identity.clone())
     }
 
     fn hello(&self, client: &ClientInfo) {

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use rho_protocol::{check_push_key, Device, PushEnvironment};
+use rho_protocol::{check_push_key, Device, DeviceKind, PushEnvironment};
 use rho_providers::credentials::CredentialStore;
 
 use super::{
@@ -42,7 +42,9 @@ pub(super) fn devices(
                 .iter()
                 .find(|push| push.device == token.name)
                 .map(|push| push.environment);
+            // Every token is an app's until machines can be linked.
             let device = Device::new(&token.name)
+                .with_kind(DeviceKind::App)
                 .with_platform(token.platform.clone())
                 .with_paired_at(token.paired_at)
                 .with_last_seen(token.last_seen)

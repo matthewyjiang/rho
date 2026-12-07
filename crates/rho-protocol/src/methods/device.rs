@@ -196,6 +196,34 @@ pub struct Device {
     /// The device has a connection to the daemon open through the bridge
     /// right now.
     pub connected: bool,
+    /// What kind of device holds the token. Absent from a daemon that
+    /// predates it, whose devices are all apps.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make Device::kind required.
+    ///
+    /// A new required field is a major change, so it is optional until
+    /// then; read an absent kind as [`DeviceKind::App`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DeviceKind>,
+}
+
+/// What kind of device a [`Device`] is. Protocol minors may add kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DeviceKind {
+    /// A person's app, such as rho-ui or the phone app, which controls the
+    /// daemon fully.
+    App,
+    /// Another rho daemon, linked to this one as a machine of the same
+    /// person's (see [`super::DaemonFeature::Mesh`]).
+    Peer,
+    /// A kind a newer daemon names.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 impl Device {
@@ -209,6 +237,15 @@ impl Device {
             last_seen: None,
             push: None,
             connected: false,
+            kind: None,
+        }
+    }
+
+    /// The device, which is of `kind`.
+    pub fn with_kind(self, kind: DeviceKind) -> Self {
+        Self {
+            kind: Some(kind),
+            ..self
         }
     }
 

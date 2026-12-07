@@ -489,7 +489,10 @@ impl ServiceCall {
         caller: Caller,
     ) -> Result<Value, RpcError> {
         match self {
-            Self::Status => encode_result::<StatusAnswered>(&service.answer_status().await),
+            Self::Status => {
+                let answer = service.answer_status().await;
+                encode_result::<StatusAnswered>(&answer.with_identity(service.identity()))
+            }
             Self::Stop => {
                 service.stop().await;
                 encode_result::<Stop>(&StopResponse {})
