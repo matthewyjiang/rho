@@ -4364,12 +4364,38 @@
           "type": "string"
         },
         {
+          "const": "mesh",
+          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person and let their sessions\ndrive its own. No daemon names it until the mesh ships; until then a\nclient sees only each daemon's [`HelloAnswer::identity`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
         }
       ],
       "description": "Something a daemon does that a daemon of an earlier protocol minor may\nnot, which it names in [`HelloAnswer::features`]. Protocol minors may\nadd features."
+    },
+    "DaemonId": {
+      "description": "A daemon's stable id: a UUID the daemon makes once for its rho home and\nkeeps, in the lowercase hyphenated form. It names the daemon for as long\nas that home lasts, across restarts, upgrades and renames.\n\nIt is parsed, not trusted: [`DaemonId::new`] and decoding accept any\nUUID in its hyphenated form, either case, and keep it lowercase, so two\nids of one daemon compare equal.",
+      "type": "string"
+    },
+    "DaemonIdentity": {
+      "description": "Which daemon a client reached: its stable id, which stays as long as\nits rho home, and the name a person knows its machine by. Protocol\nminors may add fields.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DaemonId"
+        },
+        "name": {
+          "description": "The machine's name: the one a person gave it, or else its host name\nup to the first dot, such as `workstation`. It may change; `id`\ndoes not.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
     },
     "DaemonInfo": {
       "description": "The running daemon process.",
@@ -4396,7 +4422,7 @@
       "type": "object"
     },
     "DaemonStatusAnswer": {
-      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
+      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
       "properties": {
         "clients": {
           "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
@@ -4410,6 +4436,17 @@
         "credential_store": {
           "$ref": "#/$defs/CredentialStoreStatus",
           "description": "The credential store the daemon keeps provider credentials in, what\nchose it, and whether the daemon can reach it."
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins under way, and sessions with work\nof their own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
@@ -4835,6 +4872,17 @@
           "description": "The device has a connection to the daemon open through the bridge\nright now.",
           "type": "boolean"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What kind of device holds the token. Absent from a daemon that\npredates it, whose devices are all apps.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make Device::kind required.\n\nA new required field is a major change, so it is optional until\nthen; read an absent kind as [`DeviceKind::App`]."
+        },
         "last_seen": {
           "description": "Unix time, in seconds, when the device last reached the bridge: when\nit opened a WebSocket, and about every minute while one stays open.\nAbsent until it first does.",
           "format": "uint64",
@@ -4881,6 +4929,26 @@
         "connected"
       ],
       "type": "object"
+    },
+    "DeviceKind": {
+      "anyOf": [
+        {
+          "const": "app",
+          "description": "A person's app, such as rho-ui or the phone app, which controls the\ndaemon fully.",
+          "type": "string"
+        },
+        {
+          "const": "peer",
+          "description": "Another rho daemon, linked to this one as a machine of the same\nperson's (see [`super::DaemonFeature::Mesh`]).",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What kind of device a [`Device`] is. Protocol minors may add kinds."
     },
     "DeviceListParams": {
       "description": "Params of [`DEVICE_LIST`].",
@@ -6651,7 +6719,7 @@
       ]
     },
     "HelloAnswer": {
-      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
+      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
       "properties": {
         "compression": {
           "anyOf": [
@@ -6685,6 +6753,17 @@
             }
           ],
           "description": "What [`super::HOST_INFO`] answers, when the hello asked for it\n([`super::HelloQuery::host_info`]) and may make host calls. Absent\notherwise, from a daemon that predates it, or when the machine could\nnot be read: then ask [`super::HOST_INFO`], which says why."
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which daemon answered: its stable id and its machine's name. Absent\nfrom a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.\n\n[`HelloResponse`] cannot take a field in a minor, and its `daemon`\nkey is the process ([`DaemonInfo`]), so the identity travels here,\noptional, until then. [`crate::serve_connection`] fills it from\n[`crate::Service::identity`]."
         },
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion",

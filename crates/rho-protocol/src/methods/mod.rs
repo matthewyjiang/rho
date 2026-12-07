@@ -181,6 +181,7 @@ mod mcp_config;
 mod mcp_list;
 mod mcp_probe;
 mod mcp_secret;
+mod mesh;
 mod models;
 mod options;
 mod origin;
@@ -193,6 +194,7 @@ mod pull_request_detail;
 mod runtime;
 mod seen;
 mod session;
+mod session_address;
 mod session_hooks;
 mod setup;
 mod shell;
@@ -237,6 +239,7 @@ pub use mcp_config::*;
 pub use mcp_list::*;
 pub use mcp_probe::*;
 pub use mcp_secret::*;
+pub use mesh::*;
 pub use models::*;
 pub use options::*;
 pub use origin::*;
@@ -249,6 +252,7 @@ pub use pull_request_detail::*;
 pub use runtime::*;
 pub use seen::*;
 pub use session::*;
+pub use session_address::*;
 pub use session_hooks::*;
 pub use setup::*;
 pub use shell::*;
@@ -548,10 +552,10 @@ macro_rules! protocol {
 
 protocol! {
     methods {
-        // NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
+        // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
         // NEXT_MAJOR(rho-protocol): add compression, host_info and bridge_device to HelloParams and remove HelloQuery and HelloQueried.
         Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
-        // NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        // NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,

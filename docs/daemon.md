@@ -10,7 +10,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 
 | Command | What it does |
 | --- | --- |
-| `rho daemon status` | Show whether the daemon runs, its version, its jobs, the other clients connected to it, and a pending update. Add `--json` for JSON. |
+| `rho daemon status` | Show whether the daemon runs, which machine it is, its version, its jobs, the other clients connected to it, and a pending update. Add `--json` for JSON. |
 | `rho daemon start` | Start the daemon if none runs. Safe to run again. Add `--json` for JSON, which also reports a daemon that refused this `rho` over its protocol version ([Versions](#versions)). |
 | `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
@@ -26,6 +26,8 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho mcp serve` | Let another agent start and follow your sessions ([MCP server](/mcp-server)). |
 
 `rho daemon status`, `rho daemon stop`, and `rho attach` never start a daemon. With none running, they print `rho daemon is not running` and exit with status 1.
+
+`rho daemon status` also names the machine the daemon runs on, as `machine  workstation (<id>)`; `--json` reports it as `identity`, `{id, name}`. The id is made the first time a daemon starts in your rho home and kept in `~/.rho/daemon/identity.json`, so it stays the same across restarts, updates and a renamed host. The name is the host name up to its first dot, unless that file sets a `name`. A daemon that can't read the file doesn't start; move the file aside and the next start makes a new id. A rho home copied to another machine brings that file along: delete the copy's `daemon/identity.json` before its first start there, so the two machines get different ids.
 
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 

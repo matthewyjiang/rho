@@ -321,6 +321,10 @@ async fn run_foreground(
             paths.state_dir.display()
         )
     })?;
+    let identity = crate::app::mesh::identity::load_or_create(
+        &paths.state_dir,
+        crate::app::daemon_http::device_pair::machine_name,
+    )?;
     let bound = match inherited {
         None => daemon::bind(paths, lock)?,
         Some(socket) => daemon::rebind(paths, lock, socket)?,
@@ -341,6 +345,7 @@ async fn run_foreground(
         bound.started_at(),
         shutdown.clone(),
         store_environment,
+        identity,
     ));
     // Not awaited: a credential store that waits, as a keychain asking to
     // trust a new binary does, must not hold the daemon's start. Until it
@@ -533,6 +538,10 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         started_at: _,
     } = &answer.status;
     let uptime = humantime::format_duration(Duration::from_secs(*uptime_secs));
+    let machine = match &answer.identity {
+        None => String::new(),
+        Some(identity) => format!("\n  machine      {} ({})", identity.name, identity.id),
+    };
     // Other than this command's connection.
     let clients = match answer.clients {
         None => String::new(),
@@ -567,7 +576,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         })
         .collect();
     format!(
-        "rho daemon is running\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
+        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
         socket.display()
     )
 }

@@ -1,15 +1,15 @@
 use std::collections::BTreeSet;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::Device;
+use rho_protocol::{Device, DeviceKind};
 
 use super::devices;
 use crate::app::daemon_http::{push_registrations::PushRegistrations, tokens::DaemonTokenSet};
 
 // Covers: the list shows each token as a device with what its record
 // knows, last seen included, sorted by name, connected exactly when a
-// bridged connection names it, and a token an earlier rho saved shows with
-// nothing known.
+// bridged connection names it, each an app, and a token an earlier rho
+// saved shows with nothing else known.
 // Owner: daemon_http::devices.
 #[test]
 fn the_list_shows_each_tokens_record() {
@@ -25,9 +25,12 @@ fn the_list_shows_each_tokens_record() {
     assert_eq!(
         devices(&tokens, PushRegistrations::default(), &connected),
         [
-            Device::new("desk").with_paired_at(Some(1_700_000_000)),
-            Device::new("old-laptop"),
+            Device::new("desk")
+                .with_kind(DeviceKind::App)
+                .with_paired_at(Some(1_700_000_000)),
+            Device::new("old-laptop").with_kind(DeviceKind::App),
             Device::new("phone")
+                .with_kind(DeviceKind::App)
                 .with_platform(Some("ios".to_owned()))
                 .with_paired_at(Some(1_800_000_000))
                 .with_last_seen(Some(1_800_000_090))

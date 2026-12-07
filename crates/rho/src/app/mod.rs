@@ -40,6 +40,7 @@ pub(crate) mod interactive_presenter;
 mod login;
 mod mcp_cli;
 mod mcp_server;
+mod mesh;
 mod model_compactor;
 mod model_prompt_cli;
 mod model_prompt_metadata;

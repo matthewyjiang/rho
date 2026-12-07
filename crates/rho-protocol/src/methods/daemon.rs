@@ -165,7 +165,7 @@ pub struct HelloResponse {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
+/// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
 ///
 /// `HelloResponse` has only public fields and is not `#[non_exhaustive]`,
 /// so a field is a major change. Until then the schema publishes
@@ -190,6 +190,19 @@ pub struct HelloAnswer {
     /// not be read: then ask [`super::HOST_INFO`], which says why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_info: Option<super::HostInfo>,
+    /// Which daemon answered: its stable id and its machine's name. Absent
+    /// from a daemon that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
+    ///
+    /// [`HelloResponse`] cannot take a field in a minor, and its `daemon`
+    /// key is the process ([`DaemonInfo`]), so the identity travels here,
+    /// optional, until then. [`crate::serve_connection`] fills it from
+    /// [`crate::Service::identity`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<super::DaemonIdentity>,
 }
 
 impl HelloAnswer {
@@ -200,6 +213,7 @@ impl HelloAnswer {
             features,
             compression: None,
             host_info: None,
+            identity: None,
         }
     }
 
@@ -413,6 +427,18 @@ pub enum DaemonFeature {
     /// neither and answers [`super::SESSION_SEEN`] with
     /// [`crate::ErrorCode::MethodNotFound`], so a client keeps Done itself.
     SessionSeen,
+    /// It links machines: it serves the `rho/mesh/*` methods, which link it
+    /// to the other rho daemons of the same person and let their sessions
+    /// drive its own. No daemon names it until the mesh ships; until then a
+    /// client sees only each daemon's [`HelloAnswer::identity`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.
+    ///
+    /// A daemon of an earlier minor cannot be linked, so a client tells one
+    /// that can by this name until then.
+    Mesh,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -459,7 +485,7 @@ pub struct DaemonStatus {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+/// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
 ///
 /// `DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -475,13 +501,30 @@ pub struct DaemonStatusAnswer {
     /// them. Absent from a daemon that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clients: Option<u64>,
+    /// Which daemon answered, as [`HelloAnswer::identity`] says. Absent from
+    /// a daemon that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    ///
+    /// [`DaemonStatus`] cannot take a field in a minor, so the identity
+    /// travels here, optional, until then. [`crate::serve_connection`]
+    /// fills it from [`crate::Service::identity`] when
+    /// [`crate::Service::answer_status`] left it empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<super::DaemonIdentity>,
 }
 
 impl DaemonStatusAnswer {
     /// `status`, with `clients` other connections when the daemon counts
     /// them.
     pub fn new(status: DaemonStatus, clients: Option<u64>) -> Self {
-        Self { status, clients }
+        Self {
+            status,
+            clients,
+            identity: None,
+        }
     }
 }
 
@@ -602,3 +645,7 @@ impl DaemonEnding {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+mod tests;

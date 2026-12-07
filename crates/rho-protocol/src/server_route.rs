@@ -254,6 +254,7 @@ impl Connection {
         // Only to a connection that may make `rho/host/info` itself.
         let reads_host = wants_host_info && declared.permit(HOST_INFO).is_ok();
         let mut answer = HelloAnswer::new(response, service.features());
+        answer.identity = service.identity();
         let compression = server_compression::choose(&offer, Switch::from_env(), &SLOTS);
         if let Ok(Some(_)) = compression {
             answer = answer.with_compression(Compression::Zstd);

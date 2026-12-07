@@ -98,6 +98,13 @@ pub trait Service: SettingsService + Send + Sync {
         BTreeSet::new()
     }
 
+    /// Which daemon this is, which every hello's and status's answer names
+    /// ([`crate::HelloAnswer::identity`]); `None`, the default, names none.
+    /// It runs in the connection's read loop, so it must return without waiting.
+    fn identity(&self) -> Option<DaemonIdentity> {
+        None
+    }
+
     /// How the daemon ends, which each connection whose hello was accepted
     /// tells its client in [`crate::methods::DAEMON_STOPPING`] once the
     /// `shutdown` future passed to [`crate::serve_connection`] closed it; called
@@ -123,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
