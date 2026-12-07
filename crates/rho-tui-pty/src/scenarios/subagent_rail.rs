@@ -314,7 +314,9 @@ const FINISHED_FOLD_STEPS: &[Step] = &[
         text: "gpt-5.5",
         timeout: STARTUP,
     },
-    // The session's turn ends at once; its row stays a while after.
+    // The session's turn ends at once. Its row says finished only once the
+    // turn ended (a job still idle before its first turn is starting), and
+    // stays for the rail's `ENDED_RETENTION` after.
     Step::Phase("start_session"),
     Step::SubmitText(
         r#"fixture sessions call [{"action":"new","workspace":"$WORKSPACE","prompt":"Find the fold jump."}]"#,
