@@ -913,7 +913,6 @@ pub(crate) fn detail_line(text: &str) -> String {
     truncate(text.lines().next().unwrap_or_default().trim(), DETAIL_CHARS)
 }
 
-/// What a summary line says of the report a turn made, if it made one.
 /// How a notice names `session`: by its id on its own machine. Every notice
 /// is of one of this daemon's sessions yet.
 fn shown(session: &Addressed) -> &str {
@@ -923,6 +922,7 @@ fn shown(session: &Addressed) -> &str {
     }
 }
 
+/// What a summary line says of the report a turn made, if it made one.
 fn reporting(report: Option<ReportKind>) -> String {
     report.map_or_else(String::new, |kind| format!(", reporting {}", kind.as_str()))
 }
