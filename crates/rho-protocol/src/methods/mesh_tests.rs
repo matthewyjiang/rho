@@ -1,49 +1,38 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::DaemonIdentity;
-use crate::{DaemonId, Device, DeviceKind, HelloAnswer, HelloResponse};
+use super::{DaemonId, InvalidDaemonId};
 
-// Covers: the daemon's identity rides beside the hello's flattened answer
-// without touching what an older client reads (`daemon` stays the
-// process), and a newer client reads an older daemon's answer, and device,
-// as having none.
-// Owner: protocol wire compatibility.
+// Covers: a daemon id read from a peer or a file is a UUID, kept
+// lowercase so two spellings of one daemon's id compare equal; anything
+// else is refused at decoding, not carried on as a name.
+// Owner: protocol parsing.
 #[test]
-fn identity_and_device_kind_are_read_across_versions() {
-    let process = json!({"version": "3.16.0", "pid": 7, "build": "b1"});
-    let old_hello = json!({"protocol": {"major": 0, "minor": 1}, "daemon": process});
-    let mut new_hello = old_hello.clone();
-    new_hello["identity"] = json!({
-        "id": "67e55044-10b1-426f-9247-bb680e5fe0c8",
-        "name": "workstation",
-    });
-
-    let old_reader: HelloResponse = serde_json::from_value(new_hello.clone()).unwrap();
+fn a_daemon_id_is_a_hyphenated_uuid_kept_lowercase() {
+    let cases = [
+        (
+            "67e55044-10b1-426f-9247-bb680e5fe0c8",
+            Ok("67e55044-10b1-426f-9247-bb680e5fe0c8"),
+        ),
+        (
+            "67E55044-10B1-426F-9247-BB680E5FE0C8",
+            Ok("67e55044-10b1-426f-9247-bb680e5fe0c8"),
+        ),
+        ("67e5504410b1426f9247bb680e5fe0c8", Err(())),
+        ("67e55044-10b1-426f-9247-bb680e5fe0c", Err(())),
+        ("67e55044-10b1-426f-9247-bb680e5fe0cg", Err(())),
+        ("67e55044_10b1_426f_9247_bb680e5fe0c8", Err(())),
+        ("workstation", Err(())),
+        ("", Err(())),
+    ];
+    for (input, expected) in cases {
+        let parsed = serde_json::from_value::<DaemonId>(json!(input))
+            .map(|id| id.to_string())
+            .map_err(|_| ());
+        assert_eq!(parsed.as_deref(), expected.as_deref(), "{input:?}");
+    }
     assert_eq!(
-        old_reader,
-        serde_json::from_value::<HelloResponse>(old_hello.clone()).unwrap()
-    );
-    let new_reader: HelloAnswer = serde_json::from_value(new_hello).unwrap();
-    assert_eq!(
-        new_reader.identity,
-        Some(DaemonIdentity::new(
-            DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
-            "workstation"
-        ))
-    );
-    let from_old_daemon: HelloAnswer = serde_json::from_value(old_hello).unwrap();
-    assert_eq!(from_old_daemon.identity, None);
-
-    let device = |kind: Option<&str>| {
-        let mut device = json!({"name": "phone", "connected": false});
-        if let Some(kind) = kind {
-            device["kind"] = json!(kind);
-        }
-        serde_json::from_value::<Device>(device).unwrap().kind
-    };
-    assert_eq!(
-        [None, Some("peer")].map(device),
-        [None, Some(DeviceKind::Peer)]
+        DaemonId::new("workstation"),
+        Err(InvalidDaemonId("workstation".to_owned()))
     );
 }

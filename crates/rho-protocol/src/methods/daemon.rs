@@ -165,7 +165,7 @@ pub struct HelloResponse {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
+/// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
 ///
 /// `HelloResponse` has only public fields and is not `#[non_exhaustive]`,
 /// so a field is a major change. Until then the schema publishes
@@ -195,11 +195,12 @@ pub struct HelloAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): make the daemon's identity a required field of HelloResponse.
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
     ///
     /// [`HelloResponse`] cannot take a field in a minor, and its `daemon`
     /// key is the process ([`DaemonInfo`]), so the identity travels here,
-    /// optional, until then.
+    /// optional, until then. [`crate::serve_connection`] fills it from
+    /// [`crate::Service::identity`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
 }
@@ -214,12 +215,6 @@ impl HelloAnswer {
             host_info: None,
             identity: None,
         }
-    }
-
-    /// The answer of the daemon `identity`, when it knows its own.
-    pub fn with_identity(mut self, identity: Option<super::DaemonIdentity>) -> Self {
-        self.identity = identity;
-        self
     }
 
     /// Compresses what follows the answer with `compression`.
@@ -490,7 +485,7 @@ pub struct DaemonStatus {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+/// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
 ///
 /// `DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -511,10 +506,12 @@ pub struct DaemonStatusAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): make the daemon's identity a required field of DaemonStatus.
+    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     ///
     /// [`DaemonStatus`] cannot take a field in a minor, so the identity
-    /// travels here, optional, until then.
+    /// travels here, optional, until then. [`crate::serve_connection`]
+    /// fills it from [`crate::Service::identity`] when
+    /// [`crate::Service::answer_status`] left it empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
 }
@@ -528,12 +525,6 @@ impl DaemonStatusAnswer {
             clients,
             identity: None,
         }
-    }
-
-    /// The answer of the daemon `identity`, when it knows its own.
-    pub fn with_identity(mut self, identity: Option<super::DaemonIdentity>) -> Self {
-        self.identity = identity;
-        self
     }
 }
 
@@ -654,3 +645,7 @@ impl DaemonEnding {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+mod tests;

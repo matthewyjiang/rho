@@ -487,7 +487,7 @@ impl Client {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
     pub fn daemon_features(&self) -> &BTreeSet<DaemonFeature> {
         &self.features
     }
@@ -499,7 +499,7 @@ impl Client {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add features, compression and host_info to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features and Client::host_info.
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
     pub fn host_info(&self) -> Option<&HostInfo> {
         self.host_info.as_ref()
     }
@@ -509,7 +509,7 @@ impl Client {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): make the daemon's identity a required field of HelloResponse.
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
     pub fn daemon_identity(&self) -> Option<&DaemonIdentity> {
         self.identity.as_ref()
     }
