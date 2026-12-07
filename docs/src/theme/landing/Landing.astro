@@ -2,8 +2,9 @@
 // A site homepage: renders through StarlightPage (so it keeps the shared top
 // bar and working search) with the splash template (no sidebar), and lets
 // its content run full width. Put Hero, Section and the other landing pieces
-// in the slot. `title` is the whole tab title: a homepage passes the site
-// name, so it skips Starlight's `| <site title>` suffix (`og:title` is already bare).
+// in the slot. `title` is the whole tab title: the frontmatter `head` title
+// replaces Starlight's default `<title> <delimiter> <site title>`, which would
+// repeat the site name. `og:title` is already the bare title.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
 
 interface Props {
