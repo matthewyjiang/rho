@@ -1,9 +1,9 @@
 {
-  "crates/rho": "3.14.0",
+  "crates/rho": "3.15.0",
   "crates/rho-sdk": "6.4.0",
   "crates/rho-providers": "3.10.0",
-  "crates/rho-tools": "2.13.0",
-  "crates/rho-protocol": "1.14.0",
+  "crates/rho-tools": "2.14.0",
+  "crates/rho-protocol": "1.15.0",
   "crates/rho-a2ui": "0.1.1",
   "crates/rho-browser": "0.2.0"
 }
