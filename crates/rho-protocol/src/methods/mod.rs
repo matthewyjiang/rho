@@ -63,6 +63,7 @@
 //! | [`SESSION_SEARCH`] | [`SessionSearchParams`] | [`SessionSearchResponse`] |
 //! | [`SESSION_RENAME`] | [`SessionRenameParams`] | [`SessionRenameResponse`] |
 //! | [`SESSION_MARK`] | [`SessionMarkParams`] | [`SessionMarkResponse`] |
+//! | [`SESSION_SEEN`] | [`SessionSeenParams`] | [`SessionSeenResponse`] |
 //! | [`SESSION_DELETE`] | [`SessionDeleteParams`] | [`SessionDeleteResponse`] |
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
@@ -184,6 +185,7 @@ mod providers;
 mod pull_request;
 mod pull_request_detail;
 mod runtime;
+mod seen;
 mod session;
 mod session_hooks;
 mod setup;
@@ -238,6 +240,7 @@ pub use providers::*;
 pub use pull_request::*;
 pub use pull_request_detail::*;
 pub use runtime::*;
+pub use seen::*;
 pub use session::*;
 pub use session_hooks::*;
 pub use setup::*;
@@ -607,6 +610,7 @@ protocol! {
         SessionSearch = SESSION_SEARCH: SessionSearchParams => SessionSearchResponse,
         SessionRename = SESSION_RENAME: SessionRenameParams => SessionRenameResponse,
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
+        SessionSeenMethod = SESSION_SEEN: SessionSeenParams => SessionSeenResponse,
         SessionDelete = SESSION_DELETE: SessionDeleteParams => SessionDeleteResponse,
         // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,

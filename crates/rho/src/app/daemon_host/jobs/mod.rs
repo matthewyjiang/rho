@@ -272,6 +272,12 @@ pub(super) struct JobRecord {
         skip_serializing_if = "is_first_input_request"
     )]
     pub(super) next_input_request: rho_protocol::InputRequestId,
+    /// When a session job's last turn ended and a person last saw its
+    /// session since (`rho/session/seen`), which say whether it is Done;
+    /// empty for other jobs, and in a record an earlier daemon wrote until
+    /// its next turn ends. See `registry_seen.rs`.
+    #[serde(default, skip_serializing_if = "is_unseen")]
+    pub(super) seen: rho_protocol::SessionSeen,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -440,6 +446,12 @@ impl JobRecord {
         }
     }
 
+    /// Where the job sorts among others: by creation, then id. The latest
+    /// job of a session's turns is the one that sorts last.
+    pub(super) fn order(&self) -> (u64, &JobId) {
+        (self.created_at, &self.id)
+    }
+
     fn new(
         id: JobId,
         subject: JobSubject,
@@ -470,6 +482,7 @@ impl JobRecord {
             reports_to: None,
             questions: Vec::new(),
             next_input_request: first_input_request(),
+            seen: rho_protocol::SessionSeen::default(),
             keeping: Keeping::Stored,
         }
     }
@@ -500,4 +513,19 @@ pub(super) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since_epoch| since_epoch.as_secs())
+}
+
+/// The current Unix time in milliseconds; 0 on a clock set before 1970.
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since_epoch| {
+            u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// Whether a record keeps no seen state, as every job's but a session's
+/// whose turn ended, which its file leaves out.
+fn is_unseen(seen: &rho_protocol::SessionSeen) -> bool {
+    *seen == rho_protocol::SessionSeen::default()
 }

@@ -31,6 +31,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: None,
+        seen: Default::default(),
     }
 }
 

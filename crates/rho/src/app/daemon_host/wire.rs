@@ -144,6 +144,7 @@ pub(super) fn job_summary(
         questions: _,
         // On the wire as the ids of the session's input requests.
         next_input_request: _,
+        seen,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {
@@ -195,6 +196,7 @@ pub(super) fn job_summary(
         worktree,
         worktree_stale,
         child,
+        seen,
     }
 }
 

@@ -32,6 +32,7 @@ fn job(state: JobState) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: Some(ChildInfo::new(ChildRole::Started).running_as("default", AgentRuntime::Rho)),
+        seen: Default::default(),
     }
 }
 

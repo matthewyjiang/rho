@@ -80,6 +80,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: None,
+        seen: Default::default(),
     }
 }
 

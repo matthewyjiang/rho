@@ -27,6 +27,7 @@ fn subagent(run: Option<&str>, child: Option<ChildInfo>) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child,
+        seen: Default::default(),
     }
 }
 

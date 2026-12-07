@@ -217,10 +217,10 @@ impl SessionListDetailedResponse {
 
 /// One session, as [`SESSION_LIST_DETAILED`] reports it: its
 /// [`SessionSummary`]'s fields, then the agent it runs as, the session that
-/// started it, its mark, and what runs it. Goes at the next major with
-/// [`SESSION_LIST_DETAILED`].
+/// started it, its mark, what runs it, and whether it was seen. Goes at the
+/// next major with [`SESSION_LIST_DETAILED`].
 ///
-/// On the wire it is a [`SessionSummary`] with four more optional fields,
+/// On the wire it is a [`SessionSummary`] with more optional fields,
 /// so folding them into it changes no row a client reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -253,6 +253,12 @@ pub struct DetailedSessionSummary {
     /// predates it, whose sessions all run on rho's own loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<super::AgentRuntime>,
+    /// When the session's last turn ended and a person last saw it since,
+    /// as its job says ([`super::JobSummary::seen`]); empty for a session no
+    /// job of the daemon ran a turn of, and from a daemon that does not
+    /// name [`super::DaemonFeature::SessionSeen`].
+    #[serde(flatten)]
+    pub seen: super::SessionSeen,
 }
 
 impl DetailedSessionSummary {
@@ -270,6 +276,7 @@ impl DetailedSessionSummary {
             parent,
             mark,
             engine: None,
+            seen: super::SessionSeen::default(),
         }
     }
 
@@ -280,6 +287,13 @@ impl DetailedSessionSummary {
             engine: Some(engine),
             ..self
         }
+    }
+
+    /// It, with what its job says of its last turn's end and when it was
+    /// seen.
+    #[must_use]
+    pub fn with_seen(self, seen: super::SessionSeen) -> Self {
+        Self { seen, ..self }
     }
 }
 

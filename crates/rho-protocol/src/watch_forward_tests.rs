@@ -28,6 +28,7 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: None,
+        seen: Default::default(),
     }
 }
 

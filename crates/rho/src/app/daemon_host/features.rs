@@ -27,6 +27,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::MessageOrigins,
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,
+        DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
         DaemonFeature::StartedSessionRuntimes,
         DaemonFeature::SteerAttachments,

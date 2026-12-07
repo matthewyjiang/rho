@@ -82,6 +82,9 @@ mod entries;
 #[path = "support/daemon_input_ids.rs"]
 mod input_ids;
 
+#[path = "support/daemon_seen.rs"]
+mod seen;
+
 // Unix: the receiver's turn blocks in a shell command for the steer.
 #[cfg(unix)]
 #[path = "support/daemon_message_origins.rs"]

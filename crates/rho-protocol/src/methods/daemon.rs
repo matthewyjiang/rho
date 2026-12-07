@@ -405,6 +405,14 @@ pub enum DaemonFeature {
     /// piece of work only until the session's model has its result, and
     /// answers the method with [`crate::ErrorCode::MethodNotFound`].
     EndedBackground,
+    /// It keeps when each session's last turn ended and when a person last
+    /// saw it since ([`super::SessionSeen`]), across its restarts: it serves
+    /// [`super::SESSION_SEEN`] and reports them with each session job
+    /// ([`super::JobSummary::seen`]) and listed session
+    /// ([`super::DetailedSessionSummary::seen`]). An earlier daemon reports
+    /// neither and answers [`super::SESSION_SEEN`] with
+    /// [`crate::ErrorCode::MethodNotFound`], so a client keeps Done itself.
+    SessionSeen,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

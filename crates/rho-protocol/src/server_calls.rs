@@ -62,6 +62,7 @@ pub(crate) enum ServiceCall {
     SearchSessions(SessionSearchParams),
     RenameSession(SessionRenameParams),
     MarkSession(SessionMarkParams),
+    SeeSession(SessionSeenParams),
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
     ListRuntimes(RuntimeListParams),
@@ -216,6 +217,7 @@ impl ServiceCall {
             SESSION_SEARCH => decode_params::<SessionSearch>(params).map(Self::SearchSessions),
             SESSION_RENAME => decode_params::<SessionRename>(params).map(Self::RenameSession),
             SESSION_MARK => decode_params::<SessionMarkMethod>(params).map(Self::MarkSession),
+            SESSION_SEEN => decode_params::<SessionSeenMethod>(params).map(Self::SeeSession),
             SESSION_DELETE => decode_params::<SessionDelete>(params).map(Self::DeleteSession),
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
@@ -351,6 +353,8 @@ impl ServiceCall {
             | Self::DeleteMcpSecret(_)
             | Self::ProbeMcpServer(_)
             | Self::RefreshModels(_)
+            // Tells the change in the job list, not the session's events.
+            | Self::SeeSession(_)
             | Self::Sync(_) => None,
         }
     }
@@ -418,6 +422,7 @@ impl ServiceCall {
             | Self::SearchSessions(_)
             | Self::RenameSession(_)
             | Self::MarkSession(_)
+            | Self::SeeSession(_)
             | Self::DeleteSession(_)
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
@@ -595,6 +600,9 @@ impl ServiceCall {
             }
             Self::MarkSession(params) => {
                 encode_result::<SessionMarkMethod>(&service.mark_session(params).await?)
+            }
+            Self::SeeSession(params) => {
+                encode_result::<SessionSeenMethod>(&service.see_session(params).await?)
             }
             Self::DeleteSession(params) => {
                 encode_result::<SessionDelete>(&service.delete_session(params).await?)

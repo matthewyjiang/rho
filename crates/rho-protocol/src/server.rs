@@ -763,6 +763,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MARK)
     }
 
+    /// Handles `rho/session/seen`: a person saw the session. A service that
+    /// serves it names [`DaemonFeature::SessionSeen`] in [`Self::features`].
+    fn see_session(
+        &self,
+        params: SessionSeenParams,
+    ) -> impl Future<Output = Result<SessionSeenResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_SEEN)
+    }
+
     /// Handles `rho/session/delete`: unload the session, if loaded, and
     /// delete its files.
     fn delete_session(
