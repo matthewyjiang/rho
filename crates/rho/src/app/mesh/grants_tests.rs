@@ -4,7 +4,8 @@ use rho_protocol::{LinkGrant, PermissionMode};
 use super::checked;
 
 // Covers: a grant is kept only with a mode this rho knows and folders
-// that are directories here, each kept canonical; anything else is
+// that are directories here, each kept canonical in its plain form (no
+// Windows verbatim prefix), as the daemon records workspaces; anything else is
 // refused, never kept as a grant the machine could not enforce.
 // Owner: app::mesh::grants.
 #[test]
@@ -14,7 +15,7 @@ fn a_grant_is_kept_with_known_modes_and_real_folders() {
     std::fs::create_dir(&folder).unwrap();
     let file = home.path().join("notes.txt");
     std::fs::write(&file, "").unwrap();
-    let canonical = folder.canonicalize().unwrap();
+    let canonical = crate::paths::canonicalize(&folder).unwrap();
     let through_parent = folder.join("..").join("src");
 
     let kept = |grant: LinkGrant| checked(grant).map_err(drop);
