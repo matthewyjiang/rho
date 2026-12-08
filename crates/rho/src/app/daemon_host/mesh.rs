@@ -25,12 +25,13 @@ mod linked;
 use std::sync::{Arc, Weak};
 
 use rho_protocol::{
-    Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshGrantGetParams,
-    MeshGrantReportParams, MeshGrantReportResponse, MeshGrantResponse, MeshGrantSetParams,
-    MeshLinkCodeParams, MeshLinkCodeResponse, MeshLinkParams, MeshLinkResponse, MeshListParams,
-    MeshListResponse, MeshListenParams, MeshListenResponse, MeshPingParams, MeshPingResponse,
-    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
-    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress, SessionId,
+    Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshAwayParams,
+    MeshAwayResponse, MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse,
+    MeshGrantResponse, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkCodeResponse,
+    MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
+    MeshListenResponse, MeshPingParams, MeshPingResponse, MeshRenameParams, MeshRenameResponse,
+    MeshService, MeshUnlinkParams, MeshUnlinkResponse, MeshUnlinkedParams, MeshUnlinkedResponse,
+    RpcError, SessionAddress, SessionId,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -122,6 +123,7 @@ impl Mesh {
                     .with_state(view.state)
                     .with_opened_by(view.opened_by)
                     .with_last_seen(view.last_seen)
+                    .with_path(view.path)
             }
             None => listed,
         }
@@ -381,6 +383,19 @@ impl MeshService for Mesh {
         log_failure(&caller, "keep what a linked machine reported", kept)?;
         tracing::debug!(machine = %peer.name, daemon = %peer.id, "a linked machine reported what this one may do there");
         Ok(MeshGrantReportResponse::default())
+    }
+
+    async fn away(
+        &self,
+        caller: Caller,
+        params: MeshAwayParams,
+    ) -> Result<MeshAwayResponse, RpcError> {
+        let peer = Self::calling_machine(&caller, rho_protocol::methods::MESH_AWAY)?;
+        tracing::info!(machine = %peer.name, daemon = %peer.id, reason = ?params.reason, "a linked machine is going away");
+        if let Some(links) = self.links() {
+            links.note_away(&peer.id, params.reason);
+        }
+        Ok(MeshAwayResponse::default())
     }
 }
 

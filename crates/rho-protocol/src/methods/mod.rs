@@ -31,6 +31,7 @@
 //! | [`MESH_PING`] | [`MeshPingParams`] | [`MeshPingResponse`] |
 //! | [`MESH_UNLINKED`] | [`MeshUnlinkedParams`] | [`MeshUnlinkedResponse`] |
 //! | [`MESH_GRANT_REPORT`] | [`MeshGrantReportParams`] | [`MeshGrantReportResponse`] |
+//! | [`MESH_AWAY`] | [`MeshAwayParams`] | [`MeshAwayResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -595,6 +596,7 @@ protocol! {
         MeshPing = MESH_PING: MeshPingParams => MeshPingResponse,
         MeshUnlinked = MESH_UNLINKED: MeshUnlinkedParams => MeshUnlinkedResponse,
         MeshGrantReport = MESH_GRANT_REPORT: MeshGrantReportParams => MeshGrantReportResponse,
+        MeshAway = MESH_AWAY: MeshAwayParams => MeshAwayResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

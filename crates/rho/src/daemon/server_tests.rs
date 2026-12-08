@@ -39,6 +39,7 @@ async fn daemon_serves_status_and_cleans_up_on_stop() {
                 StubHost::new(&shutdown),
                 shutdown,
                 std::sync::Arc::new(|_, _| {}),
+                |_| std::future::ready(()),
             )
             .await
             .release()

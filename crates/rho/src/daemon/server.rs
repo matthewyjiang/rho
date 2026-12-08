@@ -217,15 +217,18 @@ impl BoundDaemon {
     /// A connection that opens as a reverse channel goes to `reverse`
     /// instead ([`super::reverse`]), which owns it from then on.
     ///
-    /// Shutdown is graceful: stop accepting, let every connection answer the
-    /// requests it has already read, then remove the socket and info file.
+    /// Shutdown is graceful: stop accepting, await `before_closing` with how
+    /// the daemon ends, which may still use the open connections, as linked
+    /// machines' goodbyes do, let every connection answer the requests it
+    /// has already read, then remove the socket and info file.
     /// A restart keeps both, and the listener, in the returned [`Served`],
     /// which holds the lock until the caller releases it or re-executes.
-    pub(crate) async fn serve<Svc: Service + 'static>(
+    pub(crate) async fn serve<Svc: Service + 'static, Before: std::future::Future<Output = ()>>(
         self,
         service: Arc<Svc>,
         shutdown: Shutdown,
         reverse: ReverseChannels,
+        before_closing: impl FnOnce(Ending) -> Before,
     ) -> Served {
         let Self {
             mut listener,
@@ -316,7 +319,8 @@ impl BoundDaemon {
         // instead. A restarting one holds it as the platform's restart
         // needs: where the new run inherits the socket, that client waits in
         // its backlog.
-        let listener = match (&result, shutdown.ending()) {
+        let ending = shutdown.ending();
+        let listener = match (&result, ending) {
             (Ok(()), Ending::Restart) => {
                 tracing::info!("rho daemon restarting");
                 listener.hold_for_restart();
@@ -328,6 +332,7 @@ impl BoundDaemon {
                 None
             }
         };
+        before_closing(ending).await;
         // Connections stop reading now, so this waits only for the requests
         // they have already read.
         closing.cancel();

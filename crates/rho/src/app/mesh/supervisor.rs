@@ -29,6 +29,11 @@
 //!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), and again whenever it
 //!   changes, so the other side's copy keeps up, even with a change made
 //!   while the two were apart.
+//! - Before this machine sleeps or its daemon stops, it says goodbye to
+//!   each machine it is connected to ([`Links::say_away`]), which then shows
+//!   it asleep, not unreachable, once their connection ends. How each
+//!   connection crosses the network is read from the overlay between the
+//!   two ([`paths`]).
 //!
 //! The links are read from their store every [`STORE_POLL`], as the bridge
 //! finishes a link in its own process, and at once when this daemon changes
@@ -44,9 +49,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{MeshGrantReport, MeshPing, MeshUnlinked, Method},
-    BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, LinkGrant,
-    LinkOpener, LinkState, MeshGrantReportParams, MeshPingParams, MeshUnlinkedParams,
+    methods::{MeshAway, MeshGrantReport, MeshPing, MeshUnlinked, Method},
+    AwayReason, BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity,
+    LinkGrant, LinkOpener, LinkPath, LinkState, MeshAwayParams, MeshGrantReportParams,
+    MeshPingParams, MeshUnlinkedParams,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -116,6 +122,13 @@ const TELL_TIMEOUT: Duration = Duration::from_secs(10);
 // round trip, and would otherwise be dialed again every MIN_BACKOFF.
 const MIN_HELD: Duration = PING_INTERVAL;
 
+/// The longest a goodbye waits for the machines it goes to, all at once.
+//
+// The machine waits on it to sleep, which logind holds off for at most its
+// InhibitDelayMaxSec, 5 s by default; the far daemon answers at once, so it
+// takes a relayed round trip, a few hundred milliseconds.
+const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Reads the links from the store they are kept in. Blocking.
 pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<LinkSet> + Send + Sync>;
 
@@ -131,6 +144,8 @@ struct Inner {
     host_env: Map<String, Value>,
     peers: Mutex<Peers>,
     refresh: Notify,
+    /// Has the paths read now, as a connection came up.
+    read_paths: Notify,
     stop: CancellationToken,
     next_live: AtomicU64,
     /// Numbers each read of the store, so a read that ends after a later
@@ -159,6 +174,8 @@ struct Peer {
     conn: Conn,
     /// Unix seconds when it last answered.
     last_seen: Option<u64>,
+    /// How its connection last crossed the network, if the overlay said.
+    path: Option<LinkPath>,
     /// Whether a connection is live, which a dial loop waits on.
     up: watch::Sender<bool>,
     /// What this machine lets it do here, which each live connection
@@ -178,6 +195,9 @@ enum Down {
     /// The two have not connected since this daemon started or the link's
     /// bridge changed, and no dial has failed since.
     Connecting,
+    /// Said at `since` it was going away, as `reason` says, and quiet
+    /// since.
+    Asleep { since: u64, reason: AwayReason },
     /// Quiet since `since`.
     Unreachable { since: u64 },
     /// Its rho, of `version`, can't keep a link.
@@ -199,6 +219,9 @@ struct Live {
     dialer: DaemonId,
     since: u64,
     rtt_ms: Option<u64>,
+    /// When it said it was going away, and why: it is asleep once this
+    /// connection ends.
+    away: Option<(u64, AwayReason)>,
     /// Ends the connection, every part of it.
     close: CancellationToken,
 }
@@ -210,6 +233,7 @@ pub(crate) struct LinkView {
     pub(crate) state: LinkState,
     pub(crate) opened_by: Option<LinkOpener>,
     pub(crate) last_seen: Option<u64>,
+    pub(crate) path: Option<LinkPath>,
 }
 
 /// A live connection to a linked machine's daemon, as session control uses
@@ -231,6 +255,13 @@ pub(crate) enum LinkUnavailable {
     Connecting { machine: String },
     #[error("{machine} has not connected since this daemon started, and only it dials, as this machine knows no bridge of it")]
     NotDialed { machine: String },
+    #[error("{machine} is asleep (since {})", moment(*.since))]
+    Asleep { machine: String, since: u64 },
+    #[error("rho stopped on {machine} (since {})", moment(*.since))]
+    Stopped { machine: String, since: u64 },
+    /// It said it was going away for a reason this rho doesn't know.
+    #[error("{machine} went away (since {})", moment(*.since))]
+    Away { machine: String, since: u64 },
     #[error("{machine} is unreachable (link down since {})", moment(*.since))]
     Unreachable { machine: String, since: u64 },
     #[error("{machine} runs rho {version}, which can't keep a link with this machine; update rho on {machine}")]
@@ -271,6 +302,7 @@ impl Links {
             host_env,
             peers: Mutex::new(Peers::default()),
             refresh: Notify::new(),
+            read_paths: Notify::new(),
             stop: CancellationToken::new(),
             next_live: AtomicU64::new(1),
             next_load: AtomicU64::new(1),
@@ -279,8 +311,13 @@ impl Links {
 
     /// Keeps every link up until [`Self::stop`]: reads the links every
     /// [`STORE_POLL`] and on [`Self::refresh`], dialing the new ones and
-    /// closing those no longer kept.
+    /// closing those no longer kept, and reads how the live ones cross the
+    /// network ([`Self::keep_paths`]).
     pub(crate) async fn keep_up(&self) {
+        tokio::join!(self.keep_links(), self.keep_paths());
+    }
+
+    async fn keep_links(&self) {
         let mut failing: Option<String> = None;
         loop {
             let refreshed = self.0.refresh.notified();
@@ -401,6 +438,7 @@ impl Links {
                 state: LinkState::Connecting,
                 opened_by: None,
                 last_seen: None,
+                path: None,
             };
         };
         let (state, opened_by) = match &peer.conn {
@@ -417,6 +455,54 @@ impl Links {
             state,
             opened_by,
             last_seen: peer.last_seen,
+            path: peer.path,
+        }
+    }
+
+    /// Notes that linked machine `machine`, over its live connection, said
+    /// it is going away, as `reason` says: it shows asleep once that
+    /// connection ends.
+    pub(crate) fn note_away(&self, machine: &DaemonId, reason: AwayReason) {
+        let mut peers = self.peers();
+        if let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn) {
+            live.away = Some((unix_now(), reason));
+        }
+    }
+
+    /// Says goodbye, as `reason` says, to every linked machine connected
+    /// now, all at once, waiting at most [`AWAY_TIMEOUT`] in all.
+    pub(crate) async fn say_away(&self, reason: AwayReason) {
+        let clients: Vec<Arc<Client>> = self
+            .peers()
+            .by_id
+            .values()
+            .filter_map(|peer| match &peer.conn {
+                Conn::Live(live) => Some(Arc::clone(&live.client)),
+                Conn::Down(_) => None,
+            })
+            .collect();
+        let params = MeshAwayParams::new(reason);
+        let told = futures_util::future::join_all(
+            clients
+                .iter()
+                .map(|client| client.request::<MeshAway>(&params)),
+        );
+        if tokio::time::timeout(AWAY_TIMEOUT, told).await.is_err() {
+            tracing::info!(
+                "not every linked machine heard this one go away within AWAY_TIMEOUT ({AWAY_TIMEOUT:?})"
+            );
+        }
+    }
+
+    /// Closes every live connection, which each dial loop then dials again:
+    /// after this machine slept, a connection may be dead without either
+    /// side seeing it until a ping goes unanswered.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn redial(&self) {
+        for peer in self.peers().by_id.values() {
+            if let Conn::Live(live) = &peer.conn {
+                live.close.cancel();
+            }
         }
     }
 
@@ -504,6 +590,8 @@ impl Links {
                 if let Conn::Down(_) = peer.conn {
                     peer.set(Conn::Down(Down::Connecting));
                 }
+                // Of the old bridge's host.
+                peer.path = None;
                 peer.dialing = dial.clone().map(|(url, token)| {
                     let links = self.clone();
                     let id = id.clone();
@@ -616,10 +704,12 @@ impl Links {
                 dialer,
                 since: now,
                 rtt_ms: None,
+                away: None,
                 close: close.clone(),
             }));
             peer.last_seen = Some(now);
         }
+        self.0.read_paths.notify_one();
         parts.spawn(routes.serve(notifications));
         parts.spawn({
             let (links, id) = (self.clone(), id.clone());
@@ -646,11 +736,16 @@ impl Links {
         let Some(peer) = peers.by_id.get_mut(id) else {
             return;
         };
-        if !matches!(&peer.conn, Conn::Live(live) if live.id == live_id) {
-            return;
-        }
-        peer.set(Conn::Down(Down::Unreachable { since: unix_now() }));
-        tracing::info!(machine = %peer.identity.name, daemon = %id, "linked machine offline");
+        let away = match &peer.conn {
+            Conn::Live(live) if live.id == live_id => live.away,
+            Conn::Live(_) | Conn::Down(_) => return,
+        };
+        let down = match away {
+            Some((since, reason)) => Down::Asleep { since, reason },
+            None => Down::Unreachable { since: unix_now() },
+        };
+        tracing::info!(machine = %peer.identity.name, daemon = %id, ?down, "linked machine offline");
+        peer.set(Conn::Down(down));
     }
 
     /// Notes why a dial to `id` reached no link, keeping when it went
@@ -665,21 +760,7 @@ impl Links {
         let Conn::Down(current) = &peer.conn else {
             return;
         };
-        let down = match &failed {
-            DialFailed::Unreachable(_) => match current {
-                Down::Unreachable { since } => Down::Unreachable { since: *since },
-                _ => Down::Unreachable { since: now },
-            },
-            DialFailed::Refused => match current {
-                Down::Unlinked { since } => Down::Unlinked { since: *since },
-                _ => Down::Unlinked { since: now },
-            },
-            DialFailed::Outdated { version } => Down::NeedsUpdate {
-                version: version
-                    .clone()
-                    .unwrap_or_else(|| "from before rho kept links up".to_owned()),
-            },
-        };
+        let down = current.after(&failed, now);
         let (machine, why) = (&peer.identity.name, failed.to_string());
         if std::mem::discriminant(&down) == std::mem::discriminant(current) {
             tracing::debug!(%machine, daemon = %id, %why, "could not reach a linked machine");
@@ -762,6 +843,7 @@ impl Peer {
             dialing: None,
             conn: Conn::Down(Down::Connecting),
             last_seen: None,
+            path: None,
             up: watch::Sender::new(false),
             grant: watch::Sender::new(grant),
         }
@@ -787,10 +869,35 @@ impl Peer {
 }
 
 impl Down {
+    /// How it is once a dial failed, as `failed` says, at `now`, having
+    /// been as `self` says: since when it went quiet, it said it was going
+    /// away, or its bridge first refused this machine stays as it was.
+    fn after(&self, failed: &DialFailed, now: u64) -> Self {
+        match (failed, self) {
+            // Stays asleep while dials fail, as it said it would be.
+            (DialFailed::Unreachable(_), Self::Asleep { since, reason }) => Self::Asleep {
+                since: *since,
+                reason: *reason,
+            },
+            (DialFailed::Unreachable(_), Self::Unreachable { since }) => {
+                Self::Unreachable { since: *since }
+            }
+            (DialFailed::Unreachable(_), _) => Self::Unreachable { since: now },
+            (DialFailed::Refused, Self::Unlinked { since }) => Self::Unlinked { since: *since },
+            (DialFailed::Refused, _) => Self::Unlinked { since: now },
+            (DialFailed::Outdated { version }, _) => Self::NeedsUpdate {
+                version: version
+                    .clone()
+                    .unwrap_or_else(|| "from before rho kept links up".to_owned()),
+            },
+        }
+    }
+
     /// How `rho/mesh/list` shows it.
     fn state(&self) -> LinkState {
         match self.clone() {
             Self::Connecting => LinkState::Connecting,
+            Self::Asleep { since, reason } => LinkState::Asleep { since, reason },
             Self::Unreachable { since } => LinkState::Unreachable { since },
             Self::NeedsUpdate { version } => LinkState::NeedsUpdate { version },
             Self::Unlinked { since } => LinkState::Unlinked { since },
@@ -801,12 +908,19 @@ impl Down {
     fn unavailable(&self, machine: String) -> LinkUnavailable {
         match self.clone() {
             Self::Connecting => LinkUnavailable::Connecting { machine },
+            Self::Asleep { since, reason } => match reason {
+                AwayReason::Sleep => LinkUnavailable::Asleep { machine, since },
+                AwayReason::Stopping => LinkUnavailable::Stopped { machine, since },
+                _ => LinkUnavailable::Away { machine, since },
+            },
             Self::Unreachable { since } => LinkUnavailable::Unreachable { machine, since },
             Self::NeedsUpdate { version } => LinkUnavailable::NeedsUpdate { machine, version },
             Self::Unlinked { since } => LinkUnavailable::Unlinked { machine, since },
         }
     }
 }
+
+mod paths;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]

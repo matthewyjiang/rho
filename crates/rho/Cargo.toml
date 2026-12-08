@@ -132,6 +132,14 @@ blocking = "1.6"
 # connection itself (acp_runtime/agent_tools.rs).
 agent-client-protocol = { version = "=5.6.1", features = ["stdio", "unstable_mcp_over_acp", "unstable_protocol_v2"] }
 
+# Hears that the machine is about to sleep, to tell linked machines first
+# (`app/mesh/power`).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.16", default-features = false, features = ["async-io"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation-sys = "0.8.7"
+
 [target.'cfg(windows)'.dependencies]
 termwiz = "0.23.3"
 windows-sys = { version = "0.61", features = [

@@ -145,6 +145,18 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_GRANT_REPORT)
     }
+
+    /// Answers `rho/mesh/away`: the linked machine that opened the caller's
+    /// connection ([`Caller::bridge_peer`]) is going away, so this one shows
+    /// it asleep once their connection ends. Refuses any other connection.
+    fn away(
+        &self,
+        caller: Caller,
+        params: MeshAwayParams,
+    ) -> impl Future<Output = Result<MeshAwayResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_AWAY)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -160,6 +172,7 @@ pub(crate) enum MeshCall {
     Ping(MeshPingParams),
     Unlinked(MeshUnlinkedParams),
     GrantReport(MeshGrantReportParams),
+    Away(MeshAwayParams),
 }
 
 impl MeshCall {
@@ -181,6 +194,7 @@ impl MeshCall {
             MESH_PING => decode_params::<MeshPing>(params).map(Self::Ping),
             MESH_UNLINKED => decode_params::<MeshUnlinked>(params).map(Self::Unlinked),
             MESH_GRANT_REPORT => decode_params::<MeshGrantReport>(params).map(Self::GrantReport),
+            MESH_AWAY => decode_params::<MeshAway>(params).map(Self::Away),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -217,6 +231,7 @@ impl MeshCall {
             Self::GrantReport(params) => {
                 call.answer::<MeshGrantReport>(mesh.grant_report(caller, params).await)
             }
+            Self::Away(params) => call.answer::<MeshAway>(mesh.away(caller, params).await),
         }
     }
 }

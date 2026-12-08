@@ -141,11 +141,18 @@ Each machine lists the other as:
 
 - **online**, with the round trip of the last ping, taken every 30 seconds;
 - **connecting**, until the two first connect since the daemon started, the two linked or the other's bridge changed, or a try fails;
-- **unreachable since …**, when it went quiet: its daemon or bridge stopped, it's asleep, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went to sleep shows unreachable within about 90 seconds;
+- **asleep since …**, when it said it was going to sleep, as Rho does on Linux and macOS just before the machine sleeps, or **rho stopped there since …**, when its daemon said it was stopping;
+- **unreachable since …**, when it went quiet without saying why: its bridge stopped, it crashed or lost power, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went quiet shows unreachable within about 90 seconds;
 - **needs update**, when the other's Rho can't keep a link with this one;
 - **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.
 
 Each machine also tells the other what it lets it do as soon as they connect and whenever it changes, so the "set on mac" half shows the change, even one made while the two were apart. `rho machines list --json` and `rho/mesh/list` show when the other last reported it, which machine opened the connection, and when it was last heard from.
+
+When the two machines are on Tailscale or NetBird and this machine knows the other's bridge, `rho machines` also says whether their connection goes **direct** between them or is **relayed** through one of the overlay's servers, which makes each round trip longer, as the overlay on this machine reports it every minute:
+
+```console
+├─ mac                       asleep since 01:12 · relayed
+```
 
 ## Devices
 

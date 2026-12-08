@@ -13,11 +13,11 @@ use rho_protocol::{
         DeviceList, DevicePair, JobList, MeshGrantGet, MeshGrantSet, MeshLink, MeshLinkCode,
         MeshList, MeshUnlink, SessionConfigure, SessionNew, Status,
     },
-    AnyPairing, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind, DeviceListParams,
-    DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkOpener, LinkState, LinkedMachine,
-    MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
-    MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
-    SessionId, SessionNewParams, SessionSetup, StatusParams,
+    AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
+    DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkOpener, LinkState,
+    LinkedMachine, MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams,
+    MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode, SessionChange,
+    SessionConfigureParams, SessionId, SessionNewParams, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -178,6 +178,7 @@ pub(super) fn at_rest(mut machine: LinkedMachine) -> LinkedMachine {
     machine.state = LinkState::Connecting;
     machine.opened_by = None;
     machine.last_seen = None;
+    machine.path = None;
     machine.may_there_reported_at = None;
     machine
 }
@@ -545,8 +546,10 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // `there`, which can't dial `here`, on the reverse channel `here` opened
 // at its `/peer`. Each lists the other online, saying who opened it. A
 // grant `there` lowers reaches `here`'s mirror over `there`'s connection.
-// When `here`'s daemon stops, `there` lists it unreachable; once it starts
-// again, it dials, and the two are online again.
+// When `here`'s daemon stops, it says goodbye first, and `there` lists it
+// stopped rather than unreachable; once it starts again, it dials, and the
+// two are online again. When it dies without a word, `there` lists it
+// unreachable.
 // Owner: daemon mesh link supervisor, through two real daemons and a
 // bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -573,11 +576,34 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
     machines.here.stop().await;
     machines
         .there
-        .wait_for("here unreachable", |machine| {
-            matches!(machine.state, LinkState::Unreachable { .. })
+        .wait_for("here stopped", |machine| {
+            matches!(
+                machine.state,
+                LinkState::Asleep {
+                    reason: AwayReason::Stopping,
+                    ..
+                }
+            )
         })
         .await;
     machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
     machines.here.wait_for("here online again", online).await;
     machines.there.wait_for("there online again", online).await;
+
+    // A daemon that dies says nothing: the goodbye before the restart is
+    // forgotten with the connection it came on.
+    let pid = machines
+        .here
+        .client
+        .request::<Status>(&StatusParams {})
+        .await
+        .unwrap()
+        .pid;
+    super::kill(pid);
+    machines
+        .there
+        .wait_for("here unreachable", |machine| {
+            matches!(machine.state, LinkState::Unreachable { .. })
+        })
+        .await;
 }

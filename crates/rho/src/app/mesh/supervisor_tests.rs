@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::DaemonId;
+use rho_protocol::{AwayReason, DaemonId};
 
-use super::replaces;
+use super::{replaces, DialFailed, Down};
 
 const LOWER: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
 const HIGHER: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
@@ -43,5 +43,59 @@ fn both_sides_keep_the_connection_the_lower_id_opened() {
             (expected, newest),
             "{dialers:?}"
         );
+    }
+}
+
+// Covers: a failed dial keeps when a machine went quiet, said it was going
+// away, or first refused this machine, so a machine that said it is asleep
+// stays asleep while it can't be reached, and only a refused token or a rho
+// that can't keep a link says something new.
+// Owner: mesh::supervisor.
+#[test]
+fn a_failed_dial_keeps_what_was_known_of_the_machine() {
+    const THEN: u64 = 1_000;
+    const NOW: u64 = 2_000;
+    let asleep = Down::Asleep {
+        since: THEN,
+        reason: AwayReason::Sleep,
+    };
+    let unreachable = || DialFailed::Unreachable("refused".to_owned());
+    let cases = [
+        (
+            Down::Connecting,
+            unreachable(),
+            Down::Unreachable { since: NOW },
+        ),
+        (asleep.clone(), unreachable(), asleep.clone()),
+        (
+            Down::Unreachable { since: THEN },
+            unreachable(),
+            Down::Unreachable { since: THEN },
+        ),
+        (
+            Down::Unlinked { since: THEN },
+            unreachable(),
+            Down::Unreachable { since: NOW },
+        ),
+        (
+            asleep.clone(),
+            DialFailed::Refused,
+            Down::Unlinked { since: NOW },
+        ),
+        (
+            Down::Unlinked { since: THEN },
+            DialFailed::Refused,
+            Down::Unlinked { since: THEN },
+        ),
+        (
+            asleep,
+            DialFailed::Outdated { version: None },
+            Down::NeedsUpdate {
+                version: "from before rho kept links up".to_owned(),
+            },
+        ),
+    ];
+    for (was, failed, expected) in cases {
+        assert_eq!(was.after(&failed, NOW), expected, "{was:?} then {failed}");
     }
 }

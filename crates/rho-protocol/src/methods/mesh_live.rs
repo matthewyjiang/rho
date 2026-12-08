@@ -1,6 +1,7 @@
 //! What two linked machines say to each other over the live link they keep
 //! (`rho/mesh/*`): a ping that times how far apart they are, an unlink's
-//! word to the other side, and a grant reported to the machine it lets act.
+//! word to the other side, a grant reported to the machine it lets act, and
+//! a goodbye before one goes away.
 //! Each is called by the linked machine's own connection
 //! ([`crate::Caller::bridge_peer`]) and acts on the link to it alone.
 
@@ -8,7 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::LinkGrant;
+use super::{AwayReason, LinkGrant};
 
 /// Answer at once: how a linked machine tells its link is live, and how far
 /// apart the two machines are ([`super::LinkState::Online`]'s `rtt_ms`).
@@ -23,6 +24,31 @@ pub const MESH_UNLINKED: &str = "rho/mesh/unlinked";
 /// this one shows as [`super::LinkedMachine::may_there`]. Only a linked
 /// machine's connection calls it, for the link to itself.
 pub const MESH_GRANT_REPORT: &str = "rho/mesh/grant/report";
+
+/// The linked machine calling is going away, as `reason` says: this one
+/// shows it as [`super::LinkState::Asleep`] once their connection ends,
+/// rather than unreachable. Only a linked machine's connection calls it,
+/// for the link to itself.
+pub const MESH_AWAY: &str = "rho/mesh/away";
+
+/// Params of [`MESH_AWAY`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshAwayParams {
+    pub reason: AwayReason,
+}
+
+impl MeshAwayParams {
+    /// Going away as `reason` says.
+    pub fn new(reason: AwayReason) -> Self {
+        Self { reason }
+    }
+}
+
+/// Result of [`MESH_AWAY`]. Protocol minors may add optional fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshAwayResponse {}
 
 /// Params of [`MESH_PING`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -79,6 +79,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("Ask", reads_as(unseen_kind(), Ask::Unknown)),
         ("AuthKind", reads_as(unseen(), AuthKind::Unknown)),
         ("AuthStatus", reads_as(unseen(), AuthStatus::Unknown)),
+        ("AwayReason", reads_as(unseen(), AwayReason::Unknown)),
         (
             "BackgroundItem",
             reads_as(unseen_kind(), BackgroundItem::Unknown),
@@ -222,6 +223,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
         ("LinkOpener", reads_as(unseen(), LinkOpener::Unknown)),
+        ("LinkPath", reads_as(unseen(), LinkPath::Unknown)),
         ("LinkState", reads_as(unseen_kind(), LinkState::Unknown)),
         (
             "ListenRefusal",
