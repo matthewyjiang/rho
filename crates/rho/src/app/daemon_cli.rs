@@ -24,9 +24,9 @@ use {
     crate::logging::{self, LogSink},
     anyhow::Context,
     rho_protocol::{
-        methods, ClientError, DaemonFeature, DaemonStatus, DaemonStatusAnswer, JobListParams,
-        JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
-        VersionMismatch,
+        methods, AwayReason, ClientError, DaemonFeature, DaemonStatus, DaemonStatusAnswer,
+        JobListParams, JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams,
+        StopParams, VersionMismatch,
     },
     std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration},
 };
@@ -378,6 +378,7 @@ async fn run_foreground(
         tokio::spawn(async move { host.prune_worktrees_daily().await })
     };
     let links = host.links().clone();
+    crate::app::mesh::power::watch(links.clone());
     let kept_up = {
         let links = links.clone();
         tokio::spawn(async move { links.keep_up().await })
@@ -413,7 +414,15 @@ async fn run_foreground(
                 Arc::new(move |peer, stream| links.accept_reverse(peer, stream))
             };
             let served = bound
-                .serve(Arc::clone(&host), shutdown.clone(), reverse)
+                .serve(
+                    Arc::clone(&host),
+                    shutdown.clone(),
+                    reverse,
+                    // While the connections a link runs on are still open,
+                    // so linked machines show this one stopped once they
+                    // end.
+                    links.say_away(AwayReason::Stopping),
+                )
                 .await;
             // Serving ends only once the stop was asked for; asking here
             // keeps the join from hanging if that ever changes.

@@ -6,7 +6,10 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset};
-use rho_protocol::{DaemonIdentity, Device, LinkGrant, LinkState, LinkedMachine, PermissionMode};
+use rho_protocol::{
+    AwayReason, DaemonIdentity, Device, LinkGrant, LinkPath, LinkState, LinkedMachine,
+    PermissionMode,
+};
 use serde::Serialize;
 
 /// What `rho machines` lists, and `--json` prints: this machine and where
@@ -259,7 +262,11 @@ pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {
         } => format!("online · {rtt_ms} ms"),
         LinkState::Online { rtt_ms: None, .. } => "online".to_owned(),
         LinkState::Connecting => "connecting".to_owned(),
-        LinkState::Asleep { since } => format!("asleep since {}", clock.moment(*since)),
+        LinkState::Asleep {
+            since,
+            reason: AwayReason::Stopping,
+        } => format!("rho stopped there since {}", clock.moment(*since)),
+        LinkState::Asleep { since, .. } => format!("asleep since {}", clock.moment(*since)),
         LinkState::Unreachable { since } => {
             format!("unreachable since {}", clock.moment(*since))
         }
@@ -270,6 +277,11 @@ pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {
         ),
         _ => "in a state this rho does not know".to_owned(),
     };
+    match machine.path {
+        Some(LinkPath::Direct) => said.push_str(" · direct"),
+        Some(LinkPath::Relayed) => said.push_str(" · relayed"),
+        Some(_) | None => {}
+    }
     if machine.url.is_none() {
         said.push_str(&format!(" · {name} dials"));
     }

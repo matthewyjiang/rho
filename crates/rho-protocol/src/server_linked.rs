@@ -137,7 +137,12 @@ impl ServiceCall {
             }
             // What keeps the link itself, each about the link to the
             // caller alone, which the mesh service reads off the caller.
-            link @ Self::Mesh(MeshCall::Ping(_) | MeshCall::Unlinked(_) | MeshCall::GrantReport(_)) => {
+            link @ Self::Mesh(
+                MeshCall::Ping(_)
+                | MeshCall::Unlinked(_)
+                | MeshCall::GrantReport(_)
+                | MeshCall::Away(_),
+            ) => {
                 return ControlFlow::Continue(link)
             }
             // Refused whatever a newer allowlist says, until routed above.

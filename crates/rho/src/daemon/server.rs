@@ -217,8 +217,10 @@ impl BoundDaemon {
     /// A connection that opens as a reverse channel goes to `reverse`
     /// instead ([`super::reverse`]), which owns it from then on.
     ///
-    /// Shutdown is graceful: stop accepting, let every connection answer the
-    /// requests it has already read, then remove the socket and info file.
+    /// Shutdown is graceful: stop accepting, await `before_closing`, which
+    /// may still use the open connections, as linked machines' goodbyes
+    /// do, let every connection answer the requests it has already read,
+    /// then remove the socket and info file.
     /// A restart keeps both, and the listener, in the returned [`Served`],
     /// which holds the lock until the caller releases it or re-executes.
     pub(crate) async fn serve<Svc: Service + 'static>(
@@ -226,6 +228,7 @@ impl BoundDaemon {
         service: Arc<Svc>,
         shutdown: Shutdown,
         reverse: ReverseChannels,
+        before_closing: impl std::future::Future<Output = ()>,
     ) -> Served {
         let Self {
             mut listener,
@@ -328,6 +331,7 @@ impl BoundDaemon {
                 None
             }
         };
+        before_closing.await;
         // Connections stop reading now, so this waits only for the requests
         // they have already read.
         closing.cancel();

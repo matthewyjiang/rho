@@ -300,6 +300,11 @@ pub struct LinkedMachine {
     /// started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
+    /// How their connection last crossed the network, as Tailscale or
+    /// NetBird reported it; absent while neither said, as for a bridge
+    /// address on neither, or before they connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<LinkPath>,
 }
 
 impl LinkedMachine {
@@ -323,6 +328,7 @@ impl LinkedMachine {
             linked_at,
             opened_by: None,
             last_seen: None,
+            path: None,
         }
     }
 
@@ -361,6 +367,12 @@ impl LinkedMachine {
     pub fn with_last_seen(self, last_seen: Option<u64>) -> Self {
         Self { last_seen, ..self }
     }
+
+    /// The machine, its connection last crossing the network by `path`,
+    /// if known.
+    pub fn with_path(self, path: Option<LinkPath>) -> Self {
+        Self { path, ..self }
+    }
 }
 
 /// Whether a linked machine and this one are connected, as this one sees
@@ -381,9 +393,9 @@ pub enum LinkState {
     /// is being made, or, where this machine knows no bridge of it
     /// ([`LinkedMachine::url`]), waited for from the other side.
     Connecting,
-    /// It said it was going to sleep at `since`, in Unix seconds, and has
-    /// been quiet since.
-    Asleep { since: u64 },
+    /// It said at `since`, in Unix seconds, that it was going away, as
+    /// `reason` says ([`super::MESH_AWAY`]), and has been quiet since.
+    Asleep { since: u64, reason: AwayReason },
     /// Quiet since `since`, in Unix seconds, without saying why.
     Unreachable { since: u64 },
     /// Its rho, of `version`, cannot keep a link with this one.
@@ -393,6 +405,39 @@ pub enum LinkState {
     /// here too; the two can then link again.
     Unlinked { since: u64 },
     /// A state a newer daemon names.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Why a linked machine said it was going away ([`super::MESH_AWAY`]).
+/// Protocol minors may add values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AwayReason {
+    /// Its machine is going to sleep.
+    Sleep,
+    /// Its daemon is stopping.
+    Stopping,
+    /// A value a newer daemon names.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// How the connection two linked machines keep crosses their network, as
+/// the overlay network between them reports it. Protocol minors may add
+/// values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LinkPath {
+    /// Straight between the two machines.
+    Direct,
+    /// Through one of the overlay's relays, so a round trip takes longer.
+    Relayed,
+    /// A value a newer daemon names.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,

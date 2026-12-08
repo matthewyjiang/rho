@@ -45,7 +45,12 @@ impl InProcessSpawner {
         let shutdown = self.shutdown.clone();
         let served = tokio::spawn(async move {
             bound
-                .serve(host, shutdown, std::sync::Arc::new(|_, _| {}))
+                .serve(
+                    host,
+                    shutdown,
+                    std::sync::Arc::new(|_, _| {}),
+                    std::future::ready(()),
+                )
                 .await
                 .release()
         });

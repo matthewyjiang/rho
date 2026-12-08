@@ -247,6 +247,7 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     JOB_LIST,
     // What two linked machines say to each other over their live link,
     // each about the link to the caller alone.
+    MESH_AWAY,
     MESH_GRANT_REPORT,
     MESH_PING,
     MESH_UNLINKED,

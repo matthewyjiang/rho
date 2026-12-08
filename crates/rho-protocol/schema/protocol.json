@@ -1201,6 +1201,26 @@
       ],
       "type": "object"
     },
+    "AwayReason": {
+      "anyOf": [
+        {
+          "const": "sleep",
+          "description": "Its machine is going to sleep.",
+          "type": "string"
+        },
+        {
+          "const": "stopping",
+          "description": "Its daemon is stopping.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a linked machine said it was going away ([`super::MESH_AWAY`]).\nProtocol minors may add values."
+    },
     "BackgroundItem": {
       "anyOf": [
         {
@@ -9089,6 +9109,26 @@
       ],
       "description": "Which of two linked machines opened the connection they keep: either may\ndial the other, and when both do at once, the one opened by the machine\nwhose daemon id is lower is kept. Protocol minors may add values."
     },
+    "LinkPath": {
+      "anyOf": [
+        {
+          "const": "direct",
+          "description": "Straight between the two machines.",
+          "type": "string"
+        },
+        {
+          "const": "relayed",
+          "description": "Through one of the overlay's relays, so a round trip takes longer.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How the connection two linked machines keep crosses their network, as\nthe overlay network between them reports it. Protocol minors may add\nvalues."
+    },
     "LinkState": {
       "anyOf": [
         {
@@ -9132,11 +9172,14 @@
           "type": "object"
         },
         {
-          "description": "It said it was going to sleep at `since`, in Unix seconds, and has\nbeen quiet since.",
+          "description": "It said at `since`, in Unix seconds, that it was going away, as\n`reason` says ([`super::MESH_AWAY`]), and has been quiet since.",
           "properties": {
             "kind": {
               "const": "asleep",
               "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/AwayReason"
             },
             "since": {
               "format": "uint64",
@@ -9146,7 +9189,8 @@
           },
           "required": [
             "kind",
-            "since"
+            "since",
+            "reason"
           ],
           "type": "object"
         },
@@ -9281,6 +9325,17 @@
             }
           ],
           "description": "Which of the two opened the connection they keep, while `state` is\n[`LinkState::Online`]. This machine dials it only when it knows\nwhere its bridge is (`url`)."
+        },
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkPath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How their connection last crossed the network, as Tailscale or\nNetBird reported it; absent while neither said, as for a bridge\naddress on neither, or before they connected."
         },
         "state": {
           "$ref": "#/$defs/LinkState",
@@ -10588,6 +10643,22 @@
         }
       ],
       "description": "How a session reaches a server, as its configuration says."
+    },
+    "MeshAwayParams": {
+      "description": "Params of [`MESH_AWAY`].",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/AwayReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "MeshAwayResponse": {
+      "description": "Result of [`MESH_AWAY`]. Protocol minors may add optional fields.",
+      "type": "object"
     },
     "MeshGrantGetParams": {
       "description": "Params of [`MESH_GRANT_GET`].",
@@ -23529,6 +23600,14 @@
       },
       "result": {
         "$ref": "#/$defs/McpSecretSetResponse"
+      }
+    },
+    "rho/mesh/away": {
+      "params": {
+        "$ref": "#/$defs/MeshAwayParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshAwayResponse"
       }
     },
     "rho/mesh/grant/get": {

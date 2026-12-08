@@ -14,6 +14,8 @@ mod dial;
 pub(super) mod grants;
 pub(super) mod identity;
 pub(super) mod link;
+pub(super) mod overlay;
+pub(super) mod power;
 pub(crate) mod reach;
 pub(crate) mod routes;
 pub(super) mod store;

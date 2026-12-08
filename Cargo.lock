@@ -5130,6 +5130,7 @@ dependencies = [
  "bytes",
  "chrono",
  "clap",
+ "core-foundation-sys",
  "crossterm",
  "digest-io",
  "fs2",
@@ -5200,6 +5201,7 @@ dependencies = [
  "which",
  "windows-sys 0.61.2",
  "winresource",
+ "zbus",
  "zeroize",
  "zip",
 ]

@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use chrono::FixedOffset;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    DaemonId, DaemonIdentity, Device, LinkGrant, LinkState, LinkedMachine, PermissionMode,
-    PushEnvironment,
+    AwayReason, DaemonId, DaemonIdentity, Device, LinkGrant, LinkPath, LinkState, LinkedMachine,
+    PermissionMode, PushEnvironment,
 };
 
 use super::{listing, Clock, Listing, Reader};
@@ -43,7 +43,11 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
             ]),
         NOW - 86_400,
     )
-    .with_state(LinkState::Asleep { since: NOW - 2880 })
+    .with_state(LinkState::Asleep {
+        since: NOW - 2880,
+        reason: AwayReason::Sleep,
+    })
+    .with_path(Some(LinkPath::Relayed))
     .with_may_there(Some(
         LinkGrant::default().in_folders(vec![PathBuf::from("/Users/m/src")]),
     ));
@@ -53,6 +57,18 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
         LinkGrant::default().without_sessions(),
         NOW,
     );
+    let lab = LinkedMachine::new(
+        identity("1b4e28ba-2fa1-11d2-883f-0016d3cca427", "lab"),
+        "lab",
+        LinkGrant::default(),
+        NOW,
+    )
+    .with_url(Some("ws://100.75.19.168:8766/ws".to_owned()))
+    .with_state(LinkState::Asleep {
+        since: NOW - 2880,
+        reason: AwayReason::Stopping,
+    })
+    .with_path(Some(LinkPath::Direct));
     let mut phone = device("Matthew's iPhone", "ios");
     phone.connected = true;
     phone.push = Some(PushEnvironment::Production);
@@ -61,7 +77,7 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
     let listed = Listing {
         this_machine: identity("67e55044-10b1-426f-9247-bb680e5fe0c8", "workstation"),
         url: Some("ws://100.75.54.239:8766/ws".to_owned()),
-        machines: vec![mac, vps],
+        machines: vec![lab, mac, vps],
         devices: Some(vec![phone, tablet]),
     };
     let reader = Reader {
@@ -76,7 +92,10 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
         listing(&listed, &reader),
         "\
 workstation (this machine)   reached at ws://100.75.54.239:8766/ws
-├─ mac                       asleep since 01:12 · mac dials
+├─ lab                       rho stopped there since 01:12 · direct
+│    lab may start sessions here, up to bypass, in any folder
+│    what workstation may do on lab is set on lab, which has not said yet
+├─ mac                       asleep since 01:12 · relayed · mac dials
 │    mac may start sessions here, up to allow_edits, in ~/src, ~/work and /srv/data
 │    workstation may start sessions on mac, up to bypass, in /Users/m/src (set on mac)
 ├─ vps-2                     connecting · vps-2 dials
