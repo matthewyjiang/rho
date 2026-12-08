@@ -255,7 +255,7 @@ error_codes! {
         /// least as strict as the session's, so the daemon changed nothing.
         /// A runtime that takes a stricter mode gets the closest one
         /// instead, which the handoff reports as its
-        /// [`crate::Handoff::permission_mode`]; the daemon never loosens
+        /// [`crate::ContextHandoff::permission_mode_change`]; the daemon never loosens
         /// the mode on its own. `data` is a
         /// [`crate::PermissionModeUnsupported`] naming the runtime, the
         /// session's mode, and the modes the runtime takes. A person who

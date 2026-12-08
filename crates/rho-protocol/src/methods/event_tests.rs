@@ -10,7 +10,7 @@ use crate::{
     },
     methods::{
         AgentRuntime, AnswerStop, BranchLookup, BranchPullRequest, BrowserDriver, BrowserState,
-        BrowserTab, Handoff, HandoffSide, LinkedPullRequest, ModelRef, PermissionMode,
+        BrowserTab, ContextHandoff, HandoffSide, LinkedPullRequest, ModelRef, PermissionMode,
         PermissionModeChange, PullRequestId, PullRequestLinkOrigin, PullRequestRollup,
         PullRequestState, PullRequestSummary, SessionBrowser, SessionMark, SessionPullRequests,
         StartedSessionDefaults, TurnError, TurnErrorKind, TurnOutcome,
@@ -481,7 +481,7 @@ fn every_session_event_round_trips_through_its_wire_form() {
             SessionEvent::Handoff {
                 compaction: CompactionId::new("c1"),
                 handoff: Box::new(
-                    Handoff::new(
+                    ContextHandoff::new(
                         HandoffSide::new(
                             AgentRuntime::Rho,
                             Some(ModelRef {
@@ -489,9 +489,9 @@ fn every_session_event_round_trips_through_its_wire_form() {
                                 model: "claude-opus-5-5".into(),
                             }),
                         ),
-                        HandoffSide::new(AgentRuntime::Antigravity, None),
+                        HandoffSide::new(AgentRuntime::Antigravity, /*model*/ None),
                     )
-                    .with_permission_mode(PermissionModeChange::new(
+                    .with_permission_mode_change(PermissionModeChange::new(
                         PermissionMode::Auto,
                         PermissionMode::Plan,
                     )),
@@ -506,7 +506,7 @@ fn every_session_event_round_trips_through_its_wire_form() {
                         "model": {"provider": "anthropic", "model": "claude-opus-5-5"},
                     },
                     "to": {"runtime": "antigravity"},
-                    "permission_mode": {"from": "auto", "to": "plan"},
+                    "permission_mode_change": {"from": "auto", "to": "plan"},
                 },
             }),
         ),

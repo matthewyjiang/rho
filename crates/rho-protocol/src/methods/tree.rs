@@ -182,10 +182,12 @@ pub enum TreeRowContent {
     ///
     /// `Compaction` is a newtype of [`CompactionCounts`], whose fields sit
     /// flat in the row, so giving it a handoff is a major change; until
-    /// then a handoff's row is this variant.
+    /// then a handoff's row is this variant, its counts flat in the row as
+    /// a compaction's are.
     Handoff {
+        #[serde(flatten)]
         counts: CompactionCounts,
-        handoff: super::Handoff,
+        handoff: super::ContextHandoff,
     },
     /// A row a newer daemon sends that this crate does not know; daemons
     /// never send it.
@@ -593,3 +595,7 @@ pub enum RewoundConversation {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;
