@@ -1238,7 +1238,7 @@ The links are kept in the credential store the bridge last recorded it reads, be
 The daemon holds each session call of a linked machine to its grant as kept when the call comes. A refusal is `NotForLinkedMachines` unless another code is named:
 
 - Without `sessions`, starting, prompting, steering, cancelling and answering.
-- With `folders`, a new session whose `cwd` or `additional_directories` lie outside them, or that would open in a `worktree`, and a prompt, steer, cancel or answer naming a session that works outside them. A prompt to a saved session outside them is refused before the session reopens.
+- With `folders`, a new session whose `cwd` or `additional_directories` lie outside them, or that would open in a `worktree`, and a prompt, steer, cancel or answer naming a session that works outside them. A prompt, steer or answer is also refused for a session with a directory added outside them, as a person here may have added. A prompt to a saved session whose workspace is outside them is refused before the session reopens.
 - A prompt, steer or answer to a session running above `max_permission_mode`, as after a person here raised it. A prompt while a change to the session's settings is under way gets `SessionBusy`, as the change may raise its mode; send it again once applied. An answer needs the session loaded (`InputNotOpen`). A cancel needs only the folders, as it only stops work.
 - A new session that would open above `max_permission_mode` is put in the most permissive mode it offers within it. When it can't be, it is deleted and the call refused.
 - A new session naming `mcp_servers` while the grant allows less than `bypass`. A `parent` here is `InvalidParams`.

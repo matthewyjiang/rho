@@ -76,12 +76,17 @@ impl SessionLimit {
         }
     }
 
-    /// Refuses `session` when it works outside the limit's folders or runs
-    /// in a more permissive mode than it allows, as after a person here
-    /// raised it, or in one this rho cannot read.
+    /// Refuses `session` when it works outside the limit's folders, its
+    /// workspace or a directory added to it, as a person here may have
+    /// added, or runs in a more permissive mode than it allows, as after a
+    /// person here raised it, or in one this rho cannot read.
     pub(super) fn admits(&self, session: &LoadedSession) -> Result<(), RpcError> {
+        let options = session.feed.options();
         self.reach(&session.workspace)?;
-        let current = session.feed.options().permission_mode.current;
+        for added in &options.added_dirs {
+            self.reach(added)?;
+        }
+        let current = options.permission_mode.current;
         match PermissionMode::try_from(current) {
             Ok(mode) if self.allows_mode(mode) => Ok(()),
             Ok(mode) => Err(self.refused(format!(

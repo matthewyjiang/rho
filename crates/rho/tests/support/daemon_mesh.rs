@@ -15,8 +15,8 @@ use rho_protocol::{
     AnyPairing, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind, DeviceListParams,
     DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkedMachine, MeshGrantGetParams,
     MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshUnlinkParams,
-    PairRequest, PermissionMode, SessionChange, SessionConfigureParams, SessionNewParams,
-    SessionSetup, StatusParams,
+    PairRequest, PermissionMode, SessionChange, SessionConfigureParams, SessionId,
+    SessionNewParams, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -366,8 +366,8 @@ fn new_session(cwd: PathBuf, sandbox: &Sandbox) -> SessionNewParams {
 // claims: an agent calling session control alone, listed among the
 // devices there as a connected peer. A session it starts opens in no more
 // permissive a mode than its grant allows, in the grant's folders only,
-// and a session a person there raised above that mode is out of its
-// reach until lowered. A grant without sessions refuses its starts, and
+// and a session a person there raised above that mode, until lowered, or
+// gave a directory outside the folders, is out of its reach. A grant without sessions refuses its starts, and
 // unlinking closes its connection.
 // Owner: daemon mesh linked-machine access, through the bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -431,8 +431,8 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
         [(here.name.clone(), true)]
     );
 
-    let set_mode = |mode| SessionConfigureParams {
-        session: opened.session.clone(),
+    let set_mode = |session: &SessionId, mode| SessionConfigureParams {
+        session: session.clone(),
         change: SessionChange::PermissionMode { mode },
     };
     let configure = |params| async move {
@@ -442,10 +442,21 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
             .await
             .unwrap();
     };
-    configure(set_mode(PermissionMode::Supervised)).await;
+    configure(set_mode(&opened.session, PermissionMode::Supervised)).await;
     let raised = there.sandbox.prompt(&peer, &opened.session).await;
-    configure(set_mode(PermissionMode::Plan)).await;
+    configure(set_mode(&opened.session, PermissionMode::Plan)).await;
     let lowered = there.sandbox.prompt(&peer, &opened.session).await;
+    // A person's session in the folders, reaching a directory outside them.
+    let mut reaching_out = new_session(workspace.clone(), &there.sandbox);
+    reaching_out.setup.additional_directories = vec![std::env::temp_dir()];
+    let reaching_out = there
+        .client
+        .request::<SessionNew>(&reaching_out)
+        .await
+        .unwrap()
+        .session;
+    configure(set_mode(&reaching_out, PermissionMode::Plan)).await;
+    let reaching_out = there.sandbox.prompt(&peer, &reaching_out).await;
     machines
         .grant(LinkGrant::default().without_sessions())
         .await;
@@ -454,12 +465,8 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
             .await,
     );
     assert_eq!(
-        (raised, lowered, without_sessions),
-        (
-            Err(Some(ErrorCode::NotForLinkedMachines)),
-            Ok(()),
-            not_for_linked
-        )
+        (raised, lowered, reaching_out, without_sessions),
+        (not_for_linked, Ok(()), not_for_linked, not_for_linked)
     );
 
     assert!(there.unlink(&here.name).await);
