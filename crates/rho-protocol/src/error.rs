@@ -183,10 +183,12 @@ error_codes! {
         /// people.
         ForgeFetchRefused = -32043,
         /// A `model` change's [handoff](crate::ContextHandoff) did not
-        /// complete: every model that could write its summary failed, it
-        /// was cancelled, or its result could not be saved. The session
-        /// stays on the model it was on, with its history as it was; the
-        /// message says why, for people. Sending the change again retries.
+        /// complete: every model that could write its summary failed, or it
+        /// was cancelled. The session stays on the model it was on, with its
+        /// history as it was; the message says why, for people. Sending the
+        /// change again retries. A summary written but not saved also gets
+        /// it; the session then refuses prompts and handoffs until it is
+        /// reopened, as after any compaction it could not save.
         HandoffFailed = -32092,
         /// A request other than `rho/hello` arrived before the handshake
         /// completed. Send `rho/hello` first.

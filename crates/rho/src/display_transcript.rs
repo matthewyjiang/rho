@@ -164,7 +164,7 @@ fn handoff_lines(counts: &CompactionCounts, handoff: &ContextHandoff) -> Vec<Str
 
 /// A handoff side by its model, or by its runtime when rho does not know
 /// the model.
-fn side_label(side: &HandoffSide) -> String {
+pub(crate) fn side_label(side: &HandoffSide) -> String {
     match (&side.model, side.runtime) {
         (Some(model), _) => format!("{}/{}", model.provider, model.model),
         (None, AgentRuntime::ClaudeCli) => "Claude Code".to_owned(),

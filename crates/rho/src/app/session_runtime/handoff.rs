@@ -45,19 +45,19 @@ impl PlannedHandoff<'_> {
 
 impl SessionRuntime {
     /// The handoff `switch` needs, or `None` when it keeps the history: it
-    /// keeps the model id, or no model reply follows what a handoff keeps
-    /// (see [`CompactionScope::Handoff`]), as when nothing was said yet or
-    /// a handoff already ran since the last reply.
+    /// keeps the model, or no model reply follows what a handoff keeps (see
+    /// [`CompactionScope::Handoff`]), as when nothing was said yet or a
+    /// handoff already ran since the last reply.
     pub(crate) fn planned_handoff<'a>(
         &self,
         switch: &'a ModelSwitch,
     ) -> Option<PlannedHandoff<'a>> {
-        let next_provider = switch.next()?;
-        let next = next_provider.config.require_conversation_model().ok()?;
+        let next_provider = match switch {
+            ModelSwitch::Model(next) => next,
+            ModelSwitch::Keep | ModelSwitch::Auth(_) => return None,
+        };
+        let next = &next_provider.model;
         let current = self.current_model();
-        if (&next.provider, &next.model) == (&current.provider, &current.model) {
-            return None;
-        }
         CompactionScope::Handoff.partition(&self.built.session.history(), &[])?;
         let side = |provider: &str, model: &str| {
             HandoffSide::new(
@@ -88,6 +88,11 @@ impl SessionRuntime {
         planned: PlannedHandoff<'_>,
         process_config: &Config,
     ) -> anyhow::Result<Option<CompactionOutcome>> {
+        // As a prompt is: the history a summary would start from is not
+        // the one a reopen would see.
+        if self.unsaved_compaction {
+            return Err(super::UnsavedCompaction.into());
+        }
         let PlannedHandoff { next, handoff } = planned;
         let config = model_scoped_config(&self.current_model(), process_config);
         let session = self.built.session.clone();

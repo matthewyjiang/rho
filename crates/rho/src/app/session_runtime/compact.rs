@@ -46,6 +46,19 @@ impl SessionRuntime {
         }
     }
 
+    /// The text of the summary the session's history starts from, if any.
+    pub(crate) fn latest_summary(&self) -> Option<String> {
+        self.built
+            .session
+            .history()
+            .into_iter()
+            .rev()
+            .find_map(|message| match message {
+                rho_sdk::model::Message::CompactionSummary(summary) => Some(summary.text),
+                _ => None,
+            })
+    }
+
     /// The SDK commits replacement history before `compact` returns, so the
     /// work runs as a task: a cancel aborts it only while it is still running.
     /// A task that already finished has committed, and its outcome is saved
@@ -85,6 +98,12 @@ impl SessionRuntime {
             Err(error) => return Err(anyhow::anyhow!("could not compact context: {error}")),
         };
         let snapshot = self.durable_snapshot();
+        // Kept with the handoff, so a replay and the tree show the summary
+        // of that handoff rather than the session's latest.
+        let handoff = handoff.map(|handoff| match self.latest_summary() {
+            Some(summary) => handoff.with_summary(summary),
+            None => handoff,
+        });
         // An ephemeral session has nothing to save.
         let saved = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {

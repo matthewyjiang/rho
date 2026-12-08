@@ -27,8 +27,8 @@ use super::{
     message_ids::{keyed_message_id, KeyedPart},
     opened_call,
     origins::replayed_origin,
-    plan_entries, replayed_row, result_content, status_update, tools, user_content, CallIds,
-    FeedEvent, UNNAMED_TOOL_TITLE,
+    plan_entries, result_content, status_update, tools, user_content, CallIds, FeedEvent,
+    UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
@@ -708,7 +708,7 @@ impl Replay {
                 };
                 for row in &transcript.0 {
                     let ids = &mut self.message_ids;
-                    for event in replayed_row(row, || ids.compaction()) {
+                    for event in rows::replayed_row(row, || ids.compaction()) {
                         self.push(event);
                     }
                 }
@@ -987,6 +987,8 @@ mod entries;
 mod finished;
 #[path = "replay_newest.rs"]
 mod newest;
+#[path = "replay_rows.rs"]
+mod rows;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]

@@ -46,6 +46,20 @@ impl LiveEvents {
         events
     }
 
+    /// A handoff's summary written: what it moves the session between again,
+    /// now with `handoff`'s summary, under its compaction's id, right before
+    /// [`Self::compaction_ended`] reports it completed, as a replay sends it.
+    pub(crate) fn handoff_written(&self, handoff: ContextHandoff) -> Vec<WireEvent> {
+        self.compaction
+            .clone()
+            .map(|compaction| WireEvent::Handoff {
+                compaction,
+                handoff: Box::new(handoff),
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// The compaction under way ending as `end`, under the id it started
     /// with; a cancel or failure with no compaction under way reports
     /// nothing.

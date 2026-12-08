@@ -78,11 +78,10 @@ impl SessionRuntime {
         process_config: &Config,
     ) -> Result<ModelSwitch, SettingChangeError> {
         let current = self.current_model();
-        if model_reference(&selection.provider, &selection.model)
-            == model_reference(&current.provider, &current.model)
-            && selection.auth == current.auth
-        {
-            return Ok(ModelSwitch(None));
+        let same_model = model_reference(&selection.provider, &selection.model)
+            == model_reference(&current.provider, &current.model);
+        if same_model && selection.auth == current.auth {
+            return Ok(ModelSwitch::Keep);
         }
         let reasoning = resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
         let mut config = process_config.clone();
@@ -105,26 +104,24 @@ impl SessionRuntime {
         )
         .await
         .map_err(|error| SettingChangeError::Apply(error.into()))?;
-        Ok(ModelSwitch(Some(NextProvider {
-            provider,
-            config,
-            read,
-        })))
+        let next = self
+            .next_provider(provider, config, read)
+            .map_err(SettingChangeError::Apply)?;
+        Ok(if same_model {
+            ModelSwitch::Auth(next)
+        } else {
+            ModelSwitch::Model(next)
+        })
     }
 
     /// Installs what `switch` prepared, then saves a call override's new
     /// selection.
     pub(crate) fn apply_model_switch(
         &mut self,
-        ModelSwitch(next): ModelSwitch,
+        switch: ModelSwitch,
     ) -> Result<(), SettingChangeError> {
-        if let Some(NextProvider {
-            provider,
-            config,
-            read,
-        }) = next
-        {
-            self.switch_provider(provider, &config, read)
+        if let ModelSwitch::Auth(next) | ModelSwitch::Model(next) = switch {
+            self.install_provider(next)
                 .map_err(SettingChangeError::Apply)?;
             // Another model's prompt sizes and choices measure it, not the
             // compaction.
@@ -148,9 +145,24 @@ impl SessionRuntime {
         config: &Config,
         read: CredentialGeneration,
     ) -> anyhow::Result<()> {
-        let previous_context_window = self.configured_context_window();
-        let next = config.require_conversation_model()?;
-        let context_window = model_context_window(&next.provider, &next.model);
+        let next = self.next_provider(provider, config.clone(), read)?;
+        self.install_provider(next)
+    }
+
+    /// What installing `provider` on `config` takes, its system prompt
+    /// built, which reads prompt files and so may fail, before anything
+    /// changes.
+    fn next_provider(
+        &self,
+        provider: Arc<dyn rho_sdk::provider::ModelProvider>,
+        config: Config,
+        read: CredentialGeneration,
+    ) -> anyhow::Result<NextProvider> {
+        let model = config.require_conversation_model()?;
+        let model = rho_protocol::ModelRef {
+            provider: model.provider.clone(),
+            model: model.model.clone(),
+        };
         let prompt_model =
             crate::model_identity::PromptModel::from_sdk_identity(&provider.identity());
         // The prompt depends only on the model, so an auth-only change (such
@@ -159,13 +171,34 @@ impl SessionRuntime {
             != crate::model_identity::PromptModel::from_sdk_identity(
                 &self.built.provider.identity(),
             );
-        let prepared_prompt = self
+        let prompt = self
             .built
             .prompt_template
             .as_ref()
             .filter(|_| model_changed)
             .map(|template| template.build(&prompt_model))
             .transpose()?;
+        Ok(NextProvider {
+            provider,
+            config,
+            model,
+            read,
+            prompt,
+        })
+    }
+
+    /// Installs `next` on the idle session.
+    fn install_provider(&mut self, next: NextProvider) -> anyhow::Result<()> {
+        let NextProvider {
+            provider,
+            config,
+            read,
+            prompt: prepared_prompt,
+            ..
+        } = next;
+        let previous_context_window = self.configured_context_window();
+        let next = config.require_conversation_model()?;
+        let context_window = model_context_window(&next.provider, &next.model);
         // HandoffReport could reach the host later; no host has a place for it yet.
         let _handoff = apply_conversation_switch(ConversationSwitch {
             prepared_prompt: prepared_prompt.as_ref(),
@@ -175,7 +208,7 @@ impl SessionRuntime {
             new_provider: Arc::clone(&provider),
             new_reasoning: config.reasoning,
             auth: &next.auth,
-            compaction: CompactionConfig::from(config),
+            compaction: CompactionConfig::from(&config),
             context_window,
             previous_context_window,
             usage_recording: self.built.runtime.usage_recording(),
@@ -198,39 +231,69 @@ impl SessionRuntime {
 }
 
 /// A switch [`SessionRuntime::prepare_model_switch`] resolved and built,
-/// not installed yet: `None` when it keeps the model and auth the session
-/// runs on.
-pub(crate) struct ModelSwitch(Option<NextProvider>);
+/// not installed yet.
+pub(crate) enum ModelSwitch {
+    /// It keeps the model and auth the session runs on.
+    Keep,
+    /// The same model on another auth.
+    Auth(NextProvider),
+    /// Another model, which a conversation under way is handed off to.
+    Model(NextProvider),
+}
 
-/// The provider a switch installs, with the config it runs on.
-pub(super) struct NextProvider {
+/// The provider a switch installs, with the config it runs on and the
+/// system prompt it takes when the model changes.
+pub(crate) struct NextProvider {
     pub(super) provider: Arc<dyn rho_sdk::provider::ModelProvider>,
     pub(super) config: Config,
+    /// The model it runs, as the config names it.
+    pub(super) model: rho_protocol::ModelRef,
     read: CredentialGeneration,
+    prompt: Option<crate::prompt::SystemPrompt>,
 }
 
 impl ModelSwitch {
-    /// The provider it installs, unless it keeps the session's.
-    pub(super) fn next(&self) -> Option<&NextProvider> {
-        self.0.as_ref()
+    /// Whether it moves the session to another model.
+    pub(crate) fn changes_model(&self) -> bool {
+        match self {
+            Self::Model(_) => true,
+            Self::Keep | Self::Auth(_) => false,
+        }
     }
+}
 
-    /// A switch to `provider`, which a test built, on `process_config`
-    /// running its model with the config's auth.
+impl SessionRuntime {
+    /// A switch from the session's model to `provider`, which a test built,
+    /// on `process_config` running its model with the config's auth: a new
+    /// auth when it names the session's model, else a new model.
     #[cfg(test)]
-    pub(crate) fn to_provider_for_tests(
+    pub(crate) fn switch_to_provider_for_tests(
+        &self,
         provider: Arc<dyn rho_sdk::provider::ModelProvider>,
         process_config: &Config,
-    ) -> Self {
+    ) -> ModelSwitch {
         let identity = provider.identity();
+        let current = self.current_model();
+        let same_model =
+            (&identity.provider, &identity.model) == (&current.provider, &current.model);
         let mut config = process_config.clone();
         let auth = config.expect_conversation_model().auth.clone();
-        config.run_conversation_on(identity.provider, identity.model, auth);
-        Self(Some(NextProvider {
+        config.run_conversation_on(identity.provider.clone(), identity.model.clone(), auth);
+        let next = NextProvider {
             provider,
             config,
+            model: rho_protocol::ModelRef {
+                provider: identity.provider,
+                model: identity.model,
+            },
             read: AppCredentialStore::generation(),
-        }))
+            prompt: None,
+        };
+        if same_model {
+            ModelSwitch::Auth(next)
+        } else {
+            ModelSwitch::Model(next)
+        }
     }
 }
 

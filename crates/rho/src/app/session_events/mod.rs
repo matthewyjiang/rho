@@ -25,9 +25,8 @@ use std::{collections::HashMap, path::Path};
 
 use rho_protocol::display::{NotificationInfo, ToolHeader};
 use rho_protocol::{
-    CardTone, CompactionCounts, CompactionId, CompactionStatus, ContentBlock, Location, PlanEntry,
-    PlanStatus, SessionEvent as WireEvent, SteerId, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolStatus,
+    CardTone, ContentBlock, Location, PlanEntry, PlanStatus, SessionEvent as WireEvent, SteerId,
+    ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
 };
 use rho_sdk::{
     model,
@@ -388,35 +387,6 @@ fn output_content(output: &ToolOutput, cwd: &Path) -> Vec<ToolContent> {
 /// events instead.
 fn cards(transcript: &DisplayTranscript) -> impl Iterator<Item = FeedEvent> + '_ {
     transcript.0.iter().map(card)
-}
-
-/// The events a replay sends for a saved `row`, a compaction's under the
-/// id `compaction` gives.
-fn replayed_row(row: &DisplayRow, compaction: impl FnOnce() -> CompactionId) -> Vec<FeedEvent> {
-    // The event that ended it live, its start left out: a client draws the
-    // card it drew live.
-    let completed = |id, counts: &CompactionCounts| {
-        FeedEvent::from(WireEvent::Compaction {
-            id,
-            status: CompactionStatus::Completed { counts: *counts },
-        })
-    };
-    match row {
-        DisplayRow::Compaction(counts) => vec![completed(compaction(), counts)],
-        // Its handoff right before it, the only other event of that
-        // compaction a replay sends.
-        DisplayRow::Handoff { counts, handoff } => {
-            let id = compaction();
-            vec![
-                FeedEvent::from(WireEvent::Handoff {
-                    compaction: id.clone(),
-                    handoff: Box::new(handoff.clone()),
-                }),
-                completed(id, counts),
-            ]
-        }
-        DisplayRow::Notification(_) | DisplayRow::Notice(_) => vec![card(row)],
-    }
 }
 
 /// The card that shows `row`, with a notification's typed side.

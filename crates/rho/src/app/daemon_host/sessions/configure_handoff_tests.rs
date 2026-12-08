@@ -25,8 +25,10 @@ use crate::app::{
         wire::session_to_wire,
     },
     pull_requests::ScriptedForge,
-    session_runtime::ModelSwitch,
 };
+
+/// What the summary writer answers, which the summary holds as is.
+const SUMMARY: &str = "summary text";
 
 fn model(name: &str) -> ModelIdentity {
     ModelIdentity::new("test", "test", name)
@@ -84,23 +86,22 @@ async fn switch(session: &LoadedSession, provider: ScriptedProvider) -> Result<(
     let runtime = runtime.as_mut().unwrap().as_rho_mut().unwrap();
     let config = session.config();
     let provider: Arc<dyn ModelProvider> = Arc::new(provider);
-    switch_to(
-        session,
-        runtime,
-        ModelSwitch::to_provider_for_tests(provider, &config),
-        /*setup*/ false,
-        &config,
-    )
-    .await
-    .map(|_| ())
-    .map_err(|error| error.code)
+    let switch = runtime.switch_to_provider_for_tests(provider, &config);
+    switch_to(session, runtime, switch, /*setup*/ false, &config)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.code)
 }
 
 /// A compaction or handoff event, as a client keys it.
 #[derive(Debug, PartialEq)]
 enum Seen {
     Started(Option<CompactionTrigger>),
-    Handoff { from: String, to: String },
+    Handoff {
+        from: String,
+        to: String,
+        summary: Option<String>,
+    },
     Completed,
     Failed,
 }
@@ -129,6 +130,7 @@ fn compactions(events: Vec<WireEvent>) -> (Vec<Seen>, bool) {
                 Seen::Handoff {
                     from: side(&handoff.from),
                     to: side(&handoff.to),
+                    summary: handoff.summary.clone(),
                 },
             )),
             _ => None,
@@ -177,9 +179,10 @@ fn running_model(session: &LoadedSession) -> String {
 
 // Covers: a person's switch to another model of a conversation under way
 // hands it off: clients see the compaction start as a handoff with its
-// `handoff` event under the same id, then its end; a completed one switches
-// the model, keeps only portable history, replays as the handoff then its
-// completion, and lists as a handoff tree row. One whose every summary
+// `handoff` event under the same id, then its end; a completed one sends
+// the `handoff` again with its summary before it ends, switches the model,
+// keeps only portable history, replays as the handoff with its summary then
+// its completion, and lists as a handoff tree row with that summary. One whose every summary
 // writer fails answers `HandoffFailed` and leaves the session on its model
 // with its history and tree as they were; its events stay live only.
 // Owner: daemon model switch handoff.
@@ -196,28 +199,31 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
         model: &'static str,
         kinds: Vec<&'static str>,
         replayed: Vec<Seen>,
-        tree_handoffs: usize,
+        /// The summary each handoff row of the tree carries.
+        tree: Vec<Option<String>>,
     }
-    let handoff = || Seen::Handoff {
+    let handoff = |summary: Option<&str>| Seen::Handoff {
         from: "outgoing".into(),
         to: "incoming".into(),
+        summary: summary.map(str::to_owned),
     };
     let cases = [
         Case {
             name: "the outgoing model writes the summary",
-            outgoing: answer("summary text"),
+            outgoing: answer(SUMMARY),
             incoming: vec![],
             answer: Ok(()),
             live: vec![
                 Seen::Started(Some(CompactionTrigger::Handoff)),
-                handoff(),
+                handoff(None),
+                handoff(Some(SUMMARY)),
                 Seen::Completed,
             ],
             model: "incoming",
             // The switch notice comes after the summary.
             kinds: vec!["user", "summary", "user"],
-            replayed: vec![handoff(), Seen::Completed],
-            tree_handoffs: 1,
+            replayed: vec![handoff(Some(SUMMARY)), Seen::Completed],
+            tree: vec![Some(SUMMARY.to_owned())],
         },
         Case {
             name: "every summary writer fails",
@@ -226,7 +232,7 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
             answer: Err(ErrorCode::HandoffFailed.code()),
             live: vec![
                 Seen::Started(Some(CompactionTrigger::Handoff)),
-                handoff(),
+                handoff(None),
                 Seen::Failed,
             ],
             model: "outgoing",
@@ -234,10 +240,10 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
             // Live only, so a reset replays them until a turn saves.
             replayed: vec![
                 Seen::Started(Some(CompactionTrigger::Handoff)),
-                handoff(),
+                handoff(None),
                 Seen::Failed,
             ],
-            tree_handoffs: 0,
+            tree: vec![],
         },
     ];
 
@@ -267,11 +273,14 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
             .tree(SessionTreeParams::new(session_to_wire(session.id.clone())))
             .await
             .unwrap();
-        let tree_handoffs = tree
+        let tree: Vec<Option<String>> = tree
             .rows
-            .iter()
-            .filter(|row| matches!(row.content, TreeRowContent::Handoff { .. }))
-            .count();
+            .into_iter()
+            .filter_map(|row| match row.content {
+                TreeRowContent::Handoff { handoff, .. } => Some(handoff.summary),
+                _ => None,
+            })
+            .collect();
         assert_eq!(
             (answered, live, live_one, running_model(&session), kinds),
             (
@@ -285,12 +294,12 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
             case.name
         );
         assert_eq!(
-            (replayed, replayed_one, tree_handoffs, summary.is_some()),
+            (replayed, replayed_one, summary, tree),
             (
                 case.replayed,
                 true,
-                case.tree_handoffs,
-                case.tree_handoffs > 0
+                case.tree.first().cloned().flatten(),
+                case.tree
             ),
             "{}",
             case.name

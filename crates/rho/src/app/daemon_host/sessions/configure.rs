@@ -601,22 +601,11 @@ impl Change {
             // session's switch to `handoff::switch_model`.
             Self::Model { model, auth, setup } => {
                 let selection = model_selection(runtime, &model, auth.as_deref(), auths)?;
-                let previous = runtime.current_model();
-                return runtime
-                    .switch_model(&selection, config)
+                let switch = runtime
+                    .prepare_model_switch(&selection, config)
                     .await
-                    .map(|()| {
-                        let current = runtime.current_model();
-                        // The prompt follows the model alone: a change that
-                        // kept the model has no other prompt file to report.
-                        let moved = !setup
-                            && (current.provider, current.model)
-                                != (previous.provider, previous.model);
-                        Applied::Setting {
-                            notice: moved.then(|| runtime.model_prompt_notice()).flatten(),
-                        }
-                    })
-                    .map_err(setting_error);
+                    .map_err(setting_error)?;
+                return handoff::install(runtime, switch, setup);
             }
             Self::Reasoning(level) => runtime.set_reasoning_level(level, config),
             Self::FastMode { enabled } => runtime.set_fast_mode(enabled),

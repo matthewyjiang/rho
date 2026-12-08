@@ -7,14 +7,11 @@
 //! same for prompt-cache stability; the model learns of the change from an
 //! appended context message, which the turn about to run saves with it.
 
-use std::sync::Arc;
-
 use rho_sdk::model::Message;
 
 use super::{model_scoped_config, SessionRuntime, SettingChangeError};
 use crate::{
-    app::runtime_builder::{refresh_session_compaction, CompactionSetup},
-    compaction::CompactionConfig,
+    app::runtime_builder::refresh_session_compaction,
     config::{Config, InternalAgentModelConfig},
     model_identity::PromptModel,
 };
@@ -143,18 +140,7 @@ impl SessionRuntime {
         let session = &self.built.session;
         refresh_session_compaction(
             session,
-            CompactionSetup {
-                provider: Arc::clone(&self.built.provider),
-                tool_specs: self.built.tools.specs(),
-                reasoning: session.reasoning_level(),
-                compaction: CompactionConfig::from(&config),
-                context_window: self.configured_context_window(),
-                usage_recording: self.built.runtime.usage_recording(),
-                diagnostics: self.built.diagnostics.clone(),
-                recall: self.built.tools.recall_store(),
-                todo: Some(self.built.tools.todo_state()),
-                credentials: self.built.tools.credentials(),
-            },
+            self.compaction_setup(&config, session.reasoning_level()),
         )?;
         Ok(())
     }

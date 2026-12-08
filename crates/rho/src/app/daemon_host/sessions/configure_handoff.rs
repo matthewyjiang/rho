@@ -18,7 +18,7 @@ use crate::app::{
     session_events::CompactionEnd,
     session_runtime::{ModelSwitch, PlannedHandoff, SessionRuntime},
 };
-use crate::config::Config;
+use crate::{config::Config, display_transcript::side_label};
 
 /// A `model` change, as [`wire::SessionChange::Model`] asks for it.
 pub(super) struct ModelChange<'a> {
@@ -56,15 +56,35 @@ async fn switch_to(
     setup: bool,
     config: &Config,
 ) -> Result<Applied, RpcError> {
-    let previous = runtime.current_model();
-    if let Some(planned) = runtime.planned_handoff(&switch) {
-        hand_off(session, runtime, planned, config).await?;
-    }
-    runtime.apply_model_switch(switch).map_err(setting_error)?;
-    let current = runtime.current_model();
+    let Some(planned) = runtime.planned_handoff(&switch) else {
+        return install(runtime, switch, setup);
+    };
+    let handoff = planned.handoff().clone();
+    hand_off(session, runtime, planned, config).await?;
+    // The provider and prompt were built before the summary, so only the
+    // session refusing them is left to fail here.
+    install(runtime, switch, setup).map_err(|mut error| {
+        error.message = format!(
+            "handed off to {} but could not switch to it: {}; still on {}",
+            side_label(&handoff.to),
+            error.message,
+            side_label(&handoff.from)
+        );
+        error
+    })
+}
+
+/// Installs `switch` on `runtime`, telling clients which prompt file it
+/// now runs on unless the change was `setup`.
+pub(super) fn install(
+    runtime: &mut SessionRuntime,
+    switch: ModelSwitch,
+    setup: bool,
+) -> Result<Applied, RpcError> {
     // The prompt follows the model alone: a change that kept the model has
     // no other prompt file to report.
-    let moved = !setup && (current.provider, current.model) != (previous.provider, previous.model);
+    let moved = !setup && switch.changes_model();
+    runtime.apply_model_switch(switch).map_err(setting_error)?;
     Ok(Applied::Setting {
         notice: moved.then(|| runtime.model_prompt_notice()).flatten(),
     })
@@ -87,18 +107,30 @@ async fn hand_off(
         keep.prefix_rewritten();
     }
     // Why the change is refused, which clients see on the compaction too.
-    let (end, refusal) = match &result {
-        Ok(Some(outcome)) => (CompactionEnd::Completed(outcome), None),
+    let (written, end, refusal) = match &result {
+        Ok(Some(outcome)) => (
+            runtime
+                .latest_summary()
+                .map(|summary| handoff.clone().with_summary(summary)),
+            CompactionEnd::Completed(outcome),
+            None,
+        ),
         Ok(None) => (
+            None,
             CompactionEnd::Cancelled,
             Some("it was cancelled".to_owned()),
         ),
         Err(error) => {
             let message = super::super::turn::client_error(session, runtime, error).message;
-            (CompactionEnd::Failed(message.clone()), Some(message))
+            (None, CompactionEnd::Failed(message.clone()), Some(message))
         }
     };
-    let ended = session.live().compaction_ended(end);
+    let ended = {
+        let mut live = session.live();
+        let mut ended = written.map_or_else(Vec::new, |written| live.handoff_written(written));
+        ended.extend(live.compaction_ended(end));
+        ended
+    };
     let ended = super::super::cost::priced(ended, &session.id).await;
     session.feed.publish(ended);
     match refusal {
@@ -110,19 +142,11 @@ async fn hand_off(
             ErrorCode::HandoffFailed,
             format!(
                 "could not hand off to {}: {why}; still on {}",
-                side(&handoff.to),
-                side(&handoff.from)
+                side_label(&handoff.to),
+                side_label(&handoff.from)
             ),
         )),
     }
-}
-
-/// A side of a handoff as an error names it.
-fn side(side: &wire::HandoffSide) -> String {
-    side.model.as_ref().map_or_else(
-        || "the agent's model".to_owned(),
-        |model| format!("{}/{}", model.provider, model.model),
-    )
 }
 
 #[cfg(test)]
