@@ -176,9 +176,13 @@ fn row_to_wire(TreeRow { item, checkpoints }: TreeRow) -> wire::SessionTreeRow {
                 end.map(turn_end_to_wire),
             ))
         }
-        SessionTreeItemContent::Compaction(facts) => {
-            wire::TreeRowContent::Compaction(facts.counts())
-        }
+        SessionTreeItemContent::Compaction(facts) => match &facts.handoff {
+            Some(handoff) => wire::TreeRowContent::Handoff {
+                counts: facts.counts(),
+                handoff: handoff.clone(),
+            },
+            None => wire::TreeRowContent::Compaction(facts.counts()),
+        },
     };
     wire::SessionTreeRow::new(
         node_to_wire(&item.id),

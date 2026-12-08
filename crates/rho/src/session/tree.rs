@@ -212,6 +212,10 @@ pub(crate) struct StoredCompactionFacts {
     pub(crate) previous_tokens: u64,
     pub(crate) current_tokens: u64,
     pub(crate) cost_usd_micros: Option<u64>,
+    /// What a handoff moved the session between; `None` for a compaction
+    /// that kept the model. An older rho ignores it and shows a compaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) handoff: Option<rho_protocol::ContextHandoff>,
 }
 
 impl StoredCompactionFacts {
@@ -574,7 +578,13 @@ impl SessionTree {
             );
             if node.kind() == SessionNodeKind::Compaction {
                 let row = match node.compaction_facts() {
-                    Some(facts) => DisplayRow::Compaction(facts.counts()),
+                    Some(facts) => match &facts.handoff {
+                        Some(handoff) => DisplayRow::Handoff {
+                            counts: facts.counts(),
+                            handoff: handoff.clone(),
+                        },
+                        None => DisplayRow::Compaction(facts.counts()),
+                    },
                     // A node saved before compactions kept their facts has
                     // too few counts for a compaction row: a notice says
                     // what it knows.

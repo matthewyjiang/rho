@@ -182,6 +182,12 @@ error_codes! {
         /// picture says it is longer than asked. `message` says which, for
         /// people.
         ForgeFetchRefused = -32043,
+        /// A `model` change's [handoff](crate::ContextHandoff) did not
+        /// complete: every model that could write its summary failed, it
+        /// was cancelled, or its result could not be saved. The session
+        /// stays on the model it was on, with its history as it was; the
+        /// message says why, for people. Sending the change again retries.
+        HandoffFailed = -32092,
         /// A request other than `rho/hello` arrived before the handshake
         /// completed. Send `rho/hello` first.
         HandshakeRequired = -32000,

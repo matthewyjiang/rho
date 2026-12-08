@@ -2,9 +2,12 @@
 //! host to report however it shows compactions (ACP, for one, as a
 //! compaction card).
 
+use std::sync::Arc;
+
 use rho_sdk::{CancellationToken, CompactionOutcome};
 
 use super::{prompt_gate::ActiveWork, PromptScope, SessionRuntime};
+use crate::{app::runtime_builder::CompactionSetup, compaction::CompactionConfig, config::Config};
 
 impl SessionRuntime {
     /// Compacts within `prompt`, with optional `instructions` on what to
@@ -15,19 +18,44 @@ impl SessionRuntime {
         prompt: &PromptScope,
         instructions: Option<String>,
     ) -> anyhow::Result<Option<CompactionOutcome>> {
-        let result = self.compact_and_save(prompt, instructions).await;
+        let result = self
+            .compact_and_save(prompt, instructions, /*handoff*/ None)
+            .await;
         self.note_credential_failure(&result);
         result
+    }
+
+    /// What the session's compactor is built from: its provider, tools and
+    /// recall, with `config`'s compaction settings, at `reasoning`.
+    pub(super) fn compaction_setup(
+        &self,
+        config: &Config,
+        reasoning: rho_sdk::ReasoningLevel,
+    ) -> CompactionSetup {
+        CompactionSetup {
+            provider: Arc::clone(&self.built.provider),
+            tool_specs: self.built.tools.specs(),
+            reasoning,
+            compaction: CompactionConfig::from(config),
+            context_window: self.configured_context_window(),
+            usage_recording: self.built.runtime.usage_recording(),
+            diagnostics: self.built.diagnostics.clone(),
+            recall: self.built.tools.recall_store(),
+            todo: Some(self.built.tools.todo_state()),
+            credentials: self.built.tools.credentials(),
+        }
     }
 
     /// The SDK commits replacement history before `compact` returns, so the
     /// work runs as a task: a cancel aborts it only while it is still running.
     /// A task that already finished has committed, and its outcome is saved
-    /// like any other, as the TUI's abort does.
-    async fn compact_and_save(
+    /// like any other, as the TUI's abort does. The node saved is marked as
+    /// `handoff` when the compaction is one.
+    pub(super) async fn compact_and_save(
         &mut self,
         prompt: &PromptScope,
         instructions: Option<String>,
+        handoff: Option<rho_protocol::ContextHandoff>,
     ) -> anyhow::Result<Option<CompactionOutcome>> {
         let cancel = CancellationToken::new();
         prompt.activate(ActiveWork::command(cancel.clone()));
@@ -60,7 +88,7 @@ impl SessionRuntime {
         // An ephemeral session has nothing to save.
         let saved = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {
-                stored.save_compaction_snapshot(&snapshot, &[], &outcome)
+                stored.save_compaction_snapshot(&snapshot, &[], &outcome, handoff)
             })
         });
         if let Err(error) = saved {

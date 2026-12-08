@@ -32,6 +32,7 @@ const UNGATED_PROMPT: &str = "ungated prompt";
 const REFUSED_COMPACT_PROMPT: &str = "refused compact prompt";
 const COMPACTED_PROMPT: &str = "compacted prompt";
 const AFTER_UNCHANGED_COMPACT_PROMPT: &str = "prompt after an unchanged compact";
+const AFTER_HANDOFF_PROMPT: &str = "prompt after a handoff";
 
 #[derive(Clone, Copy)]
 enum QueuedStop {
@@ -107,9 +108,11 @@ enum ResumePhase {
     /// "Compact, then send" whose compaction leaves the conversation as it
     /// was still sends the prompt.
     SendUnchanged,
-    /// "Compact, then continue" whose compaction leaves the conversation as
-    /// it was keeps the session on the source model, and says so.
-    ContinueUnchanged,
+    /// "Compact, then continue" on a session of one turn: its switch to the
+    /// source model hands the conversation off, a summary that does not
+    /// reduce it, after which the compaction does, so the session continues
+    /// on the runtime model.
+    ContinueAfterHandoff,
     /// "Compact, then continue" on the loaded-session handoff: the session
     /// compacts on the native blocks' model, then sends on the runtime model
     /// without asking, since the blocks were summarized away.
@@ -143,7 +146,7 @@ impl ResumePhase {
                 .with_env("OPENAI_API_KEY", "sk-test-matrix")
                 .with_arg("--resume")
                 .with_arg(session_id);
-            if matches!(self, Self::ContinueUnchanged | Self::ContinueCompacted) {
+            if matches!(self, Self::ContinueAfterHandoff | Self::ContinueCompacted) {
                 // The native blocks' model, so the handoff can compact on it.
                 plan = plan.with_env("ANTHROPIC_API_KEY", "sk-test-matrix");
             }
@@ -231,17 +234,18 @@ args = ["120"]
                     STREAM,
                 )?;
             }
-            Self::ContinueUnchanged => {
-                harness.set_phase("compact_continue_unchanged");
+            Self::ContinueAfterHandoff => {
+                harness.set_phase("compact_continue_after_handoff");
                 harness.wait_for_text("How should Rho continue", STARTUP)?;
                 harness.wait_for_text("Compact, then continue", SETTLE)?;
                 harness.inject_key(&Key::Char('2'))?;
+                // The handoff to the source, then the compaction on it.
                 harness.wait_for_text("did not reduce context", STREAM)?;
-                harness.wait_for_text(
-                    "kept the session model because context was not compacted",
-                    STREAM,
-                )?;
-                harness.wait_for_text("Anthropic ·", SETTLE)?;
+                harness.wait_for_text("context compacted", STREAM)?;
+                harness.submit_text(AFTER_HANDOFF_PROMPT)?;
+                harness
+                    .wait_for_text(&format!("fixture response: {AFTER_HANDOFF_PROMPT}"), STREAM)?;
+                harness.assert_screen_contains("OpenAI · gpt-5.5")?;
             }
             Self::ContinueCompacted => {
                 harness.set_phase("compact_then_continue");
@@ -386,7 +390,10 @@ pub(super) fn run_send_confirm_handoff(
         ResumePhase::ContinueCompacted.run(runner, &home, (&session_id, &session_path))?;
         // Each on a fresh session of one turn, too short for a compaction to
         // reduce.
-        for phase in [ResumePhase::SendUnchanged, ResumePhase::ContinueUnchanged] {
+        for phase in [
+            ResumePhase::SendUnchanged,
+            ResumePhase::ContinueAfterHandoff,
+        ] {
             let (session_id, session_path) = seed_session(runner, &home, SEED_PROMPT)?;
             phase.run(runner, &home, (&session_id, &session_path))?;
         }

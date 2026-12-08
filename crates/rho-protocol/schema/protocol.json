@@ -15772,7 +15772,7 @@
       "description": "One change to a loaded session, applied between its turns: a setting, or\nan edit to its context or to where its conversation continues from. A setting's value must be one the session's\n[`SessionOptions`] offers; any other is [`crate::ErrorCode::InvalidParams`].",
       "oneOf": [
         {
-          "description": "Switch to `model`, one of [`ModelOptions::available`]. The session\nkeeps its reasoning level, or refuses a model that cannot.",
+          "description": "Switch to `model`, one of [`ModelOptions::available`]. The session\nkeeps its reasoning level, or refuses a model that cannot.\n\nA switch to another model of a Rho session with a reply since its\nfirst turn or its last handoff hands the conversation off first, as a\ncompaction with the trigger [`super::CompactionTrigger::Handoff`] and\nits [`super::SessionEvent::Handoff`]; one that keeps the model, as on\nanother auth, keeps the history. A handoff that does not complete\nanswers [`crate::ErrorCode::HandoffFailed`], the session still on its\nmodel.",
           "properties": {
             "auth": {
               "description": "The auth profile to run `model` on, as `--auth` names one: a\nprofile `model`'s provider takes. When absent, the session keeps\nits auth if the provider takes it, else picks one that has\ncredentials.",
@@ -15800,7 +15800,7 @@
           "type": "object"
         },
         {
-          "description": "Switch to `model` as [`Self::Model`] does, only if the session's\ncurrent or last prompted turn is a `/compact` that reduced the\nconversation. Queued behind that turn like any change, it applies once\nthe turn ends having compacted and is dropped otherwise, leaving the\nsession's options as they were. A host sends it once a `/compact` it\nasked for started, to return to the model the session compacted from,\nso the switch back outlives the host and a change queued after it\nstill applies last.",
+          "description": "Switch to `model` as [`Self::Model`] does, only if the session's\ncurrent or last prompted turn is a `/compact` that reduced the\nconversation. Queued behind that turn like any change, it applies once\nthe turn ends having compacted and is dropped otherwise, leaving the\nsession's options as they were. A host sends it once a `/compact` it\nasked for started, to return to the model the session compacted from,\nso the switch back outlives the host and a change queued after it\nstill applies last. Its switch hands off as [`Self::Model`]'s does,\nwhich a compaction just before leaves nothing to do.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove SessionChange::ModelAfterCompaction; Model hands off.\n\nKept so a 1.x client that compacts before a switch back keeps\nworking; a [`Self::Model`] change now carries the conversation over\non its own.",
           "properties": {
             "auth": {
               "description": "As [`Self::Model`]'s `auth`.",
@@ -22633,6 +22633,9 @@
     },
     "-32043": {
       "name": "ForgeFetchRefused"
+    },
+    "-32092": {
+      "name": "HandoffFailed"
     },
     "-32000": {
       "name": "HandshakeRequired"

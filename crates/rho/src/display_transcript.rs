@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use rho_protocol::{
     display::{NotificationCard, NotificationInfo},
-    CompactionCounts,
+    AgentRuntime, CompactionCounts, ContextHandoff, HandoffSide,
 };
 
 const PREFIX: &str = "[rho boundary transcript v1]";
@@ -27,6 +27,12 @@ pub(crate) enum DisplayRow {
     /// context before and after. A load projects it from the compaction's
     /// node; it is never saved, so no saved record holds it.
     Compaction(CompactionCounts),
+    /// A handoff: a compaction that moved the session onto another model,
+    /// projected from its node as [`Self::Compaction`] is, so never saved.
+    Handoff {
+        counts: CompactionCounts,
+        handoff: ContextHandoff,
+    },
 }
 
 /// A notification card as a transcript saves it: the card, with its typed
@@ -83,6 +89,12 @@ impl DisplayTranscript {
                         compaction_lines(counts).join("\n")
                     )
                 }
+                DisplayRow::Handoff { counts, handoff } => {
+                    format!(
+                        "{HANDOFF_TITLE}\n{}",
+                        handoff_lines(counts, handoff).join("\n")
+                    )
+                }
             })
             .collect::<Vec<_>>()
             .join("\n\n")
@@ -124,7 +136,41 @@ impl DisplayRow {
                     plain: lines.join("\n"),
                 }
             }
+            Self::Handoff { counts, handoff } => {
+                let lines = handoff_lines(counts, handoff);
+                CardText {
+                    title: HANDOFF_TITLE,
+                    markdown: lines.join("\n\n"),
+                    plain: lines.join("\n"),
+                }
+            }
         }
+    }
+}
+
+/// How a handoff row is titled where it shows as text.
+pub(crate) const HANDOFF_TITLE: &str = "Handed off context";
+
+/// A handoff's sides on one line, then its compaction's counts.
+fn handoff_lines(counts: &CompactionCounts, handoff: &ContextHandoff) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{} → {}",
+        side_label(&handoff.from),
+        side_label(&handoff.to)
+    )];
+    lines.extend(compaction_lines(counts));
+    lines
+}
+
+/// A handoff side by its model, or by its runtime when rho does not know
+/// the model.
+fn side_label(side: &HandoffSide) -> String {
+    match (&side.model, side.runtime) {
+        (Some(model), _) => format!("{}/{}", model.provider, model.model),
+        (None, AgentRuntime::ClaudeCli) => "Claude Code".to_owned(),
+        (None, AgentRuntime::Antigravity) => "Antigravity".to_owned(),
+        // Rho always knows its model; an unknown runtime is a newer rho's.
+        (None, _) => "another model".to_owned(),
     }
 }
 

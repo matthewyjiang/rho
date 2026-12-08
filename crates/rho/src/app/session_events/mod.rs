@@ -25,8 +25,9 @@ use std::{collections::HashMap, path::Path};
 
 use rho_protocol::display::{NotificationInfo, ToolHeader};
 use rho_protocol::{
-    CardTone, ContentBlock, Location, PlanEntry, PlanStatus, SessionEvent as WireEvent, SteerId,
-    ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
+    CardTone, CompactionCounts, CompactionId, CompactionStatus, ContentBlock, Location, PlanEntry,
+    PlanStatus, SessionEvent as WireEvent, SteerId, ToolCallId, ToolCallUpdate, ToolContent,
+    ToolStatus,
 };
 use rho_sdk::{
     model,
@@ -389,6 +390,35 @@ fn cards(transcript: &DisplayTranscript) -> impl Iterator<Item = FeedEvent> + '_
     transcript.0.iter().map(card)
 }
 
+/// The events a replay sends for a saved `row`, a compaction's under the
+/// id `compaction` gives.
+fn replayed_row(row: &DisplayRow, compaction: impl FnOnce() -> CompactionId) -> Vec<FeedEvent> {
+    // The event that ended it live, its start left out: a client draws the
+    // card it drew live.
+    let completed = |id, counts: &CompactionCounts| {
+        FeedEvent::from(WireEvent::Compaction {
+            id,
+            status: CompactionStatus::Completed { counts: *counts },
+        })
+    };
+    match row {
+        DisplayRow::Compaction(counts) => vec![completed(compaction(), counts)],
+        // Its handoff right before it, the only other event of that
+        // compaction a replay sends.
+        DisplayRow::Handoff { counts, handoff } => {
+            let id = compaction();
+            vec![
+                FeedEvent::from(WireEvent::Handoff {
+                    compaction: id.clone(),
+                    handoff: Box::new(handoff.clone()),
+                }),
+                completed(id, counts),
+            ]
+        }
+        DisplayRow::Notification(_) | DisplayRow::Notice(_) => vec![card(row)],
+    }
+}
+
 /// The card that shows `row`, with a notification's typed side.
 fn card(row: &DisplayRow) -> FeedEvent {
     let text = row.card_text();
@@ -397,7 +427,9 @@ fn card(row: &DisplayRow) -> FeedEvent {
             Some(Box::new(row.card.clone())),
             row.info.clone().map(Box::new),
         ),
-        DisplayRow::Notice(_) | DisplayRow::Compaction(_) => (None, None),
+        DisplayRow::Notice(_) | DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => {
+            (None, None)
+        }
     };
     FeedEvent {
         event: WireEvent::Card {
@@ -426,7 +458,9 @@ fn card_tone(row: &DisplayRow) -> CardTone {
             // `Unknown`, or a tone a newer protocol adds.
             _ => CardTone::Neutral,
         },
-        DisplayRow::Notice(_) | DisplayRow::Compaction(_) => CardTone::Neutral,
+        DisplayRow::Notice(_) | DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => {
+            CardTone::Neutral
+        }
     }
 }
 

@@ -271,6 +271,22 @@ impl Sessions {
                     }
                     applied
                 }
+                // Hands the conversation off when it is under way, so a
+                // setup change sent late cannot skip the handoff either.
+                Change::Model { model, auth, setup } => {
+                    handoff::switch_model(
+                        &session,
+                        runtime,
+                        handoff::ModelChange {
+                            model: &model,
+                            auth: auth.as_deref(),
+                            setup,
+                        },
+                        &session.config(),
+                        &auths,
+                    )
+                    .await
+                }
                 _ => change.apply(runtime, &session.config(), &auths).await,
             }
         };
@@ -580,6 +596,9 @@ impl Change {
                     response: Box::new(super::tree::rewind_to_wire(rewind)),
                 });
             }
+            // A new session's setup switch, before its first turn, so it has
+            // no history to hand off; `apply_change` hands a loaded
+            // session's switch to `handoff::switch_model`.
             Self::Model { model, auth, setup } => {
                 let selection = model_selection(runtime, &model, auth.as_deref(), auths)?;
                 let previous = runtime.current_model();
@@ -927,6 +946,9 @@ fn setting_error(error: SettingChangeError) -> RpcError {
 fn invalid(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, message)
 }
+
+#[path = "configure_handoff.rs"]
+mod handoff;
 
 #[cfg(test)]
 #[path = "configure_tests.rs"]

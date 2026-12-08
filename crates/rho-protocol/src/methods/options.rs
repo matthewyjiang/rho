@@ -46,6 +46,14 @@ pub struct SessionConfigureParams {
 pub enum SessionChange {
     /// Switch to `model`, one of [`ModelOptions::available`]. The session
     /// keeps its reasoning level, or refuses a model that cannot.
+    ///
+    /// A switch to another model of a Rho session with a reply since its
+    /// first turn or its last handoff hands the conversation off first, as a
+    /// compaction with the trigger [`super::CompactionTrigger::Handoff`] and
+    /// its [`super::SessionEvent::Handoff`]; one that keeps the model, as on
+    /// another auth, keeps the history. A handoff that does not complete
+    /// answers [`crate::ErrorCode::HandoffFailed`], the session still on its
+    /// model.
     Model {
         model: ModelRef,
         /// The auth profile to run `model` on, as `--auth` names one: a
@@ -69,7 +77,16 @@ pub enum SessionChange {
     /// session's options as they were. A host sends it once a `/compact` it
     /// asked for started, to return to the model the session compacted from,
     /// so the switch back outlives the host and a change queued after it
-    /// still applies last.
+    /// still applies last. Its switch hands off as [`Self::Model`]'s does,
+    /// which a compaction just before leaves nothing to do.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove SessionChange::ModelAfterCompaction; Model hands off.
+    ///
+    /// Kept so a 1.x client that compacts before a switch back keeps
+    /// working; a [`Self::Model`] change now carries the conversation over
+    /// on its own.
     ModelAfterCompaction {
         model: ModelRef,
         /// As [`Self::Model`]'s `auth`.

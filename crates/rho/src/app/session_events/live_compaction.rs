@@ -1,7 +1,7 @@
 //! How a compaction under way shows to clients: its start, and its end
 //! under the id it started with.
 
-use rho_protocol::{CompactionId, CompactionStatus, CompactionTrigger};
+use rho_protocol::{CompactionId, CompactionStatus, CompactionTrigger, ContextHandoff};
 use rho_sdk::CompactionOutcome;
 
 use super::LiveEvents;
@@ -30,6 +30,20 @@ impl LiveEvents {
                 trigger: Some(trigger),
             },
         }]
+    }
+
+    /// A handoff starting: its compaction's start, then what it moves the
+    /// session between, under the same id, so a client can say where the
+    /// session goes while the summary is written.
+    pub(crate) fn handoff_started(&mut self, handoff: ContextHandoff) -> Vec<WireEvent> {
+        let mut events = self.compaction_started(CompactionTrigger::Handoff);
+        if let Some(compaction) = self.compaction.clone() {
+            events.push(WireEvent::Handoff {
+                compaction,
+                handoff: Box::new(handoff),
+            });
+        }
+        events
     }
 
     /// The compaction under way ending as `end`, under the id it started

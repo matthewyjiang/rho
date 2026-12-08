@@ -57,41 +57,73 @@ impl SessionRuntime {
     /// reasoning level, then saves a call override's new selection. The host
     /// holds the runtime between prompts, so none is in flight. A new model
     /// that cannot keep the reasoning level is
-    /// [`SettingChangeError::Unsupported`].
+    /// [`SettingChangeError::Unsupported`]. Keeps the history as it is; a
+    /// host that hands the conversation off runs [`Self::hand_off`] between
+    /// [`Self::prepare_model_switch`] and [`Self::apply_model_switch`].
     pub(crate) async fn switch_model(
         &mut self,
         selection: &ModelSelection,
         process_config: &Config,
     ) -> Result<(), SettingChangeError> {
+        let switch = self.prepare_model_switch(selection, process_config).await?;
+        self.apply_model_switch(switch)
+    }
+
+    /// Resolves and builds what a switch to `selection` runs on, changing
+    /// nothing yet, so a provider that cannot be built fails the switch
+    /// before a handoff spends a summary on it.
+    pub(crate) async fn prepare_model_switch(
+        &self,
+        selection: &ModelSelection,
+        process_config: &Config,
+    ) -> Result<ModelSwitch, SettingChangeError> {
         let current = self.current_model();
         if model_reference(&selection.provider, &selection.model)
-            != model_reference(&current.provider, &current.model)
-            || selection.auth != current.auth
+            == model_reference(&current.provider, &current.model)
+            && selection.auth == current.auth
         {
-            let reasoning =
-                resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
-            let mut config = process_config.clone();
-            config.run_conversation_on(
-                selection.provider.clone(),
-                selection.model.clone(),
-                selection.auth.clone(),
-            );
-            config.reasoning = reasoning;
-            self.validate_model_override_switch(&config)
-                .map_err(SettingChangeError::Apply)?;
-            let read = AppCredentialStore::generation();
-            // A keyless login lives in config, which `logout` edits on disk.
-            let login_config = crate::app::endpoint_login::with_disk_login(
-                &config,
-                &self.build.launch.config_path,
-            )
+            return Ok(ModelSwitch(None));
+        }
+        let reasoning = resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
+        let mut config = process_config.clone();
+        config.run_conversation_on(
+            selection.provider.clone(),
+            selection.model.clone(),
+            selection.auth.clone(),
+        );
+        config.reasoning = reasoning;
+        self.validate_model_override_switch(&config)
             .map_err(SettingChangeError::Apply)?;
-            let provider = build_provider_from_config_ensuring_catalog(
-                &login_config,
-                self.build.host.environment.credentials(),
-            )
-            .await
-            .map_err(|error| SettingChangeError::Apply(error.into()))?;
+        let read = AppCredentialStore::generation();
+        // A keyless login lives in config, which `logout` edits on disk.
+        let login_config =
+            crate::app::endpoint_login::with_disk_login(&config, &self.build.launch.config_path)
+                .map_err(SettingChangeError::Apply)?;
+        let provider = build_provider_from_config_ensuring_catalog(
+            &login_config,
+            self.build.host.environment.credentials(),
+        )
+        .await
+        .map_err(|error| SettingChangeError::Apply(error.into()))?;
+        Ok(ModelSwitch(Some(NextProvider {
+            provider,
+            config,
+            read,
+        })))
+    }
+
+    /// Installs what `switch` prepared, then saves a call override's new
+    /// selection.
+    pub(crate) fn apply_model_switch(
+        &mut self,
+        ModelSwitch(next): ModelSwitch,
+    ) -> Result<(), SettingChangeError> {
+        if let Some(NextProvider {
+            provider,
+            config,
+            read,
+        }) = next
+        {
             self.switch_provider(provider, &config, read)
                 .map_err(SettingChangeError::Apply)?;
             // Another model's prompt sizes and choices measure it, not the
@@ -162,6 +194,43 @@ impl SessionRuntime {
         self.auth = next.auth.clone();
         self.publish_running_on();
         Ok(())
+    }
+}
+
+/// A switch [`SessionRuntime::prepare_model_switch`] resolved and built,
+/// not installed yet: `None` when it keeps the model and auth the session
+/// runs on.
+pub(crate) struct ModelSwitch(Option<NextProvider>);
+
+/// The provider a switch installs, with the config it runs on.
+pub(super) struct NextProvider {
+    pub(super) provider: Arc<dyn rho_sdk::provider::ModelProvider>,
+    pub(super) config: Config,
+    read: CredentialGeneration,
+}
+
+impl ModelSwitch {
+    /// The provider it installs, unless it keeps the session's.
+    pub(super) fn next(&self) -> Option<&NextProvider> {
+        self.0.as_ref()
+    }
+
+    /// A switch to `provider`, which a test built, on `process_config`
+    /// running its model with the config's auth.
+    #[cfg(test)]
+    pub(crate) fn to_provider_for_tests(
+        provider: Arc<dyn rho_sdk::provider::ModelProvider>,
+        process_config: &Config,
+    ) -> Self {
+        let identity = provider.identity();
+        let mut config = process_config.clone();
+        let auth = config.expect_conversation_model().auth.clone();
+        config.run_conversation_on(identity.provider, identity.model, auth);
+        Self(Some(NextProvider {
+            provider,
+            config,
+            read: AppCredentialStore::generation(),
+        }))
     }
 }
 
