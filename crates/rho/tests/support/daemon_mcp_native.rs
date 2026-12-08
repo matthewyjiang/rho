@@ -20,6 +20,8 @@ use serde_json::{json, Value};
 use super::{bash, call, elsewhere, stdio_server, stopped, McpClient, Sandbox, BLOCKED, DEADLINE};
 use crate::sessions::{settled_job, Follower, REPLY};
 
+#[path = "daemon_mcp_native_depth.rs"]
+mod depth;
 #[path = "daemon_mcp_native_reports.rs"]
 mod reports;
 
