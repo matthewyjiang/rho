@@ -100,6 +100,7 @@ fn who_answers_follows_the_calling_session() {
                 super::super::Grant::local(Access::Write),
                 &context,
                 Default::default(),
+                crate::config::DEFAULT_MAX_SESSION_DEPTH,
             )
         }
     };

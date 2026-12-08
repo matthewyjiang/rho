@@ -8770,7 +8770,7 @@
               "type": "null"
             }
           ],
-          "description": "What the turn under way, or the last one, of a\n[`JobKind::Session`] job may do through session control: what the\nrequest that started the turn asked for, held to `grant_limit`;\nbefore the first turn, what the session opened with. Absent for a\nturn without limits, as a person's own are, and for other jobs."
+          "description": "What the turn under way, or the last one, of a\n[`JobKind::Session`] job may do through session control: what the\nrequest that started the turn asked for, held to `grant_limit`, at\nthe session's own depth; before the first turn, what the session\nopened with. Absent for a\nturn without limits, as a person's own are, and for other jobs."
         },
         "grant_limit": {
           "anyOf": [
@@ -8781,7 +8781,7 @@
               "type": "null"
             }
           ],
-          "description": "The most `grant` may be, for a session that opened under a limit, as\none an agent starts through session control does: the grant it\nopened with. The daemon holds every later grant to it, whoever\nprompts the session: no shallower `depth`, no wider `access` or\n`workspaces`. Absent for a session that opened without a limit, as\na person's own does."
+          "description": "The most `grant` may be, for a session that opened under a limit, as\none an agent starts through session control does: the grant it\nopened with. The daemon holds every later grant to it, whoever\nprompts the session: its `depth`, whatever the prompt names, and no\nwider `access` or `workspaces`. Absent for a session that opened\nwithout a limit, as a person's own does, which runs at depth 0."
         },
         "id": {
           "$ref": "#/$defs/JobId"
@@ -16733,7 +16733,7 @@
           "$ref": "#/$defs/GrantAccess"
         },
         "depth": {
-          "description": "How many sessions started one another to reach this one: 0 for a\nsession a person drives, 1 for one that session's agent started.",
+          "description": "How many sessions started one another to reach this one: 0 for a\nsession a person opens, 1 for one that session's agent started.\nFixed when the session opens: a prompt's depth is ignored, and the\nturn it starts runs at the session's own.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -18174,7 +18174,7 @@
               "type": "null"
             }
           ],
-          "description": "What this turn, and later turns until another prompt, may do\nthrough session control; absent, what `environment` carries, as for\n[`SessionNewParams::grant`]. The daemon records it on the session's\njob when the turn starts, held to the job's\n[`super::JobSummary::grant_limit`]: a prompt that asks for more than\nthe limit is not refused, its turn runs under the limit."
+          "description": "What this turn, and later turns until another prompt, may do\nthrough session control; absent, what `environment` carries, as for\n[`SessionNewParams::grant`]. The daemon records it on the session's\njob when the turn starts, held to the job's\n[`super::JobSummary::grant_limit`]: a prompt that asks for more than\nthe limit is not refused, its turn runs under the limit. Only its\nscope counts: the turn runs at the session's own depth, the one it\nopened at, whatever `depth` the prompt names, so a prompt from a\ndeeper session never runs the session, or those it starts, deeper.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): name only the scope a prompt narrows the turn to (access and workspaces), not a SessionGrant whose depth the daemon ignores.\n\nThe field stays a [`super::SessionGrant`] in a minor, and session\ncontrol sends its caller's depth plus one, which an older daemon\nstill reads."
         },
         "idempotency_key": {
           "anyOf": [

@@ -78,6 +78,9 @@ pub(crate) struct HttpOptions {
     pub(crate) allowed_origins: Vec<String>,
     /// The name webhook news says it is from (`--name`).
     pub(crate) name: String,
+    /// The deepest a session a call starts may run: `--max-depth`, else
+    /// `behavior.max_session_depth`.
+    pub(crate) max_depth: u32,
     /// How many sessions each token may watch at once (`--max-watches`).
     pub(crate) max_watches: u32,
     /// Where the watches are kept: `<rho home>/mcp-serve`.
@@ -121,6 +124,7 @@ pub(crate) async fn serve_http(
     };
     let local = listener.local_addr()?;
     let servers = Servers::new(options.name.clone());
+    let max_depth = options.max_depth;
     let watches = Watches::open(
         Arc::clone(&control),
         options.name,
@@ -147,6 +151,7 @@ pub(crate) async fn serve_http(
                 },
                 servers: servers.clone(),
                 environment: environment.clone(),
+                max_depth,
             })
         },
         Arc::clone(&sessions),

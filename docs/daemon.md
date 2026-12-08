@@ -177,7 +177,7 @@ So no more than `agent_concurrency` started sessions and subagents make those re
 
 In each case, the turn takes a slot again before the next answer goes back.
 
-The tool also caps how many sessions each session may have running or queued at once, at 64 (the highest `agent_concurrency` can be), since each is opened before its turn queues, and how deep they may nest, as the [MCP server's limits](/mcp-server#limits) do.
+The tool also caps how many sessions each session may have running or queued at once, at 64 (the highest `agent_concurrency` can be), since each is opened before its turn queues, and how deep they may nest, as the [MCP server's limits](/mcp-server#limits) do: [`behavior.max_session_depth`](/configuration#behavior), 10 by default. A session keeps the depth it opened at for every turn: a prompt from another session, even one it started, never runs it deeper, and only narrows what the turn may reach.
 
 ### Workflow runs
 

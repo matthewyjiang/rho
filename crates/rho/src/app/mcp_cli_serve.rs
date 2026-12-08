@@ -22,6 +22,7 @@ use crate::{
     },
     caller_context::{Access, CallerContext},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
+    config::DEFAULT_MAX_SESSION_DEPTH,
     credential_store::UntrackedCredentialStore,
     daemon::Executable,
 };
@@ -29,13 +30,12 @@ use crate::{
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {
     // Taken first, before anything this process starts could inherit it.
     let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
-    let defaults = Limits::default();
     let max_sessions = args.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS);
-    let limits = Limits {
-        max_depth: args.max_depth.unwrap_or(defaults.max_depth),
-        max_sessions,
-    };
-    let control = Arc::new(SessionControl::new(limits, Reach::StartIfNeeded));
+    let max_depth = args.max_depth.unwrap_or_else(|| configured_max_depth(cli));
+    let control = Arc::new(SessionControl::new(
+        Limits { max_sessions },
+        Reach::StartIfNeeded,
+    ));
     let environment = ClientEnvironment::of_this_process();
     let name = match &args.name {
         Some(name) if name.trim().is_empty() => anyhow::bail!("--name must not be empty"),
@@ -51,7 +51,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             if let Err(error) = open_credential_store(cli) {
                 tracing::warn!(error = %format!("{error:#}"), "could not open the credential store; serving this machine only");
             }
-            mcp_server::serve_stdio(control, access, context, environment, name).await
+            mcp_server::serve_stdio(control, access, context, environment, max_depth, name).await
         }
         Some(address) => {
             // The tokens, webhooks, and remotes live in the credential store.
@@ -63,6 +63,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                     allowed_hosts: args.allow_host.clone(),
                     allowed_origins: args.allow_origin.clone(),
                     name,
+                    max_depth,
                     max_watches: args
                         .max_watches
                         .unwrap_or_else(|| watch::default_max_watches(max_sessions)),
@@ -73,6 +74,23 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                 environment,
             )
             .await
+        }
+    }
+}
+
+/// The config's `behavior.max_session_depth`. A config that does not load
+/// leaves the default, said in a warning, as it leaves the credential store
+/// unread: a stdio host still drives this machine's sessions.
+fn configured_max_depth(cli: &Cli) -> u32 {
+    match ConfigRepository::new(cli.config.clone()).load() {
+        Ok(config) => config.max_session_depth,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                max_depth = DEFAULT_MAX_SESSION_DEPTH,
+                "could not read `behavior.max_session_depth`; starting sessions no deeper than the default, or pass --max-depth"
+            );
+            DEFAULT_MAX_SESSION_DEPTH
         }
     }
 }

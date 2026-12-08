@@ -563,7 +563,8 @@ impl JobRegistry {
 
     /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,
     /// unless a turn is already under way. The job's record keeps the grant
-    /// from then on, held to the job's limit (#1796). Returns the state the
+    /// from then on, held to the job's own depth and limit (#1796, see
+    /// [`JobRecord::held`]). Returns the state the
     /// turn starts in, `queued` for a session another job started, whose
     /// turns wait for capacity in the daemon-wide budget (#1714), `running`
     /// otherwise, and the grant the turn got. Checked and

@@ -135,23 +135,22 @@ impl Sessions {
         }
         let stored = saved_session(id, SavedFor::Turns).await?;
         let global = config_for_saved(&self.settings).await?;
-        // The session opens under the grant `with` brings, held to its
-        // job's limit, whatever its last turn ran under, so its record never
-        // says another than its environment carries.
-        let held = last
-            .as_ref()
-            .map(|record| with.granted(record.held(with.grant.clone())));
-        let with = held.as_ref().unwrap_or(with);
-        let record = match last {
-            Some(record) => SessionJobRecord::Reuse(JobRecord {
-                grant: with.grant.clone(),
-                ..record
-            }),
-            None => SessionJobRecord::Register(JobRecord {
-                grant: with.grant.clone(),
-                ..JobRecord::new_session(JobId::generate(), stored.cwd().to_path_buf(), id.clone())
-            }),
+        let (record, recorded): (_, fn(JobRecord) -> SessionJobRecord) = match last {
+            Some(record) => (record, SessionJobRecord::Reuse),
+            None => (
+                JobRecord::new_session(JobId::generate(), stored.cwd().to_path_buf(), id.clone()),
+                SessionJobRecord::Register,
+            ),
         };
+        // The session opens under the grant `with` brings, held to its
+        // job's depth and limit, whatever its last turn ran under, so its
+        // record never says another than its environment carries. A session
+        // no job of the daemon wrote yet has none, so it sits at depth 0.
+        let with = &with.granted(record.held(with.grant.clone()));
+        let record = recorded(JobRecord {
+            grant: with.grant.clone(),
+            ..record
+        });
         let job = record.job().id.clone();
         let opened = open_session(
             Opening::Saved(stored),

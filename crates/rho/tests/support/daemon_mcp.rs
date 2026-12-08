@@ -505,14 +505,15 @@ async fn no_mcp_tool_answers_a_sessions_approval() {
     );
 }
 
-// Covers: the nesting-depth and concurrent-session caps refuse a start past
-// them, each naming its budget, its limit, and the value asked for; a
-// running session takes steering, and cancelling it frees its slot (#1672).
+// Covers: the nesting-depth cap `behavior.max_session_depth` sets and the
+// concurrent-session cap refuse a start past them, each naming its budget,
+// its limit, and the value asked for; a running session takes steering,
+// and cancelling it frees its slot (#1672).
 // Owner: session-control core caps, through rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_caps_refuse_starts_past_their_limits() {
     let sandbox = Sandbox::new();
-    sandbox.set_permission_mode("bypass");
+    sandbox.set_config("bypass", "max_session_depth = 3\n");
     let deep = stdio_server(&sandbox, "tool-call", &[], &[("RHO_SESSION_DEPTH", "3")]).await;
     let busy = stdio_server(&sandbox, "tool-call", &["--max-sessions", "1"], &[]).await;
     let new = |prompt: String| json!({"workspace": sandbox.workspace, "prompt": prompt});
@@ -561,7 +562,7 @@ async fn the_caps_refuse_starts_past_their_limits() {
             freed.map(|_| ()),
         ),
         (
-            Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start or prompt another".into()),
+            Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)".into()),
             Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
             Ok(true),
             Ok(json!(session)),

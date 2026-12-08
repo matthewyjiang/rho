@@ -117,9 +117,9 @@ To let a session work unattended, give it a [permission mode](/configuration/per
 
 ## Limits
 
-Sessions can start sessions, so the server checks two budgets on every `new` and `prompt`:
+Sessions can start sessions, so the server checks two budgets: the depth on every `new`, and concurrent sessions on every `new` and `prompt`:
 
-- Session depth. A session started by a person or an outside agent is depth 1, a session it starts is depth 2, and so on. `--max-depth` sets the limit, 3 by default.
+- Session depth. A session started by a person or an outside agent is depth 1, a session it starts is depth 2, and so on. A session keeps its depth when another session prompts it, so a prompt is never refused for depth. `--max-depth` sets the limit; without it, [`behavior.max_session_depth`](/configuration#behavior) does, 10 by default.
 - Concurrent sessions. Each caller may run `--max-sessions` sessions at once, 10 by default. Each HTTP token is a separate caller. A session counts until its turn ends, including time waiting for a person. A daemon session's own `sessions` tool instead lets the turns of the sessions it starts wait `queued` for a slot of [`agent_concurrency`](/configuration#behavior), and refuses only past 64.
 
 Over HTTP, each token may also [watch](#webhooks) `--max-watches` sessions at once: unless set, 5 × `--max-sessions` (50 by default). A watch counts until its news is delivered or it is removed, including while it is stopped on an error. `rho mcp webhook list` shows each token's count against the limit.
@@ -127,7 +127,7 @@ Over HTTP, each token may also [watch](#webhooks) `--max-watches` sessions at on
 A request past a budget is refused with the budget, its limit, and the value asked for:
 
 ```text
-session depth budget: limit 3, asked 4; a session at depth 3 may not start or prompt another
+session depth budget: limit 10, asked 11; a session at depth 10 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)
 concurrent sessions budget for token "ci": limit 10, asked 11
 session watches budget for token "ci": limit 50, asked 51
 ```

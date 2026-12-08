@@ -13,16 +13,6 @@ use rho_protocol::ClientEnvironment;
 use super::DaemonUse;
 use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
 
-/// The deepest a session the core starts or prompts may run by default: a
-/// session at depth 3 may, and asking for depth 4 is refused.
-//
-// Tripwire. The deepest known flow is the built-in lead's: the lead, a
-// person's session, at depth 0, its `orchestrator` at 1, and that
-// orchestrator's `pr-worker`s at 2. The spare level lets a lead an outside
-// agent starts, at depth 1, still reach workers at 3; then a recursion
-// stops within a few starts.
-pub(crate) const DEFAULT_MAX_DEPTH: u32 = 3;
-
 /// How many sessions one caller of `rho mcp serve` may have running unless
 /// `--max-sessions` says otherwise.
 //
@@ -192,16 +182,21 @@ pub(crate) struct Caller {
     /// and `prompt` start, when it has an inbox (see `app::peer_sessions`):
     /// only a daemon session's native tool does.
     pub(crate) told: Option<crate::app::peer_sessions::PeerInbox>,
+    /// The deepest a session this caller starts may run: the calling
+    /// session's `behavior.max_session_depth`, or the server's for a caller
+    /// of `rho mcp serve`.
+    pub(crate) max_depth: u32,
 }
 
 impl Caller {
-    /// The caller `grant`'s holder is from `context`, in `environment`: a
-    /// scope the calling session carries can only narrow the grant, never
-    /// widen it.
+    /// The caller `grant`'s holder is from `context`, in `environment`,
+    /// starting sessions no deeper than `max_depth`: a scope the calling
+    /// session carries can only narrow the grant, never widen it.
     pub(crate) fn new(
         grant: Grant,
         context: &CallerContext,
         environment: ClientEnvironment,
+        max_depth: u32,
     ) -> Self {
         Self {
             grant: Grant {
@@ -213,6 +208,7 @@ impl Caller {
             environment,
             daemon: DaemonUse::Call,
             told: None,
+            max_depth,
         }
     }
 
@@ -226,12 +222,14 @@ impl Caller {
     }
 
     /// The agent of `session`, at the depth and scope of its `context`,
-    /// in the session's `environment`: it holds a full grant of its own,
-    /// which only its context narrows.
+    /// in the session's `environment`, starting sessions no deeper than
+    /// `max_depth`: it holds a full grant of its own, which only its
+    /// context narrows.
     pub(crate) fn session(
         session: rho_protocol::SessionId,
         context: &CallerContext,
         environment: ClientEnvironment,
+        max_depth: u32,
     ) -> Self {
         let grant = Grant {
             holder: Holder::Session(session.clone()),
@@ -239,12 +237,14 @@ impl Caller {
         };
         Self {
             session: Some(session),
-            ..Self::new(grant, context, environment)
+            ..Self::new(grant, context, environment, max_depth)
         }
     }
 
-    /// The context a session this caller starts or prompts runs with: one
-    /// level deeper, and no more than the caller may do.
+    /// The grant a session this caller starts or prompts runs under: one
+    /// level deeper, and no more than the caller may do. The daemon opens a
+    /// session it starts at that depth; a session it prompts keeps its own
+    /// depth and takes only the scope (see `daemon_host::jobs`).
     pub(crate) fn child_context(&self) -> CallerContext {
         CallerContext {
             depth: self.depth.saturating_add(1),
@@ -253,25 +253,15 @@ impl Caller {
     }
 }
 
-/// The caps the core enforces for one process.
+/// The caps the core enforces for one process. The depth cap is each
+/// caller's ([`Caller::max_depth`]).
 #[derive(Clone)]
 pub(crate) struct Limits {
-    /// The deepest a session the core starts or prompts may run.
-    pub(crate) max_depth: u32,
     /// How many sessions each holder may have running or queued at once:
     /// `rho mcp serve --max-sessions`, [`DAEMON_MAX_SESSIONS`] for the
     /// `sessions` tool in the daemon, or, outside it, the first calling
     /// session's `agent_concurrency`.
     pub(crate) max_sessions: u32,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            max_depth: DEFAULT_MAX_DEPTH,
-            max_sessions: DEFAULT_MAX_SESSIONS,
-        }
-    }
 }
 
 /// Why the core refused an action. Its `Display` is what the caller sees.
@@ -299,7 +289,7 @@ pub(crate) enum Refusal {
         allowed: Vec<PathBuf>,
     },
     #[error(
-        "session depth budget: limit {limit}, asked {asked}; a session at depth {} may not start or prompt another",
+        "session depth budget: limit {limit}, asked {asked}; a session at depth {} may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)",
         asked - 1
     )]
     Depth { limit: u32, asked: u32 },

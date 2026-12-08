@@ -423,6 +423,7 @@ impl AppToolSet {
                 config.max_output_bytes,
                 environment.clone(),
                 config.agent_concurrency,
+                config.max_session_depth,
             ));
         }
         if capabilities.contains(&ToolCapability::Rho) {

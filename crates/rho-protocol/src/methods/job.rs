@@ -145,17 +145,18 @@ pub struct JobSummary {
     pub parent: Option<JobId>,
     /// What the turn under way, or the last one, of a
     /// [`JobKind::Session`] job may do through session control: what the
-    /// request that started the turn asked for, held to `grant_limit`;
-    /// before the first turn, what the session opened with. Absent for a
+    /// request that started the turn asked for, held to `grant_limit`, at
+    /// the session's own depth; before the first turn, what the session
+    /// opened with. Absent for a
     /// turn without limits, as a person's own are, and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<super::SessionGrant>,
     /// The most `grant` may be, for a session that opened under a limit, as
     /// one an agent starts through session control does: the grant it
     /// opened with. The daemon holds every later grant to it, whoever
-    /// prompts the session: no shallower `depth`, no wider `access` or
-    /// `workspaces`. Absent for a session that opened without a limit, as
-    /// a person's own does.
+    /// prompts the session: its `depth`, whatever the prompt names, and no
+    /// wider `access` or `workspaces`. Absent for a session that opened
+    /// without a limit, as a person's own does, which runs at depth 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_limit: Option<super::SessionGrant>,
     /// The Rho session the job writes. A subagent run on another runtime
