@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use pretty_assertions::assert_eq;
-use rho_providers::model::{AssistantMessage, Message, ModelIdentity};
-use rho_sdk::model::{ProviderContextBlock, ReplayScope};
+use rho_providers::model::{AssistantMessage, ContentBlock, Message, ModelIdentity};
+use rho_sdk::model::{AbortedAssistant, ProviderContextBlock, ReplayScope};
 
 use super::CompactionScope;
 
@@ -8,7 +10,7 @@ use super::CompactionScope;
 fn native_reply(text: &str) -> Message {
     let identity = ModelIdentity::new("anthropic", "anthropic-messages", "claude-out");
     Message::assistant(AssistantMessage {
-        content: vec![rho_providers::model::ContentBlock::Text(text.into())],
+        content: vec![ContentBlock::Text(text.into())],
         provenance: Some(identity.clone()),
         reasoning_summary: None,
         provider_context: vec![ProviderContextBlock {
@@ -23,8 +25,9 @@ fn native_reply(text: &str) -> Message {
 
 // Covers: a handoff keeps only portable messages (system, a first turn within
 // budget, the summary, a prompt no reply answers yet) and no recent tail; an
-// earlier summary is updated; a history that is already a bare handoff
-// result, alone or with a new prompt, needs no summary.
+// earlier summary is updated; with no model reply after the head (a bare
+// handoff result and whatever the session appended since) there is nothing
+// to hand off.
 // Owner: compaction partition
 #[test]
 fn handoff_partition_keeps_only_portable_messages() {
@@ -44,7 +47,13 @@ fn handoff_partition_keeps_only_portable_messages() {
     let huge = Message::user_text("x".repeat(20_000));
     let reply = native_reply("done the first part");
     let follow_up = Message::user_text("now do the second part");
-    let notice = Message::model_context("[conversation model switched]");
+    let host_context = Message::model_context("host context");
+    let aborted = Message::AbortedAssistant(Arc::new(AbortedAssistant {
+        content: vec![ContentBlock::Text("partial".into())],
+        ..Default::default()
+    }));
+    // What a model switch appends today.
+    let switch_notice = Message::user_text("[conversation model switched to gpt-test]");
     let earlier = Message::compaction_summary(rho_sdk::CompactionTrigger::Manual, "earlier");
     let summary = Message::compaction_summary(rho_sdk::CompactionTrigger::Manual, "new");
     let summarized = |previous_summary, summarized: &[&Message], replacement: &[&Message]| {
@@ -85,18 +94,33 @@ fn handoff_partition_keeps_only_portable_messages() {
             ),
         },
         Case {
-            name: "a host notice does not answer the prompt",
+            name: "host context does not answer the prompt",
             messages: vec![
                 system.clone(),
                 task.clone(),
                 reply.clone(),
                 follow_up.clone(),
-                notice.clone(),
+                host_context.clone(),
             ],
             expected: summarized(
                 None,
-                &[&reply, &follow_up, &notice],
+                &[&reply, &follow_up, &host_context],
                 &[&system, &task, &summary, &follow_up],
+            ),
+        },
+        Case {
+            name: "an aborted reply answers the prompt",
+            messages: vec![
+                system.clone(),
+                task.clone(),
+                reply.clone(),
+                follow_up.clone(),
+                aborted.clone(),
+            ],
+            expected: summarized(
+                None,
+                &[&reply, &follow_up, &aborted],
+                &[&system, &task, &summary],
             ),
         },
         Case {
@@ -130,11 +154,12 @@ fn handoff_partition_keeps_only_portable_messages() {
             expected: None,
         },
         Case {
-            name: "bare handoff result and a new prompt",
+            name: "no reply since a bare handoff result",
             messages: vec![
                 system.clone(),
                 task.clone(),
                 earlier.clone(),
+                switch_notice.clone(),
                 follow_up.clone(),
             ],
             expected: None,

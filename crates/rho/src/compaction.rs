@@ -148,7 +148,8 @@ pub(crate) enum CompactionScope {
 impl CompactionScope {
     /// How this scope splits `messages`, or `None` when it would summarize
     /// nothing. For [`Self::Handoff`], `None` means there is nothing to hand
-    /// off: switching models needs no summary.
+    /// off: no model reply follows the head, so every message is portable and
+    /// switching models needs no summary.
     pub(crate) fn partition<'a>(
         self,
         messages: &'a [Message],
@@ -248,7 +249,7 @@ struct MessageGroup {
 
 /// Splits `messages` so the recent tail fits `target_tokens` alongside what
 /// stays verbatim. Returns `None` when nothing would be summarized.
-pub(crate) fn partition_messages_for_compaction<'a>(
+fn partition_messages_for_compaction<'a>(
     messages: &'a [Message],
     tools: &[ToolSpec],
     target_tokens: u64,
@@ -299,6 +300,12 @@ impl Head {
             first_turn_end,
             previous_summary,
         }
+    }
+
+    /// Where the history after the head starts.
+    fn history_start(&self) -> usize {
+        self.previous_summary
+            .map_or(self.first_turn_end, |index| index + 1)
     }
 }
 
@@ -360,31 +367,29 @@ fn partition<'a>(
 
 /// [`CompactionScope::Handoff`]'s split: everything after the head is
 /// summarized except a latest user message no reply follows, which the next
-/// model answers. A history that is already a bare handoff result, with at
-/// most a new prompt after it, summarizes nothing, so a second switch
-/// before any reply costs no second summary.
+/// model answers.
+///
+/// Only model replies carry native blocks, so with no reply after the head
+/// there is nothing to hand off. A bare handoff result stays as it is, with
+/// whatever the session appended since (a new prompt, a switch notice, a
+/// checklist restatement), so a second switch before any reply costs no
+/// second summary.
 fn handoff_partition(messages: &[Message]) -> Option<CompactionPartition<'_>> {
-    let Head {
-        leading_end,
-        first_turn_end,
-        previous_summary,
-    } = Head::of(messages);
-    let history_start = previous_summary.map_or(first_turn_end, |index| index + 1);
+    let head = Head::of(messages);
+    let history_start = head.history_start();
+    let last_reply = history_start + messages[history_start..].iter().rposition(is_reply)?;
     // Kept at any size: the next model's first turn reads it in full anyway.
-    let unanswered_prompt = messages[history_start..]
+    let unanswered_prompt = messages[last_reply..]
         .iter()
-        .rposition(|message| is_user_input(message) || is_reply(message))
-        .map(|offset| history_start + offset)
-        .filter(|&index| is_user_input(&messages[index]));
-    (first_turn_end..messages.len())
-        .any(|index| Some(index) != previous_summary && Some(index) != unanswered_prompt)
-        .then_some(CompactionPartition {
-            messages,
-            first_turn: leading_end..first_turn_end,
-            previous_summary,
-            latest_user: unanswered_prompt,
-            recent_start: messages.len(),
-        })
+        .rposition(is_user_input)
+        .map(|offset| last_reply + offset);
+    Some(CompactionPartition {
+        messages,
+        first_turn: head.leading_end..head.first_turn_end,
+        previous_summary: head.previous_summary,
+        latest_user: unanswered_prompt,
+        recent_start: messages.len(),
+    })
 }
 
 /// A message the model wrote, finished or aborted.
@@ -518,7 +523,7 @@ fn completed_tool_group_end(messages: &[Message], index: usize) -> Option<usize>
 /// Tokens kept free for the summary a compaction writes. Partitioning keeps
 /// this out of the retained tail, and the session-prefix summary request
 /// needs this much room left in the window.
-pub(crate) fn summary_reserve_tokens(target_tokens: u64) -> u64 {
+fn summary_reserve_tokens(target_tokens: u64) -> u64 {
     if target_tokens == 0 {
         return 0;
     }

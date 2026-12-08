@@ -233,3 +233,64 @@ async fn handoff_summary_tries_outgoing_then_configured_then_incoming() {
         }
     }
 }
+
+// Covers: a second handoff before any reply asks no model for a summary, even
+// though the first one appended a checklist restatement after its result.
+// Owner: ModelCompactor handoff with checklist restatement.
+#[tokio::test]
+async fn second_handoff_before_any_reply_sends_no_request() {
+    let outgoing = ScriptedProvider::new(
+        ModelIdentity::new("anthropic", "anthropic-messages", "claude-out"),
+        [summary_text()],
+    );
+    let incoming = ScriptedProvider::new(
+        ModelIdentity::new("google", "gemini-generate-content", "gemini-in"),
+        [],
+    );
+    let mut compactor = session_compactor(
+        outgoing.clone(),
+        RecordingUsage::default(),
+        Some(100_000),
+        None,
+    );
+    let todo = crate::tools::todo::TodoState::default();
+    todo.replace(Some(
+        crate::tools::todo::TodoList::parse(serde_json::json!({
+            "todos": [{"content": "ship the fix", "status": "pending"}]
+        }))
+        .unwrap(),
+    ));
+    compactor.todo = Some(todo);
+    let target = IncomingModel {
+        provider: Arc::new(incoming.clone()),
+        reasoning: rho_sdk::ReasoningLevel::Medium,
+    };
+    let history = vec![
+        Message::System("system".into()),
+        Message::user_text("do the task"),
+        Message::assistant_text("done"),
+    ];
+
+    let first = compactor
+        .hand_off(cached_session_request(history), &target)
+        .await
+        .unwrap();
+    let second = compactor
+        .hand_off(cached_session_request(first.messages().to_vec()), &target)
+        .await
+        .unwrap();
+
+    assert!(
+        crate::tools::todo::is_restatement(first.messages().last().unwrap()),
+        "{:?}",
+        first.messages()
+    );
+    assert_eq!(second.messages(), first.messages());
+    assert_eq!(
+        (
+            outgoing.recorded_requests().len(),
+            incoming.recorded_requests().len()
+        ),
+        (1, 0)
+    );
+}

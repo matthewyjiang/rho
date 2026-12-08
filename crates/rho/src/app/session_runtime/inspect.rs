@@ -61,12 +61,9 @@ impl SessionRuntime {
             rho_sdk::CompactionTrigger::Manual,
             session.estimate_context(&history),
         );
-        let can_compact = crate::compaction::partition_messages_for_compaction(
-            &history,
-            &self.built.tools.specs(),
-            target_tokens,
-        )
-        .is_some();
+        let can_compact = crate::compaction::CompactionScope::Tail { target_tokens }
+            .partition(&history, &self.built.tools.specs())
+            .is_some();
         let current = self.current_model();
         ProviderContextReport::new(
             &history,

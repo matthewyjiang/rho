@@ -138,41 +138,54 @@ enum Goal<'a> {
 
 impl<'a> Goal<'a> {
     /// Who writes the text summary, in the order [`ModelCompactor::summarize`]
-    /// tries them. The last source is always available.
-    fn summary_sources(self) -> [SummarySource<'a>; 3] {
+    /// tries them.
+    fn summary_order(self) -> SummaryOrder<'a> {
         match self {
             // A configured summarizer is the model the person asked for; the
             // session model backs it up.
-            Self::Shrink => [
-                SummarySource::Configured,
-                SummarySource::SessionHistory,
-                SummarySource::SessionTranscript,
-            ],
+            Self::Shrink => SummaryOrder {
+                first: [SummarySource::Configured, SummarySource::SessionHistory],
+                last: TranscriptWriter::Session,
+            },
             // The outgoing model is the only one that reads its own signed or
             // encrypted reasoning, and its cache is warm. The incoming model
             // comes last so a handoff still works when the outgoing provider
             // is down, which is often why people switch.
-            Self::HandOff(incoming) => [
-                SummarySource::SessionHistory,
-                SummarySource::Configured,
-                SummarySource::Incoming(incoming),
-            ],
+            Self::HandOff(incoming) => SummaryOrder {
+                first: [SummarySource::SessionHistory, SummarySource::Configured],
+                last: TranscriptWriter::Incoming(incoming),
+            },
         }
     }
 }
 
-/// Who writes a text summary, and from what.
+/// Who writes a text summary, in order.
+struct SummaryOrder<'a> {
+    /// Tried first, each only when it is available.
+    first: [SummarySource; 2],
+    /// Always available, so every summary has a last plan to try.
+    last: TranscriptWriter<'a>,
+}
+
+/// A summary source that may be unavailable.
 #[derive(Clone, Copy)]
-enum SummarySource<'a> {
+enum SummarySource {
     /// The session model on the session's own history, tools, reasoning,
     /// service tier, and cache key, so the provider serves the prefix from
-    /// its cache. During a handoff, this is the outgoing model.
+    /// its cache. During a handoff, this is the outgoing model. Unavailable
+    /// when recovering from overflow or when it would not fit the window.
     SessionHistory,
-    /// The configured summarizer, if any, on a rendered transcript.
+    /// The configured summarizer on a rendered transcript, when one is
+    /// configured.
     Configured,
-    /// The session model on a rendered transcript.
-    SessionTranscript,
-    /// A handoff's incoming model on a rendered transcript.
+}
+
+/// The model that writes the last-resort summary, on a rendered transcript.
+#[derive(Clone, Copy)]
+enum TranscriptWriter<'a> {
+    /// The session model.
+    Session,
+    /// A handoff's incoming model.
     Incoming(&'a IncomingModel),
 }
 
@@ -350,6 +363,30 @@ struct SummaryPlan<'a> {
     from_elided: bool,
 }
 
+impl<'a> SummaryPlan<'a> {
+    /// `provider` (`None` for the configured summarizer) on the rendered
+    /// transcript of `partition`.
+    fn transcript(
+        path: SummaryRequestPath,
+        provider: Option<&'a dyn ModelProvider>,
+        reasoning: rho_sdk::ReasoningLevel,
+        request: &CompactionRequest,
+        partition: &CompactionPartition<'a>,
+    ) -> Self {
+        Self {
+            path,
+            provider,
+            messages: build_summary_request_messages(partition, request.instructions()),
+            partition: partition.clone(),
+            tools: &[],
+            reasoning,
+            service_tier: None,
+            prompt_cache_key: None,
+            from_elided: true,
+        }
+    }
+}
+
 impl ModelCompactor {
     /// Prefer the live advertised schemas; the snapshot is only for callers
     /// that did not supply a session tool projection.
@@ -458,7 +495,7 @@ impl ModelCompactor {
                 request,
                 &partition,
                 SummaryBudget { context, scope },
-                Goal::Shrink.summary_sources(),
+                Goal::Shrink.summary_order(),
                 &mut next_attempt_index,
                 trace,
             )
@@ -493,7 +530,7 @@ impl ModelCompactor {
                 request,
                 &partition,
                 SummaryBudget { context, scope },
-                Goal::HandOff(incoming).summary_sources(),
+                Goal::HandOff(incoming).summary_order(),
                 &mut next_attempt_index,
                 trace,
             )
@@ -521,14 +558,12 @@ impl ModelCompactor {
     }
 
     /// Writes the text summary around `partition`, which covers the history
-    /// after elision, trying `sources` in order ([`Goal::summary_sources`]).
+    /// after elision, trying the plans of `order` in turn
+    /// ([`Goal::summary_order`]).
     ///
     /// Transcript plans render `partition` and send no tools, service tier,
-    /// or cache key: they share no prefix with the session, and copying the
-    /// session tier onto them can bill them at the priority rate. The
-    /// session-history plan resends the unelided history instead, and is
-    /// skipped when recovering from overflow or when it would not fit the
-    /// window. With no summarizer configured, its source is skipped.
+    /// or cache key: they share no prefix with the session. The
+    /// session-history plan resends the unelided history instead.
     ///
     /// Any failure except cancellation moves on to the next plan, so a broken
     /// summarizer or a provider that rejects the cache-shaped request still
@@ -538,18 +573,15 @@ impl ModelCompactor {
         request: &'a CompactionRequest,
         partition: &CompactionPartition<'a>,
         budget: SummaryBudget,
-        sources: [SummarySource<'a>; 3],
+        order: SummaryOrder<'a>,
         next_attempt_index: &mut usize,
         trace: &mut Trace,
     ) -> Result<Summary, Error> {
-        let mut plans = Vec::new();
-        for source in sources {
-            plans.extend(self.summary_plan(source, request, partition, budget));
-        }
-        let mut plans = plans.into_iter().peekable();
-
         let mut spent = ModelUsage::default();
-        while let Some(plan) = plans.next() {
+        for source in order.first {
+            let Some(plan) = self.summary_plan(source, request, partition, budget) else {
+                continue;
+            };
             let path = plan.path;
             trace.request_path = Some(path);
             match self
@@ -558,56 +590,50 @@ impl ModelCompactor {
             {
                 Ok(summary) => return Ok(summary),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(error) if plans.peek().is_none() => return Err(error),
                 Err(error) => {
                     tracing::warn!(%error, plan = path.label(), "compaction summary failed; trying the next request");
                 }
             }
         }
-        unreachable!("the last summary source is always available")
+        // Every transcript names the model that wrote it in the record, so
+        // the incoming model's shares the session model's path.
+        let (provider, reasoning) = match order.last {
+            TranscriptWriter::Session => (self.provider.as_ref(), self.reasoning),
+            TranscriptWriter::Incoming(incoming) => {
+                (incoming.provider.as_ref(), incoming.reasoning)
+            }
+        };
+        let plan = SummaryPlan::transcript(
+            SummaryRequestPath::Transcript,
+            Some(provider),
+            reasoning,
+            request,
+            partition,
+        );
+        trace.request_path = Some(plan.path);
+        self.try_plan(request, plan, &mut spent, next_attempt_index, trace)
+            .await
     }
 
-    /// How `source` asks for a summary of `partition`, or `None` when it
-    /// cannot: no summarizer is configured, or the session history does not
-    /// qualify ([`Self::session_history_plan`]).
+    /// How `source` asks for a summary of `partition`, or `None` when it is
+    /// unavailable.
     fn summary_plan<'a>(
         &'a self,
-        source: SummarySource<'a>,
+        source: SummarySource,
         request: &'a CompactionRequest,
         partition: &CompactionPartition<'a>,
         budget: SummaryBudget,
     ) -> Option<SummaryPlan<'a>> {
-        // Every transcript names the model that wrote it in the record, so
-        // the incoming model's shares the session model's path.
-        let (path, provider, reasoning) = match source {
-            SummarySource::SessionHistory => return self.session_history_plan(request, budget),
-            SummarySource::Configured => (
+        match source {
+            SummarySource::SessionHistory => self.session_history_plan(request, budget),
+            SummarySource::Configured => Some(SummaryPlan::transcript(
                 SummaryRequestPath::Summarizer,
                 None,
                 self.summarizer.as_ref()?.model.reasoning,
-            ),
-            SummarySource::SessionTranscript => (
-                SummaryRequestPath::Transcript,
-                Some(self.provider.as_ref()),
-                self.reasoning,
-            ),
-            SummarySource::Incoming(incoming) => (
-                SummaryRequestPath::Transcript,
-                Some(incoming.provider.as_ref()),
-                incoming.reasoning,
-            ),
-        };
-        Some(SummaryPlan {
-            path,
-            provider,
-            messages: build_summary_request_messages(partition, request.instructions()),
-            partition: partition.clone(),
-            tools: &[],
-            reasoning,
-            service_tier: None,
-            prompt_cache_key: None,
-            from_elided: true,
-        })
+                request,
+                partition,
+            )),
+        }
     }
 
     /// Runs one plan, adding every response's usage to `spent`.
