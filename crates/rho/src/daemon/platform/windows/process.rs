@@ -54,6 +54,11 @@ pub(in crate::daemon) const MACHINE_VARIABLES: &[&str] = &[
     "PSModulePath",
     "TEMP",
     "TMP",
+    // Where Scoop keeps its apps when not in its default folders, which the
+    // daemon's update of a Scoop install runs Scoop from
+    // (`update::unattended`).
+    "SCOOP",
+    "SCOOP_GLOBAL",
     // Model catalog caches.
     "XDG_CACHE_HOME",
     // The global ignore file of the `git` the write gate asks, and of

@@ -1,9 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::ClientEnvironment;
 
-use super::{is_copy, newer, on_path};
+use super::{is_copy, newer};
 
 // Covers: an installer that finished without changing the version, as
 // mise holding a pinned version does, is an error naming the file and the
@@ -22,49 +21,6 @@ fn an_installed_rho_no_newer_than_the_running_one_is_an_error() {
         "the installer finished, but /opt/rho/bin/rho still reports rho 3.10.0"
     );
     assert_eq!(newer_one, "3.11.0");
-}
-
-// Covers: the installed rho mise and Scoop put at another path is found in
-// the first absolute PATH entry that has it; empty and relative entries,
-// which only name something from a working directory, are skipped even when
-// they do name a rho from the test's own.
-// Owner: unattended update, probe of the installed rho.
-#[cfg(unix)]
-#[test]
-fn the_login_path_finds_rho_in_its_first_absolute_entry_that_has_it() {
-    use std::path::Component;
-
-    let [relative_dir, without, first, second] =
-        std::array::from_fn::<_, 4, _>(|_| tempfile::tempdir().unwrap());
-    for dir in [&relative_dir, &first, &second] {
-        std::fs::write(dir.path().join("rho"), "").unwrap();
-    }
-    // The relative dir, reached from the working directory by `..`s.
-    let up = std::env::current_dir()
-        .unwrap()
-        .components()
-        .filter(|component| matches!(component, Component::Normal(_)))
-        .count();
-    let relative = std::iter::repeat_n("..", up)
-        .collect::<PathBuf>()
-        .join(relative_dir.path().strip_prefix("/").unwrap());
-    assert!(relative.join("rho").is_file(), "{}", relative.display());
-    let entries = [
-        PathBuf::new(),
-        relative,
-        without.path().to_owned(),
-        first.path().to_owned(),
-        second.path().to_owned(),
-    ];
-    let path = std::env::join_paths(entries).unwrap();
-    let environment =
-        ClientEnvironment::from_iter([("PATH".to_owned(), path.into_string().unwrap())]);
-
-    let found = on_path(&environment);
-    let none = on_path(&ClientEnvironment::default());
-
-    assert_eq!(found, Some(first.path().join("rho")));
-    assert_eq!(none, None);
 }
 
 // Covers: the daemon tells it runs from its own copy of rho, as for a
@@ -116,7 +72,7 @@ mod installer {
 
         let error = run_reporting(
             sh("echo out; echo err >&2; exit 3"),
-            "test",
+            "test update command",
             INSTALLER_DEADLINE,
             &mut recorded,
         )
@@ -146,7 +102,7 @@ mod installer {
     async fn an_installer_past_its_deadline_is_stopped_and_named() {
         let error = run_reporting(
             sh("sleep 30"),
-            "test",
+            "test update command",
             INSTALLER_DEADLINE,
             &mut Recorded::default(),
         )

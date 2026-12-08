@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use super::*;
 use crate::{
     daemon::Ending,
-    update::{Lookups, UpdateInfo},
+    update::{By, Lookups, ScoopFolder, UpdateInfo},
 };
 
 /// What the stand-in installer does next.
@@ -660,8 +660,10 @@ fn a_check_answers_as_rho_update_check_json() {
         let lookups = Lookups::Found {
             cargo_root: None,
             mise_tool: Err("not looked up".to_owned()),
+            scoop_root: None,
         };
-        UpdateCheck::new(update, method, &lookups).expect("the command needs no lookup")
+        UpdateCheck::new(update, method, By::Daemon(ScoopFolder::Free), &lookups)
+            .expect("the command needs no lookup")
     };
     let cases = [
         ("3.12.0", InstallMethod::Script),

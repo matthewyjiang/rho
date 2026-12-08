@@ -134,25 +134,44 @@ pub(crate) fn scoop_install_scope(path: &Path) -> Option<ScoopInstallScope> {
 /// The Scoop scope rho is installed in, for a daemon that runs from its
 /// own copy and so cannot tell from its path: the global one only when rho
 /// is installed there and not for the user, as `scoop update -g` needs an
-/// administrator; the user's otherwise, also when neither has it.
-pub(crate) fn installed_scoop_scope() -> ScoopInstallScope {
-    let roots = ScoopRoots::of_environment();
-    let user = roots
-        .user
-        .map(PathBuf::from)
-        .or_else(|| Some(crate::paths::home_dir()?.join("scoop")));
-    let global = roots
-        .global
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("ProgramData")?).join("scoop")));
-    installed_scoop_scope_in(user.as_deref(), global.as_deref())
+/// administrator; the user's otherwise, also when neither has it. The roots
+/// are [`scoop_root`]'s, as `probe` names them.
+pub(crate) fn installed_scoop_scope(probe: &impl Probe) -> ScoopInstallScope {
+    installed_scoop_scope_in(
+        scoop_root(ScoopInstallScope::User, probe).as_deref(),
+        scoop_root(ScoopInstallScope::Global, probe).as_deref(),
+    )
+}
+
+/// The directory Scoop keeps `scope`'s apps in, as Scoop itself finds it
+/// (`$scoopdir` and `$globaldir` in its `lib/core.ps1`): `SCOOP` or
+/// `SCOOP_GLOBAL` as `probe` names them, else `scoop` in this process's
+/// home or `ProgramData`, which for the daemon on Windows are its login's
+/// too. Scoop's own `root_path` and `global_path` settings are not read.
+pub(crate) fn scoop_root(scope: ScoopInstallScope, probe: &impl Probe) -> Option<PathBuf> {
+    let roots = ScoopRoots::of(probe);
+    match scope {
+        ScoopInstallScope::User => roots
+            .user
+            .map(PathBuf::from)
+            .or_else(|| Some(crate::paths::home_dir()?.join("scoop"))),
+        ScoopInstallScope::Global => roots
+            .global
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(std::env::var_os("ProgramData")?).join("scoop"))),
+    }
+}
+
+/// The version of Scoop `app` that Scoop runs, through the `current` link
+/// in the Scoop folder `root` to the one it installed last.
+pub(crate) fn scoop_current(root: &Path, app: &str) -> PathBuf {
+    root.join("apps").join(app).join("current")
 }
 
 /// [`installed_scoop_scope`] with the user's and the global Scoop root.
 fn installed_scoop_scope_in(user: Option<&Path>, global: Option<&Path>) -> ScoopInstallScope {
-    let has_rho = |root: Option<&Path>| {
-        root.is_some_and(|root| root.join("apps").join("rho").join("current").exists())
-    };
+    let has_rho =
+        |root: Option<&Path>| root.is_some_and(|root| scoop_current(root, "rho").exists());
     if has_rho(global) && !has_rho(user) {
         ScoopInstallScope::Global
     } else {
@@ -327,7 +346,9 @@ fn scoop_install_scope_for_path(path: &Path, roots: &ScoopRoots) -> Option<Scoop
     })
 }
 
-fn normalized_scoop_path(value: &str) -> String {
+/// `value`, a path, as Scoop paths compare: lowercase, with `/` between
+/// its parts and without the `\\?\` prefix `canonicalize` adds.
+pub(crate) fn normalized_scoop_path(value: &str) -> String {
     let lower = value.replace('\\', "/").to_ascii_lowercase();
     if let Some(unc) = lower.strip_prefix("//?/unc/") {
         format!("//{unc}")

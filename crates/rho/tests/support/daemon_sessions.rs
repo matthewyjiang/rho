@@ -547,13 +547,16 @@ impl Sandbox {
             })
     }
 
-    /// The records saved in `session`'s file.
+    /// The records saved in `session`'s file. A last record the daemon is
+    /// still writing, without its line ending yet, is not one: tests poll
+    /// the file while the daemon appends to it.
     pub(super) fn session_records(&self, session: &SessionId) -> Vec<serde_json::Value> {
         let session = self
             .session_dir(session)
             .unwrap_or_else(|| panic!("no session directory for {session}"));
-        std::fs::read_to_string(session.join("session.jsonl"))
-            .unwrap()
+        let file = std::fs::read_to_string(session.join("session.jsonl")).unwrap();
+        let written = file.rfind('\n').map_or("", |end| &file[..end]);
+        written
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
