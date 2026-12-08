@@ -30,7 +30,7 @@ You don't need setup to [link machines](/mesh) or pair a phone: `rho machines li
    The service runs the `rho` you ran setup with, with your shell's `PATH`, which the daemon's own lookups use. The sessions Rho UI and the mobile app open run with the machine's login environment instead, as over ssh: its `PATH` is what your login files (`~/.profile`, `~/.zprofile`, `~/.bash_profile`) build, so set up tools there, not only in `~/.zshrc` or `~/.bashrc`. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
 
    A service file you saved by hand under that name is left alone: setup stops with an error and `remove` skips it. Move it aside to let setup manage the bridge.
-3. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices under names of their own.
+3. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices with `rho machines pair`.
 4. **Checks the bridge.** Setup opens a WebSocket with the new token and waits until the bridge accepts it, at most 30 seconds. That also starts the daemon. If the bridge never accepts, setup fails and says where the bridge's log is.
 5. **Prints the pairing string.**
 
@@ -74,18 +74,19 @@ Re-run setup after you move `rho`, for example when mise or Homebrew installs an
 
 ## Pairing more devices
 
-Give each device that runs Rho UI its own token name, and pair it with:
+Pair each other device that runs Rho UI or the mobile app with:
 
 ```bash
-rho daemon bridge pair laptop
+rho machines pair
 ```
 
-Pair gives token `laptop` a new secret and prints a pairing string for the bridge setup installed, once. It leaves the service as it is. Before it prints, it checks that the bridge accepts the new token, as setup does. Without a bridge installed, it refuses and points you to setup. With the bridge stopped, it refuses before rotating anything and names the command that starts it as installed (`systemctl --user start rho-daemon-http` on Linux, `launchctl kickstart gui/$UID/dev.rho.daemon-http` on macOS); setup would start it too, but rotates `rho-ui`.
+It turns the bridge on if it isn't on yet, prints a pairing string with a [one-time code](#pairing-from-a-connected-client), and a QR code of it in a terminal, and waits for the device to take it ([Machines](/mesh#devices)). The device names itself, or `--name laptop` names it. The string is version 2, which Rho UI reads from 0.10 on; an earlier Rho UI asks to be updated. `rho machines` lists the paired devices, and `rho machines unpair <name>` unpairs one.
 
-- **One name per device.** Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. `rho daemon bridge pair rho-ui` re-pairs the device setup paired.
-- **See and unpair.** `rho daemon token list` shows the names, and `rho daemon token revoke <name>` unpairs one.
+### `rho daemon bridge pair` (deprecated) {#bridge-pair}
 
-Pair reads where clients reach the bridge from the service file setup wrote. If a bridge was set up by a rho from before pair existed, pair asks you to run setup again first.
+`rho daemon bridge pair <name>` still works, but it goes away in the next major release, and it says so on stderr. Its stdout is unchanged, so a script reading the pairing string keeps working until then. Move to `rho machines pair --name <name>`, which pairs with a code good once for 10 minutes instead of putting a long-lived token in the string. A script uses `rho machines pair --name <name> --json`, which prints the string and when it expires as one JSON document and doesn't wait for the device.
+
+It gives token `<name>` a new secret and prints a version-1 pairing string for the bridge setup installed, once, leaving the service as it is. Before it prints, it checks that the bridge accepts the new token, as setup does. Without a bridge installed, it refuses and points you to setup. With the bridge stopped, it refuses before rotating anything and names the command that starts it as installed (`systemctl --user start rho-daemon-http` on Linux, `launchctl kickstart gui/$UID/dev.rho.daemon-http` on macOS). Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. It reads where clients reach the bridge from the service file setup wrote, so with a bridge set up by a rho from before pair existed, it asks you to run setup again first.
 
 ### Pairing from a connected client
 
@@ -141,8 +142,8 @@ A pairing string is `rho_pair_<version>_` and the base64url of a JSON object:
 
 | Version | Object | Printed by |
 | --- | --- | --- |
-| 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup`, `rho daemon bridge pair` |
-| 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client) to [redeem](#redeeming-a-code), the machine's name; a link string adds `"kind": "link"` and `daemon_id` | `rho/device/pair`; `rho/mesh/link_code` for a link string |
+| 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup`, the deprecated `rho daemon bridge pair` |
+| 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client) to [redeem](#redeeming-a-code), the machine's name; a link string adds `"kind": "link"` and `daemon_id` | `rho/device/pair`, as `rho machines pair` asks it; `rho/mesh/link_code` for a link string |
 
 A client that reads only version 1 refuses a version-2 string as one from a newer rho and asks to be updated. A version-2 string with `"kind": "link"` links another machine ([Machines](/mesh)) and names the daemon that minted it, which must answer as that `daemon_id`. A client that does not know `kind` reads it as a device's string, and the bridge refuses its code at `POST /pair`; a `kind` the client does not know otherwise is refused.
 

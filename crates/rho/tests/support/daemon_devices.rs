@@ -2,7 +2,8 @@
 //! the real daemon in a sandboxed home: the one-time code it mints, kept
 //! hashed in the sandbox's credential store, the version-2 pairing string
 //! it answers for the bridge setup recorded, and the new device redeeming
-//! it on a real `rho daemon serve --http` (`POST /pair`).
+//! it on a real `rho daemon serve --http` (`POST /pair`). Also the
+//! deprecated `rho daemon bridge pair`, which pairs with that bridge too.
 
 use std::process::Stdio;
 
@@ -101,6 +102,35 @@ async fn pairing_needs_a_bridge_set_up() {
         [ErrorCode::BridgeNotSetUp.code(); 2]
     );
     assert_eq!(store.get_secret_fresh(CODES_ACCOUNT).unwrap(), None);
+}
+
+// Covers: the deprecated `rho daemon bridge pair` still pairs with the
+// bridge setup recorded, through the real binaries: its stdout is only the
+// v1 pairing string a script reads, whose token opens the bridge, and the
+// note naming `rho machines pair` goes to stderr.
+// Owner: CLI process (bridge pair).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deprecated_bridge_pair_keeps_stdout_to_the_pairing_string() {
+    let sandbox = Sandbox::new();
+    let (_bridge, address) = serve_bridge(&sandbox).await;
+    let mut pair = sandbox.rho("fixed");
+    pair.args(["daemon", "bridge", "pair", "laptop"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let paired = pair.output().unwrap();
+    assert!(paired.status.success(), "{paired:?}");
+    let stdout = String::from_utf8(paired.stdout).unwrap();
+    let line = stdout
+        .strip_suffix('\n')
+        .unwrap_or_else(|| panic!("{stdout:?}"));
+    let Ok(AnyPairing::Token(pairing)) = line.parse::<AnyPairing>() else {
+        panic!("only a v1 pairing string on stdout, not {stdout:?}");
+    };
+    assert_eq!(pairing.url.as_str(), format!("ws://{address}/ws"));
+    let stderr = String::from_utf8(paired.stderr).unwrap();
+    assert!(stderr.contains("`rho machines pair"), "{stderr}");
+    let (client, _) = connect_over_bridge(&address, pairing.token.secret(), "laptop").await;
+    client.request::<Status>(&StatusParams {}).await.unwrap();
 }
 
 // Covers: once setup recorded where devices reach the bridge, and the

@@ -17,8 +17,8 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
 | `rho daemon serve --http <addr>` | Expose `rho-protocol` over HTTP WebSockets (`GET /ws`) for hosts that cannot use SSH ([Over HTTP](#over-http)). |
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
-| `rho daemon bridge setup` | Run the bridge as a service for Rho UI and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. |
-| `rho daemon bridge pair <name>` | Pair another device with that bridge: rotate token `<name>` and print its pairing string once ([Pairing more devices](/bridge#pairing-more-devices)). |
+| `rho daemon bridge setup` | Run the bridge as a service for Rho UI and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. Pair more devices with [`rho machines pair`](/mesh#devices). |
+| `rho daemon bridge pair <name>` | Deprecated, and removed in the next major release: use [`rho machines pair`](/mesh#devices). Rotates token `<name>` and prints its long-lived pairing string once ([`rho daemon bridge pair`](/bridge#bridge-pair)). |
 | `rho daemon push setup` | Save your APNs key so the daemon notifies registered devices when a session needs you; `push test` sends a test notification and `push remove` undoes it, all without restarting the daemon ([Push notifications](/push)). |
 | `rho attach <id>` | Follow a session's turn from the terminal ([Attaching](/automation-cli#attaching-to-a-daemon-session)). |
 | `rho worktrees prune [--dry-run]` | Remove worktrees that are clean and merged ([Sessions in worktrees](#sessions-in-worktrees)). |
