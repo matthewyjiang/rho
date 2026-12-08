@@ -635,7 +635,8 @@ impl SessionControl {
 
     /// Which of `driven` still run a turn: this machine's as its job list
     /// says, another machine's as that machine's says, or all of a machine
-    /// that cannot be asked now, which so keep counting.
+    /// that cannot be asked now, which so keep counting. A machine no
+    /// longer linked runs none of them, as none can be driven again.
     async fn running_of(
         &self,
         caller: &Caller,
@@ -678,9 +679,12 @@ impl SessionControl {
             .collect())
     }
 
-    /// Linked machine `machine`'s jobs, or `None` while it cannot be asked.
+    /// Linked machine `machine`'s jobs, none once it is no longer linked,
+    /// or `None` while it cannot be asked.
     async fn running_on(&self, caller: &Caller, machine: &DaemonId) -> Option<Vec<JobSummary>> {
-        let peer = MeshReach::get()?.links.find(machine.as_str())?;
+        let Some(peer) = MeshReach::get()?.links.find(machine.as_str()) else {
+            return Some(Vec::new());
+        };
         let reached = self.reached(caller, &Target::Peer(peer)).ok()?;
         jobs_of(&reached).await.ok()
     }

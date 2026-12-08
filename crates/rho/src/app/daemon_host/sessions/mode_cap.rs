@@ -74,16 +74,17 @@ impl Sessions {
     }
 }
 
-/// Why `session` may not run under the mode cap `cap`: it runs in a more
-/// permissive mode, as after a person here raised it, or in one this rho
-/// cannot read; `None` while it runs within it. The one check of a
-/// session's mode against a cap, a linked machine's limit's included.
-pub(super) fn above_cap(session: &LoadedSession, cap: ModeCap) -> Option<String> {
+/// Why `session` may not run under the mode cap `cap`, which `set_by`
+/// names: it runs in a more permissive mode, as after a person here raised
+/// it, or in one this rho cannot read; `None` while it runs within it. The
+/// one check of a session's mode against a cap, a linked machine's limit's
+/// included.
+pub(super) fn above_cap(session: &LoadedSession, cap: ModeCap, set_by: &str) -> Option<String> {
     let current = session.feed.options().permission_mode.current;
     match PermissionMode::try_from(current) {
         Ok(mode) if cap.allows(mode) => None,
         Ok(mode) => Some(format!(
-            "session {} runs in {}, more permissive than the {} allowed",
+            "session {} runs in {}, more permissive than the {} {set_by} allows",
             session.id,
             mode.as_str(),
             cap.0.as_str()
@@ -103,11 +104,8 @@ pub(super) fn refuse_above(
     turn: &TurnSlot,
     cap: ModeCap,
 ) -> Result<(), RpcError> {
-    if let Some(why) = above_cap(session, cap) {
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            format!("{why} by its prompter's grant"),
-        ));
+    if let Some(why) = above_cap(session, cap, "its prompter's grant") {
+        return Err(RpcError::new(ErrorCode::InvalidParams, why));
     }
     settled_mode(session, turn)
 }

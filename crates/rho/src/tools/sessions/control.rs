@@ -18,7 +18,7 @@
 //! transcripts. The core reaches only a daemon already running: a tool call
 //! never starts one. An approval of a call on another machine names it: a
 //! session by its qualified id, `<machine>:<id>`, and a workspace as
-//! `<machine>:<path>`.
+//! `@<machine>:<path>`.
 
 use std::{
     collections::BTreeMap,
@@ -409,11 +409,12 @@ fn inline_refs(value: &mut Value, defs: &Value) {
 }
 
 /// The capability target an approval names for `acted_on`, its workspace
-/// named `<machine>:<path>` on another machine, so an approval never takes
-/// one machine's path for another's.
+/// named `@<machine>:<path>` on another machine: a relative path on every
+/// system, whatever the machine's name, so a hook or classifier never takes
+/// it for a folder of this machine's.
 fn capability_target(acted_on: &ActedOn) -> Result<SessionControlTarget, ToolError> {
     let workspace = match &acted_on.machine {
-        Some(machine) => PathBuf::from(format!("{machine}:{}", acted_on.workspace.display())),
+        Some(machine) => PathBuf::from(format!("@{machine}:{}", acted_on.workspace.display())),
         None => acted_on.workspace.clone(),
     };
     let Some(session) = &acted_on.session else {

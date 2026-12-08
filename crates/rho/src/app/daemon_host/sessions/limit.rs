@@ -92,8 +92,8 @@ impl SessionLimit {
         for added in &options.added_dirs {
             self.reach(added)?;
         }
-        match mode_cap::above_cap(session, ModeCap(self.max_mode)) {
-            Some(why) => Err(self.refused(format!("{why} by this machine"))),
+        match mode_cap::above_cap(session, ModeCap(self.max_mode), "this machine") {
+            Some(why) => Err(self.refused(why)),
             None => Ok(()),
         }
     }

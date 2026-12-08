@@ -376,7 +376,7 @@ What the other machine lets this one do there decides what the agent may do, as 
 - The session counts against the agent's 64 running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each prompt.
 - `answer` answers the questions of a session the agent started there.
 - This machine's session list keeps each session an agent started elsewhere under the session that started it, as last heard of, even while that machine is asleep.
-- rho doesn't yet tell the agent when such a session's turn ends: use `wait`.
+- rho doesn't yet tell the agent when such a session's turn ends: use `wait`. One call at a time reads such a session: a `read`, `wait` or `answer` behind another call's `wait` on it fails after 10 seconds, saying the session is busy.
 - Only a session of the rho daemon reaches other machines; [`rho mcp serve`](/mcp-server) drives this machine's sessions only.
 
 ## Resuming a session

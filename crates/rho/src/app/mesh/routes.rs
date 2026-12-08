@@ -7,6 +7,9 @@
 //! other's. [`SessionRoutes::observe`] so lets one observer of a session
 //! at a time have its route: a second waits for the first to let go, as
 //! each observation ends with its `wait` or `read`, for a while at most.
+//! A `read` lets go within a linked machine's answer, but a `wait` may hold
+//! the session for its whole timeout, up to 50 s: a call behind it is told
+//! the session is busy, rather than held past its own bounds.
 //! A route detaches its session before the next observer has it, however
 //! its observation ended, so no attachment it left streams into the next
 //! one's. Observers of different sessions share the connection freely.

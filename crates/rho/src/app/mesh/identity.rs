@@ -141,8 +141,8 @@ impl ThisMachine {
 
     /// How this daemon names the session at `address`, which a peer sent:
     /// an address naming this daemon, as a peer may echo back, is always
-    /// one of its own sessions, never another machine's. `None` for an address naming this daemon with an
-    /// id no session could have.
+    /// one of its own sessions, never another machine's. `None` for an
+    /// address naming this daemon with an id no session could have.
     pub(crate) fn addressed(&self, address: SessionAddress) -> Option<Addressed> {
         if address.machine != self.identity().id {
             return Some(Addressed::There(address));

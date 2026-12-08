@@ -45,7 +45,9 @@ use crate::{
 // sessions), plus a relayed round trip of a few hundred. A `new`, which
 // may fetch a worktree's branch for 30 s first, and a prompt, which may
 // reopen its session first, wait for the link instead, whose pings take a
-// dead one down within 90 s.
+// dead one down within 90 s. A read of a linked machine's session waits
+// as long for another reader of it to let go (`mesh::routes`): a `read`
+// does within an answer's time; a call behind a `wait` is told it is busy.
 pub(super) const PEER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The machine a call goes to.
@@ -247,7 +249,7 @@ pub(crate) enum MachineError {
     Unavailable(#[from] LinkUnavailable),
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
     TimedOut { machine: String, after: Duration },
-    #[error("another call is reading session {session} on {machine}; try again once it ends")]
+    #[error("session {session} on {machine} is busy: another call is reading it, or still letting it go; try again in a moment")]
     Busy { machine: String, session: SessionId },
 }
 

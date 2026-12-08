@@ -34,31 +34,36 @@ impl SessionControl {
     ) -> Result<ListResult, ControlError> {
         let limit = params.limit()?;
         let every = params.machine.as_deref() == Some(EVERY_MACHINE);
-        let targets: Vec<Result<Target, (String, ControlError)>> = if every {
+        let mut result = ListResult::default();
+        let targets = if every {
             let Some(reach) = MeshReach::get() else {
                 return Err(ControlError::Machine(MachineError::NoLinks {
                     named: "a list of every machine".to_owned(),
                     machine: EVERY_MACHINE.to_owned(),
                 }));
             };
-            std::iter::once(Ok(Target::Local))
-                .chain(reach.links.machines().into_iter().map(|machine| {
-                    let name = machine.name.clone();
-                    permit_peer(reach, caller, machine).map_err(|error| (name, error))
-                }))
-                .collect()
+            let mut targets = vec![Target::Local];
+            for machine in reach.links.machines() {
+                let name = machine.name.clone();
+                match permit_peer(reach, caller, machine) {
+                    Ok(target) => targets.push(target),
+                    Err(error) => result.unreachable.push(ListFailure {
+                        machine: name,
+                        error: error.to_string(),
+                    }),
+                }
+            }
+            targets
         } else {
-            vec![Ok(self.machine(caller, params.machine.as_deref())?)]
+            vec![self.machine(caller, params.machine.as_deref())?]
         };
-        let listed = join_all(targets.into_iter().map(|target| async {
-            let target = target?;
+        let listed = join_all(targets.iter().map(|target| async {
             let named = target.machine_name().unwrap_or("this machine").to_owned();
-            self.list_on(caller, &target, &params, limit)
+            self.list_on(caller, target, &params, limit)
                 .await
                 .map_err(|error| (named, error))
         }))
         .await;
-        let mut result = ListResult::default();
         for listed in listed {
             match listed {
                 Ok((sessions, more)) => {
