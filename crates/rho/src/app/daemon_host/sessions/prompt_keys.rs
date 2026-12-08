@@ -215,6 +215,15 @@ impl PromptKeys {
             .cloned()
     }
 
+    /// [`Self::sent_before`] for a prompt of `session` naming `key`.
+    pub(super) fn sent_with(
+        &self,
+        session: &SessionId,
+        key: &IdempotencyKey,
+    ) -> Option<SentBefore> {
+        self.sent_before(&KeyDigest::of(session, key))
+    }
+
     /// The prompt naming `digest` started the turn `sent`.
     pub(super) fn turn_started(&mut self, digest: KeyDigest, sent: SentBefore) {
         self.0.insert(digest, sent);

@@ -183,10 +183,9 @@ impl Sessions {
                         // Checked and counted under the prompted session's
                         // turn lock, so its prompts count one at a time. A
                         // prompt sent again starts nothing, so counts nothing.
-                        let sent_again = key.as_ref().is_some_and(|key| {
-                            let digest = KeyDigest::of(&session.id, key);
-                            turn.keys.sent_before(&digest).is_some()
-                        });
+                        let sent_again = key
+                            .as_ref()
+                            .is_some_and(|key| turn.keys.sent_with(&session.id, key).is_some());
                         let tally = if sent_again {
                             Tally::Untracked
                         } else {
@@ -248,8 +247,11 @@ impl Sessions {
         let Some(session) = self.loaded_session(&params.session).await? else {
             return Ok(SessionPromptSentResponse::new(None));
         };
-        let digest = KeyDigest::of(&session.id, &params.idempotency_key);
-        let Some(sent) = session.turn().keys.sent_before(&digest) else {
+        let sent = session
+            .turn()
+            .keys
+            .sent_with(&session.id, &params.idempotency_key);
+        let Some(sent) = sent else {
             return Ok(SessionPromptSentResponse::new(None));
         };
         match self.answer_prompt(sent, /*sent_again*/ true).await {
