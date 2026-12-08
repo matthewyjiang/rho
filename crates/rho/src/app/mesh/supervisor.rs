@@ -28,7 +28,11 @@
 //! - Once up, each side reports to the other what it lets it do
 //!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), and again whenever it
 //!   changes, so the other side's copy keeps up, even with a change made
-//!   while the two were apart.
+//!   while the two were apart; and pushes the notices it owes the other's
+//!   sessions, in order ([`Outbox::drain`]).
+//! - A machine no longer linked, or whose bridge refuses this one's token
+//!   as it unlinked this machine, is owed no notices ([`Outbox::keep_only`]),
+//!   and the daemon hears it is gone ([`Gone`]).
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, once their connection ends. How each
@@ -40,7 +44,7 @@
 //! them ([`Links::refresh`]).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
@@ -64,6 +68,8 @@ use tokio::{
 use super::{
     dial::{self, DialFailed, Opened},
     identity::ThisMachine,
+    outbox::Outbox,
+    received::Unlinker,
     routes::SessionRoutes,
     store::{DialToken, LinkSet},
 };
@@ -132,6 +138,14 @@ const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 /// Reads the links from the store they are kept in. Blocking.
 pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<LinkSet> + Send + Sync>;
 
+/// Hears that a linked machine is gone, as `Unlinker` says: no longer kept
+/// in the store, which this machine's unlink does, or refusing this
+/// machine's token, as one that unlinked this machine while the two were
+/// apart. Called again for a machine it heard of before, as once refused
+/// and then unlinked here too, so it must do nothing twice. Blocking, but
+/// brief: it is called on the async workers.
+pub(crate) type Gone = Arc<dyn Fn(DaemonIdentity, Unlinker) + Send + Sync>;
+
 /// The links this daemon keeps up. Cloning shares them.
 #[derive(Clone)]
 pub(crate) struct Links(Arc<Inner>);
@@ -139,6 +153,10 @@ pub(crate) struct Links(Arc<Inner>);
 struct Inner {
     this: ThisMachine,
     load: LoadLinks,
+    /// The notices this machine owes each linked machine, which each live
+    /// connection pushes.
+    outbox: Outbox,
+    gone: Gone,
     /// What a linked machine's sessions here get as their environment, as
     /// the bridge gives a linked machine its own: this process's.
     host_env: Map<String, Value>,
@@ -290,8 +308,9 @@ fn replaces(new: &DaemonId, existing: &DaemonId) -> bool {
 
 impl Links {
     /// The links of the daemon `this`, read with `load`, none of them kept
-    /// up before [`Self::keep_up`] runs.
-    pub(crate) fn new(this: ThisMachine, load: LoadLinks) -> Self {
+    /// up before [`Self::keep_up`] runs; each connection pushes `outbox`'s
+    /// notices for its machine, and `gone` hears of each machine gone.
+    pub(crate) fn new(this: ThisMachine, load: LoadLinks, outbox: Outbox, gone: Gone) -> Self {
         let host_env = ClientEnvironment::of_this_process()
             .into_iter()
             .map(|(name, value)| (name, Value::String(value)))
@@ -299,6 +318,8 @@ impl Links {
         Self(Arc::new(Inner {
             this,
             load,
+            outbox,
+            gone,
             host_env,
             peers: Mutex::new(Peers::default()),
             refresh: Notify::new(),
@@ -561,10 +582,12 @@ impl Links {
         }
         peers.loaded = number;
         let kept: HashMap<&DaemonId, _> = links.kept().map(|link| (&link.peer.id, link)).collect();
+        let mut gone = Vec::new();
         peers.by_id.retain(|id, peer| {
             let keep = kept.contains_key(id);
             if !keep {
                 peer.forget();
+                gone.push(peer.identity.clone());
             }
             keep
         });
@@ -600,6 +623,11 @@ impl Links {
                 });
                 peer.dial = dial;
             }
+        }
+        self.0.outbox.keep_only(owed_notices(&peers));
+        drop(peers);
+        for identity in gone {
+            (self.0.gone)(identity, Unlinker::ThisMachine);
         }
     }
 
@@ -696,6 +724,11 @@ impl Links {
             let now = unix_now();
             tracing::info!(machine = %peer.identity.name, daemon = %id, ?opened_by, "linked machine online");
             parts.spawn(report_grants(Arc::clone(&client), peer.grant.subscribe()));
+            parts.spawn({
+                let (outbox, id) = (self.0.outbox.clone(), id.clone());
+                let client = Arc::clone(&client);
+                async move { outbox.drain(id, client).await }
+            });
             peer.set(Conn::Live(Live {
                 id: live_id,
                 client: Arc::clone(&client),
@@ -762,12 +795,21 @@ impl Links {
         };
         let down = current.after(&failed, now);
         let (machine, why) = (&peer.identity.name, failed.to_string());
-        if std::mem::discriminant(&down) == std::mem::discriminant(current) {
-            tracing::debug!(%machine, daemon = %id, %why, "could not reach a linked machine");
-        } else {
+        let changed = std::mem::discriminant(&down) != std::mem::discriminant(current);
+        if changed {
             tracing::info!(%machine, daemon = %id, %why, "could not reach a linked machine");
+        } else {
+            tracing::debug!(%machine, daemon = %id, %why, "could not reach a linked machine");
         }
+        let refused = changed && matches!(down, Down::Unlinked { .. });
+        let identity = peer.identity.clone();
         peer.set(Conn::Down(down));
+        if !refused {
+            return;
+        }
+        self.0.outbox.keep_only(owed_notices(&peers));
+        drop(peers);
+        (self.0.gone)(identity, Unlinker::Peer);
     }
 
     /// Pings `client`, connection `live_id` to `id`, every
@@ -799,6 +841,17 @@ impl Links {
             tokio::time::sleep(PING_INTERVAL).await;
         }
     }
+}
+
+/// The linked machines owed notices: every one kept, but one whose bridge
+/// refuses this machine's token, as it unlinked this machine.
+fn owed_notices(peers: &Peers) -> HashSet<DaemonId> {
+    peers
+        .by_id
+        .iter()
+        .filter(|(_, peer)| !matches!(peer.conn, Conn::Down(Down::Unlinked { .. })))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// Reports `grant`, what this machine lets a linked machine do here, over

@@ -28,16 +28,19 @@ use rho_sdk::SessionId;
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
-    open::{config_for_saved, open_session, OpenWith, Opening},
+    open::{config_for_saved, open_session, OpenWith, Opening, OpensUnder},
     open_failed,
     store::{store_blocking, store_failed},
     worktree::{Restore, Restored},
     writing, LoadedSession, SessionJobRecord, Sessions, TurnSlot,
 };
 use crate::{
-    app::daemon_host::{
-        jobs::{JobId, JobRecord, SessionJob},
-        wire::session_from_wire,
+    app::{
+        daemon_host::{
+            jobs::{JobId, JobRecord, SessionJob},
+            wire::session_from_wire,
+        },
+        mesh::addressed::Addressed,
     },
     session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
 };
@@ -159,7 +162,13 @@ impl Sessions {
             self.run_services(),
             &self.settings,
             global,
-            &job,
+            OpensUnder {
+                job: &job,
+                remote_starter: self
+                    .jobs
+                    .parent_address_of(&job)
+                    .and_then(Addressed::into_remote),
+            },
         )
         .await?;
         let session = self.add(record, opened, first).await?;

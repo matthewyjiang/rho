@@ -249,6 +249,7 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     // each about the link to the caller alone.
     MESH_AWAY,
     MESH_GRANT_REPORT,
+    MESH_NOTICES,
     MESH_PING,
     MESH_UNLINKED,
     // The `sessions` tool picks a new session's model from the list.

@@ -10,7 +10,10 @@
 //! They live in one file in the daemon's state directory, rewritten whole
 //! on each change and read once as the daemon starts. A child is recorded
 //! as its `new` answers and refreshed whenever session control hears of it
-//! again: a `wait`, a `list` of its machine, an action's title.
+//! again: a `wait`, a `list` of its machine, an action's title, and each
+//! notice its machine tells of it (`received.rs`). Once the two machines are
+//! unlinked, it is marked detached ([`RemoteChildren::detach`]): nothing more
+//! is heard of it.
 
 use std::{
     fs, io,
@@ -19,7 +22,7 @@ use std::{
 };
 
 use anyhow::Context;
-use rho_protocol::{JobState, RemoteSessionSummary, SessionAddress, SessionId};
+use rho_protocol::{DaemonId, JobState, RemoteSessionSummary, SessionAddress, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::app::pull_requests::unix_ms;
@@ -56,6 +59,10 @@ pub(crate) struct RemoteChild {
     pub(crate) state: Option<JobState>,
     /// Unix seconds when this daemon last heard of it.
     pub(crate) updated_at: u64,
+    /// Unix seconds since when nothing more is heard of it, as the two
+    /// machines were unlinked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) detached_since: Option<u64>,
 }
 
 /// What session control heard of a remote child.
@@ -129,6 +136,25 @@ impl RemoteChildren {
         self.save(&children);
     }
 
+    /// Marks each remote child on machine `machine` detached, as the two
+    /// machines were just unlinked: those newly marked.
+    pub(crate) fn detach(&self, machine: &DaemonId) -> Vec<RemoteChild> {
+        let mut children = self.lock();
+        let now = unix_ms() / 1000;
+        let detached: Vec<RemoteChild> = children
+            .iter_mut()
+            .filter(|child| child.address.machine == *machine && child.detached_since.is_none())
+            .map(|child| {
+                child.detached_since = Some(now);
+                child.clone()
+            })
+            .collect();
+        if !detached.is_empty() {
+            self.save(&children);
+        }
+        detached
+    }
+
     /// The remote children, as `rho/session/list_detailed` lists them, the
     /// most recently heard of first: only those whose starting session
     /// works in `cwd` when one is given.
@@ -150,6 +176,7 @@ impl RemoteChildren {
                     child.updated_at,
                 )
                 .heard(child.title.clone(), child.state)
+                .detached_since(child.detached_since)
             })
             .collect()
     }

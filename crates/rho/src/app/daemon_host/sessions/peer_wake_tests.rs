@@ -158,6 +158,7 @@ async fn asking_starter(
 fn ended(session: &LoadedSession) -> PeerNotice {
     PeerNotice {
         session: session.address(),
+        from: None,
         // Untitled: named by its first message.
         name: Some(PROMPT.into()),
         event: PeerEvent::TurnEnded(PeerTurnEnd::Cancelled),
@@ -167,6 +168,7 @@ fn ended(session: &LoadedSession) -> PeerNotice {
 fn asking(session: &LoadedSession, request: u64) -> PeerNotice {
     PeerNotice {
         session: session.address(),
+        from: None,
         // Untitled: named by its first message.
         name: Some(PROMPT.into()),
         event: PeerEvent::WaitingForInput {
@@ -904,6 +906,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
 
         let stopped = PeerNotice {
             session: Addressed::Here(session.clone()),
+            from: None,
             name: None,
             event: PeerEvent::Unreported {
                 answer: "pushed".into(),

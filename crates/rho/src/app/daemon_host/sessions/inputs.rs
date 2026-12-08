@@ -647,6 +647,9 @@ impl LoadedSession {
             .as_ref()
             .filter(|_| !questions.is_empty())
             .and_then(|owed| Some((owed, self.jobs.may_answer(&self.job, owed.starter()).ok()?)));
+        // A starter on another machine is told through its outbox (see
+        // `remote_notices`), once the job follows.
+        let remote = told.is_none() && !questions.is_empty();
         if let Some((owed, starter_id)) = told {
             super::peer_wake::mark_told(&mut events, &questions, starter_id);
             let held_by = HeldBy {
@@ -670,6 +673,8 @@ impl LoadedSession {
             let requests: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
             owed.tell_questions(self.feed.name(), questions);
             owed.note_told(self, requests);
+        } else if remote {
+            self.tell_remote_questions(&questions);
         }
         drop(owed);
         inputs.send_answers();

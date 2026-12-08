@@ -4431,7 +4431,7 @@
         },
         {
           "const": "mesh",
-          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person and let their sessions\ndrive its own. No daemon names it until the mesh ships; until then a\nclient sees only each daemon's [`HelloAnswer::identity`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
+          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person, let their sessions\ndrive its own, and tell the sessions that started or prompted each\nof its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).\nIt links only with a machine that names it too, refusing any other\nwith [`crate::ErrorCode::MachineNeedsUpdate`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
           "type": "string"
         },
         {
@@ -10832,6 +10832,256 @@
       ],
       "type": "object"
     },
+    "MeshNotice": {
+      "description": "One notice of a session of the calling machine's, for a session of this\none.",
+      "properties": {
+        "about": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The calling machine's session it is of."
+        },
+        "event": {
+          "$ref": "#/$defs/MeshNoticeEvent"
+        },
+        "name": {
+          "description": "What names that session: its title, else its first message.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "description": "The notice's number among those the caller sends this machine,\nfrom 1, each higher than the last.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session of this machine's it is for: the one whose prompt\nstarted the turn, or that started the session."
+        }
+      },
+      "required": [
+        "seq",
+        "to",
+        "about",
+        "event"
+      ],
+      "type": "object"
+    },
+    "MeshNoticeEvent": {
+      "anyOf": [
+        {
+          "description": "The turn completed with this final answer, the model having stopped\nas `stop` says. For a session that reports to the session the notice\nis for, the answer is the report the turn made, as `report` says.",
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "answered",
+              "type": "string"
+            },
+            "report": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MeshReport"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "stop": {
+              "$ref": "#/$defs/AnswerStop"
+            }
+          },
+          "required": [
+            "kind",
+            "answer",
+            "stop"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The turn completed at its step limit, with this last reply.",
+          "properties": {
+            "kind": {
+              "const": "step_limit",
+              "type": "string"
+            },
+            "reply": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reply"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The turn failed.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The turn was cancelled.",
+          "properties": {
+            "kind": {
+              "const": "cancelled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The daemon cancelled the turn at the limit its prompt set.",
+          "properties": {
+            "kind": {
+              "const": "timed_out",
+              "type": "string"
+            },
+            "timeout_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "timeout_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The daemon stopped before the turn ended, as for a restart.",
+          "properties": {
+            "kind": {
+              "const": "interrupted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The turn waits for the answer to its question `request`, which asks\n`ask`, and the session the notice is for may give it\n([`super::SESSION_ANSWER_QUESTION`] on the calling machine).",
+          "properties": {
+            "ask": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "waiting_for_input",
+              "type": "string"
+            },
+            "request": {
+              "$ref": "#/$defs/InputRequestId"
+            }
+          },
+          "required": [
+            "kind",
+            "request",
+            "ask"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A session that reports to the session the notice is for stopped\nwithout reporting, with nothing left to wake it; its last turn ended\nwith `answer`.",
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unreported",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A session that reports to the session the notice is for stopped, as\nits daemon's end unloaded it, while it waited for the answer to the\nquestion it asked without waiting, which asks `ask`.",
+          "properties": {
+            "ask": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "stopped_asking",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "ask"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a notice tells of the session it is of. Protocol minors may add\nkinds; a receiver keeps one it does not know as [`Self::Unknown`]."
+    },
+    "MeshNoticesParams": {
+      "description": "Params of [`MESH_NOTICES`].",
+      "properties": {
+        "notices": {
+          "description": "The notices, in the order the caller numbered them.",
+          "items": {
+            "$ref": "#/$defs/MeshNotice"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "notices"
+      ],
+      "type": "object"
+    },
+    "MeshNoticesResponse": {
+      "description": "Result of [`MESH_NOTICES`]. Protocol minors may add optional fields.",
+      "properties": {
+        "through": {
+          "description": "The highest [`MeshNotice::seq`] of the caller's that this machine\nhas taken: the caller sends none at or below it again.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "through"
+      ],
+      "type": "object"
+    },
     "MeshPingParams": {
       "description": "Params of [`MESH_PING`].",
       "type": "object"
@@ -10865,6 +11115,31 @@
         "this_machine"
       ],
       "type": "object"
+    },
+    "MeshReport": {
+      "anyOf": [
+        {
+          "const": "done",
+          "description": "Its whole task is finished.",
+          "type": "string"
+        },
+        {
+          "const": "needs_decision",
+          "description": "It can't go on without a decision its starter or a person makes.",
+          "type": "string"
+        },
+        {
+          "const": "blocked",
+          "description": "Something it can't fix stops it.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a report says of the reporting session's work."
     },
     "MeshUnlinkParams": {
       "description": "Params of [`MESH_UNLINK`].",
@@ -14289,6 +14564,15 @@
         "cwd": {
           "description": "Its workspace on its machine, as it was started in.",
           "type": "string"
+        },
+        "detached_since": {
+          "description": "Unix time, in seconds, since when this daemon hears no more of it,\nas the two machines were unlinked then, on either side; absent while\nthey are linked.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
@@ -22918,6 +23202,9 @@
     "-32018": {
       "name": "LoginNotFound"
     },
+    "-32047": {
+      "name": "MachineNeedsUpdate"
+    },
     "-32048": {
       "name": "MachineNotLinked"
     },
@@ -23664,6 +23951,14 @@
       },
       "result": {
         "$ref": "#/$defs/MeshListenResponse"
+      }
+    },
+    "rho/mesh/notices": {
+      "params": {
+        "$ref": "#/$defs/MeshNoticesParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshNoticesResponse"
       }
     },
     "rho/mesh/ping": {

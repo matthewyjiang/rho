@@ -157,6 +157,19 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_AWAY)
     }
+
+    /// Answers `rho/mesh/notices`: keeps the notices the linked machine
+    /// that opened the caller's connection ([`Caller::bridge_peer`]) sends
+    /// of its sessions, for sessions here, before it answers how far it
+    /// took them. Refuses any other connection.
+    fn notices(
+        &self,
+        caller: Caller,
+        params: MeshNoticesParams,
+    ) -> impl Future<Output = Result<MeshNoticesResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_NOTICES)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -173,6 +186,7 @@ pub(crate) enum MeshCall {
     Unlinked(MeshUnlinkedParams),
     GrantReport(MeshGrantReportParams),
     Away(MeshAwayParams),
+    Notices(MeshNoticesParams),
 }
 
 impl MeshCall {
@@ -195,6 +209,7 @@ impl MeshCall {
             MESH_UNLINKED => decode_params::<MeshUnlinked>(params).map(Self::Unlinked),
             MESH_GRANT_REPORT => decode_params::<MeshGrantReport>(params).map(Self::GrantReport),
             MESH_AWAY => decode_params::<MeshAway>(params).map(Self::Away),
+            MESH_NOTICES => decode_params::<MeshNotices>(params).map(Self::Notices),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -232,6 +247,7 @@ impl MeshCall {
                 call.answer::<MeshGrantReport>(mesh.grant_report(caller, params).await)
             }
             Self::Away(params) => call.answer::<MeshAway>(mesh.away(caller, params).await),
+            Self::Notices(params) => call.answer::<MeshNotices>(mesh.notices(caller, params).await),
         }
     }
 }

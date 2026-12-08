@@ -69,6 +69,9 @@ impl LoadedSession {
             || self.jobs.stop_unreported(&self.job),
             |starter| self.receipt(Delivered::Stopped { starter }),
         );
+        // A starter on another machine hears through its outbox (see
+        // `remote_notices`).
+        self.hand_over_remote();
     }
 
     /// The daemon will not wake the session for the result its work holds

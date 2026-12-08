@@ -251,6 +251,11 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), McpTransport::Unknown),
         ),
         (
+            "MeshNoticeEvent",
+            reads_as(unseen_kind(), MeshNoticeEvent::Unknown),
+        ),
+        ("MeshReport", reads_as(unseen(), MeshReport::Unknown)),
+        (
             "MessageOrigin",
             reads_as(unseen_kind(), MessageOrigin::Unknown),
         ),

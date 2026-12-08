@@ -32,12 +32,10 @@ mod state;
 mod store;
 
 pub(super) use registry::PeerHops;
-#[cfg(test)]
-pub(super) use registry::Word;
 pub(super) use registry::{
     AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing,
-    RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, TransitionError, UntoldEnd,
-    WordChange,
+    RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
+    TransitionError, UntoldEnd, Word, WordChange,
 };
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use state::{JobEvent, JobState, TurnEnd};

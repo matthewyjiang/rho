@@ -4,7 +4,7 @@ title: Machines
 
 When you run Rho on more than one computer, say a workstation and a laptop, you can **link** the two machines. A link is made once, by a person, and works both ways: each machine keeps a record of the other, a credential to reach it with, and what the other may do on it. Agents on either machine will then start and talk to sessions on the other.
 
-Linking is still being built. Today two machines can be linked, listed, unlinked, and told what the other may do, with `rho machines`; linked machines stay connected, and an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)). rho doesn't yet tell an agent when a session on the other machine ends, and no daemon advertises linking to clients. The Machines page in Rho UI comes in a later release.
+Two machines are linked, listed, unlinked, and told what the other may do with `rho machines`. Linked machines stay connected, an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)), and a session there tells the session here that started or prompted its turn how that turn ended, as a session on the same machine does ([Hearing from the other machine](#hearing-from-the-other-machine)). Daemons advertise linking to clients in their [features](/protocol#linking-machines). The Machines page in Rho UI comes in a later release.
 
 ## Words
 
@@ -103,6 +103,29 @@ The other machine holds each call to what it lets this one do. A session it star
 
 A call to a machine whose link is down fails at once with why the two aren't connected, as `rho machines` lists it.
 
+## Hearing from the other machine
+
+A session on the other machine tells a session here how its turn ended, as a session on this machine would ([Sessions other sessions start](/daemon#sessions-other-sessions-start)):
+
+- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it what it reported, or that it stopped without a report;
+- a question the session there asks reaches the session here that started it, which may answer it with `sessions answer mac:<id>`, unless a person answers first;
+- a session here that prompted the other machine's session without starting it hears how that turn ended, never a report.
+
+The notice names the session as `mac:<id>`, which the `sessions` tool takes back, and it wakes the session here as any notice does. A session here that is waiting to hear of a turn it started there stays loaded and at work until it does. This machine's list of the sessions its sessions started there also shows the state each last told.
+
+Each notice is told **exactly once**, whatever goes wrong between the two:
+
+| What happens | What the session here hears |
+| --- | --- |
+| The link drops while the turn there runs, or the other machine sleeps | The turn's end, once the two are connected again |
+| This machine's daemon restarts before it heard | The turn's end, once the two are connected and the session here loads again |
+| The other machine's daemon restarts mid-turn | `interrupted`, as a restart ends a turn on one machine |
+| Either machine unlinks the other | `detached`: "mac unlinked this machine" or "this machine unlinked mac", once, for each session still at work there; the list shows it detached |
+
+The other machine keeps each notice it owes this one in `daemon/mesh-outbox.json` in its rho home until this machine says it kept it, and sends them in order whenever the two are connected. This machine keeps each it took in `daemon/mesh-received.json` until a turn of the session it is for took it, so a restart on either side neither loses a notice nor tells it twice. Notices owed to a machine that was unlinked are dropped, which the daemon logs.
+
+Some things aren't told across machines yet: that a session watching pull requests no longer hears of them after the other machine's daemon restarted, and the turns a session here was waiting on once this machine's daemon restarted, which still tell it when they end but no longer keep it at work meanwhile. A notice for a session here that never loads again stays in `daemon/mesh-received.json`.
+
 ## Seeing and unlinking machines
 
 `rho machines` lists this machine, where other machines reach its bridge as set up, each machine linked with it, whether the two are connected, and what each of the two may do on the other, and the devices paired with it:
@@ -143,7 +166,7 @@ Each machine lists the other as:
 - **connecting**, until the two first connect since the daemon started, the two linked or the other's bridge changed, or a try fails;
 - **asleep since …**, when it said it was going to sleep, as Rho does on Linux and macOS just before the machine sleeps, or **rho stopped there since …**, when its daemon said it was stopping;
 - **unreachable since …**, when it went quiet without saying why: its bridge stopped, it crashed or lost power, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went quiet shows unreachable within about 90 seconds;
-- **needs update**, when the other's Rho can't keep a link with this one;
+- **needs update**, when the other's Rho can't keep a link with this one; linking with a machine whose Rho can't tell this one how its sessions' turns end is refused the same way, with "update rho on mac";
 - **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.
 
 Each machine also tells the other what it lets it do as soon as they connect and whenever it changes, so the "set on mac" half shows the change, even one made while the two were apart. `rho machines list --json` and `rho/mesh/list` show when the other last reported it, which machine opened the connection, and when it was last heard from.

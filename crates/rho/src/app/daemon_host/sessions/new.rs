@@ -43,7 +43,7 @@ use super::{
     configure::{set_up_new_session, set_up_started_agent_session, NewModel},
     engine::Engine,
     grant,
-    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, Workspace},
+    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder, Workspace},
     options, reopen,
     reopen::FirstTurn,
     started_agent::{OwnModel, StartRequest},
@@ -284,7 +284,10 @@ impl Sessions {
             self.run_services(),
             &self.settings,
             global,
-            &job,
+            OpensUnder {
+                job: &job,
+                remote_starter: started_by.clone().and_then(Addressed::into_remote),
+            },
         )
         .await
         .map_err(|error| worktree::kept(error, worktree.as_ref()))?;

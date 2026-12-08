@@ -1,0 +1,323 @@
+//! The notices this machine owes the sessions of each linked machine
+//! (`rho/mesh/notices`, `docs/mesh.md`): how a turn of a session here that
+//! a session there started or prompted ended, a question it may answer, a
+//! session that stopped without the report it owed.
+//!
+//! A session's job records whom each turn owes, as for a starter on this
+//! machine (`daemon_host::jobs`); when that is another machine's session,
+//! the daemon hands the notice to this outbox ([`Outbox::append`]), which
+//! keeps it on disk, numbered in order, and the job stops keeping it. Each
+//! live link pushes its machine's notices one at a time, in order, as they
+//! come and as the link comes up ([`Outbox::drain`]), and drops each once
+//! that machine answers that it kept it. Nothing is sent while the link is
+//! down, and nothing polls: a notice waits on disk for the next link.
+//!
+//! So each notice is told exactly once: the far machine keeps a notice
+//! before it answers, and takes none numbered at or below the last it
+//! kept, so one sent again after a restart, or a dropped answer, changes
+//! nothing there; and a notice handed over again, as by a restart between
+//! keeping it here and the job letting go, is kept once, by what it is of
+//! ([`Outbox::append`]'s key).
+//!
+//! The notices live in one file in the daemon's state directory, rewritten
+//! whole on each change. They are bounded by the link, not by a count:
+//! notices of a machine no longer linked are dropped, and logged, as the
+//! links are read ([`Outbox::keep_only`]), and none are kept for one.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use anyhow::Context;
+use rho_protocol::{
+    methods::MeshNotices, Client, ClientError, DaemonId, MeshNotice, MeshNoticeEvent,
+    MeshNoticesParams, SessionId,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
+
+/// The file's name in the daemon's state directory.
+const FILE: &str = "mesh-outbox.json";
+
+/// The longest a push waits for the far machine to answer before it is
+/// sent again.
+//
+// As long as the supervisor waits for a linked machine to answer what it
+// tells it (`supervisor::TELL_TIMEOUT`): the far daemon keeps a notice in
+// one small file write, within milliseconds, plus a relayed round trip of
+// a few hundred.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The first wait before sending a notice the far machine refused again,
+/// doubled after each refusal up to [`MAX_RETRY`].
+//
+// The supervisor's dial backoff (`supervisor::MIN_BACKOFF`): a refusal is
+// the far daemon failing to save, which a moment may fix.
+const MIN_RETRY: Duration = Duration::from_secs(2);
+
+/// The longest wait between two sends of a refused notice
+/// (`supervisor::MAX_BACKOFF`).
+const MAX_RETRY: Duration = Duration::from_secs(60);
+
+/// The notices owed to every linked machine. Cloning shares them.
+#[derive(Clone)]
+pub(crate) struct Outbox(Arc<Inner>);
+
+struct Inner {
+    path: PathBuf,
+    state: Mutex<State>,
+    /// Told whenever a notice becomes ready to send.
+    ready: Notify,
+}
+
+struct State {
+    /// What the file keeps, by machine.
+    boxes: BTreeMap<DaemonId, PeerBox>,
+    /// The machines linked now, once the links were first read: notices
+    /// for any other are dropped. `None` until then, as at a start, when
+    /// each notice is kept until the links are read.
+    linked: Option<HashSet<DaemonId>>,
+}
+
+/// One machine's notices, as the file keeps them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct PeerBox {
+    /// The number the next notice takes, from 1.
+    next: u64,
+    /// The notices it has yet to keep, in order.
+    pending: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Entry {
+    /// What the notice is of, which a notice handed over again names too.
+    key: String,
+    notice: MeshNotice,
+    /// Whether it may be sent: only once whatever kept it before let go
+    /// ([`Outbox::append`]), so nothing kept twice is ever sent. Every
+    /// notice the file holds may be, as the daemon hands notices over
+    /// again as it starts.
+    #[serde(skip, default = "ready")]
+    ready: bool,
+}
+
+fn ready() -> bool {
+    true
+}
+
+/// A notice to hand over, of session `about` of this machine, for session
+/// `to` of the machine it is owed to.
+pub(crate) struct Owed {
+    /// What the notice is of, so one handed over again is kept once.
+    pub(crate) key: String,
+    pub(crate) to: SessionId,
+    pub(crate) about: SessionId,
+    pub(crate) name: Option<String>,
+    pub(crate) event: MeshNoticeEvent,
+}
+
+impl Outbox {
+    /// The notices kept in `state_dir`, read now. A file that cannot be
+    /// read is logged and set aside, rather than stop the daemon: the
+    /// notices it held are lost, and the next turns' are kept anew.
+    pub(crate) fn load(state_dir: &Path) -> Self {
+        let path = state_dir.join(FILE);
+        let boxes = match read(&path) {
+            Ok(boxes) => boxes,
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    path = %path.display(),
+                    "could not read the notices owed to linked machines; owing none"
+                );
+                BTreeMap::new()
+            }
+        };
+        Self(Arc::new(Inner {
+            path,
+            state: Mutex::new(State {
+                boxes,
+                linked: None,
+            }),
+            ready: Notify::new(),
+        }))
+    }
+
+    /// Keeps `owed` for machine `machine`, unless a notice of the same key
+    /// waits already, then runs `handed`, which lets go of what kept it
+    /// before, and only then sends it. A notice for a machine not linked is
+    /// dropped, and logged, and `handed` still runs: nothing could ever
+    /// deliver it. Returns whether it was kept; one this machine could not
+    /// save is not, and `handed` does not run, so what kept it still does.
+    pub(crate) fn append(&self, machine: &DaemonId, owed: Owed, handed: impl FnOnce()) -> bool {
+        let seq = {
+            let mut state = self.state();
+            if state
+                .linked
+                .as_ref()
+                .is_some_and(|linked| !linked.contains(machine))
+            {
+                drop(state);
+                tracing::info!(daemon = %machine, key = %owed.key, "dropped a notice owed to a machine no longer linked");
+                handed();
+                return false;
+            }
+            let peer = state.boxes.entry(machine.clone()).or_default();
+            if peer.pending.iter().any(|entry| entry.key == owed.key) {
+                None
+            } else {
+                let seq = peer.next.max(1);
+                peer.next = seq + 1;
+                peer.pending.push(Entry {
+                    key: owed.key,
+                    notice: MeshNotice::new(seq, owed.to, owed.about, owed.name, owed.event),
+                    ready: false,
+                });
+                if let Err(error) = self.save(&state) {
+                    tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save a notice owed to a linked machine; it is handed over again as the daemon next starts");
+                    let peer = state.boxes.get_mut(machine).expect("kept above");
+                    peer.pending.pop();
+                    peer.next = seq;
+                    return false;
+                }
+                Some(seq)
+            }
+        };
+        handed();
+        if let Some(seq) = seq {
+            if let Some(entry) = self.state().boxes.get_mut(machine).and_then(|peer| {
+                peer.pending
+                    .iter_mut()
+                    .find(|entry| entry.notice.seq == seq)
+            }) {
+                entry.ready = true;
+            }
+            self.0.ready.notify_waiters();
+        }
+        true
+    }
+
+    /// Keeps notices only for `linked`, the machines linked now, dropping
+    /// and logging those of every other: from then on, a notice for a
+    /// machine not among them is dropped as it comes.
+    pub(crate) fn keep_only(&self, linked: HashSet<DaemonId>) {
+        let mut state = self.state();
+        let gone: Vec<DaemonId> = state
+            .boxes
+            .keys()
+            .filter(|machine| !linked.contains(*machine))
+            .cloned()
+            .collect();
+        state.linked = Some(linked);
+        if gone.is_empty() {
+            return;
+        }
+        for machine in &gone {
+            let dropped = state
+                .boxes
+                .remove(machine)
+                .map_or(0, |peer| peer.pending.len());
+            if dropped > 0 {
+                tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
+            }
+        }
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), "could not save the notices owed to linked machines");
+        }
+    }
+
+    /// Pushes machine `machine`'s notices over `client`, its live link, in
+    /// order, as they come, dropping each once the machine kept it; returns
+    /// only once the connection ends. A notice the machine refuses, or does
+    /// not answer, is sent again after a wait.
+    pub(crate) async fn drain(&self, machine: DaemonId, client: Arc<Client>) {
+        let mut retry = MIN_RETRY;
+        loop {
+            let ready = self.0.ready.notified();
+            tokio::pin!(ready);
+            ready.as_mut().enable();
+            let Some(notice) = self.next(&machine) else {
+                ready.await;
+                continue;
+            };
+            let seq = notice.seq;
+            let params = MeshNoticesParams::new(vec![notice]);
+            match tokio::time::timeout(SEND_TIMEOUT, client.request::<MeshNotices>(&params)).await {
+                // Kept there, as an answer says even of one it kept before.
+                Ok(Ok(_)) => {
+                    retry = MIN_RETRY;
+                    self.kept(&machine, seq);
+                    continue;
+                }
+                Ok(Err(error @ ClientError::Rpc { .. })) => {
+                    tracing::info!(daemon = %machine, %error, "a linked machine refused a notice; sending it again after a wait");
+                }
+                // The connection ended, or will: the next one drains.
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    tracing::info!(daemon = %machine, "a linked machine did not answer a notice within SEND_TIMEOUT ({SEND_TIMEOUT:?}); sending it again after a wait");
+                }
+            }
+            tokio::time::sleep(retry).await;
+            retry = (retry * 2).min(MAX_RETRY);
+        }
+    }
+
+    /// Machine `machine`'s first notice ready to send.
+    fn next(&self, machine: &DaemonId) -> Option<MeshNotice> {
+        let state = self.state();
+        let first = state.boxes.get(machine)?.pending.first()?;
+        first.ready.then(|| first.notice.clone())
+    }
+
+    /// Machine `machine` kept its notices numbered through `through`.
+    fn kept(&self, machine: &DaemonId, through: u64) {
+        let mut state = self.state();
+        let Some(peer) = state.boxes.get_mut(machine) else {
+            return;
+        };
+        let before = peer.pending.len();
+        peer.pending.retain(|entry| entry.notice.seq > through);
+        if peer.pending.len() == before {
+            return;
+        }
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save that a linked machine kept a notice; it is sent again, and kept once");
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes `state` to the file, under its lock, so writes land in
+    /// order.
+    fn save(&self, state: &State) -> anyhow::Result<()> {
+        write(&self.0.path, &state.boxes)
+    }
+}
+
+fn read(path: &Path) -> anyhow::Result<BTreeMap<DaemonId, PeerBox>> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).context("not the notices owed to machines"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn write(path: &Path, boxes: &BTreeMap<DaemonId, PeerBox>) -> anyhow::Result<()> {
+    let dir = path.parent().context("the file has no directory")?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut staged, boxes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "outbox_tests.rs"]
+mod tests;

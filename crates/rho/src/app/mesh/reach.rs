@@ -1,17 +1,25 @@
 //! What session control reaches other machines with, which only the daemon
 //! that keeps the links has (`docs/mesh.md`): its own identity, its live
 //! links ([`Links`]), the sessions its sessions started on other machines
-//! ([`RemoteChildren`]), and the check of a peer conversation's hops where
-//! a prompt is sent ([`RemoteHops`]). The daemon hands it over once, as it
-//! starts ([`MeshReach::serve`]); session control then routes each call to
-//! this machine or over a link (`session_control::router`). A process with
-//! no daemon of its own, as `rho mcp serve` is, reaches no other machine.
+//! ([`RemoteChildren`]), the check of a peer conversation's hops where a
+//! prompt is sent ([`RemoteHops`]), and how its sessions' turns and theirs
+//! tell each other how they ended: the notices this machine owes
+//! ([`Outbox`]) and was told ([`Received`]), and the turns there its
+//! sessions expect to hear of ([`ExpectedTurns`]). The daemon hands it over
+//! once, as it starts ([`MeshReach::serve`]); session control then routes
+//! each call to this machine or over a link (`session_control::router`),
+//! and the daemon's sessions hand their notices for other machines over. A
+//! process with no daemon of its own, as `rho mcp serve` is, reaches no
+//! other machine.
 
 use std::sync::{Arc, OnceLock};
 
 use rho_protocol::{SessionAddress, SessionId};
 
-use super::{children::RemoteChildren, identity::ThisMachine, supervisor::Links};
+use super::{
+    children::RemoteChildren, expected::ExpectedTurns, identity::ThisMachine, outbox::Outbox,
+    received::Received, supervisor::Links,
+};
 
 /// The daemon's reach into its linked machines, for session control.
 #[derive(Clone)]
@@ -20,6 +28,9 @@ pub(crate) struct MeshReach {
     pub(crate) links: Links,
     pub(crate) children: RemoteChildren,
     pub(crate) hops: Arc<dyn RemoteHops>,
+    pub(crate) outbox: Outbox,
+    pub(crate) received: Received,
+    pub(crate) expected: ExpectedTurns,
 }
 
 /// The tripwire on peer conversations across machines, checked where a

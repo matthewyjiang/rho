@@ -10,8 +10,8 @@
 //! reaches [`ServiceCall::run_linked`] is refused, so a method added to that
 //! list later drives no session until it is routed here. The calls that
 //! keep the link itself (`rho/mesh/ping`, `rho/mesh/unlinked`,
-//! `rho/mesh/grant/report`) run as any connection's do, as each acts on the
-//! link to the caller alone.
+//! `rho/mesh/grant/report`, `rho/mesh/notices`) run as any connection's do,
+//! as each acts on the link to the caller alone.
 
 use std::{future::Future, ops::ControlFlow};
 
@@ -141,7 +141,8 @@ impl ServiceCall {
                 MeshCall::Ping(_)
                 | MeshCall::Unlinked(_)
                 | MeshCall::GrantReport(_)
-                | MeshCall::Away(_),
+                | MeshCall::Away(_)
+                | MeshCall::Notices(_),
             ) => {
                 return ControlFlow::Continue(link)
             }

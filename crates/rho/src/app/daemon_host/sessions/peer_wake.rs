@@ -636,6 +636,8 @@ impl Sessions {
         }
         // Last: a session told anything else here is told that instead.
         self.tell_restarted(&starter_address, inbox, wakes);
+        // And what other machines told it of theirs (see `remote_notices`).
+        self.tell_kept_for(starter, inbox);
     }
 
     /// Tells `inbox`, `starter`'s, of `end`, a turn's end it has yet to

@@ -426,9 +426,18 @@ struct Bridge {
 /// picks itself and then says, so nothing can take it between choosing
 /// and binding.
 pub(super) async fn serve_bridge(sandbox: &Sandbox) -> (tokio::process::Child, String) {
+    serve_bridge_at(sandbox, "127.0.0.1:0").await
+}
+
+/// [`serve_bridge`] on `address`, as to start a stopped bridge again where
+/// it listened.
+pub(super) async fn serve_bridge_at(
+    sandbox: &Sandbox,
+    address: &str,
+) -> (tokio::process::Child, String) {
     let mut bridge = tokio::process::Command::from(sandbox.rho("fixed"));
     bridge
-        .args(["daemon", "serve", "--http", "127.0.0.1:0"])
+        .args(["daemon", "serve", "--http", address])
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut bridge = bridge.spawn().unwrap();

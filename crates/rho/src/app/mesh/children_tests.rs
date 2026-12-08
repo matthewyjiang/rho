@@ -19,6 +19,7 @@ fn child(session: &str, parent: &str, parent_workspace: &str, updated_at: u64) -
         title: None,
         state: None,
         updated_at,
+        detached_since: None,
     }
 }
 
