@@ -231,6 +231,15 @@ impl MeshService for Mesh {
         if let Some(links) = self.links() {
             links.refresh();
         }
+        let unlinked = unlinked.map_err(|mut error| {
+            if told {
+                error.message = format!(
+                    "{}; {machine} forgot this machine already, so unlink it here again",
+                    error.message
+                );
+            }
+            error
+        });
         let unlinked = log_failure(&caller, "unlink a machine", unlinked)?;
         tracing::info!(
             connection = ?caller.connection,

@@ -177,7 +177,10 @@ async fn dial(url: &BridgeUrl, endpoint: Endpoint, token: &str) -> Result<Dialed
         })?
         .map_err(|error| match error {
             WsError::Http(response) => match response.status() {
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => DialFailed::Refused,
+                // What the bridge answers a token it no longer keeps. Its
+                // 403 refuses only a device's token, which no link sends, so
+                // a 403 is from something in front of it, as a proxy.
+                StatusCode::UNAUTHORIZED => DialFailed::Refused,
                 StatusCode::NOT_FOUND => DialFailed::Outdated { version: None },
                 status => unreachable(format!("{address} answered {status}")),
             },
