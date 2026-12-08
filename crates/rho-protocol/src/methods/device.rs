@@ -166,14 +166,16 @@ impl DeviceListResponse {
     }
 }
 
-/// One device paired with the bridge, which its token stands for. Every
-/// device controls the daemon fully, so any may revoke any other.
+/// One device paired with the bridge, which its token stands for, or a
+/// machine linked with this one ([`DeviceKind::Peer`]). Every app controls
+/// the daemon fully, so any may revoke any other; a linked machine controls
+/// only sessions, and unlinking it ([`super::MESH_UNLINK`]) removes it.
 /// Protocol minors may add optional fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct Device {
     /// The token's name, which [`DEVICE_REVOKE`] and `rho daemon token`
-    /// take.
+    /// take; for a linked machine, the name this machine calls it.
     pub name: String,
     /// What the device said it runs when it redeemed its code, such as
     /// `ios`. Absent for a token made otherwise.

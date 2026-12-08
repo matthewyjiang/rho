@@ -38,7 +38,7 @@ fn canonical_folder(folder: &std::path::Path) -> Result<PathBuf, String> {
             folder.display()
         ));
     }
-    let canonical = folder.canonicalize().map_err(|_| not_a_folder())?;
+    let canonical = crate::paths::canonicalize(folder).map_err(|_| not_a_folder())?;
     canonical
         .is_dir()
         .then_some(canonical)

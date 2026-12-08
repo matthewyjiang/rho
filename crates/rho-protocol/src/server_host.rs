@@ -20,8 +20,9 @@ use crate::{
     server_host_fs::{FsCall, FsService},
     server_host_git::{GitCall, GitService},
     server_host_shell::{ShellCall, ShellService},
+    server_linked::LinkedService,
     server_mesh::MeshService,
-    ConnectionId, ErrorCode, RpcError,
+    ConnectionId, DaemonIdentity, ErrorCode, RpcError,
 };
 
 /// Who made a host call: the connection, which owns the streams the call
@@ -35,9 +36,19 @@ pub struct Caller {
     /// The streams this call opened, which close if it fails: the client
     /// never learns their ids, so nothing else would.
     opened: Arc<Mutex<Vec<HostStreamId>>>,
-    /// The bridge device whose token opened the connection, as its hello
-    /// said ([`Self::bridge_device`]).
-    bridge_device: Option<String>,
+    /// Whose bridge token opened the connection, as its hello said; `None`
+    /// for a connection that did not come through the bridge.
+    bridged: Option<Bridged>,
+}
+
+/// Whose bridge token opened a [`Caller`]'s connection: one or the other,
+/// never both.
+#[derive(Clone, Debug)]
+enum Bridged {
+    /// A paired device, by its token's name ([`Caller::bridge_device`]).
+    Device(String),
+    /// A linked machine ([`Caller::bridge_peer`]).
+    Peer(DaemonIdentity),
 }
 
 impl Caller {
@@ -58,15 +69,15 @@ impl Caller {
             client,
             streams,
             opened: Arc::default(),
-            bridge_device: None,
+            bridged: None,
         }
     }
 
     /// The caller, on a connection the bridge opened for the device whose
-    /// token is named `device`.
+    /// token is named `device`, in place of any linked machine.
     pub fn from_bridge_device(self, device: impl Into<String>) -> Self {
         Self {
-            bridge_device: Some(device.into()),
+            bridged: Some(Bridged::Device(device.into())),
             ..self
         }
     }
@@ -82,7 +93,45 @@ impl Caller {
     /// user's processes, which could name any device: trust it no further
     /// than that user, who can read the bridge's tokens anyway.
     pub fn bridge_device(&self) -> Option<&str> {
-        self.bridge_device.as_deref()
+        match &self.bridged {
+            Some(Bridged::Device(name)) => Some(name),
+            Some(Bridged::Peer(_)) | None => None,
+        }
+    }
+
+    /// The caller, on a connection the bridge opened for the linked machine
+    /// `peer`, whose token it holds, in place of any device.
+    pub fn from_bridge_peer(self, peer: DaemonIdentity) -> Self {
+        Self {
+            bridged: Some(Bridged::Peer(peer)),
+            ..self
+        }
+    }
+
+    /// The linked machine whose token opened the caller's connection, by
+    /// its daemon's id and the name this machine calls it: what
+    /// `rho daemon serve --http` set on the connection's hello
+    /// ([`crate::HelloQuery::bridge_peer`]). `None` on any other
+    /// connection, a device's included.
+    ///
+    /// Such a connection may only control sessions
+    /// ([`crate::ErrorCode::NotForLinkedMachines`]) and reaches the
+    /// daemon's session calls through [`crate::LinkedService`]. It marks a
+    /// request that came over a link, so the daemon never forwards one
+    /// onto another link. Trusted as [`Self::bridge_device`] is: the bridge
+    /// sets it, but any process of the same user could; it only ever
+    /// narrows what a connection may do.
+    pub fn bridge_peer(&self) -> Option<&DaemonIdentity> {
+        match &self.bridged {
+            Some(Bridged::Peer(peer)) => Some(peer),
+            Some(Bridged::Device(_)) | None => None,
+        }
+    }
+
+    /// Whether the bridge opened the caller's connection, for a device or
+    /// a linked machine.
+    pub(crate) fn is_bridged(&self) -> bool {
+        self.bridged.is_some()
     }
 
     /// Resolves once the caller's connection closes, accepted or not: as a
@@ -96,7 +145,7 @@ impl Caller {
     /// opened no stream yet.
     pub(crate) fn for_call(&self) -> Self {
         Self {
-            bridge_device: self.bridge_device.clone(),
+            bridged: self.bridged.clone(),
             ..Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
         }
     }
@@ -306,6 +355,14 @@ pub trait HostService: Send + Sync {
     fn mesh(&self) -> &impl MeshService {
         &NoHost
     }
+
+    /// What answers the session calls of a connection a linked machine
+    /// opened ([`Caller::bridge_peer`]), holding them to what this machine
+    /// lets it do. A host that keeps this refuses each with
+    /// [`ErrorCode::NotForLinkedMachines`].
+    fn linked(&self) -> &impl LinkedService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -325,6 +382,8 @@ impl ShellService for NoHost {}
 impl DeviceService for NoHost {}
 
 impl MeshService for NoHost {}
+
+impl LinkedService for NoHost {}
 
 /// A host call whose params decoded.
 pub(crate) enum HostCall {

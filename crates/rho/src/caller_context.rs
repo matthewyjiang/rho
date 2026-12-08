@@ -72,11 +72,15 @@ pub(crate) enum Workspaces {
 }
 
 impl Workspaces {
-    /// Whether `workspace`, a canonical path, is one the grant reaches.
+    /// Whether `workspace`, a canonical path, is one the grant reaches,
+    /// however each canonicalize wrote it: on Windows a root and a
+    /// workspace may differ by the verbatim prefix alone.
     pub(crate) fn allows(&self, workspace: &std::path::Path) -> bool {
         match self {
             Self::Any => true,
-            Self::Only(allowed) => allowed.iter().any(|root| workspace.starts_with(root)),
+            Self::Only(allowed) => allowed
+                .iter()
+                .any(|root| crate::paths::is_within(workspace, root)),
         }
     }
 

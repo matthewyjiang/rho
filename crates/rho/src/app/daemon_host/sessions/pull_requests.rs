@@ -248,7 +248,7 @@ impl Sessions {
 
     /// The workspace of session `id`: the loaded session's, else the saved
     /// one's; `SessionNotFound` when nothing is loaded or saved under it.
-    async fn required_workspace(&self, id: &SessionId) -> Result<PathBuf, RpcError> {
+    pub(super) async fn required_workspace(&self, id: &SessionId) -> Result<PathBuf, RpcError> {
         let loaded = self
             .loaded()
             .get(id)

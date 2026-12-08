@@ -230,6 +230,15 @@ error_codes! {
         /// (`rho/browser/input`, `navigate`, `tab` or `viewport`) was
         /// refused. Take the browser over first with `rho/browser/control`.
         NotDriver = -32032,
+        /// A connection a linked machine opened
+        /// ([`crate::Caller::bridge_peer`]) asked for what this machine does
+        /// not let it do: a method other than session control, or a session
+        /// call its grant here does not allow, such as starting a session
+        /// when it may only read them, working outside its folders, or
+        /// prompting a session that runs in a more permissive mode than its
+        /// grant ([`crate::MESH_GRANT_GET`]). The message names what was
+        /// refused. Nothing was done.
+        NotForLinkedMachines = -32049,
         /// No model request is taking input.
         NotSteerable = -32005,
         /// The prompt would take a peer conversation past its budget, so the

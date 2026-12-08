@@ -29,6 +29,7 @@
 use std::{
     borrow::Cow,
     collections::VecDeque,
+    fmt,
     future::Future,
     io,
     pin::Pin,
@@ -50,7 +51,7 @@ use rho_protocol::{
         PLUGINS_SET_ENABLED, PLUGINS_UPDATE, RUNTIME_LIST, SESSION_ATTACH, SESSION_FORK,
         SESSION_NEW, SESSION_PROMPT,
     },
-    FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
+    DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
 };
 use serde_json::{Map, Value};
 use tokio::{
@@ -200,8 +201,8 @@ pub(super) async fn relay_websocket<S, D>(
                     .is_err()
                 {
                     eprintln!(
-                        "rho daemon serve: closing the cut-off WebSocket of daemon token {:?} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
-                        relayed.device.unwrap_or_default()
+                        "rho daemon serve: closing the cut-off WebSocket of {} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
+                        relayed.opener
                     );
                 }
                 Some(close)
@@ -611,10 +612,33 @@ fn too_large(what: &str) -> CloseFrame {
 pub(super) struct Relayed<'a> {
     /// The server's environment, the base of the client's.
     pub(super) host_env: &'a Map<String, Value>,
-    /// The name of the token that authenticated the WebSocket, which every
-    /// `rho/hello` the client sends carries to the daemon as
-    /// `bridge_device`, in place of any the client sent; `None` strips it.
-    pub(super) device: Option<&'a str>,
+    /// Whose token authenticated the WebSocket, which every `rho/hello`
+    /// the client sends names to the daemon in place of whatever the
+    /// client sent ([`stamp_opener`]).
+    pub(super) opener: &'a Opener,
+}
+
+/// Whose token opened a WebSocket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Opener {
+    /// A paired device, by its token's name: its hellos carry
+    /// `bridge_device`.
+    Device(String),
+    /// A linked machine, by its daemon's id and the name this machine calls
+    /// it: its hellos carry `bridge_peer`, as an agent's with no
+    /// capability, and its sessions get this machine's environment alone.
+    Machine(DaemonIdentity),
+}
+
+impl fmt::Display for Opener {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Device(name) => write!(formatter, "daemon token {name:?}"),
+            Self::Machine(peer) => {
+                write!(formatter, "linked machine {:?} ({})", peer.name, peer.id)
+            }
+        }
+    }
 }
 
 /// One client frame, ready for the daemon.
@@ -640,15 +664,17 @@ pub(super) struct TooLarge {
 /// - Valid JSON is compacted to one line, so pretty-printed messages from
 ///   non-Rust clients work without breaking NDJSON framing.
 /// - For methods that accept `ClientEnvironment`, `host_env` is used as the
-///   base environment with any entries supplied by the client overlaid on top.
+///   base environment with any entries supplied by the client overlaid on
+///   top; a linked machine's entries are dropped, as its machine's
+///   environment is not this one's, and would carry its project trust and
+///   credentials.
 /// - Invalid JSON has raw `\r`/`\n` replaced by spaces so one WebSocket frame
 ///   can never smuggle multiple lines; the daemon still answers with a normal
 ///   JSON-RPC `ParseError`.
 /// - A hello names its id, so the bridge knows the answer that may switch
-///   the daemon's side to a codec, and carries the WebSocket's device as
-///   `bridge_device`, which the client cannot set: one it sent is replaced,
-///   or removed when the bridge names none. A hello that is not JSON the
-///   daemon refuses anyway.
+///   the daemon's side to a codec, and carries the WebSocket's opener
+///   ([`stamp_opener`]), which the client cannot set. A hello that is not
+///   JSON the daemon refuses anyway.
 pub(super) fn prepare_daemon_line(
     frame: &str,
     relayed: &Relayed<'_>,
@@ -664,10 +690,14 @@ pub(super) fn prepare_daemon_line(
     let mut hello = None;
     let mut bytes = match serde_json::from_str::<Value>(&frame) {
         Ok(mut value) => {
-            apply_host_environment(&mut value, relayed.host_env);
+            let overlay = match relayed.opener {
+                Opener::Machine(_) => Overlay::Replace,
+                Opener::Device(_) => Overlay::Merge,
+            };
+            apply_host_environment(&mut value, relayed.host_env, overlay);
             let is_hello = value.get("method").and_then(Value::as_str) == Some(HELLO);
             if is_hello {
-                stamp_device(&mut value, relayed.device);
+                stamp_opener(&mut value, relayed.opener);
             }
             let bytes = serde_json::to_vec(&value).expect("a serde_json::Value always serializes");
             if is_hello {
@@ -684,36 +714,54 @@ pub(super) fn prepare_daemon_line(
     Ok(DaemonLine { bytes, hello })
 }
 
-/// Sets a hello's `params.bridge_device` to `device`, or removes it when
-/// `device` is `None`, so the daemon hears only the bridge's word for which
-/// device opened the connection. Params that are not an object get one
-/// only to carry `device`; the daemon refuses such a hello either way.
-fn stamp_device(hello: &mut Value, device: Option<&str>) {
+/// Sets what a hello's params say opened its connection to `opener`, so
+/// the daemon hears only the bridge's word for it: `bridge_device` for a
+/// device, or `bridge_peer` for a linked machine, with the role `agent` and
+/// no capability, so its connection never answers for a person here.
+/// Whatever the client sent of these is replaced. Params that are not an
+/// object become one carrying `opener` alone; the daemon refuses such a
+/// hello either way.
+fn stamp_opener(hello: &mut Value, opener: &Opener) {
     let Some(object) = hello.as_object_mut() else {
         return;
     };
-    match (object.get_mut("params"), device) {
-        (Some(Value::Object(params)), Some(device)) => {
-            params.insert("bridge_device".to_owned(), Value::from(device));
+    let mut params = match object.remove("params") {
+        Some(Value::Object(params)) => params,
+        _ => Map::new(),
+    };
+    params.remove("bridge_device");
+    params.remove("bridge_peer");
+    match opener {
+        Opener::Device(name) => {
+            params.insert("bridge_device".to_owned(), Value::from(name.as_str()));
         }
-        (Some(Value::Object(params)), None) => {
-            params.remove("bridge_device");
-        }
-        (_, None) => {}
-        (_, Some(device)) => {
-            object.insert(
-                "params".to_owned(),
-                serde_json::json!({ "bridge_device": device }),
-            );
+        Opener::Machine(peer) => {
+            let peer = serde_json::to_value(peer).expect("an identity encodes");
+            params.insert("bridge_peer".to_owned(), peer);
+            params.insert("role".to_owned(), Value::from("agent"));
+            params.insert("capabilities".to_owned(), Value::Array(Vec::new()));
         }
     }
+    object.insert("params".to_owned(), Value::Object(params));
+}
+
+/// How [`apply_host_environment`] makes a request's environment of the
+/// client's.
+#[derive(Clone, Copy)]
+enum Overlay {
+    /// The host's, with the client's entries over it.
+    Merge,
+    /// The host's alone, whatever the client sent.
+    Replace,
 }
 
 /// For environment-bearing protocol requests, overlays client-provided
 /// `params.environment` entries onto `host_env` (or supplies `host_env` when
-/// `environment` is omitted). A non-object `environment` is left alone so
-/// the daemon still rejects it with `InvalidParams`.
-fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>) {
+/// `environment` is omitted), or, with [`Overlay::Replace`], puts
+/// `host_env` in their place. A non-object `environment` the client's
+/// entries would merge with is left alone so the daemon still rejects it
+/// with `InvalidParams`.
+fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>, overlay: Overlay) {
     let Some(object) = message.as_object_mut() else {
         return;
     };
@@ -727,14 +775,14 @@ fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>) {
     let Some(params) = object.get_mut("params").and_then(Value::as_object_mut) else {
         return;
     };
-    let environment = match params.remove("environment") {
-        None => Value::Object(host_env.clone()),
-        Some(Value::Object(client)) => {
+    let environment = match (params.remove("environment"), overlay) {
+        (_, Overlay::Replace) | (None, Overlay::Merge) => Value::Object(host_env.clone()),
+        (Some(Value::Object(client)), Overlay::Merge) => {
             let mut merged = host_env.clone();
             merged.extend(client);
             Value::Object(merged)
         }
-        Some(malformed) => malformed,
+        (Some(malformed), Overlay::Merge) => malformed,
     };
     params.insert("environment".to_owned(), environment);
 }

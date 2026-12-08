@@ -232,7 +232,7 @@ fn unix_now() -> u64 {
 /// A person's frontend connected to the bridge at `address` with bearer
 /// `token`, sending a hello that claims to be device `forged`, and the
 /// close code the bridge ends its WebSocket with, once it does.
-async fn connect_over_bridge(
+pub(super) async fn connect_over_bridge(
     address: &str,
     token: &str,
     forged: &str,

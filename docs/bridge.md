@@ -167,7 +167,11 @@ Authorization: Bearer rho_daemon_…
 {"token": "rho_daemon_…", "url": "ws://100.75.181.167:8766/ws", "grant": {…}}
 ```
 
-the token this machine reaches it with, where its bridge is, if it has one, and what this machine may do there. A `200` answers `{}`, and finishes the link once: a token no machine with a link to finish holds gets `401`. The machine redeeming the code follows no redirect, so the code and its token go only to the address the string names. The token a linked machine holds is not a device's: the bridge keeps it with the link, not among `rho daemon token`'s, and does not open the WebSocket to it.
+the token this machine reaches it with, where its bridge is, if it has one, and what this machine may do there. A `200` answers `{}`, and finishes the link once: a token no machine with a link to finish holds gets `401`. The machine redeeming the code follows no redirect, so the code and its token go only to the address the string names. The token a linked machine holds is not a device's: the bridge keeps it with the link, not among `rho daemon token`'s.
+
+### A linked machine's connection
+
+A linked machine opens the WebSocket with the token it holds, as a device does, and the bridge relays its connection as that machine's: every `rho/hello` it sends carries `bridge_peer`, the machine's id and the name this machine calls it, as an agent's with no capability, replacing whatever it sent, so the daemon lets it control sessions alone, within what this machine lets it do ([Machines](/mesh#what-a-linked-machine-may-do-here)). Its requests run with this machine's environment, never one it sent. Within 5 seconds of an unlink the bridge stops taking the machine's requests, and it closes its connections with `Policy`, within 6 seconds in all, as it does a revoked device's. The device list shows a linked machine as a peer, connected while its connection is open.
 
 ## Undoing it
 

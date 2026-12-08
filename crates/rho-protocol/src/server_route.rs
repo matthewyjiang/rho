@@ -1,12 +1,13 @@
 //! How a daemon connection routes each request: the handshake and the
 //! protocol's own answers in place, the rest to the [`Service`].
 
+use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
     compression_switch::Switch,
-    declared::{hello_protocol, Declared},
+    declared::{hello_protocol, Declared, Opener},
     host_streams::HostStreams,
     server::Service,
     server_calls::ServiceCall,
@@ -238,9 +239,29 @@ impl Connection {
             .and_then(|params| params.get("bridge_device"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        // Read strictly: one the daemon cannot read must not leave the
+        // connection a client's, which may do more. `null` names none, as
+        // the schema allows.
+        let bridge_peer = params
+            .as_ref()
+            .and_then(|params| params.get("bridge_peer"))
+            .filter(|peer| !peer.is_null())
+            .map(|peer| {
+                DaemonIdentity::deserialize(peer).map_err(|error| {
+                    RpcError::new(
+                        ErrorCode::InvalidParams,
+                        format!("the hello's bridge_peer is not a linked machine: {error}"),
+                    )
+                })
+            })
+            .transpose()?;
+        let opener = match bridge_peer {
+            Some(_) => Opener::LinkedMachine,
+            None => Opener::Client,
+        };
         let hello = decode_params::<Hello>(params)?;
         let build = hello.build.clone();
-        let (declared, client) = Declared::accept(hello)?;
+        let (declared, client) = Declared::accept(hello, opener)?;
         let skew = build
             .filter(|build| *build != info.build)
             .map(|build| BuildSkew {
@@ -260,11 +281,15 @@ impl Connection {
             answer = answer.with_compression(Compression::Zstd);
         }
         let mut caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
-        if let Some(device) = bridge_device {
-            caller = caller.from_bridge_device(device);
+        // A linked machine's connection is no device's, whatever the hello
+        // also says.
+        match (bridge_peer, bridge_device) {
+            (Some(peer), _) => caller = caller.from_bridge_peer(peer),
+            (None, Some(device)) => caller = caller.from_bridge_device(device),
+            (None, None) => {}
         }
         let host_reader = reads_host.then(|| caller.for_call());
-        let bridged = caller.bridge_device().is_some().then(|| caller.for_call());
+        let bridged = caller.is_bridged().then(|| caller.for_call());
         self.state = Handshake::Ready(declared, caller);
         Ok(Route::Hello {
             answer: Box::new(answer),

@@ -2,36 +2,53 @@
 //! `rho/device/revoke` and `rho/device/push/*` see them: one per daemon
 //! HTTP token ([`DaemonTokenSet`]), with its push registration
 //! ([`PushRegistrations`]), in the credential store the bridge reads its
-//! tokens from ([`super::bridge_store`]).
+//! tokens from ([`super::bridge_store`]). The list shows each machine
+//! linked with this one too ([`LinkSet`]), whose token opens the bridge
+//! as a device's does; unlinking it, not revoking, removes it.
 
 use std::collections::BTreeSet;
 
-use rho_protocol::{check_push_key, Device, DeviceKind, PushEnvironment};
+use rho_protocol::{check_push_key, DaemonId, Device, DeviceKind, PushEnvironment};
 use rho_providers::credentials::CredentialStore;
 
 use super::{
     push_registrations::{self, NewRegistration, NotPaired, PushRegistrations},
     tokens::{unix_now, DaemonTokenSet},
 };
-use crate::app::mcp_server::token_store;
+use crate::app::{mcp_server::token_store, mesh::store::LinkSet};
 
-/// Every device paired in `store`, by name, `connected` naming those with
-/// a connection open through the bridge now.
+/// What has a connection open through the bridge now.
+#[derive(Debug, Default)]
+pub(crate) struct Connected {
+    /// The devices, by their tokens' names.
+    pub(crate) devices: BTreeSet<String>,
+    /// The linked machines, by their daemons' ids.
+    pub(crate) machines: BTreeSet<DaemonId>,
+}
+
+/// Every device paired in `store`, and every machine linked there, by
+/// name, marked connected when `connected` names it.
 pub(crate) fn list(
     store: &dyn CredentialStore,
-    connected: &BTreeSet<String>,
+    connected: &Connected,
 ) -> anyhow::Result<Vec<Device>> {
     let tokens: DaemonTokenSet = token_store::load(store)?;
     let pushes: PushRegistrations = token_store::load(store)?;
-    Ok(devices(&tokens, pushes, connected))
+    // The devices still list when the links can't be read.
+    let links: LinkSet = token_store::load(store).unwrap_or_else(|error| {
+        tracing::warn!("listing the devices without the linked machines: {error:#}");
+        LinkSet::default()
+    });
+    Ok(devices(&tokens, pushes, &links, connected))
 }
 
-/// The devices `tokens` pair, with their registrations in `pushes`, sorted
-/// by name.
+/// The devices `tokens` pair, with their registrations in `pushes`, and
+/// the machines `links` links, sorted by name.
 pub(super) fn devices(
     tokens: &DaemonTokenSet,
     pushes: PushRegistrations,
-    connected: &BTreeSet<String>,
+    links: &LinkSet,
+    connected: &Connected,
 ) -> Vec<Device> {
     let pushes = push_registrations::live(pushes, tokens);
     let mut devices: Vec<Device> = tokens
@@ -42,20 +59,29 @@ pub(super) fn devices(
                 .iter()
                 .find(|push| push.device == token.name)
                 .map(|push| push.environment);
-            // Every token is an app's until machines can be linked.
             let device = Device::new(&token.name)
                 .with_kind(DeviceKind::App)
                 .with_platform(token.platform.clone())
                 .with_paired_at(token.paired_at)
                 .with_last_seen(token.last_seen)
                 .with_push(push);
-            if connected.contains(&token.name) {
+            if connected.devices.contains(&token.name) {
                 device.connected_now()
             } else {
                 device
             }
         })
         .collect();
+    devices.extend(links.listed().into_iter().map(|link| {
+        let machine = Device::new(link.name)
+            .with_kind(DeviceKind::Peer)
+            .with_paired_at(Some(link.linked_at));
+        if connected.machines.contains(&link.identity.id) {
+            machine.connected_now()
+        } else {
+            machine
+        }
+    }));
     devices.sort_by(|left, right| left.name.cmp(&right.name));
     devices
 }

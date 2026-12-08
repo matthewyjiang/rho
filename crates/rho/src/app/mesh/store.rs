@@ -160,6 +160,16 @@ impl LinkSet {
             .map(|index| &self.links[index])
     }
 
+    /// The finished link whose machine reaches this one with `presented`,
+    /// found in constant time as a device's token is: the bridge's check
+    /// of a linked machine's WebSocket. A link it did not finish opens
+    /// none.
+    pub(crate) fn authenticate(&self, presented: &str) -> Option<&LinkRecord> {
+        let index = position_by_secret(&self.links, presented, |link| &link.token_sha256)?;
+        let link = &self.links[index];
+        link.is_finished().then_some(link)
+    }
+
     /// Whether this machine may link with `peer`: not while the two are
     /// linked ([`AlreadyLinked`]).
     pub(crate) fn linking(&self, peer: &DaemonId) -> Result<(), AlreadyLinked> {

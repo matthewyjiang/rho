@@ -93,6 +93,8 @@ mac may only list, read and wait for sessions here
 
 What you don't name stays as it was, and `allow` without `--no-sessions` lets the machine start sessions again. A folder must exist on this machine. Apps use `rho/mesh/grant/set`. Each machine also shows what the other lets it do there, as the other last reported it, marked "set on" the other; only the other machine can change that.
 
+A linked machine reaches this one through its bridge, and each of its calls is checked against what it may do then, so a change applies to its next call: a session it starts outside its folders, or with session control off, is refused, one that would open above its mode opens at it, and a session a person here raised above its mode is out of its reach until lowered. Folders limit where its sessions work, not what it reads: it still lists and reads every session here, and a session's tools aren't sandboxed to its folders. It shows in `rho/device/list` as a peer. Each machine also shows what the other lets it do there, as the other last reported it; only the other machine can change that.
+
 ## Seeing and unlinking machines
 
 `rho machines` lists this machine, where other machines reach its bridge as set up, each machine linked with it and what each of the two may do on the other, and the devices paired with it:
@@ -145,4 +147,4 @@ Hellos, pairing strings and push alerts use the new name from then on, and so do
 
 ## Where links are kept
 
-Each machine keeps its links in its credential store, in an account of their own, `mesh-links`, beside its bridge's tokens: in the store the bridge last said it reads, or the daemon's own on a machine where no bridge has started yet. If a bridge set up later reads another store than the daemon's own, links made before it started stay behind in the daemon's store and aren't listed; link those machines again. A linked machine's token is never one of the bridge's device tokens, so `rho daemon token` doesn't list or rotate it, and it can't open the bridge's WebSocket as a device would. The [protocol](/protocol#linking-machines) has the details.
+Each machine keeps its links in its credential store, in an account of their own, `mesh-links`, beside its bridge's tokens: in the store the bridge last said it reads, or the daemon's own on a machine where no bridge has started yet. If a bridge set up later reads another store than the daemon's own, links made before it started stay behind in the daemon's store and aren't listed; link those machines again. A linked machine's token is never one of the bridge's device tokens, so `rho daemon token` doesn't list or rotate it, and it opens the bridge's WebSocket as a linked machine, never as a device. The [protocol](/protocol#linking-machines) has the details.

@@ -247,6 +247,15 @@ fn hello_as(id: i64, protocol: ProtocolVersion, role: &str, capabilities: &[&str
     .to_string()
 }
 
+/// The hello the bridge relays for a linked machine `peer`, declaring
+/// `role` and `capabilities`.
+fn linked_hello(role: &str, capabilities: &[&str], peer: serde_json::Value) -> String {
+    let mut hello: serde_json::Value =
+        serde_json::from_str(&hello_as(1, PROTOCOL_VERSION, role, capabilities)).unwrap();
+    hello["params"]["bridge_peer"] = peer;
+    hello.to_string()
+}
+
 fn request_line(id: i64, method: &str) -> String {
     serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method}).to_string()
 }
@@ -333,11 +342,16 @@ async fn exchange<Svc: Service + 'static>(service: Svc, lines: &[String]) -> Vec
     outcomes
 }
 
+/// A linked machine's daemon id.
+const PEER: &str = "6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d";
+
 // Covers: the hello gate (nothing before hello, no second hello, a rejected
 // hello leaves the connection unhandshaken), the capabilities a hello
 // declares (#1780: answer and hold need `answer`, which an agent's role may
-// not declare, and so does asking for surfaces), unknown methods, and recoverable parse errors that keep the
-// connection open.
+// not declare, and so does asking for surfaces), a linked machine's
+// connection (an agent's, calling session control alone, its session calls
+// reaching the host's `LinkedService`), unknown methods, and recoverable
+// parse errors that keep the connection open.
 // Owner: protocol server dispatch.
 #[tokio::test]
 async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
@@ -729,6 +743,51 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(1), Err(Some(ErrorCode::InvalidParams))),
                 (id(2), Err(Some(ErrorCode::HandshakeRequired))),
             ],
+        ),
+        (
+            "a linked machine's connection calls session control alone, which a host that lets no linked machine refuses",
+            vec![
+                linked_hello("agent", &[], serde_json::json!({"id": PEER, "name": "mac"})),
+                request_line(2, DAEMON_STATUS),
+                request_with_params(3, DEVICE_PAIR, serde_json::json!({})),
+                request_with_params(4, SESSION_DETACH, serde_json::json!({"session": "s"})),
+                request_with_params(
+                    5,
+                    SESSION_NEW,
+                    serde_json::json!({"cwd": "/", "environment": {}}),
+                ),
+            ],
+            vec![
+                (id(1), Ok(())),
+                (id(2), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(3), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(4), Ok(())),
+                (id(5), Err(Some(ErrorCode::NotForLinkedMachines))),
+            ],
+        ),
+        (
+            "a linked machine's hello is an agent's with no capability, or is not accepted",
+            vec![
+                linked_hello("frontend", &["answer"], serde_json::json!({"id": PEER, "name": "mac"})),
+                request_line(2, DAEMON_STATUS),
+            ],
+            vec![
+                (id(1), Err(Some(ErrorCode::InvalidParams))),
+                (id(2), Err(Some(ErrorCode::HandshakeRequired))),
+            ],
+        ),
+        (
+            "a hello whose bridge_peer is null names no linked machine",
+            vec![
+                linked_hello("frontend", &["answer"], serde_json::Value::Null),
+                request_line(2, DAEMON_STATUS),
+            ],
+            vec![(id(1), Ok(())), (id(2), Ok(()))],
+        ),
+        (
+            "a hello naming a linked machine the daemon cannot read is not accepted",
+            vec![linked_hello("agent", &[], serde_json::json!("mac"))],
+            vec![(id(1), Err(Some(ErrorCode::InvalidParams)))],
         ),
         (
             "a hello must declare its role",
