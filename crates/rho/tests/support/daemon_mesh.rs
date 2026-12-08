@@ -592,22 +592,18 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
 
     // A daemon that dies says nothing: the goodbye before the restart is
     // forgotten with the connection it came on.
-    #[cfg(unix)]
-    {
-        let pid = machines
-            .here
-            .client
-            .request::<Status>(&StatusParams {})
-            .await
-            .unwrap()
-            .pid;
-        // SAFETY: kill takes a pid and a signal and touches no memory.
-        unsafe { libc::kill(i32::try_from(pid).unwrap(), libc::SIGKILL) };
-        machines
-            .there
-            .wait_for("here unreachable", |machine| {
-                matches!(machine.state, LinkState::Unreachable { .. })
-            })
-            .await;
-    }
+    let pid = machines
+        .here
+        .client
+        .request::<Status>(&StatusParams {})
+        .await
+        .unwrap()
+        .pid;
+    super::kill(pid);
+    machines
+        .there
+        .wait_for("here unreachable", |machine| {
+            matches!(machine.state, LinkState::Unreachable { .. })
+        })
+        .await;
 }

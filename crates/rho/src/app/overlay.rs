@@ -8,7 +8,7 @@
 use std::{collections::HashMap, net::IpAddr, time::Duration};
 
 use rho_protocol::LinkPath;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 /// How long an overlay's CLI may take to report.
 //
@@ -61,7 +61,7 @@ pub(crate) struct TailscaleStatus {
     /// This machine.
     #[serde(rename = "Self")]
     pub(crate) this: Option<TailscalePeer>,
-    #[serde(rename = "Peer", default)]
+    #[serde(rename = "Peer", default, deserialize_with = "null_as_default")]
     peers: HashMap<String, TailscalePeer>,
 }
 
@@ -69,7 +69,7 @@ pub(crate) struct TailscaleStatus {
 pub(crate) struct TailscalePeer {
     #[serde(rename = "DNSName", default)]
     pub(crate) dns_name: String,
-    #[serde(rename = "TailscaleIPs", default)]
+    #[serde(rename = "TailscaleIPs", default, deserialize_with = "null_as_default")]
     pub(crate) tailscale_ips: Vec<IpAddr>,
     /// The peer's address when the two talk straight to each other.
     #[serde(rename = "CurAddr", default)]
@@ -91,13 +91,13 @@ pub(crate) struct NetbirdStatus {
     /// This machine's name.
     #[serde(default)]
     pub(crate) fqdn: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     peers: NetbirdPeers,
 }
 
 #[derive(Default, Deserialize)]
 struct NetbirdPeers {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     details: Vec<NetbirdPeer>,
 }
 
@@ -111,6 +111,14 @@ struct NetbirdPeer {
     /// `P2P`, `Relayed`, or `-` while not connected.
     #[serde(default)]
     connection_type: String,
+}
+
+/// A collection Go's `encoding/json` may print as `null` when it is empty,
+/// as Tailscale's `Peer` on a tailnet with no other machine.
+fn null_as_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 /// What the overlays on this machine said of their peers, read once for

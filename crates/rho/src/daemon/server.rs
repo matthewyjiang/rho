@@ -319,7 +319,8 @@ impl BoundDaemon {
         // instead. A restarting one holds it as the platform's restart
         // needs: where the new run inherits the socket, that client waits in
         // its backlog.
-        let listener = match (&result, shutdown.ending()) {
+        let ending = shutdown.ending();
+        let listener = match (&result, ending) {
             (Ok(()), Ending::Restart) => {
                 tracing::info!("rho daemon restarting");
                 listener.hold_for_restart();
@@ -331,7 +332,7 @@ impl BoundDaemon {
                 None
             }
         };
-        before_closing(shutdown.ending()).await;
+        before_closing(ending).await;
         // Connections stop reading now, so this waits only for the requests
         // they have already read.
         closing.cancel();

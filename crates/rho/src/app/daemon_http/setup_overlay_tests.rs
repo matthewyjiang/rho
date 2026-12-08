@@ -6,7 +6,8 @@ use super::{parse_netbird, parse_tailscale, Overlay};
 
 // Covers: this machine's overlay address and name are read from what
 // `tailscale status --json` and `netbird status --json` print, and an
-// overlay that is not up yields none.
+// overlay that is not up yields none, even when it prints its empty peer
+// list as `null`, as Go does on a tailnet with no other machine.
 // Owner: bridge setup overlay discovery (pure).
 #[test]
 fn the_overlay_address_is_read_from_its_status() {
@@ -18,6 +19,7 @@ fn the_overlay_address_is_read_from_its_status() {
                 "DNSName": "devbox.tail1234.ts.net.",
                 "TailscaleIPs": ["fd7a:115c:a1e0::1", "100.101.102.103"],
             },
+            "Peer": null,
         })
         .to_string()
     };
@@ -27,6 +29,7 @@ fn the_overlay_address_is_read_from_its_status() {
             "daemonStatus": state,
             "netbirdIp": "100.75.54.239/16",
             "fqdn": "workstation.netbird.jianglabs",
+            "peers": {"total": 0, "details": null},
         })
         .to_string()
     };

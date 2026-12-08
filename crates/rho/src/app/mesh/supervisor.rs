@@ -358,19 +358,24 @@ impl Links {
             let wanted = self.0.read_paths.notified();
             tokio::pin!(wanted);
             wanted.as_mut().enable();
-            let hosts: Vec<(DaemonId, String)> = self
+            let bridges: Vec<(DaemonId, String)> = self
                 .peers()
                 .by_id
                 .iter()
                 .filter(|(_, peer)| matches!(peer.conn, Conn::Live(_)))
-                .filter_map(|(id, peer)| Some((id.clone(), bridge_host(&peer.dial.as_ref()?.0)?)))
+                .filter_map(|(id, peer)| Some((id.clone(), peer.dial.as_ref()?.0.clone())))
                 .collect();
-            if !hosts.is_empty() {
+            if !bridges.is_empty() {
                 let statuses = Statuses::read().await;
                 let mut peers = self.peers();
-                for (id, host) in hosts {
-                    if let Some(peer) = peers.by_id.get_mut(&id) {
-                        peer.path = statuses.path_to(&host);
+                for (id, url) in bridges {
+                    // Unless its bridge changed while the overlays were read.
+                    if let Some(peer) = peers
+                        .by_id
+                        .get_mut(&id)
+                        .filter(|peer| peer.dial.as_ref().is_some_and(|(dial, _)| *dial == url))
+                    {
+                        peer.path = bridge_host(&url).and_then(|host| statuses.path_to(&host));
                     }
                 }
             }

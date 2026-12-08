@@ -52,8 +52,12 @@ async fn run(sleeper: &Sleeper) -> zbus::Result<()> {
     let mut changes = manager.receive_prepare_for_sleep().await?;
     let mut held = delay_sleep(&manager).await;
     while let Some(change) = changes.next().await {
-        let Ok(args) = change.args() else {
-            continue;
+        let args = match change.args() {
+            Ok(args) => args,
+            Err(error) => {
+                tracing::debug!(%error, "skipped a PrepareForSleep signal that did not read");
+                continue;
+            }
         };
         if *args.start() {
             sleeper.going_to_sleep().await;
@@ -70,12 +74,11 @@ async fn run(sleeper: &Sleeper) -> zbus::Result<()> {
 /// A lock that delays the next sleep until it is dropped, if logind grants
 /// one; without it, the machine may sleep before the goodbye is said.
 ///
-/// zbus receives the descriptor without close-on-exec, so it is copied to
-/// one with it and the original closed: a process this daemon starts, or
-/// the daemon it re-executes into, must never hold the lock on, delaying
-/// every sleep while it runs. A process started in the moment between could
-/// still inherit it, which only a zbus that receives descriptors
-/// close-on-exec would rule out.
+/// The lock kept is close-on-exec, as zvariant copies it out of the reply,
+/// so neither a process this daemon starts nor the daemon it re-executes
+/// into holds it on, delaying every sleep while it runs. zbus receives the
+/// original without close-on-exec, and it lives in the reply until zbus
+/// drops it: a process started in that window could still inherit it.
 async fn delay_sleep(manager: &ManagerProxy<'_>) -> Option<OwnedFd> {
     let taken = manager
         .inhibit(
@@ -85,9 +88,8 @@ async fn delay_sleep(manager: &ManagerProxy<'_>) -> Option<OwnedFd> {
             "delay",
         )
         .await;
-    let kept = taken.and_then(|lock| Ok(OwnedFd::from(lock).try_clone()?));
-    match kept {
-        Ok(lock) => Some(lock),
+    match taken {
+        Ok(lock) => Some(OwnedFd::from(lock)),
         Err(error) => {
             tracing::info!(%error, "could not delay sleep to tell linked machines first");
             None
