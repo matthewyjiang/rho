@@ -3297,6 +3297,11 @@
           "type": "string"
         },
         {
+          "const": "handoff",
+          "description": "A handoff: the session's model or runtime changed, or a `/handoff`\nprompt asked to start over on the same model. The compaction keeps\nnothing provider-native, and once it completes the session runs on\nwhat the [`SessionEvent::Handoff`] under the compaction's id names.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -6717,6 +6722,58 @@
           "type": "object"
         }
       ]
+    },
+    "Handoff": {
+      "description": "What a handoff moved the session between, and the permission mode it\nchanged to make the move, if any. [`super::SessionEvent::Handoff`] and\n[`super::TreeRowContent::Handoff`] carry it, so a client draws a live\nhandoff and a saved one from the same value.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/HandoffSide",
+          "description": "What ran the session's turns before it."
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionModeChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode the session moved to because `to`'s runtime\ncannot run the one it had; absent when the mode stayed. A client\nshows it with the handoff, so the person sees the change."
+        },
+        "to": {
+          "$ref": "#/$defs/HandoffSide",
+          "description": "What runs them after it. Equal to `from` for a handoff that keeps\nthe session's model and only starts it over from a summary."
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "HandoffSide": {
+      "description": "One side of a [`Handoff`]: a runtime and the model it runs.",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when another runtime's agent runs on its own default model\nand rho does not know which."
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        }
+      },
+      "required": [
+        "runtime"
+      ],
+      "type": "object"
     },
     "HelloAnswer": {
       "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
@@ -11961,6 +12018,22 @@
       ],
       "description": "A session's permission mode, as `/permissions` names it."
     },
+    "PermissionModeChange": {
+      "description": "The permission mode a handoff moved the session from and to. The daemon\nmoves it only when the runtime the session hands off to cannot run its\nmode, and only to the closest stricter mode that runtime takes, never a\nlooser one; with no such mode, it refuses the handoff with\n[`crate::ErrorCode::PermissionModeUnsupported`].",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "to": {
+          "$ref": "#/$defs/PermissionMode"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "PermissionModeOptions": {
       "description": "The session's permission mode and the modes it may switch to.",
       "properties": {
@@ -11977,6 +12050,30 @@
       "required": [
         "current",
         "available"
+      ],
+      "type": "object"
+    },
+    "PermissionModeUnsupported": {
+      "description": "The `data` of a [`crate::ErrorCode::PermissionModeUnsupported`] error:\nthe runtime the session would hand off to, the session's permission mode,\nand every mode that runtime takes, each looser than the session's.",
+      "properties": {
+        "admitted": {
+          "description": "The modes `runtime` takes, each once.",
+          "items": {
+            "$ref": "#/$defs/PermissionMode"
+          },
+          "type": "array"
+        },
+        "permission_mode": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        }
+      },
+      "required": [
+        "runtime",
+        "permission_mode",
+        "admitted"
       ],
       "type": "object"
     },
@@ -16340,7 +16437,7 @@
           "type": "object"
         },
         {
-          "description": "A context compaction began or ended. Each live one starts\n[`CompactionStatus::Started`] and ends with exactly one other\nstatus, under the same `id` (#1670). A replay sends a saved\ncompaction as its [`CompactionStatus::Completed`] alone.",
+          "description": "A context compaction began or ended. Each live one starts\n[`CompactionStatus::Started`] and ends with exactly one other\nstatus, under the same `id` (#1670). A replay sends a saved\ncompaction as its [`CompactionStatus::Completed`] alone, after its\n[`Self::Handoff`] for a handoff.",
           "properties": {
             "id": {
               "$ref": "#/$defs/CompactionId"
@@ -16357,6 +16454,27 @@
             "type",
             "id",
             "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What compaction `compaction`, a [`CompactionTrigger::Handoff`],\nmoves the session between. Sent live right after the compaction's\n[`CompactionStatus::Started`], so a client can say where the\nsession goes while the summary is written, and replayed right before\na saved handoff's [`CompactionStatus::Completed`]. The session runs\non `handoff.to` only once the compaction completes: one that is\ncancelled or fails leaves it on `handoff.from`, its mode and its\nhistory as they were. A daemon that predates it sends none.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): carry a handoff as an optional `handoff` field of CompactionStatus::Started and CompactionStatus::Completed and remove SessionEvent::Handoff.\n\nThose struct variants are not `#[non_exhaustive]`, so a field is a\nmajor change; until then the handoff rides beside its compaction as\nthis event, joined by the compaction's id.",
+          "properties": {
+            "compaction": {
+              "$ref": "#/$defs/CompactionId"
+            },
+            "handoff": {
+              "$ref": "#/$defs/Handoff"
+            },
+            "type": {
+              "const": "handoff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "compaction",
+            "handoff"
           ],
           "type": "object"
         },
@@ -21450,6 +21568,27 @@
           "type": "object"
         },
         {
+          "description": "A handoff: a compaction that moved the session onto another model\nor runtime ([`super::CompactionTrigger::Handoff`]), with its counts\nand what it moved between. A daemon that predates it sends none.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): give TreeRowContent::Compaction an optional handoff and remove TreeRowContent::Handoff.\n\n`Compaction` is a newtype of [`CompactionCounts`], whose fields sit\nflat in the row, so giving it a handoff is a major change; until\nthen a handoff's row is this variant.",
+          "properties": {
+            "counts": {
+              "$ref": "#/$defs/CompactionCounts"
+            },
+            "handoff": {
+              "$ref": "#/$defs/Handoff"
+            },
+            "kind": {
+              "const": "handoff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "counts",
+            "handoff"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -22416,6 +22555,12 @@
     },
     "-32070": {
       "name": "PeerConversationLimit"
+    },
+    "-32085": {
+      "data": {
+        "$ref": "#/$defs/PermissionModeUnsupported"
+      },
+      "name": "PermissionModeUnsupported"
     },
     "-32025": {
       "data": {

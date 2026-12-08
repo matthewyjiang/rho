@@ -250,6 +250,17 @@ error_codes! {
         /// the hops asked. A person's prompt to either session starts the
         /// count over.
         PeerConversationLimit = -32070,
+        /// A `model` change ([`crate::SessionChange::Model`]) would hand
+        /// the session off to a runtime that takes no permission mode at
+        /// least as strict as the session's, so the daemon changed nothing.
+        /// A runtime that takes a stricter mode gets the closest one
+        /// instead, which the handoff reports as its
+        /// [`crate::Handoff::permission_mode`]; the daemon never loosens
+        /// the mode on its own. `data` is a
+        /// [`crate::PermissionModeUnsupported`] naming the runtime, the
+        /// session's mode, and the modes the runtime takes. A person who
+        /// accepts a looser mode sets one of those first, then switches.
+        PermissionModeUnsupported = -32085 => crate::PermissionModeUnsupported,
         /// A plugin of the same name is already where an install would put
         /// it, so the daemon installed nothing. Send the install again with
         /// `force` to replace it. `data` is a [`crate::PluginConflict`]
