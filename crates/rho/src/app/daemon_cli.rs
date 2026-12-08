@@ -422,7 +422,8 @@ async fn run_foreground(
                     // While the connections a link runs on are still open,
                     // so linked machines show this one stopped once they
                     // end. A restart is back within seconds, and dials
-                    // them again.
+                    // them again; a replaced daemon's successor is a
+                    // client's to start, so it may be a while.
                     |ending| async move {
                         match ending {
                             Ending::Stop | Ending::Replace => {

@@ -318,8 +318,8 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
 // linked machine's, qualified; with the linked machine's daemon stopped it
 // lists this machine's at once, naming the other machine with why it can't
 // be reached, as its daemon said goodbye when it stopped, and an action on
-// that machine's session fails at once with the same reason, while this machine's session list still holds the
-// remote child.
+// that machine's session fails at once with the same reason, while this
+// machine's session list still holds the remote child.
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_of_every_machine_names_one_it_cannot_reach() {

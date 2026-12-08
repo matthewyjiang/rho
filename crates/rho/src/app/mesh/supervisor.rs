@@ -33,7 +33,7 @@
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, once their connection ends. How each
 //!   connection crosses the network is read from the overlay between the
-//!   two ([`PATH_REFRESH`]).
+//!   two ([`paths`]).
 //!
 //! The links are read from their store every [`STORE_POLL`], as the bridge
 //! finishes a link in its own process, and at once when this daemon changes
@@ -67,10 +67,7 @@ use super::{
     routes::SessionRoutes,
     store::{DialToken, LinkSet},
 };
-use crate::{
-    app::{overlay::Statuses, pull_requests::unix_ms},
-    daemon::reverse::ReverseStream,
-};
+use crate::{app::pull_requests::unix_ms, daemon::reverse::ReverseStream};
 
 /// The first wait before dialing again after a dial failed, doubled after
 /// each failure up to [`MAX_BACKOFF`], and the least time between two
@@ -131,14 +128,6 @@ const MIN_HELD: Duration = PING_INTERVAL;
 // InhibitDelayMaxSec, 5 s by default; the far daemon answers at once, so it
 // takes a relayed round trip, a few hundred milliseconds.
 const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// How often the live connections' paths are read from the overlays, once
-/// for all of them, and at once when one comes up.
-//
-// An overlay moves a connection between relayed and direct as its hole
-// punching succeeds or the network changes, within a minute or so; reading
-// it takes `netbird status --json` 0.03 s (`app::overlay::OVERLAY_TIMEOUT`).
-const PATH_REFRESH: Duration = Duration::from_secs(60);
 
 /// Reads the links from the store they are kept in. Blocking.
 pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<LinkSet> + Send + Sync>;
@@ -270,6 +259,9 @@ pub(crate) enum LinkUnavailable {
     Asleep { machine: String, since: u64 },
     #[error("rho stopped on {machine} (since {})", moment(*.since))]
     Stopped { machine: String, since: u64 },
+    /// It said it was going away for a reason this rho doesn't know.
+    #[error("{machine} went away (since {})", moment(*.since))]
+    Away { machine: String, since: u64 },
     #[error("{machine} is unreachable (link down since {})", moment(*.since))]
     Unreachable { machine: String, since: u64 },
     #[error("{machine} runs rho {version}, which can't keep a link with this machine; update rho on {machine}")]
@@ -320,7 +312,7 @@ impl Links {
     /// Keeps every link up until [`Self::stop`]: reads the links every
     /// [`STORE_POLL`] and on [`Self::refresh`], dialing the new ones and
     /// closing those no longer kept, and reads how the live ones cross the
-    /// network every [`PATH_REFRESH`].
+    /// network ([`Self::keep_paths`]).
     pub(crate) async fn keep_up(&self) {
         tokio::join!(self.keep_links(), self.keep_paths());
     }
@@ -345,44 +337,6 @@ impl Links {
                 () = self.0.stop.cancelled() => return,
                 () = tokio::time::sleep(STORE_POLL) => {}
                 () = refreshed => {}
-            }
-        }
-    }
-
-    /// Reads how each live connection crosses the network, from the hosts
-    /// of their bridges, every [`PATH_REFRESH`] and as one comes up, until
-    /// [`Self::stop`]. Apart from the pings, so a wedged overlay CLI never
-    /// delays them.
-    async fn keep_paths(&self) {
-        loop {
-            let wanted = self.0.read_paths.notified();
-            tokio::pin!(wanted);
-            wanted.as_mut().enable();
-            let bridges: Vec<(DaemonId, String)> = self
-                .peers()
-                .by_id
-                .iter()
-                .filter(|(_, peer)| matches!(peer.conn, Conn::Live(_)))
-                .filter_map(|(id, peer)| Some((id.clone(), peer.dial.as_ref()?.0.clone())))
-                .collect();
-            if !bridges.is_empty() {
-                let statuses = Statuses::read().await;
-                let mut peers = self.peers();
-                for (id, url) in bridges {
-                    // Unless its bridge changed while the overlays were read.
-                    if let Some(peer) = peers
-                        .by_id
-                        .get_mut(&id)
-                        .filter(|peer| peer.dial.as_ref().is_some_and(|(dial, _)| *dial == url))
-                    {
-                        peer.path = bridge_host(&url).and_then(|host| statuses.path_to(&host));
-                    }
-                }
-            }
-            tokio::select! {
-                () = self.0.stop.cancelled() => return,
-                () = tokio::time::sleep(PATH_REFRESH) => {}
-                () = wanted => {}
             }
         }
     }
@@ -847,11 +801,6 @@ impl Links {
     }
 }
 
-/// The host of the bridge at `url`, as an overlay names it.
-fn bridge_host(url: &str) -> Option<String> {
-    Some(url::Url::parse(url).ok()?.host_str()?.to_owned())
-}
-
 /// Reports `grant`, what this machine lets a linked machine do here, over
 /// `client`, its connection, at once and again on each change, best
 /// effort: one the far side did not take is reported again with the next
@@ -959,17 +908,19 @@ impl Down {
     fn unavailable(&self, machine: String) -> LinkUnavailable {
         match self.clone() {
             Self::Connecting => LinkUnavailable::Connecting { machine },
-            Self::Asleep {
-                since,
-                reason: AwayReason::Stopping,
-            } => LinkUnavailable::Stopped { machine, since },
-            Self::Asleep { since, .. } => LinkUnavailable::Asleep { machine, since },
+            Self::Asleep { since, reason } => match reason {
+                AwayReason::Sleep => LinkUnavailable::Asleep { machine, since },
+                AwayReason::Stopping => LinkUnavailable::Stopped { machine, since },
+                _ => LinkUnavailable::Away { machine, since },
+            },
             Self::Unreachable { since } => LinkUnavailable::Unreachable { machine, since },
             Self::NeedsUpdate { version } => LinkUnavailable::NeedsUpdate { machine, version },
             Self::Unlinked { since } => LinkUnavailable::Unlinked { machine, since },
         }
     }
 }
+
+mod paths;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]
