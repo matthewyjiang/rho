@@ -59,7 +59,8 @@ impl CompactionTier {
 pub(crate) enum SummaryRequestPath {
     /// The session model on the session's own history, reusing its prompt cache.
     SessionHistory,
-    /// The session model on a rendered transcript.
+    /// The session model, or a handoff's incoming model, on a rendered
+    /// transcript. The record's model names which.
     Transcript,
     /// The configured summarizer model on a rendered transcript.
     Summarizer,
