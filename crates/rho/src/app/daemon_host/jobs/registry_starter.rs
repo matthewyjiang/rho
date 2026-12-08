@@ -202,6 +202,25 @@ impl JobRegistry {
         }
     }
 
+    /// Job `id`'s turn `turn` ended before it began, and its prompt's
+    /// answer told the session that prompted it so: the turn owes that
+    /// session no notice.
+    pub(in crate::app::daemon_host) fn forget_prompter(
+        &self,
+        id: &JobId,
+        turn: &rho_protocol::TurnId,
+    ) {
+        let mut jobs = self.lock();
+        if let Some(record) = jobs.get_mut(id) {
+            let current = record.turn.as_mut();
+            if let Some(turn) = current.filter(|current| current.id == *turn) {
+                if turn.prompter.take().is_some() {
+                    persist(&self.store, record);
+                }
+            }
+        }
+    }
+
     /// Records that job `id`'s session, which reports to `starter`, owes it
     /// a report: `starter` just asked it for work.
     pub(in crate::app::daemon_host) fn owe_word(&self, id: &JobId, starter: &Addressed) {

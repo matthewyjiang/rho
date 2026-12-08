@@ -353,9 +353,8 @@ impl PeerInbox {
         batch.commit();
     }
 
-    /// Whether the session's turn under way took a notice of `session`: a
-    /// prompt it sends `session` then replies to it, a hop of their
-    /// conversation (see `daemon_host::sessions::peer_hops`).
+    /// Whether the session's turn under way took a notice of `session`, one
+    /// way it hears from `session` (see `daemon_host::sessions::peer_hops`).
     pub(crate) fn heard_from(&self, session: &Addressed) -> bool {
         self.state().heard.contains(session)
     }

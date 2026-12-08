@@ -515,10 +515,7 @@ impl JobRegistry {
             Addressed::There(_) => return Err(AnswerRefused::NotStarter),
         };
         let jobs = self.lock();
-        let starter = jobs
-            .get(asking)
-            .and_then(|record| record.parent.as_ref())
-            .and_then(|parent| jobs.get(parent))
+        let starter = starter_job(&jobs, asking)
             .filter(|parent| parent.subject.session() == Some(by))
             .ok_or(AnswerRefused::NotStarter)?;
         acts_on_sessions(&jobs, &starter.id).map(|()| by)
@@ -875,6 +872,12 @@ fn acts_on_sessions(jobs: &BTreeMap<JobId, JobRecord>, job: &JobId) -> Result<()
         Some(Access::Read) => Err(AnswerRefused::ReadOnly),
         None => Err(AnswerRefused::NoGrant),
     }
+}
+
+/// The job that started job `id`, in `jobs`: the one that writes the
+/// session that started `id`'s, as a session job or a subagent run does.
+fn starter_job<'a>(jobs: &'a BTreeMap<JobId, JobRecord>, id: &JobId) -> Option<&'a JobRecord> {
+    jobs.get(jobs.get(id)?.parent.as_ref()?)
 }
 
 /// The session and the grant of the session job that job `id` runs under,

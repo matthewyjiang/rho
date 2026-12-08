@@ -586,10 +586,7 @@ impl LoadedSession {
         let (told, word) = self.peer_wake.ended(&end, outcome.as_ref(), word.as_ref());
         // A session that reports to another tells the session that prompted
         // the turn how it ended too, as no report (see `peer_wake`).
-        let prompted = self.peer_wake.take_prompter().map(|owed| {
-            let end = peer_wake::turn_end(&end, outcome.as_ref(), /*report*/ None);
-            (owed, end)
-        });
+        let prompted = self.peer_wake.prompted(&end, outcome.as_ref());
         // Kept until the notice is delivered, so a daemon that ends first,
         // as one whose end interrupts this turn, tells it again as the
         // starter loads (see `peer_wake`). A turn that tells nothing of
@@ -624,14 +621,11 @@ impl LoadedSession {
         });
         // Once the job records the end, so a starter that looks once told
         // finds the turn ended.
-        if let TurnTells::Tell(owed, end) = told {
-            let receipt = self.receipt(Delivered::End {
-                turn: turn.clone(),
-                starter: owed.starter().clone(),
-            });
-            owed.tell_ended(self.feed.name(), end, receipt);
-        }
-        if let Some((owed, end)) = prompted {
+        let told = match told {
+            TurnTells::Tell(owed, end) => Some((owed, end)),
+            TurnTells::Untold { .. } | TurnTells::Silent => None,
+        };
+        for (owed, end) in told.into_iter().chain(prompted) {
             let receipt = self.receipt(Delivered::End {
                 turn: turn.clone(),
                 starter: owed.starter().clone(),

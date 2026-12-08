@@ -25,6 +25,7 @@ use super::{
     being_deleted, ended_early,
     engine::Engine,
     grant, marks,
+    peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
     reopen, stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions,
     TurnKind, TurnLimit, TurnSlot, TurnTask,
@@ -180,22 +181,22 @@ impl Sessions {
                             session.require(SessionCapability::Attachments)?;
                         }
                         // Checked and counted under the prompted session's
-                        // turn lock, so its prompts count one at a time.
-                        let hop = prompter.as_ref().and_then(|from| self.hop(from, session));
-                        if let Some(hop) = &hop {
-                            hop.check(&self.jobs)?;
-                        }
+                        // turn lock, so its prompts count one at a time. A
+                        // prompt sent again starts nothing, so counts nothing.
+                        let sent_again = key.as_ref().is_some_and(|key| {
+                            let digest = KeyDigest::of(&session.id, key);
+                            turn.keys.sent_before(&digest).is_some()
+                        });
+                        let tally = if sent_again {
+                            Tally::Untracked
+                        } else {
+                            self.tally(sender, prompter.as_ref(), session)?
+                        };
                         let limit = params.timeout_ms.map(TurnLimit::starting_now);
                         let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
                         if let Entered::Started(_) = &entered {
                             session.show_until_titled(&params.content);
-                            match (sender, hop) {
-                                (marks::Sender::Person, _) => self.person_prompted(session),
-                                (marks::Sender::SessionControl, Some(hop)) => {
-                                    hop.count(&self.jobs);
-                                }
-                                (marks::Sender::SessionControl, None) => {}
-                            }
+                            tally.record(&self.jobs, session);
                         }
                         Ok(entered)
                     },
@@ -368,8 +369,10 @@ impl Sessions {
                 // A turn takes the session's results, so whatever gave up
                 // waking it for them looks again once this turn ends.
                 session.rearm_wake();
-                // What the turn owes, and whom (see `peer_wake`).
+                // What the turn owes, and whom (see `peer_wake`), and that
+                // it heard from nobody yet (see `peer_hops`).
                 self.owe_for_turn(session, &id, key.as_ref());
+                session.peer_wake.turn_began();
                 (budget, grant)
             }
             Err(StartTurnError::Busy) => match turn.kind {

@@ -347,7 +347,7 @@ Limits apply:
   session keeps its own depth when another session prompts it, so a prompt is
   never refused for depth.
 - Two sessions that did not start each other may prompt each other in reply,
-  each from a turn that took a notice of the other, at most
+  each from a turn the other's prompt started or whose notice it took, at most
   [`behavior.max_peer_conversation_hops`](/configuration#behavior) times, 20
   by default, until a person prompts either one. A session and one it
   started never count. See

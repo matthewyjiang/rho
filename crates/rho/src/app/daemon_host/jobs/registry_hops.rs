@@ -2,11 +2,12 @@
 //! person last prompted either side (see `sessions/peer_hops.rs`). Each
 //! session's job keeps the hops that session sent ([`JobRecord::peer_hops`]),
 //! so a restart keeps the count, and a conversation between two of the
-//! daemon's own sessions counts the hops of both.
+//! daemon's sessions counts the hops of both. Peers are named as
+//! `Addressed`, so the same records can count another machine's.
 
 use serde::{Deserialize, Serialize};
 
-use super::{persist, JobRegistry};
+use super::{persist, starter_job, JobRegistry};
 use crate::app::{
     daemon_host::jobs::{JobId, JobRecord},
     mesh::addressed::Addressed,
@@ -20,21 +21,18 @@ pub(in crate::app::daemon_host) struct PeerHops {
 }
 
 impl JobRegistry {
-    /// The hops of the conversation between job `from`'s session and `to`,
-    /// whose job is `to_job` when it is one of the daemon's sessions: those
-    /// `from`'s session sent `to`, and those `to` sent back, named `from`
-    /// in its job.
+    /// The hops of the conversation between two of the daemon's sessions,
+    /// each named with its job: those `from` sent `to`, and those `to` sent
+    /// back.
     pub(in crate::app::daemon_host) fn hops_between(
         &self,
         (from_job, from): (&JobId, &Addressed),
-        (to_job, to): (Option<&JobId>, &Addressed),
+        (to_job, to): (&JobId, &Addressed),
     ) -> u32 {
         let jobs = self.lock();
-        let sent = |job: Option<&JobId>, peer: &Addressed| {
-            job.and_then(|job| jobs.get(job))
-                .map_or(0, |record| sent_to(record, peer))
-        };
-        sent(Some(from_job), to).saturating_add(sent(to_job, from))
+        let sent =
+            |job: &JobId, peer: &Addressed| jobs.get(job).map_or(0, |record| sent_to(record, peer));
+        sent(from_job, to).saturating_add(sent(to_job, from))
     }
 
     /// Counts one more hop from job `from`'s session to `to`.
@@ -80,7 +78,7 @@ impl JobRegistry {
     ) -> bool {
         let jobs = self.lock();
         let session = |job: &JobId| jobs.get(job)?.subject.session();
-        let opener = |job: &JobId| session(jobs.get(job)?.parent.as_ref()?);
+        let opener = |job: &JobId| starter_job(&jobs, job)?.subject.session();
         let opened = |opened: &JobId, by: &JobId| {
             opener(opened).is_some_and(|opener| Some(opener) == session(by))
         };
