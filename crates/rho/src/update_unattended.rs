@@ -2,9 +2,12 @@
 //! person's frontend (`rho/daemon/update`, `app::daemon_host::machine_update`).
 //! It decides as `rho update` does ([`prepare`]) and says what it does to a
 //! [`Report`] rather than a terminal. It never runs what may wait for a
-//! person, such as `sudo` or a package manager on Windows, naming the
-//! command instead, and it trusts the rho it installed only once that rho
-//! printed its version. [`check_unattended`] is `rho update --check` the
+//! person, such as `sudo`, a global Scoop install's elevation, or another
+//! package manager than Scoop on Windows, naming the command instead, and
+//! it trusts the rho it installed only once that rho printed its version.
+//! Unlike `rho update`, it updates a user's Scoop install on Windows: the
+//! daemon runs from its own copy of rho, so no process of its own keeps
+//! Scoop from replacing rho. [`check_unattended`] is `rho update --check` the
 //! same way, for `rho/daemon/update/check`.
 
 use std::{
@@ -21,12 +24,13 @@ use rho_protocol::ClientEnvironment;
 
 use super::{
     announce, cargo_update_root_in, detect_install_method_in, latest_release, mise_tool_in,
-    prepare, update_in_place, version_is_newer, InstallMethod, Lookups, Plan, Report, UpdateCheck,
+    prepare, scoop, update_in_place, version_is_newer, By, InstallMethod, Lookups, Plan, Report,
+    ScoopFolder, UpdateCheck,
 };
 use crate::{
     app::daemon_install::Installed,
     daemon::{probe_version, started_path, DaemonPaths},
-    installation::{installed_scoop_scope, Probe, ScoopInstallScope},
+    installation::{installed_scoop_scope, scoop_root, Probe, ScoopInstallScope},
 };
 
 /// How long the installer may run.
@@ -36,7 +40,9 @@ use crate::{
 // 562 s on a 24-core Linux machine (2026-12-03). An hour is 6.4 times that,
 // room for a machine with a third of the cores, and still frees an update
 // the installer hung, as one waiting on a lock or a stalled download would.
-#[cfg(not(windows))]
+// The daemon's whole update of a Scoop install, `scoop update` and then
+// `scoop update rho` downloading a 31 MB release, took 44 s and 61 s on
+// GitHub's Windows runner (2026-12-08), far inside it.
 const INSTALLER_DEADLINE: Duration = Duration::from_secs(60 * 60);
 
 /// How long the installer's output is still read once it exited.
@@ -45,7 +51,6 @@ const INSTALLER_DEADLINE: Duration = Duration::from_secs(60 * 60);
 // their capacity (64 KiB each by default on Linux, pipe(7)), which a read
 // takes in far less; only a process it left running can keep a pipe open,
 // and the update does not wait for that past 1 s.
-#[cfg(not(windows))]
 const PIPE_DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 
 /// The most bytes one line of the installer's output holds; a longer one,
@@ -56,7 +61,6 @@ const PIPE_DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 // messages install.sh echoes, with a tag and an asset name in, stay near
 // that. 4 KiB is 26 times it, and as much as a host stream's failure
 // message carries.
-#[cfg(not(windows))]
 const LINE_MAX_BYTES: usize = 4 * 1024;
 
 /// How long each tool the update asks how rho was installed may take to
@@ -132,12 +136,17 @@ pub(crate) async fn update_unattended(
             lands: Lands::AtItsPath,
         });
     }
-    if method.needs_terminal() {
+    let (by, blocked) = daemon_update(method, &lookups);
+    if method.needs_terminal(by) {
+        if let Some(why) = &blocked {
+            tracing::info!(%why, "the update of a Scoop install needs a terminal");
+            report.say(why);
+        }
         // As `rho/daemon/update/check` reports it, so both name one command.
         let update = latest_release(current_version)
             .await
             .context("could not check the latest rho release")?;
-        let check = UpdateCheck::new(update, method, &lookups)?;
+        let check = UpdateCheck::new(update, method, by, &lookups)?;
         return Ok(match check.command {
             None => Unattended::UpToDate,
             Some(command) => Unattended::NeedsTerminal {
@@ -146,7 +155,7 @@ pub(crate) async fn update_unattended(
             },
         });
     }
-    let Some(plan) = prepare(method, current_version, report).await? else {
+    let Some(plan) = prepare(method, by, current_version, report).await? else {
         return Ok(Unattended::UpToDate);
     };
     announce(method, &plan, &lookups, report)?;
@@ -160,7 +169,8 @@ pub(crate) async fn update_unattended(
             anyhow::bail!("rho only prints the {} update command here", method.label())
         }
     }
-    let (to, lands) = installed_version(method, own_path, environment, current_version).await?;
+    let (to, lands) =
+        installed_version(method, own_path, environment, &lookups, current_version).await?;
     Ok(Unattended::Installed { to, method, lands })
 }
 
@@ -180,7 +190,26 @@ pub(crate) async fn check_unattended(
         .await
         .context("could not check the latest rho release")?;
     let (method, lookups) = install_method(environment).await?;
-    UpdateCheck::new(update, method, &lookups)
+    let (by, _) = daemon_update(method, &lookups);
+    UpdateCheck::new(update, method, by, &lookups)
+}
+
+/// The daemon's update of rho installed by `method`, with Scoop's folder
+/// as it is now in the Scoop root `lookups` found, and why it is blocked,
+/// naming what holds it. Only a user's Scoop install is looked at; the
+/// daemon runs no other install's Scoop.
+fn daemon_update(method: InstallMethod, lookups: &Lookups) -> (By, Option<String>) {
+    if method != InstallMethod::Scoop {
+        return (By::Daemon(ScoopFolder::Free), None);
+    }
+    let folder = lookups
+        .scoop_root(ScoopInstallScope::User)
+        .map_err(|error| format!("{error:#}"))
+        .and_then(|root| scoop::folder(&root));
+    match folder {
+        Ok(()) => (By::Daemon(ScoopFolder::Free), None),
+        Err(why) => (By::Daemon(ScoopFolder::Blocked), Some(why)),
+    }
 }
 
 /// How the rho this process runs was installed, and what its update command
@@ -190,6 +219,9 @@ pub(crate) async fn check_unattended(
 /// install script's. A daemon running from its own copy, as for a Scoop
 /// install, is told by where Scoop has rho, not by the copy's path, which
 /// detection would take for the install script's and update the copy.
+/// Scoop's roots are the login's too: on Windows the daemon's own
+/// environment, which keeps `SCOOP` and `SCOOP_GLOBAL` from the client
+/// that started it (`daemon::platform::MACHINE_VARIABLES`).
 ///
 /// Each update looks afresh, so a lookup that failed is not kept. The
 /// lookups run tools, so they run off the async runtime, each for at most
@@ -210,7 +242,7 @@ async fn install_method(
     );
     tokio::task::spawn_blocking(move || {
         let method = if copied {
-            match installed_scoop_scope() {
+            match installed_scoop_scope(&login) {
                 ScoopInstallScope::User => InstallMethod::Scoop,
                 ScoopInstallScope::Global => InstallMethod::ScoopGlobal,
             }
@@ -221,6 +253,9 @@ async fn install_method(
             InstallMethod::Cargo => cargo_update_root_in(&login),
             _ => None,
         };
+        let scoop_root = method
+            .scoop_scope()
+            .and_then(|scope| scoop_root(scope, &login));
         if let Some(why) = login.timed_out() {
             anyhow::bail!("{why}");
         }
@@ -235,6 +270,7 @@ async fn install_method(
             Lookups::Found {
                 cargo_root,
                 mise_tool,
+                scoop_root,
             },
         ))
     })
@@ -333,13 +369,14 @@ fn is_copy(executable: &Path, copies: &Path) -> bool {
 
 /// The version the rho `method` installed prints, and where it is: at
 /// `own_path`, the path this process runs from, or, for mise and Scoop,
-/// which keep each version at a path of its own, where mise says, or the
-/// `rho` the login `environment`'s `PATH` finds. One that is not newer than
-/// `current_version` means nothing changed, which is an error.
+/// which keep each version at a path of its own, where mise says, or in the
+/// Scoop root `lookups` found. One that is not newer than `current_version`
+/// means nothing changed, which is an error.
 async fn installed_version(
     method: InstallMethod,
     own_path: io::Result<PathBuf>,
     environment: &ClientEnvironment,
+    lookups: &Lookups,
     current_version: &str,
 ) -> anyhow::Result<(String, Lands)> {
     let (path, lands) = match method.installs() {
@@ -348,28 +385,31 @@ async fn installed_version(
             Lands::AtItsPath,
         ),
         Installed::AtAnotherPath => {
-            let path = match method {
-                InstallMethod::Mise => mise_which(environment).await?,
-                _ => on_path(environment)
-                    .context("the installer finished, but the login PATH finds no `rho`")?,
+            let path = match method.scoop_scope() {
+                Some(scope) => scoop::current_rho(&lookups.scoop_root(scope)?),
+                // mise, the one other method that installs at another path.
+                None => mise_which(environment).await?,
             };
             (path.clone(), Lands::AtAnotherPath(path))
         }
     };
-    let version = newer_version(&path, current_version).await?;
-    Ok((version, lands))
-}
-
-/// The version the rho at `path` prints, which must be newer than
-/// `current_version`.
-async fn newer_version(path: &Path, current_version: &str) -> anyhow::Result<String> {
-    let version = probe_version(path).await.with_context(|| {
+    let version = probe_version(&path).await.with_context(|| {
         format!(
             "the installer finished, but {} does not run as rho",
             path.display()
         )
     })?;
-    newer(path, version, current_version)
+    let version = newer(&path, version, current_version).map_err(|unchanged| {
+        match method.scoop_scope() {
+            // Scoop exits successfully when it skips an app, having
+            // printed why.
+            Some(_) => anyhow::anyhow!(
+                "{unchanged}: Scoop installed nothing newer, and its output above says why, such as a program that started running from its folder meanwhile, or a bucket without the release yet"
+            ),
+            None => unchanged,
+        }
+    })?;
+    Ok((version, lands))
 }
 
 /// `version`, which the rho at `path` printed, unless it is no newer than
@@ -418,31 +458,45 @@ async fn mise_which(environment: &ClientEnvironment) -> anyhow::Result<PathBuf> 
     Ok(path)
 }
 
-/// The `rho` executable `environment`'s `PATH` finds first. Empty and
-/// relative entries are skipped: they name nothing without a working
-/// directory.
-fn on_path(environment: &ClientEnvironment) -> Option<PathBuf> {
-    let (_, path) = environment
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?;
-    let name = format!("rho{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(path)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(&name))
-        .find(|file| file.is_file())
-}
-
+/// Runs Scoop's two steps for a user's Scoop install, `scoop update`, which
+/// refreshes Scoop and its buckets so the release's manifest is seen, then
+/// `scoop update rho`, as the command rho prints for it, saying each line
+/// they print to `report`. On Windows the daemon's update runs no other
+/// method's command (`InstallMethod::updater`).
 #[cfg(windows)]
 async fn run_command(
     method: InstallMethod,
     _git_ref: &str,
-    _lookups: &Lookups,
-    _environment: &ClientEnvironment,
-    _report: &mut impl Report,
+    lookups: &Lookups,
+    environment: &ClientEnvironment,
+    report: &mut impl Report,
 ) -> anyhow::Result<()> {
-    // Unreachable: `InstallMethod::updater` never chooses
-    // `Updater::Command` on Windows, which spawns no update command.
-    anyhow::bail!("rho runs no {} update command on Windows", method.label())
+    if method != InstallMethod::Scoop {
+        anyhow::bail!("rho runs no {} update command on Windows", method.label());
+    }
+    // `scoop::folder` found the script there, in `daemon_update`.
+    let script = scoop::script(&lookups.scoop_root(ScoopInstallScope::User)?);
+    // Unlike the printed `scoop update; scoop update rho`, a failed refresh
+    // stops here: `scoop update rho` would then find no newer manifest, and
+    // the refresh's own failure says why far better than that would.
+    for step in scoop::steps(ScoopInstallScope::User) {
+        let mut command = tokio::process::Command::new("powershell.exe");
+        command
+            .args(scoop::powershell_args(&script, step))
+            .env_clear()
+            .envs(environment.iter())
+            // Windows PowerShell finds its own modules without it. One that
+            // PowerShell 7 set, as for a daemon started from `pwsh`, points
+            // it at PowerShell 7's, where it finds no `Get-FileHash`, and
+            // Scoop's hash check of every download fails.
+            .env_remove("PSModulePath")
+            // A console of its own, with no window: Ctrl+C in a console
+            // the daemon was started from by hand never reaches Scoop.
+            .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        let label = format!("`scoop {}`", step.join(" "));
+        run_reporting(command, &label, INSTALLER_DEADLINE, report).await?;
+    }
+    Ok(())
 }
 
 /// Runs `method`'s update command, pinned to `git_ref` and naming what
@@ -457,13 +511,17 @@ async fn run_command(
     report: &mut impl Report,
 ) -> anyhow::Result<()> {
     let command = super::update_command(method, git_ref, lookups, Some(environment))?;
-    run_reporting(command, method.label(), INSTALLER_DEADLINE, report).await
+    let label = format!("{} update command", method.label());
+    run_reporting(command, &label, INSTALLER_DEADLINE, report).await
 }
 
-/// Runs `command`, the `label` update command, with nothing on its stdin,
-/// saying each line it prints, to stdout or stderr, to `report` as it
-/// prints it. Fails as `rho update` does when it exits unsuccessfully, and
-/// once it ran past `deadline`, when it and what it started are killed.
+/// Runs `command`, `label`, with nothing on its stdin, saying each line it
+/// prints, to stdout or stderr, to `report` as it prints it. Fails as `rho
+/// update` does when it exits unsuccessfully, and once it ran past
+/// `deadline`, when it is killed: on Unix with what it started, its process
+/// group; on Windows the installer alone, PowerShell for Scoop, as Windows
+/// has no group to kill short of a job, which would kill it with the daemon
+/// too.
 ///
 /// The update ends once the installer exited, with what it printed until
 /// then and for [`PIPE_DRAIN_AFTER_EXIT`] after, so a process it left
@@ -471,22 +529,22 @@ async fn run_command(
 /// kills the installer when the update is dropped, as when the daemon
 /// stops: its output is read to its end all the same, while the daemon
 /// runs, so it never writes to a closed pipe before then.
-#[cfg(not(windows))]
 async fn run_reporting(
     mut command: tokio::process::Command,
     label: &str,
     deadline: Duration,
     report: &mut impl Report,
 ) -> anyhow::Result<()> {
-    let mut child = command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Its own group, so a deadline stops what it started too.
-        .process_group(0)
+        .stderr(Stdio::piped());
+    // Its own group, so a deadline stops what it started too.
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command
         .spawn()
-        .with_context(|| format!("failed to run {label} update command"))?;
-    let group = child.id();
+        .with_context(|| format!("failed to run {label}"))?;
     let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
     if let Some(stdout) = child.stdout.take() {
         tokio::spawn(forward_lines(stdout, sender.clone()));
@@ -495,31 +553,27 @@ async fn run_reporting(
         tokio::spawn(forward_lines(stderr, sender));
     }
     let status = {
-        let mut exited = std::pin::pin!(child.wait());
         let mut deadline_passed = std::pin::pin!(tokio::time::sleep(deadline));
         let mut open = true;
         loop {
             tokio::select! {
-                status = &mut exited => break status,
+                // Cancel-safe, so asked again on each turn.
+                status = child.wait() => break status,
                 line = lines.recv(), if open => match line {
                     Some(line) => report.say(&line),
                     None => open = false,
                 },
                 () = &mut deadline_passed => {
-                    if let Some(group) = group.and_then(|group| libc::pid_t::try_from(group).ok()) {
-                        // SAFETY: killpg takes no pointers; the group is
-                        // the installer's, which it led.
-                        unsafe { libc::killpg(group, libc::SIGKILL) };
-                    }
+                    kill_installer(&mut child);
                     anyhow::bail!(
-                        "{label} update command ran past INSTALLER_DEADLINE ({} min), so rho stopped it",
+                        "{label} ran past INSTALLER_DEADLINE ({} min), so rho stopped it",
                         deadline.as_secs() / 60
                     );
                 }
             }
         }
     }
-    .with_context(|| format!("failed to run {label} update command"))?;
+    .with_context(|| format!("failed to run {label}"))?;
     let drained = async {
         while let Some(line) = lines.recv().await {
             report.say(&line);
@@ -527,16 +581,35 @@ async fn run_reporting(
     };
     let _ = tokio::time::timeout(PIPE_DRAIN_AFTER_EXIT, drained).await;
     if !status.success() {
-        anyhow::bail!("{label} update command exited with {status}");
+        anyhow::bail!("{label} exited with {status}");
     }
     Ok(())
+}
+
+/// Kills the installer `child` and the process group it leads.
+#[cfg(unix)]
+fn kill_installer(child: &mut tokio::process::Child) {
+    if let Some(group) = child
+        .id()
+        .and_then(|group| libc::pid_t::try_from(group).ok())
+    {
+        // SAFETY: killpg takes no pointers; the group is the installer's,
+        // which it led.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+}
+
+/// Kills the installer `child`.
+#[cfg(windows)]
+fn kill_installer(child: &mut tokio::process::Child) {
+    // One that exited meanwhile has nothing left to kill.
+    let _ = child.start_kill();
 }
 
 /// Sends each line of `output` to `lines`, without its line ending and at
 /// most [`LINE_MAX_BYTES`] long, until it closes. Bytes that are not UTF-8,
 /// as a character a long line is split in, read as U+FFFD. Once nobody
 /// listens, it reads on to the end all the same.
-#[cfg(not(windows))]
 async fn forward_lines(
     output: impl tokio::io::AsyncRead + Unpin,
     lines: tokio::sync::mpsc::UnboundedSender<String>,

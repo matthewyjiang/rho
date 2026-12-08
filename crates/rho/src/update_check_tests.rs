@@ -4,6 +4,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::{InstallMethod, Lookups, UpdateCheck, UpdateInfo};
+use crate::update::{By, ScoopFolder};
 
 // Covers: the `rho update --check --json` object rho-ui parses: field and
 // method names, `update_available` from the version order, the command
@@ -75,7 +76,7 @@ fn check_report_is_the_client_contract() {
         ),
     ];
     for (update, method, expected) in cases {
-        let check = UpdateCheck::new(update, method, &Lookups::OfThisProcess)
+        let check = UpdateCheck::new(update, method, By::RhoUpdate, &Lookups::OfThisProcess)
             .expect("the command needs no lookup");
         assert_eq!(
             serde_json::to_value(&check).expect("the report serializes"),
@@ -100,6 +101,7 @@ fn check_command_names_what_the_lookups_found() {
     let found = |cargo_root: Option<&str>, mise_tool: Result<&str, &str>| Lookups::Found {
         cargo_root: cargo_root.map(PathBuf::from),
         mise_tool: mise_tool.map(str::to_owned).map_err(str::to_owned),
+        scoop_root: None,
     };
     let not_found = Err("`mise` is not on PATH");
     let cases = [
@@ -131,7 +133,7 @@ fn check_command_names_what_the_lookups_found() {
         ),
     ];
     for (update, method, lookups, expected) in cases {
-        let command = UpdateCheck::new(update, method, &lookups)
+        let command = UpdateCheck::new(update, method, By::Daemon(ScoopFolder::Free), &lookups)
             .ok()
             .map(|check| check.command);
         assert_eq!(

@@ -1,9 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::{
-    install_script_ref, latest_app_release_tag, release_tag_to_version,
-    scoop_update_command_display, version_is_newer, InstallMethod, Plan, Release, Report,
-    ScoopInstallScope,
+    install_script_ref, latest_app_release_tag, release_tag_to_version, version_is_newer, By,
+    InstallMethod, Plan, Printed, Release, Report, ScoopFolder, ScoopInstallScope, Updater,
 };
 
 /// What an update said, in order, and where `rho update` prints it.
@@ -37,6 +36,7 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
 
     let plan = Plan::new(
         InstallMethod::Cargo,
+        By::RhoUpdate,
         Err(anyhow::anyhow!("offline")),
         &mut recorded,
     )
@@ -44,7 +44,10 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
 
     let git_ref = "main".to_owned();
     let expected = if cfg!(windows) {
-        Plan::Print { git_ref }
+        Plan::Print {
+            git_ref,
+            why: Printed::NoShellOnWindows,
+        }
     } else {
         Plan::Run { git_ref }
     };
@@ -56,6 +59,51 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
             Said::Stdout("continuing with Cargo update command.".to_owned()),
         ]
     );
+}
+
+// Covers: who may update each install method unattended. On Windows the
+// daemon, which runs from its own copy of rho, updates a user's Scoop
+// install while nothing holds Scoop's rho folder, and needs a terminal
+// once something does, as `rho update`, itself a process in that folder,
+// always does; a global Scoop install, which needs an administrator, needs
+// a terminal for both. Elsewhere only pacman and dnf, which ask for sudo's
+// password, do.
+// Owner: update planning
+#[test]
+fn who_can_update_each_method_unattended() {
+    use InstallMethod::{Cargo, Dnf, Mise, Pacman, Scoop, ScoopGlobal, Script};
+
+    // Per method: how `rho update`, the daemon with Scoop's folder free,
+    // and the daemon with it blocked update, and whether each needs a
+    // terminal.
+    let no_shell = (Updater::PrintsCommand(Printed::NoShellOnWindows), true);
+    let skips = (Updater::PrintsCommand(Printed::ScoopSkipsRunningRho), true);
+    let admin = (Updater::PrintsCommand(Printed::ScoopGlobalNeedsAdmin), true);
+    let in_place = (Updater::InPlace, false);
+    let windows = [
+        (Cargo, no_shell, no_shell, no_shell),
+        (Mise, no_shell, no_shell, no_shell),
+        (Pacman, no_shell, no_shell, no_shell),
+        (Dnf, no_shell, no_shell, no_shell),
+        (Scoop, skips, (Updater::Command, false), skips),
+        (ScoopGlobal, admin, admin, admin),
+        (Script, in_place, in_place, in_place),
+    ];
+    let runs = |method| (Updater::Command, matches!(method, Pacman | Dnf));
+    let elsewhere = windows.map(|(method, ..)| (method, runs(method), runs(method), runs(method)));
+    let expected = if cfg!(windows) { windows } else { elsewhere };
+
+    let found = expected.map(|(method, ..)| {
+        let by = |by| (method.updater(by), method.needs_terminal(by));
+        (
+            method,
+            by(By::RhoUpdate),
+            by(By::Daemon(ScoopFolder::Free)),
+            by(By::Daemon(ScoopFolder::Blocked)),
+        )
+    });
+
+    assert_eq!(found, expected);
 }
 
 #[test]
@@ -199,7 +247,7 @@ fn scoop_update_command_refreshes_buckets_then_updates_rho() {
             "scoop update; scoop update -g rho",
         ),
     ] {
-        assert_eq!(scoop_update_command_display(scope), expected);
+        assert_eq!(super::scoop::command_display(scope), expected);
         assert_eq!(method.update_command("main").unwrap(), expected);
     }
 }
