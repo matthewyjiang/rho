@@ -79,6 +79,11 @@ pub(crate) struct LinkRecord {
     /// What this machine may do there, as it last reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) may_there: Option<LinkGrant>,
+    /// Unix seconds when it last reported `may_there`: at the link, or
+    /// over the live link since; absent for a link kept before rho kept
+    /// links up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    may_there_at: Option<u64>,
     /// Unix seconds when the two were linked.
     pub(crate) linked_at: u64,
 }
@@ -107,6 +112,13 @@ pub(crate) struct DialToken(String);
 impl From<&BridgeToken> for DialToken {
     fn from(token: &BridgeToken) -> Self {
         Self(token.secret().to_owned())
+    }
+}
+
+impl DialToken {
+    /// The token, as a bearer carries it.
+    pub(crate) fn secret(&self) -> &str {
+        &self.0
     }
 }
 
@@ -225,6 +237,7 @@ impl LinkSet {
         };
         link.url = finish.url;
         link.may_there = finish.may_there;
+        link.may_there_at = Some(now);
         Some(link.clone())
     }
 
@@ -245,6 +258,7 @@ impl LinkSet {
             stage: LinkStage::Finished { dial_token },
             token_sha256,
             may_there,
+            may_there_at: Some(now),
             ..record
         })
     }
@@ -264,6 +278,26 @@ impl LinkSet {
         let index = self.finished_position(machine)?;
         self.links[index].may_here = grant;
         Ok(())
+    }
+
+    /// Keeps what linked machine `peer` reported at `now` that this one may
+    /// do there: `None` for a grant this rho cannot read.
+    pub(crate) fn reported(
+        &mut self,
+        peer: &DaemonId,
+        may_there: Option<LinkGrant>,
+        now: u64,
+    ) -> Result<(), NotLinked> {
+        let index = self.finished_position(peer.as_str())?;
+        let link = &mut self.links[index];
+        link.may_there = may_there;
+        link.may_there_at = Some(now);
+        Ok(())
+    }
+
+    /// Every finished link, in no order.
+    pub(crate) fn kept(&self) -> impl Iterator<Item = &LinkRecord> {
+        self.links.iter().filter(|link| link.is_finished())
     }
 
     /// Every finished link, as `rho/mesh/list` shows it, by name.
@@ -325,6 +359,7 @@ impl LinkSet {
             token_sha256: String::new(),
             may_here: LinkGrant::default(),
             may_there: None,
+            may_there_at: None,
             linked_at: now,
         });
         self.links.push(record.clone());
@@ -340,8 +375,17 @@ impl LinkRecord {
         }
     }
 
-    /// The link, as `rho/mesh/list` shows it: not connected, as this daemon
-    /// keeps no connection to a linked machine yet.
+    /// The token this machine reaches it with, once the link is finished.
+    pub(crate) fn dial_token(&self) -> Option<&DialToken> {
+        match &self.stage {
+            LinkStage::Redeemed => None,
+            LinkStage::Finished { dial_token } => Some(dial_token),
+        }
+    }
+
+    /// The link, as `rho/mesh/list` shows it, but for whether the two are
+    /// connected, which only the live link knows
+    /// ([`super::supervisor::Links::view`]).
     pub(crate) fn listed(&self) -> LinkedMachine {
         LinkedMachine::new(
             self.peer.clone(),
@@ -351,6 +395,7 @@ impl LinkRecord {
         )
         .with_url(self.url.clone())
         .with_may_there(self.may_there.clone())
+        .with_may_there_reported_at(self.may_there_at)
     }
 }
 

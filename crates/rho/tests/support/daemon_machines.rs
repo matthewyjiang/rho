@@ -19,14 +19,15 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{DevicePair, MeshRename},
-    Client, DaemonIdentity, Device, DevicePairParams, LinkGrant, LinkedMachine, MeshRenameParams,
-    PairRequest, PairResponse, PermissionMode,
+    Client, DaemonIdentity, Device, DevicePairParams, LinkGrant, LinkOpener, LinkedMachine,
+    MeshRenameParams, PairRequest, PairResponse, PermissionMode,
 };
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::{
     devices::serve_bridge,
+    mesh::{at_rest, online},
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -129,6 +130,31 @@ impl Machine {
         }
     }
 
+    /// Stops its daemon, as `rho daemon stop` does.
+    async fn stop_daemon(&self) {
+        let stopped = self
+            .sandbox_command(&["daemon", "stop"])
+            .status()
+            .await
+            .unwrap();
+        assert!(stopped.success(), "rho daemon stop");
+    }
+
+    /// Starts its daemon again, as [`Self::start`] did.
+    async fn start_daemon(&mut self) {
+        let mut daemon = self.sandbox.rho("fixed");
+        daemon.env("PATH", path_with(&self.bin));
+        self.client = self.sandbox.spawn_daemon(daemon, &[]).await.1;
+    }
+
+    /// `rho ARGS`, ready to run in this machine's sandbox with its
+    /// stand-ins.
+    fn sandbox_command(&self, args: &[&str]) -> tokio::process::Command {
+        let mut command = tokio::process::Command::from(self.sandbox.rho("fixed"));
+        command.env("PATH", path_with(&self.bin)).args(args);
+        command
+    }
+
     /// This machine as hellos name it now.
     async fn identity(&self) -> DaemonIdentity {
         self.sandbox
@@ -178,6 +204,24 @@ impl Machine {
 
     async fn listed(&self) -> Listed {
         serde_json::from_str(&self.said(&["list", "--json"]).await).unwrap()
+    }
+
+    /// What `rho machines list --json` prints, but for what comes and goes
+    /// as the machines connect ([`at_rest`]).
+    async fn listed_at_rest(&self) -> Listed {
+        let mut listed = self.listed().await;
+        listed.machines = listed.machines.into_iter().map(at_rest).collect();
+        listed
+    }
+
+    /// Waits until this machine lists every machine linked with it online.
+    async fn wait_online(&self) -> Vec<LinkedMachine> {
+        self.sandbox
+            .poll_until("every linked machine online", async || {
+                let machines = self.listed().await.machines;
+                (!machines.is_empty() && machines.iter().all(online)).then_some(machines)
+            })
+            .await
     }
 
     /// What this machine's stand-ins were asked, in order.
@@ -232,12 +276,12 @@ fn linked(this: &str, machine: &str) -> String {
 // both say they linked, each lists the other by its name, with where its
 // bridge is and what a new link may do both ways, so either can reach
 // the other. `allow` lowers what the linked machine may do on the one
-// that keeps it, which `show` then shows. Unlinking forgets the machine
-// on the side that unlinks; the other keeps its half until it unlinks
-// too, and a machine not linked is named in the error.
+// that keeps it, which `show` then shows. Once the two are online,
+// unlinking forgets the machine on both sides, and a machine not linked
+// is named in the error.
 // Owner: the machines CLI, through two real daemons and bridges.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_printed_link_string_links_both_ways_and_each_keeps_its_half() {
+async fn a_printed_link_string_links_both_ways_and_unlinking_forgets_both_halves() {
     let lab = Machine::listening("lab").await;
     let mac = Machine::listening("laptop").await;
     assert_eq!(
@@ -263,7 +307,7 @@ async fn a_printed_link_string_links_both_ways_and_each_keeps_its_half() {
         (linked("mac", "lab"), Some("linked lab and mac".to_owned()))
     );
 
-    let (on_mac, on_lab) = (mac.listed().await, lab.listed().await);
+    let (on_mac, on_lab) = (mac.listed_at_rest().await, lab.listed_at_rest().await);
     let (lab_id, mac_id) = (lab.identity().await, mac.identity().await);
     let linked_at = |listed: &Listed| listed.machines[0].linked_at;
     let link = |identity: &DaemonIdentity, url: String, at: u64, may_here: LinkGrant| {
@@ -304,7 +348,7 @@ async fn a_printed_link_string_links_both_ways_and_each_keeps_its_half() {
         ])
         .await;
     let shown: LinkedMachine =
-        serde_json::from_str(&lab.said(&["show", "mac", "--json"]).await).unwrap();
+        at_rest(serde_json::from_str(&lab.said(&["show", "mac", "--json"]).await).unwrap());
     assert_eq!(
         (allowed, shown),
         (
@@ -323,31 +367,21 @@ async fn a_printed_link_string_links_both_ways_and_each_keeps_its_half() {
         )
     );
 
+    mac.wait_online().await;
     let unlinked = mac.said(&["unlink", "lab", "--yes"]).await;
     let mac_after = mac.listed().await.machines;
-    let lab_after = lab.listed().await.machines.len();
-    let again = lab.said(&["unlink", "mac", "--yes"]).await;
+    let lab_after = lab.listed().await.machines;
     let stranger = lab.rho(&["unlink", "mac", "--yes"]).await;
     assert_eq!(
         (
             unlinked,
             mac_after,
             lab_after,
-            again,
-            lab.listed().await.machines,
             String::from_utf8_lossy(&stranger.stderr).into_owned(),
         ),
         (
-            format!(
-                "unlinked lab; lab lists this machine until you run `rho machines unlink {}` there\n",
-                mac_id.id
-            ),
+            "unlinked lab; lab forgot this machine too\n".to_owned(),
             Vec::new(),
-            1,
-            format!(
-                "unlinked mac; mac lists this machine until you run `rho machines unlink {}` there\n",
-                lab_id.id
-            ),
             Vec::new(),
             "Error: could not unlink mac: mac is not linked with lab; `rho machines` lists the machines that are\n".to_owned(),
         )
@@ -405,6 +439,37 @@ async fn linking_over_ssh_mints_there_and_redeems_here() {
             "Error: could not link: that string pairs a device, not a machine; on lab run `rho machines link` for a link string\n".to_owned(),
         )
     );
+}
+
+// Covers: two linked machines that each listen and each dial the other,
+// as both daemons start at once, end up keeping one link, which both
+// list online as opened by the same one of them.
+// Owner: daemon mesh link supervisor's dedupe, through two real daemons
+// and bridges.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn machines_that_dial_each_other_keep_one_link() {
+    let mut lab = Machine::listening("lab").await;
+    let mut mac = Machine::listening("mac").await;
+    mac.ssh_to(&lab);
+    mac.said(&["link", "lab.example"]).await;
+    tokio::join!(lab.stop_daemon(), mac.stop_daemon());
+    tokio::join!(lab.start_daemon(), mac.start_daemon());
+
+    lab.sandbox
+        .poll_until("the two to keep one link", async || {
+            let (on_lab, on_mac) = (lab.listed().await.machines, mac.listed().await.machines);
+            let ([lab_sees], [mac_sees]) = (on_lab.as_slice(), on_mac.as_slice()) else {
+                return None;
+            };
+            let openers = (lab_sees.opened_by, mac_sees.opened_by);
+            let one = matches!(
+                openers,
+                (Some(LinkOpener::ThisMachine), Some(LinkOpener::Peer))
+                    | (Some(LinkOpener::Peer), Some(LinkOpener::ThisMachine))
+            );
+            (online(lab_sees) && online(mac_sees) && one).then_some(())
+        })
+        .await;
 }
 
 // Covers: `rho machines pair` has a device's string name the machine as

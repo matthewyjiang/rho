@@ -35,7 +35,11 @@ async fn daemon_serves_status_and_cleans_up_on_stop() {
     let shutdown = Shutdown::default();
     let server = tokio::spawn(async move {
         bound
-            .serve(StubHost::new(&shutdown), shutdown)
+            .serve(
+                StubHost::new(&shutdown),
+                shutdown,
+                std::sync::Arc::new(|_, _| {}),
+            )
             .await
             .release()
     });

@@ -25,7 +25,8 @@ fn device(name: &str, platform: &str) -> Device {
 // Covers: `rho machines` prints this machine at the root of a tree, each
 // linked machine with its state and one sentence per direction of what
 // it may do (folders under this machine's home from `~`, the far half
-// marked as set there, or not yet reported), then each device with what
+// marked as set there, or not yet reported), that only it dials when this
+// machine knows no bridge of it, then each device with what
 // it runs, whether it is connected, and push, aligned in one column.
 // Owner: the machines CLI's text, whose format is its contract.
 #[test]
@@ -75,10 +76,10 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
         listing(&listed, &reader),
         "\
 workstation (this machine)   reached at ws://100.75.54.239:8766/ws
-├─ mac                       asleep since 01:12
+├─ mac                       asleep since 01:12 · mac dials
 │    mac may start sessions here, up to allow_edits, in ~/src, ~/work and /srv/data
 │    workstation may start sessions on mac, up to bypass, in /Users/m/src (set on mac)
-├─ vps-2                     not connected
+├─ vps-2                     connecting · vps-2 dials
 │    vps-2 may only list, read and wait for sessions here
 │    what workstation may do on vps-2 is set on vps-2, which has not said yet
 ├─ Matthew's iPhone          device · ios · connected · push

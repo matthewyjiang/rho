@@ -4,7 +4,7 @@ title: Machines
 
 When you run Rho on more than one computer, say a workstation and a laptop, you can **link** the two machines. A link is made once, by a person, and works both ways: each machine keeps a record of the other, a credential to reach it with, and what the other may do on it. Agents on either machine will then start and talk to sessions on the other.
 
-Linking is still being built. Today two machines can be linked, listed, unlinked, and told what the other may do, with `rho machines`, but a linked machine can't reach the other's sessions yet, and no daemon advertises linking to clients. The Machines page in Rho UI comes in a later release.
+Linking is still being built. Today two machines can be linked, listed, unlinked, and told what the other may do, with `rho machines`, and linked machines stay connected, but agents can't reach the other machine's sessions yet, and no daemon advertises linking to clients. The Machines page in Rho UI comes in a later release.
 
 ## Words
 
@@ -93,30 +93,51 @@ mac may only list, read and wait for sessions here
 
 What you don't name stays as it was, and `allow` without `--no-sessions` lets the machine start sessions again. A folder must exist on this machine. Apps use `rho/mesh/grant/set`. Each machine also shows what the other lets it do there, as the other last reported it, marked "set on" the other; only the other machine can change that.
 
-A linked machine reaches this one through its bridge, and each of its calls is checked against what it may do then, so a change applies to its next call: a session it starts outside its folders, or with session control off, is refused, one that would open above its mode opens at it, and a session a person here raised above its mode is out of its reach until lowered. Folders limit where its sessions work, not what it reads: it still lists and reads every session here, and a session's tools aren't sandboxed to its folders. It shows in `rho/device/list` as a peer. Each machine also shows what the other lets it do there, as the other last reported it; only the other machine can change that.
+A linked machine reaches this one over the link the two keep ([Staying connected](#staying-connected)), and each of its calls is checked against what it may do then, so a change applies to its next call: a session it starts outside its folders, or with session control off, is refused, one that would open above its mode opens at it, and a session a person here raised above its mode is out of its reach until lowered. Folders limit where its sessions work, not what it reads: it still lists and reads every session here, and a session's tools aren't sandboxed to its folders. It shows in `rho/device/list` as a peer. Each machine also shows what the other lets it do there, as the other last reported it; only the other machine can change that.
 
 ## Seeing and unlinking machines
 
-`rho machines` lists this machine, where other machines reach its bridge as set up, each machine linked with it and what each of the two may do on the other, and the devices paired with it:
+`rho machines` lists this machine, where other machines reach its bridge as set up, each machine linked with it, whether the two are connected, and what each of the two may do on the other, and the devices paired with it:
 
 ```console
 workstation$ rho machines
 workstation (this machine)   reached at ws://100.75.54.239:8766/ws
-├─ mac                       not connected
+├─ mac                       online · 182 ms
 │    mac may start sessions here, up to bypass, in any folder
 │    workstation may start sessions on mac, up to auto, in /Users/m/src (set on mac)
 └─ Matthew's iPhone          device · ios · connected · push
 ```
 
-Every linked machine is listed as not connected for now. `rho machines show mac` adds its id, where this machine reaches it, and when the two were linked. Both take `--json`, which prints the records apps read: `rho/mesh/list` lists the machines, and `rho/device/list` the devices.
+`rho machines show mac` adds its id, where this machine reaches it, and when the two were linked. Both take `--json`, which prints the records apps read: `rho/mesh/list` lists the machines, and `rho/device/list` the devices.
 
 ```console
 workstation$ rho machines unlink mac
 unlink mac? it can no longer start or drive sessions here, and this machine forgets how to reach it [y/N] y
-unlinked mac; mac lists this machine until you run `rho machines unlink 67e55044-10b1-426f-9247-bb680e5fe0c8` there
+unlinked mac; mac forgot this machine too
 ```
 
-`--yes` skips the question. Unlinking (`rho/mesh/unlink`) forgets a linked machine and revokes the token it reaches this machine with. The other machine keeps its record until it hears of it, which will happen once linked machines stay connected; until then, unlink there too, and the two can link again.
+`--yes` skips the question. Unlinking (`rho/mesh/unlink`) forgets a linked machine and revokes the token it reaches this machine with. When the two are connected, the other machine hears of it at once and forgets this one too. When they aren't, as while the other is asleep, it learns the next time it reaches this one: its token is refused, and it lists this machine as `unlinked by workstation`. Unlink it there too, and the two can link again:
+
+```console
+workstation$ rho machines unlink mac --yes
+unlinked mac; mac shows this machine as unlinked once the two connect, until you run `rho machines unlink 67e55044-10b1-426f-9247-bb680e5fe0c8` there
+```
+
+## Staying connected
+
+Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine asks the bridge it dials which machine it serves, so an address another rho machine took since never gets the token. That check trusts the answer: keep bridges on a network only your machines reach, such as your tailnet. When both dial at once, they keep the connection the machine with the lower id opened, and close the other.
+
+The connection is one direction's two WebSockets: the machine that dials opens the other's `/ws`, where it calls the other, and its `/peer`, where the other calls it. So it reaches as far as one connection does, as when only one of the two can reach the other.
+
+Each machine lists the other as:
+
+- **online**, with the round trip of the last ping, taken every 30 seconds;
+- **connecting**, until the two first connect since the daemon started, the two linked or the other's bridge changed, or a try fails;
+- **unreachable since …**, when it went quiet: its daemon or bridge stopped, it's asleep, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went to sleep shows unreachable within about 90 seconds;
+- **needs update**, when the other's Rho can't keep a link with this one;
+- **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.
+
+Each machine also tells the other what it lets it do as soon as they connect and whenever it changes, so the "set on mac" half shows the change, even one made while the two were apart. `rho machines list --json` and `rho/mesh/list` show when the other last reported it, which machine opened the connection, and when it was last heard from.
 
 ## Devices
 

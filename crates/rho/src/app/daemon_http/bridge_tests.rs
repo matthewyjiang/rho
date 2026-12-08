@@ -18,7 +18,7 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    close_frame, prepare_daemon_line, relay_websocket, Opener, Relayed as Relay, TooLarge,
+    close_frame, prepare_daemon_line, relay_websocket, Flow, Opener, Relayed as Relay, TooLarge,
     CUT_OFF_DRAIN, ENVIRONMENT_METHODS, IDLE_TIMEOUT,
 };
 
@@ -56,6 +56,7 @@ fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
     let host_env = Relay {
         host_env: &host_env,
         opener: &phone(),
+        flow: Flow::Asks,
     };
 
     // 1. Omitted environment on rho/session/new gets host_env.
@@ -142,6 +143,7 @@ fn a_hello_carries_the_bridges_opener_never_the_clients() {
         let relayed = Relay {
             host_env: &env,
             opener,
+            flow: Flow::Asks,
         };
         let line = prepare_daemon_line(&frame.to_string(), &relayed).unwrap();
         let sent: Value = serde_json::from_slice(&one_line(line.bytes)).unwrap();
@@ -185,6 +187,7 @@ fn a_linked_machines_environment_is_this_machines() {
         let relayed = Relay {
             host_env: &host_env,
             opener,
+            flow: Flow::Asks,
         };
         let frame = json!({
             "jsonrpc": "2.0",
@@ -260,6 +263,7 @@ async fn a_client_lives_while_its_bytes_arrive_and_goes_once_silent() {
         let relayed = Relay {
             host_env: &empty,
             opener: &phone(),
+            flow: Flow::Asks,
         };
         relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
     });
@@ -297,6 +301,7 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
         let relayed = Relay {
             host_env: &empty,
             opener: &phone(),
+            flow: Flow::Asks,
         };
         relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
     });
@@ -420,6 +425,7 @@ async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
             let relayed = Relay {
                 host_env: &empty,
                 opener: &phone(),
+                flow: Flow::Asks,
             };
             relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
         });
@@ -494,6 +500,7 @@ async fn a_cut_off_websocket_gets_its_answers_then_the_close() {
             let relayed = Relay {
                 host_env: &empty,
                 opener: &phone(),
+                flow: Flow::Asks,
             };
             let cut_off = async move {
                 let _ = cut_off.await;

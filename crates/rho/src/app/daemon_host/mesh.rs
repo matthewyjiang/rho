@@ -16,18 +16,21 @@
 //! code or token, and a failure is logged with why.
 //!
 //! A linked machine's own session calls here are held to its grant in
-//! [`linked`].
+//! [`linked`]. The link kept up with each ([`Links`]) shows in the list,
+//! carries an unlink and a changed grant to the other side, and brings
+//! the other side's word of its own.
 
 mod linked;
 
 use std::sync::Arc;
 
 use rho_protocol::{
-    Caller, DaemonIdentity, ErrorCode, LinkGrant, ListenRefusal, MeshGrantGetParams,
-    MeshGrantResponse, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkCodeResponse,
-    MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
-    MeshListenResponse, MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams,
-    MeshUnlinkResponse, RpcError,
+    Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshGrantGetParams,
+    MeshGrantReportParams, MeshGrantReportResponse, MeshGrantResponse, MeshGrantSetParams,
+    MeshLinkCodeParams, MeshLinkCodeResponse, MeshLinkParams, MeshLinkResponse, MeshListParams,
+    MeshListResponse, MeshListenParams, MeshListenResponse, MeshPingParams, MeshPingResponse,
+    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
+    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -49,8 +52,9 @@ use crate::{
         mesh::{
             grants,
             identity::{MachineName, ThisMachine},
-            link::{self, LinkFailed, Redeeming},
-            store::{AlreadyLinked, LinkSet, NotLinked},
+            link::{self, reported_grant, LinkFailed, Redeeming},
+            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked},
+            supervisor::Links,
         },
     },
     credential_store::UntrackedCredentialStore,
@@ -72,18 +76,57 @@ struct ThisDaemon {
     machine: ThisMachine,
     /// Its sessions, which a linked machine controls within its grant.
     sessions: Arc<Sessions>,
+    /// The links it keeps up.
+    links: Links,
 }
 
 impl Mesh {
     /// The mesh of the daemon `this_machine`, whose sessions are
-    /// `sessions`.
+    /// `sessions`, keeping its links up.
     pub(super) fn of(this_machine: ThisMachine, sessions: Arc<Sessions>) -> Self {
+        let links = Links::new(this_machine.clone(), Arc::new(load_links_kept));
         Self {
             this: Some(ThisDaemon {
                 machine: this_machine,
                 sessions,
+                links,
             }),
         }
+    }
+
+    /// The links this daemon keeps up; none for a test's machine.
+    pub(super) fn links(&self) -> Option<&Links> {
+        self.this.as_ref().map(|this| &this.links)
+    }
+
+    /// `link` as `rho/mesh/list` lists it, with whether the two are
+    /// connected now.
+    fn listed(&self, link: &LinkRecord) -> LinkedMachine {
+        let listed = link.listed();
+        match self.links() {
+            Some(links) => {
+                let view = links.view(&link.peer.id);
+                listed
+                    .with_state(view.state)
+                    .with_opened_by(view.opened_by)
+                    .with_last_seen(view.last_seen)
+            }
+            None => listed,
+        }
+    }
+
+    /// The linked machine whose connection `caller` is, for the calls only
+    /// it makes about its own link.
+    fn calling_machine<'a>(
+        caller: &'a Caller,
+        method: &str,
+    ) -> Result<&'a DaemonIdentity, RpcError> {
+        caller.bridge_peer().ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::MachineNotLinked,
+                format!("only a linked machine's connection calls {method}, about its own link"),
+            )
+        })
     }
 
     fn this_machine(&self) -> Result<&ThisMachine, RpcError> {
@@ -125,7 +168,12 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshLinkParams,
     ) -> Result<MeshLinkResponse, RpcError> {
-        let linked = link_with(self.identity()?, params).await;
+        let linked = link_with(self.identity()?, params)
+            .await
+            .map(|link| MeshLinkResponse::new(self.listed(&link)));
+        if let Some(links) = self.links() {
+            links.refresh();
+        }
         let linked = log_failure(&caller, "link a machine", linked)?;
         tracing::info!(
             connection = ?caller.connection,
@@ -154,7 +202,9 @@ impl MeshService for Mesh {
             Ok::<_, RpcError>((load_links()?, url))
         })
         .await??;
-        Ok(MeshListResponse::new(this, links.listed()).with_url(url.map(|url| url.to_string())))
+        let mut machines: Vec<LinkedMachine> = links.kept().map(|link| self.listed(link)).collect();
+        machines.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(MeshListResponse::new(this, machines).with_url(url.map(|url| url.to_string())))
     }
 
     async fn unlink(
@@ -163,21 +213,44 @@ impl MeshService for Mesh {
         params: MeshUnlinkParams,
     ) -> Result<MeshUnlinkResponse, RpcError> {
         let machine = params.machine;
+        // Told first, over the live link, which the unlink then closes; a
+        // machine not told learns the next time it reaches this one, as its
+        // token is refused.
+        let peer = off_workers(load_links)
+            .await??
+            .find(&machine)
+            .ok()
+            .map(|link| link.peer.id.clone());
+        let told = match (peer, self.links()) {
+            (Some(peer), Some(links)) => links.tell_unlinked(&peer).await,
+            _ => false,
+        };
         let unlinking = machine.clone();
         let unlinked =
             off_workers(move || update_links(|links| Ok(links.unlink(&unlinking)))).await?;
+        if let Some(links) = self.links() {
+            links.refresh();
+        }
+        let unlinked = unlinked.map_err(|mut error| {
+            if told {
+                error.message = format!(
+                    "{}; {machine} forgot this machine already, so unlink it here again",
+                    error.message
+                );
+            }
+            error
+        });
         let unlinked = log_failure(&caller, "unlink a machine", unlinked)?;
         tracing::info!(
             connection = ?caller.connection,
             client = ?caller.client.name,
             machine = %machine,
             unlinked,
+            told,
             "unlinked a machine"
         );
-        // A linked machine hears of it once links are kept up; until then
-        // it finds its token refused the next time it reaches this one.
         Ok(if unlinked {
-            MeshUnlinkResponse::unlinked()
+            MeshUnlinkResponse::unlinked().with_unlinked_there(told)
         } else {
             MeshUnlinkResponse::was_not_linked()
         })
@@ -205,13 +278,17 @@ impl MeshService for Mesh {
             })?;
             let kept = grant.clone();
             update_links(move |links| Ok(links.set_grant(&machine, kept)))?.map_err(not_linked)?;
-            Ok::<LinkGrant, RpcError>(grant)
+            Ok::<_, RpcError>(grant)
         })
         .await?;
         let grant = log_failure(&caller, "change what a machine may do here", set)?;
         log_call(&caller, "changed what a linked machine may do here");
-        // The linked machine shows the change once links are kept up, which
-        // tells it here; until then it shows the grant it last heard.
+        // The links report it over the live link once they read it, so the
+        // other side's copy shows the change; a machine apart hears it when
+        // the two next connect.
+        if let Some(links) = self.links() {
+            links.refresh();
+        }
         Ok(MeshGrantResponse::new(grant))
     }
 
@@ -248,6 +325,51 @@ impl MeshService for Mesh {
         log_call(&caller, "renamed this machine");
         Ok(MeshRenameResponse::new(renamed))
     }
+
+    async fn ping(&self, _: Caller, _: MeshPingParams) -> Result<MeshPingResponse, RpcError> {
+        Ok(MeshPingResponse::default())
+    }
+
+    async fn unlinked(
+        &self,
+        caller: Caller,
+        _: MeshUnlinkedParams,
+    ) -> Result<MeshUnlinkedResponse, RpcError> {
+        let peer = Self::calling_machine(&caller, rho_protocol::methods::MESH_UNLINKED)?.clone();
+        let forgetting = peer.id.clone();
+        let unlinked =
+            off_workers(move || update_links(|links| Ok(links.unlink(forgetting.as_str()))))
+                .await?;
+        let unlinked = log_failure(&caller, "forget a machine that unlinked this one", unlinked)?;
+        // Not refreshed now: closing the link that carries this answer
+        // could cut it off. The next read of the links, within STORE_POLL,
+        // closes it, as the bridge refuses its token by then.
+        tracing::info!(
+            machine = %peer.name,
+            daemon = %peer.id,
+            unlinked,
+            "a linked machine unlinked this one; forgot it too"
+        );
+        Ok(MeshUnlinkedResponse::new(unlinked))
+    }
+
+    async fn grant_report(
+        &self,
+        caller: Caller,
+        params: MeshGrantReportParams,
+    ) -> Result<MeshGrantReportResponse, RpcError> {
+        let peer =
+            Self::calling_machine(&caller, rho_protocol::methods::MESH_GRANT_REPORT)?.clone();
+        let reported = reported_grant(params.grant);
+        let id = peer.id.clone();
+        let kept = off_workers(move || {
+            update_links(|links| Ok(links.reported(&id, reported, unix_now())))?.map_err(not_linked)
+        })
+        .await?;
+        log_failure(&caller, "keep what a linked machine reported", kept)?;
+        tracing::debug!(machine = %peer.name, daemon = %peer.id, "a linked machine reported what this one may do there");
+        Ok(MeshGrantReportResponse::default())
+    }
 }
 
 /// [`ErrorCode::CannotListen`] for `refusal`, saying what a person on this
@@ -283,11 +405,8 @@ fn cannot_listen(refusal: &ListenRefusal, this: &str) -> RpcError {
 }
 
 /// Links this machine, `this`, with the machine whose link code `params`
-/// holds, and keeps the link: what [`Mesh::link`] answers.
-async fn link_with(
-    this: DaemonIdentity,
-    params: MeshLinkParams,
-) -> Result<MeshLinkResponse, RpcError> {
+/// holds, and keeps the link: the link, as [`Mesh::link`] answers it.
+async fn link_with(this: DaemonIdentity, params: MeshLinkParams) -> Result<LinkRecord, RpcError> {
     let (pairing, expected) = link::link_target(&params.pairing).map_err(link_error)?;
     if expected == this.id {
         return Err(RpcError::new(
@@ -305,10 +424,9 @@ async fn link_with(
     let linked = link::redeem(&pairing, &expected, Redeeming { this, url })
         .await
         .map_err(link_error)?;
-    let link = off_workers(move || update_links(|links| Ok(links.linked(linked, unix_now()))))
+    off_workers(move || update_links(|links| Ok(links.linked(linked, unix_now()))))
         .await??
-        .map_err(already_linked)?;
-    Ok(MeshLinkResponse::new(link.listed()))
+        .map_err(already_linked)
 }
 
 fn link_error(failed: LinkFailed) -> RpcError {
@@ -331,6 +449,12 @@ fn already_linked(already: AlreadyLinked) -> RpcError {
             already.name
         ),
     )
+}
+
+/// The links, as the store they are kept in holds them, for the links kept
+/// up ([`Links`]).
+fn load_links_kept() -> anyhow::Result<LinkSet> {
+    load_links().map_err(|error| anyhow::Error::msg(error.message))
 }
 
 /// The links, as the store they are kept in holds them.

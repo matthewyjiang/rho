@@ -8,7 +8,10 @@
 //! what its hello declared (`crate::declared`): session control only. The
 //! reads among them run as any connection's do, and any other call that
 //! reaches [`ServiceCall::run_linked`] is refused, so a method added to that
-//! list later drives no session until it is routed here.
+//! list later drives no session until it is routed here. The calls that
+//! keep the link itself (`rho/mesh/ping`, `rho/mesh/unlinked`,
+//! `rho/mesh/grant/report`) run as any connection's do, as each acts on the
+//! link to the caller alone.
 
 use std::{future::Future, ops::ControlFlow};
 
@@ -16,7 +19,8 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
-    server_calls::ServiceCall, server_codec::encode_result, DaemonIdentity, ErrorCode, RpcError,
+    server_calls::ServiceCall, server_codec::encode_result, server_mesh::MeshCall, DaemonIdentity,
+    ErrorCode, RpcError,
 };
 
 /// Runs the session calls a linked machine makes, holding each to what this
@@ -95,9 +99,9 @@ pub trait LinkedService: Send + Sync {
 
 impl ServiceCall {
     /// Runs the call linked machine `peer` made through `linked`, when it
-    /// starts or drives a session, and breaks with its answer. A read
-    /// continues, to run as any connection's does; any other call is
-    /// refused.
+    /// starts or drives a session, and breaks with its answer. A read,
+    /// and a call that keeps the link to the caller up, continue, to run as
+    /// any connection's does; any other call is refused.
     pub(crate) async fn run_linked(
         self,
         linked: &impl LinkedService,
@@ -130,6 +134,11 @@ impl ServiceCall {
                 .and_then(|answered| encode_result::<SessionAnswerQuestionByAgent>(&answered)),
             read @ (Self::ListSessions(_) | Self::SessionHistory(_)) => {
                 return ControlFlow::Continue(read)
+            }
+            // What keeps the link itself, each about the link to the
+            // caller alone, which the mesh service reads off the caller.
+            link @ Self::Mesh(MeshCall::Ping(_) | MeshCall::Unlinked(_) | MeshCall::GrantReport(_)) => {
+                return ControlFlow::Continue(link)
             }
             // Refused whatever a newer allowlist says, until routed above.
             _ => Err(RpcError::new(

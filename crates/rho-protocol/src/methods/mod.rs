@@ -28,6 +28,9 @@
 //! | [`MESH_GRANT_SET`] | [`MeshGrantSetParams`] | [`MeshGrantResponse`] |
 //! | [`MESH_LISTEN`] | [`MeshListenParams`] | [`MeshListenResponse`] |
 //! | [`MESH_RENAME`] | [`MeshRenameParams`] | [`MeshRenameResponse`] |
+//! | [`MESH_PING`] | [`MeshPingParams`] | [`MeshPingResponse`] |
+//! | [`MESH_UNLINKED`] | [`MeshUnlinkedParams`] | [`MeshUnlinkedResponse`] |
+//! | [`MESH_GRANT_REPORT`] | [`MeshGrantReportParams`] | [`MeshGrantReportResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -191,6 +194,7 @@ mod mcp_list;
 mod mcp_probe;
 mod mcp_secret;
 mod mesh;
+mod mesh_live;
 mod models;
 mod options;
 mod origin;
@@ -250,6 +254,7 @@ pub use mcp_list::*;
 pub use mcp_probe::*;
 pub use mcp_secret::*;
 pub use mesh::*;
+pub use mesh_live::*;
 pub use models::*;
 pub use options::*;
 pub use origin::*;
@@ -587,6 +592,9 @@ protocol! {
         MeshGrantSet = MESH_GRANT_SET: MeshGrantSetParams => MeshGrantResponse,
         MeshListen = MESH_LISTEN: MeshListenParams => MeshListenResponse,
         MeshRename = MESH_RENAME: MeshRenameParams => MeshRenameResponse,
+        MeshPing = MESH_PING: MeshPingParams => MeshPingResponse,
+        MeshUnlinked = MESH_UNLINKED: MeshUnlinkedParams => MeshUnlinkedResponse,
+        MeshGrantReport = MESH_GRANT_REPORT: MeshGrantReportParams => MeshGrantReportResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

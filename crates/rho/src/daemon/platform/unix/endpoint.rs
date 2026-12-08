@@ -15,6 +15,9 @@ use crate::daemon::paths::{DaemonPaths, SocketFound};
 /// A connection between the daemon and one client.
 pub(crate) type Stream = UnixStream;
 
+/// A connection the daemon accepted.
+pub(crate) type Accepted = UnixStream;
+
 /// The daemon's listening socket.
 pub(in crate::daemon) struct Listener {
     pub(super) socket: UnixListener,

@@ -377,6 +377,11 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.prune_worktrees_daily().await })
     };
+    let links = host.links().clone();
+    let kept_up = {
+        let links = links.clone();
+        tokio::spawn(async move { links.keep_up().await })
+    };
     let upgrades = executable.clone().map(|executable| {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.upgrade_when_replaced(&executable).await })
@@ -403,7 +408,13 @@ async fn run_foreground(
     // finished.
     let (served, stop_requested) = tokio::join!(
         async {
-            let served = bound.serve(Arc::clone(&host), shutdown.clone()).await;
+            let reverse = {
+                let links = links.clone();
+                Arc::new(move |peer, stream| links.accept_reverse(peer, stream))
+            };
+            let served = bound
+                .serve(Arc::clone(&host), shutdown.clone(), reverse)
+                .await;
             // Serving ends only once the stop was asked for; asking here
             // keeps the join from hanging if that ever changes.
             if !shutdown.is_requested() {
@@ -421,6 +432,8 @@ async fn run_foreground(
     // Also waits for a session the idle unload is tearing down.
     let drained = host.stop_sessions(stop_requested).await;
     unloads.abort();
+    links.stop();
+    kept_up.abort();
     pull_request_polls.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {

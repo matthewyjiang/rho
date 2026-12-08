@@ -4,8 +4,8 @@
 //! for [`crate::server_calls`], behind one of its variants.
 //!
 //! They are not host calls ([`crate::server_host::HostCall`]): listing and
-//! reading a grant need no capability, and later methods are made by the
-//! linked machines themselves, whose connections are agents'. Those that
+//! reading a grant need no capability, and some are made by the linked
+//! machines themselves, whose connections are agents'. Those that
 //! act for a person need [`ClientCapability::Answer`], as
 //! [`crate::declared`] gates each by name.
 
@@ -111,6 +111,40 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_RENAME)
     }
+
+    /// Answers `rho/mesh/ping` at once.
+    fn ping(
+        &self,
+        caller: Caller,
+        params: MeshPingParams,
+    ) -> impl Future<Output = Result<MeshPingResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_PING)
+    }
+
+    /// Answers `rho/mesh/unlinked`: the linked machine that opened the
+    /// caller's connection ([`Caller::bridge_peer`]) unlinked this one, so
+    /// this one forgets it too. Refuses any other connection.
+    fn unlinked(
+        &self,
+        caller: Caller,
+        params: MeshUnlinkedParams,
+    ) -> impl Future<Output = Result<MeshUnlinkedResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_UNLINKED)
+    }
+
+    /// Answers `rho/mesh/grant/report`: keeps what the linked machine that
+    /// opened the caller's connection ([`Caller::bridge_peer`]) lets this
+    /// one do there. Refuses any other connection.
+    fn grant_report(
+        &self,
+        caller: Caller,
+        params: MeshGrantReportParams,
+    ) -> impl Future<Output = Result<MeshGrantReportResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_GRANT_REPORT)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -123,6 +157,9 @@ pub(crate) enum MeshCall {
     GrantSet(MeshGrantSetParams),
     Listen(MeshListenParams),
     Rename(MeshRenameParams),
+    Ping(MeshPingParams),
+    Unlinked(MeshUnlinkedParams),
+    GrantReport(MeshGrantReportParams),
 }
 
 impl MeshCall {
@@ -141,6 +178,9 @@ impl MeshCall {
             MESH_GRANT_SET => decode_params::<MeshGrantSet>(params).map(Self::GrantSet),
             MESH_LISTEN => decode_params::<MeshListen>(params).map(Self::Listen),
             MESH_RENAME => decode_params::<MeshRename>(params).map(Self::Rename),
+            MESH_PING => decode_params::<MeshPing>(params).map(Self::Ping),
+            MESH_UNLINKED => decode_params::<MeshUnlinked>(params).map(Self::Unlinked),
+            MESH_GRANT_REPORT => decode_params::<MeshGrantReport>(params).map(Self::GrantReport),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -170,6 +210,13 @@ impl MeshCall {
             }
             Self::Listen(params) => call.answer::<MeshListen>(mesh.listen(caller, params).await),
             Self::Rename(params) => call.answer::<MeshRename>(mesh.rename(caller, params).await),
+            Self::Ping(params) => call.answer::<MeshPing>(mesh.ping(caller, params).await),
+            Self::Unlinked(params) => {
+                call.answer::<MeshUnlinked>(mesh.unlinked(caller, params).await)
+            }
+            Self::GrantReport(params) => {
+                call.answer::<MeshGrantReport>(mesh.grant_report(caller, params).await)
+            }
         }
     }
 }

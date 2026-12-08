@@ -28,6 +28,7 @@ pub(super) mod devices;
 mod link_redeem;
 pub(super) mod listen;
 pub(super) mod pairing_codes;
+pub(crate) mod peer;
 mod push_registrations;
 pub(super) mod redeem;
 mod refusals;

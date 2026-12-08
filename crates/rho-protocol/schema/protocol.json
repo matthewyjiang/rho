@@ -9040,6 +9040,26 @@
       ],
       "type": "object"
     },
+    "LinkOpener": {
+      "anyOf": [
+        {
+          "const": "this_machine",
+          "description": "The machine answering dialed the other.",
+          "type": "string"
+        },
+        {
+          "const": "peer",
+          "description": "The other machine dialed the one answering.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which of two linked machines opened the connection they keep: either may\ndial the other, and when both do at once, the one opened by the machine\nwhose daemon id is lower is kept. Protocol minors may add values."
+    },
     "LinkState": {
       "anyOf": [
         {
@@ -9070,7 +9090,7 @@
           "type": "object"
         },
         {
-          "description": "A connection is being made.",
+          "description": "The two have not connected since this machine's daemon started or\nthe link's bridge changed, and no try has failed since: a connection\nis being made, or, where this machine knows no bridge of it\n([`LinkedMachine::url`]), waited for from the other side.",
           "properties": {
             "kind": {
               "const": "connecting",
@@ -9138,15 +9158,21 @@
           "type": "object"
         },
         {
-          "description": "This machine keeps no connection to it, as a daemon that does not\nyet keep links up.",
+          "description": "It unlinked this machine while the two were apart: its bridge\nrefused this machine's token at `since`, in Unix seconds. Unlink it\nhere too; the two can then link again.",
           "properties": {
             "kind": {
-              "const": "not_connected",
+              "const": "unlinked",
               "type": "string"
+            },
+            "since": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "since"
           ],
           "type": "object"
         },
@@ -9173,6 +9199,15 @@
           "$ref": "#/$defs/DaemonIdentity",
           "description": "Its daemon's id, and the name it gave itself when it linked."
         },
+        "last_seen": {
+          "description": "Unix time, in seconds, when this machine last heard from it over\ntheir link; absent when it has not since this machine's daemon\nstarted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "linked_at": {
           "description": "Unix time, in seconds, when the two were linked.",
           "format": "uint64",
@@ -9194,9 +9229,29 @@
           ],
           "description": "What this machine may do on it, as it last reported; absent until\nit has. Only it can change that."
         },
+        "may_there_reported_at": {
+          "description": "Unix time, in seconds, when it last reported `may_there`: when the\ntwo linked, or when it last told this machine over their link.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "What this machine calls it, which the other `rho/mesh/*` methods\ntake: its own name, or, when another linked machine holds that,\nthe name with `-2`, `-3`, … added.",
           "type": "string"
+        },
+        "opened_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkOpener"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which of the two opened the connection they keep, while `state` is\n[`LinkState::Online`]. This machine dials it only when it knows\nwhere its bridge is (`url`)."
         },
         "state": {
           "$ref": "#/$defs/LinkState",
@@ -10518,6 +10573,23 @@
       ],
       "type": "object"
     },
+    "MeshGrantReportParams": {
+      "description": "Params of [`MESH_GRANT_REPORT`].",
+      "properties": {
+        "grant": {
+          "$ref": "#/$defs/LinkGrant",
+          "description": "What the caller lets this machine do there, a [`LinkGrant`]. One\nwith a field this daemon does not know, as a newer rho's narrowing\nfield, is kept as not reported, never as the wider grant without it\n([`LinkGrant::from_value_strictly`])."
+        }
+      },
+      "required": [
+        "grant"
+      ],
+      "type": "object"
+    },
+    "MeshGrantReportResponse": {
+      "description": "Result of [`MESH_GRANT_REPORT`]. Protocol minors may add optional fields.",
+      "type": "object"
+    },
     "MeshGrantResponse": {
       "description": "Result of [`MESH_GRANT_GET`] and [`MESH_GRANT_SET`].",
       "properties": {
@@ -10660,6 +10732,14 @@
       ],
       "type": "object"
     },
+    "MeshPingParams": {
+      "description": "Params of [`MESH_PING`].",
+      "type": "object"
+    },
+    "MeshPingResponse": {
+      "description": "Result of [`MESH_PING`]. Protocol minors may add optional fields.",
+      "type": "object"
+    },
     "MeshRenameParams": {
       "description": "Params of [`MESH_RENAME`].",
       "properties": {
@@ -10704,6 +10784,27 @@
       "properties": {
         "unlinked": {
           "description": "A machine of that name was linked and is no longer. `false` when\nnone was, which is no error, so an unlink may be sent again.",
+          "type": "boolean"
+        },
+        "unlinked_there": {
+          "description": "The other machine heard of it over the two machines' live link and\nforgot this one too. `false` while they kept none: it learns the\nnext time it reaches this one, as its token is refused, and shows\nthe link as [`LinkState::Unlinked`].",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unlinked"
+      ],
+      "type": "object"
+    },
+    "MeshUnlinkedParams": {
+      "description": "Params of [`MESH_UNLINKED`]: none, as the link is the caller's own.",
+      "type": "object"
+    },
+    "MeshUnlinkedResponse": {
+      "description": "Result of [`MESH_UNLINKED`]. Protocol minors may add optional fields.",
+      "properties": {
+        "unlinked": {
+          "description": "This machine forgot the caller. `false` when it had already, which\nis no error, so word of an unlink may be sent again.",
           "type": "boolean"
         }
       },
@@ -23255,6 +23356,14 @@
         "$ref": "#/$defs/MeshGrantResponse"
       }
     },
+    "rho/mesh/grant/report": {
+      "params": {
+        "$ref": "#/$defs/MeshGrantReportParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshGrantReportResponse"
+      }
+    },
     "rho/mesh/grant/set": {
       "params": {
         "$ref": "#/$defs/MeshGrantSetParams"
@@ -23295,6 +23404,14 @@
         "$ref": "#/$defs/MeshListenResponse"
       }
     },
+    "rho/mesh/ping": {
+      "params": {
+        "$ref": "#/$defs/MeshPingParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshPingResponse"
+      }
+    },
     "rho/mesh/rename": {
       "params": {
         "$ref": "#/$defs/MeshRenameParams"
@@ -23309,6 +23426,14 @@
       },
       "result": {
         "$ref": "#/$defs/MeshUnlinkResponse"
+      }
+    },
+    "rho/mesh/unlinked": {
+      "params": {
+        "$ref": "#/$defs/MeshUnlinkedParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshUnlinkedResponse"
       }
     },
     "rho/model/list": {

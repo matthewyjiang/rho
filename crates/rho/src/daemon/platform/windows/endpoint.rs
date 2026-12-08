@@ -21,6 +21,9 @@ const RESTART_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// daemon sees it leave.
 pub(crate) type Stream = CloseOnShutdown<NamedPipeClient>;
 
+/// A connection the daemon accepted: its end of the pipe.
+pub(crate) type Accepted = NamedPipeServer;
+
 /// The daemon's listening pipe.
 pub(in crate::daemon) struct Listener {
     /// `None` once the daemon stopped listening to restart.

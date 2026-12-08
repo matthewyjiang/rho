@@ -173,6 +173,14 @@ the token this machine reaches it with, where its bridge is, if it has one, and 
 
 A linked machine opens the WebSocket with the token it holds, as a device does, and the bridge relays its connection as that machine's: every `rho/hello` it sends carries `bridge_peer`, the machine's id and the name this machine calls it, as an agent's with no capability, replacing whatever it sent, so the daemon lets it control sessions alone, within what this machine lets it do ([Machines](/mesh#what-a-linked-machine-may-do-here)). Its requests run with this machine's environment, never one it sent. Within 5 seconds of an unlink the bridge stops taking the machine's requests, and it closes its connections with `Policy`, within 6 seconds in all, as it does a revoked device's. The device list shows a linked machine as a peer, connected while its connection is open.
 
+A linked machine that keeps its link up with this one ([Machines](/mesh#staying-connected)) first asks which daemon the bridge serves, with no token, at the address whose last path segment is `machine`:
+
+```http
+GET /machine HTTP/1.1
+```
+
+A `200` answers `{"id": "67e55044-…", "version": "3.16.0"}`, this machine's daemon id and the bridge's rho. Only once that is the machine it linked with does it send its token. It then opens `/ws`, and also `/peer`, a WebSocket with the same token on which the roles flip: the bridge hands it to this machine's daemon as a connection on which the daemon sends the requests and the linked machine answers them. Only a linked machine's token opens `/peer`; a device's gets `403`. It closes on an unlink as `/ws` does. A proxy in front of the bridge routes `/machine` and `/peer` beside `/ws`; without them, the linked machine shows this one as needing an update.
+
 ## Undoing it
 
 ```bash

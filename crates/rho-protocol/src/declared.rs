@@ -237,13 +237,19 @@ const NEEDS_ANSWER: &[&str] = &[
 ];
 
 /// The methods a linked machine's connection may call, in name order: session
-/// control, as the `sessions` tool makes it, and what it reads. No terminal,
+/// control, as the `sessions` tool makes it, what it reads, and what keeps
+/// the link itself. No terminal,
 /// file, setting, secret, pairing or sync: a link lets another machine run
 /// and talk to sessions here, nothing more. The calls that start or drive a
 /// session run through [`crate::LinkedService`], which holds each to the
 /// link's grant here; the rest read.
 const FOR_LINKED_MACHINES: &[&str] = &[
     JOB_LIST,
+    // What two linked machines say to each other over their live link,
+    // each about the link to the caller alone.
+    MESH_GRANT_REPORT,
+    MESH_PING,
+    MESH_UNLINKED,
     // The `sessions` tool picks a new session's model from the list.
     MODEL_LIST,
     SESSION_ANSWER_QUESTION,

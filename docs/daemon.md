@@ -29,6 +29,8 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 
 `rho daemon status` also names the machine the daemon runs on, as `machine  workstation (<id>)`; `--json` reports it as `identity`, `{id, name}`. The id is made the first time a daemon starts in your rho home and kept in `~/.rho/daemon/identity.json`, so it stays the same across restarts, updates and a renamed host. The name is the host name up to its first dot, unless you rename the machine with `rho machines rename`, which saves it in that file. A daemon that can't read the file doesn't start; move the file aside and the next start makes a new id. A rho home copied to another machine brings that file along: delete the copy's `daemon/identity.json` before its first start there, so the two machines get different ids.
 
+A daemon keeps a connection up with each machine linked with it, dialing the other's bridge whenever the two aren't connected, and takes the connections a linked machine dials through its own bridge ([Staying connected](/mesh#staying-connected)). Its log says when each linked machine comes online and goes offline. The bridge hands the daemon each connection a linked machine dialed with a key the daemon mints each time it starts, in `daemon/reverse.key` in the rho home.
+
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
 ## The TUI {#daemon-backed-tui}

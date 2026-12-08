@@ -36,7 +36,7 @@ use tokio_tungstenite::{
     },
 };
 
-use rho_protocol::PairResponse;
+use rho_protocol::{DaemonIdentity, PairResponse};
 use rho_providers::credentials::MemoryCredentialStore;
 use tempfile::TempDir;
 
@@ -228,6 +228,10 @@ impl DaemonConnector for InMemoryConnector {
             });
             Ok(client_side)
         })
+    }
+
+    fn connect_reverse(&self, _: DaemonIdentity) -> BoxFuture<anyhow::Result<Self::Stream>> {
+        Box::pin(async { anyhow::bail!("the test daemon takes no reverse channels") })
     }
 }
 

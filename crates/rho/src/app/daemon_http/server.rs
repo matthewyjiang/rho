@@ -1,7 +1,9 @@
 //! HTTP/1.1 + WebSocket server for `rho daemon serve --http`: `GET /ws`;
 //! `POST /pair`, where a new device redeems a pairing code
-//! ([`super::redeem`]); and `POST /link` and `POST /link/finish`, where
-//! another machine links with this one ([`super::link_redeem`]).
+//! ([`super::redeem`]); `POST /link` and `POST /link/finish`, where
+//! another machine links with this one ([`super::link_redeem`]); and
+//! `GET /machine` and `GET /peer`, where a linked machine keeps its link
+//! with this one ([`super::peer`]).
 
 use std::{
     convert::Infallible, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration,
@@ -16,7 +18,7 @@ use hyper_util::rt::TokioIo;
 use rho_protocol::{ClientEnvironment, DaemonIdentity};
 use serde_json::{Map, Value};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::TcpListener,
 };
 use tokio_tungstenite::tungstenite::{
@@ -26,7 +28,8 @@ use tokio_tungstenite::tungstenite::{
 
 use super::{
     bridge::{close_frame, relay_websocket},
-    bridge::{Opener, Relayed},
+    bridge::{Flow, Opener, Relayed},
+    peer::{serve_machine, MACHINE_ENDPOINT, PEER_ENDPOINT},
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
@@ -84,6 +87,11 @@ pub(super) trait DaemonConnector: Send + Sync + 'static {
     type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
 
     fn connect(&self) -> BoxFuture<anyhow::Result<Self::Stream>>;
+
+    /// A fresh stream to the local daemon that opened as a reverse channel
+    /// to linked machine `peer` (`crate::daemon::reverse`), on which the
+    /// daemon is the client.
+    fn connect_reverse(&self, peer: DaemonIdentity) -> BoxFuture<anyhow::Result<Self::Stream>>;
 }
 
 /// How the HTTP server loads the active bearer token set: on each upgrade,
@@ -262,6 +270,30 @@ impl DaemonConnector for LocalDaemonConnector {
         Box::pin(crate::app::daemon_cli::connect_raw_or_start(
             self.executable.clone(),
         ))
+    }
+
+    fn connect_reverse(&self, peer: DaemonIdentity) -> BoxFuture<anyhow::Result<Self::Stream>> {
+        let connected = self.connect();
+        Box::pin(async move {
+            let mut stream = connected.await?;
+            // Read once the daemon is reached, as it mints its key when it
+            // binds.
+            let key = tokio::task::spawn_blocking(|| {
+                let paths = crate::daemon::DaemonPaths::of_this_process()?;
+                crate::daemon::reverse::ReverseKey::read(&paths.reverse_key).with_context(|| {
+                    format!(
+                        "could not read the daemon's reverse channel key at {}",
+                        paths.reverse_key.display()
+                    )
+                })
+            })
+            .await??;
+            stream
+                .write_all(&crate::daemon::reverse::opening(&key, &peer))
+                .await
+                .context("could not hand the daemon a reverse channel")?;
+            Ok(stream)
+        })
     }
 }
 
@@ -465,6 +497,10 @@ enum Route {
     Link,
     /// `POST /link/finish`, with the token `POST /link` handed out.
     LinkFinish,
+    /// `GET /machine`, without one.
+    Machine,
+    /// `GET /peer`, with a linked machine's token.
+    Peer,
 }
 
 impl Route {
@@ -474,6 +510,8 @@ impl Route {
             PAIR_ENDPOINT => Some(Self::Pair),
             LINK_ENDPOINT => Some(Self::Link),
             LINK_FINISH_ENDPOINT => Some(Self::LinkFinish),
+            MACHINE_ENDPOINT => Some(Self::Machine),
+            PEER_ENDPOINT => Some(Self::Peer),
             _ => None,
         }
     }
@@ -481,7 +519,7 @@ impl Route {
     /// refusals.
     fn is_redeem(self) -> bool {
         match self {
-            Self::WebSocket => false,
+            Self::WebSocket | Self::Machine | Self::Peer => false,
             Self::Pair | Self::Link | Self::LinkFinish => true,
         }
     }
@@ -504,13 +542,19 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         return refusal(status, reason);
     }
     // Served without a device's token: a new device or machine has none
-    // yet, and a link's finish brings a linked machine's own.
-    match route {
+    // yet, a link's finish brings a linked machine's own, and which daemon
+    // this is is asked before any token is sent.
+    // A WebSocket's far end asks, but on `/peer`, where it answers.
+    let flow = match route {
         Route::Pair => return state.redeemer.serve(request, peer).await,
         Route::Link => return state.redeemer.serve_link(request, peer).await,
         Route::LinkFinish => return state.redeemer.serve_link_finish(request, peer).await,
-        Route::WebSocket => {}
-    }
+        Route::Machine => {
+            return serve_machine(state.redeemer.state_dir.clone(), request.method()).await
+        }
+        Route::WebSocket => Flow::Asks,
+        Route::Peer => Flow::Answers,
+    };
     let Some(presented) = bearer_token(&request) else {
         return unauthorized("missing bearer token");
     };
@@ -542,6 +586,17 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
             }
         },
     };
+    // The linked machine a `/peer` hands this daemon a reverse channel to.
+    let reverse_to = match (flow, &opener) {
+        (Flow::Asks, _) => None,
+        (Flow::Answers, Opener::Machine(machine)) => Some(machine.clone()),
+        (Flow::Answers, Opener::Device(_)) => {
+            return refusal(
+                StatusCode::FORBIDDEN,
+                "only a linked machine opens /peer; a device's token opens /ws",
+            )
+        }
+    };
     if request.method() != Method::GET {
         let mut response = refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
         response
@@ -552,7 +607,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     let Some(ws_key) = validate_websocket_upgrade(&request) else {
         let mut response = refusal(
             StatusCode::UPGRADE_REQUIRED,
-            "WebSocket upgrade required on /ws",
+            &format!("WebSocket upgrade required on {}", request.uri().path()),
         );
         response.headers_mut().insert(
             header::UPGRADE,
@@ -564,7 +619,11 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         );
         return response;
     };
-    let daemon_stream = match state.connector.connect().await {
+    let connected = match reverse_to {
+        None => state.connector.connect().await,
+        Some(machine) => state.connector.connect_reverse(machine).await,
+    };
+    let daemon_stream = match connected {
         Ok(stream) => stream,
         Err(error) => {
             eprintln!("rho daemon serve: could not reach the rho daemon: {error:#}");
@@ -590,6 +649,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
                 let relayed = Relayed {
                     host_env: &state.host_env,
                     opener: &opener,
+                    flow,
                 };
                 relay_websocket(
                     TokioIo::new(upgraded),

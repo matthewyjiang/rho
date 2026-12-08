@@ -43,7 +43,12 @@ impl InProcessSpawner {
         let bound = server::bind(paths, lock)?;
         let host = StubHost::new(&self.shutdown);
         let shutdown = self.shutdown.clone();
-        let served = tokio::spawn(async move { bound.serve(host, shutdown).await.release() });
+        let served = tokio::spawn(async move {
+            bound
+                .serve(host, shutdown, std::sync::Arc::new(|_, _| {}))
+                .await
+                .release()
+        });
         self.servers.lock().unwrap().push(served);
         Ok(())
     }

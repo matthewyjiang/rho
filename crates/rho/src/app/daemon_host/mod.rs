@@ -252,6 +252,14 @@ impl DaemonHost {
         }
     }
 
+    /// The links to other machines this daemon keeps up: run `keep_up`
+    /// beside the daemon, and hand it the bridge's reverse channels.
+    pub(super) fn links(&self) -> &crate::app::mesh::supervisor::Links {
+        self.machine
+            .links()
+            .expect("a daemon's machine keeps its links")
+    }
+
     /// Starts the daemon's stop: refuses new sessions and prompts, detaches
     /// every attached client as `daemon_stopping`, then requests the
     /// transport's `shutdown`, which closes the connections, each told how
