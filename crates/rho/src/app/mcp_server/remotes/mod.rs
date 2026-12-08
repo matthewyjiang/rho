@@ -81,6 +81,8 @@ pub(crate) fn control_lasts(error: &ControlError) -> Lasts {
         ControlError::UnknownSession(_)
         | ControlError::Invalid(_)
         | ControlError::NotSteerable(_)
+        // A person's prompt to either session starts the count over.
+        | ControlError::PeerConversationLimit { .. }
         | ControlError::Daemon(_) => Lasts::ForNow,
     }
 }

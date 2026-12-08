@@ -195,6 +195,7 @@ impl PromptKeys {
             continues_after_restart: _,
             starter: _,
             report: _,
+            prompter: _,
         }) = job.turn.clone()
         {
             // A saved row names the turn's message as well as the record.
@@ -212,6 +213,15 @@ impl PromptKeys {
             .get(digest)
             .filter(|sent| !matches!(*sent.start.borrow(), PromptStart::Ended(_)))
             .cloned()
+    }
+
+    /// [`Self::sent_before`] for a prompt of `session` naming `key`.
+    pub(super) fn sent_with(
+        &self,
+        session: &SessionId,
+        key: &IdempotencyKey,
+    ) -> Option<SentBefore> {
+        self.sent_before(&KeyDigest::of(session, key))
     }
 
     /// The prompt naming `digest` started the turn `sent`.

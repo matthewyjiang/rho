@@ -25,9 +25,10 @@ use super::{
     being_deleted, ended_early,
     engine::Engine,
     grant, marks,
+    peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
-    stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions, TurnKind,
-    TurnLimit, TurnSlot, TurnTask,
+    reopen, stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions,
+    TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
     app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
@@ -154,10 +155,16 @@ impl Sessions {
         };
         // Only session control names a sender: a person's prompt is theirs,
         // whatever it says.
-        let mut written_by = match sender {
-            marks::Sender::SessionControl => from.and_then(|from| self.sent_by(from)),
+        let from = match sender {
+            marks::Sender::SessionControl => from,
             marks::Sender::Person => None,
         };
+        // The session whose turn sends the prompt, whose hops it may count
+        // (see `peer_hops`).
+        let prompter = from
+            .as_ref()
+            .and_then(|from| reopen::parse_session(from).ok());
+        let mut written_by = from.and_then(|from| self.sent_by(from));
         // Refused before a turn starts, rather than failing it.
         let attaches = params
             .content
@@ -173,10 +180,22 @@ impl Sessions {
                         if attaches {
                             session.require(SessionCapability::Attachments)?;
                         }
+                        // Checked and counted under the prompted session's
+                        // turn lock, so its prompts count one at a time. A
+                        // prompt sent again starts nothing, so counts nothing.
+                        let sent_again = key
+                            .as_ref()
+                            .is_some_and(|key| turn.keys.sent_with(&session.id, key).is_some());
+                        let tally = if sent_again {
+                            Tally::Untracked
+                        } else {
+                            self.tally(sender, prompter.as_ref(), session)?
+                        };
                         let limit = params.timeout_ms.map(TurnLimit::starting_now);
                         let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
                         if let Entered::Started(_) = &entered {
                             session.show_until_titled(&params.content);
+                            tally.record(&self.jobs, session);
                         }
                         Ok(entered)
                     },
@@ -228,8 +247,11 @@ impl Sessions {
         let Some(session) = self.loaded_session(&params.session).await? else {
             return Ok(SessionPromptSentResponse::new(None));
         };
-        let digest = KeyDigest::of(&session.id, &params.idempotency_key);
-        let Some(sent) = session.turn().keys.sent_before(&digest) else {
+        let sent = session
+            .turn()
+            .keys
+            .sent_with(&session.id, &params.idempotency_key);
+        let Some(sent) = sent else {
             return Ok(SessionPromptSentResponse::new(None));
         };
         match self.answer_prompt(sent, /*sent_again*/ true).await {
@@ -349,8 +371,10 @@ impl Sessions {
                 // A turn takes the session's results, so whatever gave up
                 // waking it for them looks again once this turn ends.
                 session.rearm_wake();
-                // What the turn owes, and whom (see `peer_wake`).
+                // What the turn owes, and whom (see `peer_wake`), and that
+                // it heard from nobody yet (see `peer_hops`).
                 self.owe_for_turn(session, &id, key.as_ref());
+                session.peer_wake.turn_began();
                 (budget, grant)
             }
             Err(StartTurnError::Busy) => match turn.kind {

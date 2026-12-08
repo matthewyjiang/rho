@@ -239,3 +239,100 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
         assert_eq!((stops, word), (expected_stops, expected_word), "{name}");
     }
 }
+
+// Covers: a turn of a session that reports to its starter, which another
+// session prompted, owes that prompter the notice of its end beside its
+// starter's: the starter's reads as the report the turn made, the
+// prompter's never does, a turn that answered without a report still owes
+// the prompter, each is kept across daemons until its own notice is
+// delivered, and a delivery to one leaves the other owed. A miss loses the
+// prompter's notice across a restart, shows it a report meant for the
+// starter, or tells one of them twice.
+// Owner: daemon job registry, what a turn owes its prompter.
+#[test]
+fn a_prompters_notice_is_kept_beside_the_starters_until_each_is_delivered() {
+    use crate::app::starter_report::ReportKind;
+    #[derive(Clone, Copy, Debug)]
+    enum To {
+        Starter,
+        Prompter,
+    }
+    // What the turn's end owes its starter, which notices are delivered,
+    // and then what the starter and the prompter still have to be told:
+    // the report each would read, or `None` for nothing owed.
+    let reported = StarterNotice::Owed {
+        report: Some(ReportKind::Done),
+    };
+    let cases = [
+        (
+            "a report",
+            reported,
+            vec![],
+            (Some(Some(ReportKind::Done)), Some(None)),
+        ),
+        (
+            "an answer without one",
+            StarterNotice::Nothing,
+            vec![],
+            (None, Some(None)),
+        ),
+        (
+            "the prompter's delivered",
+            reported,
+            vec![To::Prompter],
+            (Some(Some(ReportKind::Done)), None),
+        ),
+        (
+            "the starter's delivered",
+            reported,
+            vec![To::Starter],
+            (None, Some(None)),
+        ),
+        (
+            "both delivered",
+            reported,
+            vec![To::Starter, To::Prompter],
+            (None, None),
+        ),
+    ];
+
+    for (name, notice, delivered, expected) in cases {
+        let home = TempDir::new().unwrap();
+        let open = || JobRegistry::open(JobStore::open(home.path()).unwrap());
+        let (starter, prompter) = (
+            Addressed::Here(rho_sdk::SessionId::new()),
+            Addressed::Here(rho_sdk::SessionId::new()),
+        );
+        let job = JobRecord::new_session(
+            JobId::generate(),
+            PathBuf::from("/work"),
+            rho_sdk::SessionId::new(),
+        );
+        let id = job.id.clone();
+        let registry = open();
+        registry.register(job).unwrap();
+        let record = TurnRecord::starting(/*key*/ None);
+        let turn = record.id.clone();
+        registry
+            .start_turn(&id, record, CallerContext::ROOT)
+            .unwrap();
+        registry.owe_starter(&id, &turn, &starter);
+        registry.owe_prompter(&id, &turn, &prompter);
+        registry
+            .end_turn(&id, TurnEnd::Completed, None, notice, WordChange::Keep)
+            .unwrap();
+        for to in delivered {
+            let starter = match to {
+                To::Starter => starter.clone(),
+                To::Prompter => prompter.clone(),
+            };
+            let turn = turn.clone();
+            registry.delivered(&id, &Delivered::End { turn, starter });
+        }
+        drop(registry);
+        let registry = open();
+        let owed = |session: &Addressed| registry.untold_end(&id, session).map(|end| end.report);
+
+        assert_eq!((owed(&starter), owed(&prompter)), expected, "{name}");
+    }
+}

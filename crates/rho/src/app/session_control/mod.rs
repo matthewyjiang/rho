@@ -129,6 +129,11 @@ pub(crate) enum ControlError {
     /// it is starting, ending, or running a command.
     #[error("session {0} has no running turn to steer; `prompt` starts one")]
     NotSteerable(SessionId),
+    /// The daemon refused a prompt that would take a peer conversation past
+    /// its budget; `message` names the sessions, the limit, the hops asked
+    /// and the setting.
+    #[error("could not prompt {session}: {message}")]
+    PeerConversationLimit { session: SessionId, message: String },
     #[error(transparent)]
     Daemon(#[from] DaemonError),
 }
@@ -143,7 +148,11 @@ impl ControlError {
             Self::Daemon(DaemonError::Request(ClientError::Rpc { error, .. })) => {
                 error.code == rho_protocol::ErrorCode::SessionNotFound.code()
             }
-            Self::Refused(_) | Self::Invalid(_) | Self::NotSteerable(_) | Self::Daemon(_) => false,
+            Self::Refused(_)
+            | Self::Invalid(_)
+            | Self::NotSteerable(_)
+            | Self::PeerConversationLimit { .. }
+            | Self::Daemon(_) => false,
         }
     }
 }
@@ -603,7 +612,20 @@ impl SessionControl {
             idempotency_key: registration.as_ref().map(Registration::key),
         });
         query.from = caller.session.clone();
-        self.daemon.request::<SessionPromptQueried>(&query).await?;
+        self.daemon
+            .request::<SessionPromptQueried>(&query)
+            .await
+            .map_err(|error| match &error {
+                DaemonError::Request(ClientError::Rpc { error: rpc, .. })
+                    if rpc.code == rho_protocol::ErrorCode::PeerConversationLimit.code() =>
+                {
+                    ControlError::PeerConversationLimit {
+                        session: session.clone(),
+                        message: rpc.message.clone(),
+                    }
+                }
+                _ => error.into(),
+            })?;
         drop(registration);
         self.driven
             .lock()

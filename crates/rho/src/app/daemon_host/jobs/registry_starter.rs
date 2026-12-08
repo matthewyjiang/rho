@@ -182,6 +182,45 @@ impl JobRegistry {
         }
     }
 
+    /// Records that job `id`'s turn `turn`, of a session that reports to
+    /// another, owes session `prompter`, whose call started it, the notice
+    /// of its end too (see `sessions/peer_wake.rs`). Does nothing once
+    /// another turn started.
+    pub(in crate::app::daemon_host) fn owe_prompter(
+        &self,
+        id: &JobId,
+        turn: &rho_protocol::TurnId,
+        prompter: &Addressed,
+    ) {
+        let mut jobs = self.lock();
+        if let Some(record) = jobs.get_mut(id) {
+            let current = record.turn.as_mut();
+            if let Some(turn) = current.filter(|current| current.id == *turn) {
+                turn.prompter = Some(prompter.clone());
+                persist(&self.store, record);
+            }
+        }
+    }
+
+    /// Job `id`'s turn `turn` ended before it began, and its prompt's
+    /// answer told the session that prompted it so: the turn owes that
+    /// session no notice.
+    pub(in crate::app::daemon_host) fn forget_prompter(
+        &self,
+        id: &JobId,
+        turn: &rho_protocol::TurnId,
+    ) {
+        let mut jobs = self.lock();
+        if let Some(record) = jobs.get_mut(id) {
+            let current = record.turn.as_mut();
+            if let Some(turn) = current.filter(|current| current.id == *turn) {
+                if turn.prompter.take().is_some() {
+                    persist(&self.store, record);
+                }
+            }
+        }
+    }
+
     /// Records that job `id`'s session, which reports to `starter`, owes it
     /// a report: `starter` just asked it for work.
     pub(in crate::app::daemon_host) fn owe_word(&self, id: &JobId, starter: &Addressed) {
@@ -266,12 +305,20 @@ impl JobRegistry {
             return;
         };
         let changed = match delivered {
-            Delivered::End { turn, starter } => record
-                .turn
-                .as_mut()
-                .filter(|ended| ended.id == *turn && ended.starter.as_ref() == Some(starter))
-                .map(|ended| ended.starter = None)
-                .is_some(),
+            Delivered::End { turn, starter } => {
+                let ended = record.turn.as_mut().filter(|ended| ended.id == *turn);
+                ended.is_some_and(|ended| match owed_as(ended, starter) {
+                    Some(OwedAs::Starter) => {
+                        ended.starter = None;
+                        true
+                    }
+                    Some(OwedAs::Prompter) => {
+                        ended.prompter = None;
+                        true
+                    }
+                    None => false,
+                })
+            }
             Delivered::Stopped { starter } => {
                 let stopped = record.word.as_ref().is_some_and(|owed| {
                     owed.starter == *starter && matches!(owed.word, Word::Stopped { .. })
@@ -300,15 +347,11 @@ impl JobRegistry {
         let Some(record) = jobs.get(id) else {
             return Owing::Nothing;
         };
-        let owes = record
-            .turn
-            .as_ref()
-            .is_some_and(|turn| turn.starter.as_ref() == Some(starter));
-        if !owes {
+        let Some(owed) = record.turn.as_ref().and_then(|turn| owed_as(turn, starter)) else {
             return Owing::Nothing;
-        }
+        };
         if record.state.in_progress() {
-            return Owing::Running;
+            return Owing::Running(owed);
         }
         match untold(id, record, starter) {
             Some(untold) => Owing::Ended(untold),
@@ -378,10 +421,33 @@ impl StarterNotice {
 /// [`JobRegistry::owing`]).
 pub(in crate::app::daemon_host) enum Owing {
     Nothing,
-    /// The turn runs, and tells of its end as it ends.
-    Running,
+    /// The turn runs, and tells of its end as it ends, to the session owed
+    /// as this says.
+    Running(OwedAs),
     /// The turn ended, and `starter` has yet to take its end.
     Ended(UntoldEnd),
+}
+
+/// How a turn owes a session the notice of its end (see [`Owing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum OwedAs {
+    /// As the session whose call started it, or, for a session that reports
+    /// to its starter, as that starter, who reads what it reported.
+    Starter,
+    /// As the session whose call started a turn of a session that reports
+    /// to another: it hears how the turn ended, never a report.
+    Prompter,
+}
+
+/// How `turn` owes `session` the notice of its end, if it owes it one.
+fn owed_as(turn: &TurnRecord, session: &Addressed) -> Option<OwedAs> {
+    if turn.starter.as_ref() == Some(session) {
+        Some(OwedAs::Starter)
+    } else if turn.prompter.as_ref() == Some(session) {
+        Some(OwedAs::Prompter)
+    } else {
+        None
+    }
 }
 
 /// Job `id`'s last turn's end, `record`'s, if `starter` has yet to take
@@ -393,9 +459,10 @@ fn untold(id: &JobId, record: &JobRecord, starter: &Addressed) -> Option<UntoldE
     let (JobState::Ended(end), Some(turn)) = (&record.state, record.turn.as_ref()) else {
         return None;
     };
-    if turn.starter.as_ref() != Some(starter) {
-        return None;
-    }
+    let report = match owed_as(turn, starter)? {
+        OwedAs::Starter => turn.report,
+        OwedAs::Prompter => None,
+    };
     Some(UntoldEnd {
         job: id.clone(),
         turn: turn.id.clone(),
@@ -403,7 +470,7 @@ fn untold(id: &JobId, record: &JobRecord, starter: &Addressed) -> Option<UntoldE
         title: record.title.clone(),
         end: end.clone(),
         outcome: record.outcome.clone(),
-        report: turn.report,
+        report,
     })
 }
 
