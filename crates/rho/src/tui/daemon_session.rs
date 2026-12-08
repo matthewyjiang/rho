@@ -603,7 +603,9 @@ impl DaemonSession {
                 return;
             };
             match next {
-                Some(Routed::Event { seq, event, origin }) => {
+                Some(Routed::Event {
+                    seq, event, origin, ..
+                }) => {
                     let part = attachment.position.observe(seq);
                     match &event {
                         rho_protocol::SessionEvent::TitleChanged { .. } => attachment.saved = true,

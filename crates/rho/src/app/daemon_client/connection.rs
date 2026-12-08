@@ -23,7 +23,7 @@ use std::{
 
 use rho_protocol::{
     methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
-    DaemonInfo, DaemonNotification, DetachReason, JobChangedParams, LoginId, LoginOutcome,
+    DaemonInfo, DaemonNotification, DetachReason, EntryId, JobChangedParams, LoginId, LoginOutcome,
     LoginPrompt, MessageOrigin, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent,
     SessionId,
 };
@@ -48,11 +48,13 @@ pub(crate) enum DaemonError {
 
 /// What the router reads for a session.
 pub(crate) enum Routed {
-    /// One event of the session's stream, with its sequence number and,
-    /// for a user message the person did not write, who did.
+    /// One event of the session's stream, with its sequence number, the
+    /// saved entry the stream showed everything up to as of it, when it
+    /// says so, and, for a user message the person did not write, who did.
     Event {
         seq: Seq,
         event: SessionEvent,
+        after_entry: Option<EntryId>,
         origin: Option<MessageOrigin>,
     },
     /// The daemon ended the session's attachment.
@@ -389,6 +391,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
             Routed::Event {
                 seq: params.seq,
                 event: params.event,
+                after_entry: None,
                 origin: None,
             },
         ),
@@ -397,6 +400,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
             Routed::Event {
                 seq: envelope.params.seq,
                 event: envelope.params.event,
+                after_entry: envelope.after_entry,
                 origin: envelope.origin,
             },
         ),
