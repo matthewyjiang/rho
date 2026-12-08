@@ -8,7 +8,7 @@ use rho_protocol::{
 
 use super::{detail_line, shown, PeerEvent, PeerNotice, PeerTurnEnd};
 use crate::{
-    app::{mesh::received::Unlinker, starter_report::ReportKind},
+    app::{mesh::store::Unlinker, starter_report::ReportKind},
     subagent::format_elapsed_secs,
 };
 
@@ -42,8 +42,7 @@ impl PeerNotice {
                 state: "waiting_for_input",
                 said: format!(
                     ", for an answer to \"{}\" (input request {request}{}; it may have been \
-                     answered since; if you don't answer it this turn, it goes up to the \
-                     session that started you if you report to one, else to the user)",
+                     answered since; {})",
                     detail_line(ask),
                     passed_up
                         .as_ref()
@@ -51,6 +50,16 @@ impl PeerNotice {
                             ", passed up to you by session {}, which left it unanswered",
                             shown(&passed.by)
                         )),
+                    match &self.from {
+                        // A question of another machine's is never passed up.
+                        Some(from) => format!(
+                            "if you don't answer it, it waits for the user on {}",
+                            from.name
+                        ),
+                        None => "if you don't answer it this turn, it goes up to the session \
+                                 that started you if you report to one, else to the user"
+                            .to_owned(),
+                    },
                 ),
                 label: "Waiting for an answer",
                 tone: Warning,

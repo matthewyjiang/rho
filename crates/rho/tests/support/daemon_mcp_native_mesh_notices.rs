@@ -7,9 +7,10 @@
 //! A session on `a` that owes a turn on `b` a notice stays at work until
 //! it hears it, as one does for a turn here, so each step reads what
 //! happened from the daemons rather than from the calling turn's answer.
-//! Each turn on `b` blocks until the test lets it end. Each test waits until `b` owes `a` nothing and `a` keeps nothing it has
-//! yet to tell before it counts what a session heard, so a notice told
-//! twice would show.
+//! Each turn on `b` blocks until the test lets it end. Each test waits
+//! until `b` owes `a` nothing and `a` keeps nothing it has yet to tell
+//! before it counts what a session heard, so a notice told twice would
+//! show.
 
 use std::time::Duration;
 
@@ -134,9 +135,14 @@ fn state_file(sandbox: &Sandbox, name: &str) -> Value {
 
 /// How many notices `b` owes `a`.
 fn owed(linked: &Linked) -> usize {
-    state_file(&linked.b, "mesh-outbox.json")[linked.a_id.id.as_str()]["pending"]
-        .as_array()
-        .map_or(0, Vec::len)
+    let outbox = state_file(&linked.b, "mesh-outbox.json");
+    if outbox.is_null() {
+        return 0;
+    }
+    let machines = outbox.as_object().expect("the outbox keeps machines");
+    machines.get(linked.a_id.id.as_str()).map_or(0, |owed| {
+        owed["pending"].as_array().expect("the notices owed").len()
+    })
 }
 
 /// Waits until `b` owes `a` no notice and `a` keeps none it has yet to
@@ -145,9 +151,11 @@ async fn drained(linked: &Linked) {
     linked
         .a
         .poll_until("every notice told", async || {
-            let kept = state_file(&linked.a, "mesh-received.json")["kept"]
-                .as_array()
-                .map_or(0, Vec::len);
+            let received = state_file(&linked.a, "mesh-received.json");
+            let kept = match received.is_null() {
+                true => 0,
+                false => received["kept"].as_array().expect("the notices kept").len(),
+            };
             (owed(linked) == 0 && kept == 0).then_some(())
         })
         .await;
@@ -400,6 +408,51 @@ async fn a_restart_of_the_other_machine_tells_the_starter_its_turn_was_interrupt
                 "interrupted, as the daemon stopped".to_owned()
             )],
             JobState::Interrupted
+        ),
+        "{}",
+        logs(&linked)
+    );
+}
+
+// Covers: a session on `a` prompts a session of `b`'s whose client takes
+// the daemon's turns, and `b`'s daemon restarts in place mid-turn: the
+// turn continues once that client attaches again, and the session on `a`
+// hears once how the continued turn ended, never that it was interrupted.
+// Owner: daemon notices across linked machines (a restart in place there),
+// through the native tool and two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_continued_after_the_other_machines_restart_tells_its_real_end_once() {
+    let mut linked = Linked::start(rho_protocol::LinkGrant::default()).await;
+    let lead = session_on_a(&linked).await;
+    let worker = linked
+        .b
+        .new_session_with_setup(&linked.b_client, taking_turns())
+        .await;
+    let qualified = SessionId::new(format!("b:{worker}"));
+    // Its continuing turn, the session's second input, answers at once.
+    let prompt = script(&[vec![blocked("go")]]);
+    call_as(
+        &linked,
+        &lead,
+        json!({"action": "prompt", "session": qualified, "prompt": prompt}),
+    )
+    .await;
+    running_on_b(&linked, &qualified).await;
+
+    linked.b_client = restart(&linked.b).await;
+    attach_taking_turns(&linked.b, &linked.b_client, &worker).await;
+    let notices = heard(&linked, &lead, 1).await;
+
+    assert_eq!(
+        (
+            notices,
+            settled_job(&linked.b, &linked.b_client, &worker)
+                .await
+                .state
+        ),
+        (
+            vec![(qualified.to_string(), "completed".to_owned())],
+            JobState::Completed
         ),
         "{}",
         logs(&linked)

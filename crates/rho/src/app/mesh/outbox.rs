@@ -26,19 +26,19 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
-use anyhow::Context;
 use rho_protocol::{
     methods::MeshNotices, Client, ClientError, DaemonId, MeshNotice, MeshNoticeEvent,
     MeshNoticesParams, SessionId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
+
+use super::state_file;
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "mesh-outbox.json";
@@ -126,7 +126,7 @@ impl Outbox {
     /// notices it held are lost, and the next turns' are kept anew.
     pub(crate) fn load(state_dir: &Path) -> Self {
         let path = state_dir.join(FILE);
-        let boxes = match read(&path) {
+        let boxes = match state_file::read(&path, "the notices owed to machines") {
             Ok(boxes) => boxes,
             Err(error) => {
                 tracing::warn!(
@@ -247,7 +247,14 @@ impl Outbox {
             let seq = notice.seq;
             let params = MeshNoticesParams::new(vec![notice]);
             match tokio::time::timeout(SEND_TIMEOUT, client.request::<MeshNotices>(&params)).await {
-                // Kept there, as an answer says even of one it kept before.
+                // Kept there, as an answer says even of one it kept before,
+                // unless it took a later number already: the two are out of
+                // step, as after this file was lost, and the notices still
+                // owed go again past it.
+                Ok(Ok(answer)) if answer.through > seq => {
+                    self.renumber(&machine, answer.through);
+                    continue;
+                }
                 Ok(Ok(_)) => {
                     retry = MIN_RETRY;
                     self.kept(&machine, seq);
@@ -274,6 +281,23 @@ impl Outbox {
         first.ready.then(|| first.notice.clone())
     }
 
+    /// Numbers machine `machine`'s notices from past `through`, the highest
+    /// it took, which this machine's numbers fell behind.
+    fn renumber(&self, machine: &DaemonId, through: u64) {
+        let mut state = self.state();
+        let Some(peer) = state.boxes.get_mut(machine) else {
+            return;
+        };
+        for (seq, entry) in (through + 1..).zip(peer.pending.iter_mut()) {
+            entry.notice.seq = seq;
+        }
+        peer.next = through + 1 + peer.pending.len() as u64;
+        tracing::warn!(daemon = %machine, through, "a linked machine took later notices than this one owes it; numbering them past those");
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save the notices owed to a linked machine, numbered again");
+        }
+    }
+
     /// Machine `machine` kept its notices numbered through `through`.
     fn kept(&self, machine: &DaemonId, through: u64) {
         let mut state = self.state();
@@ -297,25 +321,8 @@ impl Outbox {
     /// Writes `state` to the file, under its lock, so writes land in
     /// order.
     fn save(&self, state: &State) -> anyhow::Result<()> {
-        write(&self.0.path, &state.boxes)
+        state_file::write(&self.0.path, &state.boxes)
     }
-}
-
-fn read(path: &Path) -> anyhow::Result<BTreeMap<DaemonId, PeerBox>> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("not the notices owed to machines"),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn write(path: &Path, boxes: &BTreeMap<DaemonId, PeerBox>) -> anyhow::Result<()> {
-    let dir = path.parent().context("the file has no directory")?;
-    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut staged, boxes)?;
-    staged.as_file().sync_all()?;
-    staged.persist(path)?;
-    Ok(())
 }
 
 #[cfg(test)]

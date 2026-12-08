@@ -509,7 +509,9 @@ impl SessionControl {
     /// peer-conversation budget here, where it is sent, and counted once
     /// that machine took it; a caller told of its turns expects the turn's
     /// notice before it is sent, and withdraws it should that machine not
-    /// start the turn (see `mesh::expected`).
+    /// start the turn (see `mesh::expected`), and this machine keeps that
+    /// the calling session asked it, so that notice is taken when it comes
+    /// (see `mesh::received`).
     async fn start_turn(
         &self,
         caller: &Caller,
@@ -525,6 +527,18 @@ impl SessionControl {
             _ => None,
         };
         let hop = remote_hop(caller, at, reached)?;
+        // That machine's notice of the turn's end is kept here only for a
+        // session that asked the turn of it (see `mesh::received`).
+        if let (Reached::Peer { reach, .. }, Some(from), Some(to)) =
+            (reached, &caller.session, at.address())
+        {
+            reach.received.prompting(from, &to).map_err(|error| {
+                ControlError::Invalid(format!(
+                    "could not prompt {}: could not keep that this session awaits its turn: {error:#}",
+                    at.shown()
+                ))
+            })?;
+        }
         let expecting = Expecting::new(caller, at, reached);
         let environment = reached.environment_for(caller);
         let mut query = SessionPromptQuery::from(SessionPromptParams {
@@ -767,23 +781,20 @@ struct Expecting {
 impl Expecting {
     /// What `caller` expects of the turn its prompt is about to start in
     /// the session `at` names, on `reached`: nothing for a session of this
-    /// machine's, for a caller not told of its turns, or for a turn it
-    /// expects already.
+    /// machine's, or for a caller not told of its turns.
     fn new(caller: &Caller, at: &Routed, reached: &Reached<'_>) -> Option<Self> {
         let (Reached::Peer { reach, .. }, Some(inbox), Some(starter), Some(address)) =
             (reached, &caller.told, &caller.session, at.address())
         else {
             return None;
         };
-        reach
-            .expected
-            .expect(starter, inbox, &address)
-            .then(|| Self {
-                reach,
-                starter: starter.clone(),
-                address,
-                started: false,
-            })
+        reach.expected.expect(starter, inbox, &address);
+        Some(Self {
+            reach,
+            starter: starter.clone(),
+            address,
+            started: false,
+        })
     }
 
     /// The turn started: the expectation stands until its notice comes.

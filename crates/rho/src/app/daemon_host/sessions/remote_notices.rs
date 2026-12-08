@@ -41,7 +41,8 @@ use crate::app::{
         children::Heard,
         outbox::{Outbox, Owed},
         reach::MeshReach,
-        received::{Kept, Told, Unlinker},
+        received::{Kept, Told},
+        store::Unlinker,
     },
     peer_sessions::{FromMachine, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt, Stop},
     starter_report::ReportKind,
@@ -76,7 +77,7 @@ impl LoadedSession {
     /// not. Clients still show each as the person's, as a request names its
     /// holder only by a session of this machine.
     pub(super) fn tell_remote_questions(&self, asked: &[(wire::InputRequestId, String)]) {
-        let Some(reach) = MeshReach::get() else {
+        let Some(reach) = MeshReach::get().filter(|_| !asked.is_empty()) else {
             return;
         };
         let Some(starter) = self.jobs.starter_of(&self.job) else {
@@ -150,12 +151,19 @@ impl Sessions {
                 "this daemon keeps no links to take notices on",
             )
         })?;
-        let (through, kept) = reach.received.take(machine, notices).map_err(|error| {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not keep {}'s notices: {error:#}", machine.name),
-            )
-        })?;
+        let started = |to: &wire::SessionId, about: &wire::SessionId| {
+            let address = SessionAddress::new(machine.id.clone(), about.clone());
+            reach.children.started_by(&address, to)
+        };
+        let (through, kept) = reach
+            .received
+            .take(machine, notices, started)
+            .map_err(|error| {
+                RpcError::new(
+                    ErrorCode::InternalError,
+                    format!("could not keep {}'s notices: {error:#}", machine.name),
+                )
+            })?;
         for kept in kept {
             if let Told::Event { event } = &kept.told {
                 let address = SessionAddress::new(machine.id.clone(), kept.about.clone());
@@ -197,7 +205,7 @@ impl Sessions {
             .children
             .detach(&machine.id)
             .into_iter()
-            .filter(|child| child.state.is_none_or(at_work))
+            .filter(|child| child.state.is_none_or(|state| !state.ended()))
             .map(|child| (child.parent, child.address, child.title))
             .collect();
         for (starter, address) in reach.expected.of_machine(&machine.id) {
@@ -412,19 +420,5 @@ fn heard_state(event: &MeshNoticeEvent) -> Option<JobState> {
         }
         MeshNoticeEvent::WaitingForInput { .. } => Some(JobState::WaitingForInput),
         _ => None,
-    }
-}
-
-/// Whether a session last heard of in `state` may still be at work.
-fn at_work(state: JobState) -> bool {
-    match state {
-        JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => true,
-        JobState::Completed
-        | JobState::Failed
-        | JobState::Cancelled
-        | JobState::TimedOut
-        | JobState::Interrupted => false,
-        // A state a newer daemon names: told, rather than left out.
-        _ => true,
     }
 }

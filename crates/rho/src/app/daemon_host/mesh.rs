@@ -61,8 +61,8 @@ use crate::{
             link::{self, reported_grant, LinkFailed, Redeeming},
             outbox::Outbox,
             reach::{HopCount, MeshReach, RemoteHops},
-            received::{Received, Unlinker},
-            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked},
+            received::Received,
+            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlinker},
             supervisor::{Gone, Links},
         },
     },
@@ -401,13 +401,20 @@ impl MeshService for Mesh {
     ) -> Result<MeshUnlinkedResponse, RpcError> {
         let peer = Self::calling_machine(&caller, rho_protocol::methods::MESH_UNLINKED)?.clone();
         let forgetting = peer.id.clone();
+        let linked =
+            off_workers(move || load_links().map(|links| links.find(forgetting.as_str()).is_ok()))
+                .await?;
+        // Told before the store forgets it, so the supervisor's next read of
+        // the links, which tells this machine unlinked any machine it finds
+        // gone, finds it told already.
+        if log_failure(&caller, "read the links", linked)? {
+            self.machine_gone(&peer, Unlinker::Peer);
+        }
+        let forgetting = peer.id.clone();
         let unlinked =
             off_workers(move || update_links(|links| Ok(links.unlink(forgetting.as_str()))))
                 .await?;
         let unlinked = log_failure(&caller, "forget a machine that unlinked this one", unlinked)?;
-        if unlinked {
-            self.machine_gone(&peer, Unlinker::Peer);
-        }
         // Not refreshed now: closing the link that carries this answer
         // could cut it off. The next read of the links, within STORE_POLL,
         // closes it, as the bridge refuses its token by then.
@@ -458,7 +465,13 @@ impl MeshService for Mesh {
     ) -> Result<MeshNoticesResponse, RpcError> {
         let peer = Self::calling_machine(&caller, rho_protocol::methods::MESH_NOTICES)?.clone();
         let sessions = self.sessions()?;
-        let taken = off_workers(move || sessions.receive_notices(&peer, params.notices)).await?;
+        // A machine forgotten as it unlinked this one keeps its connection
+        // until the next read of the links; its sessions are told no more.
+        let taken = off_workers(move || {
+            load_links()?.find(peer.id.as_str()).map_err(not_linked)?;
+            sessions.receive_notices(&peer, params.notices)
+        })
+        .await?;
         log_failure(&caller, "keep a linked machine's notices", taken).map(MeshNoticesResponse::new)
     }
 }

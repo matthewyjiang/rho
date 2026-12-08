@@ -24,5 +24,6 @@ pub(super) mod power;
 pub(crate) mod reach;
 pub(crate) mod received;
 pub(crate) mod routes;
+mod state_file;
 pub(super) mod store;
 pub(crate) mod supervisor;

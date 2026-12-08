@@ -641,15 +641,13 @@ impl LoadedSession {
         // it is told of none, as of no approval.
         questions.retain(|(id, _)| !inputs.is_user_only(*id));
         let owed = self.peer_wake.owed();
-        // Nor one it may not answer: it is another machine's, did not start
-        // this session, or may not act on sessions.
+        // Nor one it may not answer: it did not start this session, or may
+        // not act on sessions. One on another machine hears through its
+        // outbox instead (see `remote_notices`), once the job follows.
         let told = owed
             .as_ref()
             .filter(|_| !questions.is_empty())
             .and_then(|owed| Some((owed, self.jobs.may_answer(&self.job, owed.starter()).ok()?)));
-        // A starter on another machine is told through its outbox (see
-        // `remote_notices`), once the job follows.
-        let remote = told.is_none() && !questions.is_empty();
         if let Some((owed, starter_id)) = told {
             super::peer_wake::mark_told(&mut events, &questions, starter_id);
             let held_by = HeldBy {
@@ -673,7 +671,7 @@ impl LoadedSession {
             let requests: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
             owed.tell_questions(self.feed.name(), questions);
             owed.note_told(self, requests);
-        } else if remote {
+        } else {
             self.tell_remote_questions(&questions);
         }
         drop(owed);

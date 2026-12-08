@@ -446,8 +446,15 @@ impl JobRegistry {
 
 /// `record`'s, job `id`'s, last turn's end, for each session of another
 /// machine's it owes and that has yet to take it.
+/// None while a restart in place marked the turn to continue: the turn that
+/// continues it tells of its own end, or the end is handed over once it
+/// stays interrupted (see `sessions::restart_resume`).
 fn remote_ends(id: &JobId, record: &JobRecord) -> Vec<(rho_protocol::SessionAddress, UntoldEnd)> {
-    let Some(turn) = record.turn.as_ref() else {
+    let Some(turn) = record
+        .turn
+        .as_ref()
+        .filter(|_| !record.resume_after_restart)
+    else {
         return Vec::new();
     };
     [turn.starter.as_ref(), turn.prompter.as_ref()]

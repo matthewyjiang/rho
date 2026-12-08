@@ -1,5 +1,7 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{DaemonId, DaemonIdentity, MeshNotice, MeshNoticeEvent, SessionId};
+use rho_protocol::{
+    DaemonId, DaemonIdentity, MeshNotice, MeshNoticeEvent, SessionAddress, SessionId,
+};
 
 use super::Received;
 
@@ -18,6 +20,11 @@ fn notice(seq: u64) -> MeshNotice {
         None,
         MeshNoticeEvent::Interrupted,
     )
+}
+
+/// As if `lead` started every session on mac.
+fn started(_: &SessionId, _: &SessionId) -> bool {
+    true
 }
 
 /// The sessions on mac that `taken`'s notices are of.
@@ -39,10 +46,14 @@ fn about(taken: &(u64, Vec<super::Kept>)) -> (u64, Vec<String>) {
 fn a_notice_sent_again_is_kept_once_across_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let received = Received::load(dir.path());
-    let first = received.take(&mac(), vec![notice(1), notice(2)]).unwrap();
-    let again = received.take(&mac(), vec![notice(2), notice(3)]).unwrap();
+    let first = received
+        .take(&mac(), vec![notice(1), notice(2)], started)
+        .unwrap();
+    let again = received
+        .take(&mac(), vec![notice(2), notice(3)], started)
+        .unwrap();
     let restarted = Received::load(dir.path());
-    let after_restart = restarted.take(&mac(), vec![notice(3)]).unwrap();
+    let after_restart = restarted.take(&mac(), vec![notice(3)], started).unwrap();
     let delivered = first.1[0].id;
     restarted.delivered(delivered);
     let waiting: Vec<String> = Received::load(dir.path())
@@ -51,7 +62,7 @@ fn a_notice_sent_again_is_kept_once_across_a_restart() {
         .map(|kept| kept.about.to_string())
         .collect();
     restarted.forget(&mac().id);
-    let relinked = restarted.take(&mac(), vec![notice(1)]).unwrap();
+    let relinked = restarted.take(&mac(), vec![notice(1)], started).unwrap();
 
     assert_eq!(
         (
@@ -68,5 +79,34 @@ fn a_notice_sent_again_is_kept_once_across_a_restart() {
             vec!["worker-2".to_owned(), "worker-3".to_owned()],
             (1, vec!["worker-1".to_owned()]),
         )
+    );
+}
+
+// Covers: a notice is kept only for a session here that started or
+// prompted the session it is of: one for any other session is taken, so
+// the sender moves on, but kept for no one. A prompt kept here before it
+// was sent lets its turn's notice in, across a restart, until the two
+// machines are unlinked.
+// Owner: mesh::received.
+#[test]
+fn a_notice_is_kept_only_for_a_session_that_asked_its_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = Received::load(dir.path());
+    let nobody = |_: &SessionId, _: &SessionId| false;
+    let unasked = received.take(&mac(), vec![notice(1)], nobody).unwrap();
+    received
+        .prompting(
+            &SessionId::new("lead"),
+            &SessionAddress::new(mac().id, SessionId::new("worker-2")),
+        )
+        .unwrap();
+    let restarted = Received::load(dir.path());
+    let prompted = restarted.take(&mac(), vec![notice(2)], nobody).unwrap();
+    restarted.forget(&mac().id);
+    let after_unlink = restarted.take(&mac(), vec![notice(2)], nobody).unwrap();
+
+    assert_eq!(
+        (about(&unasked), about(&prompted), about(&after_unlink)),
+        ((1, vec![]), (2, vec!["worker-2".to_owned()]), (2, vec![]),)
     );
 }

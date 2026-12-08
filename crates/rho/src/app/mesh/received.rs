@@ -12,6 +12,13 @@
 //! The numbers start over when the two machines are unlinked
 //! ([`Received::forget`]), as the sender's do.
 //!
+//! A machine is taken at its word only of the turns a session here asked
+//! of it: a notice is kept only for a session here that started the
+//! session it is of (`mesh::children`), or prompted it
+//! ([`Received::prompting`]), so a linked machine, whatever its grant, can't
+//! wake another session here. Any other is taken, so the machine moves on,
+//! and dropped, which the daemon logs.
+//!
 //! This machine keeps notices of its own here too: that a session another
 //! machine runs is heard of no more, as the two were unlinked
 //! ([`Told::Detached`]), so the session that started it hears so once,
@@ -21,15 +28,17 @@
 //! on each change: as many as wait for sessions that have yet to take them.
 
 use std::{
-    collections::BTreeMap,
-    fs, io,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::Context;
-use rho_protocol::{DaemonId, DaemonIdentity, MeshNotice, MeshNoticeEvent, SessionId};
+use rho_protocol::{
+    DaemonId, DaemonIdentity, MeshNotice, MeshNoticeEvent, SessionAddress, SessionId,
+};
 use serde::{Deserialize, Serialize};
+
+use super::{state_file, store::Unlinker};
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "mesh-received.json";
@@ -55,6 +64,10 @@ struct Stored {
     /// The notices no turn took yet, oldest first.
     #[serde(default)]
     kept: Vec<Kept>,
+    /// For each machine, each session here that prompted a session there,
+    /// and that session, which may tell it how the turn ended.
+    #[serde(default)]
+    prompted: BTreeMap<DaemonId, BTreeSet<(SessionId, SessionId)>>,
 }
 
 /// One notice kept for a session here.
@@ -85,16 +98,6 @@ pub(crate) enum Told {
     Detached { by: Unlinker },
 }
 
-/// Which side unlinked two machines.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Unlinker {
-    /// This machine unlinked the other.
-    ThisMachine,
-    /// The other machine unlinked this one.
-    Peer,
-}
-
 impl Received {
     /// The notices kept in `state_dir`, read now. A file that cannot be
     /// read is logged and starts over, rather than stop the daemon: the
@@ -102,7 +105,7 @@ impl Received {
     /// kept anew.
     pub(crate) fn load(state_dir: &Path) -> Self {
         let path = state_dir.join(FILE);
-        let stored = match read(&path) {
+        let stored = match state_file::read(&path, "the notices of linked machines") {
             Ok(stored) => stored,
             Err(error) => {
                 tracing::warn!(
@@ -119,23 +122,54 @@ impl Received {
         }))
     }
 
-    /// Keeps the notices of `notices` that `machine` sent and this machine
-    /// has yet to take: the highest number taken of `machine`, and the
-    /// notices newly kept. Nothing is kept unless it is saved.
+    /// Keeps that the session `from`, here, is about to prompt the session
+    /// at `to`, so the notice of that turn's end is kept when it comes.
+    /// Call before the prompt is sent.
+    pub(crate) fn prompting(&self, from: &SessionId, to: &SessionAddress) -> anyhow::Result<()> {
+        let mut state = self.state();
+        let pair = (from.clone(), to.session.clone());
+        let prompted = state.prompted.entry(to.machine.clone()).or_default();
+        if !prompted.insert(pair.clone()) {
+            return Ok(());
+        }
+        let saved = self.save(&state);
+        if saved.is_err() {
+            if let Some(prompted) = state.prompted.get_mut(&to.machine) {
+                prompted.remove(&pair);
+            }
+        }
+        saved
+    }
+
+    /// Takes the notices of `notices` that `machine` sent and this machine
+    /// has yet to take, keeping each for a session here that `started` the
+    /// session it is of, as `started(to, about)` says, or prompted it, and
+    /// dropping any other: the highest number taken of `machine`, and the
+    /// notices newly kept. Nothing is taken unless it is saved.
     pub(crate) fn take(
         &self,
         machine: &DaemonIdentity,
         notices: Vec<MeshNotice>,
+        started: impl Fn(&SessionId, &SessionId) -> bool,
     ) -> anyhow::Result<(u64, Vec<Kept>)> {
         let mut state = self.state();
         let before = state.clone();
-        let mut through = state.through.get(&machine.id).copied().unwrap_or(0);
+        let taken_before = state.through.get(&machine.id).copied().unwrap_or(0);
+        let mut through = taken_before;
         let mut taken = Vec::new();
         for notice in notices {
             if notice.seq <= through {
                 continue;
             }
             through = notice.seq;
+            let asked = started(&notice.to, &notice.about)
+                || state.prompted.get(&machine.id).is_some_and(|prompted| {
+                    prompted.contains(&(notice.to.clone(), notice.about.clone()))
+                });
+            if !asked {
+                tracing::warn!(machine = %machine.name, daemon = %machine.id, to = %notice.to, about = %notice.about, "dropped a linked machine's notice for a session here that neither started nor prompted the session it is of");
+                continue;
+            }
             let kept = Kept {
                 id: state.next,
                 machine: machine.clone(),
@@ -150,7 +184,7 @@ impl Received {
             state.kept.push(kept.clone());
             taken.push(kept);
         }
-        if taken.is_empty() {
+        if through == taken_before {
             return Ok((through, taken));
         }
         state.through.insert(machine.id.clone(), through);
@@ -216,11 +250,13 @@ impl Received {
     }
 
     /// The two machines were unlinked: `machine`'s next notices are
-    /// numbered from 1 again. The notices kept of it stay, for the
-    /// sessions they are for.
+    /// numbered from 1 again, and the turns asked of it are forgotten. The
+    /// notices kept of it stay, for the sessions they are for.
     pub(crate) fn forget(&self, machine: &DaemonId) {
         let mut state = self.state();
-        if state.through.remove(machine).is_none() {
+        let numbered = state.through.remove(machine).is_some();
+        let prompted = state.prompted.remove(machine).is_some();
+        if !numbered && !prompted {
             return;
         }
         if let Err(error) = self.save(&state) {
@@ -235,21 +271,7 @@ impl Received {
     /// Writes `state` to the file, under its lock, so writes land in
     /// order.
     fn save(&self, state: &Stored) -> anyhow::Result<()> {
-        let path = &self.0.path;
-        let dir = path.parent().context("the file has no directory")?;
-        let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer(&mut staged, state)?;
-        staged.as_file().sync_all()?;
-        staged.persist(path)?;
-        Ok(())
-    }
-}
-
-fn read(path: &Path) -> anyhow::Result<Stored> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("not the notices of linked machines"),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Stored::default()),
-        Err(error) => Err(error.into()),
+        state_file::write(&self.0.path, state)
     }
 }
 

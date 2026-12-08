@@ -47,7 +47,7 @@ use tokio::sync::Notify;
 use self::reading::Reading;
 use crate::{
     app::{
-        mesh::{addressed::Addressed, received::Unlinker},
+        mesh::{addressed::Addressed, store::Unlinker},
         prompt_content::longest_backtick_run,
         starter_report::ReportKind,
     },

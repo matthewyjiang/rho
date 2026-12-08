@@ -31,8 +31,8 @@ use crate::app::{
     mesh::{
         identity,
         link::{
-            keeps_links, link_features, mint_token, report, reported_grant, LinkFinishRequest,
-            LinkRequest, LinkResponse,
+            keeps_links, link_features, mint_token, report, reported_grant, LinkFailed,
+            LinkFinishRequest, LinkRequest, LinkResponse,
         },
         store::{DialToken, Finish, LinkSet},
     },
@@ -114,12 +114,8 @@ impl Redeemer {
             Err(response) => return *response,
         };
         if !keeps_links(&link.features) {
-            let name = &link.machine.name;
-            return self.link_refused(
-                peer,
-                StatusCode::UPGRADE_REQUIRED,
-                &format!("{name} runs a rho from before linked machines told each other how their sessions' turns end; update rho on {name}, then link again with a new string"),
-            );
+            let outdated = LinkFailed::Outdated(link.machine.name.clone());
+            return self.link_refused(peer, StatusCode::UPGRADE_REQUIRED, &outdated.to_string());
         }
         let code = match link.code.parse::<PairingCode>() {
             Ok(code) => code,

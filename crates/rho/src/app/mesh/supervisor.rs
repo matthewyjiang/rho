@@ -69,9 +69,8 @@ use super::{
     dial::{self, DialFailed, Opened},
     identity::ThisMachine,
     outbox::Outbox,
-    received::Unlinker,
     routes::SessionRoutes,
-    store::{DialToken, LinkSet},
+    store::{DialToken, LinkSet, Unlinker},
 };
 use crate::{app::pull_requests::unix_ms, daemon::reverse::ReverseStream};
 

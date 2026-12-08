@@ -16,14 +16,14 @@
 //! is heard of it.
 
 use std::{
-    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::Context;
 use rho_protocol::{DaemonId, JobState, RemoteSessionSummary, SessionAddress, SessionId};
 use serde::{Deserialize, Serialize};
+
+use super::state_file;
 
 use crate::app::pull_requests::unix_ms;
 
@@ -79,7 +79,7 @@ impl RemoteChildren {
     /// the daemon: the children are a view, which the next actions refresh.
     pub(crate) fn load(state_dir: &Path) -> Self {
         let path = state_dir.join(FILE);
-        let children = match read(&path) {
+        let children = match state_file::read(&path, "a list of remote sessions") {
             Ok(children) => children,
             Err(error) => {
                 tracing::warn!(
@@ -191,7 +191,7 @@ impl RemoteChildren {
     /// Writes `children` to the file, under their lock, so writes land in
     /// order; one that fails is logged and holds in memory only.
     fn save(&self, children: &[RemoteChild]) {
-        if let Err(error) = write(&self.0.path, children) {
+        if let Err(error) = state_file::write(&self.0.path, &children) {
             tracing::warn!(
                 error = %format!("{error:#}"),
                 path = %self.0.path.display(),
@@ -199,23 +199,6 @@ impl RemoteChildren {
             );
         }
     }
-}
-
-fn read(path: &Path) -> anyhow::Result<Vec<RemoteChild>> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("not a list of remote sessions"),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn write(path: &Path, children: &[RemoteChild]) -> anyhow::Result<()> {
-    let dir = path.parent().context("the file has no directory")?;
-    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer_pretty(&mut staged, children)?;
-    staged.as_file().sync_all()?;
-    staged.persist(path)?;
-    Ok(())
 }
 
 #[cfg(test)]

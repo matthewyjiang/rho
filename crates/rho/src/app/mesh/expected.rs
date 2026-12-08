@@ -37,42 +37,28 @@ struct Expected {
 
 impl ExpectedTurns {
     /// Has `starter`, whose notices arrive in `inbox`, expect a notice of
-    /// the turn it is about to start in the session at `address`; whether
-    /// that is a new expectation, which the caller withdraws should the
-    /// turn not start. One expected already, as of a turn still running,
-    /// stands.
-    pub(crate) fn expect(
-        &self,
-        starter: &SessionId,
-        inbox: &PeerInbox,
-        address: &SessionAddress,
-    ) -> bool {
-        let mut expected = self.lock();
-        if expected
-            .iter()
-            .any(|kept| kept.starter == *starter && kept.address == *address)
-        {
-            return false;
-        }
-        expected.push(Expected {
+    /// the turn it is about to start in the session at `address`, which the
+    /// caller withdraws should the turn not start. Each turn is expected on
+    /// its own, as of a prompt queued behind a turn still running.
+    pub(crate) fn expect(&self, starter: &SessionId, inbox: &PeerInbox, address: &SessionAddress) {
+        self.lock().push(Expected {
             starter: starter.clone(),
             address: address.clone(),
             _expectation: inbox.expect(Addressed::There(address.clone())),
         });
-        true
     }
 
-    /// Withdraws what `starter` expects of the session at `address`: its
-    /// turn did not start, or it ended and that notice was just told.
+    /// Withdraws one turn `starter` expects of the session at `address`,
+    /// the oldest: it did not start, or a turn ended and that notice was
+    /// just told.
     pub(crate) fn fulfil(&self, starter: &SessionId, address: &SessionAddress) {
         // Dropped outside the lock, which tells the inbox's waiters.
-        let withdrawn: Vec<Expected> = {
+        let withdrawn: Option<Expected> = {
             let mut expected = self.lock();
-            let (gone, kept) = std::mem::take(&mut *expected)
-                .into_iter()
-                .partition(|kept| kept.starter == *starter && kept.address == *address);
-            *expected = kept;
-            gone
+            expected
+                .iter()
+                .position(|kept| kept.starter == *starter && kept.address == *address)
+                .map(|at| expected.remove(at))
         };
         drop(withdrawn);
     }
