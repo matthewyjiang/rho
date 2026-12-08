@@ -376,7 +376,10 @@ pub enum LinkState {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rtt_ms: Option<u64>,
     },
-    /// A connection is being made.
+    /// The two have not connected since this machine's daemon started or
+    /// the link's bridge changed, and no try has failed since: a connection
+    /// is being made, or, where this machine knows no bridge of it
+    /// ([`LinkedMachine::url`]), waited for from the other side.
     Connecting,
     /// It said it was going to sleep at `since`, in Unix seconds, and has
     /// been quiet since.

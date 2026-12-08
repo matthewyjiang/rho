@@ -45,26 +45,25 @@ use std::{
 
 use rho_protocol::{
     methods::{MeshGrantReport, MeshPing, MeshUnlinked, Method},
-    BridgeUrl, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, DaemonId,
-    DaemonIdentity, LinkGrant, LinkOpener, LinkState, MeshGrantReportParams, MeshPingParams,
-    MeshUnlinkedParams, Notifications,
+    BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, LinkGrant,
+    LinkOpener, LinkState, MeshGrantReportParams, MeshPingParams, MeshUnlinkedParams,
+    Notifications,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
     sync::{watch, Notify},
-    task::{AbortHandle, JoinSet},
+    task::AbortHandle,
 };
 
 use super::{
-    dial::{self, DialFailed, Endpoint},
+    dial::{self, DialFailed, Opened},
     identity::ThisMachine,
     store::{DialToken, LinkSet},
 };
 use crate::{
-    app::{daemon_http::peer, pull_requests::unix_ms},
-    daemon::{reverse::Sorted, DaemonPaths, RawStream},
+    app::pull_requests::unix_ms,
+    daemon::{reverse::Sorted, RawStream},
 };
 
 /// The first wait before dialing again after a dial failed, doubled after
@@ -102,12 +101,6 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 // PING_INTERVAL + PING_TIMEOUT, 90 s, of its last answer.
 const PING_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The longest a new connection's handshake waits for the far daemon.
-//
-// As long as a dial's step waits (`daemon_http::peer::DIAL_TIMEOUT`): a
-// daemon answers a hello within milliseconds, plus a relayed round trip.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// The longest this machine waits for a linked machine to answer what it
 /// tells it about the link: an unlink, or a grant.
 //
@@ -117,19 +110,14 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 // learns when it next reaches this one.
 const TELL_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The least time a connection this machine dialed stays up to count as a
-/// dial that worked, which starts the next wait over at [`MIN_BACKOFF`].
+/// The least time the two stay connected after a dial that opened a
+/// connection, for it to count as one that worked, which starts the next
+/// wait over at [`MIN_BACKOFF`].
 //
 // One ping interval: a connection the far side refuses, as when it keeps
 // one the lower id opened that this side took for dead, closes within a
 // round trip, and would otherwise be dialed again every MIN_BACKOFF.
 const MIN_HELD: Duration = PING_INTERVAL;
-
-/// The buffer between a link's `/ws` relay and the client that reads it.
-//
-// Backpressure, not buffering, as the bridge's binary frames are
-// (`daemon_http::bridge::STREAM_FRAME_BYTES`, 64 KiB).
-const DUPLEX_BYTES: usize = 64 * 1024;
 
 /// Reads the links from the store they are kept in. Blocking.
 pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<LinkSet> + Send + Sync>;
@@ -233,6 +221,8 @@ pub(crate) enum LinkUnavailable {
     NotLinked(DaemonId),
     #[error("{machine} is not connected yet; try again in a moment")]
     Connecting { machine: String },
+    #[error("{machine} has not connected since this daemon started, and only it dials, as this machine knows no bridge of it")]
+    NotDialed { machine: String },
     #[error("{machine} is unreachable (link down since {})", moment(*.since))]
     Unreachable { machine: String, since: u64 },
     #[error("{machine} runs rho {version}, which can't keep a link with this machine; update rho on {machine}")]
@@ -249,16 +239,6 @@ fn moment(since: u64) -> String {
 
 fn unix_now() -> u64 {
     unix_ms() / 1000
-}
-
-/// What every connection a link opens says it is. It offers no codec,
-/// which the relays a link runs on rely on: they carry text frames alone
-/// (`daemon_http::bridge::Flow::Answers`).
-fn hello() -> ClientHello {
-    ClientHello::agent(ClientInfo {
-        name: "rho-daemon".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-    })
 }
 
 /// Whether a new connection opened by `new` replaces the live one opened by
@@ -344,6 +324,11 @@ impl Links {
         };
         match &peer.conn {
             Conn::Live(live) => Ok(Arc::clone(&live.client)),
+            Conn::Down(Down::Connecting) if peer.dial.is_none() => {
+                Err(LinkUnavailable::NotDialed {
+                    machine: peer.identity.name.clone(),
+                })
+            }
             Conn::Down(down) => Err(down.unavailable(peer.identity.name.clone())),
         }
     }
@@ -413,21 +398,10 @@ impl Links {
                 return Err("it is not linked with this machine".to_owned());
             }
         }
-        let mut parts = JoinSet::new();
-        let (client, notifications) = handshake(stream, &peer.id, &mut parts)
+        let opened = dial::accept(stream, peer)
             .await
             .map_err(|failed| failed.to_string())?;
-        self.install(
-            &peer.id,
-            Opened {
-                client,
-                notifications,
-                opened_by: LinkOpener::Peer,
-                dialer: peer.id.clone(),
-                parts,
-                close: CancellationToken::new(),
-            },
-        );
+        self.install(&peer.id, opened);
         Ok(())
     }
 
@@ -499,8 +473,8 @@ impl Links {
     }
 
     /// Dials linked machine `id` at `url` with `token` whenever the two
-    /// keep no connection, backing off between failures, a connection that
-    /// closed within [`MIN_HELD`] counting as one.
+    /// keep no connection, backing off between failures: a dial after which
+    /// the two stayed connected for less than [`MIN_HELD`] counts as one.
     async fn dial_loop(self, id: DaemonId, url: String, token: DialToken) {
         let Some(mut up) = self.peers().by_id.get(&id).map(|peer| peer.up.subscribe()) else {
             return;
@@ -545,9 +519,8 @@ impl Links {
         }
     }
 
-    /// Dials linked machine `id` once: checks its bridge serves it, opens
-    /// its `/ws` and its `/peer`, and keeps the two as the link, unless one
-    /// opened by a lower daemon id is up by then.
+    /// Dials linked machine `id` once and keeps the connection as the
+    /// link, unless one opened by a lower daemon id is up by then.
     async fn dial(
         &self,
         id: &DaemonId,
@@ -557,56 +530,9 @@ impl Links {
         let Some(identity) = self.peers().by_id.get(id).map(|peer| peer.identity.clone()) else {
             return Ok(());
         };
-        let version = dial::check_machine(url, id).await?;
-        let outdated = |failed: DialFailed| match failed {
-            DialFailed::Outdated { version: None } => DialFailed::Outdated {
-                version: Some(version.clone()),
-            },
-            failed => failed,
-        };
-        let close = CancellationToken::new();
-        let mut parts = JoinSet::new();
-        let ws = dial::dial(url, Endpoint::Client, token.secret())
-            .await
-            .map_err(outdated)?;
-        let (local, remote) = tokio::io::duplex(DUPLEX_BYTES);
-        parts.spawn({
-            let (identity, close) = (identity.clone(), close.clone());
-            async move { peer::carry_client(ws, remote, &identity, close.cancelled()).await }
-        });
-        let (client, notifications) = handshake(local, id, &mut parts).await.map_err(outdated)?;
-        let reverse = dial::dial(url, Endpoint::Reverse, token.secret())
-            .await
-            .map_err(outdated)?;
-        let paths = DaemonPaths::of_this_process()
-            .map_err(|error| DialFailed::Unreachable(format!("{error:#}")))?;
-        let daemon = crate::daemon::connect_raw(&paths).await.map_err(|error| {
-            DialFailed::Unreachable(format!("could not reach this daemon: {error}"))
-        })?;
-        parts.spawn({
-            let (links, identity, close) = (self.clone(), identity.clone(), close.clone());
-            async move {
-                peer::serve_reverse(
-                    reverse,
-                    daemon,
-                    &identity,
-                    &links.0.host_env,
-                    close.cancelled(),
-                )
-                .await;
-            }
-        });
-        self.install(
-            id,
-            Opened {
-                client,
-                notifications,
-                opened_by: LinkOpener::ThisMachine,
-                dialer: self.0.this.identity().id,
-                parts,
-                close,
-            },
-        );
+        let this = self.0.this.identity().id;
+        let opened = dial::connect(url, &identity, token, &this, &self.0.host_env).await?;
+        self.install(id, opened);
         Ok(())
     }
 
@@ -779,60 +705,6 @@ async fn tell<M: Method>(client: &Client, params: &M::Params) -> Option<M::Resul
             );
             None
         }
-    }
-}
-
-/// A connection just opened to a linked machine, with what keeps it.
-struct Opened {
-    client: Client,
-    notifications: Notifications,
-    opened_by: LinkOpener,
-    dialer: DaemonId,
-    /// The tasks it runs on: its I/O and relays. The first to end ends it.
-    parts: JoinSet<()>,
-    /// Ends the relays gracefully.
-    close: CancellationToken,
-}
-
-/// Handshakes on `stream` with linked machine `expected`'s daemon, running
-/// its I/O in `parts`: the client and its notifications once the daemon
-/// answered as `expected`.
-async fn handshake<S>(
-    stream: S,
-    expected: &DaemonId,
-    parts: &mut JoinSet<()>,
-) -> Result<(Client, Notifications), DialFailed>
-where
-    S: AsyncRead + AsyncWrite + Send + 'static,
-{
-    let (handshake, io) = Client::handshake_with_io(stream, hello());
-    parts.spawn(io);
-    let handshaken = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await;
-    let (client, notifications, answered) = match handshaken {
-        Ok(Ok(handshaken)) => handshaken,
-        Ok(Err(ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_))) => {
-            return Err(DialFailed::Outdated { version: None })
-        }
-        Ok(Err(error)) => {
-            return Err(DialFailed::Unreachable(format!(
-                "its daemon refused the connection: {error}"
-            )))
-        }
-        Err(_) => {
-            return Err(DialFailed::Unreachable(format!(
-                "its daemon did not answer within HANDSHAKE_TIMEOUT ({HANDSHAKE_TIMEOUT:?})"
-            )))
-        }
-    };
-    match client.daemon_identity() {
-        Some(identity) if identity.id == *expected => Ok((client, notifications)),
-        Some(identity) => Err(DialFailed::Unreachable(format!(
-            "its daemon answered as another machine ({})",
-            identity.id
-        ))),
-        None => Err(DialFailed::Outdated {
-            version: Some(answered.daemon.version),
-        }),
     }
 }
 

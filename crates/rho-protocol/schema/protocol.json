@@ -9028,7 +9028,7 @@
           "type": "object"
         },
         {
-          "description": "A connection is being made.",
+          "description": "The two have not connected since this machine's daemon started or\nthe link's bridge changed, and no try has failed since: a connection\nis being made, or, where this machine knows no bridge of it\n([`LinkedMachine::url`]), waited for from the other side.",
           "properties": {
             "kind": {
               "const": "connecting",

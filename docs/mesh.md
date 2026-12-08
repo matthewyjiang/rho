@@ -132,7 +132,7 @@ The connection is one direction's two WebSockets: the machine that dials opens t
 Each machine lists the other as:
 
 - **online**, with the round trip of the last ping, taken every 30 seconds;
-- **connecting**, until the two first connect since the daemon started or the two linked, or a try fails;
+- **connecting**, until the two first connect since the daemon started, the two linked or the other's bridge changed, or a try fails;
 - **unreachable since …**, when it went quiet: its daemon or bridge stopped, it's asleep, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went to sleep shows unreachable within about 90 seconds;
 - **needs update**, when the other's Rho can't keep a link with this one;
 - **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.

@@ -1,8 +1,11 @@
-//! Dialing a linked machine's bridge to keep the link up (`supervisor.rs`):
-//! first asking which daemon it serves, sending nothing of the link's, then
-//! opening its WebSockets with the link's token.
+//! Opening a connection to a linked machine, for the link kept up
+//! (`supervisor.rs`): by dialing its bridge ([`connect`]), or by taking the
+//! reverse channel this machine's bridge opened once it dialed this one
+//! ([`accept`]). Either way, it is a [`Client`] of the other's daemon,
+//! once that daemon answered as the linked machine.
 //!
-//! The daemon that dials opens two there:
+//! Dialing first asks which daemon the bridge serves, sending nothing of
+//! the link's, then opens two WebSockets with the link's token:
 //!
 //! - `GET /ws`, the bridge's own WebSocket ([`Endpoint::Client`]): this
 //!   daemon is a client of the far daemon, as a linked machine.
@@ -16,14 +19,29 @@
 use std::{fmt, time::Duration};
 
 use reqwest::StatusCode;
-use rho_protocol::{BridgeUrl, DaemonId};
+use rho_protocol::{
+    BridgeUrl, Client, ClientError, ClientHello, ClientInfo, DaemonId, DaemonIdentity, LinkOpener,
+    Notifications,
+};
+use rho_sdk::CancellationToken;
+use serde_json::{Map, Value};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    task::JoinSet,
+};
 use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest, http::HeaderValue, Error as WsError,
 };
 
-use super::link::{far_bridge_client, read_capped};
-use crate::app::daemon_http::peer::{
-    self, Dialed, MachineAnswer, CLIENT_ENDPOINT, MACHINE_ENDPOINT, PEER_ENDPOINT,
+use super::{
+    link::{far_bridge_client, read_capped},
+    store::DialToken,
+};
+use crate::{
+    app::daemon_http::peer::{
+        self, Dialed, MachineAnswer, CLIENT_ENDPOINT, MACHINE_ENDPOINT, PEER_ENDPOINT,
+    },
+    daemon::{reverse::Sorted, DaemonPaths, RawStream},
 };
 
 /// The longest a dial waits for each of its steps: the address check, and
@@ -40,9 +58,21 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 // UUID and a version, under 100 bytes.
 const MAX_MACHINE_ANSWER_BYTES: usize = 4 * 1024;
 
+/// The longest a new connection's handshake waits for the far daemon.
+//
+// As long as a dial's step waits (`DIAL_TIMEOUT`): a
+// daemon answers a hello within milliseconds, plus a relayed round trip.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The buffer between a link's `/ws` relay and the client that reads it.
+//
+// Backpressure, not buffering, as the bridge's binary frames are
+// (`daemon_http::bridge::STREAM_FRAME_BYTES`, 64 KiB).
+const DUPLEX_BYTES: usize = 64 * 1024;
+
 /// Which WebSocket of a linked machine's bridge to dial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Endpoint {
+enum Endpoint {
     /// `/ws`: this daemon is the far daemon's client.
     Client,
     /// `/peer`: the far daemon is this daemon's client.
@@ -60,7 +90,7 @@ impl Endpoint {
 
 /// Why a dial reached no link.
 #[derive(Debug)]
-pub(crate) enum DialFailed {
+pub(super) enum DialFailed {
     /// The bridge could not be reached, or answered wrongly: why.
     Unreachable(String),
     /// The bridge refused the link's token, as once its machine unlinked
@@ -89,10 +119,7 @@ impl fmt::Display for DialFailed {
 
 /// Asks the bridge at `url` which daemon it serves, sending nothing of the
 /// link's: its rho's version when it is `expected`.
-pub(crate) async fn check_machine(
-    url: &BridgeUrl,
-    expected: &DaemonId,
-) -> Result<String, DialFailed> {
+async fn check_machine(url: &BridgeUrl, expected: &DaemonId) -> Result<String, DialFailed> {
     let unreachable = DialFailed::Unreachable;
     let client = far_bridge_client(DIAL_TIMEOUT)
         .map_err(|error| unreachable(format!("could not make an HTTP client: {error:#}")))?;
@@ -131,11 +158,7 @@ pub(crate) async fn check_machine(
 }
 
 /// Opens `endpoint` of the bridge at `url` with the link's `token`.
-pub(crate) async fn dial(
-    url: &BridgeUrl,
-    endpoint: Endpoint,
-    token: &str,
-) -> Result<Dialed, DialFailed> {
+async fn dial(url: &BridgeUrl, endpoint: Endpoint, token: &str) -> Result<Dialed, DialFailed> {
     let unreachable = DialFailed::Unreachable;
     let address = websocket_beside(url, endpoint.path());
     let mut request = address
@@ -160,6 +183,146 @@ pub(crate) async fn dial(
             },
             error => unreachable(format!("could not open {address}: {error}")),
         })
+}
+
+/// Dials linked machine `peer` at its bridge `url` with the link's
+/// `token`, as the daemon `this`: checks the bridge serves `peer`, opens
+/// its `/ws`, on which this daemon is the far one's client, and its
+/// `/peer`, whose requests it relays into its own socket stamped as `peer`,
+/// with `host_env` as their environment.
+pub(super) async fn connect(
+    url: &BridgeUrl,
+    peer: &DaemonIdentity,
+    token: &DialToken,
+    this: &DaemonId,
+    host_env: &Map<String, Value>,
+) -> Result<Opened, DialFailed> {
+    let version = check_machine(url, &peer.id).await?;
+    let outdated = |failed: DialFailed| match failed {
+        DialFailed::Outdated { version: None } => DialFailed::Outdated {
+            version: Some(version.clone()),
+        },
+        failed => failed,
+    };
+    let close = CancellationToken::new();
+    let mut parts = JoinSet::new();
+    let ws = dial(url, Endpoint::Client, token.secret())
+        .await
+        .map_err(outdated)?;
+    let (local, remote) = tokio::io::duplex(DUPLEX_BYTES);
+    parts.spawn({
+        let (peer, close) = (peer.clone(), close.clone());
+        async move { peer::carry_client(ws, remote, &peer, close.cancelled()).await }
+    });
+    let (client, notifications) = handshake(local, &peer.id, &mut parts)
+        .await
+        .map_err(outdated)?;
+    let reverse = dial(url, Endpoint::Reverse, token.secret())
+        .await
+        .map_err(outdated)?;
+    let paths = DaemonPaths::of_this_process()
+        .map_err(|error| DialFailed::Unreachable(format!("{error:#}")))?;
+    let daemon = crate::daemon::connect_raw(&paths).await.map_err(|error| {
+        DialFailed::Unreachable(format!("could not reach this daemon: {error}"))
+    })?;
+    parts.spawn({
+        let (peer, close, host_env) = (peer.clone(), close.clone(), host_env.clone());
+        async move {
+            peer::serve_reverse(reverse, daemon, &peer, &host_env, close.cancelled()).await;
+        }
+    });
+    Ok(Opened {
+        client,
+        notifications,
+        opened_by: LinkOpener::ThisMachine,
+        dialer: this.clone(),
+        parts,
+        close,
+    })
+}
+
+/// Takes `stream`, a reverse channel this machine's bridge opened for
+/// linked machine `peer`, which dialed it, once `peer`'s daemon answers on
+/// it as `peer`.
+pub(super) async fn accept(
+    stream: Sorted<RawStream>,
+    peer: &DaemonIdentity,
+) -> Result<Opened, DialFailed> {
+    let mut parts = JoinSet::new();
+    let (client, notifications) = handshake(stream, &peer.id, &mut parts).await?;
+    Ok(Opened {
+        client,
+        notifications,
+        opened_by: LinkOpener::Peer,
+        dialer: peer.id.clone(),
+        parts,
+        close: CancellationToken::new(),
+    })
+}
+
+/// A connection just opened to a linked machine, with what keeps it.
+pub(super) struct Opened {
+    pub(super) client: Client,
+    pub(super) notifications: Notifications,
+    pub(super) opened_by: LinkOpener,
+    /// The daemon that dialed: this one or the peer.
+    pub(super) dialer: DaemonId,
+    /// The tasks it runs on: its I/O and relays. The first to end ends it.
+    pub(super) parts: JoinSet<()>,
+    /// Ends the relays gracefully.
+    pub(super) close: CancellationToken,
+}
+
+/// Handshakes on `stream` with linked machine `expected`'s daemon, running
+/// its I/O in `parts`: the client and its notifications once the daemon
+/// answered as `expected`.
+async fn handshake<S>(
+    stream: S,
+    expected: &DaemonId,
+    parts: &mut JoinSet<()>,
+) -> Result<(Client, Notifications), DialFailed>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (handshake, io) = Client::handshake_with_io(stream, hello());
+    parts.spawn(io);
+    let handshaken = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await;
+    let (client, notifications, answered) = match handshaken {
+        Ok(Ok(handshaken)) => handshaken,
+        Ok(Err(ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_))) => {
+            return Err(DialFailed::Outdated { version: None })
+        }
+        Ok(Err(error)) => {
+            return Err(DialFailed::Unreachable(format!(
+                "its daemon refused the connection: {error}"
+            )))
+        }
+        Err(_) => {
+            return Err(DialFailed::Unreachable(format!(
+                "its daemon did not answer within HANDSHAKE_TIMEOUT ({HANDSHAKE_TIMEOUT:?})"
+            )))
+        }
+    };
+    match client.daemon_identity() {
+        Some(identity) if identity.id == *expected => Ok((client, notifications)),
+        Some(identity) => Err(DialFailed::Unreachable(format!(
+            "its daemon answered as another machine ({})",
+            identity.id
+        ))),
+        None => Err(DialFailed::Outdated {
+            version: Some(answered.daemon.version),
+        }),
+    }
+}
+
+/// What every connection a link opens says it is. It offers no codec,
+/// which the relays a link runs on rely on: they carry text frames alone
+/// (`daemon_http::bridge::Flow::Answers`).
+fn hello() -> ClientHello {
+    ClientHello::agent(ClientInfo {
+        name: "rho-daemon".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+    })
 }
 
 /// `url`, the bridge's WebSocket, with `path` in place of its last segment.

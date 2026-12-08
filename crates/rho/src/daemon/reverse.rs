@@ -47,16 +47,19 @@ impl std::fmt::Debug for ReverseKey {
 }
 
 impl ReverseKey {
-    /// A new key, written to `path` with mode 0600, replacing the last
-    /// daemon's. Blocking.
+    /// A new key, written to `path`, in the daemon's private state
+    /// directory, replacing the last daemon's whole, so a bridge never reads
+    /// half of one. Blocking.
     pub(crate) fn mint(path: &Path) -> io::Result<Self> {
         use std::io::Write;
 
         // 256 bits from the OS's generator, as the bridge's tokens are.
         let key = Self(crate::secrets::random_hex::<32>());
-        let mut file = super::create_private_file(path)?;
-        file.write_all(key.0.as_bytes())?;
-        file.sync_all()?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+        staged.write_all(key.0.as_bytes())?;
+        staged.as_file().sync_all()?;
+        staged.persist(path).map_err(|failed| failed.error)?;
         Ok(key)
     }
 
@@ -124,16 +127,23 @@ pub(crate) async fn sort<S: AsyncRead + Unpin>(
     let (presented, identity) = line
         .strip_prefix(PREAMBLE.as_bytes())
         .and_then(|rest| rest.strip_suffix(b"\n"))
-        .and_then(|rest| rest.split_at_checked(rest.iter().position(|&byte| byte == b' ')?))
+        .and_then(|rest| {
+            let mut halves = rest.splitn(2, |&byte| byte == b' ');
+            Some((halves.next()?, halves.next()?))
+        })
         .ok_or_else(|| {
             invalid(&format!(
                 "not a reverse channel's opening line within MAX_OPENING_BYTES ({MAX_OPENING_BYTES})"
             ))
         })?;
     if !crate::secrets::constant_time_eq(presented, key.0.as_bytes()) {
-        return Err(invalid("a reverse channel without this daemon's key"));
+        // Denied, not invalid, so the daemon logs it where it is seen: a
+        // bridge that read an older daemon's key, or a forged line.
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a reverse channel without this daemon's key",
+        ));
     }
-    let identity = identity.strip_prefix(b" ").unwrap_or(identity);
     let peer = serde_json::from_slice(identity)
         .map_err(|error| invalid(&format!("a reverse channel to no machine: {error}")))?;
     Ok(Opened::Reverse { peer, stream })

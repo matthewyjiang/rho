@@ -135,8 +135,10 @@ pub(crate) fn bind(paths: &DaemonPaths, lock: DaemonLock) -> io::Result<BoundDae
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
+    // Before the socket, so no bridge that reached it reads an older key.
+    let reverse_key = ReverseKey::mint(&paths.reverse_key)?;
     let listener = Listener::bind(paths)?;
-    publish(paths, listener, lock, "rho daemon listening")
+    publish(paths, listener, reverse_key, lock, "rho daemon listening")
 }
 
 /// Serves the listener the daemon this process restarted from handed it,
@@ -147,22 +149,35 @@ pub(crate) fn rebind(
     lock: DaemonLock,
     Inherited(listener): Inherited,
 ) -> io::Result<BoundDaemon> {
-    publish(paths, listener, lock, "rho daemon re-executed in place")
+    // The key the listener's daemon minted, which a bridge that reached
+    // the socket meanwhile, its connection waiting in the backlog, sent.
+    let reverse_key = match ReverseKey::read(&paths.reverse_key) {
+        Ok(key) => key,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the reverse channel key; minting a new one");
+            ReverseKey::mint(&paths.reverse_key)?
+        }
+    };
+    publish(
+        paths,
+        listener,
+        reverse_key,
+        lock,
+        "rho daemon re-executed in place",
+    )
 }
 
 /// Writes the info file for the daemon `listener` serves.
 fn publish(
     paths: &DaemonPaths,
     listener: Listener,
+    reverse_key: ReverseKey,
     lock: DaemonLock,
     message: &'static str,
 ) -> io::Result<BoundDaemon> {
     let started_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since_epoch| since_epoch.as_secs());
-    // Before the info file, as a bridge reads the key once it reaches the
-    // daemon this binary serves.
-    let reverse_key = ReverseKey::mint(&paths.reverse_key)?;
     lock::write_record(
         paths,
         &DaemonRecord {
@@ -254,6 +269,10 @@ impl BoundDaemon {
                                 Ok(Opened::Client(stream)) => stream,
                                 Ok(Opened::Reverse { peer, stream }) => {
                                     reverse(peer, stream);
+                                    return;
+                                }
+                                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                                    tracing::warn!(%error, "dropped a reverse channel");
                                     return;
                                 }
                                 Err(error) => {
