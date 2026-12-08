@@ -4,7 +4,7 @@
 
 use std::{fs, path::Path, time::SystemTime};
 
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::BufReader;
 
 use super::sessions::DEADLINE;
 
@@ -35,7 +35,8 @@ pub(super) async fn next_line(lines: &mut Lines) -> String {
 }
 
 /// The pid of the process `line` says a server started in its place, if
-/// it says so.
+/// it says so. Panics on a line that says so without a pid, so a changed
+/// line fails here rather than leaving a stale pid to stop.
 pub(super) fn took_over(line: &str) -> Option<u32> {
     let (_, rest) = line.split_once(TOOK_OVER)?;
     let pid = rest.split(' ').next().and_then(|pid| pid.parse().ok());

@@ -38,7 +38,7 @@ pub(crate) fn stage(executable: &Path, dir: &Path) -> io::Result<PathBuf> {
             // Another process staged the same copy meanwhile, as two bridges
             // upgrading together do; Windows refuses to rename over it once
             // it runs.
-            if !copy.try_exists()? {
+            if !copy.try_exists().unwrap_or(false) {
                 return Err(error);
             }
         }
