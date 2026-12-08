@@ -19,13 +19,15 @@
 use std::{future::Future, time::Duration};
 
 use rho_protocol::{
-    methods::Method, ClientError, DaemonId, DaemonIdentity, SessionAddress, SessionId,
+    methods::Method, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, JobState,
+    SessionAddress, SessionId,
 };
 
 use super::{Caller, ControlError, Daemon, DaemonError, SessionControl};
 use crate::{
     app::mesh::{
-        addressed::Addressed,
+        addressed::{self, Addressed},
+        children::Heard,
         reach::MeshReach,
         supervisor::{LinkUnavailable, PeerLink},
     },
@@ -41,8 +43,9 @@ use crate::{
 // list or a page of its catalog from memory and its index within
 // milliseconds (`catalog::titles` measured 10 ms for a workspace's 51
 // sessions), plus a relayed round trip of a few hundred. A `new`, which
-// may fetch a worktree's branch for 30 s first, waits for the link instead,
-// whose pings take a dead one down within 90 s.
+// may fetch a worktree's branch for 30 s first, and a prompt, which may
+// reopen its session first, wait for the link instead, whose pings take a
+// dead one down within 90 s.
 pub(super) const PEER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The machine a call goes to.
@@ -94,17 +97,39 @@ impl Routed {
 
 /// Session `session` of the machine called `machine`, as results name it.
 pub(super) fn qualified(machine: &str, session: &SessionId) -> SessionId {
-    SessionId::new(format!("{machine}:{session}"))
+    SessionId::new(addressed::qualified(machine, session.as_str()))
+}
+
+impl Target {
+    /// The name of the linked machine it is; `None` for this one.
+    pub(super) fn machine_name(&self) -> Option<&str> {
+        match self {
+            Self::Local => None,
+            Self::Peer(machine) => Some(&machine.name),
+        }
+    }
 }
 
 /// A daemon a call reached: this machine's, or a linked machine's live
-/// connection.
+/// connection, with the reach of the daemon that keeps the link.
 pub(super) enum Reached<'a> {
     Local(&'a Daemon),
     Peer {
         machine: DaemonIdentity,
         link: PeerLink,
+        reach: &'static MeshReach,
     },
+}
+
+/// Who sends a prompt or steer, as the daemon a call reached takes it.
+pub(super) enum Sender {
+    /// This machine's daemon: the calling session, by id, if any.
+    Here(Option<SessionId>),
+    /// Another machine's: the calling session, by its address.
+    There(SessionAddress),
+    /// Another machine's, with no calling session: the other machine takes
+    /// it as its own.
+    Nobody,
 }
 
 impl Reached<'_> {
@@ -115,7 +140,7 @@ impl Reached<'_> {
     ) -> Result<M::Result, ControlError> {
         match self {
             Self::Local(daemon) => Ok(daemon.request::<M>(params).await?),
-            Self::Peer { machine, link } => {
+            Self::Peer { machine, link, .. } => {
                 within_timeout(&machine.name, link.client.request::<M>(params))
                     .await?
                     .map_err(|error| ControlError::Daemon(DaemonError::Request(error)))
@@ -124,7 +149,8 @@ impl Reached<'_> {
     }
 
     /// Sends `M`, waiting on a linked machine for as long as its link
-    /// lives: for a `new`, which may take longer than [`PEER_TIMEOUT`].
+    /// lives: for a `new` or a prompt, which may take longer than
+    /// [`PEER_TIMEOUT`] and starts work a timeout would not stop.
     pub(super) async fn request_unbounded<M: Method>(
         &self,
         params: &M::Params,
@@ -141,6 +167,50 @@ impl Reached<'_> {
             Self::Local(_) => Target::Local,
             Self::Peer { machine, .. } => Target::Peer(machine.clone()),
         }
+    }
+
+    /// The environment a session `caller` starts or prompts here runs with:
+    /// the caller's, its context passed down, on this machine; on another,
+    /// none, as that machine's daemon gives its sessions its own.
+    pub(super) fn environment_for(&self, caller: &Caller) -> ClientEnvironment {
+        match self {
+            Self::Local(_) => SessionControl::child_environment(caller),
+            Self::Peer { .. } => ClientEnvironment::default(),
+        }
+    }
+
+    /// The calling session, as this daemon takes it as the sender of a
+    /// prompt or steer.
+    pub(super) fn sender(&self, caller: &Caller) -> Sender {
+        match (self, &caller.session) {
+            (Self::Local(_), session) => Sender::Here(session.clone()),
+            (Self::Peer { reach, .. }, Some(session)) => Sender::There(SessionAddress::new(
+                reach.this.identity().id,
+                session.clone(),
+            )),
+            (Self::Peer { .. }, None) => Sender::Nobody,
+        }
+    }
+
+    /// Records what a call heard of `session`, a session here, when it is a
+    /// remote child of this machine's sessions.
+    pub(super) fn heard(
+        &self,
+        session: &SessionId,
+        title: Option<String>,
+        state: Option<JobState>,
+    ) {
+        let Self::Peer { machine, reach, .. } = self else {
+            return;
+        };
+        reach.children.heard(
+            &SessionAddress::new(machine.id.clone(), session.clone()),
+            Heard {
+                machine: Some(machine.name.clone()),
+                title,
+                state,
+            },
+        );
     }
 }
 
@@ -177,6 +247,8 @@ pub(crate) enum MachineError {
     Unavailable(#[from] LinkUnavailable),
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
     TimedOut { machine: String, after: Duration },
+    #[error("another call is reading session {session} on {machine}; try again once it ends")]
+    Busy { machine: String, session: SessionId },
 }
 
 fn linked_list(linked: &[String]) -> String {
@@ -207,7 +279,7 @@ impl SessionControl {
         caller: &Caller,
         session: &SessionId,
     ) -> Result<Routed, ControlError> {
-        let Some((machine, id)) = split(session) else {
+        let Some((machine, id)) = addressed::split_qualified(session.as_str()) else {
             return Ok(Routed {
                 target: Target::Local,
                 session: session.clone(),
@@ -237,6 +309,7 @@ impl SessionControl {
                 Ok(Reached::Peer {
                     machine: machine.clone(),
                     link,
+                    reach,
                 })
             }
         }
@@ -255,10 +328,15 @@ impl SessionControl {
         };
         let reach = MeshReach::get().ok_or_else(no_links)?;
         let this = reach.this.identity();
-        if machine == this.name || machine == this.id.as_str() {
+        if machine == this.id.as_str() {
             return Ok(Target::Local);
         }
+        // A link first: a linked machine may share this one's name, and
+        // results name its sessions by its link's.
         let Some(peer) = reach.links.find(machine) else {
+            if machine == this.name {
+                return Ok(Target::Local);
+            }
             return Err(MachineError::Unknown {
                 machine: machine.to_owned(),
                 linked: reach
@@ -270,18 +348,7 @@ impl SessionControl {
             }
             .into());
         };
-        let scope = &caller.grant.scope;
-        if let Some(origin) = &scope.origin {
-            return Err(MachineError::Origin {
-                origin: machine_called(reach, origin),
-                machine: peer.name,
-            }
-            .into());
-        }
-        if let Workspaces::Only(_) = scope.workspaces {
-            return Err(MachineError::Folders { machine: peer.name }.into());
-        }
-        Ok(Target::Peer(peer))
+        permit_peer(reach, caller, peer)
     }
 
     /// How results name the session at `address`: bare when it is this
@@ -298,21 +365,33 @@ impl SessionControl {
     }
 }
 
+/// Linked machine `peer`, for `caller`: refused to a caller a linked
+/// machine's line stamped, or whose grant is limited to folders.
+pub(super) fn permit_peer(
+    reach: &MeshReach,
+    caller: &Caller,
+    peer: DaemonIdentity,
+) -> Result<Target, ControlError> {
+    let scope = &caller.grant.scope;
+    if let Some(origin) = &scope.origin {
+        return Err(MachineError::Origin {
+            origin: machine_called(reach, origin),
+            machine: peer.name,
+        }
+        .into());
+    }
+    if let Workspaces::Only(_) = scope.workspaces {
+        return Err(MachineError::Folders { machine: peer.name }.into());
+    }
+    Ok(Target::Peer(peer))
+}
+
 /// What this machine calls the machine `id`: its link's name, or the id.
 fn machine_called(reach: &MeshReach, id: &DaemonId) -> String {
     reach
         .links
         .find(id.as_str())
         .map_or_else(|| id.to_string(), |machine| machine.name)
-}
-
-/// A qualified id's machine and id, split at its last `:`; `None` for a
-/// bare id. Session ids hold no `:`, so a machine name may.
-fn split(session: &SessionId) -> Option<(&str, &str)> {
-    session
-        .as_str()
-        .rsplit_once(':')
-        .filter(|(machine, id)| !machine.is_empty() && !id.is_empty())
 }
 
 #[cfg(test)]

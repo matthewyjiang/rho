@@ -40,7 +40,7 @@ pub(crate) fn stamp_origin(input: UserInput, origin: Option<&MessageOrigin>) -> 
 /// calls `machine`: qualified when it is another machine's.
 fn sender_id(id: &rho_protocol::SessionId, machine: Option<&str>) -> String {
     match machine {
-        Some(machine) => format!("{machine}:{id}"),
+        Some(machine) => crate::app::mesh::addressed::qualified(machine, id.as_str()),
         None => id.to_string(),
     }
 }

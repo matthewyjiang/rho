@@ -27,13 +27,11 @@ use super::{
     grant, marks, mode_cap,
     peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
-    reopen, stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
+    stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
-    app::{mesh::addressed::Addressed, prompt_content::Prompt},
-    session::tree::MessageKey,
-    session_environment::TrustMismatch,
+    app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
 };
 
 /// A turn a prompt started, which its [`TurnTask`] runs.
@@ -164,26 +162,16 @@ impl Sessions {
         } else {
             marks::Sender::SessionControl
         };
-        // Only session control names a sender: a person's prompt is theirs,
-        // whatever it says. A linked machine names its own sessions alone,
-        // which its limit checked.
-        let from = match (sender, limit) {
-            (marks::Sender::SessionControl, None) => from,
-            (marks::Sender::SessionControl, Some(_)) | (marks::Sender::Person, _) => None,
-        };
         // The session whose turn sends the prompt, whose hops it may count
-        // (see `peer_hops`).
-        let prompter = match limit {
-            Some(limit) => limit.sender.clone(),
-            None => from
-                .as_ref()
-                .and_then(|from| reopen::parse_session(from).ok())
-                .map(Addressed::Here),
+        // (see `peer_hops`). Only session control names one: a person's
+        // prompt is theirs, whatever it says.
+        let prompter = match (sender, limit) {
+            (marks::Sender::Person, _) => None,
+            (marks::Sender::SessionControl, limit) => self.prompter(limit, from),
         };
-        let mut written_by = match limit {
-            Some(limit) => limit.written_by(),
-            None => from.and_then(|from| self.sent_by(from)),
-        };
+        let mut written_by = prompter
+            .as_ref()
+            .and_then(|prompter| self.written_by(prompter, limit));
         // The most permissive mode the prompter's grant lets a session it
         // prompts run in, as a linked machine's line carries.
         let cap = with.grant.scope.max_mode;
@@ -203,7 +191,7 @@ impl Sessions {
                             limit.admits_turn(session, turn)?;
                         }
                         if let Some(cap) = cap {
-                            mode_cap::refuse_above(session, cap)?;
+                            mode_cap::refuse_above(session, turn, cap)?;
                         }
                         if attaches {
                             session.require(SessionCapability::Attachments)?;

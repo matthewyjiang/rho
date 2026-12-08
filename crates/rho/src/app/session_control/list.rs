@@ -14,10 +14,10 @@ use rho_protocol::{JobId, JobKind, JobSummary, SessionId};
 use super::{
     canonical, catalog, jobs_of,
     params::{ListFailure, ListParams, ListResult, SessionEntry},
-    router::{qualified, Reached, Routed, Target},
+    router::{permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
-use crate::app::mesh::{children::Heard, reach::MeshReach};
+use crate::app::mesh::reach::MeshReach;
 
 /// What `list` names every machine with.
 const EVERY_MACHINE: &str = "*";
@@ -35,11 +35,16 @@ impl SessionControl {
         let limit = params.limit()?;
         let every = params.machine.as_deref() == Some(EVERY_MACHINE);
         let targets: Vec<Result<Target, (String, ControlError)>> = if every {
-            let linked = MeshReach::get().map_or_else(Vec::new, |reach| reach.links.machines());
+            let Some(reach) = MeshReach::get() else {
+                return Err(ControlError::Machine(MachineError::NoLinks {
+                    named: "a list of every machine".to_owned(),
+                    machine: EVERY_MACHINE.to_owned(),
+                }));
+            };
             std::iter::once(Ok(Target::Local))
-                .chain(linked.into_iter().map(|machine| {
-                    self.machine(caller, Some(&machine.name))
-                        .map_err(|error| (machine.name, error))
+                .chain(reach.links.machines().into_iter().map(|machine| {
+                    let name = machine.name.clone();
+                    permit_peer(reach, caller, machine).map_err(|error| (name, error))
                 }))
                 .collect()
         } else {
@@ -47,13 +52,10 @@ impl SessionControl {
         };
         let listed = join_all(targets.into_iter().map(|target| async {
             let target = target?;
-            let named = match &target {
-                Target::Local => None,
-                Target::Peer(machine) => Some(machine.name.clone()),
-            };
+            let named = target.machine_name().unwrap_or("this machine").to_owned();
             self.list_on(caller, &target, &params, limit)
                 .await
-                .map_err(|error| (named.unwrap_or_else(|| "this machine".to_owned()), error))
+                .map_err(|error| (named, error))
         }))
         .await;
         let mut result = ListResult::default();
@@ -157,20 +159,7 @@ fn shown_on(reached: &Reached<'_>, mut entry: SessionEntry) -> SessionEntry {
     let Reached::Peer { machine, .. } = reached else {
         return entry;
     };
-    let at = Routed {
-        target: reached.target(),
-        session: entry.session.clone(),
-    };
-    if let (Some(reach), Some(address)) = (MeshReach::get(), at.address()) {
-        reach.children.heard(
-            &address,
-            Heard {
-                machine: Some(machine.name.clone()),
-                title: entry.title.clone(),
-                state: Some(entry.state),
-            },
-        );
-    }
-    entry.session = at.shown();
+    reached.heard(&entry.session, entry.title.clone(), Some(entry.state));
+    entry.session = qualified(&machine.name, &entry.session);
     entry
 }

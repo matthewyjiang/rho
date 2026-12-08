@@ -29,16 +29,10 @@ pub(crate) struct MeshReach {
 /// of them to another machine's session past the sending session's hop
 /// budget, and counts it once that machine took it.
 pub(crate) trait RemoteHops: Send + Sync {
-    /// Checks the prompt session `from`, of this daemon, sends `to`, which
-    /// `from` started when `started` says so: refused past the budget,
-    /// with the refusal's text; else what counts it once sent, or `None`
-    /// for a prompt that is no hop.
-    fn check(
-        &self,
-        from: &SessionId,
-        to: &SessionAddress,
-        started: bool,
-    ) -> Result<Option<HopCount>, String>;
+    /// Checks the prompt session `from`, of this daemon, sends `to`:
+    /// refused past the budget, with the refusal's text; else what counts
+    /// it once sent, or `None` for a prompt that is no hop.
+    fn check(&self, from: &SessionId, to: &SessionAddress) -> Result<Option<HopCount>, String>;
 }
 
 /// Counts a hop [`RemoteHops::check`] allowed, once its prompt was taken.

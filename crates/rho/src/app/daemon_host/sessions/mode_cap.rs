@@ -11,7 +11,7 @@ use rho_protocol::{
     SessionDeleteParams, SessionNewResponse,
 };
 
-use super::{LoadedSession, Sessions};
+use super::{hold::Hold, LoadedSession, Sessions, TurnSlot};
 use crate::{caller_context::ModeCap, permission::PermissionMode};
 
 impl Sessions {
@@ -74,29 +74,57 @@ impl Sessions {
     }
 }
 
-/// Refuses a turn of `session` under a grant whose mode cap is `cap` while
-/// the session runs in a more permissive mode, or in one this rho cannot
-/// read.
-pub(super) fn refuse_above(session: &LoadedSession, cap: ModeCap) -> Result<(), RpcError> {
+/// Why `session` may not run under the mode cap `cap`: it runs in a more
+/// permissive mode, as after a person here raised it, or in one this rho
+/// cannot read; `None` while it runs within it. The one check of a
+/// session's mode against a cap, a linked machine's limit's included.
+pub(super) fn above_cap(session: &LoadedSession, cap: ModeCap) -> Option<String> {
     let current = session.feed.options().permission_mode.current;
     match PermissionMode::try_from(current) {
-        Ok(mode) if cap.allows(mode) => Ok(()),
-        Ok(mode) => Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            format!(
-                "session {} runs in {}, more permissive than the {} its prompter's grant allows",
-                session.id,
-                mode.as_str(),
-                cap.0.as_str()
-            ),
+        Ok(mode) if cap.allows(mode) => None,
+        Ok(mode) => Some(format!(
+            "session {} runs in {}, more permissive than the {} allowed",
+            session.id,
+            mode.as_str(),
+            cap.0.as_str()
         )),
-        Err(_) => Err(RpcError::new(
+        Err(_) => Some(format!(
+            "session {} runs in a permission mode this rho does not know",
+            session.id
+        )),
+    }
+}
+
+/// Refuses a turn of `session`, whose turn lock `turn` is, under a grant
+/// whose mode cap is `cap`, while the session runs above it
+/// ([`above_cap`]), or may yet ([`settled_mode`]).
+pub(super) fn refuse_above(
+    session: &LoadedSession,
+    turn: &TurnSlot,
+    cap: ModeCap,
+) -> Result<(), RpcError> {
+    if let Some(why) = above_cap(session, cap) {
+        return Err(RpcError::new(
             ErrorCode::InvalidParams,
+            format!("{why} by its prompter's grant"),
+        ));
+    }
+    settled_mode(session, turn)
+}
+
+/// Busy while a change queued on `session`, whose turn lock `turn` is, may
+/// yet raise the mode a turn would run in: a prompt sent again once the
+/// change is applied is admitted or refused as the mode then is.
+pub(super) fn settled_mode(session: &LoadedSession, turn: &TurnSlot) -> Result<(), RpcError> {
+    match turn.hold {
+        Some(Hold::Configuring(_)) => Err(RpcError::new(
+            ErrorCode::SessionBusy,
             format!(
-                "session {} runs in a permission mode this rho does not know",
+                "a change to session {}'s settings is under way; prompt again once it is applied",
                 session.id
             ),
         )),
+        Some(Hold::Deleting) | None => Ok(()),
     }
 }
 

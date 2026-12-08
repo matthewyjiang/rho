@@ -466,7 +466,8 @@ pub struct SessionControlTarget {
     pub action: SessionControlAction,
     /// The session; `None` for one the operation starts.
     pub session: Option<SessionId>,
-    /// The session's workspace.
+    /// The session's workspace: on a linked machine, `<machine>:<path>`,
+    /// so a rule for a path on one machine never matches another's.
     pub workspace: PathBuf,
     /// The text the operation sends: a new session's first prompt, a
     /// prompt's or steer's text, or an answer's answers. `None` for a

@@ -371,6 +371,7 @@ What the other machine lets this one do there decides what the agent may do, as 
 
 - The session there runs with that machine's environment and credentials, in its permission mode up to the cap, and its approvals wait for a person on that machine.
 - It, and every session it starts, use `sessions` on their own machine only, and never open in a more permissive mode than the cap. So a session one machine started on a second can't reach a third, or back.
+- The cap holds a prompt but not yet a steer: such a session may steer a turn running in a more permissive mode, which a person here set. Every call it makes waits for that person's approval first, as its own mode is below bypass.
 - A session whose own grant is limited to some folders can't reach another machine, as its folders name this machine's paths.
 - The session counts against the agent's 64 running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each prompt.
 - `answer` answers the questions of a session the agent started there.

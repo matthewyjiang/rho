@@ -14,14 +14,14 @@ use std::path::PathBuf;
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
-    ClientEnvironment, ModelListParams, ModelRef, SessionAddress, SessionChange,
-    SessionConfigureParams, SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
+    ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
+    SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
 };
 
 use super::{
     params::{self, NewParams, NewResult},
     place_of, prompt_content,
-    router::{Reached, Routed, Target},
+    router::{Reached, Routed, Sender, Target},
     Caller, ControlError, SessionControl,
 };
 use crate::app::{
@@ -56,11 +56,7 @@ impl SessionControl {
         let _admitted = self.admit(caller, None).await?;
         let reached = self.reached(caller, &target)?;
         let started_by = self.started_by(caller, &reached)?;
-        // Another machine's daemon gives its sessions its own environment.
-        let environment = match &reached {
-            Reached::Local(_) => Self::child_environment(caller),
-            Reached::Peer { .. } => ClientEnvironment::default(),
-        };
+        let environment = reached.environment_for(caller);
         // A daemon that opens a session on its setup's model opens it on
         // the one named, so it opens even on a machine with no
         // conversation model set up; an earlier daemon's session switches
@@ -160,19 +156,15 @@ impl SessionControl {
         caller: &Caller,
         reached: &Reached<'_>,
     ) -> Result<Option<SessionAddress>, ControlError> {
-        let Reached::Peer { machine, .. } = reached else {
-            return Ok(None);
-        };
-        let (Some(reach), Some(session)) = (MeshReach::get(), &caller.session) else {
-            return Err(ControlError::Invalid(format!(
+        match (reached.sender(caller), reached) {
+            (Sender::There(address), _) => Ok(Some(address)),
+            (Sender::Here(_), _) => Ok(None),
+            (Sender::Nobody, Reached::Peer { machine, .. }) => Err(ControlError::Invalid(format!(
                 "only a session starts sessions on {}",
                 machine.name
-            )));
-        };
-        Ok(Some(SessionAddress::new(
-            reach.this.identity().id,
-            session.clone(),
-        )))
+            ))),
+            (Sender::Nobody, Reached::Local(_)) => Ok(None),
+        }
     }
 
     /// Records the session `at` names, on another machine, which `caller`'s

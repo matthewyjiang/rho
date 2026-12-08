@@ -134,7 +134,7 @@ impl SessionControl {
         let acted_on = |at: &Routed, workspace, text| {
             Some(ActedOn {
                 action,
-                machine: machine_name(&at.target),
+                machine: at.target.machine_name().map(str::to_owned),
                 session: Some(at.shown()),
                 workspace,
                 text,
@@ -180,7 +180,7 @@ impl SessionControl {
                 self.reached(caller, &target)?;
                 let acted_on = Some(ActedOn {
                     action,
-                    machine: machine_name(&target),
+                    machine: target.machine_name().map(str::to_owned),
                     session: None,
                     workspace: workspace.clone(),
                     text: Some(params.prompt.clone()),
@@ -279,14 +279,6 @@ enum Unanswerable {
     /// The request is an approval or a plan approval, which only a person
     /// answers.
     NotQuestion,
-}
-
-/// The name of the linked machine `target` is; `None` for this one.
-fn machine_name(target: &Target) -> Option<String> {
-    match target {
-        Target::Local => None,
-        Target::Peer(machine) => Some(machine.name.clone()),
-    }
 }
 
 /// The question that request `request` among the open `inputs` asks.

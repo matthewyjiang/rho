@@ -16,11 +16,11 @@
 //! (`crate::app::mesh::routes`), which one observer of a session holds at
 //! a time.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use rho_protocol::{
     methods::{SessionDetach, SessionObserve},
-    Client, Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
+    Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
     Notifications, Replay, Seq, SessionActivity, SessionAttachResponse, SessionDetachParams,
     SessionEvent, SessionId, SessionObserveParams, StreamId, TurnId, TurnOutcome,
 };
@@ -29,14 +29,17 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     params::{format_cursor, WaitResult},
-    router::{within_timeout, Reached},
+    router::{within_timeout, MachineError, Reached, PEER_TIMEOUT},
     transcript::Transcript,
     ControlError,
 };
 use crate::{
     app::{
         daemon_cli::{self, Reach},
-        mesh::{routes::Route, supervisor::PeerLink},
+        mesh::{
+            routes::{Busy, Route},
+            supervisor::PeerLink,
+        },
     },
     daemon::{ConnectAs, Connection},
 };
@@ -65,7 +68,7 @@ impl Via {
     pub(super) fn of(reached: &Reached<'_>, reach: Reach) -> Self {
         match reached {
             Reached::Local(_) => Self::Own(Connect::Reach(reach)),
-            Reached::Peer { machine, link } => Self::Link {
+            Reached::Peer { machine, link, .. } => Self::Link {
                 machine: machine.name.clone(),
                 link: link.clone(),
             },
@@ -78,16 +81,7 @@ enum Observer {
     /// Boxed: a connection is far larger than a link's route.
     Own(Box<Connection>),
     /// The session's route on a link's connection.
-    Link { client: Arc<Client>, route: Route },
-}
-
-impl Observer {
-    fn client(&self) -> &Client {
-        match self {
-            Self::Own(connection) => &connection.client,
-            Self::Link { client, .. } => client,
-        }
-    }
+    Link(Route),
 }
 
 /// What the connection read next for the observed session.
@@ -128,12 +122,18 @@ impl Attached {
                 (Observer::Own(Box::new(connection)), response)
             }
             Via::Link { machine, link } => {
-                let route = link.routes.observe(session).await;
+                let route = link
+                    .routes
+                    .observe(&link.client, session, PEER_TIMEOUT)
+                    .await
+                    .map_err(|Busy| MachineError::Busy {
+                        machine: machine.clone(),
+                        session: session.clone(),
+                    })?;
                 let response =
                     within_timeout(&machine, link.client.request::<SessionObserve>(&params))
                         .await??;
-                let client = link.client;
-                (Observer::Link { client, route }, response)
+                (Observer::Link(route), response)
             }
         };
         Ok(Self {
@@ -151,7 +151,7 @@ impl Attached {
                     let notifications: &mut Notifications = &mut connection.notifications;
                     notifications.recv().await
                 }
-                Observer::Link { route, .. } => route.recv().await,
+                Observer::Link(route) => route.recv().await,
             };
             match notification {
                 Some(DaemonNotification::SessionEvent(params))
@@ -170,12 +170,15 @@ impl Attached {
         }
     }
 
-    /// Detaches. The connection closes when this drops either way; asking
-    /// first lets the daemon drop the subscription at once.
+    /// Detaches. Its own connection closes when this drops either way;
+    /// asking first lets the daemon drop the subscription at once. A
+    /// link's route detaches as it drops.
     async fn detach(self) {
-        let _ = self
-            .observer
-            .client()
+        let Observer::Own(connection) = self.observer else {
+            return;
+        };
+        let _ = connection
+            .client
             .request::<SessionDetach>(&SessionDetachParams {
                 session: self.session.clone(),
             })

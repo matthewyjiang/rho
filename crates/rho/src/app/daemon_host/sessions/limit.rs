@@ -6,9 +6,9 @@
 
 use std::path::Path;
 
-use rho_protocol::{ErrorCode, MessageOrigin, RpcError, SessionId};
+use rho_protocol::{ErrorCode, RpcError, SessionId};
 
-use super::{hold::Hold, reopen::parse_session, LoadedSession, Sessions, TurnSlot};
+use super::{mode_cap, reopen::parse_session, LoadedSession, Sessions, TurnSlot};
 use crate::{
     app::mesh::addressed::Addressed,
     caller_context::{Access, CallerContext, ModeCap, Scope, Workspaces},
@@ -53,24 +53,6 @@ impl SessionLimit {
         }
     }
 
-    /// Whether `mode` is one the limit lets a session it drives run in.
-    pub(in crate::app::daemon_host) fn allows_mode(&self, mode: PermissionMode) -> bool {
-        mode.restrictiveness_rank() <= self.max_mode.restrictiveness_rank()
-    }
-
-    /// Who wrote the message a prompt or steer within the limit sends: the
-    /// linked machine's session that sent it, if it named one.
-    pub(in crate::app::daemon_host) fn written_by(&self) -> Option<MessageOrigin> {
-        match self.sender.as_ref()? {
-            Addressed::There(address) => Some(MessageOrigin::remote_session(
-                address.clone(),
-                &self.machine,
-            )),
-            // An address naming this daemon is no linked machine's session.
-            Addressed::Here(_) => None,
-        }
-    }
-
     /// The refusal of what the linked machine asked, for `why`.
     pub(in crate::app::daemon_host) fn refused(&self, why: impl std::fmt::Display) -> RpcError {
         RpcError::new(
@@ -110,19 +92,9 @@ impl SessionLimit {
         for added in &options.added_dirs {
             self.reach(added)?;
         }
-        let current = options.permission_mode.current;
-        match PermissionMode::try_from(current) {
-            Ok(mode) if self.allows_mode(mode) => Ok(()),
-            Ok(mode) => Err(self.refused(format!(
-                "session {} runs in {}, more permissive than the {} this machine allows it",
-                session.id,
-                mode.as_str(),
-                self.max_mode.as_str()
-            ))),
-            Err(_) => Err(self.refused(format!(
-                "session {} runs in a permission mode this rho does not know",
-                session.id
-            ))),
+        match mode_cap::above_cap(session, ModeCap(self.max_mode)) {
+            Some(why) => Err(self.refused(format!("{why} by this machine"))),
+            None => Ok(()),
         }
     }
 
@@ -136,16 +108,7 @@ impl SessionLimit {
         turn: &TurnSlot,
     ) -> Result<(), RpcError> {
         self.admits(session)?;
-        match turn.hold {
-            Some(Hold::Configuring(_)) => Err(RpcError::new(
-                ErrorCode::SessionBusy,
-                format!(
-                    "a change to session {}'s settings is under way; prompt again once it is applied",
-                    session.id
-                ),
-            )),
-            Some(Hold::Deleting) | None => Ok(()),
-        }
+        mode_cap::settled_mode(session, turn)
     }
 }
 

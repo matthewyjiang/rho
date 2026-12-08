@@ -6,15 +6,21 @@
 //! observers of one session on a shared connection would replace each
 //! other's. [`SessionRoutes::observe`] so lets one observer of a session
 //! at a time have its route: a second waits for the first to let go, as
-//! each observation ends with its `wait` or `read`. Observers of different
-//! sessions share the connection freely.
+//! each observation ends with its `wait` or `read`, for a while at most.
+//! A route detaches its session before the next observer has it, however
+//! its observation ended, so no attachment it left streams into the next
+//! one's. Observers of different sessions share the connection freely.
 
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
-use rho_protocol::{DaemonNotification, Notifications, SessionId};
+use rho_protocol::{
+    methods::SessionDetach, Client, DaemonNotification, Notifications, SessionDetachParams,
+    SessionId,
+};
 use tokio::sync::{mpsc, OwnedMutexGuard};
 
 /// Where a live connection's session notifications go.
@@ -35,26 +41,43 @@ struct Routes {
     ended: bool,
 }
 
-/// One observer's route of a session's notifications. Dropping it frees
-/// the session for the next observer.
+/// One observer's route of a session's notifications, on the connection
+/// `client` is. Dropping it detaches the session, then frees it for the
+/// next observer.
 pub(crate) struct Route {
     receiver: mpsc::UnboundedReceiver<DaemonNotification>,
     routes: Arc<SessionRoutes>,
+    client: Arc<Client>,
     session: SessionId,
-    _turn: OwnedMutexGuard<()>,
+    /// Taken by the detach its drop sends, which holds it until answered.
+    turn: Option<OwnedMutexGuard<()>>,
+    /// How long the detach holds the session from its next observer at
+    /// most: as long as the route waited for it.
+    within: Duration,
 }
 
+/// Another observer held the session for all the time a route waited.
+#[derive(Debug)]
+pub(crate) struct Busy;
+
 impl SessionRoutes {
-    /// The route of `session`'s notifications, once no other observer of
-    /// it holds one.
-    pub(crate) async fn observe(self: &Arc<Self>, session: &SessionId) -> Route {
+    /// The route of `session`'s notifications on `client`'s connection,
+    /// once no other observer of it holds one, waiting `within` at most.
+    pub(crate) async fn observe(
+        self: &Arc<Self>,
+        client: &Arc<Client>,
+        session: &SessionId,
+        within: Duration,
+    ) -> Result<Route, Busy> {
         let turn = {
             let mut routes = self.lock();
             // A turn only this map holds guards nothing.
             routes.turns.retain(|_, turn| Arc::strong_count(turn) > 1);
             Arc::clone(routes.turns.entry(session.clone()).or_default())
         };
-        let turn = turn.lock_owned().await;
+        let turn = tokio::time::timeout(within, turn.lock_owned())
+            .await
+            .map_err(|_elapsed| Busy)?;
         let (sender, receiver) = mpsc::unbounded_channel();
         {
             let mut routes = self.lock();
@@ -62,12 +85,14 @@ impl SessionRoutes {
                 routes.senders.insert(session.clone(), sender);
             }
         }
-        Route {
+        Ok(Route {
             receiver,
             routes: Arc::clone(self),
+            client: Arc::clone(client),
             session: session.clone(),
-            _turn: turn,
-        }
+            turn: Some(turn),
+            within,
+        })
     }
 
     /// Routes `notifications` until the connection ends, then closes every
@@ -102,7 +127,21 @@ impl Route {
 }
 
 impl Drop for Route {
+    // Detaching even a session its observer never attached, as when its
+    // observe went unanswered, costs a refusal at most.
     fn drop(&mut self) {
         self.routes.lock().senders.remove(&self.session);
+        let (Some(turn), Ok(runtime)) = (self.turn.take(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        let (client, within) = (Arc::clone(&self.client), self.within);
+        let params = SessionDetachParams {
+            session: self.session.clone(),
+        };
+        runtime.spawn(async move {
+            let _ = tokio::time::timeout(within, client.request::<SessionDetach>(&params)).await;
+            drop(turn);
+        });
     }
 }

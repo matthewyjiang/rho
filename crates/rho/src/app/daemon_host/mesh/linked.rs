@@ -49,7 +49,7 @@ use crate::{
         },
         mesh::addressed::Addressed,
     },
-    caller_context::{CallerContext, Workspaces},
+    caller_context::{CallerContext, ModeCap, Workspaces},
     permission::PermissionMode,
 };
 
@@ -157,7 +157,9 @@ impl LinkedService for Mesh {
         for folder in &params.setup.additional_directories {
             limit.reach(folder)?;
         }
-        if !params.setup.mcp_servers.is_empty() && !limit.allows_mode(PermissionMode::Bypass) {
+        if !params.setup.mcp_servers.is_empty()
+            && !ModeCap(limit.max_mode).allows(PermissionMode::Bypass)
+        {
             return Err(limit.refused(format!(
                 "its MCP servers would run commands here, which its sessions' {} mode does not let them",
                 limit.max_mode.as_str()

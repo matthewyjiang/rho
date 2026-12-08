@@ -87,7 +87,9 @@ pub(crate) fn control_lasts(error: &ControlError) -> Lasts {
             | MachineError::Folders { .. },
         ) => Lasts::ForGood,
         // A link comes back up.
-        ControlError::Machine(MachineError::Unavailable(_) | MachineError::TimedOut { .. })
+        ControlError::Machine(
+            MachineError::Unavailable(_) | MachineError::TimedOut { .. } | MachineError::Busy { .. },
+        )
         | ControlError::UnknownSession(_)
         | ControlError::Invalid(_)
         | ControlError::NotSteerable(_)

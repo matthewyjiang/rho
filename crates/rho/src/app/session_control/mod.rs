@@ -77,6 +77,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
+use futures_util::future::join_all;
 use rho_protocol::{
     methods::{JobList, SessionCancel, SessionPromptQueried, SessionSteerQueried},
     ClientEnvironment, ClientError, ContentBlock, DaemonId, ErrorCode, JobKind, JobListParams,
@@ -92,7 +93,10 @@ use super::{
 };
 use crate::{
     app::{
-        mesh::{addressed::Addressed, children::Heard, reach::MeshReach},
+        mesh::{
+            addressed::Addressed,
+            reach::{HopCount, MeshReach},
+        },
         peer_sessions::Registration,
     },
     daemon::ConnectAs,
@@ -129,7 +133,7 @@ pub(crate) use policy::{
     Action, Caller, Grant, Holder, Limits, Refusal, DAEMON_MAX_SESSIONS, DEFAULT_MAX_SESSIONS,
 };
 pub(crate) use router::MachineError;
-use router::{Reached, Routed, Target};
+use router::{Reached, Routed, Sender, Target};
 
 /// Why an action failed. Its `Display` is what the caller sees.
 #[derive(Debug, thiserror::Error)]
@@ -327,13 +331,11 @@ impl SessionControl {
                 .await?
                 .flatten(),
             };
-            Ok::<_, ControlError>((title, state))
+            reached.heard(session, title.clone(), state);
+            Ok::<_, ControlError>(title)
         };
         match looked_up.await {
-            Ok((title, state)) => {
-                heard(at, title.clone(), state);
-                title
-            }
+            Ok(title) => title,
             Err(error) => {
                 tracing::warn!(%error, session = %at.shown(), "could not look up the session's title; answering without it");
                 None
@@ -385,9 +387,10 @@ impl SessionControl {
             session: at.session.clone(),
             text: params.prompt,
         });
-        match sender(caller, &reached) {
+        match reached.sender(caller) {
             Sender::Here(from) => query.from = from,
             Sender::There(from) => query = query.sent_from(from),
+            Sender::Nobody => {}
         }
         let steered = reached
             .request::<SessionSteerQueried>(&query)
@@ -519,13 +522,8 @@ impl SessionControl {
             (Some(inbox), Some(here @ Addressed::Here(_))) => Some(inbox.register(here.clone())),
             _ => None,
         };
-        let hop = self.remote_hop(caller, at)?;
-        let environment = match reached {
-            Reached::Local(_) => Self::child_environment(caller),
-            // Another machine's daemon gives its sessions its own
-            // environment.
-            Reached::Peer { .. } => ClientEnvironment::default(),
-        };
+        let hop = remote_hop(caller, at, reached)?;
+        let environment = reached.environment_for(caller);
         let mut query = SessionPromptQuery::from(SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
             session: at.session.clone(),
@@ -538,12 +536,16 @@ impl SessionControl {
             grant: Some(caller.child_context().into()),
             idempotency_key: registration.as_ref().map(Registration::key),
         });
-        match sender(caller, reached) {
+        match reached.sender(caller) {
             Sender::Here(from) => query.from = from,
             Sender::There(from) => query = query.sent_from(from),
+            Sender::Nobody => {}
         }
+        // Unbounded but by the link: a prompt may reopen its session first,
+        // which may wait on its MCP servers, and a turn the far machine
+        // starts after a timeout here would go uncounted.
         reached
-            .request::<SessionPromptQueried>(&query)
+            .request_unbounded::<SessionPromptQueried>(&query)
             .await
             .map_err(|error| match (error_code(&error), &error) {
                 (
@@ -568,28 +570,6 @@ impl SessionControl {
                 .insert(addressed);
         }
         Ok(())
-    }
-
-    /// The hop the calling session's prompt of another machine's session
-    /// `at` is of their conversation, checked before it is sent: refused
-    /// past the calling session's budget; what counts it once sent, or
-    /// `None` for a prompt that is no hop.
-    fn remote_hop(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-    ) -> Result<Option<crate::app::mesh::reach::HopCount>, ControlError> {
-        let (Some(reach), Some(from), Some(to)) = (MeshReach::get(), &caller.session, at.address())
-        else {
-            return Ok(None);
-        };
-        let started = reach.children.started_by(&to, from);
-        reach.hops.check(from, &to, started).map_err(|message| {
-            ControlError::PeerConversationLimit {
-                session: at.shown(),
-                message,
-            }
-        })
     }
 
     /// Checks the session cap for a turn the holder starts on the session
@@ -675,13 +655,16 @@ impl SessionControl {
                 Addressed::Here(_) => None,
             })
             .collect();
-        let mut there: HashMap<&DaemonId, Option<HashSet<SessionId>>> = HashMap::new();
-        for machine in machines {
-            there.insert(
-                machine,
-                self.running_on(caller, machine).await.map(in_progress),
-            );
-        }
+        // At once, so one slow machine holds the admission up for one
+        // `PEER_TIMEOUT` at most.
+        let there: HashMap<&DaemonId, Option<HashSet<SessionId>>> =
+            join_all(machines.into_iter().map(async |machine| {
+                let running = self.running_on(caller, machine).await.map(in_progress);
+                (machine, running)
+            }))
+            .await
+            .into_iter()
+            .collect();
         Ok(driven
             .iter()
             .filter(|session| match session {
@@ -738,42 +721,27 @@ impl SessionControl {
     }
 }
 
-/// Who sends a prompt or steer, as the daemon `reached` takes it.
-enum Sender {
-    /// This machine's daemon: the calling session, by id, if any.
-    Here(Option<SessionId>),
-    /// Another machine's: the calling session, by its address.
-    There(SessionAddress),
-}
-
-fn sender(caller: &Caller, reached: &Reached<'_>) -> Sender {
-    match (reached, MeshReach::get(), &caller.session) {
-        (Reached::Peer { .. }, Some(reach), Some(session)) => Sender::There(SessionAddress::new(
-            reach.this.identity().id,
-            session.clone(),
-        )),
-        // No session sends it: the other machine takes it as its own.
-        (Reached::Peer { .. }, _, _) => Sender::Here(None),
-        (Reached::Local(_), _, _) => Sender::Here(caller.session.clone()),
-    }
-}
-
-/// Records what a call heard of the session `at` names, when it is a
-/// remote child of this machine's sessions.
-fn heard(at: &Routed, title: Option<String>, state: Option<JobState>) {
-    let (Some(reach), Some(address), Target::Peer(machine)) =
-        (MeshReach::get(), at.address(), &at.target)
+/// The hop the calling session's prompt of the session `at` names on
+/// `reached`, another machine's, is of their conversation, checked before
+/// it is sent: refused past the calling session's budget; what counts it
+/// once sent, or `None` for a prompt that is no hop.
+fn remote_hop(
+    caller: &Caller,
+    at: &Routed,
+    reached: &Reached<'_>,
+) -> Result<Option<HopCount>, ControlError> {
+    let (Reached::Peer { reach, .. }, Some(from), Some(to)) =
+        (reached, &caller.session, at.address())
     else {
-        return;
+        return Ok(None);
     };
-    reach.children.heard(
-        &address,
-        Heard {
-            machine: Some(machine.name.clone()),
-            title,
-            state,
-        },
-    );
+    reach
+        .hops
+        .check(from, &to)
+        .map_err(|message| ControlError::PeerConversationLimit {
+            session: at.shown(),
+            message,
+        })
 }
 
 /// [`SessionControl::reach_session`], asking `daemon`.

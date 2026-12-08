@@ -1,25 +1,8 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{DaemonId, DaemonIdentity, SessionAddress, SessionId};
 
-use super::{split, Routed, Target};
+use super::{Routed, Target};
 use crate::app::mesh::addressed::Addressed;
-
-// Covers: a qualified id splits at its last `:`, so a machine name may hold
-// one; an id with no machine, or no id, is bare.
-// Owner: session control's router.
-#[test]
-fn qualified_ids_split_at_their_last_colon() {
-    let cases = [
-        ("0190f5e2-aaaa", None),
-        ("mac:0190f5e2-aaaa", Some(("mac", "0190f5e2-aaaa"))),
-        ("lab:gpu:0190f5e2-aaaa", Some(("lab:gpu", "0190f5e2-aaaa"))),
-        (":0190f5e2-aaaa", None),
-        ("mac:", None),
-    ];
-    for (id, expected) in cases {
-        assert_eq!(split(&SessionId::new(id)), expected, "{id}");
-    }
-}
 
 // Covers: a session of another machine is shown qualified by that machine's
 // name and counted by its address, and one of this machine bare and by id.

@@ -24,7 +24,7 @@
 //! start a count kept here over; so a conversation between two machines
 //! stops once either side sent its own budget of hops.
 
-use rho_protocol::{ErrorCode, RpcError, TurnId};
+use rho_protocol::{ErrorCode, RpcError, SessionAddress, TurnId};
 use rho_sdk::SessionId;
 
 use super::{super::jobs::JobId, marks::Sender, LoadedSession, Sessions};
@@ -115,12 +115,15 @@ impl Sessions {
     pub(in crate::app::daemon_host) fn remote_hop(
         &self,
         from: &SessionId,
-        to: &Addressed,
-        started_by_from: bool,
+        to: &SessionAddress,
     ) -> Result<Option<Hop>, RpcError> {
         let Some(from) = self.loaded().get(from).cloned() else {
             return Ok(None);
         };
+        let started_by_from = self.remote_children.get().is_some_and(|children| {
+            children.started_by(to, &rho_protocol::SessionId::new(from.id.to_string()))
+        });
+        let to = &Addressed::There(to.clone());
         if started_by_from
             || !from.peer_wake.heard_from(to)
             || self.jobs.parent_address_of(&from.job).as_ref() == Some(to)

@@ -50,7 +50,6 @@ use crate::{
         },
         mcp_server::token_store,
         mesh::{
-            addressed::Addressed,
             children::RemoteChildren,
             grants,
             identity::{MachineName, ThisMachine},
@@ -390,12 +389,7 @@ impl MeshService for Mesh {
 struct SessionHops(Weak<Sessions>);
 
 impl RemoteHops for SessionHops {
-    fn check(
-        &self,
-        from: &SessionId,
-        to: &SessionAddress,
-        started: bool,
-    ) -> Result<Option<HopCount>, String> {
+    fn check(&self, from: &SessionId, to: &SessionAddress) -> Result<Option<HopCount>, String> {
         let Some(sessions) = self.0.upgrade() else {
             return Ok(None);
         };
@@ -403,7 +397,7 @@ impl RemoteHops for SessionHops {
             return Ok(None);
         };
         let hop = sessions
-            .remote_hop(&from, &Addressed::There(to.clone()), started)
+            .remote_hop(&from, to)
             .map_err(|refused| refused.message)?;
         Ok(hop.map(|hop| -> HopCount { Box::new(move || sessions.count_remote_hop(&hop)) }))
     }
