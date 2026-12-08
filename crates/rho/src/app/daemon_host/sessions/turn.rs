@@ -869,7 +869,7 @@ const UNEXPECTED_STOP: &str = "the turn stopped unexpectedly; see the daemon log
 
 /// Why a session whose compacted context could not be saved refuses every
 /// prompt, and what reloads it from its file.
-const UNSAVED_COMPACTION: &str =
+pub(super) const UNSAVED_COMPACTION: &str =
     "could not continue session: its compacted context was not saved; \
 detach every client and wait for the daemon to unload the idle session, so the next prompt or \
 attach reopens it from its file";

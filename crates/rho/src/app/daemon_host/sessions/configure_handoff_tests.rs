@@ -350,3 +350,56 @@ async fn only_a_new_model_with_a_reply_to_hand_off_writes_a_summary() {
         ]
     );
 }
+
+// Covers: a handoff whose summary could not be saved answers `HandoffFailed`,
+// and a switch to another model sent again is refused before anything shows,
+// on the model it was on, rather than saving the summarized history as no
+// handoff: there is no reply left to hand off, so it would switch silently.
+// Owner: daemon model switch handoff.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_switch_after_an_unsaved_handoff_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let outgoing = ScriptedProvider::new(
+        model("outgoing"),
+        [answer("done the first part"), answer(SUMMARY)],
+    );
+    let session = answered_session(&sessions, &root, outgoing).await;
+    let path = {
+        let runtime = session.engine.try_lock().unwrap();
+        runtime
+            .as_ref()
+            .unwrap()
+            .as_rho()
+            .unwrap()
+            .saved_path_for_tests()
+    };
+    let writable = |mode| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    writable(0o444);
+    // Root or CAP_DAC_OVERRIDE can still write a read-only file.
+    if std::fs::OpenOptions::new().append(true).open(&path).is_ok() {
+        writable(0o644);
+        return;
+    }
+
+    let first = switch(&session, ScriptedProvider::new(model("incoming"), [])).await;
+    let shown = compactions(session.feed.buffered_for_tests()).0.len();
+    let again = switch(&session, ScriptedProvider::new(model("third"), [])).await;
+    let shown_again = compactions(session.feed.buffered_for_tests()).0.len();
+    writable(0o644);
+
+    let refused = Err(ErrorCode::HandoffFailed.code());
+    assert_eq!(
+        (first, again, shown_again - shown, running_model(&session)),
+        (refused, refused, 0, "outgoing".to_owned())
+    );
+}

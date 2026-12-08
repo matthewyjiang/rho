@@ -48,13 +48,14 @@ impl SessionRuntime {
     /// keeps the model, or no model reply follows what a handoff keeps (see
     /// [`CompactionScope::Handoff`]), as when nothing was said yet or a
     /// handoff already ran since the last reply.
+    ///
     /// A switch to another model while an earlier compaction is not saved
     /// is refused, as a prompt is: the history it would start from is not
     /// the one a reopen would see.
     pub(crate) fn planned_handoff<'a>(
         &self,
         switch: &'a ModelSwitch,
-    ) -> anyhow::Result<Option<PlannedHandoff<'a>>> {
+    ) -> Result<Option<PlannedHandoff<'a>>, super::UnsavedCompaction> {
         let next_provider = match switch {
             ModelSwitch::Model(next) => next,
             ModelSwitch::Keep | ModelSwitch::Auth(_) => return Ok(None),
@@ -62,7 +63,7 @@ impl SessionRuntime {
         // Before the history is read: an unsaved handoff's summary leaves
         // nothing to hand off, and a retry would save it as no handoff.
         if self.unsaved_compaction {
-            return Err(super::UnsavedCompaction.into());
+            return Err(super::UnsavedCompaction);
         }
         let next = &next_provider.model;
         let current = self.current_model();

@@ -12,11 +12,12 @@
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 
+use super::super::turn::UNSAVED_COMPACTION;
 use super::{model_selection, setting_error, Applied};
 use crate::app::{
     daemon_host::sessions::LoadedSession,
     session_events::CompactionEnd,
-    session_runtime::{ModelSwitch, PlannedHandoff, SessionRuntime},
+    session_runtime::{ModelSwitch, PlannedHandoff, SessionRuntime, UnsavedCompaction},
 };
 use crate::{config::Config, display_transcript::side_label};
 
@@ -56,12 +57,16 @@ async fn switch_to(
     setup: bool,
     config: &Config,
 ) -> Result<Applied, RpcError> {
-    let planned = runtime.planned_handoff(&switch).map_err(|error| {
-        RpcError::new(
-            ErrorCode::HandoffFailed,
-            format!("could not hand off: {error:#}"),
-        )
-    })?;
+    // Refused while a compaction is not saved, which a daemon session
+    // recovers from as a refused prompt does.
+    let planned = runtime
+        .planned_handoff(&switch)
+        .map_err(|UnsavedCompaction| {
+            RpcError::new(
+                ErrorCode::HandoffFailed,
+                format!("could not switch the model: {UNSAVED_COMPACTION}"),
+            )
+        })?;
     let Some(planned) = planned else {
         return install(runtime, switch, setup);
     };
@@ -70,13 +75,13 @@ async fn switch_to(
     // The provider and prompt were built before the summary, so only the
     // session refusing them, or saving the settings, is left to fail here.
     install(runtime, switch, setup).map_err(|mut error| {
-        // Only saving the settings fails once the session runs `to`, and
+        // Only saving the settings fails once the session left `from`, and
         // that error already says the model changed.
         let current = runtime.current_model();
-        let switched = handoff.to.model.as_ref().is_some_and(|model| {
+        let still_on_from = handoff.from.model.as_ref().is_some_and(|model| {
             (&model.provider, &model.model) == (&current.provider, &current.model)
         });
-        if !switched {
+        if still_on_from {
             error.message = format!(
                 "handed off to {} but could not switch to it: {}; still on {}",
                 side_label(&handoff.to),
@@ -125,7 +130,8 @@ async fn hand_off(
         Ok(Some(saved)) => (
             CompactionEnd::HandedOff {
                 outcome: &saved.outcome,
-                // Saved with its summary; never without, as a handoff.
+                // `hand_off` always saves its handoff; the planned one, which
+                // lacks the summary, is only a fallback.
                 handoff: saved.handoff.clone().unwrap_or_else(|| handoff.clone()),
             },
             None,
