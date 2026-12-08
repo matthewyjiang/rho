@@ -35,8 +35,9 @@ pub(super) use registry::PeerHops;
 #[cfg(test)]
 pub(super) use registry::Word;
 pub(super) use registry::{
-    AnswerRefused, Delivered, JobRegistry, Moved, OwedAs, OwedWord, Owing, RegisterError, Reporter,
-    SessionJob, StartTurnError, StarterNotice, TransitionError, UntoldEnd, WordChange,
+    AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing,
+    RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, TransitionError, UntoldEnd,
+    WordChange,
 };
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
@@ -172,6 +173,12 @@ pub(super) struct JobRecord {
     /// The job that started this one, such as a subagent run's parent; `None`
     /// for a job a client started.
     pub(super) parent: Option<JobId>,
+    /// The session of a linked machine that started a session job's
+    /// session through session control, built with
+    /// [`ThisMachine::addressed`](crate::app::mesh::identity::ThisMachine::addressed);
+    /// `parent` is then `None`. `None` for every other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) parent_address: Option<Addressed>,
     /// What a session job's turn under way, or its last, may do through
     /// session control (#1780): the session's own depth and the scope the
     /// request that started the turn asked for, held to `grant_limit` (see
@@ -492,6 +499,7 @@ impl JobRecord {
             state,
             workspace,
             parent,
+            parent_address: None,
             grant: CallerContext::ROOT,
             grant_limit: None,
             admission: Admission::Immediate,

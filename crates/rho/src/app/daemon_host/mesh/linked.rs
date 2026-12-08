@@ -14,10 +14,17 @@
 //!   its reach; a prompt reopens no session outside its folders. It
 //!   cancels any session in its folders, which only stops work.
 //! - What it starts or prompts may itself start sessions only one level
-//!   deeper and in its folders ([`SessionLimit::grant`]).
+//!   deeper, in its folders, in no more permissive a mode, and on this
+//!   machine alone ([`SessionLimit::grant`]): the line carries the linked
+//!   machine as its origin, so a link is never chained through a second.
+//! - It answers only the questions of sessions its own sessions started.
 //!
-//! It names no session of this machine as the sender of a prompt or steer:
-//! its sessions are its machine's.
+//! It names only its own sessions: as the session that starts a session
+//! here ([`SessionNewQuery::started_by`]), which the session's job records,
+//! and as the sender of a prompt or steer
+//! ([`SessionPromptQuery::from_address`]), whose turn then owes it the
+//! notice of its end. One naming another machine's session is refused, and
+//! a session of this machine it names, as a bare `from`, is ignored.
 
 use std::sync::Arc;
 
@@ -26,19 +33,21 @@ use rho_protocol::{
         SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_CANCEL, SESSION_NEW,
         SESSION_PROMPT, SESSION_STEER,
     },
-    DaemonIdentity, DeleteWork, ErrorCode, LinkGrant, LinkedService, RpcError,
+    DaemonIdentity, ErrorCode, LinkGrant, LinkedService, RpcError, SessionAddress,
     SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
-    SessionCancelResponse, SessionChange, SessionConfigureParams, SessionDeleteParams,
-    SessionGrant, SessionNewQuery, SessionNewResponse, SessionPromptAnswer, SessionPromptQuery,
-    SessionSteerQuery, SessionSteerResponse,
+    SessionCancelResponse, SessionGrant, SessionNewQuery, SessionNewResponse, SessionPromptAnswer,
+    SessionPromptQuery, SessionSteerQuery, SessionSteerResponse,
 };
 
 use super::{load_links, Mesh};
 use crate::{
-    app::daemon_host::{
-        auth::off_workers,
-        sessions::{SessionLimit, Sessions, Workspace},
+    app::{
+        daemon_host::{
+            auth::off_workers,
+            sessions::{SessionLimit, Sessions, Workspace},
+        },
+        mesh::addressed::Addressed,
     },
     caller_context::{CallerContext, Workspaces},
     permission::PermissionMode,
@@ -85,12 +94,36 @@ impl Mesh {
         let max_mode = PermissionMode::try_from(max_permission_mode)
             .map_err(|_| refused("its grant names a permission mode this rho does not know"))?;
         let limit = SessionLimit {
+            peer: peer.id.clone(),
             machine: link.name.clone(),
             call: method,
             max_mode,
             workspaces: folders.map_or(Workspaces::Any, Workspaces::Only),
+            sender: None,
         };
         Ok((&this.sessions, limit))
+    }
+
+    /// How this machine names `session`, which `peer` names as one of its
+    /// own: refused when it names another machine.
+    fn peers_session(
+        &self,
+        peer: &DaemonIdentity,
+        session: SessionAddress,
+    ) -> Result<Addressed, RpcError> {
+        let this = self.this.as_ref().map(|this| &this.machine);
+        match this {
+            Some(this) if session.machine == peer.id => this
+                .addressed(session)
+                .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "the session id is empty")),
+            _ => Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "{} named session {} of another machine as its own",
+                    peer.name, session.session
+                ),
+            )),
+        }
     }
 }
 
@@ -101,6 +134,11 @@ impl LinkedService for Mesh {
         mut query: SessionNewQuery,
     ) -> Result<SessionNewResponse, RpcError> {
         let (sessions, limit) = self.driving(peer, SESSION_NEW).await?;
+        let started_by = query
+            .started_by
+            .take()
+            .map(|session| self.peers_session(peer, session))
+            .transpose()?;
         let params = &mut query.params;
         if params.parent.is_some() {
             return Err(RpcError::new(
@@ -125,27 +163,9 @@ impl LinkedService for Mesh {
                 limit.max_mode.as_str()
             )));
         }
+        // Its grant carries the mode cap, so it opens within it.
         params.grant = Some(bounded(params.grant.take(), &limit));
-        let mut opened = sessions.open_new(query).await?;
-        if let Err(error) = cap_mode(sessions, &mut opened, &limit).await {
-            // Left loaded, it would run above the cap for a person here.
-            // Nothing has prompted it, but whatever it runs stops with it.
-            let deleted = sessions
-                .delete(SessionDeleteParams {
-                    session: opened.session.clone(),
-                    unless_attached: false,
-                    work: DeleteWork::Stop,
-                })
-                .await;
-            if let Err(failed) = deleted {
-                tracing::warn!(
-                    session = %opened.session,
-                    "could not delete the session a linked machine opened above its mode: {}",
-                    failed.message
-                );
-            }
-            return Err(error);
-        }
+        let opened = sessions.open_new_for(query, started_by).await?;
         tracing::info!(
             machine = %limit.machine,
             daemon = %peer.id,
@@ -161,7 +181,12 @@ impl LinkedService for Mesh {
         peer: &DaemonIdentity,
         mut query: SessionPromptQuery,
     ) -> Result<SessionPromptAnswer, RpcError> {
-        let (sessions, limit) = self.driving(peer, SESSION_PROMPT).await?;
+        let (sessions, mut limit) = self.driving(peer, SESSION_PROMPT).await?;
+        limit.sender = query
+            .from_address
+            .take()
+            .map(|session| self.peers_session(peer, session))
+            .transpose()?;
         // Before the prompt reopens the session, which starts its tools: a
         // session outside the folders is refused unopened. Its mode is known
         // only once it is open.
@@ -176,7 +201,12 @@ impl LinkedService for Mesh {
         peer: &DaemonIdentity,
         mut query: SessionSteerQuery,
     ) -> Result<SessionSteerResponse, RpcError> {
-        let (sessions, limit) = self.driving(peer, SESSION_STEER).await?;
+        let (sessions, mut limit) = self.driving(peer, SESSION_STEER).await?;
+        limit.sender = query
+            .from_address
+            .take()
+            .map(|session| self.peers_session(peer, session))
+            .transpose()?;
         query.from = None;
         sessions.steer_within(query, Some(&limit)).await
     }
@@ -196,7 +226,12 @@ impl LinkedService for Mesh {
         peer: &DaemonIdentity,
         params: SessionAnswerQuestionParams,
     ) -> Result<SessionAnswerQuestionResponse, RpcError> {
-        let (sessions, limit) = self.driving(peer, SESSION_ANSWER_QUESTION).await?;
+        let (sessions, mut limit) = self.driving(peer, SESSION_ANSWER_QUESTION).await?;
+        // It answers as its own session, which it names by id.
+        limit.sender = Some(self.peers_session(
+            peer,
+            SessionAddress::new(peer.id.clone(), params.by.clone()),
+        )?);
         sessions.answer_question_within(params, Some(&limit)).await
     }
 
@@ -212,63 +247,8 @@ impl LinkedService for Mesh {
     }
 }
 
-/// Puts `opened`, a session a linked machine started, in a mode within
-/// `limit`'s, when it opened in a more permissive one.
-async fn cap_mode(
-    sessions: &Sessions,
-    opened: &mut SessionNewResponse,
-    limit: &SessionLimit,
-) -> Result<(), RpcError> {
-    let mode = &opened.options.permission_mode;
-    let Some(lowered) = within_cap(mode.current, &mode.available, limit)? else {
-        return Ok(());
-    };
-    let configured = sessions
-        .configure(SessionConfigureParams {
-            session: opened.session.clone(),
-            change: SessionChange::PermissionMode { mode: lowered },
-        })
-        .await?;
-    opened.options = configured.options;
-    Ok(())
-}
-
 /// The grant a linked machine's call names, or none, held to `limit`'s.
 fn bounded(asked: Option<SessionGrant>, limit: &SessionLimit) -> SessionGrant {
     let asked = asked.map_or(CallerContext::ROOT, CallerContext::from);
     asked.within(&limit.grant()).into()
 }
-
-/// The mode a session opened in `current`, offering `available`, is put in
-/// to run within `limit`: none when `current` already is, else the most
-/// permissive of `available` within it. Refused when it offers none, or
-/// runs in a mode this rho does not know.
-fn within_cap(
-    current: rho_protocol::PermissionMode,
-    available: &[rho_protocol::PermissionMode],
-    limit: &SessionLimit,
-) -> Result<Option<rho_protocol::PermissionMode>, RpcError> {
-    let allowed = |mode| {
-        PermissionMode::try_from(mode)
-            .ok()
-            .filter(|&mode| limit.allows_mode(mode))
-    };
-    if allowed(current).is_some() {
-        return Ok(None);
-    }
-    available
-        .iter()
-        .filter_map(|&mode| Some((allowed(mode)?.restrictiveness_rank(), mode)))
-        .max_by_key(|&(rank, _)| rank)
-        .map(|(_, mode)| Some(mode))
-        .ok_or_else(|| {
-            limit.refused(format!(
-                "its session would open in a mode more permissive than {}, and offers none within it",
-                limit.max_mode.as_str()
-            ))
-        })
-}
-
-#[cfg(test)]
-#[path = "linked_tests.rs"]
-mod tests;

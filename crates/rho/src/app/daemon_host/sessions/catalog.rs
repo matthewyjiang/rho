@@ -39,7 +39,11 @@ use super::{
     writing, Held, Hold, LoadedSession, Owner, Sessions,
 };
 use crate::{
-    app::{background_delivery::CountedWork, daemon_host::jobs::SessionJob},
+    app::{
+        background_delivery::CountedWork,
+        daemon_host::jobs::{JobListing, SessionJob},
+        mesh::children::RemoteChildren,
+    },
     session::{
         catalog::{self, CatalogError},
         ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
@@ -80,6 +84,11 @@ impl Sessions {
     ) -> Result<SessionListDetailedResponse, RpcError> {
         let SessionListParams { cwd, cursor, limit } = params;
         let limit = page_size(limit)?;
+        // The first page carries the remote children, which never page.
+        let remote = match (&cursor, self.remote_children.get()) {
+            (None, Some(children)) => children.listed(cwd.as_deref()),
+            _ => Vec::new(),
+        };
         let page = store_blocking("list the sessions", move || {
             Ok(catalog::list(cwd.as_deref(), cursor.as_deref(), limit))
         })
@@ -87,7 +96,7 @@ impl Sessions {
         .map_err(catalog_failed("list the sessions"))?;
         let seen = self
             .jobs
-            .seen_of(page.sessions.iter().map(|summary| summary.id.as_str()));
+            .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         Ok(SessionListDetailedResponse::new(
             page.sessions
                 .into_iter()
@@ -95,7 +104,15 @@ impl Sessions {
                 .map(|(summary, seen)| summary_to_wire(summary, seen))
                 .collect(),
             page.next_cursor,
-        ))
+        )
+        .with_remote(remote))
+    }
+
+    /// Lists `children`, the sessions this daemon's sessions started on
+    /// linked machines, with [`Self::list_detailed`]'s first page. The
+    /// daemon's mesh hands them over once, as it starts.
+    pub(in crate::app::daemon_host) fn list_remote_children(&self, children: RemoteChildren) {
+        let _ = self.remote_children.set(children);
     }
 
     /// One page of the saved sessions session `params.session` owns, newest
@@ -119,7 +136,7 @@ impl Sessions {
             .ok_or_else(|| not_found(&owner))?;
         let seen = self
             .jobs
-            .seen_of(page.sessions.iter().map(|summary| summary.id.as_str()));
+            .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         let sessions = page
             .sessions
             .into_iter()
@@ -587,11 +604,11 @@ fn owned_as(origin: Option<SessionOrigin>) -> wire::OwnedAs {
     }
 }
 
-/// `summary` as a listed row, with `seen`, what the job of its turns says
-/// (`JobRegistry::seen_of`).
+/// `summary` as a listed row, with what the job of its turns says of it
+/// (`JobRegistry::listing_of`).
 pub(super) fn summary_to_wire(
     summary: SessionSummary,
-    seen: SessionSeen,
+    listing: JobListing,
 ) -> wire::DetailedSessionSummary {
     let SessionSummary {
         id,
@@ -627,7 +644,8 @@ pub(super) fn summary_to_wire(
     let engine = crate::agent::session_engine(agent.as_deref());
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
         .on_engine(engine.into())
-        .with_seen(seen)
+        .with_seen(listing.seen)
+        .with_parent_address(listing.parent_address)
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

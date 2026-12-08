@@ -10,6 +10,8 @@ fn token(access: Access, allowed: &[&str]) -> Grant {
         scope: Scope {
             access,
             workspaces: Workspaces::Only(allowed.iter().map(PathBuf::from).collect()),
+            origin: None,
+            max_mode: None,
         },
     }
 }

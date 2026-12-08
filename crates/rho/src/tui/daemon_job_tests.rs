@@ -13,6 +13,7 @@ fn subagent(run: Option<&str>, child: Option<ChildInfo>) -> JobSummary {
         state: JobState::Running,
         workspace: PathBuf::from("/w"),
         parent: Some(JobId::new("parent")),
+        parent_address: None,
         session: None,
         run: run.map(str::to_owned),
         workflow_run: None,

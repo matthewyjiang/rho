@@ -34,12 +34,19 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
             notice: RhoNotice::Restart,
             ..
         }) => return DaemonView::Notice(RESUME_NOTICE.to_owned()),
-        Some(MessageOrigin::Session { id, title, .. }) => Some(Sender {
+        Some(MessageOrigin::Session {
+            id, title, machine, ..
+        }) => Some(Sender {
             name: title
                 .as_deref()
                 .and_then(placeholder)
                 .unwrap_or_else(|| format!("session {}", short_session_id(id.as_str()))),
-            from: format!("from session {id}"),
+            // Another machine's session by its qualified id, as the
+            // model's copy of the message names it.
+            from: match machine {
+                Some(machine) => format!("from session {machine}:{id}"),
+                None => format!("from session {id}"),
+            },
         }),
         // A notification, or a notice a newer daemon sends: rho's.
         Some(MessageOrigin::Rho { .. }) => Some(Sender {

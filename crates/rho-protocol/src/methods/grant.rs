@@ -33,6 +33,22 @@ pub struct SessionGrant {
     pub depth: u32,
     pub access: GrantAccess,
     pub workspaces: GrantWorkspaces,
+    /// The linked machine whose session-control call this session's line
+    /// of sessions descends from: set for a session a linked machine
+    /// started or prompted, and every session it starts in turn. It is
+    /// never cleared down the line, and such a session's session control
+    /// reaches this machine's sessions only, never another machine's, so a
+    /// link is never chained through a second. Absent for a line a person
+    /// started here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<super::DaemonId>,
+    /// The most permissive mode a session this turn starts may run in, and
+    /// one it prompts may be running in: the mode a linked machine's grant
+    /// allows, carried down the line it started. A session that would open
+    /// above it opens in the most permissive mode it offers within it, and
+    /// a prompt of one running above it is refused. Absent for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_permission_mode: Option<super::PermissionMode>,
 }
 
 /// What a grant lets its holder do to sessions. Both sides read it, and it

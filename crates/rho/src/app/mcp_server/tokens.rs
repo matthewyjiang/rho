@@ -49,10 +49,7 @@ impl TokenRecord {
     pub(crate) fn grant(&self) -> Grant {
         Grant {
             holder: Holder::Token(self.name.clone()),
-            scope: Scope {
-                access: self.access,
-                workspaces: Workspaces::Only(self.workspaces.clone()),
-            },
+            scope: Scope::of(self.access, Workspaces::Only(self.workspaces.clone())),
         }
     }
 }

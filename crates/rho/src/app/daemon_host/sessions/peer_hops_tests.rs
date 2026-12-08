@@ -27,6 +27,8 @@ async fn prompt_from(sessions: &Sessions, from: &LoadedSession, to: &LoadedSessi
         scope: Scope {
             access: Access::Write,
             workspaces: Workspaces::Any,
+            origin: None,
+            max_mode: None,
         },
     };
     let mut query = SessionPromptQuery::from(SessionPromptParams {

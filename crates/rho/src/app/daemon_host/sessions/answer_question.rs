@@ -25,7 +25,7 @@ use rho_protocol::{
 
 use super::{
     inputs::{self, AgentAnswerer},
-    reopen, SessionLimit, Sessions,
+    reopen, LoadedSession, SessionLimit, Sessions,
 };
 use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed};
 
@@ -60,23 +60,15 @@ impl Sessions {
         if let Some(limit) = limit {
             limit.admits(&asking)?;
         }
-        let answering = reopen::parse_session(&by)?;
-        let allowed = match asking.feed.holder_of(request) {
-            // A holder is loaded: one that unloads gives its questions to
-            // the person.
-            Some(holder) if holder == by => {
-                let job = self
-                    .loaded()
-                    .get(&answering)
-                    .map(|loaded| loaded.job.clone());
-                job.map_or(Err(AnswerRefused::NoGrant), |job| {
-                    self.jobs.may_act_on_sessions(&job)
-                })
-            }
-            Some(_) | None => self
-                .jobs
-                .may_answer(&asking.job, &Addressed::Here(answering))
-                .map(|_| ()),
+        let allowed = match limit {
+            // A linked machine answers as its own session, which started
+            // the asking one or may not answer; the questions passed up
+            // here are this machine's sessions' to answer.
+            Some(limit) => match &limit.sender {
+                Some(sender) => self.jobs.may_answer_from(&asking.job, sender),
+                None => Err(AnswerRefused::NotStarter),
+            },
+            None => self.may_answer_here(&asking, request, &by),
         };
         allowed
             .map_err(|refused| {
@@ -96,6 +88,37 @@ impl Sessions {
             inputs.answer_question(request, answer, AgentAnswerer::StartingSession)
         })?;
         Ok(SessionAnswerQuestionResponse {})
+    }
+
+    /// Whether this daemon's session `by` may answer question `request` of
+    /// `asking`: it holds the question, passed up to it, or started
+    /// `asking`, and may act on sessions either way.
+    fn may_answer_here(
+        &self,
+        asking: &LoadedSession,
+        request: rho_protocol::InputRequestId,
+        by: &rho_protocol::SessionId,
+    ) -> Result<(), AnswerRefused> {
+        let Ok(answering) = reopen::parse_session(by) else {
+            return Err(AnswerRefused::NotStarter);
+        };
+        match asking.feed.holder_of(request) {
+            // A holder is loaded: one that unloads gives its questions to
+            // the person.
+            Some(holder) if holder == *by => {
+                let job = self
+                    .loaded()
+                    .get(&answering)
+                    .map(|loaded| loaded.job.clone());
+                job.map_or(Err(AnswerRefused::NoGrant), |job| {
+                    self.jobs.may_act_on_sessions(&job)
+                })
+            }
+            Some(_) | None => self
+                .jobs
+                .may_answer(&asking.job, &Addressed::Here(answering))
+                .map(|_| ()),
+        }
     }
 
     /// Hands an outside agent's answer to one of a session's open
@@ -127,6 +150,13 @@ impl Sessions {
         };
         if let Some(limit) = limit {
             limit.admits(&asking)?;
+            // A linked machine answers only the sessions its own started.
+            if !self.jobs.started_from(&asking.job, &limit.peer) {
+                return Err(limit.refused(format!(
+                    "no session of {} started session {session}",
+                    limit.machine
+                )));
+            }
         }
         asking.change_inputs(|inputs| {
             inputs.answer_question(request, answer, AgentAnswerer::Outside)

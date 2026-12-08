@@ -18,6 +18,7 @@ fn job(state: JobState) -> JobSummary {
         state,
         workspace: PathBuf::from("/work"),
         parent: Some(JobId::new("parent")),
+        parent_address: None,
         session: Some(SessionId::new("5054a7c5-68a7-4d13-8a3e-0f6d944aa81b")),
         run: None,
         workflow_run: None,

@@ -33,6 +33,14 @@ impl Addressed {
             Self::There(_) => None,
         }
     }
+
+    /// The session's address, when it is another machine's.
+    pub(crate) fn into_remote(self) -> Option<SessionAddress> {
+        match self {
+            Self::Here(_) => None,
+            Self::There(address) => Some(address),
+        }
+    }
 }
 
 /// Session `session` of this daemon, for tests that name sessions by

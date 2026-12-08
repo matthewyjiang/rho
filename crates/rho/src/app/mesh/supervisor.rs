@@ -47,7 +47,6 @@ use rho_protocol::{
     methods::{MeshGrantReport, MeshPing, MeshUnlinked, Method},
     BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, LinkGrant,
     LinkOpener, LinkState, MeshGrantReportParams, MeshPingParams, MeshUnlinkedParams,
-    Notifications,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -59,6 +58,7 @@ use tokio::{
 use super::{
     dial::{self, DialFailed, Opened},
     identity::ThisMachine,
+    routes::SessionRoutes,
     store::{DialToken, LinkSet},
 };
 use crate::{app::pull_requests::unix_ms, daemon::reverse::ReverseStream};
@@ -192,6 +192,8 @@ struct Live {
     /// Tells this connection from the next, as each ends on its own.
     id: u64,
     client: Arc<Client>,
+    /// Where the connection's session notifications go.
+    routes: Arc<SessionRoutes>,
     opened_by: LinkOpener,
     /// The daemon that dialed: this one or the peer.
     dialer: DaemonId,
@@ -208,6 +210,15 @@ pub(crate) struct LinkView {
     pub(crate) state: LinkState,
     pub(crate) opened_by: Option<LinkOpener>,
     pub(crate) last_seen: Option<u64>,
+}
+
+/// A live connection to a linked machine's daemon, as session control uses
+/// it ([`Links::link`]): its client, and the route of each session it
+/// observes there.
+#[derive(Clone)]
+pub(crate) struct PeerLink {
+    pub(crate) client: Arc<Client>,
+    pub(crate) routes: Arc<SessionRoutes>,
 }
 
 /// Why [`Links::client`] has no connection to a machine now. Each names the
@@ -315,12 +326,21 @@ impl Links {
     /// [`ClientError::Closed`], and the next call here answers the
     /// connection that replaced it, if any.
     pub(crate) fn client(&self, machine: &DaemonId) -> Result<Arc<Client>, LinkUnavailable> {
+        self.link(machine).map(|link| link.client)
+    }
+
+    /// [`Self::client`], with the routes of its session notifications, for
+    /// observing a session there.
+    pub(crate) fn link(&self, machine: &DaemonId) -> Result<PeerLink, LinkUnavailable> {
         let peers = self.peers();
         let Some(peer) = peers.by_id.get(machine) else {
             return Err(LinkUnavailable::NotLinked(machine.clone()));
         };
         match &peer.conn {
-            Conn::Live(live) => Ok(Arc::clone(&live.client)),
+            Conn::Live(live) => Ok(PeerLink {
+                client: Arc::clone(&live.client),
+                routes: Arc::clone(&live.routes),
+            }),
             Conn::Down(Down::Connecting) if peer.dial.is_none() => {
                 Err(LinkUnavailable::NotDialed {
                     machine: peer.identity.name.clone(),
@@ -328,6 +348,36 @@ impl Links {
             }
             Conn::Down(down) => Err(down.unavailable(peer.identity.name.clone())),
         }
+    }
+
+    /// The linked machine `machine` names: by its daemon's id, or by what
+    /// this machine calls it. `None` while the supervisor keeps no such
+    /// link, as before it first read the links.
+    pub(crate) fn find(&self, machine: &str) -> Option<DaemonIdentity> {
+        let peers = self.peers();
+        let by_id = DaemonId::new(machine)
+            .ok()
+            .and_then(|id| peers.by_id.get(&id));
+        by_id
+            .or_else(|| {
+                peers
+                    .by_id
+                    .values()
+                    .find(|peer| peer.identity.name == machine)
+            })
+            .map(|peer| peer.identity.clone())
+    }
+
+    /// Every linked machine the supervisor keeps, by name.
+    pub(crate) fn machines(&self) -> Vec<DaemonIdentity> {
+        let mut machines: Vec<DaemonIdentity> = self
+            .peers()
+            .by_id
+            .values()
+            .map(|peer| peer.identity.clone())
+            .collect();
+        machines.sort_by(|left, right| left.name.cmp(&right.name));
+        machines
     }
 
     /// Tells linked machine `machine`, over the live link, that this
@@ -541,6 +591,7 @@ impl Links {
             close,
         } = opened;
         let client = Arc::new(client);
+        let routes = Arc::new(SessionRoutes::default());
         let live_id = self.0.next_live.fetch_add(1, Ordering::Relaxed);
         {
             let mut peers = self.peers();
@@ -560,6 +611,7 @@ impl Links {
             peer.set(Conn::Live(Live {
                 id: live_id,
                 client: Arc::clone(&client),
+                routes: Arc::clone(&routes),
                 opened_by,
                 dialer,
                 since: now,
@@ -568,7 +620,7 @@ impl Links {
             }));
             peer.last_seen = Some(now);
         }
-        parts.spawn(drain(notifications));
+        parts.spawn(routes.serve(notifications));
         parts.spawn({
             let (links, id) = (self.clone(), id.clone());
             async move { links.ping(&id, live_id, &client).await }
@@ -699,12 +751,6 @@ async fn tell<M: Method>(client: &Client, params: &M::Params) -> Option<M::Resul
             None
         }
     }
-}
-
-/// Reads a connection's notifications until it ends: nothing here asks for
-/// any yet.
-async fn drain(mut notifications: Notifications) {
-    while notifications.recv().await.is_some() {}
 }
 
 impl Peer {

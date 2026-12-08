@@ -68,6 +68,8 @@ async fn a_reporting_session_is_done_when_it_reports_done() {
         depth: 1,
         access: wire::GrantAccess::Write,
         workspaces: wire::GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let cases = [
         (

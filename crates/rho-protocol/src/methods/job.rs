@@ -143,6 +143,14 @@ pub struct JobSummary {
     /// The job that started this one; `None` for a job a client started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<JobId>,
+    /// The session of another machine that started this one's session, for
+    /// a [`JobKind::Session`] job a linked machine started through session
+    /// control ([`super::SessionNewQuery::started_by`]); `parent` is then
+    /// `None`. Absent for every other job.
+    ///
+    /// NEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_address: Option<super::SessionAddress>,
     /// What the turn under way, or the last one, of a
     /// [`JobKind::Session`] job may do through session control: what the
     /// request that started the turn asked for, held to `grant_limit`, at

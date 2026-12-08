@@ -29,7 +29,9 @@ use serde_json::{Map, Value};
 
 use super::{token_store, tool::ServedTool};
 use crate::{
-    app::session_control::{Action, Caller, ControlError, DaemonUse, SessionControl, WaitResult},
+    app::session_control::{
+        Action, Caller, ControlError, DaemonUse, MachineError, SessionControl, WaitResult,
+    },
     caller_context::{CallerContext, Scope, Workspaces},
 };
 
@@ -77,8 +79,16 @@ pub(crate) fn control_lasts(error: &ControlError) -> Lasts {
         return Lasts::ForGood;
     }
     match error {
-        ControlError::Refused(_) => Lasts::ForGood,
-        ControlError::UnknownSession(_)
+        ControlError::Refused(_)
+        | ControlError::Machine(
+            MachineError::NoLinks { .. }
+            | MachineError::Unknown { .. }
+            | MachineError::Origin { .. }
+            | MachineError::Folders { .. },
+        ) => Lasts::ForGood,
+        // A link comes back up.
+        ControlError::Machine(MachineError::Unavailable(_) | MachineError::TimedOut { .. })
+        | ControlError::UnknownSession(_)
         | ControlError::Invalid(_)
         | ControlError::NotSteerable(_)
         // A person's prompt to either session starts the count over.
@@ -201,14 +211,17 @@ fn for_any_release(
 }
 
 /// The context a call for a remote carries there: the caller's depth and
-/// access. Its workspaces are paths on this machine, which name nothing on
+/// access, and the mode cap and origin a linked machine's line of sessions
+/// carries. Its workspaces are paths on this machine, which name nothing on
 /// another, so the remote's token for the hub bounds them there instead.
 fn forwarded(caller: &Caller) -> CallerContext {
+    let scope = &caller.grant.scope;
     CallerContext {
         depth: caller.depth,
         scope: Scope {
-            access: caller.grant.scope.access,
-            workspaces: Workspaces::Any,
+            origin: scope.origin.clone(),
+            max_mode: scope.max_mode,
+            ..Scope::of(scope.access, Workspaces::Any)
         },
     }
 }

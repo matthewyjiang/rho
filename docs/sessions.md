@@ -270,8 +270,8 @@ into the current turn, use [subagents](/subagents) instead.
 
 | Action | What it does |
 | --- | --- |
-| `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), and the `parent` session that started them. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. |
-| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional. Returns the session id right away. |
+| `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), and the `parent` session that started them. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
+| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). Returns the session id right away. |
 | `prompt` | Starts the session's next turn with `prompt`. |
 | `steer` | Adds `prompt` to the running turn's next model request. |
 | `cancel` | Cancels the turn in progress. |
@@ -355,6 +355,28 @@ Limits apply:
 - A session can have at most 64 sessions it started or prompted running or
   queued at once.
 - The tool needs a daemon that is already running. It never starts one.
+
+### Sessions on another machine
+
+Once two machines are [linked](/mesh), an agent drives sessions on the other one with the same tool. `new` takes `machine`, the other machine's name as `rho machines` lists it, and a `workspace` on that machine:
+
+```json
+{"action":"new","machine":"mac","workspace":"/Users/me/rho","prompt":"Run the macOS tests"}
+{"action":"wait","session":"mac:0190f5e2-…","timeout_secs":50}
+```
+
+The session id comes back qualified, `mac:<id>`, and every other action takes it so; a bare id is this machine's. `list` with `machine` lists that machine's sessions, and `{"machine":"*"}` lists every machine's: one that doesn't answer is named under `unreachable` with why, within 10 seconds, and the rest are listed anyway. A call to a machine whose link is down fails at once with why, such as `mac is unreachable (link down since …)`; nothing waits for it to come back.
+
+What the other machine lets this one do there decides what the agent may do, as [What a linked machine may do here](/mesh#what-a-linked-machine-may-do-here) describes: its folders, and the most permissive mode a session it starts there runs in. Beyond that:
+
+- The session there runs with that machine's environment and credentials, in its permission mode up to the cap, and its approvals wait for a person on that machine.
+- It, and every session it starts, use `sessions` on their own machine only, and never open in a more permissive mode than the cap. So a session one machine started on a second can't reach a third, or back.
+- A session whose own grant is limited to some folders can't reach another machine, as its folders name this machine's paths.
+- The session counts against the agent's 64 running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each prompt.
+- `answer` answers the questions of a session the agent started there.
+- This machine's session list keeps each session an agent started elsewhere under the session that started it, as last heard of, even while that machine is asleep.
+- rho doesn't yet tell the agent when such a session's turn ends: use `wait`.
+- Only a session of the rho daemon reaches other machines; [`rho mcp serve`](/mcp-server) drives this machine's sessions only.
 
 ## Resuming a session
 

@@ -632,6 +632,8 @@ async fn a_session_control_prompt_keeps_a_finished_session_finished() {
         depth: 1,
         access: wire::GrantAccess::Write,
         workspaces: wire::GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     // A mark stamped ahead of every save reads finished, and one made again
     // as the turn ends differs from it; one a second before the last save

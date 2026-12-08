@@ -448,6 +448,8 @@ fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
         scope: Scope {
             access: Access::Read,
             workspaces: Workspaces::Only(vec![PathBuf::from("/work")]),
+            origin: None,
+            max_mode: None,
         },
     };
 
@@ -509,6 +511,8 @@ fn a_jobs_grant_never_exceeds_its_limit() {
         scope: Scope {
             access: Access::Write,
             workspaces: only("/work"),
+            origin: None,
+            max_mode: None,
         },
     };
     let narrower = CallerContext {
@@ -516,6 +520,8 @@ fn a_jobs_grant_never_exceeds_its_limit() {
         scope: Scope {
             access: Access::Read,
             workspaces: only("/work/deep"),
+            origin: None,
+            max_mode: None,
         },
     };
     let at_depth = |depth| CallerContext {
@@ -598,6 +604,8 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
         scope: Scope {
             access: Access::Read,
             workspaces: Workspaces::Any,
+            origin: None,
+            max_mode: None,
         },
     };
     let lead = rho_sdk::SessionId::new();
@@ -681,6 +689,8 @@ fn only_the_starting_session_may_answer_with_write_access() {
         scope: Scope {
             access,
             workspaces: Workspaces::Any,
+            origin: None,
+            max_mode: None,
         },
     };
     let session = |parent: Option<&JobId>, access| JobRecord {

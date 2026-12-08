@@ -73,7 +73,12 @@ impl Sessions {
         if attaches {
             session.require(SessionCapability::Attachments)?;
         }
-        let written_by = query.from.and_then(|from| self.sent_by(from));
+        // A linked machine names its own sessions alone, which its limit
+        // checked; a client names one of this daemon's.
+        let written_by = match limit {
+            Some(limit) => limit.written_by(),
+            None => query.from.and_then(|from| self.sent_by(from)),
+        };
         match session.runtime {
             AgentRuntime::Rho => {}
             // Its agent reads who wrote the steer; its clients see it as

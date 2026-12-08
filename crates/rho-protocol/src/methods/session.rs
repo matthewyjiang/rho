@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ContentBlock, Cursor, IdempotencyKey, InputRequest, JobState, MessageId, Seq, SessionEvent,
-    SessionSetup, SteerId, StreamId, TurnId,
+    SessionSetup, StreamId, TurnId,
 };
 
 /// Open a new session in a workspace, before its first prompt.
@@ -248,12 +248,39 @@ pub struct SessionNewQuery {
     /// not know is [`crate::ErrorCode::InvalidParams`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<super::AgentRuntime>,
+    /// The session on another machine whose turn starts this one, for a
+    /// session a linked machine starts through session control: what
+    /// `params.parent` names for a session of this daemon. The daemon
+    /// takes it only from the linked machine it names
+    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
+    /// machine with [`crate::ErrorCode::InvalidParams`], and records it as
+    /// the new session's [`super::JobSummary::parent_address`] and
+    /// [`super::DetailedSessionSummary::parent_address`]. A daemon that
+    /// does not name [`super::DaemonFeature::Mesh`] ignores it.
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewQuery::started_by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<super::SessionAddress>,
 }
 
 impl SessionNewQuery {
     /// `params` on `runtime`, `None` for the runtime `params.agent` names.
     pub fn new(params: SessionNewParams, runtime: Option<super::AgentRuntime>) -> Self {
-        Self { params, runtime }
+        Self {
+            params,
+            runtime,
+            started_by: None,
+        }
+    }
+
+    /// The query, started by `started_by`, a session of another machine
+    /// ([`Self::started_by`]).
+    #[must_use]
+    pub fn started_by(self, started_by: super::SessionAddress) -> Self {
+        Self {
+            started_by: Some(started_by),
+            ..self
+        }
     }
 }
 
@@ -570,140 +597,6 @@ pub struct SessionCancelParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionCancelResponse {}
 
-/// Params of [`SESSION_STEER`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionSteerParams {
-    pub session: SessionId,
-    /// Input for the running turn's next model request.
-    pub text: String,
-}
-
-/// What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,
-/// and what that struct cannot take in a protocol minor. A client that
-/// sends only [`SessionSteerParams`] steers with text alone, as the person;
-/// one that sends this type asks with [`super::SessionSteerQueried`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
-///
-/// `SessionSteerParams` has only public fields and is not
-/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
-/// publishes [`SESSION_STEER`]'s params as this type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionSteerQuery {
-    #[serde(flatten)]
-    pub params: SessionSteerParams,
-    /// Blocks the steer's user message carries after `params.text`, as a
-    /// prompt's `content` carries them: [`ContentBlock::Image`],
-    /// [`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each
-    /// checked and shown to the model as a prompt's is. With attachments,
-    /// `params.text` may be empty, and the message is the attachments
-    /// alone. Any other block, or an image a prompt would be refused for,
-    /// is [`crate::ErrorCode::InvalidParams`]. A model without image input
-    /// gets a note in place of each image, as it does a prompt's. Send them
-    /// only to a daemon that names
-    /// [`super::DaemonFeature::SteerAttachments`]: an earlier one ignores
-    /// the field and steers with the text alone, or refuses the steer with
-    /// [`crate::ErrorCode::InvalidParams`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<ContentBlock>,
-    /// The session whose turn sends the steer, as
-    /// [`super::SessionPromptQuery::from`] names a prompt's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<SessionId>,
-}
-
-impl SessionSteerQuery {
-    /// `params`, its message followed by `attachments`, from the person.
-    pub fn new(params: SessionSteerParams, attachments: Vec<ContentBlock>) -> Self {
-        Self {
-            params,
-            attachments,
-            from: None,
-        }
-    }
-
-    /// The steer, sent by session `from` ([`Self::from`]), as
-    /// [`super::SessionPromptQuery::sent_by`] sends a prompt.
-    pub fn sent_by(self, from: SessionId) -> Self {
-        Self {
-            from: Some(from),
-            ..self
-        }
-    }
-
-    /// The steer as a service that takes text alone serves it: its params,
-    /// or [`crate::ErrorCode::InvalidParams`] when it carries attachments,
-    /// which that service would otherwise drop.
-    pub(crate) fn text_alone(self) -> Result<SessionSteerParams, crate::RpcError> {
-        if self.attachments.is_empty() {
-            Ok(self.params)
-        } else {
-            Err(crate::RpcError::new(
-                crate::ErrorCode::InvalidParams,
-                "this daemon steers with text alone",
-            ))
-        }
-    }
-}
-
-impl From<SessionSteerParams> for SessionSteerQuery {
-    fn from(params: SessionSteerParams) -> Self {
-        Self::new(params, Vec::new())
-    }
-}
-
-/// Result of [`SESSION_STEER`]: the running turn accepted the input, which
-/// applies at the turn's next model request as a
-/// [`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops
-/// it: a client that never saw it apply can offer it again.
-///
-/// No model request taking input is [`crate::ErrorCode::NotSteerable`], as
-/// is a turn that ended before it accepted the input.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionSteerResponse {
-    pub id: SteerId,
-}
-
-/// Params of [`SESSION_UNSTEER`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionUnsteerParams {
-    pub session: SessionId,
-    /// The steer to withdraw, as [`SESSION_STEER`] answered it.
-    pub id: SteerId,
-}
-
-/// Result of [`SESSION_UNSTEER`]. With no model request taking input, it
-/// answers [`crate::ErrorCode::NotSteerable`] instead.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionUnsteerResponse {
-    pub outcome: UnsteerOutcome,
-}
-
-/// What [`SESSION_UNSTEER`] did with the steer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum UnsteerOutcome {
-    /// Removed before it reached the conversation: it never applies.
-    Withdrawn,
-    /// The provider already took it ([`SessionEvent::SteeringDelivered`]):
-    /// it still applies.
-    Delivered,
-    /// Already in the conversation.
-    Applied,
-    /// The running turn never accepted that id: another turn's, or one a
-    /// turn dropped when it ended.
-    NotFound,
-    /// A value a newer daemon sends that this crate does not know; daemons
-    /// never send it.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
-}
-
 /// Params of [`SESSION_ATTACH`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionAttachParams {
@@ -952,6 +845,10 @@ pub enum DetachReason {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
+
+#[path = "session_steer.rs"]
+mod steer;
+pub use steer::*;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
