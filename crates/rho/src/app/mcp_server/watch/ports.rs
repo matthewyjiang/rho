@@ -181,6 +181,7 @@ impl Ports for ServerPorts {
             Err(
                 error @ (ControlError::Invalid(_)
                 | ControlError::NotSteerable(_)
+                | ControlError::PeerConversationLimit { .. }
                 | ControlError::Daemon(_)),
             ) => Err(Denied::Stall(format!(
                 "could not check the session's reach: {error}"

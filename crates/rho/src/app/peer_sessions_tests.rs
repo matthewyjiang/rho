@@ -483,10 +483,61 @@ fn a_receipt_runs_once_its_notice_is_delivered() {
             match step {
                 Take => batch = inbox.take(),
                 Restore => inbox.restore(&batch),
-                Commit => batch.commit(),
+                Commit => inbox.commit(&mut batch),
             }
         }
 
         assert_eq!(ran.load(Ordering::Relaxed), expected, "{name}");
+    }
+}
+
+// Covers: a turn hears from a session once a boundary of it delivered that
+// session's notice, not when the notice was only taken or was put back,
+// and the next turn hears from nobody until it takes one. A miss counts a
+// prompt as a reply to a session the turn never heard from, refusing it
+// for the peer conversation budget, or lets a reply go uncounted.
+// Owner: peer inbox, whom a turn heard from.
+#[test]
+fn a_turn_hears_from_the_sessions_whose_notices_it_was_delivered() {
+    #[derive(Clone, Copy, Debug)]
+    enum Delivery {
+        Take,
+        Restore,
+        Commit,
+        TurnBegan,
+    }
+    use Delivery::{Commit, Restore, Take, TurnBegan};
+    let cases = [
+        (vec![Take], false),
+        (vec![Take, Restore], false),
+        (vec![Take, Commit], true),
+        (vec![Take, Restore, Take, Commit], true),
+        (vec![Take, Commit, TurnBegan], false),
+    ];
+    for (steps, expected) in cases {
+        let name = format!("{steps:?}");
+        let inbox = PeerInbox::default();
+        let receipt = Receipt::new(|| {});
+        inbox.tell_ended(
+            here("a"),
+            /*name*/ None,
+            PeerTurnEnd::Cancelled,
+            receipt,
+        );
+        let mut batch = PeerBatch::default();
+        for step in steps {
+            match step {
+                Take => batch = inbox.take(),
+                Restore => inbox.restore(&batch),
+                Commit => inbox.commit(&mut batch),
+                TurnBegan => inbox.turn_began(),
+            }
+        }
+
+        assert_eq!(
+            (inbox.heard_from(&here("a")), inbox.heard_from(&here("b"))),
+            (expected, false),
+            "{name}"
+        );
     }
 }

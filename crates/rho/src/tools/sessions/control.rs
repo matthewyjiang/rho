@@ -454,6 +454,7 @@ fn tool_error(error: ControlError) -> ToolError {
         ControlError::Refused(_)
         | ControlError::UnknownSession(_)
         | ControlError::NotSteerable(_)
+        | ControlError::PeerConversationLimit { .. }
         | ControlError::Daemon(_) => ToolErrorKind::Execution,
     };
     ToolError::new(kind, error.to_string())

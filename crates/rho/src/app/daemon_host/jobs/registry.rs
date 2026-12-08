@@ -898,13 +898,17 @@ fn runs_under<'a>(
 mod questions;
 pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQuestion};
 
+#[path = "registry_hops.rs"]
+mod hops;
+pub(in crate::app::daemon_host) use hops::PeerHops;
+
 #[path = "registry_seen.rs"]
 mod seen;
 
 #[path = "registry_starter.rs"]
 mod starter;
 pub(in crate::app::daemon_host) use starter::{
-    Delivered, OwedWord, Owing, Reporter, StarterNotice, UntoldEnd, Word, WordChange,
+    Delivered, OwedAs, OwedWord, Owing, Reporter, StarterNotice, UntoldEnd, Word, WordChange,
 };
 
 #[cfg(test)]

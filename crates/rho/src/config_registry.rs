@@ -36,6 +36,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &ENABLE_SUBAGENTS,
     &AGENT_CONCURRENCY,
     &MAX_SESSION_DEPTH,
+    &MAX_PEER_CONVERSATION_HOPS,
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
@@ -343,6 +344,27 @@ static MAX_SESSION_DEPTH: Setting<Config, u64> = Setting {
     },
     get: |config| u64::from(config.max_session_depth),
     set: |config, depth| config.max_session_depth = depth as u32,
+    validate: any_value,
+};
+
+static MAX_PEER_CONVERSATION_HOPS: Setting<Config, u64> = Setting {
+    key: "behavior.max_peer_conversation_hops",
+    meta: meta(
+        "agent",
+        Some("Subagents"),
+        "Peer conversation hops",
+        "Most prompts two sessions that did not start each other may send each other in reply, since a person last prompted either. A person's prompt to either starts the count over. A tripwire against sessions replying to each other forever.",
+        Apply::NextSession,
+    ),
+    // The ceiling is the type's: a larger count turns the tripwire off
+    // anyway. Receipt for the default: `DEFAULT_MAX_PEER_CONVERSATION_HOPS`.
+    spec: IntegerSpec {
+        min: 1,
+        max: Some(u32::MAX as u64),
+        unit: None,
+    },
+    get: |config| u64::from(config.max_peer_conversation_hops),
+    set: |config, hops| config.max_peer_conversation_hops = hops as u32,
     validate: any_value,
 };
 

@@ -346,6 +346,12 @@ Limits apply:
   [`behavior.max_session_depth`](/configuration#behavior), 10 by default. A
   session keeps its own depth when another session prompts it, so a prompt is
   never refused for depth.
+- Two sessions that did not start each other may prompt each other in reply,
+  each from a turn that took a notice of the other, at most
+  [`behavior.max_peer_conversation_hops`](/configuration#behavior) times, 20
+  by default, until a person prompts either one. A session and one it
+  started never count. See
+  [peer conversations](/daemon#sessions-other-sessions-start).
 - A session can have at most 64 sessions it started or prompted running or
   queued at once.
 - The tool needs a daemon that is already running. It never starts one.

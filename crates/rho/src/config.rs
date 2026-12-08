@@ -183,6 +183,19 @@ pub const MAX_AGENT_CONCURRENCY: usize = 64;
 /// still stops a runaway recursion within a few starts.
 pub const DEFAULT_MAX_SESSION_DEPTH: u32 = 10;
 
+/// Default for `behavior.max_peer_conversation_hops`, the most prompts two
+/// sessions, neither of which started the other, may send each other from
+/// turns that heard from the other, since a person last prompted either.
+///
+/// Receipt (2026-12-07, the 38 session files of one heavy user that took a
+/// session notification): the most prompts one session sent another from
+/// turns that took that session's notice, between two messages a person
+/// sent it, was 7, a lead and a worker it started, which this budget does
+/// not count; no two peers had talked yet. 20 leaves a real exchange
+/// between two leads three times that room and still stops two sessions
+/// replying to each other's replies within minutes.
+pub const DEFAULT_MAX_PEER_CONVERSATION_HOPS: u32 = 20;
+
 /// Persisted application configuration owned by `rho-coding-agent`.
 ///
 /// This type is not part of the SDK contract. Convert it through
@@ -233,6 +246,9 @@ pub struct Config {
     /// The deepest a session started through session control may run (see
     /// [`DEFAULT_MAX_SESSION_DEPTH`]).
     pub max_session_depth: u32,
+    /// The most hops a peer conversation may take between a person's
+    /// prompts (see [`DEFAULT_MAX_PEER_CONVERSATION_HOPS`]).
+    pub max_peer_conversation_hops: u32,
     /// Offer the `advisor` tool, which reviews the session with the model
     /// configured for the `advisor` internal agent.
     pub advisor_mode: bool,
@@ -318,6 +334,7 @@ impl Default for Config {
             enable_subagents: true,
             agent_concurrency: DEFAULT_AGENT_CONCURRENCY,
             max_session_depth: DEFAULT_MAX_SESSION_DEPTH,
+            max_peer_conversation_hops: DEFAULT_MAX_PEER_CONVERSATION_HOPS,
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,

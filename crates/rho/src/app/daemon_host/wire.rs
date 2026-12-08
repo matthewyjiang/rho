@@ -145,6 +145,8 @@ pub(super) fn job_summary(
         // On the wire as the ids of the session's input requests.
         next_input_request: _,
         seen,
+        // Not on the wire: a prompt past the budget is refused.
+        peer_hops: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {

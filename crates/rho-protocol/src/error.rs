@@ -232,6 +232,15 @@ error_codes! {
         NotDriver = -32032,
         /// No model request is taking input.
         NotSteerable = -32005,
+        /// The prompt would take a peer conversation past its budget, so the
+        /// daemon started no turn: the prompting session and the prompted
+        /// one, neither of which started the other, have prompted each other
+        /// in reply as often as the prompting session's
+        /// `behavior.max_peer_conversation_hops` allows since a person last
+        /// prompted either. The message names the sessions, the limit and
+        /// the hops asked. A person's prompt to either session starts the
+        /// count over.
+        PeerConversationLimit = -32070,
         /// A plugin of the same name is already where an install would put
         /// it, so the daemon installed nothing. Send the install again with
         /// `force` to replace it. `data` is a [`crate::PluginConflict`]

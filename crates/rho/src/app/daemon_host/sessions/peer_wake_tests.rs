@@ -822,7 +822,7 @@ async fn a_starter_loaded_while_its_owed_turn_runs_hears_its_end_until_delivered
         let mut at_end = inbox(&starter).take();
         let told_at_end = at_end.notices.clone();
         match notice {
-            Notice::Delivered => at_end.commit(),
+            Notice::Delivered => inbox(&starter).commit(&mut at_end),
             Notice::Undelivered => {}
         }
         sessions.tell_untold_ends(&starter);
@@ -898,7 +898,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         sessions.tell_untold_ends(&starter);
         let mut first = inbox(&starter).take();
         let told = first.notices.clone();
-        first.commit();
+        inbox(&starter).commit(&mut first);
         sessions.tell_untold_ends(&starter);
         let again = inbox(&starter).take().notices;
 

@@ -31,10 +31,11 @@ mod retention;
 mod state;
 mod store;
 
+pub(super) use registry::PeerHops;
 #[cfg(test)]
 pub(super) use registry::Word;
 pub(super) use registry::{
-    AnswerRefused, Delivered, JobRegistry, Moved, OwedWord, Owing, RegisterError, Reporter,
+    AnswerRefused, Delivered, JobRegistry, Moved, OwedAs, OwedWord, Owing, RegisterError, Reporter,
     SessionJob, StartTurnError, StarterNotice, TransitionError, UntoldEnd, WordChange,
 };
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
@@ -285,6 +286,12 @@ pub(super) struct JobRecord {
     /// its next turn ends. See `registry_seen.rs`.
     #[serde(default, skip_serializing_if = "is_unseen")]
     pub(super) seen: rho_protocol::SessionSeen,
+    /// How many hops a session job's session sent each peer it converses
+    /// with since a person last prompted either of them (see
+    /// `sessions/peer_hops.rs`), kept so a restart does not start the
+    /// count over. Empty for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) peer_hops: Vec<PeerHops>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -352,6 +359,13 @@ pub(super) struct TurnRecord {
     /// after a restart reads it as the report it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report: Option<crate::app::starter_report::ReportKind>,
+    /// The session whose `sessions` call started the turn, when its session
+    /// reports to another one, `starter` above, while the turn owes it the
+    /// notice of its end too, as `starter` is owed (see
+    /// `sessions/peer_wake.rs`). Cleared once a turn of it took that
+    /// notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) prompter: Option<Addressed>,
 }
 
 impl TurnRecord {
@@ -366,6 +380,7 @@ impl TurnRecord {
             continues_after_restart: false,
             starter: None,
             report: None,
+            prompter: None,
         }
     }
 }
@@ -494,6 +509,7 @@ impl JobRecord {
             questions: Vec::new(),
             next_input_request: first_input_request(),
             seen: rho_protocol::SessionSeen::default(),
+            peer_hops: Vec::new(),
             keeping: Keeping::Stored,
         }
     }

@@ -26,8 +26,8 @@ use super::{
     engine::Engine,
     grant, marks,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
-    stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions, TurnKind,
-    TurnLimit, TurnSlot, TurnTask,
+    reopen, stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions,
+    TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
     app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
@@ -154,10 +154,16 @@ impl Sessions {
         };
         // Only session control names a sender: a person's prompt is theirs,
         // whatever it says.
-        let mut written_by = match sender {
-            marks::Sender::SessionControl => from.and_then(|from| self.sent_by(from)),
+        let from = match sender {
+            marks::Sender::SessionControl => from,
             marks::Sender::Person => None,
         };
+        // The session whose turn sends the prompt, whose hops it may count
+        // (see `peer_hops`).
+        let prompter = from
+            .as_ref()
+            .and_then(|from| reopen::parse_session(from).ok());
+        let mut written_by = from.and_then(|from| self.sent_by(from));
         // Refused before a turn starts, rather than failing it.
         let attaches = params
             .content
@@ -173,10 +179,23 @@ impl Sessions {
                         if attaches {
                             session.require(SessionCapability::Attachments)?;
                         }
+                        // Checked and counted under the prompted session's
+                        // turn lock, so its prompts count one at a time.
+                        let hop = prompter.as_ref().and_then(|from| self.hop(from, session));
+                        if let Some(hop) = &hop {
+                            hop.check(&self.jobs)?;
+                        }
                         let limit = params.timeout_ms.map(TurnLimit::starting_now);
                         let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
                         if let Entered::Started(_) = &entered {
                             session.show_until_titled(&params.content);
+                            match (sender, hop) {
+                                (marks::Sender::Person, _) => self.person_prompted(session),
+                                (marks::Sender::SessionControl, Some(hop)) => {
+                                    hop.count(&self.jobs);
+                                }
+                                (marks::Sender::SessionControl, None) => {}
+                            }
                         }
                         Ok(entered)
                     },
