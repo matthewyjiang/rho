@@ -19,6 +19,7 @@ use super::{
 use crate::{
     mcp::Sandbox,
     pull_requests::{rho_reading_github, CAPTURED_OPEN, OPEN_PULL_REQUEST},
+    sessions::settled_job,
 };
 
 /// The `sessions` call that prompts the session the notice names again.
@@ -242,88 +243,112 @@ async fn a_restart_keeps_a_passed_up_question_with_the_lead_that_held_it() {
 
 // Covers: a question a worker asked survives a restart that stops the
 // workstream while its orchestrator's turn, which started the worker,
-// holds it. The lead hears once that the orchestrator's turn was cut
-// short and re-prompts it; the orchestrator hears that the worker stopped
-// waiting for an answer and re-prompts it; the question opens again held
-// by the orchestrator, which is told of it as the worker's own, not passed
-// up, and answers it; the worker reports with the answer, and so does the
-// orchestrator. A miss gives the question to the person, so the workstream
-// waits on someone nobody told.
+// holds it, whether the worker's turn ended after it asked or still works
+// on. The lead hears once that the orchestrator's turn was cut short and
+// re-prompts it; the orchestrator hears that the worker stopped waiting
+// for an answer, not merely that its turn was interrupted, and re-prompts
+// it; the question opens again held by the orchestrator, which is told of
+// it as the worker's own, not passed up, and answers it; the worker
+// reports with the answer, and so does the orchestrator. A miss gives the
+// question to the person, so the workstream waits on someone nobody told,
+// or hides the question from the orchestrator until it re-prompts.
 // Owner: daemon question holders, across a restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_keeps_a_question_with_the_orchestrator_that_held_it() {
-    let sandbox = Sandbox::new();
-    sandbox.set_permission_mode("bypass");
-    let client = sandbox.start_daemon("tool-call").await;
-    // The orchestrator works on the question until the restart stops it;
-    // its re-prompt's turn takes the worker's stop with the prompt.
-    let Tree {
-        lead,
-        orchestrator,
-        worker,
-    } = tree(
-        &sandbox,
-        &client,
-        vec![vec![prompt_notified("again")]],
-        vec![
-            vec![forever()],
-            vec![],
-            vec![prompt_notified("again")],
-            vec![answer_notified()],
-            vec![report("done")],
-        ],
-        vec![vec![ask_color()], vec![], vec![report("done")]],
-    )
-    .await;
-    sandbox
-        .poll_until("the orchestrator to work on the question", async || {
-            let running = super::job_of(&client, &orchestrator).await.state
-                == rho_protocol::JobState::Running;
-            (running && super::session_notifications(&sandbox, &orchestrator).len() == 1)
-                .then_some(())
-        })
+    #[derive(Debug)]
+    enum Worker {
+        /// Its turn ended once it asked.
+        Settled,
+        /// Its turn works on after it asked, until the restart stops it.
+        WorkingOn,
+    }
+    for worker_is in [Worker::Settled, Worker::WorkingOn] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("bypass");
+        let client = sandbox.start_daemon("tool-call").await;
+        let asks = match worker_is {
+            Worker::Settled => vec![ask_color()],
+            Worker::WorkingOn => vec![ask_color(), forever()],
+        };
+        // The orchestrator works on the question until the restart stops
+        // it; its re-prompt's turn takes the worker's stop with the prompt.
+        let Tree {
+            lead,
+            orchestrator,
+            worker,
+        } = tree(
+            &sandbox,
+            &client,
+            vec![vec![prompt_notified("again")]],
+            vec![
+                vec![forever()],
+                vec![],
+                vec![prompt_notified("again")],
+                vec![answer_notified()],
+                vec![report("done")],
+            ],
+            vec![asks, vec![], vec![report("done")]],
+        )
         .await;
+        sandbox
+            .poll_until("the orchestrator to work on the question", async || {
+                let running = super::job_of(&client, &orchestrator).await.state
+                    == rho_protocol::JobState::Running;
+                (running && super::session_notifications(&sandbox, &orchestrator).len() == 1)
+                    .then_some(())
+            })
+            .await;
+        // The orchestrator hears of the question as it is asked, before the
+        // asking turn ends: the settled worker's turn must have ended.
+        match worker_is {
+            Worker::Settled => {
+                settled_job(&sandbox, &client, &worker).await;
+            }
+            Worker::WorkingOn => {}
+        }
 
-    let client = restart(&sandbox).await;
-    attach_taking_turns(&sandbox, &client, &lead).await;
-    let lead_notices = notified_times(&sandbox, &client, &lead, 2).await;
-    let orchestrator_notices = notified_times(&sandbox, &client, &orchestrator, 4).await;
-    let waiting = |session: &SessionId| (session.to_string(), "waiting_for_input".to_owned());
-    let reported =
-        |session: &SessionId| (session.to_string(), "completed, reporting done".to_owned());
+        let client = restart(&sandbox).await;
+        attach_taking_turns(&sandbox, &client, &lead).await;
+        let lead_notices = notified_times(&sandbox, &client, &lead, 2).await;
+        let orchestrator_notices = notified_times(&sandbox, &client, &orchestrator, 4).await;
+        let waiting = |session: &SessionId| (session.to_string(), "waiting_for_input".to_owned());
+        let reported =
+            |session: &SessionId| (session.to_string(), "completed, reporting done".to_owned());
 
-    assert_eq!(
-        (
-            states(&lead_notices),
-            states(&orchestrator_notices),
-            orchestrator_notices[2].contains("passed up"),
-            answers_taken(&sandbox, &worker),
-        ),
-        (
-            vec![
-                (
-                    orchestrator.to_string(),
-                    "interrupted, as the daemon stopped".to_owned()
-                ),
-                reported(&orchestrator),
-            ],
-            vec![
-                waiting(&worker),
-                (
-                    worker.to_string(),
-                    "interrupted, but the daemon stopped it while it waited for an answer to its \
-                     question \"Which color?\"; prompt it to carry on, and its question opens again"
-                        .to_owned()
-                ),
-                waiting(&worker),
-                reported(&worker),
-            ],
-            false,
-            vec![SESSION_ANSWERED.to_owned()],
-        ),
-        "log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
+        assert_eq!(
+            (
+                states(&lead_notices),
+                states(&orchestrator_notices),
+                orchestrator_notices[2].contains("passed up"),
+                answers_taken(&sandbox, &worker),
+            ),
+            (
+                vec![
+                    (
+                        orchestrator.to_string(),
+                        "interrupted, as the daemon stopped".to_owned()
+                    ),
+                    reported(&orchestrator),
+                ],
+                vec![
+                    waiting(&worker),
+                    (
+                        worker.to_string(),
+                        "interrupted, but the daemon stopped it while it waited for an answer \
+                         to its question \"Which color?\"; prompt it to carry on, and its \
+                         question opens again"
+                            .to_owned()
+                    ),
+                    waiting(&worker),
+                    reported(&worker),
+                ],
+                false,
+                vec![SESSION_ANSWERED.to_owned()],
+            ),
+            "{worker_is:?}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }
 
 // Covers: an answer that reached a worker whose turn had yet to take it

@@ -82,7 +82,7 @@ use super::{
 };
 use crate::app::{
     mesh::addressed::Addressed,
-    peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt},
+    peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt, Stop},
     session_runtime::SessionRuntime,
     starter_report::{ReportKind, StarterReport},
 };
@@ -639,7 +639,11 @@ impl Sessions {
     }
 
     /// Tells `inbox`, `starter`'s, of `end`, a turn's end it has yet to
-    /// take, which the turn's job keeps until the notice is delivered.
+    /// take, which the turn's job keeps until the notice is delivered. A
+    /// turn a daemon's end interrupted after its session asked a question
+    /// it still waits on tells its starter that the session stopped waiting
+    /// for the answer, naming the question, as a session whose turn ended
+    /// before the daemon's end does (see `JobRegistry::stop_word`).
     pub(super) fn tell_untold(&self, inbox: &PeerInbox, starter: &Addressed, end: UntoldEnd) {
         let peer_end = end.peer_end();
         let delivered = Delivered::End {
@@ -647,7 +651,13 @@ impl Sessions {
             starter: starter.clone(),
         };
         let receipt = receipt_on(&self.jobs, end.job, delivered);
-        inbox.tell_ended(Addressed::Here(end.session), end.title, peer_end, receipt);
+        let session = Addressed::Here(end.session);
+        match (peer_end, end.asking) {
+            (PeerTurnEnd::Interrupted, Some(ask)) => {
+                inbox.tell_stopped(session, end.title, Stop::Asking { ask }, receipt);
+            }
+            (peer_end, _) => inbox.tell_ended(session, end.title, peer_end, receipt),
+        }
     }
 
     /// Makes `session`'s turn `turn`, which continues one a restart
