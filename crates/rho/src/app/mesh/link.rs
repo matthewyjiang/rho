@@ -198,17 +198,7 @@ pub(crate) async fn redeem(
     redeeming: Redeeming,
 ) -> Result<Linked, LinkFailed> {
     let far = |why: String| LinkFailed::FarSide(why);
-    let client = crate::reqwest_client_builder()
-        // A bridge listens on a private or overlay address, which a proxy
-        // for the internet cannot reach.
-        .no_proxy()
-        // The code and this machine's token go only to the address the
-        // string names, never where it redirects.
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .context("could not make an HTTP client")
-        .map_err(LinkFailed::Here)?;
+    let client = far_bridge_client(REQUEST_TIMEOUT).map_err(LinkFailed::Here)?;
     let name = &pairing.name;
     let answered = post(
         &client,
@@ -284,25 +274,50 @@ async fn post(
         .await
         .map_err(|error| format!("could not reach it: {error}"))?;
     let status = response.status();
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
+    let body = read_capped(&mut response, ("MAX_ANSWER_BYTES", MAX_ANSWER_BYTES))
         .await
-        .map_err(|error| format!("its answer broke off: {error}"))?
-    {
-        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
-            return Err(format!(
-                "its answer ({status}) ran past MAX_ANSWER_BYTES ({MAX_ANSWER_BYTES})"
-            ));
-        }
-        body.extend_from_slice(&chunk);
-    }
+        .map_err(|why| format!("{why} ({status})"))?;
     if status.is_success() {
         Ok(body)
     } else {
         let reason = plain(String::from_utf8_lossy(&body).trim());
         Err(format!("it refused ({status}): {reason}"))
     }
+}
+
+/// An HTTP client for a far machine's bridge, waiting at most `timeout`
+/// for an answer.
+pub(super) fn far_bridge_client(timeout: Duration) -> anyhow::Result<reqwest::Client> {
+    crate::reqwest_client_builder()
+        // A bridge listens on a private or overlay address, which a proxy
+        // for the internet cannot reach.
+        .no_proxy()
+        // What goes to a bridge, a code or a token, goes only to the
+        // address this machine was given, never where it redirects.
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .build()
+        .context("could not make an HTTP client")
+}
+
+/// `response`'s body, read to its end unless it runs past `limit`, the
+/// budget's name and bytes.
+pub(super) async fn read_capped(
+    response: &mut reqwest::Response,
+    (name, limit): (&str, usize),
+) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("its answer broke off: {error}"))?
+    {
+        if body.len() + chunk.len() > limit {
+            return Err(format!("its answer ran past {name} ({limit})"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// Text the far side sent, kept short and on one line for a person to

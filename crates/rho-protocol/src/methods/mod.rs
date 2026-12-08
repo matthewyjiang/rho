@@ -29,7 +29,7 @@
 //! | [`MESH_LISTEN`] | [`MeshListenParams`] | [`MeshListenResponse`] |
 //! | [`MESH_RENAME`] | [`MeshRenameParams`] | [`MeshRenameResponse`] |
 //! | [`MESH_PING`] | [`MeshPingParams`] | [`MeshPingResponse`] |
-//! | [`MESH_UNLINKED`] | [`MeshUnlinkedParams`] | [`MeshUnlinkResponse`] |
+//! | [`MESH_UNLINKED`] | [`MeshUnlinkedParams`] | [`MeshUnlinkedResponse`] |
 //! | [`MESH_GRANT_REPORT`] | [`MeshGrantReportParams`] | [`MeshGrantReportResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
@@ -591,7 +591,7 @@ protocol! {
         MeshListen = MESH_LISTEN: MeshListenParams => MeshListenResponse,
         MeshRename = MESH_RENAME: MeshRenameParams => MeshRenameResponse,
         MeshPing = MESH_PING: MeshPingParams => MeshPingResponse,
-        MeshUnlinked = MESH_UNLINKED: MeshUnlinkedParams => MeshUnlinkResponse,
+        MeshUnlinked = MESH_UNLINKED: MeshUnlinkedParams => MeshUnlinkedResponse,
         MeshGrantReport = MESH_GRANT_REPORT: MeshGrantReportParams => MeshGrantReportResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,

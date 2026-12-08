@@ -79,7 +79,7 @@ workstation (this machine)   reached at ws://100.75.54.239:8766/ws
 ├─ mac                       asleep since 01:12 · mac dials
 │    mac may start sessions here, up to allow_edits, in ~/src, ~/work and /srv/data
 │    workstation may start sessions on mac, up to bypass, in /Users/m/src (set on mac)
-├─ vps-2                     not connected · vps-2 dials
+├─ vps-2                     connecting · vps-2 dials
 │    vps-2 may only list, read and wait for sessions here
 │    what workstation may do on vps-2 is set on vps-2, which has not said yet
 ├─ Matthew's iPhone          device · ios · connected · push

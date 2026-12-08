@@ -35,11 +35,25 @@ pub struct MeshPingParams {}
 pub struct MeshPingResponse {}
 
 /// Params of [`MESH_UNLINKED`]: none, as the link is the caller's own.
-/// Answered with [`super::MeshUnlinkResponse`], whose `unlinked` is `false`
-/// when this machine had already forgotten the caller.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct MeshUnlinkedParams {}
+
+/// Result of [`MESH_UNLINKED`]. Protocol minors may add optional fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshUnlinkedResponse {
+    /// This machine forgot the caller. `false` when it had already, which
+    /// is no error, so word of an unlink may be sent again.
+    pub unlinked: bool,
+}
+
+impl MeshUnlinkedResponse {
+    /// The answer: whether this machine forgot the caller now.
+    pub fn new(unlinked: bool) -> Self {
+        Self { unlinked }
+    }
+}
 
 /// Params of [`MESH_GRANT_REPORT`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -66,20 +80,3 @@ impl MeshGrantReportParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct MeshGrantReportResponse {}
-
-/// Which of two linked machines opened the connection they keep: either may
-/// dial the other, and when both do at once, the one opened by the machine
-/// whose daemon id is lower is kept. Protocol minors may add values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum LinkOpener {
-    /// The machine answering dialed the other.
-    ThisMachine,
-    /// The other machine dialed the one answering.
-    Peer,
-    /// A value a newer daemon names.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
-}

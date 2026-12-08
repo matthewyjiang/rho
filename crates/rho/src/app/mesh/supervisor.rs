@@ -15,7 +15,7 @@
 //!   is kept. It first checks that the far bridge serves the linked daemon,
 //!   then opens its `/ws`, on which this daemon is the far one's client,
 //!   and its `/peer`, on which the far daemon is this one's
-//!   (`daemon_http::peer`).
+//!   (`dial.rs`).
 //! - A linked machine that dialed this one hands it its `/peer` through
 //!   this machine's bridge, as a reverse channel ([`Links::accept_reverse`]),
 //!   on which this daemon is the client.
@@ -26,8 +26,9 @@
 //!   round trip; one silent for [`PING_TIMEOUT`] is closed, and dialed
 //!   again.
 //! - Once up, each side reports to the other what it lets it do
-//!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), so a grant changed
-//!   while the two were apart shows on the other side.
+//!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), and again whenever it
+//!   changes, so the other side's copy keeps up, even with a change made
+//!   while the two were apart.
 //!
 //! The links are read from their store every [`STORE_POLL`], as the bridge
 //! finishes a link in its own process, and at once when this daemon changes
@@ -43,10 +44,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{MeshGrantReport, MeshPing},
+    methods::{MeshGrantReport, MeshPing, MeshUnlinked, Method},
     BridgeUrl, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, DaemonId,
     DaemonIdentity, LinkGrant, LinkOpener, LinkState, MeshGrantReportParams, MeshPingParams,
-    Notifications,
+    MeshUnlinkedParams, Notifications,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -57,14 +58,12 @@ use tokio::{
 };
 
 use super::{
+    dial::{self, DialFailed, Endpoint},
     identity::ThisMachine,
     store::{DialToken, LinkSet},
 };
 use crate::{
-    app::{
-        daemon_http::peer::{self, DialFailed, Endpoint},
-        pull_requests::unix_ms,
-    },
+    app::{daemon_http::peer, pull_requests::unix_ms},
     daemon::{reverse::Sorted, DaemonPaths, RawStream},
 };
 
@@ -116,7 +115,15 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 // within a millisecond (`STORE_POLL`), plus a relayed NetBird round trip of
 // a few hundred; past 10 s the link is as good as down, and the other side
 // learns when it next reaches this one.
-pub(crate) const TELL_TIMEOUT: Duration = Duration::from_secs(10);
+const TELL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The least time a connection this machine dialed stays up to count as a
+/// dial that worked, which starts the next wait over at [`MIN_BACKOFF`].
+//
+// One ping interval: a connection the far side refuses, as when it keeps
+// one the lower id opened that this side took for dead, closes within a
+// round trip, and would otherwise be dialed again every MIN_BACKOFF.
+const MIN_HELD: Duration = PING_INTERVAL;
 
 /// The buffer between a link's `/ws` relay and the client that reads it.
 //
@@ -137,10 +144,21 @@ struct Inner {
     /// What a linked machine's sessions here get as their environment, as
     /// the bridge gives a linked machine its own: this process's.
     host_env: Map<String, Value>,
-    peers: Mutex<HashMap<DaemonId, Peer>>,
+    peers: Mutex<Peers>,
     refresh: Notify,
     stop: CancellationToken,
     next_live: AtomicU64,
+    /// Numbers each read of the store, so a read that ends after a later
+    /// one never undoes it.
+    next_load: AtomicU64,
+}
+
+/// The linked machines, as the supervisor keeps them.
+#[derive(Default)]
+struct Peers {
+    by_id: HashMap<DaemonId, Peer>,
+    /// The number of the read of the store they were last kept as.
+    loaded: u64,
 }
 
 /// One linked machine, as the supervisor keeps it.
@@ -152,19 +170,28 @@ struct Peer {
     dial: Option<(String, DialToken)>,
     /// The dial loop, while `dial` is set.
     dialing: Option<AbortHandle>,
-    live: Option<Live>,
-    /// How it is, while no connection is live.
-    down: Down,
+    /// Whether the two are connected; set only through [`Peer::set`].
+    conn: Conn,
     /// Unix seconds when it last answered.
     last_seen: Option<u64>,
     /// Whether a connection is live, which a dial loop waits on.
     up: watch::Sender<bool>,
+    /// What this machine lets it do here, which each live connection
+    /// reports to it, at once and on each change ([`report_grants`]).
+    grant: watch::Sender<LinkGrant>,
+}
+
+/// Whether a linked machine and this one are connected.
+enum Conn {
+    Live(Live),
+    Down(Down),
 }
 
 /// How a linked machine is while the two keep no connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Down {
-    /// No dial has ended yet.
+    /// The two have not connected since this daemon started or the link's
+    /// bridge changed, and no dial has failed since.
     Connecting,
     /// Quiet since `since`.
     Unreachable { since: u64 },
@@ -224,12 +251,22 @@ fn unix_now() -> u64 {
     unix_ms() / 1000
 }
 
-/// What every connection a link opens says it is.
+/// What every connection a link opens says it is. It offers no codec,
+/// which the relays a link runs on rely on: they carry text frames alone
+/// (`daemon_http::bridge::Flow::Answers`).
 fn hello() -> ClientHello {
     ClientHello::agent(ClientInfo {
         name: "rho-daemon".to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     })
+}
+
+/// Whether a new connection opened by `new` replaces the live one opened by
+/// `existing`: each side keeps the one whose dialer has the lower daemon
+/// id, so the two keep the same one, and of two opened by the same daemon
+/// the newer, as that daemon dials only once it took the older for dead.
+fn replaces(new: &DaemonId, existing: &DaemonId) -> bool {
+    new <= existing
 }
 
 impl Links {
@@ -244,10 +281,11 @@ impl Links {
             this,
             load,
             host_env,
-            peers: Mutex::new(HashMap::new()),
+            peers: Mutex::new(Peers::default()),
             refresh: Notify::new(),
             stop: CancellationToken::new(),
             next_live: AtomicU64::new(1),
+            next_load: AtomicU64::new(1),
         }))
     }
 
@@ -286,8 +324,10 @@ impl Links {
 
     /// Closes every connection and stops dialing, for good.
     pub(crate) fn stop(&self) {
+        // Before the lock, which `reconcile` checks it under, so no read of
+        // the store keeps a link up once this returns.
         self.0.stop.cancel();
-        for (_, peer) in self.peers().drain() {
+        for (_, peer) in self.peers().by_id.drain() {
             peer.forget();
         }
     }
@@ -299,58 +339,47 @@ impl Links {
     /// connection that replaced it, if any.
     pub(crate) fn client(&self, machine: &DaemonId) -> Result<Arc<Client>, LinkUnavailable> {
         let peers = self.peers();
-        let Some(peer) = peers.get(machine) else {
+        let Some(peer) = peers.by_id.get(machine) else {
             return Err(LinkUnavailable::NotLinked(machine.clone()));
         };
-        if let Some(live) = &peer.live {
-            return Ok(Arc::clone(&live.client));
+        match &peer.conn {
+            Conn::Live(live) => Ok(Arc::clone(&live.client)),
+            Conn::Down(down) => Err(down.unavailable(peer.identity.name.clone())),
         }
-        let name = peer.identity.name.clone();
-        Err(match peer.down.clone() {
-            Down::Connecting => LinkUnavailable::Connecting { machine: name },
-            Down::Unreachable { since } => LinkUnavailable::Unreachable {
-                machine: name,
-                since,
-            },
-            Down::NeedsUpdate { version } => LinkUnavailable::NeedsUpdate {
-                machine: name,
-                version,
-            },
-            Down::Unlinked { since } => LinkUnavailable::Unlinked {
-                machine: name,
-                since,
-            },
-        })
+    }
+
+    /// Tells linked machine `machine`, over the live link, that this
+    /// machine unlinked it, waiting at most [`TELL_TIMEOUT`]: whether it
+    /// heard, and forgot this machine.
+    pub(crate) async fn tell_unlinked(&self, machine: &DaemonId) -> bool {
+        let Ok(client) = self.client(machine) else {
+            return false;
+        };
+        tell::<MeshUnlinked>(&client, &MeshUnlinkedParams::default())
+            .await
+            .is_some()
     }
 
     /// Whether linked machine `machine` and this one are connected now:
     /// connecting while the supervisor has not read its link yet.
     pub(crate) fn view(&self, machine: &DaemonId) -> LinkView {
         let peers = self.peers();
-        let Some(peer) = peers.get(machine) else {
+        let Some(peer) = peers.by_id.get(machine) else {
             return LinkView {
                 state: LinkState::Connecting,
                 opened_by: None,
                 last_seen: None,
             };
         };
-        let (state, opened_by) = match &peer.live {
-            Some(live) => (
+        let (state, opened_by) = match &peer.conn {
+            Conn::Live(live) => (
                 LinkState::Online {
                     since: live.since,
                     rtt_ms: live.rtt_ms,
                 },
                 Some(live.opened_by),
             ),
-            None => (
-                match peer.down.clone() {
-                    Down::Connecting => LinkState::Connecting,
-                    Down::Unreachable { since } => LinkState::Unreachable { since },
-                    Down::NeedsUpdate { version } => LinkState::NeedsUpdate { version },
-                    Down::Unlinked { since } => LinkState::Unlinked { since },
-                },
-                None,
-            ),
+            Conn::Down(down) => (down.state(), None),
         };
         LinkView {
             state,
@@ -387,7 +416,7 @@ impl Links {
         let mut parts = JoinSet::new();
         let (client, notifications) = handshake(stream, &peer.id, &mut parts)
             .await
-            .map_err(|failed| format!("{failed:?}"))?;
+            .map_err(|failed| failed.to_string())?;
         self.install(
             &peer.id,
             Opened {
@@ -402,31 +431,34 @@ impl Links {
         Ok(())
     }
 
-    fn peers(&self) -> MutexGuard<'_, HashMap<DaemonId, Peer>> {
+    fn peers(&self) -> MutexGuard<'_, Peers> {
         self.0.peers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn is_linked(&self, machine: &DaemonId) -> bool {
-        self.peers().contains_key(machine)
+        self.peers().by_id.contains_key(machine)
     }
 
     async fn reload(&self) -> anyhow::Result<()> {
         let load = Arc::clone(&self.0.load);
+        let number = self.0.next_load.fetch_add(1, Ordering::Relaxed);
         let links = tokio::task::spawn_blocking(move || load()).await??;
-        if !self.0.stop.is_cancelled() {
-            self.reconcile(&links);
-        }
+        self.reconcile(&links, number);
         Ok(())
     }
 
-    /// Keeps up the finished links in `links` and no other: dials each
-    /// new one this machine knows a bridge of, and forgets each no longer
-    /// kept, closing its connection.
-    fn reconcile(&self, links: &LinkSet) {
-        let now = unix_now();
+    /// Keeps up the finished links in `links`, read of the store as its
+    /// `number`th read, and no other: dials each new one this machine knows
+    /// a bridge of, and forgets each no longer kept, closing its
+    /// connection. A read older than the last kept changes nothing.
+    fn reconcile(&self, links: &LinkSet, number: u64) {
         let mut peers = self.peers();
+        if self.0.stop.is_cancelled() || number < peers.loaded {
+            return;
+        }
+        peers.loaded = number;
         let kept: HashMap<&DaemonId, _> = links.kept().map(|link| (&link.peer.id, link)).collect();
-        peers.retain(|id, peer| {
+        peers.by_id.retain(|id, peer| {
             let keep = kept.contains_key(id);
             if !keep {
                 peer.forget();
@@ -437,12 +469,23 @@ impl Links {
             let identity = DaemonIdentity::new(id.clone(), link.name.clone());
             let dial = link.url.clone().zip(link.dial_token().cloned());
             let peer = peers
+                .by_id
                 .entry(id.clone())
-                .or_insert_with(|| Peer::new(identity.clone(), dial.is_some(), now));
+                .or_insert_with(|| Peer::new(identity.clone(), link.may_here.clone()));
             peer.identity = identity;
+            peer.grant.send_if_modified(|grant| {
+                let changed = *grant != link.may_here;
+                if changed {
+                    grant.clone_from(&link.may_here);
+                }
+                changed
+            });
             if peer.dial != dial {
                 if let Some(dialing) = peer.dialing.take() {
                     dialing.abort();
+                }
+                if let Conn::Down(_) = peer.conn {
+                    peer.set(Conn::Down(Down::Connecting));
                 }
                 peer.dialing = dial.clone().map(|(url, token)| {
                     let links = self.clone();
@@ -456,9 +499,10 @@ impl Links {
     }
 
     /// Dials linked machine `id` at `url` with `token` whenever the two
-    /// keep no connection, backing off between failures.
+    /// keep no connection, backing off between failures, a connection that
+    /// closed within [`MIN_HELD`] counting as one.
     async fn dial_loop(self, id: DaemonId, url: String, token: DialToken) {
-        let Some(mut up) = self.peers().get(&id).map(|peer| peer.up.subscribe()) else {
+        let Some(mut up) = self.peers().by_id.get(&id).map(|peer| peer.up.subscribe()) else {
             return;
         };
         let url = match url.parse::<BridgeUrl>() {
@@ -476,17 +520,26 @@ impl Links {
             if up.wait_for(|up| !up).await.is_err() {
                 return;
             }
-            let wait = match self.dial(&id, &url, &token).await {
+            let held = match self.dial(&id, &url, &token).await {
                 Ok(()) => {
-                    backoff = MIN_BACKOFF;
-                    MIN_BACKOFF
+                    let opened = Instant::now();
+                    if up.wait_for(|up| !up).await.is_err() {
+                        return;
+                    }
+                    opened.elapsed() >= MIN_HELD
                 }
                 Err(failed) => {
                     self.note_down(&id, failed);
-                    let wait = backoff;
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
-                    wait
+                    false
                 }
+            };
+            let wait = if held {
+                backoff = MIN_BACKOFF;
+                MIN_BACKOFF
+            } else {
+                let wait = backoff;
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+                wait
             };
             tokio::time::sleep(wait).await;
         }
@@ -501,10 +554,10 @@ impl Links {
         url: &BridgeUrl,
         token: &DialToken,
     ) -> Result<(), DialFailed> {
-        let Some(identity) = self.peers().get(id).map(|peer| peer.identity.clone()) else {
+        let Some(identity) = self.peers().by_id.get(id).map(|peer| peer.identity.clone()) else {
             return Ok(());
         };
-        let version = peer::check_machine(url, id).await?;
+        let version = dial::check_machine(url, id).await?;
         let outdated = |failed: DialFailed| match failed {
             DialFailed::Outdated { version: None } => DialFailed::Outdated {
                 version: Some(version.clone()),
@@ -513,7 +566,7 @@ impl Links {
         };
         let close = CancellationToken::new();
         let mut parts = JoinSet::new();
-        let ws = peer::dial(url, Endpoint::Client, token.secret())
+        let ws = dial::dial(url, Endpoint::Client, token.secret())
             .await
             .map_err(outdated)?;
         let (local, remote) = tokio::io::duplex(DUPLEX_BYTES);
@@ -522,7 +575,7 @@ impl Links {
             async move { peer::carry_client(ws, remote, &identity, close.cancelled()).await }
         });
         let (client, notifications) = handshake(local, id, &mut parts).await.map_err(outdated)?;
-        let reverse = peer::dial(url, Endpoint::Reverse, token.secret())
+        let reverse = dial::dial(url, Endpoint::Reverse, token.secret())
             .await
             .map_err(outdated)?;
         let paths = DaemonPaths::of_this_process()
@@ -557,10 +610,8 @@ impl Links {
         Ok(())
     }
 
-    /// Keeps `opened` as the connection to `id`, unless one whose dialer
-    /// has a lower daemon id is up, which then stays and `opened` is
-    /// closed. Of two opened by the same daemon, the newer is kept: that
-    /// daemon dials only once it took the older for dead.
+    /// Keeps `opened` as the connection to `id`, unless the live one stays
+    /// ([`replaces`]), and `opened` is closed.
     fn install(&self, id: &DaemonId, opened: Opened) {
         let Opened {
             client,
@@ -574,11 +625,11 @@ impl Links {
         let live_id = self.0.next_live.fetch_add(1, Ordering::Relaxed);
         {
             let mut peers = self.peers();
-            let Some(peer) = peers.get_mut(id) else {
+            let Some(peer) = peers.by_id.get_mut(id) else {
                 return;
             };
-            if let Some(existing) = &peer.live {
-                if dialer > existing.dialer {
+            if let Conn::Live(existing) = &peer.conn {
+                if !replaces(&dialer, &existing.dialer) {
                     tracing::debug!(machine = %peer.identity.name, "closed a second connection to a linked machine, keeping the one the lower id opened");
                     return;
                 }
@@ -586,7 +637,8 @@ impl Links {
             }
             let now = unix_now();
             tracing::info!(machine = %peer.identity.name, daemon = %id, ?opened_by, "linked machine online");
-            peer.live = Some(Live {
+            parts.spawn(report_grants(Arc::clone(&client), peer.grant.subscribe()));
+            peer.set(Conn::Live(Live {
                 id: live_id,
                 client: Arc::clone(&client),
                 opened_by,
@@ -594,18 +646,13 @@ impl Links {
                 since: now,
                 rtt_ms: None,
                 close: close.clone(),
-            });
+            }));
             peer.last_seen = Some(now);
-            peer.up.send_replace(true);
         }
         parts.spawn(drain(notifications));
         parts.spawn({
-            let (links, id, client) = (self.clone(), id.clone(), Arc::clone(&client));
-            async move { links.ping(&id, live_id, &client).await }
-        });
-        tokio::spawn({
             let (links, id) = (self.clone(), id.clone());
-            async move { links.report_grant(&id, &client).await }
+            async move { links.ping(&id, live_id, &client).await }
         });
         let links = self.clone();
         let id = id.clone();
@@ -625,53 +672,50 @@ impl Links {
     /// replaced it.
     fn ended(&self, id: &DaemonId, live_id: u64) {
         let mut peers = self.peers();
-        let Some(peer) = peers.get_mut(id) else {
+        let Some(peer) = peers.by_id.get_mut(id) else {
             return;
         };
-        if peer.live.as_ref().is_none_or(|live| live.id != live_id) {
+        if !matches!(&peer.conn, Conn::Live(live) if live.id == live_id) {
             return;
         }
-        peer.live = None;
-        peer.down = Down::Unreachable { since: unix_now() };
-        peer.up.send_replace(false);
+        peer.set(Conn::Down(Down::Unreachable { since: unix_now() }));
         tracing::info!(machine = %peer.identity.name, daemon = %id, "linked machine offline");
     }
 
     /// Notes why a dial to `id` reached no link, keeping when it went
-    /// quiet, logging each change.
+    /// quiet: logged when that changes how it is.
     fn note_down(&self, id: &DaemonId, failed: DialFailed) {
         let now = unix_now();
         let mut peers = self.peers();
-        let Some(peer) = peers.get_mut(id) else {
+        let Some(peer) = peers.by_id.get_mut(id) else {
             return;
         };
-        let (down, why) = match failed {
-            DialFailed::Unreachable(why) => (
-                match peer.down {
-                    Down::Unreachable { since } => Down::Unreachable { since },
-                    _ => Down::Unreachable { since: now },
-                },
-                why,
-            ),
-            DialFailed::Refused => (
-                match peer.down {
-                    Down::Unlinked { since } => Down::Unlinked { since },
-                    _ => Down::Unlinked { since: now },
-                },
-                "its bridge refused this machine's token".to_owned(),
-            ),
-            DialFailed::Outdated { version } => {
-                let version = version.unwrap_or_else(|| "from before rho kept links up".to_owned());
-                let why = format!("its rho ({version}) can't keep a link");
-                (Down::NeedsUpdate { version }, why)
-            }
+        // A connection the other side dialed came up meanwhile.
+        let Conn::Down(current) = &peer.conn else {
+            return;
         };
-        if std::mem::discriminant(&down) == std::mem::discriminant(&peer.down) {
-            tracing::debug!(machine = %peer.identity.name, daemon = %id, %why, "could not reach a linked machine");
+        let down = match &failed {
+            DialFailed::Unreachable(_) => match current {
+                Down::Unreachable { since } => Down::Unreachable { since: *since },
+                _ => Down::Unreachable { since: now },
+            },
+            DialFailed::Refused => match current {
+                Down::Unlinked { since } => Down::Unlinked { since: *since },
+                _ => Down::Unlinked { since: now },
+            },
+            DialFailed::Outdated { version } => Down::NeedsUpdate {
+                version: version
+                    .clone()
+                    .unwrap_or_else(|| "from before rho kept links up".to_owned()),
+            },
+        };
+        let (machine, why) = (&peer.identity.name, failed.to_string());
+        if std::mem::discriminant(&down) == std::mem::discriminant(current) {
+            tracing::debug!(%machine, daemon = %id, %why, "could not reach a linked machine");
         } else {
-            tracing::debug!(machine = %peer.identity.name, daemon = %id, %why, "could not reach a linked machine");
+            tracing::info!(%machine, daemon = %id, %why, "could not reach a linked machine");
         }
-        peer.down = down;
+        peer.set(Conn::Down(down));
     }
 
     /// Pings `client`, connection `live_id` to `id`, every
@@ -692,51 +736,49 @@ impl Links {
                 Ok(Err(_)) | Err(_) => return,
             }
             let rtt_ms = u64::try_from(sent.elapsed().as_millis()).unwrap_or(u64::MAX);
-            if let Some(peer) = self.peers().get_mut(id) {
+            if let Some(peer) = self.peers().by_id.get_mut(id) {
                 peer.last_seen = Some(unix_now());
-                if let Some(live) = peer.live.as_mut().filter(|live| live.id == live_id) {
-                    live.rtt_ms = Some(rtt_ms);
+                if let Conn::Live(live) = &mut peer.conn {
+                    if live.id == live_id {
+                        live.rtt_ms = Some(rtt_ms);
+                    }
                 }
             }
             tokio::time::sleep(PING_INTERVAL).await;
         }
     }
+}
 
-    /// Reports to linked machine `id`, over `client`, what this machine
-    /// lets it do here, best effort: a link brought up reports it, as a
-    /// grant changed while the two were apart reached no one.
-    async fn report_grant(&self, id: &DaemonId, client: &Client) {
-        let load = Arc::clone(&self.0.load);
-        let grant = match tokio::task::spawn_blocking(move || load()).await {
-            Ok(Ok(links)) => match links.find(id.as_str()) {
-                Ok(link) => link.may_here.clone(),
-                Err(_) => return,
-            },
-            Ok(Err(error)) => {
-                tracing::debug!(error = %format!("{error:#}"), "could not read a grant to report it");
-                return;
-            }
-            Err(_) => return,
-        };
-        report(client, &grant).await;
+/// Reports `grant`, what this machine lets a linked machine do here, over
+/// `client`, its connection, at once and again on each change, best
+/// effort: one the far side did not take is reported again with the next
+/// change or connection. Returns once the machine is forgotten.
+async fn report_grants(client: Arc<Client>, mut grant: watch::Receiver<LinkGrant>) {
+    loop {
+        let reported = grant.borrow_and_update().clone();
+        tell::<MeshGrantReport>(&client, &MeshGrantReportParams::new(&reported)).await;
+        if grant.changed().await.is_err() {
+            return;
+        }
     }
 }
 
-/// Reports `grant` over `client`, a linked machine's, waiting at most
-/// [`TELL_TIMEOUT`]; whether the far side took it.
-pub(crate) async fn report(client: &Client, grant: &LinkGrant) -> bool {
-    let reported = tokio::time::timeout(
-        TELL_TIMEOUT,
-        client.request::<MeshGrantReport>(&MeshGrantReportParams::new(grant)),
-    )
-    .await;
-    match reported {
-        Ok(Ok(_)) => true,
+/// Sends `params` over `client`, a linked machine's connection, waiting at
+/// most [`TELL_TIMEOUT`]: its answer, or none, logged.
+async fn tell<M: Method>(client: &Client, params: &M::Params) -> Option<M::Result> {
+    match tokio::time::timeout(TELL_TIMEOUT, client.request::<M>(params)).await {
+        Ok(Ok(answer)) => Some(answer),
         Ok(Err(error)) => {
-            tracing::debug!(%error, "a linked machine did not take a grant report");
-            false
+            tracing::info!(method = M::NAME, %error, "a linked machine refused what this one told it");
+            None
         }
-        Err(_) => false,
+        Err(_) => {
+            tracing::info!(
+                method = M::NAME,
+                "a linked machine did not answer within TELL_TIMEOUT ({TELL_TIMEOUT:?})"
+            );
+            None
+        }
     }
 }
 
@@ -801,20 +843,24 @@ async fn drain(mut notifications: Notifications) {
 }
 
 impl Peer {
-    fn new(identity: DaemonIdentity, dials: bool, now: u64) -> Self {
+    /// Linked machine `identity`, which may do `grant` here, connecting.
+    fn new(identity: DaemonIdentity, grant: LinkGrant) -> Self {
         Self {
             identity,
             dial: None,
             dialing: None,
-            live: None,
-            down: if dials {
-                Down::Connecting
-            } else {
-                Down::Unreachable { since: now }
-            },
+            conn: Conn::Down(Down::Connecting),
             last_seen: None,
             up: watch::Sender::new(false),
+            grant: watch::Sender::new(grant),
         }
+    }
+
+    /// Sets whether the two are connected, waking a dial loop waiting on
+    /// it.
+    fn set(&mut self, conn: Conn) {
+        self.up.send_replace(matches!(conn, Conn::Live(_)));
+        self.conn = conn;
     }
 
     /// Stops dialing it and closes its connection, as it is no longer
@@ -823,8 +869,34 @@ impl Peer {
         if let Some(dialing) = &self.dialing {
             dialing.abort();
         }
-        if let Some(live) = &self.live {
+        if let Conn::Live(live) = &self.conn {
             live.close.cancel();
         }
     }
 }
+
+impl Down {
+    /// How `rho/mesh/list` shows it.
+    fn state(&self) -> LinkState {
+        match self.clone() {
+            Self::Connecting => LinkState::Connecting,
+            Self::Unreachable { since } => LinkState::Unreachable { since },
+            Self::NeedsUpdate { version } => LinkState::NeedsUpdate { version },
+            Self::Unlinked { since } => LinkState::Unlinked { since },
+        }
+    }
+
+    /// Why there is no client of the machine this one calls `machine`.
+    fn unavailable(&self, machine: String) -> LinkUnavailable {
+        match self.clone() {
+            Self::Connecting => LinkUnavailable::Connecting { machine },
+            Self::Unreachable { since } => LinkUnavailable::Unreachable { machine, since },
+            Self::NeedsUpdate { version } => LinkUnavailable::NeedsUpdate { machine, version },
+            Self::Unlinked { since } => LinkUnavailable::Unlinked { machine, since },
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "supervisor_tests.rs"]
+mod tests;

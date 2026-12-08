@@ -44,6 +44,9 @@ pub(crate) struct DaemonPaths {
     /// written after the socket is bound. It names the socket, so a daemon
     /// refused the lock can say where the running one listens.
     pub(crate) info_file: PathBuf,
+    /// `<state dir>/reverse.key`: the key the running daemon takes reverse
+    /// channels with (`super::reverse::ReverseKey`), which the bridge reads.
+    pub(crate) reverse_key: PathBuf,
     pub(crate) log_file: PathBuf,
 }
 
@@ -75,6 +78,7 @@ impl DaemonPaths {
         Ok(Self {
             lock: state_dir.join("daemon.lock"),
             info_file: state_dir.join("daemon.json"),
+            reverse_key: state_dir.join("reverse.key"),
             log_file: rho_home.join("logs").join("daemon.log"),
             state_dir,
             socket: endpoint.socket,

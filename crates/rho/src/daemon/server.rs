@@ -20,7 +20,7 @@ use super::{
     lock::{self, DaemonLock, DaemonRecord},
     paths::DaemonPaths,
     platform::{self, Listener},
-    reverse::{self, Opened, ReverseChannels},
+    reverse::{self, Opened, ReverseChannels, ReverseKey},
     shutdown::{Ending, Shutdown},
 };
 
@@ -29,6 +29,8 @@ pub(crate) struct BoundDaemon {
     listener: Listener,
     paths: DaemonPaths,
     started_at: u64,
+    /// What a reverse channel to this daemon opens with.
+    reverse_key: ReverseKey,
     // Handed to the caller in [`Served`] once serving ends.
     lock: DaemonLock,
 }
@@ -158,6 +160,9 @@ fn publish(
     let started_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since_epoch| since_epoch.as_secs());
+    // Before the info file, as a bridge reads the key once it reaches the
+    // daemon this binary serves.
+    let reverse_key = ReverseKey::mint(&paths.reverse_key)?;
     lock::write_record(
         paths,
         &DaemonRecord {
@@ -179,6 +184,7 @@ fn publish(
         listener,
         paths: paths.clone(),
         started_at,
+        reverse_key,
         lock,
     })
 }
@@ -210,8 +216,10 @@ impl BoundDaemon {
             mut listener,
             paths,
             started_at: _,
+            reverse_key,
             lock,
         } = self;
+        let reverse_key = Arc::new(reverse_key);
         let info = Arc::new(DaemonInfo {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             pid: std::process::id(),
@@ -236,9 +244,10 @@ impl BoundDaemon {
                         let info = Arc::clone(&info);
                         let closing = closing.clone();
                         let reverse = Arc::clone(&reverse);
+                        let reverse_key = Arc::clone(&reverse_key);
                         connections.spawn(async move {
                             let opened = tokio::select! {
-                                opened = reverse::sort(stream) => opened,
+                                opened = reverse::sort(stream, &reverse_key) => opened,
                                 () = closing.cancelled() => return,
                             };
                             let stream = match opened {

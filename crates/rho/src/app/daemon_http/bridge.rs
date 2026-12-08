@@ -649,7 +649,10 @@ pub(super) enum Flow {
     /// The local end asks the WebSocket's far end, which answers: a
     /// reverse channel, on which a daemon calls a linked machine's daemon
     /// (`super::peer`). The answering daemon's own relay vouches for the
-    /// asking one, so frames pass as they are, one line each.
+    /// asking one, so frames pass as they are, one line each. No hello is
+    /// read, so the relay never switches to a codec: the asking daemon
+    /// offers none (`crate::app::mesh::supervisor`), and a binary frame
+    /// closes the relay.
     Answers,
 }
 

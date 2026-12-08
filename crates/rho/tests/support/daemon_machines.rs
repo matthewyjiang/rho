@@ -455,8 +455,7 @@ async fn machines_that_dial_each_other_keep_one_link() {
     tokio::join!(lab.stop_daemon(), mac.stop_daemon());
     tokio::join!(lab.start_daemon(), mac.start_daemon());
 
-    let openers = lab
-        .sandbox
+    lab.sandbox
         .poll_until("the two to keep one link", async || {
             let (on_lab, on_mac) = (lab.listed().await.machines, mac.listed().await.machines);
             let ([lab_sees], [mac_sees]) = (on_lab.as_slice(), on_mac.as_slice()) else {
@@ -468,10 +467,9 @@ async fn machines_that_dial_each_other_keep_one_link() {
                 (Some(LinkOpener::ThisMachine), Some(LinkOpener::Peer))
                     | (Some(LinkOpener::Peer), Some(LinkOpener::ThisMachine))
             );
-            (online(lab_sees) && online(mac_sees) && one).then_some(openers)
+            (online(lab_sees) && online(mac_sees) && one).then_some(())
         })
         .await;
-    assert_ne!(openers.0, openers.1);
 }
 
 // Covers: `rho machines pair` has a device's string name the machine as

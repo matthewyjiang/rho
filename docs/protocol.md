@@ -1219,7 +1219,7 @@ Without a bridge set up with `rho daemon bridge setup`, or with one saved by han
 - `identity`: its `{id, name}`, as it named itself when it linked.
 - `name`: what this machine calls it, which the other methods take as `machine`: its own name made letters, digits, `-` and `_`, with `-2`, `-3`, … added when another linked machine has it.
 - `url`: where this machine reaches its bridge; absent when it has none this machine knows of.
-- `state`: whether the two are connected, `{"kind": ...}` ([keeping a link up](#keeping-a-link-up)): `online` (`since`, and `rtt_ms`, the round trip of the last ping, absent until one is answered), `connecting` (no dial has ended since the daemon started or the link was made), `asleep` (`since`), `unreachable` (`since`, when it went quiet), `needs_update` (`version`, its rho, which can't keep a link), `unlinked` (`since`: its bridge refuses this machine's token, as once it unlinked this machine while the two were apart), or `not_connected`, from a daemon before rho kept links up. A client shows a kind it doesn't know as unknown.
+- `state`: whether the two are connected, `{"kind": ...}` ([keeping a link up](#keeping-a-link-up)): `online` (`since`, and `rtt_ms`, the round trip of the last ping, absent until one is answered), `connecting` (the two haven't connected since the daemon started or the link was made, and no dial has failed since), `asleep` (`since`), `unreachable` (`since`, when it went quiet), `needs_update` (`version`, its rho, which can't keep a link), or `unlinked` (`since`: its bridge refuses this machine's token, as once it unlinked this machine while the two were apart). A client shows a kind it doesn't know as unknown.
 - `opened_by`: while `online`, which of the two opened the connection, `this_machine` or `peer`.
 - `last_seen`: when this machine last heard from it over their link, in Unix seconds; absent when it hasn't since this daemon started.
 - `may_here`: what it may do on this machine, which this machine enforces; `may_there`: what this machine may do on it, as it last reported, absent until it has; `may_there_reported_at`: when it last reported it, at the link or over their link since, in Unix seconds.
@@ -1239,19 +1239,20 @@ A grant is `{sessions, max_permission_mode, folders?}`: whether the machine may 
 
 ### Keeping a link up
 
-Each daemon keeps one connection up with each machine linked with it, carrying requests both ways. For each link whose bridge it knows, it dials whenever the two keep no connection, waiting 2 seconds after a failed dial, doubled after each failure up to 60, and never gives up while the link is kept:
+Each daemon keeps one connection up with each machine linked with it, carrying requests both ways. For each link whose bridge it knows, it dials whenever the two keep no connection, waiting 2 seconds after a failed dial, doubled after each failure up to 60, and never gives up while the link is kept. A connection it dialed that closes within 30 seconds, as one the far side refused, counts as a failure:
 
-1. It asks the far bridge which daemon it serves, at `GET /machine`, without a token ([a linked machine's connection](/bridge#a-linked-machine-s-connection)), and goes on only if that is the linked machine's `id`.
+1. It asks the far bridge which daemon it serves, at `GET /machine`, without a token ([a linked machine's connection](/bridge#a-linked-machine-s-connection)), and goes on only if that is the linked machine's `id`. The answer proves nothing: it keeps the token from an address another machine took since, not from one that lies.
 2. It opens the far bridge's `/ws` with the link's token, as a client of the far daemon, and checks that the far daemon's hello answer names that `id`.
-3. It opens `/peer` with the same token, on which the roles flip: the far bridge hands the WebSocket to its daemon, which sends requests on it, and this daemon relays them into its own socket stamped as the linked machine, as its own bridge would stamp a linked machine's `/ws`.
+3. It opens `/peer` with the same token, on which the roles flip: the far bridge hands the WebSocket to its daemon, which sends requests on it, and this daemon relays them into its own socket stamped as the linked machine, as its own bridge would stamp a linked machine's `/ws`. The bridge hands it over on a connection to the daemon's socket that opens with a line carrying a key the daemon mints each time it starts, kept in `daemon/reverse.key` in the rho home, which only the person's own processes read, so no client's frame relayed into the socket opens one.
 
 So each daemon is a client of the other, whichever dialed, and each holds the other's calls to its grant. When both dial at once, each keeps the connection opened by the machine with the lower daemon `id` and closes the other, so they keep the same one. Each pings the other with `rho/mesh/ping` every 30 seconds, which times `rtt_ms`, and takes a connection whose ping goes unanswered for 60 seconds for dead and dials again. A refused token makes the link `unlinked`; a far rho without `/machine` or `/peer`, or one whose hello this daemon can't read, makes it `needs_update`.
 
-A linked machine's connection calls these about the link to itself, and any other connection gets `MachineNotLinked`:
+`rho/mesh/ping` answers `{}` at once, to any connection. A linked machine's connection calls these about the link to itself, and any other connection gets `MachineNotLinked`:
 
-- `rho/mesh/ping` answers `{}` at once, to any connection.
-- `rho/mesh/unlinked` tells this machine the caller unlinked it, and this machine forgets it too. It answers as `rho/mesh/unlink` does. A daemon sends it over the live link before it unlinks, waiting at most 10 seconds.
-- `rho/mesh/grant/report` takes `grant`, what the caller lets this machine do there, which this machine keeps as `may_there`, at `may_there_reported_at`. Each daemon reports its grant once a connection comes up and whenever `rho/mesh/grant/set` changes it.
+- `rho/mesh/unlinked` tells this machine the caller unlinked it, and this machine forgets it too. It answers `unlinked`, whether this machine forgot it now, `false` when it had already. A daemon sends it over the live link before it unlinks, waiting at most 10 seconds.
+- `rho/mesh/grant/report` takes `grant`, what the caller lets this machine do there, which this machine keeps as `may_there`, at `may_there_reported_at`. Each daemon reports its grant once a connection comes up and whenever it changes.
+
+Which machine a connection is comes from `bridge_peer` in its hello, which is trusted as far as the user's own processes, as for session calls: a local process that declares it may make these calls as that machine.
 
 The links are kept in the credential store the bridge last recorded it reads, beside its tokens, or the daemon's own while no bridge has started on its rho home; links kept in the daemon's own store before a bridge on another started stay there and are not listed. A linked machine's token is not one of the bridge's device tokens, but it opens the bridge's WebSocket and `/peer` as that machine ([the connection](#connection)), which the bridge closes within 6 seconds of an unlink, as it closes a revoked device's. A store the daemon cannot reach gets `CredentialStoreUnavailable`.
 

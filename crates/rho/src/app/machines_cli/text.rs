@@ -268,7 +268,6 @@ pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {
             "unlinked by {name} since {}; unlink it here too",
             clock.moment(*since)
         ),
-        LinkState::NotConnected => "not connected".to_owned(),
         _ => "in a state this rho does not know".to_owned(),
     };
     if machine.url.is_none() {

@@ -25,12 +25,12 @@ mod linked;
 use std::sync::Arc;
 
 use rho_protocol::{
-    methods::MeshUnlinked, Caller, DaemonId, DaemonIdentity, ErrorCode, LinkedMachine,
-    ListenRefusal, MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse,
-    MeshGrantResponse, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkCodeResponse,
-    MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
-    MeshListenResponse, MeshPingParams, MeshPingResponse, MeshRenameParams, MeshRenameResponse,
-    MeshService, MeshUnlinkParams, MeshUnlinkResponse, MeshUnlinkedParams, RpcError,
+    Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshGrantGetParams,
+    MeshGrantReportParams, MeshGrantReportResponse, MeshGrantResponse, MeshGrantSetParams,
+    MeshLinkCodeParams, MeshLinkCodeResponse, MeshLinkParams, MeshLinkResponse, MeshListParams,
+    MeshListResponse, MeshListenParams, MeshListenResponse, MeshPingParams, MeshPingResponse,
+    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
+    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -54,7 +54,7 @@ use crate::{
             identity::{MachineName, ThisMachine},
             link::{self, reported_grant, LinkFailed, Redeeming},
             store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked},
-            supervisor::{self, Links, TELL_TIMEOUT},
+            supervisor::Links,
         },
     },
     credential_store::UntrackedCredentialStore,
@@ -222,7 +222,7 @@ impl MeshService for Mesh {
             .ok()
             .map(|link| link.peer.id.clone());
         let told = match (peer, self.links()) {
-            (Some(peer), Some(links)) => tell_unlinked(links, &peer).await,
+            (Some(peer), Some(links)) => links.tell_unlinked(&peer).await,
             _ => false,
         };
         let unlinking = machine.clone();
@@ -268,18 +268,17 @@ impl MeshService for Mesh {
                 RpcError::new(ErrorCode::InvalidParams, format!("{machine}: {why}"))
             })?;
             let kept = grant.clone();
-            let peer = update_links(move |links| Ok(links.set_grant(&machine, kept)))?
-                .map_err(not_linked)?;
-            Ok::<_, RpcError>((grant, peer))
+            update_links(move |links| Ok(links.set_grant(&machine, kept)))?.map_err(not_linked)?;
+            Ok::<_, RpcError>(grant)
         })
         .await?;
-        let (grant, peer) = log_failure(&caller, "change what a machine may do here", set)?;
+        let grant = log_failure(&caller, "change what a machine may do here", set)?;
         log_call(&caller, "changed what a linked machine may do here");
-        // Told over the live link, so its mirror shows the change; a
-        // machine apart hears it when the two next connect.
-        if let Some(client) = self.links().and_then(|links| links.client(&peer).ok()) {
-            let reported = grant.clone();
-            tokio::spawn(async move { supervisor::report(&client, &reported).await });
+        // The links report it over the live link once they read it, so the
+        // other side's copy shows the change; a machine apart hears it when
+        // the two next connect.
+        if let Some(links) = self.links() {
+            links.refresh();
         }
         Ok(MeshGrantResponse::new(grant))
     }
@@ -326,7 +325,7 @@ impl MeshService for Mesh {
         &self,
         caller: Caller,
         _: MeshUnlinkedParams,
-    ) -> Result<MeshUnlinkResponse, RpcError> {
+    ) -> Result<MeshUnlinkedResponse, RpcError> {
         let peer = Self::calling_machine(&caller, rho_protocol::methods::MESH_UNLINKED)?.clone();
         let forgetting = peer.id.clone();
         let unlinked =
@@ -342,11 +341,7 @@ impl MeshService for Mesh {
             unlinked,
             "a linked machine unlinked this one; forgot it too"
         );
-        Ok(if unlinked {
-            MeshUnlinkResponse::unlinked()
-        } else {
-            MeshUnlinkResponse::was_not_linked()
-        })
+        Ok(MeshUnlinkedResponse::new(unlinked))
     }
 
     async fn grant_report(
@@ -365,28 +360,6 @@ impl MeshService for Mesh {
         log_failure(&caller, "keep what a linked machine reported", kept)?;
         tracing::debug!(machine = %peer.name, daemon = %peer.id, "a linked machine reported what this one may do there");
         Ok(MeshGrantReportResponse::default())
-    }
-}
-
-/// Tells linked machine `peer`, over the live link, that this machine
-/// unlinked it, waiting at most [`TELL_TIMEOUT`]: whether it forgot this
-/// machine.
-async fn tell_unlinked(links: &Links, peer: &DaemonId) -> bool {
-    let Ok(client) = links.client(peer) else {
-        return false;
-    };
-    let told = tokio::time::timeout(
-        TELL_TIMEOUT,
-        client.request::<MeshUnlinked>(&MeshUnlinkedParams::default()),
-    )
-    .await;
-    match told {
-        Ok(Ok(_)) => true,
-        Ok(Err(error)) => {
-            tracing::info!(%error, "a linked machine did not take word that this one unlinked it");
-            false
-        }
-        Err(_) => false,
     }
 }
 

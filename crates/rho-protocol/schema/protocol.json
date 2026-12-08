@@ -9115,19 +9115,6 @@
           "type": "object"
         },
         {
-          "description": "This machine keeps no connection to it, as a daemon before rho\nkept links up.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove LinkState::NotConnected, which only a daemon before links were kept up sends.",
-          "properties": {
-            "kind": {
-              "const": "not_connected",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -10748,7 +10735,20 @@
       "type": "object"
     },
     "MeshUnlinkedParams": {
-      "description": "Params of [`MESH_UNLINKED`]: none, as the link is the caller's own.\nAnswered with [`super::MeshUnlinkResponse`], whose `unlinked` is `false`\nwhen this machine had already forgotten the caller.",
+      "description": "Params of [`MESH_UNLINKED`]: none, as the link is the caller's own.",
+      "type": "object"
+    },
+    "MeshUnlinkedResponse": {
+      "description": "Result of [`MESH_UNLINKED`]. Protocol minors may add optional fields.",
+      "properties": {
+        "unlinked": {
+          "description": "This machine forgot the caller. `false` when it had already, which\nis no error, so word of an unlink may be sent again.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unlinked"
+      ],
       "type": "object"
     },
     "MessageId": {
@@ -23254,7 +23254,7 @@
         "$ref": "#/$defs/MeshUnlinkedParams"
       },
       "result": {
-        "$ref": "#/$defs/MeshUnlinkResponse"
+        "$ref": "#/$defs/MeshUnlinkedResponse"
       }
     },
     "rho/model/list": {

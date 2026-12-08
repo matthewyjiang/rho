@@ -125,14 +125,14 @@ unlinked mac; mac shows this machine as unlinked once the two connect, until you
 
 ## Staying connected
 
-Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine checks that the bridge it dials serves the machine it linked with, so an address now held by another machine never gets the token. When both dial at once, they keep the connection the machine with the lower id opened, and close the other.
+Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine asks the bridge it dials which machine it serves, so an address another rho machine took since never gets the token. That check trusts the answer: keep bridges on a network only your machines reach, such as your tailnet. When both dial at once, they keep the connection the machine with the lower id opened, and close the other.
 
 The connection is one direction's two WebSockets: the machine that dials opens the other's `/ws`, where it calls the other, and its `/peer`, where the other calls it. So it reaches as far as one connection does, as when only one of the two can reach the other.
 
 Each machine lists the other as:
 
 - **online**, with the round trip of the last ping, taken every 30 seconds;
-- **connecting**, until the first try since the daemon started or the two linked has ended;
+- **connecting**, until the two first connect since the daemon started or the two linked, or a try fails;
 - **unreachable since …**, when it went quiet: its daemon or bridge stopped, it's asleep, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went to sleep shows unreachable within about 90 seconds;
 - **needs update**, when the other's Rho can't keep a link with this one;
 - **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.

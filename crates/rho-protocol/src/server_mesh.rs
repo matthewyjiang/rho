@@ -129,7 +129,7 @@ pub trait MeshService: Send + Sync {
         &self,
         caller: Caller,
         params: MeshUnlinkedParams,
-    ) -> impl Future<Output = Result<MeshUnlinkResponse, RpcError>> + Send {
+    ) -> impl Future<Output = Result<MeshUnlinkedResponse, RpcError>> + Send {
         let _ = (caller, params);
         unsupported(MESH_UNLINKED)
     }

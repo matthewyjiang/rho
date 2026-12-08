@@ -26,7 +26,7 @@ use std::{fmt, path::PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{LinkOpener, PermissionMode};
+use super::PermissionMode;
 
 /// A daemon's stable id: a UUID the daemon makes once for its rho home and
 /// keeps, in the lowercase hyphenated form. It names the daemon for as long
@@ -304,8 +304,8 @@ pub struct LinkedMachine {
 
 impl LinkedMachine {
     /// The machine `identity`, called `name` here, linked at `linked_at`,
-    /// which may do `may_here` on this machine; not connected, its bridge
-    /// and what this machine may do on it not known.
+    /// which may do `may_here` on this machine; connecting, its bridge and
+    /// what this machine may do on it not known.
     pub fn new(
         identity: DaemonIdentity,
         name: impl Into<String>,
@@ -316,7 +316,7 @@ impl LinkedMachine {
             identity,
             name: name.into(),
             url: None,
-            state: LinkState::NotConnected,
+            state: LinkState::Connecting,
             may_here,
             may_there: None,
             may_there_reported_at: None,
@@ -389,14 +389,24 @@ pub enum LinkState {
     /// refused this machine's token at `since`, in Unix seconds. Unlink it
     /// here too; the two can then link again.
     Unlinked { since: u64 },
-    /// This machine keeps no connection to it, as a daemon before rho
-    /// kept links up.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): remove LinkState::NotConnected, which only a daemon before links were kept up sends.
-    NotConnected,
     /// A state a newer daemon names.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Which of two linked machines opened the connection they keep: either may
+/// dial the other, and when both do at once, the one opened by the machine
+/// whose daemon id is lower is kept. Protocol minors may add values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LinkOpener {
+    /// The machine answering dialed the other.
+    ThisMachine,
+    /// The other machine dialed the one answering.
+    Peer,
+    /// A value a newer daemon names.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,

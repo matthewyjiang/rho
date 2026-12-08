@@ -179,7 +179,7 @@ A linked machine that keeps its link up with this one ([Machines](/mesh#staying-
 GET /machine HTTP/1.1
 ```
 
-A `200` answers `{"id": "67e55044-…", "version": "3.16.0"}`, this machine's daemon id and the bridge's rho. Only once that is the machine it linked with does it send its token. It then opens `/ws`, and also `/peer`, a WebSocket with the same token on which the roles flip: the bridge hands it to this machine's daemon as a connection on which the daemon sends the requests and the linked machine answers them. Only a linked machine's token opens `/peer`; a device's gets `403`. It closes on an unlink as `/ws` does.
+A `200` answers `{"id": "67e55044-…", "version": "3.16.0"}`, this machine's daemon id and the bridge's rho. Only once that is the machine it linked with does it send its token. It then opens `/ws`, and also `/peer`, a WebSocket with the same token on which the roles flip: the bridge hands it to this machine's daemon as a connection on which the daemon sends the requests and the linked machine answers them. Only a linked machine's token opens `/peer`; a device's gets `403`. It closes on an unlink as `/ws` does. A proxy in front of the bridge routes `/machine` and `/peer` beside `/ws`; without them, the linked machine shows this one as needing an update.
 
 ## Undoing it
 

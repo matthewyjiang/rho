@@ -273,15 +273,11 @@ impl LinkSet {
         true
     }
 
-    /// Lets `machine` do `grant` here from now on; the machine's daemon.
-    pub(crate) fn set_grant(
-        &mut self,
-        machine: &str,
-        grant: LinkGrant,
-    ) -> Result<DaemonId, NotLinked> {
+    /// Lets `machine` do `grant` here from now on.
+    pub(crate) fn set_grant(&mut self, machine: &str, grant: LinkGrant) -> Result<(), NotLinked> {
         let index = self.finished_position(machine)?;
         self.links[index].may_here = grant;
-        Ok(self.links[index].peer.id.clone())
+        Ok(())
     }
 
     /// Keeps what linked machine `peer` reported at `now` that this one may

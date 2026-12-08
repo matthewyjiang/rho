@@ -6,7 +6,7 @@ use super::{websocket_beside, PEER_ENDPOINT};
 // Covers: a linked machine's `/peer` is dialed beside its bridge's
 // WebSocket, over TLS exactly when the bridge's address is `wss://`, and
 // under the same path prefix as a bridge behind a proxy.
-// Owner: daemon_http::peer.
+// Owner: mesh::dial.
 #[test]
 fn the_peer_websocket_is_beside_the_bridges() {
     let cases = [
