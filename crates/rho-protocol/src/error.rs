@@ -187,8 +187,9 @@ error_codes! {
         /// was cancelled. The session stays on the model it was on, with its
         /// history as it was; the message says why, for people. Sending the
         /// change again retries. A summary written but not saved also gets
-        /// it; the session then refuses prompts and handoffs until it is
-        /// reopened, as after any compaction it could not save.
+        /// it; the session then refuses prompts and switches to another
+        /// model until it is reopened, as after any compaction it could not
+        /// save.
         HandoffFailed = -32092,
         /// A request other than `rho/hello` arrived before the handshake
         /// completed. Send `rho/hello` first.

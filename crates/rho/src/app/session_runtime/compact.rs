@@ -20,7 +20,8 @@ impl SessionRuntime {
     ) -> anyhow::Result<Option<CompactionOutcome>> {
         let result = self
             .compact_and_save(prompt, instructions, /*handoff*/ None)
-            .await;
+            .await
+            .map(|saved| saved.map(|saved| saved.outcome));
         self.note_credential_failure(&result);
         result
     }
@@ -47,7 +48,7 @@ impl SessionRuntime {
     }
 
     /// The text of the summary the session's history starts from, if any.
-    pub(crate) fn latest_summary(&self) -> Option<String> {
+    fn latest_summary(&self) -> Option<String> {
         self.built
             .session
             .history()
@@ -69,7 +70,7 @@ impl SessionRuntime {
         prompt: &PromptScope,
         instructions: Option<String>,
         handoff: Option<rho_protocol::ContextHandoff>,
-    ) -> anyhow::Result<Option<CompactionOutcome>> {
+    ) -> anyhow::Result<Option<SavedCompaction>> {
         let cancel = CancellationToken::new();
         prompt.activate(ActiveWork::command(cancel.clone()));
         let session = self.built.session.clone();
@@ -107,7 +108,7 @@ impl SessionRuntime {
         // An ephemeral session has nothing to save.
         let saved = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {
-                stored.save_compaction_snapshot(&snapshot, &[], &outcome, handoff)
+                stored.save_compaction_snapshot(&snapshot, &[], &outcome, handoff.clone())
             })
         });
         if let Err(error) = saved {
@@ -120,6 +121,13 @@ impl SessionRuntime {
         // Saved, so the follow-up starts. A failed save refuses later
         // prompts above, so nothing would follow it.
         self.built.diagnostics.compaction_committed();
-        Ok(Some(outcome))
+        Ok(Some(SavedCompaction { outcome, handoff }))
     }
+}
+
+/// A compaction [`SessionRuntime::compact_and_save`] saved, with the
+/// handoff it was saved as, its summary written, when it is one.
+pub(crate) struct SavedCompaction {
+    pub(crate) outcome: CompactionOutcome,
+    pub(crate) handoff: Option<rho_protocol::ContextHandoff>,
 }

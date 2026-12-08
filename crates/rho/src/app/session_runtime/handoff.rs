@@ -14,9 +14,9 @@
 use std::sync::Arc;
 
 use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide, ModelRef};
-use rho_sdk::CompactionOutcome;
 
 use super::{
+    compact::SavedCompaction,
     model_scoped_config,
     switch::{ModelSwitch, NextProvider},
     PromptScope, SessionRuntime,
@@ -48,17 +48,30 @@ impl SessionRuntime {
     /// keeps the model, or no model reply follows what a handoff keeps (see
     /// [`CompactionScope::Handoff`]), as when nothing was said yet or a
     /// handoff already ran since the last reply.
+    /// A switch to another model while an earlier compaction is not saved
+    /// is refused, as a prompt is: the history it would start from is not
+    /// the one a reopen would see.
     pub(crate) fn planned_handoff<'a>(
         &self,
         switch: &'a ModelSwitch,
-    ) -> Option<PlannedHandoff<'a>> {
+    ) -> anyhow::Result<Option<PlannedHandoff<'a>>> {
         let next_provider = match switch {
             ModelSwitch::Model(next) => next,
-            ModelSwitch::Keep | ModelSwitch::Auth(_) => return None,
+            ModelSwitch::Keep | ModelSwitch::Auth(_) => return Ok(None),
         };
+        // Before the history is read: an unsaved handoff's summary leaves
+        // nothing to hand off, and a retry would save it as no handoff.
+        if self.unsaved_compaction {
+            return Err(super::UnsavedCompaction.into());
+        }
         let next = &next_provider.model;
         let current = self.current_model();
-        CompactionScope::Handoff.partition(&self.built.session.history(), &[])?;
+        if CompactionScope::Handoff
+            .partition(&self.built.session.history(), &[])
+            .is_none()
+        {
+            return Ok(None);
+        }
         let side = |provider: &str, model: &str| {
             HandoffSide::new(
                 AgentRuntime::Rho,
@@ -68,13 +81,13 @@ impl SessionRuntime {
                 }),
             )
         };
-        Some(PlannedHandoff {
+        Ok(Some(PlannedHandoff {
             next: next_provider,
             handoff: ContextHandoff::new(
                 side(&current.provider, &current.model),
                 side(&next.provider, &next.model),
             ),
-        })
+        }))
     }
 
     /// Hands the conversation off for `planned`'s switch and saves the
@@ -87,12 +100,7 @@ impl SessionRuntime {
         &mut self,
         planned: PlannedHandoff<'_>,
         process_config: &Config,
-    ) -> anyhow::Result<Option<CompactionOutcome>> {
-        // As a prompt is: the history a summary would start from is not
-        // the one a reopen would see.
-        if self.unsaved_compaction {
-            return Err(super::UnsavedCompaction.into());
-        }
+    ) -> anyhow::Result<Option<SavedCompaction>> {
         let PlannedHandoff { next, handoff } = planned;
         let config = model_scoped_config(&self.current_model(), process_config);
         let session = self.built.session.clone();

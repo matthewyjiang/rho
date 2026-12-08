@@ -56,20 +56,34 @@ async fn switch_to(
     setup: bool,
     config: &Config,
 ) -> Result<Applied, RpcError> {
-    let Some(planned) = runtime.planned_handoff(&switch) else {
+    let planned = runtime.planned_handoff(&switch).map_err(|error| {
+        RpcError::new(
+            ErrorCode::HandoffFailed,
+            format!("could not hand off: {error:#}"),
+        )
+    })?;
+    let Some(planned) = planned else {
         return install(runtime, switch, setup);
     };
     let handoff = planned.handoff().clone();
     hand_off(session, runtime, planned, config).await?;
     // The provider and prompt were built before the summary, so only the
-    // session refusing them is left to fail here.
+    // session refusing them, or saving the settings, is left to fail here.
     install(runtime, switch, setup).map_err(|mut error| {
-        error.message = format!(
-            "handed off to {} but could not switch to it: {}; still on {}",
-            side_label(&handoff.to),
-            error.message,
-            side_label(&handoff.from)
-        );
+        // Only saving the settings fails once the session runs `to`, and
+        // that error already says the model changed.
+        let current = runtime.current_model();
+        let switched = handoff.to.model.as_ref().is_some_and(|model| {
+            (&model.provider, &model.model) == (&current.provider, &current.model)
+        });
+        if !switched {
+            error.message = format!(
+                "handed off to {} but could not switch to it: {}; still on {}",
+                side_label(&handoff.to),
+                error.message,
+                side_label(&handoff.from)
+            );
+        }
         error
     })
 }
@@ -107,30 +121,25 @@ async fn hand_off(
         keep.prefix_rewritten();
     }
     // Why the change is refused, which clients see on the compaction too.
-    let (written, end, refusal) = match &result {
-        Ok(Some(outcome)) => (
-            runtime
-                .latest_summary()
-                .map(|summary| handoff.clone().with_summary(summary)),
-            CompactionEnd::Completed(outcome),
+    let (end, refusal) = match &result {
+        Ok(Some(saved)) => (
+            CompactionEnd::HandedOff {
+                outcome: &saved.outcome,
+                // Saved with its summary; never without, as a handoff.
+                handoff: saved.handoff.clone().unwrap_or_else(|| handoff.clone()),
+            },
             None,
         ),
         Ok(None) => (
-            None,
             CompactionEnd::Cancelled,
             Some("it was cancelled".to_owned()),
         ),
         Err(error) => {
             let message = super::super::turn::client_error(session, runtime, error).message;
-            (None, CompactionEnd::Failed(message.clone()), Some(message))
+            (CompactionEnd::Failed(message.clone()), Some(message))
         }
     };
-    let ended = {
-        let mut live = session.live();
-        let mut ended = written.map_or_else(Vec::new, |written| live.handoff_written(written));
-        ended.extend(live.compaction_ended(end));
-        ended
-    };
+    let ended = session.live().compaction_ended(end);
     let ended = super::super::cost::priced(ended, &session.id).await;
     session.feed.publish(ended);
     match refusal {
