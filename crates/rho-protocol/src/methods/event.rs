@@ -218,10 +218,35 @@ pub enum SessionEvent {
     /// A context compaction began or ended. Each live one starts
     /// [`CompactionStatus::Started`] and ends with exactly one other
     /// status, under the same `id` (#1670). A replay sends a saved
-    /// compaction as its [`CompactionStatus::Completed`] alone.
+    /// compaction as its [`CompactionStatus::Completed`] alone, after its
+    /// [`Self::Handoff`] for a handoff.
     Compaction {
         id: CompactionId,
         status: CompactionStatus,
+    },
+    /// What compaction `compaction`, a [`CompactionTrigger::Handoff`],
+    /// moves the session between. It always comes before the compaction's
+    /// status that ends it: live right after its
+    /// [`CompactionStatus::Started`], so a client can say where the
+    /// session goes while the summary is written, and in a replay right
+    /// before a saved handoff's [`CompactionStatus::Completed`], with no
+    /// other event of that compaction before it. Key it by the compaction's
+    /// id. The session runs
+    /// on `handoff.to` only once the compaction completes: one that is
+    /// cancelled or fails leaves it on `handoff.from`, its mode and its
+    /// history as they were. A daemon that predates it sends none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): carry a handoff as an optional handoff field of CompactionStatus::Started and CompactionStatus::Completed and remove SessionEvent::Handoff.
+    ///
+    /// Those struct variants are not `#[non_exhaustive]`, so a field is a
+    /// major change; until then the handoff rides beside its compaction as
+    /// this event, joined by the compaction's id.
+    Handoff {
+        compaction: CompactionId,
+        // Boxed so the largest event stays small on every queue.
+        handoff: Box<super::ContextHandoff>,
     },
     /// The turn sent the provider a model request and waits for its
     /// response. Says what the turn is doing until its next event.
@@ -757,6 +782,12 @@ pub enum CompactionTrigger {
     /// The session, within a model turn: the context reached its threshold,
     /// or a request overflowed the model's window.
     Automatic,
+    /// A handoff: a change of the session's model or runtime that hands
+    /// the conversation over, or a `/handoff` prompt asking to start over
+    /// on the same model. The compaction keeps
+    /// nothing provider-native, and once it completes the session runs on
+    /// what the [`SessionEvent::Handoff`] under the compaction's id names.
+    Handoff,
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

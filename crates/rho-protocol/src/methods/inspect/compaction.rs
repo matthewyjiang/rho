@@ -133,6 +133,10 @@ pub enum CompactionRunTrigger {
     Manual,
     /// A request overflowed the model's context window.
     ContextOverflow,
+    /// A change of model or runtime handed the conversation off, or a
+    /// `/handoff` prompt asked to start over
+    /// ([`crate::CompactionTrigger::Handoff`]).
+    Handoff,
     /// A trigger this crate does not know, including one the daemon's own
     /// rho does not name.
     #[serde(other)]

@@ -11,7 +11,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{ClientEnvironment, ModelChoice, ModelRef};
+use super::{ClientEnvironment, ModelChoice, ModelRef, PermissionMode};
 
 /// List the runtimes this daemon may run a session on, each with why it
 /// cannot when this machine cannot run it, and the models a session on it
@@ -258,5 +258,33 @@ impl AgentNotForSessions {
     /// Builds it from each of its fields.
     pub fn new(agent: String, runtime: AgentRuntime) -> Self {
         Self { agent, runtime }
+    }
+}
+
+/// The `data` of a [`crate::ErrorCode::PermissionModeUnsupported`] error:
+/// the runtime the session would hand off to, the session's permission mode,
+/// and the modes that runtime takes, every one looser than the session's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct PermissionModeUnsupported {
+    pub runtime: AgentRuntime,
+    pub permission_mode: PermissionMode,
+    /// The modes `runtime` takes, strictest first, in the order
+    /// [`super::PermissionModeChange`] ranks them.
+    pub available: Vec<PermissionMode>,
+}
+
+impl PermissionModeUnsupported {
+    /// Builds it from each of its fields.
+    pub fn new(
+        runtime: AgentRuntime,
+        permission_mode: PermissionMode,
+        available: Vec<PermissionMode>,
+    ) -> Self {
+        Self {
+            runtime,
+            permission_mode,
+            available,
+        }
     }
 }

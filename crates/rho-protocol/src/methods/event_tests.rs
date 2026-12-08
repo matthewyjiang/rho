@@ -9,10 +9,11 @@ use crate::{
         ToolFact, ToolFamily, ToolHeader,
     },
     methods::{
-        AnswerStop, BranchLookup, BranchPullRequest, BrowserDriver, BrowserState, BrowserTab,
-        LinkedPullRequest, ModelRef, PermissionMode, PullRequestId, PullRequestLinkOrigin,
-        PullRequestRollup, PullRequestState, PullRequestSummary, SessionBrowser, SessionMark,
-        SessionPullRequests, StartedSessionDefaults, TurnError, TurnErrorKind, TurnOutcome,
+        AgentRuntime, AnswerStop, BranchLookup, BranchPullRequest, BrowserDriver, BrowserState,
+        BrowserTab, ContextHandoff, HandoffSide, LinkedPullRequest, ModelRef, PermissionMode,
+        PermissionModeChange, PullRequestId, PullRequestLinkOrigin, PullRequestRollup,
+        PullRequestState, PullRequestSummary, SessionBrowser, SessionMark, SessionPullRequests,
+        StartedSessionDefaults, TurnError, TurnErrorKind, TurnOutcome,
     },
 };
 
@@ -474,6 +475,39 @@ fn every_session_event_round_trips_through_its_wire_form() {
                 "type": "compaction",
                 "id": "c1",
                 "status": {"type": "failed", "error": "provider down"},
+            }),
+        ),
+        (
+            SessionEvent::Handoff {
+                compaction: CompactionId::new("c1"),
+                handoff: Box::new(
+                    ContextHandoff::new(
+                        HandoffSide::new(
+                            AgentRuntime::Rho,
+                            Some(ModelRef {
+                                provider: "anthropic".into(),
+                                model: "claude-opus-5-5".into(),
+                            }),
+                        ),
+                        HandoffSide::new(AgentRuntime::Antigravity, /*model*/ None),
+                    )
+                    .with_permission_mode_change(PermissionModeChange::new(
+                        PermissionMode::Auto,
+                        PermissionMode::Plan,
+                    )),
+                ),
+            },
+            json!({
+                "type": "handoff",
+                "compaction": "c1",
+                "handoff": {
+                    "from": {
+                        "runtime": "rho",
+                        "model": {"provider": "anthropic", "model": "claude-opus-5-5"},
+                    },
+                    "to": {"runtime": "antigravity"},
+                    "permission_mode_change": {"from": "auto", "to": "plan"},
+                },
             }),
         ),
         (
