@@ -119,10 +119,11 @@ Each notice is told **exactly once**, whatever goes wrong between the two:
 | --- | --- |
 | The link drops while the turn there runs, or the other machine sleeps | The turn's end, once the two are connected again |
 | This machine's daemon restarts before it heard | The turn's end, once the two are connected and the session here loads again |
-| The other machine's daemon restarts mid-turn | `interrupted`, as a restart ends a turn on one machine |
+| The other machine's daemon stops or restarts mid-turn | `interrupted`, as a restart ends a turn on one machine |
+| The other machine's daemon restarts in place mid-turn, in a session whose client there takes the daemon's turns, such as its TUI | The continued turn's end, once that client attaches again; `interrupted` should another turn start first or the turn not continue |
 | Either machine unlinks the other | `detached`: "mac unlinked this machine" or "this machine unlinked mac", once, for each session still at work there; the list shows it detached |
 
-The other machine keeps each notice it owes this one in `daemon/mesh-outbox.json` in its rho home until this machine says it kept it, and sends them in order whenever the two are connected. This machine keeps each it took in `daemon/mesh-received.json` until a turn of the session it is for took it, so a restart on either side neither loses a notice nor tells it twice. Notices owed to a machine that was unlinked are dropped, which the daemon logs. A machine is heard only of the turns this machine's sessions asked of it: a notice for a session here that neither started nor prompted the session it tells of is dropped, whatever the link lets that machine do.
+The other machine keeps each notice it owes this one in `daemon/mesh-outbox.json` in its rho home until this machine says it kept it, and sends them in order whenever the two are connected. This machine keeps each it took in `daemon/mesh-received.json` until a turn of the session it is for took it, so a restart on either side neither loses a notice nor tells it twice. Notices owed to a machine that was unlinked are dropped, which the daemon logs. A machine is heard only of the turns this machine's sessions asked of it: a notice for a session here that didn't start or prompt the session it tells of is dropped, whatever the link lets that machine do.
 
 Some things aren't told across machines yet: that a session watching pull requests no longer hears of them after the other machine's daemon restarted, and the turns a session here was waiting on once this machine's daemon restarted, which still tell it when they end but no longer keep it at work meanwhile. A notice for a session here that never loads again stays in `daemon/mesh-received.json`.
 

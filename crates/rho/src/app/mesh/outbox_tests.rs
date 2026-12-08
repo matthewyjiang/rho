@@ -68,7 +68,8 @@ fn a_notice_handed_over_again_is_kept_once_in_order_across_a_restart() {
 // Covers: once the links are read, the notices of a machine no longer
 // linked are dropped, and one handed over for it later is dropped as it
 // comes, still letting go of what kept it, so it is never sent to a
-// machine linked again later; a linked machine's stay.
+// machine linked again later; a linked machine's stay. Linked again, the
+// machine's numbers go on past those it may have taken, never from 1.
 // Owner: mesh::outbox.
 #[test]
 fn notices_for_a_machine_no_longer_linked_are_dropped() {
@@ -80,14 +81,51 @@ fn notices_for_a_machine_no_longer_linked_are_dropped() {
     let mut handed = false;
     let kept = outbox.append(&mac(), owed("late"), || handed = true);
     let restarted = Outbox::load(dir.path());
+    let dropped = pending(&restarted, &mac());
+    restarted.keep_only(HashSet::from([mac(), lab()]));
+    restarted.append(&mac(), owed("relinked"), || {});
 
     assert_eq!(
         (
+            dropped,
             pending(&restarted, &mac()),
             pending(&restarted, &lab()),
             kept,
             handed
         ),
-        (vec![], vec![(1, "lab's".to_owned())], false, true)
+        (
+            vec![],
+            vec![(2, "relinked".to_owned())],
+            vec![(1, "lab's".to_owned())],
+            false,
+            true
+        )
+    );
+}
+
+// Covers: a machine that took later numbers than this one owes it, as
+// after this file was lost, has the notices still owed numbered past
+// them; a notice handed over while that happens is still sent once its
+// turn comes, and numbers past the highest are refused rather than wrap.
+// Owner: mesh::outbox.
+#[test]
+fn notices_numbered_past_what_a_machine_took_still_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::load(dir.path());
+    outbox.append(&mac(), owed("first"), || {});
+    outbox.append(&mac(), owed("second"), || {
+        assert!(outbox.renumber(&mac(), 5));
+    });
+    let numbered = pending(&outbox, &mac());
+    outbox.kept(&mac(), 6);
+    let next = outbox.next(&mac()).map(|notice| notice.seq);
+
+    assert_eq!(
+        (numbered, next, outbox.renumber(&mac(), u64::MAX)),
+        (
+            vec![(6, "first".to_owned()), (7, "second".to_owned())],
+            Some(7),
+            false
+        )
     );
 }

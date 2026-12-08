@@ -450,11 +450,10 @@ impl JobRegistry {
 /// continues it tells of its own end, or the end is handed over once it
 /// stays interrupted (see `sessions::restart_resume`).
 fn remote_ends(id: &JobId, record: &JobRecord) -> Vec<(rho_protocol::SessionAddress, UntoldEnd)> {
-    let Some(turn) = record
-        .turn
-        .as_ref()
-        .filter(|_| !record.resume_after_restart)
-    else {
+    if record.resume_after_restart {
+        return Vec::new();
+    }
+    let Some(turn) = record.turn.as_ref() else {
         return Vec::new();
     };
     [turn.starter.as_ref(), turn.prompter.as_ref()]

@@ -22,9 +22,15 @@ fn notice(seq: u64) -> MeshNotice {
     )
 }
 
-/// As if `lead` started every session on mac.
-fn started(_: &SessionId, _: &SessionId) -> bool {
-    true
+/// Keeps that `lead` prompted each session on mac that the notices
+/// numbered `seqs` are of.
+fn lead_prompted(received: &Received, seqs: &[u64]) {
+    for seq in seqs {
+        let worker = SessionAddress::new(mac().id, notice(*seq).about);
+        received
+            .prompting(&SessionId::new("lead"), &worker)
+            .unwrap();
+    }
 }
 
 /// The sessions on mac that `taken`'s notices are of.
@@ -46,14 +52,11 @@ fn about(taken: &(u64, Vec<super::Kept>)) -> (u64, Vec<String>) {
 fn a_notice_sent_again_is_kept_once_across_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let received = Received::load(dir.path());
-    let first = received
-        .take(&mac(), vec![notice(1), notice(2)], started)
-        .unwrap();
-    let again = received
-        .take(&mac(), vec![notice(2), notice(3)], started)
-        .unwrap();
+    lead_prompted(&received, &[1, 2, 3]);
+    let first = received.take(&mac(), vec![notice(1), notice(2)]).unwrap();
+    let again = received.take(&mac(), vec![notice(2), notice(3)]).unwrap();
     let restarted = Received::load(dir.path());
-    let after_restart = restarted.take(&mac(), vec![notice(3)], started).unwrap();
+    let after_restart = restarted.take(&mac(), vec![notice(3)]).unwrap();
     let delivered = first.1[0].id;
     restarted.delivered(delivered);
     let waiting: Vec<String> = Received::load(dir.path())
@@ -62,7 +65,8 @@ fn a_notice_sent_again_is_kept_once_across_a_restart() {
         .map(|kept| kept.about.to_string())
         .collect();
     restarted.forget(&mac().id);
-    let relinked = restarted.take(&mac(), vec![notice(1)], started).unwrap();
+    lead_prompted(&restarted, &[1]);
+    let relinked = restarted.take(&mac(), vec![notice(1)]).unwrap();
 
     assert_eq!(
         (
@@ -82,8 +86,8 @@ fn a_notice_sent_again_is_kept_once_across_a_restart() {
     );
 }
 
-// Covers: a notice is kept only for a session here that started or
-// prompted the session it is of: one for any other session is taken, so
+// Covers: a notice is kept only for a session here that prompted the
+// session it is of: one for any other session is taken, so
 // the sender moves on, but kept for no one. A prompt kept here before it
 // was sent lets its turn's notice in, across a restart, until the two
 // machines are unlinked.
@@ -92,18 +96,12 @@ fn a_notice_sent_again_is_kept_once_across_a_restart() {
 fn a_notice_is_kept_only_for_a_session_that_asked_its_turn() {
     let dir = tempfile::tempdir().unwrap();
     let received = Received::load(dir.path());
-    let nobody = |_: &SessionId, _: &SessionId| false;
-    let unasked = received.take(&mac(), vec![notice(1)], nobody).unwrap();
-    received
-        .prompting(
-            &SessionId::new("lead"),
-            &SessionAddress::new(mac().id, SessionId::new("worker-2")),
-        )
-        .unwrap();
+    let unasked = received.take(&mac(), vec![notice(1)]).unwrap();
+    lead_prompted(&received, &[2]);
     let restarted = Received::load(dir.path());
-    let prompted = restarted.take(&mac(), vec![notice(2)], nobody).unwrap();
+    let prompted = restarted.take(&mac(), vec![notice(2)]).unwrap();
     restarted.forget(&mac().id);
-    let after_unlink = restarted.take(&mac(), vec![notice(2)], nobody).unwrap();
+    let after_unlink = restarted.take(&mac(), vec![notice(2)]).unwrap();
 
     assert_eq!(
         (about(&unasked), about(&prompted), about(&after_unlink)),

@@ -13,11 +13,11 @@
 //! ([`Received::forget`]), as the sender's do.
 //!
 //! A machine is taken at its word only of the turns a session here asked
-//! of it: a notice is kept only for a session here that started the
-//! session it is of (`mesh::children`), or prompted it
-//! ([`Received::prompting`]), so a linked machine, whatever its grant, can't
-//! wake another session here. Any other is taken, so the machine moves on,
-//! and dropped, which the daemon logs.
+//! of it: a notice is kept only for a session here that prompted the
+//! session it is of ([`Received::prompting`]), as a session's first prompt
+//! starts the one it started there, so a linked machine, whatever its
+//! grant, can't wake another session here. Any other is taken, so the
+//! machine moves on, and dropped, which the daemon logs.
 //!
 //! This machine keeps notices of its own here too: that a session another
 //! machine runs is heard of no more, as the two were unlinked
@@ -25,7 +25,9 @@
 //! however it loads.
 //!
 //! They live in one file in the daemon's state directory, rewritten whole
-//! on each change: as many as wait for sessions that have yet to take them.
+//! on each change: the notices that wait for sessions that have yet to take
+//! them, and each pair of sessions asked, kept until the two machines are
+//! unlinked.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,10 +66,17 @@ struct Stored {
     /// The notices no turn took yet, oldest first.
     #[serde(default)]
     kept: Vec<Kept>,
-    /// For each machine, each session here that prompted a session there,
-    /// and that session, which may tell it how the turn ended.
+    /// For each machine, the turns asked of it.
     #[serde(default)]
-    prompted: BTreeMap<DaemonId, BTreeSet<(SessionId, SessionId)>>,
+    prompted: BTreeMap<DaemonId, BTreeSet<Asked>>,
+}
+
+/// A session here that prompted a session on another machine, which may
+/// tell it how the turns it asked ended.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Asked {
+    here: SessionId,
+    there: SessionId,
 }
 
 /// One notice kept for a session here.
@@ -127,30 +136,31 @@ impl Received {
     /// Call before the prompt is sent.
     pub(crate) fn prompting(&self, from: &SessionId, to: &SessionAddress) -> anyhow::Result<()> {
         let mut state = self.state();
-        let pair = (from.clone(), to.session.clone());
+        let asked = Asked {
+            here: from.clone(),
+            there: to.session.clone(),
+        };
         let prompted = state.prompted.entry(to.machine.clone()).or_default();
-        if !prompted.insert(pair.clone()) {
+        if !prompted.insert(asked.clone()) {
             return Ok(());
         }
         let saved = self.save(&state);
         if saved.is_err() {
             if let Some(prompted) = state.prompted.get_mut(&to.machine) {
-                prompted.remove(&pair);
+                prompted.remove(&asked);
             }
         }
         saved
     }
 
     /// Takes the notices of `notices` that `machine` sent and this machine
-    /// has yet to take, keeping each for a session here that `started` the
-    /// session it is of, as `started(to, about)` says, or prompted it, and
-    /// dropping any other: the highest number taken of `machine`, and the
+    /// has yet to take, keeping each for a session here that prompted the
+    /// session it is of, and dropping any other: the highest number taken of `machine`, and the
     /// notices newly kept. Nothing is taken unless it is saved.
     pub(crate) fn take(
         &self,
         machine: &DaemonIdentity,
         notices: Vec<MeshNotice>,
-        started: impl Fn(&SessionId, &SessionId) -> bool,
     ) -> anyhow::Result<(u64, Vec<Kept>)> {
         let mut state = self.state();
         let before = state.clone();
@@ -162,12 +172,16 @@ impl Received {
                 continue;
             }
             through = notice.seq;
-            let asked = started(&notice.to, &notice.about)
-                || state.prompted.get(&machine.id).is_some_and(|prompted| {
-                    prompted.contains(&(notice.to.clone(), notice.about.clone()))
-                });
+            let asked = Asked {
+                here: notice.to.clone(),
+                there: notice.about.clone(),
+            };
+            let asked = state
+                .prompted
+                .get(&machine.id)
+                .is_some_and(|prompted| prompted.contains(&asked));
             if !asked {
-                tracing::warn!(machine = %machine.name, daemon = %machine.id, to = %notice.to, about = %notice.about, "dropped a linked machine's notice for a session here that neither started nor prompted the session it is of");
+                tracing::warn!(machine = %machine.name, daemon = %machine.id, to = %notice.to, about = %notice.about, "dropped a linked machine's notice for a session here that did not prompt the session it is of");
                 continue;
             }
             let kept = Kept {

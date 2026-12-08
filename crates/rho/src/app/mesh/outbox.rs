@@ -154,7 +154,7 @@ impl Outbox {
     /// deliver it. Returns whether it was kept; one this machine could not
     /// save is not, and `handed` does not run, so what kept it still does.
     pub(crate) fn append(&self, machine: &DaemonId, owed: Owed, handed: impl FnOnce()) -> bool {
-        let seq = {
+        let added = {
             let mut state = self.state();
             if state
                 .linked
@@ -173,7 +173,7 @@ impl Outbox {
                 let seq = peer.next.max(1);
                 peer.next = seq + 1;
                 peer.pending.push(Entry {
-                    key: owed.key,
+                    key: owed.key.clone(),
                     notice: MeshNotice::new(seq, owed.to, owed.about, owed.name, owed.event),
                     ready: false,
                 });
@@ -184,16 +184,19 @@ impl Outbox {
                     peer.next = seq;
                     return false;
                 }
-                Some(seq)
+                Some(owed.key)
             }
         };
         handed();
-        if let Some(seq) = seq {
-            if let Some(entry) = self.state().boxes.get_mut(machine).and_then(|peer| {
-                peer.pending
-                    .iter_mut()
-                    .find(|entry| entry.notice.seq == seq)
-            }) {
+        // By its key, which no other notice waiting has: a renumbering
+        // meanwhile may have changed its number.
+        if let Some(key) = added {
+            if let Some(entry) = self
+                .state()
+                .boxes
+                .get_mut(machine)
+                .and_then(|peer| peer.pending.iter_mut().find(|entry| entry.key == key))
+            {
                 entry.ready = true;
             }
             self.0.ready.notify_waiters();
@@ -203,27 +206,23 @@ impl Outbox {
 
     /// Keeps notices only for `linked`, the machines linked now, dropping
     /// and logging those of every other: from then on, a notice for a
-    /// machine not among them is dropped as it comes.
+    /// machine not among them is dropped as it comes. Each machine's
+    /// numbers go on where they were, so a machine that still takes this
+    /// one's notices never takes a new one for one it took.
     pub(crate) fn keep_only(&self, linked: HashSet<DaemonId>) {
         let mut state = self.state();
-        let gone: Vec<DaemonId> = state
-            .boxes
-            .keys()
-            .filter(|machine| !linked.contains(*machine))
-            .cloned()
-            .collect();
-        state.linked = Some(linked);
-        if gone.is_empty() {
-            return;
-        }
-        for machine in &gone {
-            let dropped = state
-                .boxes
-                .remove(machine)
-                .map_or(0, |peer| peer.pending.len());
-            if dropped > 0 {
-                tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
+        let mut dropped_any = false;
+        for (machine, peer) in &mut state.boxes {
+            if linked.contains(machine) || peer.pending.is_empty() {
+                continue;
             }
+            let dropped = std::mem::take(&mut peer.pending).len();
+            tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
+            dropped_any = true;
+        }
+        state.linked = Some(linked);
+        if !dropped_any {
+            return;
         }
         if let Err(error) = self.save(&state) {
             tracing::warn!(error = %format!("{error:#}"), "could not save the notices owed to linked machines");
@@ -236,6 +235,9 @@ impl Outbox {
     /// not answer, is sent again after a wait.
     pub(crate) async fn drain(&self, machine: DaemonId, client: Arc<Client>) {
         let mut retry = MIN_RETRY;
+        // Whether the last answer had the notices numbered again, which an
+        // honest machine never needs twice in a row.
+        let mut renumbered = false;
         loop {
             let ready = self.0.ready.notified();
             tokio::pin!(ready);
@@ -252,10 +254,14 @@ impl Outbox {
                 // step, as after this file was lost, and the notices still
                 // owed go again past it.
                 Ok(Ok(answer)) if answer.through > seq => {
-                    self.renumber(&machine, answer.through);
-                    continue;
+                    if !renumbered && self.renumber(&machine, answer.through) {
+                        renumbered = true;
+                        continue;
+                    }
+                    tracing::warn!(daemon = %machine, through = answer.through, seq, "a linked machine answered a notice numbered past what it took as taking later ones; sending it again after a wait");
                 }
                 Ok(Ok(_)) => {
+                    renumbered = false;
                     retry = MIN_RETRY;
                     self.kept(&machine, seq);
                     continue;
@@ -282,20 +288,29 @@ impl Outbox {
     }
 
     /// Numbers machine `machine`'s notices from past `through`, the highest
-    /// it took, which this machine's numbers fell behind.
-    fn renumber(&self, machine: &DaemonId, through: u64) {
+    /// it took, which this machine's numbers fell behind; whether it could,
+    /// which it can't past the highest number.
+    fn renumber(&self, machine: &DaemonId, through: u64) -> bool {
         let mut state = self.state();
         let Some(peer) = state.boxes.get_mut(machine) else {
-            return;
+            return false;
+        };
+        let count = peer.pending.len() as u64;
+        let Some(next) = through
+            .checked_add(1)
+            .and_then(|first| first.checked_add(count))
+        else {
+            return false;
         };
         for (seq, entry) in (through + 1..).zip(peer.pending.iter_mut()) {
             entry.notice.seq = seq;
         }
-        peer.next = through + 1 + peer.pending.len() as u64;
+        peer.next = next;
         tracing::warn!(daemon = %machine, through, "a linked machine took later notices than this one owes it; numbering them past those");
         if let Err(error) = self.save(&state) {
             tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save the notices owed to a linked machine, numbered again");
         }
+        true
     }
 
     /// Machine `machine` kept its notices numbered through `through`.

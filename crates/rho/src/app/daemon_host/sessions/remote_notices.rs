@@ -77,7 +77,10 @@ impl LoadedSession {
     /// not. Clients still show each as the person's, as a request names its
     /// holder only by a session of this machine.
     pub(super) fn tell_remote_questions(&self, asked: &[(wire::InputRequestId, String)]) {
-        let Some(reach) = MeshReach::get().filter(|_| !asked.is_empty()) else {
+        if asked.is_empty() {
+            return;
+        }
+        let Some(reach) = MeshReach::get() else {
             return;
         };
         let Some(starter) = self.jobs.starter_of(&self.job) else {
@@ -151,19 +154,12 @@ impl Sessions {
                 "this daemon keeps no links to take notices on",
             )
         })?;
-        let started = |to: &wire::SessionId, about: &wire::SessionId| {
-            let address = SessionAddress::new(machine.id.clone(), about.clone());
-            reach.children.started_by(&address, to)
-        };
-        let (through, kept) = reach
-            .received
-            .take(machine, notices, started)
-            .map_err(|error| {
-                RpcError::new(
-                    ErrorCode::InternalError,
-                    format!("could not keep {}'s notices: {error:#}", machine.name),
-                )
-            })?;
+        let (through, kept) = reach.received.take(machine, notices).map_err(|error| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                format!("could not keep {}'s notices: {error:#}", machine.name),
+            )
+        })?;
         for kept in kept {
             if let Told::Event { event } = &kept.told {
                 let address = SessionAddress::new(machine.id.clone(), kept.about.clone());
