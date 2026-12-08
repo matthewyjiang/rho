@@ -3,16 +3,15 @@
 //! its path, the server starts the new one with its arguments and exits,
 //! and the new one listens on the same address.
 
-use std::{fs, path::PathBuf, process::Stdio, time::SystemTime};
+use std::{fs, path::PathBuf, process::Stdio};
 
 use pretty_assertions::assert_eq;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::sessions::{Sandbox, DEADLINE};
-
-/// What the line a server prints once its successor runs says, before
-/// the successor's pid.
-const TOOK_OVER: &str = " as process ";
+use super::{
+    serve_http::{free_port, next_line, status_without_token, took_over, write_newer_rho},
+    sessions::{Sandbox, DEADLINE},
+};
 
 /// `rho.exe` copied where the test can replace it, as an install is.
 struct Install {
@@ -35,13 +34,7 @@ impl Install {
     /// is stamped now, as a newer build's file differs from the old.
     fn replace(&self) {
         let staged = self.dir.path().join("rho.new.exe");
-        fs::copy(env!("CARGO_BIN_EXE_rho"), &staged).unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&staged)
-            .unwrap()
-            .set_modified(SystemTime::now())
-            .unwrap();
+        write_newer_rho(&staged);
         fs::rename(self.rho(), self.dir.path().join("rho.old.exe")).unwrap();
         fs::rename(&staged, self.rho()).unwrap();
     }
@@ -65,25 +58,6 @@ impl Drop for Successor {
     }
 }
 
-/// A loopback port nothing listens on now. Not port 0: the server that
-/// takes over binds the address it was started with again.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-/// The next line on `lines`, within [`DEADLINE`].
-async fn next_line(lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStderr>>) -> String {
-    tokio::time::timeout(DEADLINE, lines.next_line())
-        .await
-        .expect("the server prints a line")
-        .unwrap()
-        .expect("the server's stderr stays open")
-}
-
 // Covers: on Windows a server whose executable an update replaced starts
 // the new one with its arguments and its stderr, then exits, and the new
 // one waits for it and listens on the same address.
@@ -104,19 +78,13 @@ async fn a_replaced_server_hands_its_address_to_the_new_rho() {
     assert_eq!(next_line(&mut stderr).await, listening);
 
     install.replace();
-    let took_over = loop {
-        let line = next_line(&mut stderr).await;
-        if line.contains(TOOK_OVER) {
-            break line;
+    let pid = loop {
+        if let Some(pid) = took_over(&next_line(&mut stderr).await) {
+            break pid;
         }
     };
     let _successor = Successor {
-        pid: took_over
-            .rsplit(TOOK_OVER)
-            .next()
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|pid| pid.parse().ok())
-            .unwrap_or_else(|| panic!("no pid in {took_over:?}")),
+        pid,
         exe: install.rho(),
     };
     let exited = tokio::time::timeout(DEADLINE, server.wait())
@@ -125,14 +93,5 @@ async fn a_replaced_server_hands_its_address_to_the_new_rho() {
         .unwrap();
     assert!(exited.success(), "{exited:?}");
     assert_eq!(next_line(&mut stderr).await, listening);
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let answered = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap()
-        .get(format!("http://{address}/ws"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(answered.status().as_u16(), 401);
+    assert_eq!(status_without_token(&address).await, 401);
 }

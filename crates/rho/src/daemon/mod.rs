@@ -43,6 +43,7 @@ pub(crate) use client::{
     DAEMON_RESTART_TIMEOUT,
 };
 pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};
+pub(crate) use executable_copy::stage as stage_executable_copy;
 pub(crate) use lock::{
     acquire as acquire_lock, holder as lock_holder, terminate_recorded_daemon, wait_until_released,
     DaemonLock, LockHolder,

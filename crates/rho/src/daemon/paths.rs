@@ -101,6 +101,14 @@ impl DaemonPaths {
         self.state_dir.join("bin")
     }
 
+    /// `<state dir>/bridge-bin`: the copies of rho the bridge
+    /// (`rho daemon serve --http`) runs instead of the installed file, as
+    /// it does for a Scoop install. Apart from the daemon's, so staging one
+    /// never removes a copy the other is about to run.
+    pub(crate) fn bridge_copies_dir(&self) -> PathBuf {
+        self.state_dir.join("bridge-bin")
+    }
+
     /// Creates the runtime directory, or verifies that an existing one is
     /// private to this user. Clients and the daemon both call this before
     /// touching the socket.

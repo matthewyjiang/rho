@@ -210,6 +210,10 @@ pub struct DaemonServeArgs {
     /// whose exit this one waits for before it listens.
     #[arg(long, value_name = "PID", hide = true)]
     pub predecessor: Option<u32>,
+    /// Internal: this server runs a copy of the rho at this path, as a
+    /// Scoop install's does, and watches that path for upgrades.
+    #[arg(long, value_name = "PATH", hide = true)]
+    pub copy_of: Option<std::path::PathBuf>,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
