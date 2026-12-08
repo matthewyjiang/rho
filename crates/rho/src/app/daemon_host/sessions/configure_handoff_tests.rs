@@ -1,83 +1,21 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{
-    self as wire, CompactionId, CompactionStatus, CompactionTrigger, ContentBlock as WireBlock,
-    ErrorCode, PromptAuthor, SessionEvent as WireEvent, SessionPromptParams, SessionTreeParams,
-    TreeRowContent,
-};
-use rho_sdk::{
-    model::{ContentBlock, Message, ModelIdentity, ModelResponse, SemanticMessage},
-    provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
-    ProviderError, ProviderErrorKind, Retryability,
-};
+use rho_protocol::{CompactionTrigger, ErrorCode, SessionTreeParams, TreeRowContent};
+use rho_sdk::provider::{ModelProvider, ScriptedProvider, ScriptedTurn};
 use tempfile::TempDir;
-use tokio::time::timeout;
 
 use super::switch_to;
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        sessions::{
-            test_sessions::{load_on, Load, TEST_BUDGET},
-            LoadedSession, Sessions,
+use crate::app::daemon_host::{
+    sessions::{
+        handoff_test_support::{
+            answer, answered_session, compactions, failed, history, model, native_answer, run_on,
+            running_model, sessions_in, Seen, SUMMARY,
         },
-        wire::session_to_wire,
+        LoadedSession,
     },
-    pull_requests::ScriptedForge,
+    wire::session_to_wire,
 };
-
-/// What the summary writer answers, which the summary holds as is.
-const SUMMARY: &str = "summary text";
-
-fn model(name: &str) -> ModelIdentity {
-    ModelIdentity::new("test", "test", name)
-}
-
-fn answer(text: &str) -> ScriptedTurn {
-    ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
-        text.into(),
-    )]))
-}
-
-fn failed() -> ScriptedTurn {
-    ScriptedTurn::failed(ProviderError::new(
-        ProviderErrorKind::RateLimit,
-        "rate limited",
-        Retryability::Permanent,
-    ))
-}
-
-/// A saved session on `outgoing`, after one prompt `outgoing` answered.
-async fn answered_session(
-    sessions: &Sessions,
-    root: &TempDir,
-    outgoing: ScriptedProvider,
-) -> Arc<LoadedSession> {
-    let session = load_on(sessions, root, Load::Saved, Arc::new(outgoing)).await;
-    let prompted = sessions.prompt(SessionPromptParams {
-        author: PromptAuthor::Person,
-        session: session_to_wire(session.id.clone()),
-        content: vec![WireBlock::Text {
-            text: "do the task".into(),
-        }],
-        timeout_ms: None,
-        environment: std::iter::empty::<(String, String)>().collect(),
-        idempotency_key: None,
-        grant: None,
-    });
-    timeout(TEST_BUDGET, prompted)
-        .await
-        .expect("the turn saves its prompt")
-        .unwrap();
-    // The turn holds the runtime until its end is recorded.
-    drop(
-        timeout(TEST_BUDGET, session.engine.lock())
-            .await
-            .expect("the turn ends"),
-    );
-    session
-}
 
 /// Switches `session` to `provider`'s model as a person's change does;
 /// the change's answer, as its error code.
@@ -91,90 +29,6 @@ async fn switch(session: &LoadedSession, provider: ScriptedProvider) -> Result<(
         .await
         .map(|_| ())
         .map_err(|error| error.code)
-}
-
-/// A compaction or handoff event, as a client keys it.
-#[derive(Debug, PartialEq)]
-enum Seen {
-    Started(Option<CompactionTrigger>),
-    Handoff {
-        from: String,
-        to: String,
-        summary: Option<String>,
-    },
-    Completed,
-    Failed,
-}
-
-/// The compaction and handoff events among `events`, and whether they all
-/// name one compaction.
-fn compactions(events: Vec<WireEvent>) -> (Vec<Seen>, bool) {
-    let side = |side: &wire::HandoffSide| side.model.as_ref().unwrap().model.clone();
-    let seen: Vec<(CompactionId, Seen)> = events
-        .into_iter()
-        .filter_map(|event| match event {
-            WireEvent::Compaction { id, status } => Some((
-                id,
-                match status {
-                    CompactionStatus::Started { trigger } => Seen::Started(trigger),
-                    CompactionStatus::Completed { .. } => Seen::Completed,
-                    CompactionStatus::Failed { .. } => Seen::Failed,
-                    other => panic!("unexpected compaction status {other:?}"),
-                },
-            )),
-            WireEvent::Handoff {
-                compaction,
-                handoff,
-            } => Some((
-                compaction,
-                Seen::Handoff {
-                    from: side(&handoff.from),
-                    to: side(&handoff.to),
-                    summary: handoff.summary.clone(),
-                },
-            )),
-            _ => None,
-        })
-        .collect();
-    let one = seen.windows(2).all(|pair| pair[0].0 == pair[1].0);
-    (seen.into_iter().map(|(_, seen)| seen).collect(), one)
-}
-
-/// What the session's history holds, by kind, and the summary's text.
-fn history(session: &LoadedSession) -> (Vec<&'static str>, Option<String>) {
-    let runtime = session.engine.try_lock().unwrap();
-    let history = runtime
-        .as_ref()
-        .unwrap()
-        .as_rho()
-        .unwrap()
-        .history_for_tests();
-    let summary = history.iter().find_map(|message| match message {
-        Message::CompactionSummary(summary) => Some(summary.text.clone()),
-        _ => None,
-    });
-    let kinds = history
-        .iter()
-        .map(|message| match message.semantic() {
-            SemanticMessage::System(_) => "system",
-            SemanticMessage::User(_) => "user",
-            SemanticMessage::Assistant(_) | SemanticMessage::EnrichedAssistant(_) => "assistant",
-            SemanticMessage::CompactionSummary(_) => "summary",
-            _ => "other",
-        })
-        .collect();
-    (kinds, summary)
-}
-
-fn running_model(session: &LoadedSession) -> String {
-    let runtime = session.engine.try_lock().unwrap();
-    runtime
-        .as_ref()
-        .unwrap()
-        .as_rho()
-        .unwrap()
-        .current_model()
-        .model
 }
 
 // Covers: a person's switch to another model of a conversation under way
@@ -249,11 +103,7 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
 
     for case in cases {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-        let sessions = Sessions::new(
-            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-            home.path(),
-            ScriptedForge::new(),
-        );
+        let sessions = sessions_in(&home);
         let outgoing = ScriptedProvider::new(
             model("outgoing"),
             [answer("done the first part"), case.outgoing],
@@ -314,11 +164,7 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
 #[tokio::test]
 async fn only_a_new_model_with_a_reply_to_hand_off_writes_a_summary() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
-        ScriptedForge::new(),
-    );
+    let sessions = sessions_in(&home);
     let outgoing = ScriptedProvider::new(model("outgoing"), [answer("done the first part")]);
     let session = answered_session(&sessions, &root, outgoing).await;
     let started = |session: &LoadedSession| {
@@ -351,6 +197,73 @@ async fn only_a_new_model_with_a_reply_to_hand_off_writes_a_summary() {
     );
 }
 
+// Covers: on history the session's model cannot read, as after a reopen on
+// another model, a switch back to the model that wrote it keeps the history,
+// since that model reads all of it, and a switch to a third model hands off
+// from the writer, not from the model the session never ran a turn on.
+// Owner: daemon model switch handoff.
+#[tokio::test]
+async fn a_switch_from_history_another_model_wrote_hands_off_from_the_writer() {
+    struct Case {
+        name: &'static str,
+        to: &'static str,
+        turns: Vec<ScriptedTurn>,
+        live: Vec<Seen>,
+        kinds: Vec<&'static str>,
+    }
+    let cases = [
+        Case {
+            name: "back to the writer",
+            to: "writer",
+            turns: vec![],
+            live: vec![],
+            // The notices of both switches.
+            kinds: vec!["user", "assistant", "user", "user"],
+        },
+        Case {
+            name: "on to a third model",
+            to: "third",
+            turns: vec![answer(SUMMARY)],
+            live: vec![
+                Seen::Started(Some(CompactionTrigger::Handoff)),
+                Seen::Handoff {
+                    from: "writer".into(),
+                    to: "third".into(),
+                    summary: None,
+                },
+                Seen::Handoff {
+                    from: "writer".into(),
+                    to: "third".into(),
+                    summary: Some(SUMMARY.into()),
+                },
+                Seen::Completed,
+            ],
+            // The reopen's notice, which no reply followed, then the
+            // switch's.
+            kinds: vec!["user", "summary", "user", "user"],
+        },
+    ];
+
+    for case in cases {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = sessions_in(&home);
+        let writer = ScriptedProvider::new(model("writer"), [native_answer("done the first part")]);
+        let session = answered_session(&sessions, &root, writer).await;
+        run_on(&session, ScriptedProvider::new(model("reopened"), [])).await;
+
+        let answered = switch(&session, ScriptedProvider::new(model(case.to), case.turns)).await;
+
+        let (live, one) = compactions(session.feed.buffered_for_tests());
+        let (kinds, _) = history(&session);
+        assert_eq!(
+            (answered, live, one, kinds, running_model(&session)),
+            (Ok(()), case.live, true, case.kinds, case.to.to_owned()),
+            "{}",
+            case.name
+        );
+    }
+}
+
 // Covers: a handoff whose summary could not be saved answers `HandoffFailed`,
 // and a switch to another model sent again is refused before anything shows,
 // on the model it was on, rather than saving the summarized history as no
@@ -362,11 +275,7 @@ async fn a_switch_after_an_unsaved_handoff_is_refused() {
     use std::os::unix::fs::PermissionsExt;
 
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
-        ScriptedForge::new(),
-    );
+    let sessions = sessions_in(&home);
     let outgoing = ScriptedProvider::new(
         model("outgoing"),
         [answer("done the first part"), answer(SUMMARY)],

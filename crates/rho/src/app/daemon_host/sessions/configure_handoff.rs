@@ -2,8 +2,7 @@
 //! off when it changes the model of a conversation already under way (see
 //! `session_runtime/handoff.rs`).
 //!
-//! Clients see the handoff as it runs: a compaction whose start carries
-//! the trigger `handoff`, its `handoff` event, then its end. Only a
+//! Clients see the handoff as it runs (`sessions/handoff.rs`). Only a
 //! completed one switches the model; one that fails or is cancelled
 //! answers the change with `HandoffFailed` and leaves the session on its
 //! model, with its history as it was. Queued changes apply one at a time,
@@ -16,8 +15,7 @@ use super::super::turn::UNSAVED_COMPACTION;
 use super::{model_selection, setting_error, Applied};
 use crate::app::{
     daemon_host::sessions::LoadedSession,
-    session_events::CompactionEnd,
-    session_runtime::{ModelSwitch, PlannedHandoff, SessionRuntime, UnsavedCompaction},
+    session_runtime::{ModelSwitch, SessionRuntime, UnplannedHandoff, UnsavedCompaction},
 };
 use crate::{config::Config, display_transcript::side_label};
 
@@ -60,28 +58,47 @@ async fn switch_to(
     // Refused while a compaction is not saved, which a daemon session
     // recovers from as a refused prompt does.
     let planned = runtime
-        .planned_handoff(&switch)
-        .map_err(|UnsavedCompaction| {
-            RpcError::new(
+        .planned_handoff(&switch, config)
+        .await
+        .map_err(|error| match error {
+            UnplannedHandoff::Unsaved(UnsavedCompaction) => RpcError::new(
                 ErrorCode::HandoffFailed,
                 format!("could not switch the model: {UNSAVED_COMPACTION}"),
-            )
+            ),
+            UnplannedHandoff::Settings(error) => RpcError::new(
+                ErrorCode::InternalError,
+                format!("could not switch the model: {error:#}"),
+            ),
         })?;
     let Some(planned) = planned else {
         return install(runtime, switch, setup);
     };
     let handoff = planned.handoff().clone();
-    hand_off(session, runtime, planned, config).await?;
+    // The model the session runs on, which a handoff from history another
+    // model wrote does not name.
+    let current = runtime.current_model();
+    let from = rho_providers::provider::model_reference(&current.provider, &current.model);
+    let prompt = runtime.begin_change();
+    super::super::handoff::run(session, runtime, &prompt, planned, config)
+        .await
+        .map_err(|not| {
+            RpcError::new(
+                ErrorCode::HandoffFailed,
+                format!(
+                    "could not hand off to {}: {}; still on {from}",
+                    side_label(&handoff.to),
+                    not.why(),
+                ),
+            )
+        })?;
+    drop(prompt);
     // The provider and prompt were built before the summary, so only the
     // session refusing them, or saving the settings, is left to fail here.
     install(runtime, switch, setup).map_err(|mut error| {
         // Only saving the settings fails once the session left `from`, and
         // that error already says the model changed.
-        let current = runtime.current_model();
-        let still_on_from = handoff.from.model.as_ref().is_some_and(|model| {
-            (&model.provider, &model.model) == (&current.provider, &current.model)
-        });
-        if still_on_from {
+        let now = runtime.current_model();
+        if (&now.provider, &now.model) == (&current.provider, &current.model) {
             // The handoff's node records the settings it switched to; the
             // newest node records what the session runs on instead, so a
             // reopen keeps it on `from`, as this answer says.
@@ -92,10 +109,9 @@ async fn switch_to(
                 );
             }
             error.message = format!(
-                "handed off to {} but could not switch to it: {}; still on {}",
+                "handed off to {} but could not switch to it: {}; still on {from}",
                 side_label(&handoff.to),
                 error.message,
-                side_label(&handoff.from)
             );
         }
         error
@@ -116,61 +132,6 @@ pub(super) fn install(
     Ok(Applied::Setting {
         notice: moved.then(|| runtime.model_prompt_notice()).flatten(),
     })
-}
-
-/// Runs `planned`, telling the session's clients as it goes, and saves
-/// what it compacted to the transcript a reset replays.
-async fn hand_off(
-    session: &LoadedSession,
-    runtime: &mut SessionRuntime,
-    planned: PlannedHandoff<'_>,
-    config: &Config,
-) -> Result<(), RpcError> {
-    let handoff = planned.handoff().clone();
-    let started = session.live().handoff_started(handoff.clone());
-    session.feed.publish(started);
-    let result = runtime.hand_off(planned, config).await;
-    // A handoff that did not complete left the prefix as it was.
-    if let (Ok(Some(_)), Some(keep)) = (&result, &session.cache_warm) {
-        keep.prefix_rewritten();
-    }
-    // Why the change is refused, which clients see on the compaction too.
-    let (end, refusal) = match &result {
-        Ok(Some(saved)) => (
-            CompactionEnd::HandedOff {
-                outcome: &saved.outcome,
-                // `hand_off` always saves its handoff; the planned one, which
-                // lacks the summary, is only a fallback.
-                handoff: saved.handoff.clone().unwrap_or_else(|| handoff.clone()),
-            },
-            None,
-        ),
-        Ok(None) => (
-            CompactionEnd::Cancelled,
-            Some("it was cancelled".to_owned()),
-        ),
-        Err(error) => {
-            let message = super::super::turn::client_error(session, runtime, error).message;
-            (CompactionEnd::Failed(message.clone()), Some(message))
-        }
-    };
-    let ended = session.live().compaction_ended(end);
-    let ended = super::super::cost::priced(ended, &session.id).await;
-    session.feed.publish(ended);
-    match refusal {
-        None => {
-            super::super::turn::save_transcript(session, runtime);
-            Ok(())
-        }
-        Some(why) => Err(RpcError::new(
-            ErrorCode::HandoffFailed,
-            format!(
-                "could not hand off to {}: {why}; still on {}",
-                side_label(&handoff.to),
-                side_label(&handoff.from)
-            ),
-        )),
-    }
 }
 
 #[cfg(test)]

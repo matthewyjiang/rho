@@ -8,6 +8,11 @@
 //! on with the implementation turn, as the TUI queues it right after the
 //! proposal. The host only shows each turn through IO of its own and
 //! reports the handoff, through its [`TurnView`].
+//!
+//! History the session's model cannot read is the daemon's to hand off
+//! before it starts a turn (`daemon_host/sessions/handoff.rs`); the headless
+//! child and automation hosts do not, so a turn of theirs sends such
+//! history without what its model cannot read.
 
 use std::future::Future;
 

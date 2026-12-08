@@ -5,7 +5,6 @@ use crate::{
     app::{
         context_report::{mcp_tool_servers, session_context_report},
         provider_context_report::ProviderContextReport,
-        session_options::{resolve_model, AuthPick},
     },
     compaction::CompactionConfig,
     config::Config,
@@ -43,44 +42,11 @@ impl SessionRuntime {
         }
     }
 
-    /// What of the conversation the session's model cannot be sent, whether
-    /// a `/compact` under `process_config`'s compaction settings would
-    /// summarize any of it, and whether the session may switch to the model
-    /// that produced it on one of `auths`. Scans the committed history, so
-    /// hosts read it on demand.
-    pub(crate) fn provider_context_report(
-        &self,
-        process_config: &Config,
-        auths: &[String],
-    ) -> ProviderContextReport {
-        let session = &self.built.session;
-        let history = session.history();
-        let config = model_scoped_config(&self.current_model(), process_config);
-        let target_tokens = CompactionConfig::from(&config).target_tokens_for_context(
-            self.configured_context_window(),
-            rho_sdk::CompactionTrigger::Manual,
-            session.estimate_context(&history),
-        );
-        let can_compact = crate::compaction::CompactionScope::Tail { target_tokens }
-            .partition(&history, &self.built.tools.specs())
-            .is_some();
-        let current = self.current_model();
-        ProviderContextReport::new(
-            &history,
-            self.built.provider.identity(),
-            can_compact,
-            |source| {
-                resolve_model(
-                    &source.provider,
-                    &source.model,
-                    Some(&current),
-                    AuthPick::AnyOf(auths),
-                )
-                // The resolver falls back to the provider's default auth,
-                // which has no credentials unless `auths` lists it.
-                .is_ok_and(|selection| auths.contains(&selection.auth))
-            },
-        )
+    /// What of the conversation the session's model cannot be sent:
+    /// nothing, since a turn hands off what it cannot read first (see
+    /// `handoff.rs`).
+    pub(crate) fn provider_context_report(&self) -> ProviderContextReport {
+        ProviderContextReport::nothing_omitted(self.built.provider.identity())
     }
 
     /// The session's hooks report: its hooks files read again and checked

@@ -69,11 +69,6 @@ impl App {
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             return None;
         }
-        // A resumed daemon session's handoff dialog opens first when its
-        // report answers, which runs the gate again.
-        if self.awaited_daemon_report == Some(rho_protocol::SessionReport::ProviderContext) {
-            return None;
-        }
         if self.info.runtime.permission_mode != PermissionMode::Auto {
             return None;
         }

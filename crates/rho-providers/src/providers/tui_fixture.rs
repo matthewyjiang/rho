@@ -19,7 +19,6 @@ mod quiet_subagent;
 mod release;
 mod remember;
 mod response_scenarios;
-mod send_confirm;
 mod sessions;
 mod stream_scenarios;
 mod streaming_controls;
@@ -102,10 +101,14 @@ impl ModelProvider for TuiFixtureProvider {
     fn send_turn<'a>(&'a self, request: ModelRequest<'a>) -> ProviderFuture<'a> {
         Box::pin(async move {
             let messages = super::fixture_message_stamps::without_stamps(request.messages);
-            fixture_response(&ModelRequest {
+            let request = ModelRequest {
                 messages: &messages,
                 ..request
-            })
+            };
+            if let Some(response) = compact::summary_until_cancel(&request).await {
+                return response;
+            }
+            fixture_response(&request)
         })
     }
 
@@ -148,6 +151,9 @@ async fn fixture_stream(
     request: ModelRequest<'_>,
     events: ProviderEventSender,
 ) -> Result<ModelResponse, ProviderError> {
+    if let Some(response) = compact::summary_until_cancel(&request).await {
+        return response;
+    }
     let prompt = last_user_text(&request).unwrap_or_default();
     if let Some(response) = keep_warm::intercept(&prompt, &request, &events).await {
         return response;

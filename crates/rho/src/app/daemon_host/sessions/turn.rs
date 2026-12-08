@@ -25,6 +25,7 @@ use super::{
     budget::{self, Lending},
     cost,
     engine::Engine,
+    handoff::Gate,
     held_context::UnsentContext,
     marks,
     opening::saved_replay,
@@ -657,7 +658,7 @@ async fn run_turn(
             calls,
         } => Turn {
             display: input,
-            model: context.send().before(wake::model_input(&origin, model)),
+            model: wake::model_input(&origin, model),
             calls,
             origin: written_by,
         },
@@ -673,7 +674,7 @@ async fn run_turn(
                 .refresh_options(runtime, &available_auths(runtime.credentials()).await);
             Turn {
                 display: input,
-                model: context.send().before(task.input),
+                model: task.input,
                 calls: Vec::new(),
                 origin: written_by,
             }
@@ -684,6 +685,15 @@ async fn run_turn(
         PromptCommand::StartWorkflow(start) => {
             return start_workflow(runtime, view, &scope, input, author, start, config).await;
         }
+    };
+    // After an agent's rebind, which may change the model; before the
+    // context is sent, which a turn that does not start leaves held.
+    if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
+        return Ok(Ran::Cancelled);
+    }
+    let turn = Turn {
+        model: context.send().before(turn.model),
+        ..turn
     };
     // The command stays the shown message; the model gets its expansion.
     view.session
@@ -711,6 +721,9 @@ async fn run_daemon_turn(
         view.session.tool_sources_attached(runtime).await;
     }
     if cancel.is_cancelled() {
+        return Ok(Ran::Cancelled);
+    }
+    if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
         return Ok(Ran::Cancelled);
     }
     // The turn's input is never noted as a prompt (see

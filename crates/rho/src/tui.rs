@@ -39,7 +39,6 @@ mod composer_undo;
 mod composer_vim;
 mod config_input;
 mod config_row;
-mod context_handoff;
 mod context_overlay;
 mod copy_interaction;
 // The TUI as a daemon client (#1667).
@@ -194,7 +193,6 @@ mod screen_model;
 mod scrollback_feed;
 mod scrollbar;
 mod secret_ask;
-mod send_confirm;
 mod sent_message;
 mod session_actions;
 mod session_attach;
@@ -619,8 +617,6 @@ struct App {
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
     start_follow_ups: bool,
-    /// "Send for this session" consent; see [`send_confirm::SendOmissions::covers`].
-    acknowledged_send_omissions: Option<send_confirm::SendOmissions>,
     /// Explicit all/pinned choice from the scope-toggle key. `None` means
     /// prefer pinned, falling back to all when no pin has auth.
     model_picker_scope_override: Option<model_picker::ModelPickerScope>,
@@ -649,10 +645,6 @@ struct App {
     /// Set while the daemon session's turn is a `/compact`; see
     /// `daemon_transcript`.
     daemon_compact_turn: Option<daemon_transcript::DaemonCompactTurn>,
-    /// Whether a "Compact, then continue" waits for the `/compact` it
-    /// started, to say whether the session kept the source model; see
-    /// `context_handoff::daemon`.
-    daemon_compact_handoff: bool,
     /// The open `/info` overlay's read of the daemon session's compaction.
     info_compaction_read: daemon_reports::InfoCompactionRead,
     /// The report the person last asked the daemon for and still waits on;

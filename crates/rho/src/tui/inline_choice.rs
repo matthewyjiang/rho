@@ -12,7 +12,6 @@ pub(super) struct InlineChoiceOption {
     pub(super) label: String,
     pub(super) detail: String,
     pub(super) available: bool,
-    requires_full_visibility: bool,
 }
 
 impl InlineChoiceOption {
@@ -29,18 +28,11 @@ impl InlineChoiceOption {
             label: label.into(),
             detail: detail.into(),
             available: true,
-            requires_full_visibility: false,
         }
     }
 
     pub(super) fn with_alternate_shortcut(mut self, shortcut: char) -> Self {
         self.alternate_shortcut = Some(shortcut);
-        self
-    }
-
-    /// Reject submission while any part of the choice disclosure is clipped.
-    pub(super) fn require_full_visibility(mut self) -> Self {
-        self.requires_full_visibility = true;
         self
     }
 
@@ -84,8 +76,6 @@ pub(super) enum InlineChoicePending {
     CredentialStore {
         next: super::login::StoreChoiceNext,
     },
-    ContextHandoff(Box<super::context_handoff::PendingContextHandoff>),
-    ConfirmSend(Box<super::send_confirm::PendingConfirmSend>),
     ClaudeCodeLogin,
     ClaudeCodeRelogin,
     ClaudeCodeLogout,
@@ -148,10 +138,6 @@ impl InlineChoice {
         }
         self.active = index;
         true
-    }
-
-    pub(super) fn selected_requires_full_visibility(&self) -> bool {
-        self.options[self.active].requires_full_visibility
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> InlineChoiceKeyOutcome {

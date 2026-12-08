@@ -105,7 +105,7 @@ pub(crate) use events::{
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
 pub(crate) use handle::{SessionHandle, SteerError};
-pub(crate) use handoff::PlannedHandoff;
+pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;
 pub(crate) use left_out::LeftOut;
 pub(crate) use mode::{ModeMove, SameMode, SessionPermission};

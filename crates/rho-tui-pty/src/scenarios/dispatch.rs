@@ -20,12 +20,8 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return workflow::run(runner, name);
     }
     #[cfg(unix)]
-    if name == super::config::AUTO_RECOVERED_HANDOFF_SCENARIO.id {
-        return super::config::run_auto_recovered_handoff(runner);
-    }
-    #[cfg(unix)]
-    if name == super::send_confirm::SCENARIO.id {
-        return super::send_confirm::run_send_confirm_handoff(runner);
+    if name == super::daemon_handoff_gate::SCENARIO.id {
+        return super::daemon_handoff_gate::run_handoff_gate(runner);
     }
     if resume_scrollback::is_resume_scrollback_scenario(name) {
         return resume_scrollback::run_resume_scrollback(runner);

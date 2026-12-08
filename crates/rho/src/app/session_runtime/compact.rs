@@ -106,7 +106,12 @@ impl SessionRuntime {
         let mut state = self.durable_state();
         let handoff = match handoff {
             Some(HandoffNode { handoff, settings }) => {
-                state.settings = SettingsRecord::Keep(settings);
+                match settings {
+                    NodeSettings::SwitchTo(settings) => {
+                        state.settings = SettingsRecord::Keep(settings);
+                    }
+                    NodeSettings::AsTheyStand => {}
+                }
                 Some(handoff)
             }
             None => None,
@@ -142,11 +147,21 @@ impl SessionRuntime {
 pub(super) struct HandoffNode {
     /// What the handoff moves the session between.
     pub(super) handoff: rho_protocol::ContextHandoff,
-    /// The session's settings once it switches, not as they stand while
-    /// it summarizes (see [`SessionRuntime::settings_after_switch`]). The
-    /// rest of the node's state, its provider and auth among it, is the
-    /// session's as it summarizes: only settings say what a reopen runs on.
-    pub(super) settings: SavedSettings,
+    /// What it records of the session's settings. The rest of the node's
+    /// state, its provider and auth among it, is the session's as it
+    /// summarizes: only settings say what a reopen runs on.
+    pub(super) settings: NodeSettings,
+}
+
+/// What a handoff's node records of the session's settings.
+pub(super) enum NodeSettings {
+    /// Those the session switches to, not as they stand while it
+    /// summarizes (see [`SessionRuntime::settings_after_switch`]), so a
+    /// reopen before the switch saves them lands on the new model.
+    SwitchTo(SavedSettings),
+    /// Those it has: the handoff keeps the session on its model, as one
+    /// before a turn does.
+    AsTheyStand,
 }
 
 /// A compaction [`SessionRuntime::compact_and_save`] saved, with the

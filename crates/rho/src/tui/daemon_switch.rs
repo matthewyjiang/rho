@@ -41,7 +41,6 @@ impl App {
         self.input_ui.set_command_palette_dismissed(false);
         self.clamp_command_selection();
         self.start_follow_ups = false;
-        self.daemon_compact_handoff = false;
         self.pending.clear_follow_ups();
         self.pending.clear_steering();
         self.pending.clear_input_action();
@@ -142,7 +141,6 @@ impl App {
         )
         .await?;
         self.set_status(format!("resumed session {short}"));
-        self.request_daemon_context_handoff();
         Ok(())
     }
 }

@@ -88,7 +88,6 @@ impl App {
         }
         self.start_catalog_hydrate();
         self.start_github_pr_fetch();
-        self.maybe_offer_loaded_session_context_handoff();
         let open_resume_after_draw = self.info.session.open_resume_picker;
         self.info.session.open_resume_picker = false;
         // A first launch opens the full-screen setup instead of a session.

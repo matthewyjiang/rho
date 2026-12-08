@@ -256,7 +256,7 @@ fn describe_agent_notification(request: &ModelRequest<'_>, prompt: &str) -> Stri
 
 /// Rendered-transcript summaries carry the instruction as the system prompt;
 /// session-history summaries append it as the last user message.
-fn is_compaction_request(request: &ModelRequest<'_>) -> bool {
+pub(super) fn is_compaction_request(request: &ModelRequest<'_>) -> bool {
     const PREFIX: &str = "Summarize the compacted conversation history";
     matches!(
         request.messages.first(),
