@@ -9,16 +9,15 @@ name: macOS
 # - Clippy runs on every pull request that changes code, and on every push
 #   and dispatch. It lints the macOS-only code Linux's Clippy never compiles,
 #   in 4-7 min with main's cache.
-# - The workspace tests run on pushes and on demand: one build job, then 2
-#   shards. The test build takes 22-37 min on main's 3-core, 7.5 GB runners,
-#   too much to spend on every pull request.
-# A normal run holds 2 macOS jobs at once: Clippy beside the build, then the
-# 2 shards. 2 shards, not 3: a replay of Dec 5-8 (rho, rho-ui, rho-mobile)
-# put demand over the cap in 0.46% of minutes with 2 and 0.61% with 3, and a
-# third shard would save under 2 min of 4-5 min shards. A shard still waits
-# when the account is at its cap: #2396's waited 7 and 13 min. #2192 undid
-# an earlier split after run 46925289744's shards got no runner during a
-# GitHub outage.
+# - The workspace tests run on pushes and on demand: one build job, then one
+#   test job running the whole archive. The test build takes 22-37 min on
+#   main's 3-core, 7.5 GB runners, too much to spend on every pull request.
+# A normal run holds 2 macOS jobs at once: Clippy beside the build, then
+# the test job. One test job, not shards: on #2396's first main run (run
+# 48049983999) the 2 shards ran 3.9 and 4.4 min but waited 9.8 and 19.2 min
+# for runners at the cap, and the second started 5 min after the first had
+# finished. Their test steps took 7.5 min in all; one job needs one free
+# runner for that, not two.
 #
 # Run it on a branch on demand: `gh workflow run macos.yml --ref <branch>`.
 on:
@@ -74,5 +73,5 @@ jobs:
     uses: ./.github/workflows/workspace-tests.yml
     with:
       os: macos-latest
-      shards: '[1, 2]'
+      shards: '[1]'
       all-targets: true
