@@ -176,6 +176,9 @@ impl EngineParts {
     pub(super) fn acp(mut turns: Box<AcpTurns>, job: &JobRecord, config_path: &Path) -> Self {
         let background = acp_background::background(turns.session_id().to_string(), turns.served());
         let peers = turns.served().and_then(ServedTools::peers).cloned();
+        // What Rho's loop saved before a handoff moved the session to the
+        // agent keeps its keys.
+        let keys = PromptKeys::loaded(job, &turns.saved_keys());
         Self {
             wake: None,
             idle_wake: IdleWatch::for_wait(background.wait()),
@@ -194,7 +197,7 @@ impl EngineParts {
             mcp: SessionMcp::none(config_path.to_path_buf()),
             background,
             feed: turns.opening_feed(job),
-            keys: PromptKeys::loaded(job, /*saved*/ &[]),
+            keys,
             engine: Engine::Acp(turns),
         }
     }

@@ -21,6 +21,21 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(crate) struct SessionTools<'a>(&'a AppToolSet);
 
+/// A tool set that offers no tools, whose view replays the rows of a
+/// session no tools of Rho's run: one a handoff moved to an agent of
+/// another runtime, which brings its own.
+pub(crate) struct NoTools(AppToolSet);
+
+impl NoTools {
+    pub(crate) fn new() -> Self {
+        Self(AppToolSet::disabled())
+    }
+
+    pub(crate) fn view(&self) -> SessionTools<'_> {
+        SessionTools(&self.0)
+    }
+}
+
 impl<'a> SessionTools<'a> {
     pub(super) fn of(tools: &'a AppToolSet) -> Self {
         Self(tools)

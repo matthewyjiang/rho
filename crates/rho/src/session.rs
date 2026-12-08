@@ -25,6 +25,7 @@ mod id_match;
 mod index;
 mod layout;
 mod lease;
+mod loaded_history;
 mod mark;
 mod persistence;
 pub(crate) mod recall;
@@ -70,6 +71,7 @@ pub(crate) use delete::{
     is_in_use, CleanupFailure, CleanupOutcome, ExactDelete, RunNotFinished, WorkspaceDeleteOutcome,
 };
 pub(crate) use engine::{PromptRow, RunArtifacts, SessionEngine};
+pub(crate) use engine_change::{HandedOff, TurnEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
@@ -388,7 +390,7 @@ impl Session {
             LeasePurpose::Open,
         )?;
         let tree = tree::SessionTree::load(&resolved.path)?;
-        let history = persistence::history_from_tree(&tree)?;
+        let history = loaded_history::history_from_tree(&tree)?;
         let session = Self::from_parts_with_lease(
             session_root,
             resolved.cwd,
@@ -485,7 +487,7 @@ impl Session {
             .flatten();
 
         let messages = match tree.active_leaf_id() {
-            Some(active_leaf_id) => persistence::insert_interrupted_display_placeholders(
+            Some(active_leaf_id) => loaded_history::insert_interrupted_display_placeholders(
                 tree.projected_display(active_leaf_id)?,
             ),
             None => Vec::new(),

@@ -116,7 +116,7 @@ pub(crate) use prompt::PromptScope;
 pub(crate) use prompt_turn::{PlanReport, TurnView};
 pub(crate) use saved_settings::saved_model;
 use saved_settings::SettingsPolicy;
-pub(crate) use session_tools::SessionTools;
+pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
     StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,

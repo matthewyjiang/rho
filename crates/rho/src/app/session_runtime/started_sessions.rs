@@ -128,7 +128,7 @@ impl StartedSessions {
 
     /// What `stored`'s file keeps; [`Self::Unreadable`] when the file does
     /// not read.
-    pub(super) fn saved_in(stored: &StoredSession) -> Self {
+    pub(crate) fn saved_in(stored: &StoredSession) -> Self {
         match stored.session_metadata(STARTED_SESSION_DEFAULTS_METADATA) {
             Ok(record) => Self::read(record),
             Err(error) => {

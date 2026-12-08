@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::{PromptRow, RunArtifacts, SessionEngine};
 use crate::session::{agent_identity, Session, SessionOrigin, SessionProvenance, SessionTarget};
-use crate::session::{persistence::active_display_from_tree, tree::SessionTree};
+use crate::session::{loaded_history::active_display_from_tree, tree::SessionTree};
 
 // Covers: an external run's session file names its engine in its header,
 // and holds the run's prompt from its start, and its final reply once it
@@ -53,7 +53,11 @@ fn an_engine_sessions_file_keeps_its_engine_and_its_one_turn() {
 
     let (_, ended) = Session::open_by_id_in_root(sessions.path(), workspace.path(), &id).unwrap();
     assert_eq!(
-        (agent_identity::read_engine(&path).unwrap(), started, ended),
+        (
+            agent_identity::read_header_engine(&path).unwrap().engine,
+            started,
+            ended
+        ),
         (
             Some(engine),
             vec![Message::user_text("Run the tests.")],

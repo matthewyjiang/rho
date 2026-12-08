@@ -3,9 +3,8 @@ use rho_sdk::{SessionId, SessionSnapshot};
 
 use super::append_cursor::AppendCursor;
 use super::display_rows::StoredDisplayRow;
-use super::persistence::{
-    insert_interrupted_tool_placeholders, timestamp, PersistedSessionState, SessionEntry,
-};
+use super::loaded_history::insert_interrupted_tool_placeholders;
+use super::persistence::{timestamp, PersistedSessionState, SessionEntry};
 use super::snapshot_delta::StoredSnapshotDelta;
 #[cfg(test)]
 use super::tree::SessionTreeFacts;
@@ -341,7 +340,7 @@ impl Session {
     pub(crate) fn active_display_history(
         &self,
     ) -> anyhow::Result<Vec<super::tree::ProjectedMessage>> {
-        self.with_session_tree(super::persistence::active_display_from_tree)
+        self.with_session_tree(super::loaded_history::active_display_from_tree)
     }
 
     pub(crate) fn snapshot_for_node(

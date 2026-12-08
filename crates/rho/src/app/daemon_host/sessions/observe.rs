@@ -80,8 +80,20 @@ impl Sessions {
             Unloaded::Engine {
                 workspace,
                 engine,
+                handed_off,
                 run,
-            } => engine_replay::read(id, &workspace, *engine, from.after, run.as_deref()).await,
+            } => {
+                let handed_off = handed_off.map(|handed_off| *handed_off);
+                engine_replay::read(
+                    id,
+                    &workspace,
+                    *engine,
+                    handed_off,
+                    from.after,
+                    run.as_deref(),
+                )
+                .await
+            }
             Unloaded::Saved { workspace, feed } => {
                 Ok(attach_response(&workspace, feed.attach(from)))
             }
