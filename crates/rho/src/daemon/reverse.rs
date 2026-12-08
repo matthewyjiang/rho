@@ -21,8 +21,6 @@ use std::{io, path::Path, sync::Arc};
 use rho_protocol::DaemonIdentity;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
-use super::RawStream;
-
 /// What a reverse channel opens with, before the key.
 pub(crate) const PREAMBLE: &str = "rho-reverse-channel ";
 
@@ -78,10 +76,13 @@ impl ReverseKey {
 /// with.
 pub(crate) type Sorted<S> = BufReader<S>;
 
+/// A reverse channel the daemon accepted, its opening line read.
+pub(crate) type ReverseStream = Sorted<super::platform::Accepted>;
+
 /// Where the accept loop hands each reverse channel: the linked machine it
 /// is to, as the bridge that opened it named it, and the connection, its
 /// opening line read.
-pub(crate) type ReverseChannels = Arc<dyn Fn(DaemonIdentity, Sorted<RawStream>) + Send + Sync>;
+pub(crate) type ReverseChannels = Arc<dyn Fn(DaemonIdentity, ReverseStream) + Send + Sync>;
 
 /// What a connection turned out to be.
 pub(crate) enum Opened<S> {

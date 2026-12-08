@@ -19,10 +19,10 @@ mod security;
 mod service;
 
 pub(crate) use account::{account_lock_path, lock_account_file};
-pub(crate) use endpoint::Stream;
 pub(in crate::daemon) use endpoint::{
     connect, connect_restarting, inspect_endpoint, remove_endpoint, Listener,
 };
+pub(crate) use endpoint::{Accepted, Stream};
 pub(crate) use files::{
     create_private_dir, create_private_file, prepare_private_dir, sync_dir, DaemonPathError,
     FileIdentity, REPLACEABLE_WHILE_RUNNING,

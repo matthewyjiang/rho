@@ -61,10 +61,7 @@ use super::{
     identity::ThisMachine,
     store::{DialToken, LinkSet},
 };
-use crate::{
-    app::pull_requests::unix_ms,
-    daemon::{reverse::Sorted, RawStream},
-};
+use crate::{app::pull_requests::unix_ms, daemon::reverse::ReverseStream};
 
 /// The first wait before dialing again after a dial failed, doubled after
 /// each failure up to [`MAX_BACKOFF`], and the least time between two
@@ -377,7 +374,7 @@ impl Links {
     /// which dialed it: once `peer`'s daemon answers on it as `peer`, it is
     /// this daemon's connection to `peer`, unless one opened by a lower
     /// daemon id is up.
-    pub(crate) fn accept_reverse(&self, peer: DaemonIdentity, stream: Sorted<RawStream>) {
+    pub(crate) fn accept_reverse(&self, peer: DaemonIdentity, stream: ReverseStream) {
         let links = self.clone();
         tokio::spawn(async move {
             if let Err(why) = links.reverse(&peer, stream).await {
@@ -386,11 +383,7 @@ impl Links {
         });
     }
 
-    async fn reverse(
-        &self,
-        peer: &DaemonIdentity,
-        stream: Sorted<RawStream>,
-    ) -> Result<(), String> {
+    async fn reverse(&self, peer: &DaemonIdentity, stream: ReverseStream) -> Result<(), String> {
         if !self.is_linked(&peer.id) {
             // The bridge may have finished the link since the last read.
             self.reload().await.map_err(|error| format!("{error:#}"))?;

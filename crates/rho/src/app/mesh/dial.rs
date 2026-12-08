@@ -41,7 +41,7 @@ use crate::{
     app::daemon_http::peer::{
         self, Dialed, MachineAnswer, CLIENT_ENDPOINT, MACHINE_ENDPOINT, PEER_ENDPOINT,
     },
-    daemon::{reverse::Sorted, DaemonPaths, RawStream},
+    daemon::{reverse::ReverseStream, DaemonPaths},
 };
 
 /// The longest a dial waits for each of its steps: the address check, and
@@ -248,7 +248,7 @@ pub(super) async fn connect(
 /// linked machine `peer`, which dialed it, once `peer`'s daemon answers on
 /// it as `peer`.
 pub(super) async fn accept(
-    stream: Sorted<RawStream>,
+    stream: ReverseStream,
     peer: &DaemonIdentity,
 ) -> Result<Opened, DialFailed> {
     let mut parts = JoinSet::new();
