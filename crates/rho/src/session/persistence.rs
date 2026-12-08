@@ -430,6 +430,50 @@ impl Session {
         Ok(())
     }
 
+    /// The file's header, and the records after it as they are, for a
+    /// rewrite of its header ([`Self::replace_file`]).
+    pub(super) fn read_for_rewrite(&self) -> anyhow::Result<(SessionEntry, Vec<u8>)> {
+        let mut contents = fs::read(&self.path)?;
+        let rest = match contents.iter().position(|byte| *byte == b'\n') {
+            Some(end) => contents.split_off(end + 1),
+            None => Vec::new(),
+        };
+        if contents.iter().all(u8::is_ascii_whitespace) {
+            anyhow::bail!("session file is empty");
+        }
+        Ok((serde_json::from_slice(&contents)?, rest))
+    }
+
+    /// Replaces the file `cursor` appends to, atomically, with `header`
+    /// then `rest`, records as they are written; the next append and read
+    /// find the file anew. Holds no lock itself: the caller holds
+    /// `cursor`'s.
+    pub(super) fn replace_file(
+        &self,
+        cursor: &mut AppendCursor,
+        header: &SessionEntry,
+        rest: &[u8],
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            matches!(header, SessionEntry::Session { .. }),
+            "a session file starts with session metadata"
+        );
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("session file has no parent directory"))?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        set_private_file_permissions(temporary.as_file())?;
+        serde_json::to_writer(&mut temporary, header)?;
+        temporary.write_all(b"\n")?;
+        temporary.write_all(rest)?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(&self.path)?;
+        cursor.valid_len = None;
+        cursor.invalidate_tree();
+        Ok(())
+    }
+
     pub(super) fn append_session_metadata(
         &self,
         id: String,

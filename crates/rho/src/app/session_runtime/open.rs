@@ -209,6 +209,7 @@ impl SessionRuntime {
         parent: &StoredSession,
         persistence: SessionPersistence,
     ) -> anyhow::Result<Self> {
+        require_rho_turns(parent)?;
         let process_config = opening.process_config;
         let provenance = SessionProvenance {
             origin: SessionOrigin::Fork,
@@ -305,6 +306,7 @@ impl SessionRuntime {
         opening: SessionOpening<'_>,
         stored: StoredSession,
     ) -> anyhow::Result<Self> {
+        require_rho_turns(&stored)?;
         let SessionOpening {
             build,
             process_config,
@@ -422,4 +424,26 @@ pub(super) fn prompt_cache_key(id: &str) -> String {
 pub(super) fn session_options_for_id(id: SessionId) -> SessionOptions {
     let key = prompt_cache_key(id.as_str());
     SessionOptions::new().id(id).prompt_cache_key(key)
+}
+
+/// Refuses to run on Rho's loop the turns of `stored`, a saved session,
+/// when the latest handoff on its active branch moved them to another
+/// runtime: they run where that handoff moved them, never back on Rho
+/// from what the header names.
+fn require_rho_turns(stored: &StoredSession) -> anyhow::Result<()> {
+    let runtime = match stored.handed_off_runtime()? {
+        None | Some(rho_protocol::AgentRuntime::Rho) => return Ok(()),
+        Some(runtime) => crate::agent::AgentRuntime::try_from(runtime),
+    };
+    match runtime {
+        Ok(runtime) => anyhow::bail!(
+            "session {} was handed off to {}, which this rho does not run it on",
+            stored.id(),
+            runtime.display_name()
+        ),
+        Err(_) => anyhow::bail!(
+            "session {} was handed off to a runtime this rho does not know",
+            stored.id()
+        ),
+    }
 }

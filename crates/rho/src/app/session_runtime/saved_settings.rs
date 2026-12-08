@@ -130,13 +130,9 @@ impl SessionRuntime {
     pub(super) fn settings_after_switch(
         &self,
         next: &NextProvider,
-    ) -> anyhow::Result<SettingsRecord> {
+    ) -> anyhow::Result<SavedSettings> {
         let model = CurrentModel::from(next.config.require_conversation_model()?);
-        Ok(SettingsRecord::Keep(SavedSettings::on(
-            self,
-            model,
-            next.config.reasoning,
-        )))
+        Ok(SavedSettings::on(self, model, next.config.reasoning))
     }
 
     /// Keeps the session's settings with its file from now on, so a reopen

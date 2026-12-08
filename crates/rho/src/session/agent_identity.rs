@@ -4,7 +4,7 @@
 
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader},
     path::Path,
 };
 
@@ -15,7 +15,7 @@ use crate::agent::{AgentDefinition, PromptPolicy};
 
 use super::{
     index,
-    layout::{set_private_file_permissions, timestamp},
+    layout::timestamp,
     persistence::{session_root, SessionEntry, SessionStore, SESSION_VERSION},
     tree::{NodeId, SessionNode, SessionNodeKind, StoredStateTransition},
     Session, SessionEngine, SessionOrigin, SessionTarget,
@@ -317,15 +317,10 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let contents = fs::read_to_string(&self.path)?;
-        let mut lines = contents.lines();
-        let header = lines
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("session file is empty"))?;
-        if lines.next().is_some() {
+        let (mut entry, rest) = self.read_for_rewrite()?;
+        if !rest.iter().all(u8::is_ascii_whitespace) {
             anyhow::bail!("cannot rebind agent: the session already has history");
         }
-        let mut entry: SessionEntry = serde_json::from_str(header)?;
         let SessionEntry::Session {
             version,
             agent_id: stored_id,
@@ -363,14 +358,7 @@ impl Session {
             *version = SESSION_VERSION;
         }
 
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("session file has no parent directory"))?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-        set_private_file_permissions(temporary.as_file())?;
-        serde_json::to_writer(&mut temporary, &entry)?;
-        temporary.write_all(b"\n")?;
+        let mut rest = Vec::new();
         if let Some(snapshot) = initial_snapshot {
             let state = SessionEntry::Node {
                 node: SessionNode {
@@ -389,13 +377,10 @@ impl Session {
                     turn_end: None,
                 },
             };
-            serde_json::to_writer(&mut temporary, &state)?;
-            temporary.write_all(b"\n")?;
+            serde_json::to_writer(&mut rest, &state)?;
+            rest.push(b'\n');
         }
-        temporary.as_file().sync_all()?;
-        temporary.persist(&self.path)?;
-        cursor.valid_len = None;
-        cursor.invalidate_tree();
+        self.replace_file(&mut cursor, &entry, &rest)?;
         // The index records the agent the session now runs as, with its
         // transcript stats. Refresh them best-effort, like every other
         // persistence operation.

@@ -229,14 +229,6 @@ impl StoredCompactionFacts {
             cost_usd_micros: self.cost_usd_micros,
         }
     }
-
-    /// Whether the handoff it records moved the session's turns to
-    /// another runtime, which only version 6 files hold.
-    pub(crate) fn changes_runtime(&self) -> bool {
-        self.handoff
-            .as_ref()
-            .is_some_and(|handoff| handoff.from.runtime != handoff.to.runtime)
-    }
 }
 
 /// One tree node record. `D` is the display row type: stored rows as read

@@ -48,20 +48,11 @@ async fn a_handoff_saved_before_its_switch_reopens_on_the_new_model() {
 
     let stored = runtime.storage.file().unwrap();
     assert_eq!(
-        (
-            saved_model(stored),
-            stored.handed_off_to().unwrap().and_then(|side| side.model)
-        ),
-        (
-            Some(CurrentModel {
-                provider: "test".into(),
-                model: "incoming".into(),
-                auth: "api-key".into(),
-            }),
-            Some(rho_protocol::ModelRef {
-                provider: "test".into(),
-                model: "incoming".into(),
-            })
-        )
+        saved_model(stored),
+        Some(CurrentModel {
+            provider: "test".into(),
+            model: "incoming".into(),
+            auth: "api-key".into(),
+        })
     );
 }

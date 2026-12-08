@@ -516,7 +516,7 @@ New session files use session format 5. Each tree node stores the model messages
 
 Rho reads formats 4, 5, and 6. A file keeps the format its header declares. Continuing a format 4 session appends format 4 records, so a Rho release that predates format 5 can still open it.
 
-Format 6 marks a session that a handoff moved to another runtime. It stores records the same way as format 5. When the first such handoff is saved, Rho rewrites the file's header to format 6, whatever format the file had. Rho reopens such a session only on the runtime its latest handoff moved it to. A handoff that keeps the runtime and changes only the model keeps the file's format, and the session reopens on the model the handoff moved it to.
+Format 6 marks a session that a handoff moved to another runtime. It stores records the same way as format 5. When the first such handoff is saved, Rho rewrites the file's header to format 6, whatever format the file had, before it saves the handoff. A crash in between can leave a format 6 file without that handoff, which older releases then refuse even though they could read it. Rho never runs such a session's turns on a runtime other than the one the latest handoff on its active branch moved them to. A handoff that keeps the runtime and changes only the model keeps the file's format. The model a session reopens on comes from its saved settings, which the handoff records as it is saved.
 
 Rho 3 doesn't open format 1, 2, or 3 files. Rho 0.4.0 through 1.10.x wrote them, between June 21 and July 21, 2026. A file from then keeps its old format even if a later Rho continued it. Resuming, exporting, or opening one through the daemon fails with this error:
 

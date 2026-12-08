@@ -188,12 +188,7 @@ impl Session {
                 )
         };
         // Before the node's rows are encoded in the header's format.
-        if compaction_facts
-            .as_ref()
-            .is_some_and(StoredCompactionFacts::changes_runtime)
-        {
-            self.raise_to_engine_change_version(&mut cursor, &mut tree)?;
-        }
+        self.prepare_header_for(compaction_facts.as_ref(), &mut cursor, &mut tree)?;
         let node_timestamp = timestamp();
         let display_messages = StoredDisplayRow::encode(
             display_tail,
