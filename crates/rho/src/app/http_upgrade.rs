@@ -18,12 +18,18 @@
 //! and the output streams it has, and exits. The replacement waits for it
 //! to exit (`--predecessor`), as a restarted daemon does, then listens
 //! anew: a client that connects in between is refused and connects again.
+//!
+//! A server of a Scoop install runs from a copy instead ([`move_to_copy`]),
+//! as the daemon does, since Scoop will not update rho while a process runs
+//! from its directory. The copy watches the installed path (`--copy-of`),
+//! and an upgrade runs that path, which moves onto a fresh copy in turn.
 
 use std::{
     ffi::OsString,
     future::Future,
     io,
     net::{SocketAddr, TcpListener},
+    path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -42,6 +48,11 @@ const LISTENER_FD_FLAG: &str = "--listener-fd";
 /// The hidden flag that names, on Windows, the server a relaunched one took
 /// over from, whose exit it waits for before it listens.
 const PREDECESSOR_FLAG: &str = "--predecessor";
+
+/// The hidden flag that tells a server it runs a copy of the rho at the
+/// path it names ([`move_to_copy`]), which it watches for upgrades in place
+/// of its own file.
+const COPY_OF_FLAG: &str = "--copy-of";
 
 /// How often the server checks whether its executable was replaced.
 //
@@ -69,7 +80,7 @@ impl Upgrade {
         Self {
             label,
             executable,
-            args: without_handoff(args),
+            args: without(args, &[LISTENER_FD_FLAG, PREDECESSOR_FLAG, COPY_OF_FLAG]),
         }
     }
 
@@ -134,6 +145,49 @@ impl Upgrade {
         );
         anyhow::Error::new(error).context(format!("could not run {} to upgrade", path.display()))
     }
+}
+
+/// Moves a server that has not yet taken over or listened onto a copy of
+/// `executable` staged in `dir`, as a Scoop install's runs
+/// (`daemon::RunFrom::Copy`): runs the copy with `args`, the arguments this
+/// server started with, and `--copy-of watched`, the path the copy watches
+/// for upgrades. On Unix the copy re-executes as this process, keeping a
+/// socket an upgrade handed it; on Windows it starts in this process's
+/// console, with its output streams, and this process exits. Returns only
+/// with why that failed.
+pub(crate) fn move_to_copy(
+    label: &str,
+    executable: &Path,
+    watched: &Path,
+    dir: &Path,
+    args: impl Iterator<Item = OsString>,
+) -> anyhow::Error {
+    let copy = match crate::daemon::stage_executable_copy(executable, dir) {
+        Ok(copy) => copy,
+        Err(error) => {
+            return anyhow::Error::new(error).context(format!(
+                "could not copy {} to {} to run from",
+                executable.display(),
+                dir.display()
+            ))
+        }
+    };
+    let mut args = without(args, &[COPY_OF_FLAG]);
+    args.extend([COPY_OF_FLAG.into(), watched.into()]);
+    let why = format!("so {} can be updated while it runs", watched.display());
+    #[cfg(unix)]
+    let error = {
+        eprintln!("{label}: running from a copy, {}, {why}", copy.display());
+        unix::relaunch(None, &copy, args)
+    };
+    #[cfg(windows)]
+    let error = windows::hand_over(&copy, args, |pid| {
+        format!(
+            "{label}: started a copy, {}, as process {pid} {why}; exiting",
+            copy.display()
+        )
+    });
+    anyhow::Error::new(error).context(format!("could not run {}", copy.display()))
 }
 
 /// What a server an upgrade started takes over from the one before it:
@@ -321,13 +375,13 @@ impl Drop for Call {
     }
 }
 
-/// `args` without the `--listener-fd` or `--predecessor` an earlier
-/// upgrade added.
-fn without_handoff(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+/// `args` without `flags`, hidden flags an earlier upgrade or move onto a
+/// copy added, each with its value.
+fn without(args: impl Iterator<Item = OsString>, flags: &[&str]) -> Vec<OsString> {
     let mut kept = Vec::new();
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
-        if arg == LISTENER_FD_FLAG || arg == PREDECESSOR_FLAG {
+        if flags.iter().any(|flag| arg == *flag) {
             args.next();
         } else {
             kept.push(arg);
@@ -405,19 +459,29 @@ mod windows {
         args: Vec<OsString>,
     ) -> io::Error {
         drop(listener);
-        let mut command = Command::new(executable);
-        command.args(args);
-        if let Some(pid) = predecessor {
-            command.arg(PREDECESSOR_FLAG).arg(pid.to_string());
-        }
-        match command.spawn() {
+        let args = args.into_iter().chain(
+            predecessor
+                .into_iter()
+                .flat_map(|pid| [PREDECESSOR_FLAG.into(), pid.to_string().into()]),
+        );
+        hand_over(executable, args, |pid| {
+            format!("{label}: started {version} as process {pid} to take over; exiting")
+        })
+    }
+
+    /// Starts `executable` with `args` in this process's console, with its
+    /// output streams, prints the line `started` makes of its pid, and
+    /// exits. Returns only if it did not start.
+    pub(super) fn hand_over(
+        executable: &Path,
+        args: impl IntoIterator<Item = OsString>,
+        started: impl FnOnce(u32) -> String,
+    ) -> io::Error {
+        match Command::new(executable).args(args).spawn() {
             Ok(child) => {
-                eprintln!(
-                    "{label}: started {version} as process {} to take over; exiting",
-                    child.id()
-                );
+                eprintln!("{}", started(child.id()));
                 // As a Unix exec would, without running this process's
-                // destructors: the drain is done.
+                // destructors: whatever it ran is done.
                 std::process::exit(0)
             }
             Err(error) => error,

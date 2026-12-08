@@ -102,14 +102,27 @@ pub(crate) struct ProcessSpawner {
     program: std::sync::Mutex<Option<PathBuf>>,
 }
 
-/// Which file a [`ProcessSpawner`] runs the daemon from.
+/// Which file a long-lived rho process, the daemon or its bridge, runs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunFrom {
     /// The executable where it is installed.
     Installed,
-    /// A copy of the executable under `<state dir>/bin`, so no process runs
-    /// from the installation directory (see [`super::executable_copy`]).
+    /// A copy of the executable under the state directory, so no process
+    /// runs from the installation directory (see [`super::executable_copy`]).
     Copy,
+}
+
+impl RunFrom {
+    /// Where a long-lived process of the rho at `executable` runs from: a
+    /// copy for a Scoop install, as Scoop will not update an app while a
+    /// process runs from its directory; the executable itself otherwise.
+    pub(crate) fn of(executable: &Path) -> Self {
+        if crate::installation::scoop_install_scope(executable).is_some() {
+            Self::Copy
+        } else {
+            Self::Installed
+        }
+    }
 }
 
 impl ProcessSpawner {

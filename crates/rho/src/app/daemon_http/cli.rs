@@ -16,29 +16,51 @@ use crate::{
     },
     cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
     credential_store::UntrackedCredentialStore,
-    daemon::{DaemonPaths, Executable},
+    daemon::{started_path, DaemonPaths, Executable, RunFrom},
 };
 
 /// `rho daemon serve --http`: exposes the local daemon over HTTP WebSockets.
 /// Stops on SIGINT or SIGTERM (Ctrl+C on Windows), never on the daemon's own
 /// stop requests, so stopping either leaves the other running.
 pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<()> {
-    // Taken first, before anything this process starts could inherit it.
+    let paths = DaemonPaths::of_this_process()?;
+    paths.prepare_state_dir()?;
+    let executable = match &args.copy_of {
+        Some(installed) => Ok(Executable::at(installed.clone())),
+        None => {
+            // A Scoop install's bridge runs from a copy, as its daemon does,
+            // so it never keeps `scoop update` from replacing rho. Moved
+            // first, so the copy takes over what an upgrade handed this one.
+            if let Some(installed) = std::env::current_exe()
+                .ok()
+                .filter(|installed| RunFrom::of(installed) == RunFrom::Copy)
+            {
+                let watched = started_path().unwrap_or_else(|_| installed.clone());
+                return Err(http_upgrade::move_to_copy(
+                    "rho daemon serve",
+                    &installed,
+                    &watched,
+                    &paths.bridge_copies_dir(),
+                    std::env::args_os().skip(1),
+                ));
+            }
+            Executable::of_this_process()
+        }
+    };
+    // Taken before anything this process starts could inherit it.
     let inherited_listener = http_upgrade::take_over(args.listener_fd, args.predecessor).await?;
     let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     // Before the first connection, so the daemon never pairs or revokes a
     // device in another store. A bridge that then fails to listen leaves a
     // record only where no running bridge had one, and its pid stops
     // running, so it names no store.
-    let paths = DaemonPaths::of_this_process()?;
-    paths.prepare_state_dir()?;
     let bridge = bridge_store::Recording {
         pid: std::process::id(),
         predecessor: args.predecessor,
     };
     bridge_store::record(&paths.state_dir, store, bridge)?;
     let mut signals = ShutdownSignals::install()?;
-    let upgrade = Executable::of_this_process()
+    let upgrade = executable
         .inspect_err(|error| {
             eprintln!("rho daemon serve: could not find the server's executable; it will not upgrade in place: {error}");
         })
