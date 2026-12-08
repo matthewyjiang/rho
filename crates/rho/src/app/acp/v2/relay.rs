@@ -1,7 +1,9 @@
 //! A relay of one child session's stream to the host: it observes the
 //! child's session on the daemon and sends what it does as the child's own
 //! updates, as [`super::subagents`] describes, until the stream ends, the
-//! daemon is lost, or the parent forgets the child.
+//! daemon is lost, or the parent forgets the child. A started session
+//! linked while the relay read its saved replay is observed again, from
+//! the saved entry the host saw last (see [`ChildState::resume_after`]).
 
 use std::{
     sync::{Arc, Mutex},
@@ -11,9 +13,10 @@ use std::{
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client};
 use rho_protocol::{
-    methods::{JobList, SessionObserve},
-    ClientError, DetachReason, ErrorCode, JobListParams, JobState, Replay, SessionAttachResponse,
-    SessionEvent, SessionId, SessionObserveParams, SessionOptions,
+    methods::{JobList, SessionObserveQueried},
+    ClientError, DetachReason, EntryId, ErrorCode, JobListParams, JobState, ReplayStart,
+    SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams, SessionObserveQuery,
+    SessionOptions,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -49,6 +52,14 @@ pub(super) enum Show {
     /// Nothing: the host has it, or a resume without replay reports what
     /// is current only.
     Skip,
+    /// A replay after the saved entry the host saw last, which repeats the
+    /// end of the turn the host saw: nothing until the child takes a task,
+    /// then live, each task it takes while the host has it idle, or does
+    /// not know, telling `running`, as the saved rows hold no states. A turn the host missed
+    /// is taken to start with its task, as one a prompt that links the
+    /// child does; a turn without one, as a wake turn, shows from its
+    /// live events on.
+    FromTask { took: bool },
     /// As history, through `port`, which the child's `replay_complete`
     /// ends, then its current options and state; `caught_up` then tells
     /// the resume waiting for it.
@@ -59,13 +70,15 @@ pub(super) enum Show {
 }
 
 impl Show {
-    /// What an observe again after the cursor shows of its `replay`: a
-    /// tail holds the events the host missed, and a reset the history it
-    /// has.
-    fn resumed(replay: Replay) -> Self {
-        match replay {
-            Replay::Tail => Self::Live,
-            Replay::Reset => Self::Skip,
+    /// What an observe that resumes after what the host has shows of a
+    /// replay that starts as `start`: a tail after the cursor holds the
+    /// events the host missed, one after a saved entry those from the next
+    /// task on, and a reset the history it has.
+    fn resumed(start: ReplayStart<'_>) -> Self {
+        match start {
+            ReplayStart::Tail => Self::Live,
+            ReplayStart::AfterEntry(_) => Self::FromTask { took: false },
+            ReplayStart::Reset { .. } => Self::Skip,
         }
     }
 
@@ -93,6 +106,9 @@ pub(super) struct Relay {
     pub(super) updates: Updates,
     /// Where the stream is, once observed.
     pub(super) position: Option<StreamPosition>,
+    /// The newest saved entry the current observe's stream stamped: the
+    /// host has every event up to it.
+    pub(super) entry: Option<EntryId>,
     /// The child's options and state as the observe began, which a replay
     /// reports once the child's history is over.
     pub(super) pending: Option<(SessionOptions, JobState)>,
@@ -108,9 +124,18 @@ enum Next {
     Stop(Stopped),
 }
 
+/// What a relay whose observe ended does, as its child's state decides
+/// (see [`ChildState::relay_stopped`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AfterStop {
+    /// Observe again: a link came while it observed.
+    ObserveAgain,
+    Stop,
+}
+
 /// Why a relay stopped.
-#[derive(Clone, Copy)]
-enum Stopped {
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Stopped {
     /// The run ended, or its session cannot be followed.
     Ended,
     /// The daemon is gone.
@@ -128,6 +153,11 @@ impl Relay {
             tracing::debug!(%error, "could not stop following a subagent's session");
         }
         loop {
+            let after_entry = {
+                let mut state = lock(&self.state);
+                state.observing();
+                state.resume_after.clone()
+            };
             let routed = self.daemon.route_channel(&self.session);
             let params = SessionObserveParams {
                 session: self.session.clone(),
@@ -137,9 +167,14 @@ impl Relay {
                     .and_then(StreamPosition::cursor)
                     .cloned(),
             };
-            let next = match self.daemon.request::<SessionObserve>(&params).await {
-                Ok(response) => {
-                    self.begin(&response);
+            let query = SessionObserveQuery::new(params);
+            let query = match after_entry {
+                Some(entry) => query.with_after_entry(entry),
+                None => query,
+            };
+            let next = match self.daemon.request::<SessionObserveQueried>(&query).await {
+                Ok(answer) => {
+                    self.begin(&answer);
                     self.read(routed).await
                 }
                 // The run has yet to open its session, so it has no history
@@ -173,8 +208,10 @@ impl Relay {
                     if matches!(stopped, Stopped::Ended) && self.kind.learns_end_from_jobs() {
                         self.learn_how_it_ended().await;
                     }
-                    self.stopped(stopped);
-                    return;
+                    match self.stopped(stopped) {
+                        AfterStop::ObserveAgain => continue,
+                        AfterStop::Stop => return,
+                    }
                 }
             }
         }
@@ -207,10 +244,14 @@ impl Relay {
 
     /// Ends the relay: a child whose work it did not see end ends as the
     /// parent's background list says, now if it said so already, or else
-    /// once it does; one the daemon lost with it is `unknown`.
-    fn stopped(&self, stopped: Stopped) {
+    /// once it does; one the daemon lost with it is `unknown`. Unless the
+    /// child was linked while the relay observed it: then the relay
+    /// observes it again (see [`ChildState::relay_stopped`]).
+    fn stopped(&self, stopped: Stopped) -> AfterStop {
         let mut state = lock(&self.state);
-        state.unrelayed = true;
+        if state.relay_stopped(stopped) == AfterStop::ObserveAgain {
+            return AfterStop::ObserveAgain;
+        }
         let (told, update) = match (state.settled(), stopped) {
             (Some(idle), _) => (Told::Idle, idle),
             (None, Stopped::Lost) if state.told != Some(Told::Idle) => (
@@ -225,23 +266,44 @@ impl Relay {
                     v2::StateUpdate::Unknown(v2::UnknownStateUpdate::new()),
                 )
             }
-            (None, Stopped::Lost | Stopped::Ended | Stopped::Released) => return,
+            (None, Stopped::Lost | Stopped::Ended | Stopped::Released) => return AfterStop::Stop,
         };
         self.tell_locked(&mut state, told, update);
+        AfterStop::Stop
     }
 
-    /// Takes the observe's `response`: the child's directories go on the
+    /// Takes the observe's `answer`: the child's directories go on the
     /// parent's association at once, and its options and state once a
     /// replay of its history is over. An observe again after the cursor
-    /// shows its replay as [`Show::resumed`] says.
-    fn begin(&mut self, response: &SessionAttachResponse) {
+    /// shows its replay as [`Show::resumed`] says, and so does a first one
+    /// that takes over from a relay that stopped.
+    fn begin(&mut self, answer: &SessionAttachAnswer) {
+        let response = &answer.response;
+        // A history this cuts short ends with this observe's options and
+        // state, which the resume expects before it hears it is through.
+        let mut reported = false;
         match &mut self.position {
             Some(position) => {
                 position.reattached(response);
+                // The last observe's state is no longer current.
+                reported = matches!(self.show, Show::History { .. });
+                self.pending = reported.then(|| (response.options.clone(), response.state));
+                // A replay after an entry cut short once it showed its task
+                // resumes after the newest entry it stamped (see
+                // `Self::cut`), the task shown.
+                let took = matches!(self.show, Show::FromTask { took: true });
                 self.history_over();
-                self.show = Show::resumed(response.replay);
+                self.show = match Show::resumed(answer.start()) {
+                    Show::FromTask { .. } => Show::FromTask { took },
+                    show => show,
+                };
             }
-            None => self.position = Some(StreamPosition::attached(response)),
+            None => {
+                self.position = Some(StreamPosition::attached(response));
+                if let Show::Skip = self.show {
+                    self.show = Show::resumed(answer.start());
+                }
+            }
         }
         let directories: Vec<v2::AbsolutePath> = response
             .options
@@ -258,11 +320,20 @@ impl Relay {
             &self.parent,
             v2::SessionUpdate::SubagentUpdate(placed),
         );
-        self.pending = Some((response.options.clone(), response.state));
+        if !reported {
+            self.pending = Some((response.options.clone(), response.state));
+        }
         if let Some(inputs) = &mut self.inputs {
             inputs.listed(response.inputs.clone());
         }
-        if !matches!(self.show, Show::History { .. }) {
+        // The replay starts after this entry, if it resumes after one.
+        self.entry = match answer.start() {
+            ReplayStart::AfterEntry(entry) => Some(entry.clone()),
+            ReplayStart::Tail | ReplayStart::Reset { .. } => None,
+        };
+        // A history, or a replay after a saved entry, reports them once it
+        // is over, so they settle what it showed.
+        if !matches!(self.show, Show::History { .. } | Show::FromTask { .. }) {
             self.current();
         }
     }
@@ -289,9 +360,17 @@ impl Relay {
         }
         while let Some(next) = routed.recv().await {
             match next {
-                Routed::Event { seq, event, .. } => {
+                Routed::Event {
+                    seq,
+                    event,
+                    after_entry,
+                    ..
+                } => {
                     if lock(&self.state).released {
                         return Next::Stop(Stopped::Released);
+                    }
+                    if after_entry.is_some() {
+                        self.entry = after_entry;
                     }
                     self.updates.observe(&event);
                     let Some(position) = self.position.as_mut() else {
@@ -307,10 +386,25 @@ impl Relay {
                             self.live(&event);
                         }
                         Part::Replayed { left, .. } => {
+                            let task = matches!(event, SessionEvent::UserMessage { .. });
+                            if let Show::FromTask { took } = &mut self.show {
+                                *took |= task;
+                            }
                             match &self.show {
-                                Show::Live => self.live(&event),
+                                Show::Live | Show::FromTask { took: true } => self.live(&event),
                                 Show::History { .. } => self.replayed(&event),
-                                Show::Skip => {}
+                                Show::Skip | Show::FromTask { took: false } => {}
+                            }
+                            // A task starts a turn; the current state settles
+                            // what this says once the replay is over.
+                            if task
+                                && matches!(self.show, Show::FromTask { .. })
+                                && matches!(
+                                    lock(&self.state).told,
+                                    Some(Told::Idle | Told::Unknown)
+                                )
+                            {
+                                self.busy(Foreground::Running);
                             }
                             if left == 0 {
                                 self.replay_over();
@@ -318,9 +412,22 @@ impl Relay {
                         }
                     }
                 }
-                Routed::Detached(DetachReason::Lagged) => return Next::Again,
+                Routed::Detached(DetachReason::Lagged) => {
+                    self.cut();
+                    return Next::Again;
+                }
+                // A relay that takes over resumes after the entry this one
+                // did, so it may show again what this one showed, rather
+                // than skip, as it does not know this one showed the task.
                 Routed::Detached(DetachReason::DaemonStopping | DetachReason::Restarting)
                 | Routed::Lost => return Next::Stop(Stopped::Lost),
+                // The replay of the saved session is over: nothing the host
+                // was sent comes after its last stamp, as it may on a live
+                // stream, so the next observe resumes after that entry.
+                Routed::Detached(DetachReason::NotLoaded) => {
+                    lock(&self.state).resume_after = self.entry.take();
+                    return Next::Stop(Stopped::Ended);
+                }
                 // The run ended, or its session is gone.
                 Routed::Detached(_) => return Next::Stop(Stopped::Ended),
             }
@@ -328,10 +435,23 @@ impl Relay {
         Next::Stop(Stopped::Ended)
     }
 
+    /// The daemon dropped the observe before its replay after a saved entry
+    /// was over: the next resumes after the newest entry this one stamped,
+    /// which the host has every event up to, so it shows again at most the
+    /// events from that stamp on.
+    fn cut(&self) {
+        let mut state = lock(&self.state);
+        if let (Some(_), Some(entry)) = (&state.resume_after, &self.entry) {
+            state.resume_after = Some(entry.clone());
+        }
+    }
+
     /// Ends the observe's replay: a resume's history of the child, then
     /// the requests it had open, asked once the host has seen the calls
     /// they name.
     fn replay_over(&mut self) {
+        // The host has what followed the entry this observe resumed after.
+        lock(&self.state).resume_after = None;
         self.history_over();
         if let Some(inputs) = &mut self.inputs {
             inputs.caught_up();
@@ -340,11 +460,13 @@ impl Relay {
 
     /// Ends a resume's replay of the child, if one is under way: its
     /// `replay_complete`, then its current options and state, and then
-    /// the resume hears it is through. What follows shows live.
+    /// the resume hears it is through. What follows shows live. Any other
+    /// replay reports the options and state it held back, if it did.
     fn history_over(&mut self) {
         let show = std::mem::replace(&mut self.show, Show::Live);
         let Show::History { caught_up, .. } = show else {
             self.show = show;
+            self.current();
             return;
         };
         send(self.port.cx(), &self.child, replay_complete());

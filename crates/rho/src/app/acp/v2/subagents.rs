@@ -32,7 +32,10 @@
 //! its own session is, and it outlives its turns, so the relay reports
 //! the state its session is in rather than how a run ended. It waits for a
 //! person, so its approvals and questions are put to the host under it
-//! ([`super::child_inputs`]).
+//! ([`super::child_inputs`]). Once its relay stopped, as when the daemon
+//! unloaded it, a call that names it again, as one that prompts it, links
+//! it and is followed again from the saved entry the host saw last, so
+//! the host sees the turn the call started whole ([`RelayPhase`]).
 //!
 //! The registry also records which children each parent announced on this
 //! connection: the methods a host may not send for a child are refused for
@@ -51,8 +54,8 @@ use std::{
 use agent_client_protocol::v2::schema as v2;
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client, Error as AcpError};
 use rho_protocol::{
-    methods::JobList, BackgroundItem, BackgroundStatus, BackgroundWork, JobListParams, SessionId,
-    SessionOptions,
+    methods::JobList, BackgroundItem, BackgroundStatus, BackgroundWork, EntryId, JobListParams,
+    SessionId, SessionOptions,
 };
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -62,7 +65,7 @@ use super::{
     child_jobs::{started_by, StartedChild},
     child_kind::ChildKind,
     port::V2Port,
-    relay::{Relay, Show},
+    relay::{AfterStop, Relay, Show, Stopped},
     requests,
 };
 use crate::app::{
@@ -110,23 +113,89 @@ pub(super) struct ChildState {
     /// How its run ended, as the parent's background list or the daemon's
     /// job list says.
     pub(super) ended: Option<BackgroundStatus>,
-    /// Whether its relay stopped, so no `turn_ended` of its stream is to
-    /// come.
-    pub(super) unrelayed: bool,
+    /// Where its relay stands, which a link and the relay's stop both read
+    /// under this lock.
+    pub(super) phase: RelayPhase,
     /// Whether its parent forgot it, after which the host hears nothing
     /// more of it: an aborted relay may still be handling an event.
     pub(super) released: bool,
+    /// The last saved entry of its session that an observe which found it
+    /// unloaded replayed, which the host has every event up to, until an
+    /// observe that resumes after it is answered. The session's stream
+    /// changes as a prompt loads it, so its seq cursor no longer resumes;
+    /// this entry does, and the turn the prompt ran since shows.
+    pub(super) resume_after: Option<EntryId>,
+}
+
+/// Where a child's relay stands. A link and the relay's stop meet here,
+/// under the child's state lock: a started session the relay found
+/// unloaded replays from its file and ends, so a prompt that loads it
+/// meanwhile, whose call links the child, would otherwise go unseen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RelayPhase {
+    /// It observes the child, or is about to.
+    #[default]
+    Observing,
+    /// It observes the child, and a link came since it asked to: it
+    /// observes again should its observe end.
+    Relinked,
+    /// It stopped: no `turn_ended` of its stream is to come.
+    Stopped,
 }
 
 impl ChildState {
     /// The `idle` a child is due once both its relay stopped and its
     /// parent's list said how its run ended, unless it was told already.
     pub(super) fn settled(&self) -> Option<v2::StateUpdate> {
-        match (self.told, self.unrelayed, self.ended) {
+        match (self.told, self.phase, self.ended) {
             (Some(Told::Idle), _, _) => None,
-            (_, true, Some(status)) => Some(subagent_idle(status)),
+            (_, RelayPhase::Stopped, Some(status)) => Some(subagent_idle(status)),
             (_, _, _) => None,
         }
+    }
+
+    /// Its relay asks to observe it: a link from here on finds the session
+    /// as that observe does.
+    pub(super) fn observing(&mut self) {
+        self.phase = RelayPhase::Observing;
+    }
+
+    /// A link to it came: whether its relay, still observing, takes the
+    /// link, else it needs a relay anew.
+    pub(super) fn relinked(&mut self) -> bool {
+        match self.phase {
+            RelayPhase::Observing | RelayPhase::Relinked => {
+                self.phase = RelayPhase::Relinked;
+                true
+            }
+            RelayPhase::Stopped => false,
+        }
+    }
+
+    /// Its relay's observe ended as `stopped`: it observes again when its
+    /// session's stream ended after a link came, and else stops.
+    pub(super) fn relay_stopped(&mut self, stopped: Stopped) -> AfterStop {
+        match (stopped, self.phase) {
+            (Stopped::Ended, RelayPhase::Relinked) => {
+                self.phase = RelayPhase::Observing;
+                AfterStop::ObserveAgain
+            }
+            (Stopped::Ended | Stopped::Lost | Stopped::Released, _) => {
+                self.phase = RelayPhase::Stopped;
+                AfterStop::Stop
+            }
+        }
+    }
+}
+
+impl Child {
+    /// Whether its relay still runs, `state` being its state, locked: one
+    /// that stopped says so there, under that lock, before its task ends.
+    fn relaying(&self, state: &ChildState) -> bool {
+        self.relay
+            .as_ref()
+            .is_some_and(|relay| !relay.is_finished())
+            && state.phase != RelayPhase::Stopped
     }
 }
 
@@ -209,6 +278,8 @@ impl Subagents {
     }
 
     /// Relays `child`, which `parent` linked, unless it was relayed before.
+    /// A child that follows again is relayed anew once its relay stopped;
+    /// a relay that still runs takes the link (see [`RelayPhase`]).
     pub(super) fn linked(
         &self,
         cx: &V2ConnectionTo<Client>,
@@ -217,10 +288,14 @@ impl Subagents {
         session: SessionId,
     ) {
         let relayed = lock(&self.children).get(&child).is_some_and(|known| {
-            known
-                .relay
-                .as_ref()
-                .is_some_and(|relay| !relay.is_finished() || !known.kind.follows_again())
+            match (&known.relay, known.kind.follows_again()) {
+                (None, _) => false,
+                (Some(_), false) => true,
+                (Some(_), true) => {
+                    let mut state = lock(&known.state);
+                    known.relaying(&state) && state.relinked()
+                }
+            }
         });
         if !relayed {
             self.relay(cx, parent, child, session, Show::Live, Asking::now());
@@ -368,7 +443,8 @@ impl Subagents {
     /// observe as `show` says, unless a relay of it still runs: that one
     /// shows the child live, so a history asked of it is over at once. A
     /// relay that takes over from one that stopped shows no live replay
-    /// again.
+    /// again, only what follows the saved entry the host saw last, if it
+    /// saw one ([`ChildState::resume_after`]).
     fn relay(
         &self,
         cx: &V2ConnectionTo<Client>,
@@ -384,7 +460,7 @@ impl Subagents {
         };
         let child = v2::SessionId::new(child);
         let show = match &known.relay {
-            Some(relay) if !relay.is_finished() => {
+            Some(_) if known.relaying(&lock(&known.state)) => {
                 show.over(cx, &child);
                 return;
             }
@@ -392,12 +468,12 @@ impl Subagents {
             // child did until then.
             Some(_) => match show {
                 Show::Live => Show::Skip,
-                show @ (Show::Skip | Show::History { .. }) => show,
+                show @ (Show::Skip | Show::FromTask { .. } | Show::History { .. }) => show,
             },
             None => show,
         };
         let state = Arc::clone(&known.state);
-        lock(&state).unrelayed = false;
+        lock(&state).observing();
         let features = *lock(&self.features);
         let port = Arc::new(V2Port::child(cx.clone(), ChildReplay::Live));
         let inputs = known.kind.asks_host().then(|| {
@@ -422,6 +498,7 @@ impl Subagents {
             session,
             updates: Updates::new(features),
             position: None,
+            entry: None,
             pending: None,
             inputs,
         };
