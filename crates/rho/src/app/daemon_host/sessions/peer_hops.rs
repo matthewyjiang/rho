@@ -15,12 +15,16 @@
 //! `behavior.max_peer_conversation_hops` is refused before its turn starts,
 //! naming the budget, the limit, the hops asked and the setting.
 //!
-//! Only a prompt between two of the daemon's own sessions is tallied here.
-//! The job records name peers as `Addressed`, so a prompt one of them sends
-//! another machine's session can be counted the same way once session
-//! control reaches other machines, by a check where that prompt is sent.
+//! A prompt between two of the daemon's own sessions is tallied here. A
+//! prompt one of them sends a linked machine's session is a hop by the same
+//! rule, checked where it is sent ([`Sessions::remote_hop`]): the sending
+//! turn heard from that session when that session's prompt started it, as
+//! a linked machine's prompt is recorded here. Each machine counts the hops
+//! its own sessions sent, as a person's prompt on the other machine cannot
+//! start a count kept here over; so a conversation between two machines
+//! stops once either side sent its own budget of hops.
 
-use rho_protocol::{ErrorCode, RpcError};
+use rho_protocol::{ErrorCode, RpcError, SessionAddress, TurnId};
 use rho_sdk::SessionId;
 
 use super::{super::jobs::JobId, marks::Sender, LoadedSession, Sessions};
@@ -43,10 +47,12 @@ pub(super) enum Tally {
 /// A prompt one of the daemon's sessions, `from`, sends `to` from a turn
 /// that heard from `to`, neither having started the other: one hop of
 /// their conversation.
-pub(super) struct Hop {
+pub(in crate::app::daemon_host) struct Hop {
     from_job: JobId,
     from: Addressed,
-    to_job: JobId,
+    /// `to`'s job, when `to` is one of the daemon's sessions; a linked
+    /// machine's session's hops back are counted there.
+    to_job: Option<JobId>,
     to: Addressed,
     /// The prompting session's `behavior.max_peer_conversation_hops`.
     limit: u32,
@@ -55,12 +61,13 @@ pub(super) struct Hop {
 impl Sessions {
     /// What the prompt `sender` sent `to`, from session `prompter` when
     /// session control names one, does to `to`'s conversations; a hop past
-    /// the budget is refused. Call under `to`'s turn lock, which comes
+    /// the budget is refused. A linked machine's session's prompt is
+    /// checked where it was sent. Call under `to`'s turn lock, which comes
     /// before `loaded`, so `to`'s prompts count one at a time.
     pub(super) fn tally(
         &self,
         sender: Sender,
-        prompter: Option<&SessionId>,
+        prompter: Option<&Addressed>,
         to: &LoadedSession,
     ) -> Result<Tally, RpcError> {
         let from = match (sender, prompter) {
@@ -68,12 +75,15 @@ impl Sessions {
             (Sender::SessionControl, None) => return Ok(Tally::Untracked),
             (Sender::SessionControl, Some(from)) => from,
         };
-        let hop = self.hop(from, to);
+        let hop = match from {
+            Addressed::Here(from) => self.hop(from, to),
+            Addressed::There(_) => None,
+        };
         if let Some(hop) = &hop {
             hop.check(&self.jobs)?;
         }
         Ok(Tally::Session {
-            from: Addressed::Here(from.clone()),
+            from: from.clone(),
             hop,
         })
     }
@@ -91,19 +101,69 @@ impl Sessions {
         Some(Hop {
             from_job: from.job.clone(),
             from: from.address(),
-            to_job: to.job.clone(),
+            to_job: Some(to.job.clone()),
             to: to_address,
             limit: from.config().max_peer_conversation_hops,
         })
     }
+
+    /// The hop that session `from`'s prompt of `to`, a linked machine's
+    /// session, is, checked before the prompt is sent: refused past the
+    /// budget, and `None` when it is no hop, as when `from` and `to`
+    /// started one another or `from`'s turn did not hear from `to`. Count it
+    /// with [`Self::count_remote_hop`] once `to`'s machine took the prompt.
+    pub(in crate::app::daemon_host) fn remote_hop(
+        &self,
+        from: &SessionId,
+        to: &SessionAddress,
+    ) -> Result<Option<Hop>, RpcError> {
+        let Some(from) = self.loaded().get(from).cloned() else {
+            return Ok(None);
+        };
+        let started_by_from = self.remote_children.get().is_some_and(|children| {
+            children.started_by(to, &rho_protocol::SessionId::new(from.id.to_string()))
+        });
+        let to = &Addressed::There(to.clone());
+        if started_by_from
+            || !from.peer_wake.heard_from(to)
+            || self.jobs.parent_address_of(&from.job).as_ref() == Some(to)
+        {
+            return Ok(None);
+        }
+        let hop = Hop {
+            from_job: from.job.clone(),
+            from: from.address(),
+            to_job: None,
+            to: to.clone(),
+            limit: from.config().max_peer_conversation_hops,
+        };
+        hop.check(&self.jobs)?;
+        Ok(Some(hop))
+    }
+
+    /// Counts `hop`, which [`Self::remote_hop`] checked, once its prompt was
+    /// taken.
+    pub(in crate::app::daemon_host) fn count_remote_hop(&self, hop: &Hop) {
+        self.jobs.count_hop(&hop.from_job, &hop.to);
+    }
 }
 
 impl Tally {
-    /// Records what the prompt did, once its turn of `to` started.
-    pub(super) fn record(self, jobs: &JobRegistry, to: &LoadedSession) {
+    /// Records what the prompt did, once its turn `turn` of `to` started. A
+    /// linked machine's session that sent it is owed the notice of the
+    /// turn's end, which its job keeps for that machine (rho-6 delivers it):
+    /// as the turn's starter, or as its prompter when `to` reports to
+    /// another session.
+    pub(super) fn record(self, jobs: &JobRegistry, to: &LoadedSession, turn: &TurnId) {
         match self {
             Self::Person => jobs.person_prompted(&to.job, &to.address()),
             Self::Session { from, hop } => {
+                if let Addressed::There(_) = &from {
+                    match to.peer_wake.reports_to() {
+                        Some(_) => jobs.owe_prompter(&to.job, turn, &from),
+                        None => jobs.owe_starter(&to.job, turn, &from),
+                    }
+                }
                 to.peer_wake.prompted_by_session(from);
                 if let Some(hop) = hop {
                     jobs.count_hop(&hop.from_job, &hop.to);
@@ -118,7 +178,10 @@ impl Hop {
     /// Refuses the hop when the conversation already took as many as the
     /// limit allows.
     fn check(&self, jobs: &JobRegistry) -> Result<(), RpcError> {
-        let hops = jobs.hops_between((&self.from_job, &self.from), (&self.to_job, &self.to));
+        let hops = match &self.to_job {
+            Some(to_job) => jobs.hops_between((&self.from_job, &self.from), (to_job, &self.to)),
+            None => jobs.hops_sent(&self.from_job, &self.to),
+        };
         let asked = hops.saturating_add(1);
         if asked <= self.limit {
             return Ok(());

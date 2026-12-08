@@ -44,6 +44,10 @@ pub(crate) const MAX_WAIT_SECS: u64 = 50;
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListParams {
+    /// A linked machine's name, to list its sessions instead of this
+    /// machine's, or `*` for this machine's and every linked machine's.
+    #[serde(default)]
+    pub(crate) machine: Option<String>,
     /// Only sessions in this workspace, an absolute path.
     #[serde(default)]
     pub(crate) workspace: Option<PathBuf>,
@@ -138,11 +142,21 @@ impl Opener {
 }
 
 /// Result of `list`.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct ListResult {
     pub(crate) sessions: Vec<SessionEntry>,
     /// Whether more sessions matched than `limit` let through.
     pub(crate) more: bool,
+    /// The machines a list of every machine could not list, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unreachable: Vec<ListFailure>,
+}
+
+/// A machine a list of every machine could not list.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ListFailure {
+    pub(crate) machine: String,
+    pub(crate) error: String,
 }
 
 /// One session, as `list` reports it.
@@ -273,6 +287,10 @@ impl ReadResult {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewParams {
+    /// The machine to start it on, a linked machine's name; this machine
+    /// when absent. Its workspace is then a path on that machine.
+    #[serde(default)]
+    pub(crate) machine: Option<String>,
     /// The session's workspace, an absolute path to an existing directory.
     pub(crate) workspace: PathBuf,
     /// The first prompt, which starts the session's first turn.
@@ -309,6 +327,7 @@ pub(crate) struct NewParams {
 /// Result of `new`: the session runs its first turn.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct NewResult {
+    /// The session, qualified as `<machine>:<id>` on another machine.
     pub(crate) session: SessionId,
     /// The workspace the call named.
     pub(crate) workspace: PathBuf,

@@ -73,7 +73,9 @@ impl Sessions {
         if attaches {
             session.require(SessionCapability::Attachments)?;
         }
-        let written_by = query.from.and_then(|from| self.sent_by(from));
+        let written_by = self
+            .prompter(limit, query.from)
+            .and_then(|prompter| self.written_by(&prompter, limit));
         match session.runtime {
             AgentRuntime::Rho => {}
             // Its agent reads who wrote the steer; its clients see it as

@@ -107,3 +107,28 @@ fn compact_strips_protocol_docs_and_flattens_wire_shapes() {
         ["The first.", "One sentence, no stop", "Ends here."].map(String::from)
     );
 }
+
+// Covers: an approval of a call on another machine names its workspace by a
+// path that is relative on every system, so a hook's or classifier's rule
+// for a folder here never matches it, even for a machine whose name looks
+// like a folder or a drive.
+// Owner: the sessions tool's capability target.
+#[test]
+fn another_machines_workspace_is_never_a_folder_here() {
+    for machine in ["mac", "/home/me/proj/x", "C", "\\\\server\\share"] {
+        let target = capability_target(&ActedOn {
+            action: Action::New,
+            machine: Some(machine.to_owned()),
+            session: None,
+            workspace: PathBuf::from("/tmp"),
+            text: Some("hi".to_owned()),
+        })
+        .expect("a start names its target");
+        assert!(
+            !target.workspace.is_absolute(),
+            "{machine}: {}",
+            target.workspace.display()
+        );
+        assert!(!target.workspace.starts_with("/home/me/proj"), "{machine}");
+    }
+}

@@ -4,7 +4,7 @@ title: Machines
 
 When you run Rho on more than one computer, say a workstation and a laptop, you can **link** the two machines. A link is made once, by a person, and works both ways: each machine keeps a record of the other, a credential to reach it with, and what the other may do on it. Agents on either machine will then start and talk to sessions on the other.
 
-Linking is still being built. Today two machines can be linked, listed, unlinked, and told what the other may do, with `rho machines`, and linked machines stay connected, but agents can't reach the other machine's sessions yet, and no daemon advertises linking to clients. The Machines page in Rho UI comes in a later release.
+Linking is still being built. Today two machines can be linked, listed, unlinked, and told what the other may do, with `rho machines`; linked machines stay connected, and an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)). rho doesn't yet tell an agent when a session on the other machine ends, and no daemon advertises linking to clients. The Machines page in Rho UI comes in a later release.
 
 ## Words
 
@@ -94,6 +94,14 @@ mac may only list, read and wait for sessions here
 What you don't name stays as it was, and `allow` without `--no-sessions` lets the machine start sessions again. A folder must exist on this machine. Apps use `rho/mesh/grant/set`. Each machine also shows what the other lets it do there, as the other last reported it, marked "set on" the other; only the other machine can change that.
 
 A linked machine reaches this one over the link the two keep ([Staying connected](#staying-connected)), and each of its calls is checked against what it may do then, so a change applies to its next call: a session it starts outside its folders, or with session control off, is refused, one that would open above its mode opens at it, and a session a person here raised above its mode is out of its reach until lowered. Folders limit where its sessions work, not what it reads: it still lists and reads every session here, and a session's tools aren't sandboxed to its folders. It shows in `rho/device/list` as a peer. Each machine also shows what the other lets it do there, as the other last reported it; only the other machine can change that.
+
+## Driving another machine's sessions
+
+An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `steer`, `cancel`, `wait`, `read` and `answer` take. `list` takes `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
+
+The other machine holds each call to what it lets this one do. A session it starts for this machine carries this machine as its **origin**: it and every session it starts may use sessions on their own machine only, within the grant's folders and mode. So links never chain: a session one machine started on a second can't reach a third, or back. This machine keeps a record of each session its sessions started on another, in `daemon/remote-children.json` in its rho home, and lists them with its own sessions, so a client shows a worker on an asleep machine under the session that started it.
+
+A call to a machine whose link is down fails at once with why the two aren't connected, as `rho machines` lists it.
 
 ## Seeing and unlinking machines
 

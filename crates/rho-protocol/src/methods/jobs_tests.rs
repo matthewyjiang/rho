@@ -57,6 +57,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         state,
         workspace: PathBuf::from("/work"),
         parent: None,
+        parent_address: None,
         grant: None,
         grant_limit: None,
         session: None,

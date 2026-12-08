@@ -27,6 +27,8 @@ Over HTTP, `new` and `prompt` also take `notify`, a [webhook](#webhooks) name, t
 
 A server with [remotes](#several-machines) also takes `server` on every tool: the machine to act on.
 
+`new` and `list` take `machine`, and the other tools a `<machine>:<id>` session, only from a Rho agent's [`sessions` tool](/sessions#sessions-on-another-machine), which reaches [linked machines](/mesh) through its daemon. This server refuses them, saying so; reach another machine with `server` instead.
+
 Over stdio the host has write access unless you start the server [read-only](#read-only-over-stdio). Over HTTP each [token](#tokens) has read or write access.
 
 ## Following a turn

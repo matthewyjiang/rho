@@ -148,6 +148,8 @@ fn tokens_rotate_authenticate_and_revoke() {
                 scope: Scope {
                     access: Access::Read,
                     workspaces: Workspaces::Only(vec![workspace.clone()]),
+                    origin: None,
+                    max_mode: None,
                 },
             }),
             (
@@ -157,6 +159,8 @@ fn tokens_rotate_authenticate_and_revoke() {
                     scope: Scope {
                         access: Access::Write,
                         workspaces: Workspaces::Only(vec![workspace]),
+                        origin: None,
+                        max_mode: None,
                     },
                 })
             ),

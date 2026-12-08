@@ -17,7 +17,10 @@ use std::collections::HashMap;
 use rho_protocol::SessionSeen;
 
 use super::{persist, JobRegistry};
-use crate::app::daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobSubject};
+use crate::app::{
+    daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobSubject},
+    mesh::addressed::Addressed,
+};
 
 /// Moves a session job's seen state on by `event`, at `now_ms` (unix
 /// milliseconds): a turn that ends, however it ends, stamps its end, and
@@ -75,13 +78,14 @@ impl JobRegistry {
         Some(record.seen)
     }
 
-    /// The [`SessionSeen`] of each session `ids` names, in order, as the
-    /// latest job of its turns says; empty for a session no job ran the
-    /// turns of. One pass over the jobs, however many sessions are asked.
-    pub(in crate::app::daemon_host) fn seen_of<'a>(
+    /// What the latest job of the turns of each session `ids` names says
+    /// of it for a session list, in order ([`JobListing`]); empty for a
+    /// session no job ran the turns of. One pass over the jobs, however
+    /// many sessions are asked.
+    pub(in crate::app::daemon_host) fn listing_of<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a str>,
-    ) -> Vec<SessionSeen> {
+    ) -> Vec<JobListing> {
         let jobs = self.lock();
         let mut latest: HashMap<&str, &JobRecord> = HashMap::new();
         for record in jobs.values() {
@@ -96,7 +100,28 @@ impl JobRegistry {
             }
         }
         ids.into_iter()
-            .map(|id| latest.get(id).map(|record| record.seen).unwrap_or_default())
+            .map(|id| {
+                latest
+                    .get(id)
+                    .map(|record| JobListing {
+                        seen: record.seen,
+                        parent_address: record
+                            .parent_address
+                            .clone()
+                            .and_then(Addressed::into_remote),
+                    })
+                    .unwrap_or_default()
+            })
             .collect()
     }
+}
+
+/// What a session's job says of it for a session list
+/// ([`JobRegistry::listing_of`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app::daemon_host) struct JobListing {
+    /// When its last turn ended and a person last saw it since.
+    pub(in crate::app::daemon_host) seen: SessionSeen,
+    /// The linked machine's session that started it, if one did.
+    pub(in crate::app::daemon_host) parent_address: Option<rho_protocol::SessionAddress>,
 }

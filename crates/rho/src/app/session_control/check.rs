@@ -4,7 +4,7 @@
 //! and [`SessionControl::run`] admits it under the per-holder session cap
 //! and acts. A front end that asks a person first, as the native `sessions`
 //! tool does, checks before asking, so nobody approves a call the core would
-//! refuse, and names the [`Target`] the check found.
+//! refuse, and names the session it acts on ([`ActedOn`]).
 
 use std::path::PathBuf;
 
@@ -12,35 +12,55 @@ use rho_protocol::{Ask, InputRequest, InputRequestId, QuestionAnswer, QuestionAs
 use serde_json::{Map, Value};
 
 use super::{
+    absolute,
     answer::{by_choice_values, not_open, Answerer},
     canonical,
     dispatch::parse_arguments,
-    prompt_content, Action, AnswerParams, Caller, CancelParams, ControlError, ListParams,
-    NewParams, PromptParams, ReadParams, Refusal, SessionControl, SteerParams, WaitParams,
+    prompt_content,
+    router::{Routed, Target},
+    Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
+    ReadParams, Refusal, SessionControl, SteerParams, WaitParams,
 };
 
 /// A call that passed [`SessionControl::check`].
 pub(crate) struct Checked {
     pub(super) call: CheckedCall,
-    target: Option<Target>,
+    acted_on: Option<ActedOn>,
 }
 
-/// A checked call's parsed arguments.
+/// A checked call's parsed arguments, each session named on its machine
+/// (`at`), the params' own id as it was named.
 pub(super) enum CheckedCall {
     List(ListParams),
-    Read(ReadParams),
-    /// `workspace` is the params' workspace, canonical.
+    Read {
+        params: ReadParams,
+        at: Routed,
+    },
+    /// `workspace` is the params' workspace, canonical on this machine, as
+    /// `target` canonicalizes it on another.
     New {
         params: NewParams,
+        target: Target,
         workspace: PathBuf,
     },
-    Prompt(PromptParams),
-    Steer(SteerParams),
-    Cancel(CancelParams),
-    Wait(WaitParams),
-    /// `by` gives `answer` to question `request` of `session`.
+    Prompt {
+        params: PromptParams,
+        at: Routed,
+    },
+    Steer {
+        params: SteerParams,
+        at: Routed,
+    },
+    Cancel {
+        at: Routed,
+    },
+    Wait {
+        params: WaitParams,
+        at: Routed,
+    },
+    /// `by` gives `answer` to question `request` of the session.
     Answer {
-        session: SessionId,
+        at: Routed,
         request: InputRequestId,
         answer: QuestionAnswer,
         by: Answerer,
@@ -49,12 +69,15 @@ pub(super) enum CheckedCall {
 
 /// The session a call acts on, for an approval to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Target {
+pub(crate) struct ActedOn {
     pub(crate) action: Action,
-    /// The session it prompts, steers, cancels, or answers; `None` for one
-    /// it starts.
+    /// The linked machine it acts on, by name; `None` for this one.
+    pub(crate) machine: Option<String>,
+    /// The session it prompts, steers, cancels, or answers, qualified on
+    /// another machine; `None` for one it starts.
     pub(crate) session: Option<SessionId>,
-    /// The session's workspace, canonical.
+    /// The session's workspace, canonical, on its machine; for a start on
+    /// another machine, as the call named it.
     pub(crate) workspace: PathBuf,
     /// What it sends: the first prompt, the prompt's or steer's text, or
     /// the answer with the request it answers.
@@ -63,22 +86,39 @@ pub(crate) struct Target {
 
 impl Checked {
     /// What the call acts on; `None` for an action that only watches.
-    pub(crate) fn target(&self) -> Option<&Target> {
-        self.target.as_ref()
+    pub(crate) fn acted_on(&self) -> Option<&ActedOn> {
+        self.acted_on.as_ref()
+    }
+
+    /// Whether the call goes to another machine, whose daemon tells this
+    /// one of nothing yet: the caller's inbox hears of no turn it starts.
+    pub(crate) fn remote(&self) -> bool {
+        let target = match &self.call {
+            CheckedCall::List(_) => return false,
+            CheckedCall::New { target, .. } => target,
+            CheckedCall::Read { at, .. }
+            | CheckedCall::Prompt { at, .. }
+            | CheckedCall::Steer { at, .. }
+            | CheckedCall::Cancel { at }
+            | CheckedCall::Wait { at, .. }
+            | CheckedCall::Answer { at, .. } => &at.target,
+        };
+        *target != Target::Local
     }
 }
 
 impl SessionControl {
     /// Parses `arguments` for `action` and checks them for `caller`:
     /// whether its grant allows the action and reaches the session's
-    /// workspace, the session is one the daemon knows, a prompt is not
-    /// empty, a start stays within the caller's nesting depth, and an
-    /// answer gives answers or declines, from a calling session or an agent
-    /// outside any, to a question the session has open, naming its choices
-    /// by value or label. Whether a calling session may answer is the
-    /// daemon's to decide, when it answers, and so is whether the answers
-    /// fit the questions, and whether only the user may answer the
-    /// question, which its wire ask does not say.
+    /// workspace, the machine is one the caller reaches and its link is up,
+    /// the session is one its daemon knows, a prompt is not empty, a start
+    /// stays within the caller's nesting depth, and an answer gives answers
+    /// or declines, from a calling session or an agent outside any, to a
+    /// question the session has open, naming its choices by value or label.
+    /// Whether a calling session may answer is the daemon's to decide, when
+    /// it answers, and so is whether the answers fit the questions, and
+    /// whether only the user may answer the question, which its wire ask
+    /// does not say.
     ///
     /// An answer's check reads the asking session's open inputs as `wait`
     /// does, on a connection of its own that replays the session's events
@@ -91,15 +131,16 @@ impl SessionControl {
         arguments: Map<String, Value>,
     ) -> Result<Checked, ControlError> {
         caller.grant.permit(action)?;
-        let target = |session: Option<SessionId>, workspace, text| {
-            Some(Target {
+        let acted_on = |at: &Routed, workspace, text| {
+            Some(ActedOn {
                 action,
-                session,
+                machine: at.target.machine_name().map(str::to_owned),
+                session: Some(at.shown()),
                 workspace,
                 text,
             })
         };
-        let (call, target) = match action {
+        let (call, acted_on) = match action {
             Action::List => {
                 let params: ListParams = parse_arguments(action.name(), arguments)?;
                 params.limit()?;
@@ -108,88 +149,107 @@ impl SessionControl {
             Action::Read => {
                 let params: ReadParams = parse_arguments(action.name(), arguments)?;
                 params.window()?;
-                self.reach_session(caller, &params.session).await?;
-                (CheckedCall::Read(params), None)
+                let at = self.routed(caller, &params.session)?;
+                self.reach_session(caller, &at).await?;
+                (CheckedCall::Read { params, at }, None)
             }
             Action::Wait => {
                 let params: WaitParams = parse_arguments(action.name(), arguments)?;
                 params.timeout()?;
                 params.cursor()?;
-                self.reach_session(caller, &params.session).await?;
-                (CheckedCall::Wait(params), None)
+                let at = self.routed(caller, &params.session)?;
+                self.reach_session(caller, &at).await?;
+                (CheckedCall::Wait { params, at }, None)
             }
             Action::New => {
                 let params: NewParams = parse_arguments(action.name(), arguments)?;
-                let workspace = canonical(&params.workspace)?;
-                caller.grant.reach(&workspace)?;
+                let target = self.machine(caller, params.machine.as_deref())?;
+                let workspace = match &target {
+                    Target::Local => {
+                        let workspace = canonical(&params.workspace)?;
+                        caller.grant.reach(&workspace)?;
+                        workspace
+                    }
+                    // Its machine canonicalizes it, and holds it to the
+                    // folders it lets this machine use.
+                    Target::Peer(_) => absolute(&params.workspace)?.to_path_buf(),
+                };
                 prompt_content(&params.prompt)?;
                 Self::check_depth(caller)?;
-                let target = target(None, workspace.clone(), Some(params.prompt.clone()));
-                (CheckedCall::New { params, workspace }, target)
+                // A machine out of reach fails now, before anyone approves.
+                self.reached(caller, &target)?;
+                let acted_on = Some(ActedOn {
+                    action,
+                    machine: target.machine_name().map(str::to_owned),
+                    session: None,
+                    workspace: workspace.clone(),
+                    text: Some(params.prompt.clone()),
+                });
+                let call = CheckedCall::New {
+                    params,
+                    target,
+                    workspace,
+                };
+                (call, acted_on)
             }
             Action::Prompt => {
                 let params: PromptParams = parse_arguments(action.name(), arguments)?;
-                let workspace = self.reach_session(caller, &params.session).await?;
+                let at = self.routed(caller, &params.session)?;
+                let workspace = self.reach_session(caller, &at).await?;
                 prompt_content(&params.prompt)?;
-                let target = target(
-                    Some(params.session.clone()),
-                    workspace,
-                    Some(params.prompt.clone()),
-                );
-                (CheckedCall::Prompt(params), target)
+                let acted_on = acted_on(&at, workspace, Some(params.prompt.clone()));
+                (CheckedCall::Prompt { params, at }, acted_on)
             }
             Action::Steer => {
                 let params: SteerParams = parse_arguments(action.name(), arguments)?;
-                let workspace = self.reach_session(caller, &params.session).await?;
-                let target = target(
-                    Some(params.session.clone()),
-                    workspace,
-                    Some(params.prompt.clone()),
-                );
-                (CheckedCall::Steer(params), target)
+                let at = self.routed(caller, &params.session)?;
+                let workspace = self.reach_session(caller, &at).await?;
+                let acted_on = acted_on(&at, workspace, Some(params.prompt.clone()));
+                (CheckedCall::Steer { params, at }, acted_on)
             }
             Action::Cancel => {
                 let params: CancelParams = parse_arguments(action.name(), arguments)?;
-                let workspace = self.reach_session(caller, &params.session).await?;
-                let target = target(Some(params.session.clone()), workspace, None);
-                (CheckedCall::Cancel(params), target)
+                let at = self.routed(caller, &params.session)?;
+                let workspace = self.reach_session(caller, &at).await?;
+                let acted_on = acted_on(&at, workspace, None);
+                (CheckedCall::Cancel { at }, acted_on)
             }
             Action::Answer => {
                 let params: AnswerParams = parse_arguments(action.name(), arguments)?;
                 let answer = params.answer()?;
                 let by = Answerer::of(caller)?;
-                let workspace = self.reach_session(caller, &params.session).await?;
-                let question = self.open_question(&params.session, params.request).await?;
+                let at = self.routed(caller, &params.session)?;
+                let workspace = self.reach_session(caller, &at).await?;
+                let question = self.open_question(caller, &at, params.request).await?;
                 let answer = by_choice_values(answer, &question);
                 let text = answer_text(&params, &question, &answer);
-                let target = target(Some(params.session.clone()), workspace, Some(text));
-                let AnswerParams {
-                    session, request, ..
-                } = params;
+                let acted_on = acted_on(&at, workspace, Some(text));
                 let call = CheckedCall::Answer {
-                    session,
-                    request,
+                    at,
+                    request: params.request,
                     answer,
                     by,
                 };
-                (call, target)
+                (call, acted_on)
             }
         };
-        Ok(Checked { call, target })
+        Ok(Checked { call, acted_on })
     }
 
-    /// Question `request` of `session`, from the session's open inputs as
-    /// `wait` reports them, its subagents' included. Refuses, as the daemon
-    /// would, a request that is not open or is not a question, so nobody is
-    /// asked to approve an answer the daemon refuses.
+    /// Question `request` of the session `at` names, from its open inputs
+    /// as `wait` reports them, its subagents' included. Refuses, as the
+    /// daemon would, a request that is not open or is not a question, so
+    /// nobody is asked to approve an answer the daemon refuses.
     async fn open_question(
         &self,
-        session: &SessionId,
+        caller: &Caller,
+        at: &Routed,
         request: InputRequestId,
     ) -> Result<QuestionAsk, ControlError> {
-        let now = self.now(session).await?;
+        let now = self.now_at(caller, at).await?;
+        let session = at.shown();
         find_question(now.inputs, request).map_err(|refused| match refused {
-            Unanswerable::NotOpen => not_open(session, request),
+            Unanswerable::NotOpen => not_open(&session, request),
             Unanswerable::NotQuestion => ControlError::Invalid(format!(
                 "input request {request} of session {session} is not a question: only a person answers an approval or a plan approval"
             )),

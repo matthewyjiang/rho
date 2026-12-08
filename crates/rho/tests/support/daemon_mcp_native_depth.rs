@@ -144,6 +144,8 @@ async fn a_narrower_prompter_cannot_widen_its_targets_reach() {
                 depth: 0,
                 access: GrantAccess::Write,
                 workspaces: GrantWorkspaces::Only(vec![sandbox.workspace.clone()]),
+                origin: None,
+                max_permission_mode: None,
             }),
             Vec::new()
         ),

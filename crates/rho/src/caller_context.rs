@@ -23,6 +23,8 @@ use std::{ffi::OsString, path::PathBuf};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use crate::permission::PermissionMode;
+
 /// The variable that carries a session's nesting depth to the processes it
 /// starts. A session a person starts has none, depth 0.
 pub(crate) const SESSION_DEPTH_ENV: &str = "RHO_SESSION_DEPTH";
@@ -103,8 +105,10 @@ impl Workspaces {
     }
 }
 
-/// The most a caller may do through session control: its access and the
-/// workspaces it reaches. Only a writer starts or prompts sessions, so the
+/// The most a caller may do through session control: its access, the
+/// workspaces it reaches, and, for a line of sessions a linked machine
+/// started (`docs/mesh.md`), that machine and the most permissive mode its
+/// sessions may run in. Only a writer starts or prompts sessions, so the
 /// access a session inherits is write today; it is carried so the contract
 /// stays one scope on both sides.
 ///
@@ -115,20 +119,89 @@ impl Workspaces {
 pub(crate) struct Scope {
     pub(crate) access: Access,
     pub(crate) workspaces: Workspaces,
+    /// The linked machine whose call this line of sessions descends from:
+    /// its sessions use session control on this machine only, so a link is
+    /// never chained through a second (the origin stamp). Never cleared:
+    /// every scope below it keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) origin: Option<rho_protocol::DaemonId>,
+    /// The most permissive mode a session this caller starts may run in,
+    /// and one it prompts may be running in: a linked machine's grant's,
+    /// carried down the line it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max_mode: Option<ModeCap>,
+}
+
+/// The most permissive permission mode a scope lets the sessions it starts
+/// or prompts run in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct ModeCap(pub(crate) PermissionMode);
+
+impl ModeCap {
+    /// Whether a session in `mode` runs within the cap.
+    pub(crate) fn allows(self, mode: PermissionMode) -> bool {
+        mode.restrictiveness_rank() <= self.0.restrictiveness_rank()
+    }
+
+    /// The cap a wire grant names, `mode`: one this rho does not know is
+    /// read as the most restrictive, never as no cap.
+    pub(crate) fn from_wire(mode: rho_protocol::PermissionMode) -> Self {
+        Self(PermissionMode::try_from(mode).unwrap_or(PermissionMode::Plan))
+    }
+
+    /// The more restrictive of two caps.
+    fn lower(self, other: Self) -> Self {
+        if other.0.restrictiveness_rank() < self.0.restrictiveness_rank() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+impl TryFrom<String> for ModeCap {
+    type Error = String;
+
+    fn try_from(mode: String) -> Result<Self, String> {
+        mode.parse()
+            .map(Self)
+            .map_err(|_| format!("{mode:?} is not a permission mode"))
+    }
+}
+
+impl From<ModeCap> for String {
+    fn from(cap: ModeCap) -> Self {
+        cap.0.as_str().to_owned()
+    }
 }
 
 impl Scope {
     /// No limit: a person's own authority over their sessions.
-    pub(crate) const FULL: Self = Self {
-        access: Access::Write,
-        workspaces: Workspaces::Any,
-    };
+    pub(crate) const FULL: Self = Self::of(Access::Write, Workspaces::Any);
 
-    /// What both scopes allow, so a scope passed down only ever narrows.
+    /// `access` to `workspaces`, on this machine or any linked one, in any
+    /// mode.
+    pub(crate) const fn of(access: Access, workspaces: Workspaces) -> Self {
+        Self {
+            access,
+            workspaces,
+            origin: None,
+            max_mode: None,
+        }
+    }
+
+    /// What both scopes allow, so a scope passed down only ever narrows: a
+    /// linked machine's origin stamp, once either has one, stays.
     pub(crate) fn intersect(&self, other: &Self) -> Self {
         Self {
             access: self.access.min(other.access),
             workspaces: self.workspaces.intersect(&other.workspaces),
+            origin: self.origin.clone().or_else(|| other.origin.clone()),
+            max_mode: match (self.max_mode, other.max_mode) {
+                (Some(left), Some(right)) => Some(left.lower(right)),
+                (cap, None) | (None, cap) => cap,
+            },
         }
     }
 }
@@ -274,6 +347,8 @@ impl From<rho_protocol::SessionGrant> for CallerContext {
             depth,
             access,
             workspaces,
+            origin,
+            max_permission_mode,
         } = grant;
         Self {
             depth,
@@ -286,6 +361,8 @@ impl From<rho_protocol::SessionGrant> for CallerContext {
                     rho_protocol::GrantWorkspaces::Any => Workspaces::Any,
                     rho_protocol::GrantWorkspaces::Only(roots) => Workspaces::Only(roots),
                 },
+                origin,
+                max_mode: max_permission_mode.map(ModeCap::from_wire),
             },
         }
     }
@@ -295,7 +372,13 @@ impl From<CallerContext> for rho_protocol::SessionGrant {
     fn from(context: CallerContext) -> Self {
         let CallerContext {
             depth,
-            scope: Scope { access, workspaces },
+            scope:
+                Scope {
+                    access,
+                    workspaces,
+                    origin,
+                    max_mode,
+                },
         } = context;
         Self {
             depth,
@@ -307,6 +390,8 @@ impl From<CallerContext> for rho_protocol::SessionGrant {
                 Workspaces::Any => rho_protocol::GrantWorkspaces::Any,
                 Workspaces::Only(roots) => rho_protocol::GrantWorkspaces::Only(roots),
             },
+            origin,
+            max_permission_mode: max_mode.map(|cap| cap.0.into()),
         }
     }
 }

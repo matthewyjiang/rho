@@ -8,6 +8,7 @@ use rho_protocol as wire;
 use super::jobs::{JobId, JobRecord, JobState, JobSubject, Moved, TurnEnd};
 use crate::app::{
     agent_concurrency::{Budget, QueuePlace},
+    mesh::addressed::Addressed,
     subagent_pool::RunStarter,
 };
 
@@ -123,6 +124,7 @@ pub(super) fn job_summary(
         state,
         workspace,
         parent,
+        parent_address,
         grant,
         grant_limit,
         admission: _,
@@ -182,6 +184,7 @@ pub(super) fn job_summary(
         state: (&state).into(),
         workspace,
         parent: parent.as_ref().map(Into::into),
+        parent_address: parent_address.and_then(Addressed::into_remote),
         grant: (!grant.is_root()).then(|| grant.into()),
         grant_limit: grant_limit.map(Into::into),
         session,

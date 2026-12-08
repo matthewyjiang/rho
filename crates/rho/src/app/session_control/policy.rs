@@ -125,10 +125,7 @@ impl Grant {
     pub(crate) fn local(access: Access) -> Self {
         Self {
             holder: Holder::Local,
-            scope: Scope {
-                access,
-                workspaces: Workspaces::Any,
-            },
+            scope: Scope::of(access, Workspaces::Any),
         }
     }
 

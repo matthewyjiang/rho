@@ -4868,6 +4868,17 @@
           ],
           "description": "The session that started this one through session control, saved\nwith the session: the one [`super::SessionNewParams::parent`] named,\nor, when that names a subagent's or workflow node's session, the\nsession whose turn runs that subagent or workflow. Absent for a\nsession nothing started that way, one whose `parent` no job of the\ndaemon writes, and one started before the daemon saved it. The id\nalone names the parent, and a list may not hold it: the parent may be\ndeleted, a fork, unsaved, in another workspace or on another page.\nA client treats a parent it cannot find as none."
         },
+        "parent_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session of another machine that started this one through\nsession control, as its job keeps it\n([`super::JobSummary::parent_address`]); `parent` is then absent.\nAbsent for a session no job of the daemon runs.\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address."
+        },
         "seen_at_ms": {
           "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
           "format": "uint64",
@@ -8891,6 +8902,17 @@
           ],
           "description": "The job that started this one; `None` for a job a client started."
         },
+        "parent_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session of another machine that started this one's session, for\na [`JobKind::Session`] job a linked machine started through session\ncontrol ([`super::SessionNewQuery::started_by`]); `parent` is then\n`None`. Absent for every other job.\n\nNEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address."
+        },
         "queue": {
           "anyOf": [
             {
@@ -10829,12 +10851,30 @@
         {
           "description": "Another session sent it with session control's prompt or steer.",
           "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionAddress"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The sending session's whole address, when another machine's\nsession sent it; `id` is then its id on that machine, and no\nsession of this daemon's.\n\nNEXT_MAJOR(rho-protocol): name the sender of MessageOrigin::Session by a SessionAddress and remove address and machine."
+            },
             "id": {
               "$ref": "#/$defs/SessionId"
             },
             "kind": {
               "const": "session",
               "type": "string"
+            },
+            "machine": {
+              "description": "What this machine called the sending session's machine when it\nsent the message, beside `address`; later renames leave it.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "title": {
               "description": "The sending session's title as it was when it sent the message;\nlater renames leave it. Absent while that session had none.",
@@ -14168,6 +14208,59 @@
       },
       "type": "object"
     },
+    "RemoteSessionSummary": {
+      "description": "A session of a linked machine that a session of this daemon started\nthrough session control, as [`SessionListDetailedResponse::remote`]\nlists it: what this daemon last heard of it.",
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/SessionAddress",
+          "description": "The session, on its machine."
+        },
+        "cwd": {
+          "description": "Its workspace on its machine, as it was started in.",
+          "type": "string"
+        },
+        "machine": {
+          "description": "What this machine calls that machine, as when it last heard of the\nsession.",
+          "type": "string"
+        },
+        "parent": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session of this daemon that started it."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its job's state, as last heard; absent until this daemon heard one."
+        },
+        "title": {
+          "description": "Its title, as last heard; absent until this daemon heard one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "description": "Unix time, in seconds, when this daemon last heard of it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "machine",
+        "parent",
+        "cwd",
+        "updated_at"
+      ],
+      "type": "object"
+    },
     "ReplaceParams": {
       "description": "Params of [`DAEMON_REPLACE`].",
       "type": "object"
@@ -15255,6 +15348,24 @@
         }
       ],
       "description": "Whether a session is settled, as [`SessionEvent::Activity`] reports it.\nProtocol minors may add values."
+    },
+    "SessionAddress": {
+      "description": "A session anywhere in the mesh: the daemon that hosts it, and its id\nthere. A session of the daemon a client talks to is one whose `machine`\nis that daemon's own id ([`super::DaemonIdentity::id`]).",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonId",
+          "description": "The daemon that hosts the session."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session's id on that daemon."
+        }
+      },
+      "required": [
+        "machine",
+        "session"
+      ],
+      "type": "object"
     },
     "SessionAnswerParams": {
       "description": "Params of [`SESSION_ANSWER`].",
@@ -17175,6 +17286,28 @@
           "minimum": 0,
           "type": "integer"
         },
+        "max_permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The most permissive mode a session this turn starts may run in, and\none it prompts may be running in: the mode a linked machine's grant\nallows, carried down the line it started. A session that would open\nabove it opens in the most permissive mode it offers within it, and\na prompt of one running above it is refused. Absent for no limit."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine whose session-control call this session's line\nof sessions descends from: set for a session a linked machine\nstarted or prompted, and every session it starts in turn. It is\nnever cleared down the line, and such a session's session control\nreaches this machine's sessions only, never another machine's, so a\nlink is never chained through a second. Absent for a line a person\nstarted here."
+        },
         "workspaces": {
           "$ref": "#/$defs/GrantWorkspaces"
         }
@@ -17393,6 +17526,13 @@
             "string",
             "null"
           ]
+        },
+        "remote": {
+          "description": "On the first page only: the sessions this daemon's sessions started\non linked machines through session control, as this daemon last\nheard of them, whether or not those machines are reachable now, so a\nclient folds each under the session that started it. Only those\nwhose starting session works in [`SessionListParams::cwd`], when the\nlist names one. Empty from a daemon that does not name\n[`super::DaemonFeature::Mesh`].\n\nNEXT_MAJOR(rho-protocol): list another machine's sessions in SessionListDetailedResponse::sessions, named by SessionAddress, and remove remote.",
+          "items": {
+            "$ref": "#/$defs/RemoteSessionSummary"
+          },
+          "type": "array"
         },
         "sessions": {
           "items": {
@@ -18220,6 +18360,17 @@
           "$ref": "#/$defs/SessionSetup",
           "description": "The client's choices for the session."
         },
+        "started_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session on another machine whose turn starts this one, for a\nsession a linked machine starts through session control: what\n`params.parent` names for a session of this daemon. The daemon\ntakes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and records it as\nthe new session's [`super::JobSummary::parent_address`] and\n[`super::DetailedSessionSummary::parent_address`]. A daemon that\ndoes not name [`super::DaemonFeature::Mesh`] ignores it.\n\nNEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewQuery::started_by."
+        },
         "worktree": {
           "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository, or\none git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
           "type": "boolean"
@@ -18601,6 +18752,17 @@
             }
           ],
           "description": "The session whose turn sends the prompt, as session control names\nit. `params.author` still decides whether the daemon saves and shows\nthe prompt as a user message; `from` decides whose message it is.\nThe daemon saves it with the message, marks the message with it\n([`super::SessionEventEnvelope::origin`]), and tells the model which\nsession wrote the message. It takes it as said, as it takes\n[`super::SessionNewParams::parent`], so nothing it grants rests on\nit. A prompt from [`super::PromptAuthor::Client`] saves no message,\nand a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`] ignores `from`."
+        },
+        "from_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session on another machine whose turn sends the prompt, as\nsession control names it when it reaches a linked machine. The\ndaemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and only from\nsuch a machine: anyone else's is ignored. It then names the\nmessage's sender as `from` does, with\n[`MessageOrigin::Session::address`], and the turn owes that session\nthe notice of its end. A daemon that does not name\n[`super::DaemonFeature::Mesh`] ignores it.\n\nNEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address."
         },
         "grant": {
           "anyOf": [
@@ -19404,10 +19566,10 @@
       "type": "object"
     },
     "SessionSteerQuery": {
-      "description": "What [`SESSION_STEER`]'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`super::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`]'s params as this type.",
+      "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
       "properties": {
         "attachments": {
-          "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`super::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
+          "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`crate::methods::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
           "items": {
             "$ref": "#/$defs/ContentBlock"
           },
@@ -19422,7 +19584,18 @@
               "type": "null"
             }
           ],
-          "description": "The session whose turn sends the steer, as\n[`super::SessionPromptQuery::from`] names a prompt's."
+          "description": "The session whose turn sends the steer, as\n[`crate::methods::SessionPromptQuery::from`] names a prompt's."
+        },
+        "from_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session on another machine whose turn sends the steer, as\n[`crate::methods::SessionPromptQuery::from_address`] names a prompt's.\n\nNEXT_MAJOR(rho-protocol): make SessionSteerQuery::from a SessionAddress and remove from_address."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -19439,7 +19612,7 @@
       "type": "object"
     },
     "SessionSteerResponse": {
-      "description": "Result of [`SESSION_STEER`]: the running turn accepted the input, which\napplies at the turn's next model request as a\n[`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops\nit: a client that never saw it apply can offer it again.\n\nNo model request taking input is [`crate::ErrorCode::NotSteerable`], as\nis a turn that ended before it accepted the input.",
+      "description": "Result of [`SESSION_STEER`](super::SESSION_STEER): the running turn accepted the input, which\napplies at the turn's next model request as a\n[`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops\nit: a client that never saw it apply can offer it again.\n\nNo model request taking input is [`crate::ErrorCode::NotSteerable`], as\nis a turn that ended before it accepted the input.",
       "properties": {
         "id": {
           "$ref": "#/$defs/SteerId"
@@ -19650,11 +19823,11 @@
       "type": "object"
     },
     "SessionUnsteerParams": {
-      "description": "Params of [`SESSION_UNSTEER`].",
+      "description": "Params of [`SESSION_UNSTEER`](super::SESSION_UNSTEER).",
       "properties": {
         "id": {
           "$ref": "#/$defs/SteerId",
-          "description": "The steer to withdraw, as [`SESSION_STEER`] answered it."
+          "description": "The steer to withdraw, as [`SESSION_STEER`](super::SESSION_STEER) answered it."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -19667,7 +19840,7 @@
       "type": "object"
     },
     "SessionUnsteerResponse": {
-      "description": "Result of [`SESSION_UNSTEER`]. With no model request taking input, it\nanswers [`crate::ErrorCode::NotSteerable`] instead.",
+      "description": "Result of [`SESSION_UNSTEER`](super::SESSION_UNSTEER). With no model request taking input, it\nanswers [`crate::ErrorCode::NotSteerable`] instead.",
       "properties": {
         "outcome": {
           "$ref": "#/$defs/UnsteerOutcome"
@@ -22057,7 +22230,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "What [`SESSION_UNSTEER`] did with the steer."
+      "description": "What [`SESSION_UNSTEER`](super::SESSION_UNSTEER) did with the steer."
     },
     "UntrackedEffect": {
       "description": "A tool a turn ran whose effects its checkpoint does not capture, so a\nrewind does not undo them.",

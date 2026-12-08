@@ -51,7 +51,10 @@ use super::{
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
-    app::daemon_host::{runtimes, wire::session_to_wire},
+    app::{
+        daemon_host::{runtimes, wire::session_to_wire},
+        mesh::addressed::Addressed,
+    },
     session::{Session as StoredSession, SessionTarget},
 };
 
@@ -111,10 +114,24 @@ struct Choosing {
 impl Sessions {
     /// Opens a new session in `cwd`, or in a worktree added for it, as
     /// `agent` on `runtime`, with the client's `setup`, and registers the
-    /// job of its turns.
+    /// job of its turns. A client's `started_by` is ignored: only a linked
+    /// machine's names another machine's session ([`Self::open_new_for`]).
     pub(in crate::app::daemon_host) async fn open_new(
         &self,
         query: SessionNewQuery,
+    ) -> Result<SessionNewResponse, RpcError> {
+        self.open_new_for(query, /*started_by*/ None).await
+    }
+
+    /// [`Self::open_new`], for a session `started_by` names, a linked
+    /// machine's session whose call starts it, which its job records as its
+    /// [`JobRecord::parent_address`]; its turns then share the agent budget
+    /// as a session one of this daemon's started does. A session that
+    /// opens under a grant's mode cap is held to it ([`Self::hold_to_cap`]).
+    pub(in crate::app::daemon_host) async fn open_new_for(
+        &self,
+        query: SessionNewQuery,
+        started_by: Option<Addressed>,
     ) -> Result<SessionNewResponse, RpcError> {
         let SessionNewQuery {
             params:
@@ -318,14 +335,17 @@ impl Sessions {
             return Err(worktree::kept(error, worktree.as_ref()));
         }
         let session = opened.engine.session_id().clone();
+        let cap = with.grant.scope.max_mode;
         let record = JobRecord {
             // A session started from one no daemon job writes still shares
-            // the budget, with no parent to show.
-            admission: match parent {
-                Some(_) => Admission::SharedBudget,
-                None => Admission::Immediate,
+            // the budget, with no parent to show; so does one another
+            // machine's session started.
+            admission: match (&parent, &started_by) {
+                (Some(_), _) | (_, Some(_)) => Admission::SharedBudget,
+                (None, None) => Admission::Immediate,
             },
             parent: parent_job,
+            parent_address: started_by,
             keeping: match opened.engine.persistence() {
                 crate::session::SessionPersistence::Saved => Keeping::Stored,
                 crate::session::SessionPersistence::Ephemeral => Keeping::MemoryOnly,
@@ -350,11 +370,15 @@ impl Sessions {
             .await
             .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
         tracing::info!(%session, %job, "opened session");
-        Ok(SessionNewResponse {
+        let mut opened = SessionNewResponse {
             session: session_to_wire(session),
             options: added.feed.options(),
             worktree,
-        })
+        };
+        if let Some(cap) = cap {
+            self.hold_to_cap(&mut opened, cap).await?;
+        }
+        Ok(opened)
     }
 
     /// The job writing `session`, a new session's parent (#1714): the one

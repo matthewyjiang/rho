@@ -311,7 +311,8 @@ async fn forward(
 ) {
     /// What woke the forwarder.
     enum Wake {
-        Next(Option<StreamEvent>),
+        /// Boxed: an event is far larger than the other variants.
+        Next(Option<Box<StreamEvent>>),
         Flush(oneshot::Sender<()>),
         Ending,
     }
@@ -343,14 +344,14 @@ async fn forward(
     };
     let published_all = loop {
         let wake = tokio::select! {
-            next = subscription.next() => Wake::Next(next),
+            next = subscription.next() => Wake::Next(next.map(Box::new)),
             Some(done) = flush_requests.recv() => Wake::Flush(done),
             // Never fails: the sender lives as long as `forwarders`.
             _ = ending.wait_for(|ending| *ending) => Wake::Ending,
         };
         match wake {
             Wake::Next(Some(event)) => {
-                if !send_event(event).await {
+                if !send_event(*event).await {
                     return;
                 }
             }
@@ -358,7 +359,7 @@ async fn forward(
             Wake::Flush(done) => {
                 // Whatever was published before the request is taken now.
                 while let Next::Event(event) = subscription.try_next() {
-                    if !send_event(event).await {
+                    if !send_event(*event).await {
                         return;
                     }
                 }
@@ -371,7 +372,7 @@ async fn forward(
         loop {
             match subscription.try_next() {
                 Next::Event(event) => {
-                    if !send_event(event).await {
+                    if !send_event(*event).await {
                         return;
                     }
                 }

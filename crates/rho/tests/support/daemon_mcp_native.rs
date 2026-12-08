@@ -22,6 +22,8 @@ use crate::sessions::{settled_job, Follower, REPLY};
 
 #[path = "daemon_mcp_native_depth.rs"]
 mod depth;
+#[path = "daemon_mcp_native_mesh.rs"]
+mod mesh;
 #[path = "daemon_mcp_native_reports.rs"]
 mod reports;
 

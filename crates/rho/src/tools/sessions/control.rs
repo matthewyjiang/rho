@@ -1,6 +1,7 @@
 //! The `sessions` tool's control actions (#1714): `list`, `new`, `prompt`,
-//! `steer`, `cancel`, `wait`, and `read` of a session the daemon hosts, and
-//! `answer` to a question a session this one started asks. A thin adapter
+//! `steer`, `cancel`, `wait`, and `read` of a session the daemon hosts, or
+//! a linked machine's daemon does, and `answer` to a question a session
+//! this one started asks. A thin adapter
 //! over the session-control core (`app::session_control`), which `rho mcp
 //! serve` adapts too, so both answer the same call the same way under one
 //! policy. Its `answer` answers as this session, which the daemon holds to
@@ -15,7 +16,9 @@
 //! and the text sent. Watching calls ask for the read of the session store
 //! that searching history asks for, since they show other sessions'
 //! transcripts. The core reaches only a daemon already running: a tool call
-//! never starts one.
+//! never starts one. An approval of a call on another machine names it: a
+//! session by its qualified id, `<machine>:<id>`, and a workspace as
+//! `@<machine>:<path>`.
 
 use std::{
     collections::BTreeMap,
@@ -36,7 +39,7 @@ use crate::{
     app::{
         peer_sessions::PeerInbox,
         session_control::{
-            Action, Caller, ControlError, Limits, Reach, SessionControl, Target,
+            ActedOn, Action, Caller, ControlError, Limits, Reach, SessionControl,
             DAEMON_MAX_SESSIONS,
         },
     },
@@ -68,6 +71,7 @@ impl Call {
         let named = |key| self.arguments.get(key).and_then(Value::as_str);
         metadata(
             self.action,
+            named("machine"),
             named("session"),
             named("workspace").map(Path::new),
         )
@@ -138,23 +142,26 @@ pub(super) async fn prepare<'a>(
         .check(&caller, action, arguments)
         .await
         .map_err(tool_error)?;
+    // Another machine's daemon tells this one of no turn yet.
+    let told = told && !checked.remote();
     let source = CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME);
-    let (capability, metadata) = match checked.target() {
+    let (capability, metadata) = match checked.acted_on() {
         None => {
             let root = root
                 .clone()
                 .map_err(|message| ToolError::new(ToolErrorKind::Execution, message))?;
             (
                 CapabilityRequest::read_path(root, PathScope::UnrestrictedFilesystem, source),
-                metadata(action, None, None),
+                metadata(action, None, None, None),
             )
         }
-        Some(target) => (
-            CapabilityRequest::session_control(capability_target(target)?, source),
+        Some(acted_on) => (
+            CapabilityRequest::session_control(capability_target(acted_on)?, source),
             metadata(
                 action,
-                target.session.as_ref().map(SessionId::as_str),
-                Some(&target.workspace),
+                acted_on.machine.as_deref(),
+                acted_on.session.as_ref().map(SessionId::as_str),
+                Some(&acted_on.workspace),
             ),
         ),
     };
@@ -401,15 +408,22 @@ fn inline_refs(value: &mut Value, defs: &Value) {
     }
 }
 
-/// The capability target an approval names for `target`.
-fn capability_target(target: &Target) -> Result<SessionControlTarget, ToolError> {
-    let Some(session) = &target.session else {
+/// The capability target an approval names for `acted_on`, its workspace
+/// named `@<machine>:<path>` on another machine: a relative path on every
+/// system, whatever the machine's name, so a hook or classifier never takes
+/// it for a folder of this machine's.
+fn capability_target(acted_on: &ActedOn) -> Result<SessionControlTarget, ToolError> {
+    let workspace = match &acted_on.machine {
+        Some(machine) => PathBuf::from(format!("@{machine}:{}", acted_on.workspace.display())),
+        None => acted_on.workspace.clone(),
+    };
+    let Some(session) = &acted_on.session else {
         return Ok(SessionControlTarget::start(
-            &target.workspace,
-            target.text.clone().unwrap_or_default(),
+            workspace,
+            acted_on.text.clone().unwrap_or_default(),
         ));
     };
-    let action = match target.action {
+    let action = match acted_on.action {
         Action::Prompt => SessionControlAction::Prompt,
         Action::Steer => SessionControlAction::Steer,
         Action::Cancel => SessionControlAction::Cancel,
@@ -420,27 +434,34 @@ fn capability_target(target: &Target) -> Result<SessionControlTarget, ToolError>
     };
     let session = rho_sdk::SessionId::from_string(session.as_str())
         .map_err(|_| ToolError::new(ToolErrorKind::InvalidArguments, "the session id is empty"))?;
-    let on = SessionControlTarget::on(action, session, &target.workspace);
-    Ok(match &target.text {
+    let on = SessionControlTarget::on(action, session, workspace);
+    Ok(match &acted_on.text {
         Some(text) => on.with_text(text),
         None => on,
     })
 }
 
 /// What a call of `action` shows: a read for one that watches; for one
-/// that acts, the session it acts on and that session's workspace, when
-/// known.
-fn metadata(action: Action, session: Option<&str>, workspace: Option<&Path>) -> ToolMetadata {
+/// that acts, the session it acts on, and that session's workspace when
+/// known on this machine, or the linked machine it starts one on.
+fn metadata(
+    action: Action,
+    machine: Option<&str>,
+    session: Option<&str>,
+    workspace: Option<&Path>,
+) -> ToolMetadata {
     if action.needs() == Access::Read {
         return ToolMetadata::new().operation(OperationKind::Read);
     }
     let mut metadata = ToolMetadata::new()
         .operation(OperationKind::Other(CONTROL_OPERATION.into()))
-        .command_summary(match session {
-            Some(session) => format!("{} session {session}", action.name()),
-            None => format!("{} session", action.name()),
+        .command_summary(match (session, machine) {
+            (Some(session), _) => format!("{} session {session}", action.name()),
+            (None, Some(machine)) => format!("{} session on {machine}", action.name()),
+            (None, None) => format!("{} session", action.name()),
         });
-    if let Some(workspace) = workspace {
+    // Another machine's path is none of this one's.
+    if let (Some(workspace), None) = (workspace, machine) {
         metadata = metadata.affected_path(workspace);
     }
     metadata
@@ -455,6 +476,7 @@ fn tool_error(error: ControlError) -> ToolError {
         | ControlError::UnknownSession(_)
         | ControlError::NotSteerable(_)
         | ControlError::PeerConversationLimit { .. }
+        | ControlError::Machine(_)
         | ControlError::Daemon(_) => ToolErrorKind::Execution,
     };
     ToolError::new(kind, error.to_string())

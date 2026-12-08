@@ -242,10 +242,10 @@ impl Subscription {
     /// The next event already published, without waiting.
     pub(crate) fn try_next(&mut self) -> Next {
         if let Some(event) = self.replay.next() {
-            return Next::Event(event);
+            return Next::Event(Box::new(event));
         }
         match self.events.try_recv() {
-            Ok(event) => Next::Event(event),
+            Ok(event) => Next::Event(Box::new(event)),
             Err(TryRecvError::Empty) => Next::Empty,
             Err(TryRecvError::Disconnected) => Next::Ended,
         }
@@ -261,7 +261,8 @@ impl Subscription {
 
 /// What [`Subscription::try_next`] found.
 pub(crate) enum Next {
-    Event(StreamEvent),
+    /// Boxed: an event is far larger than the other variants.
+    Event(Box<StreamEvent>),
     /// Nothing published yet; the publisher may still publish.
     Empty,
     /// The publisher is gone and every event it published was taken.

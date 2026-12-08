@@ -24,10 +24,10 @@ use super::{
     },
     being_deleted, ended_early,
     engine::Engine,
-    grant, marks,
+    grant, marks, mode_cap,
     peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
-    reopen, stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
+    stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
     Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
@@ -162,18 +162,19 @@ impl Sessions {
         } else {
             marks::Sender::SessionControl
         };
-        // Only session control names a sender: a person's prompt is theirs,
-        // whatever it says.
-        let from = match sender {
-            marks::Sender::SessionControl => from,
-            marks::Sender::Person => None,
-        };
         // The session whose turn sends the prompt, whose hops it may count
-        // (see `peer_hops`).
-        let prompter = from
+        // (see `peer_hops`). Only session control names one: a person's
+        // prompt is theirs, whatever it says.
+        let prompter = match (sender, limit) {
+            (marks::Sender::Person, _) => None,
+            (marks::Sender::SessionControl, limit) => self.prompter(limit, from),
+        };
+        let mut written_by = prompter
             .as_ref()
-            .and_then(|from| reopen::parse_session(from).ok());
-        let mut written_by = from.and_then(|from| self.sent_by(from));
+            .and_then(|prompter| self.written_by(prompter, limit));
+        // The most permissive mode the prompter's grant lets a session it
+        // prompts run in, as a linked machine's line carries.
+        let cap = with.grant.scope.max_mode;
         // Refused before a turn starts, rather than failing it.
         let attaches = params
             .content
@@ -188,6 +189,9 @@ impl Sessions {
                     |session, turn| {
                         if let Some(limit) = limit {
                             limit.admits_turn(session, turn)?;
+                        }
+                        if let Some(cap) = cap {
+                            mode_cap::refuse_above(session, turn, cap)?;
                         }
                         if attaches {
                             session.require(SessionCapability::Attachments)?;
@@ -206,9 +210,9 @@ impl Sessions {
                         let timeout = params.timeout_ms.map(TurnLimit::starting_now);
                         let entered =
                             self.start_turn(session, turn, &with, key.clone(), timeout)?;
-                        if let Entered::Started(_) = &entered {
+                        if let Entered::Started(started) = &entered {
                             session.show_until_titled(&params.content);
-                            tally.record(&self.jobs, session);
+                            tally.record(&self.jobs, session, &started.id);
                         }
                         Ok(entered)
                     },

@@ -22,7 +22,7 @@
 
 mod linked;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use rho_protocol::{
     Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshGrantGetParams,
@@ -30,7 +30,7 @@ use rho_protocol::{
     MeshLinkCodeParams, MeshLinkCodeResponse, MeshLinkParams, MeshLinkResponse, MeshListParams,
     MeshListResponse, MeshListenParams, MeshListenResponse, MeshPingParams, MeshPingResponse,
     MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
-    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError,
+    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress, SessionId,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -50,9 +50,11 @@ use crate::{
         },
         mcp_server::token_store,
         mesh::{
+            children::RemoteChildren,
             grants,
             identity::{MachineName, ThisMachine},
             link::{self, reported_grant, LinkFailed, Redeeming},
+            reach::{HopCount, MeshReach, RemoteHops},
             store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked},
             supervisor::Links,
         },
@@ -82,9 +84,19 @@ struct ThisDaemon {
 
 impl Mesh {
     /// The mesh of the daemon `this_machine`, whose sessions are
-    /// `sessions`, keeping its links up.
+    /// `sessions`, keeping its links up, and handing session control its
+    /// reach into them ([`MeshReach`]).
     pub(super) fn of(this_machine: ThisMachine, sessions: Arc<Sessions>) -> Self {
         let links = Links::new(this_machine.clone(), Arc::new(load_links_kept));
+        let children = RemoteChildren::load(this_machine.state_dir());
+        sessions.list_remote_children(children.clone());
+        MeshReach {
+            this: this_machine.clone(),
+            links: links.clone(),
+            children,
+            hops: Arc::new(SessionHops(Arc::downgrade(&sessions))),
+        }
+        .serve();
         Self {
             this: Some(ThisDaemon {
                 machine: this_machine,
@@ -369,6 +381,25 @@ impl MeshService for Mesh {
         log_failure(&caller, "keep what a linked machine reported", kept)?;
         tracing::debug!(machine = %peer.name, daemon = %peer.id, "a linked machine reported what this one may do there");
         Ok(MeshGrantReportResponse::default())
+    }
+}
+
+/// The daemon's sessions, as the tripwire on their peer conversations
+/// across machines checks them.
+struct SessionHops(Weak<Sessions>);
+
+impl RemoteHops for SessionHops {
+    fn check(&self, from: &SessionId, to: &SessionAddress) -> Result<Option<HopCount>, String> {
+        let Some(sessions) = self.0.upgrade() else {
+            return Ok(None);
+        };
+        let Ok(from) = rho_sdk::SessionId::from_string(from.as_str()) else {
+            return Ok(None);
+        };
+        let hop = sessions
+            .remote_hop(&from, to)
+            .map_err(|refused| refused.message)?;
+        Ok(hop.map(|hop| -> HopCount { Box::new(move || sessions.count_remote_hop(&hop)) }))
     }
 }
 

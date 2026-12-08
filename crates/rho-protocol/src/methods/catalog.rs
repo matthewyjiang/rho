@@ -203,14 +203,91 @@ pub struct SessionListDetailedResponse {
     /// absent on the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+    /// On the first page only: the sessions this daemon's sessions started
+    /// on linked machines through session control, as this daemon last
+    /// heard of them, whether or not those machines are reachable now, so a
+    /// client folds each under the session that started it. Only those
+    /// whose starting session works in [`SessionListParams::cwd`], when the
+    /// list names one. Empty from a daemon that does not name
+    /// [`super::DaemonFeature::Mesh`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): list another machine's sessions in SessionListDetailedResponse::sessions, named by SessionAddress, and remove remote.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote: Vec<RemoteSessionSummary>,
 }
 
 impl SessionListDetailedResponse {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but [`Self::remote`], which
+    /// [`Self::with_remote`] sets.
     pub fn new(sessions: Vec<DetailedSessionSummary>, next_cursor: Option<String>) -> Self {
         Self {
             sessions,
             next_cursor,
+            remote: Vec::new(),
+        }
+    }
+
+    /// It, listing `remote` ([`Self::remote`]).
+    #[must_use]
+    pub fn with_remote(self, remote: Vec<RemoteSessionSummary>) -> Self {
+        Self { remote, ..self }
+    }
+}
+
+/// A session of a linked machine that a session of this daemon started
+/// through session control, as [`SessionListDetailedResponse::remote`]
+/// lists it: what this daemon last heard of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RemoteSessionSummary {
+    /// The session, on its machine.
+    pub address: super::SessionAddress,
+    /// What this machine calls that machine, as when it last heard of the
+    /// session.
+    pub machine: String,
+    /// The session of this daemon that started it.
+    pub parent: SessionId,
+    /// Its workspace on its machine, as it was started in.
+    pub cwd: PathBuf,
+    /// Its title, as last heard; absent until this daemon heard one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its job's state, as last heard; absent until this daemon heard one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<super::JobState>,
+    /// Unix time, in seconds, when this daemon last heard of it.
+    pub updated_at: u64,
+}
+
+impl RemoteSessionSummary {
+    /// Session `address`, of the machine this one calls `machine`, which
+    /// `parent` started in `cwd`, last heard of at `updated_at`, with no
+    /// title or state heard yet.
+    pub fn new(
+        address: super::SessionAddress,
+        machine: impl Into<String>,
+        parent: SessionId,
+        cwd: PathBuf,
+        updated_at: u64,
+    ) -> Self {
+        Self {
+            address,
+            machine: machine.into(),
+            parent,
+            cwd,
+            title: None,
+            state: None,
+            updated_at,
+        }
+    }
+
+    /// It, titled `title` and in `state`, as last heard.
+    #[must_use]
+    pub fn heard(self, title: Option<String>, state: Option<super::JobState>) -> Self {
+        Self {
+            title,
+            state,
+            ..self
         }
     }
 }
@@ -244,6 +321,14 @@ pub struct DetailedSessionSummary {
     /// A client treats a parent it cannot find as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionId>,
+    /// The session of another machine that started this one through
+    /// session control, as its job keeps it
+    /// ([`super::JobSummary::parent_address`]); `parent` is then absent.
+    /// Absent for a session no job of the daemon runs.
+    ///
+    /// NEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_address: Option<super::SessionAddress>,
     /// How the person has marked the session ([`super::SESSION_MARK`]);
     /// absent while it has no mark, and from a daemon that keeps none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,9 +359,20 @@ impl DetailedSessionSummary {
             summary,
             agent,
             parent,
+            parent_address: None,
             mark,
             engine: None,
             seen: super::SessionSeen::default(),
+        }
+    }
+
+    /// It, started by `parent`, a session of another machine
+    /// ([`Self::parent_address`]).
+    #[must_use]
+    pub fn with_parent_address(self, parent: Option<super::SessionAddress>) -> Self {
+        Self {
+            parent_address: parent,
+            ..self
         }
     }
 

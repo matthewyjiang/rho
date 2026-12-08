@@ -8,15 +8,19 @@ use std::path::Path;
 
 use rho_protocol::{ErrorCode, RpcError, SessionId};
 
-use super::{hold::Hold, reopen::parse_session, LoadedSession, Sessions, TurnSlot};
+use super::{mode_cap, reopen::parse_session, LoadedSession, Sessions, TurnSlot};
 use crate::{
-    caller_context::{Access, CallerContext, Scope, Workspaces},
+    app::mesh::addressed::Addressed,
+    caller_context::{Access, CallerContext, ModeCap, Scope, Workspaces},
     permission::PermissionMode,
 };
 
 /// The most a linked machine's call may reach.
 #[derive(Clone, Debug)]
 pub(in crate::app::daemon_host) struct SessionLimit {
+    /// The linked machine's daemon, which the sessions it starts or
+    /// prompts carry as their origin.
+    pub(in crate::app::daemon_host) peer: rho_protocol::DaemonId,
     /// What this machine calls the linked machine, for the refusal.
     pub(in crate::app::daemon_host) machine: String,
     /// The method the linked machine called, for the refusal.
@@ -25,26 +29,28 @@ pub(in crate::app::daemon_host) struct SessionLimit {
     pub(in crate::app::daemon_host) max_mode: PermissionMode,
     /// The canonical folders a session it drives must work in.
     pub(in crate::app::daemon_host) workspaces: Workspaces,
+    /// The session of the linked machine whose turn sends a prompt or
+    /// steer, as its call names it ([`rho_protocol::SessionPromptQuery::from_address`]),
+    /// checked to be that machine's; `None` for any other call.
+    pub(in crate::app::daemon_host) sender: Option<Addressed>,
 }
 
 impl SessionLimit {
     /// The most a session the linked machine starts or prompts may do
     /// through session control: a session-control child's, one level
-    /// deep, reaching the limit's folders alone, so the sessions it starts
-    /// in turn stay in them too.
+    /// deep, reaching the limit's folders alone, in no more permissive a
+    /// mode than the limit's, and on this machine only, stamped with the
+    /// linked machine as its origin, so the sessions it starts in turn
+    /// stay within all of them too and never reach a third machine.
     pub(in crate::app::daemon_host) fn grant(&self) -> CallerContext {
         CallerContext {
             depth: 1,
             scope: Scope {
-                access: Access::Write,
-                workspaces: self.workspaces.clone(),
+                origin: Some(self.peer.clone()),
+                max_mode: Some(ModeCap(self.max_mode)),
+                ..Scope::of(Access::Write, self.workspaces.clone())
             },
         }
-    }
-
-    /// Whether `mode` is one the limit lets a session it drives run in.
-    pub(in crate::app::daemon_host) fn allows_mode(&self, mode: PermissionMode) -> bool {
-        mode.restrictiveness_rank() <= self.max_mode.restrictiveness_rank()
     }
 
     /// The refusal of what the linked machine asked, for `why`.
@@ -86,19 +92,9 @@ impl SessionLimit {
         for added in &options.added_dirs {
             self.reach(added)?;
         }
-        let current = options.permission_mode.current;
-        match PermissionMode::try_from(current) {
-            Ok(mode) if self.allows_mode(mode) => Ok(()),
-            Ok(mode) => Err(self.refused(format!(
-                "session {} runs in {}, more permissive than the {} this machine allows it",
-                session.id,
-                mode.as_str(),
-                self.max_mode.as_str()
-            ))),
-            Err(_) => Err(self.refused(format!(
-                "session {} runs in a permission mode this rho does not know",
-                session.id
-            ))),
+        match mode_cap::above_cap(session, ModeCap(self.max_mode), "this machine") {
+            Some(why) => Err(self.refused(why)),
+            None => Ok(()),
         }
     }
 
@@ -112,16 +108,7 @@ impl SessionLimit {
         turn: &TurnSlot,
     ) -> Result<(), RpcError> {
         self.admits(session)?;
-        match turn.hold {
-            Some(Hold::Configuring(_)) => Err(RpcError::new(
-                ErrorCode::SessionBusy,
-                format!(
-                    "a change to session {}'s settings is under way; prompt again once it is applied",
-                    session.id
-                ),
-            )),
-            Some(Hold::Deleting) | None => Ok(()),
-        }
+        mode_cap::settled_mode(session, turn)
     }
 }
 

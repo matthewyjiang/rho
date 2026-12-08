@@ -14,6 +14,7 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         state,
         workspace: PathBuf::from("/work"),
         parent: None,
+        parent_address: None,
         grant: None,
         grant_limit: None,
         session: None,

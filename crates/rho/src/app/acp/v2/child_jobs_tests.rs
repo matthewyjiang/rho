@@ -14,6 +14,7 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         state,
         workspace: PathBuf::from("/work"),
         parent: None,
+        parent_address: None,
         session: Some(wire::SessionId::new(session)),
         run: None,
         workflow_run: None,

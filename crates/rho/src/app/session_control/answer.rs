@@ -13,14 +13,18 @@
 //! any session its grant may drive, which the check already held it to, as
 //! it does for a prompt or a steer. The daemon checks that the answers fit
 //! the questions either way.
+//!
+//! On another machine the call goes to its daemon, which takes a calling
+//! session's answer only for a session that session started there, and an
+//! outside agent's only for a session this machine started there.
 
 use rho_protocol::{
     methods::{SessionAnswerQuestion, SessionAnswerQuestionByAgent},
-    ClientError, ErrorCode, InputRequestId, QuestionAnswer, QuestionAsk,
-    SessionAnswerQuestionByAgentParams, SessionAnswerQuestionParams, SessionId,
+    ErrorCode, InputRequestId, QuestionAnswer, QuestionAsk, SessionAnswerQuestionByAgentParams,
+    SessionAnswerQuestionParams, SessionId,
 };
 
-use super::{AnswerResult, Caller, ControlError, DaemonError, SessionControl};
+use super::{error_code, router::Routed, AnswerResult, Caller, ControlError, SessionControl};
 use crate::app::question_choices::choice_value;
 
 /// Who answers a question through the core.
@@ -82,47 +86,45 @@ pub(super) fn by_choice_values(answer: QuestionAnswer, question: &QuestionAsk) -
 }
 
 impl SessionControl {
-    /// Hands `answer` to question `request` of `session`, as `by`'s. An
-    /// answer that lost, to a person's or the timeout's, or to a request
-    /// the turn withdrew, says the question is not open.
+    /// Hands `answer` to question `request` of the session `at` names, as
+    /// `by`'s. An answer that lost, to a person's or the timeout's, or to a
+    /// request the turn withdrew, says the question is not open.
     pub(super) async fn answer(
         &self,
-        session: SessionId,
+        caller: &Caller,
+        at: &Routed,
         request: InputRequestId,
         answer: QuestionAnswer,
         by: Answerer,
     ) -> Result<AnswerResult, ControlError> {
+        let reached = self.reached(caller, &at.target)?;
+        let asking = at.session.clone();
         let answered = match by {
-            Answerer::Session(by) => self
-                .daemon
+            Answerer::Session(by) => reached
                 .request::<SessionAnswerQuestion>(&SessionAnswerQuestionParams {
-                    session: session.clone(),
+                    session: asking,
                     request,
                     answer,
                     by,
                 })
                 .await
                 .map(drop),
-            Answerer::Outside => {
-                self.daemon
-                    .request::<SessionAnswerQuestionByAgent>(
-                        &SessionAnswerQuestionByAgentParams::new(session.clone(), request, answer),
-                    )
-                    .await
-                    .map(drop)
-            }
+            Answerer::Outside => reached
+                .request::<SessionAnswerQuestionByAgent>(&SessionAnswerQuestionByAgentParams::new(
+                    asking, request, answer,
+                ))
+                .await
+                .map(drop),
         };
-        let code = match &answered {
-            Err(DaemonError::Request(ClientError::Rpc { error, .. })) => error.error_code(),
-            _ => None,
-        };
+        let session = at.shown();
+        let code = answered.as_ref().err().and_then(error_code);
         match (answered, code) {
             (Ok(()), _) => Ok(AnswerResult { session }),
             (Err(_), Some(ErrorCode::InputNotOpen)) => Err(not_open(&session, request)),
             (Err(_), Some(ErrorCode::MethodNotFound)) => Err(ControlError::Invalid(
                 "the rho daemon on this machine predates answering a question here; upgrade rho and restart its daemon".into(),
             )),
-            (Err(error), _) => Err(error.into()),
+            (Err(error), _) => Err(error),
         }
     }
 }

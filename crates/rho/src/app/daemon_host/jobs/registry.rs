@@ -521,6 +521,34 @@ impl JobRegistry {
         acts_on_sessions(&jobs, &starter.id).map(|()| by)
     }
 
+    /// Refuses a linked machine's session `by`'s answer to a question of the
+    /// session whose turns job `asking` runs, unless `by` started that
+    /// session ([`JobRecord::parent_address`]): a linked machine answers
+    /// only the questions of the sessions its own sessions started here.
+    pub(in crate::app::daemon_host) fn may_answer_from(
+        &self,
+        asking: &JobId,
+        by: &Addressed,
+    ) -> Result<(), AnswerRefused> {
+        let jobs = self.lock();
+        match jobs.get(asking) {
+            Some(record) if record.parent_address.as_ref() == Some(by) => Ok(()),
+            Some(_) | None => Err(AnswerRefused::NotStarter),
+        }
+    }
+
+    /// Whether a session of linked machine `machine` started the session
+    /// job `id` runs.
+    pub(in crate::app::daemon_host) fn started_from(
+        &self,
+        id: &JobId,
+        machine: &rho_protocol::DaemonId,
+    ) -> bool {
+        self.lock().get(id).is_some_and(|record| {
+            matches!(&record.parent_address, Some(Addressed::There(address)) if address.machine == *machine)
+        })
+    }
+
     /// Refuses unless the grant job `job` runs under ([`Self::runs_under`])
     /// may act on sessions, as a session holding a question passed up to
     /// it takes to answer it or to be passed it (see
@@ -907,6 +935,7 @@ pub(in crate::app::daemon_host) use hops::PeerHops;
 
 #[path = "registry_seen.rs"]
 mod seen;
+pub(in crate::app::daemon_host) use seen::JobListing;
 
 #[path = "registry_starter.rs"]
 mod starter;

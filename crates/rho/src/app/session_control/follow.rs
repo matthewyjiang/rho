@@ -10,6 +10,11 @@
 //! settling or a new request for a person, and why the daemon ended the
 //! follow. `wait` is a follow until its first news or its deadline; `rho mcp
 //! serve`'s webhook watches keep one for as long as they watch.
+//!
+//! A linked machine's session is observed on the link's one connection,
+//! through the route its notifications take there
+//! (`crate::app::mesh::routes`), which one observer of a session holds at
+//! a time.
 
 use std::time::Duration;
 
@@ -24,11 +29,18 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     params::{format_cursor, WaitResult},
+    router::{within_timeout, MachineError, Reached, PEER_TIMEOUT},
     transcript::Transcript,
     ControlError,
 };
 use crate::{
-    app::daemon_cli::{self, Reach},
+    app::{
+        daemon_cli::{self, Reach},
+        mesh::{
+            routes::{Busy, Route},
+            supervisor::PeerLink,
+        },
+    },
     daemon::{ConnectAs, Connection},
 };
 
@@ -42,6 +54,36 @@ pub(crate) enum Connect {
     Restarted,
 }
 
+/// Where an observation reads its session.
+pub(super) enum Via {
+    /// A connection of its own to this machine's daemon.
+    Own(Connect),
+    /// Linked machine `machine`'s live connection.
+    Link { machine: String, link: PeerLink },
+}
+
+impl Via {
+    /// The observation of a session of `reached`, as this core reaches its
+    /// own daemon with `reach`.
+    pub(super) fn of(reached: &Reached<'_>, reach: Reach) -> Self {
+        match reached {
+            Reached::Local(_) => Self::Own(Connect::Reach(reach)),
+            Reached::Peer { machine, link, .. } => Self::Link {
+                machine: machine.name.clone(),
+                link: link.clone(),
+            },
+        }
+    }
+}
+
+/// The connection an observation reads.
+enum Observer {
+    /// Boxed: a connection is far larger than a link's route.
+    Own(Box<Connection>),
+    /// The session's route on a link's connection.
+    Link(Route),
+}
+
 /// What the connection read next for the observed session.
 enum Notice {
     Event(Seq, SessionEvent),
@@ -53,30 +95,49 @@ enum Notice {
 
 /// An observation of one session, on its own connection.
 struct Attached {
-    connection: Connection,
+    observer: Observer,
     session: SessionId,
     response: SessionAttachResponse,
 }
 
 impl Attached {
     async fn open(
-        connect: Connect,
+        via: Via,
         session: &SessionId,
         after: Option<Cursor>,
     ) -> Result<Self, ControlError> {
-        let connection = match connect {
-            Connect::Reach(reach) => daemon_cli::connect_with(reach, ConnectAs::Agent).await?,
-            Connect::Restarted => daemon_cli::connect_restarted(ConnectAs::Agent).await?,
+        let params = SessionObserveParams {
+            session: session.clone(),
+            after,
         };
-        let response = connection
-            .client
-            .request::<SessionObserve>(&SessionObserveParams {
-                session: session.clone(),
-                after,
-            })
-            .await?;
+        let (observer, response) = match via {
+            Via::Own(connect) => {
+                let connection = match connect {
+                    Connect::Reach(reach) => {
+                        daemon_cli::connect_with(reach, ConnectAs::Agent).await?
+                    }
+                    Connect::Restarted => daemon_cli::connect_restarted(ConnectAs::Agent).await?,
+                };
+                let response = connection.client.request::<SessionObserve>(&params).await?;
+                (Observer::Own(Box::new(connection)), response)
+            }
+            Via::Link { machine, link } => {
+                let route = link
+                    .routes
+                    .observe(&link.client, session, PEER_TIMEOUT)
+                    .await
+                    .map_err(|Busy| MachineError::Busy {
+                        machine: machine.clone(),
+                        session: session.clone(),
+                    })?;
+                let response =
+                    within_timeout(&machine, link.client.request::<SessionObserve>(&params))
+                        .await??;
+                (Observer::Link(route), response)
+            }
+        };
         Ok(Self {
-            connection,
+            observer,
             session: session.clone(),
             response,
         })
@@ -84,9 +145,15 @@ impl Attached {
 
     /// What the connection reads next of the session.
     async fn next(&mut self) -> Notice {
-        let notifications: &mut Notifications = &mut self.connection.notifications;
         loop {
-            match notifications.recv().await {
+            let notification = match &mut self.observer {
+                Observer::Own(connection) => {
+                    let notifications: &mut Notifications = &mut connection.notifications;
+                    notifications.recv().await
+                }
+                Observer::Link(route) => route.recv().await,
+            };
+            match notification {
                 Some(DaemonNotification::SessionEvent(params))
                     if params.session == self.session =>
                 {
@@ -103,14 +170,17 @@ impl Attached {
         }
     }
 
-    /// Detaches. The connection closes when this drops either way; asking
-    /// first lets the daemon drop the subscription at once.
+    /// Detaches. Its own connection closes when this drops either way;
+    /// asking first lets the daemon drop the subscription at once. A
+    /// link's route detaches as it drops.
     async fn detach(self) {
-        let _ = self
-            .connection
+        let Observer::Own(connection) = self.observer else {
+            return;
+        };
+        let _ = connection
             .client
             .request::<SessionDetach>(&SessionDetachParams {
-                session: self.session,
+                session: self.session.clone(),
             })
             .await;
     }
@@ -118,8 +188,8 @@ impl Attached {
 
 /// The session's transcript as text: its saved turns, then the turn in
 /// progress.
-pub(super) async fn transcript(reach: Reach, session: &SessionId) -> Result<String, ControlError> {
-    let mut attached = Attached::open(Connect::Reach(reach), session, None).await?;
+pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, ControlError> {
+    let mut attached = Attached::open(via, session, None).await?;
     let mut transcript = Transcript::default();
     for _ in 0..attached.response.replay_events {
         match attached.next().await {
@@ -135,7 +205,7 @@ pub(super) async fn transcript(reach: Reach, session: &SessionId) -> Result<Stri
 /// Follows the session from `after` until it is done (see [`Watch::done`])
 /// or `timeout` passes, and reports where it is.
 pub(super) async fn wait(
-    reach: Reach,
+    via: Via,
     session: SessionId,
     after: Option<Cursor>,
     timeout: Duration,
@@ -144,7 +214,7 @@ pub(super) async fn wait(
     // The replay arrives at once; the deadline bounds only the wait for
     // live events. A timeout polls `next` before its deadline, so a session
     // done already is reported even with no time to wait.
-    let mut follow = Follow::open(Connect::Reach(reach), session, after).await?;
+    let mut follow = Follow::open(via, session, after).await?;
     let result = match tokio::time::timeout_at(deadline, follow.next()).await {
         Err(_elapsed) => follow.now(),
         Ok(Followed::News(result)) => result,
@@ -216,11 +286,11 @@ impl Follow {
     /// Observes `session` from `after` and reads the replay, so
     /// [`Self::now`] says where the session is.
     pub(super) async fn open(
-        connect: Connect,
+        via: Via,
         session: SessionId,
         after: Option<Cursor>,
     ) -> Result<Self, ControlError> {
-        let mut attached = Attached::open(connect, &session, after.clone()).await?;
+        let mut attached = Attached::open(via, &session, after.clone()).await?;
         let response = &attached.response;
         // A tail resumes the caller's cursor; a reset starts the stream over.
         let resumed = after

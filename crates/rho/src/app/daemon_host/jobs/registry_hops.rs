@@ -35,6 +35,22 @@ impl JobRegistry {
         sent(from_job, to).saturating_add(sent(to_job, from))
     }
 
+    /// The hops job `from`'s session sent `to`, a linked machine's session,
+    /// which counts those sent back on its own machine.
+    pub(in crate::app::daemon_host) fn hops_sent(&self, from: &JobId, to: &Addressed) -> u32 {
+        self.lock()
+            .get(from)
+            .map_or(0, |record| sent_to(record, to))
+    }
+
+    /// The linked machine's session that started job `id`'s session, if
+    /// one did.
+    pub(in crate::app::daemon_host) fn parent_address_of(&self, id: &JobId) -> Option<Addressed> {
+        self.lock()
+            .get(id)
+            .and_then(|record| record.parent_address.clone())
+    }
+
     /// Counts one more hop from job `from`'s session to `to`.
     pub(in crate::app::daemon_host) fn count_hop(&self, from: &JobId, to: &Addressed) {
         let mut jobs = self.lock();

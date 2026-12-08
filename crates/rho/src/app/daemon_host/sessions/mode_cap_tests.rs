@@ -1,11 +1,8 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{ErrorCode, PermissionMode as Wire};
+use rho_protocol::PermissionMode as Wire;
 
-use super::within_cap;
-use crate::{
-    app::daemon_host::sessions::SessionLimit, caller_context::Workspaces,
-    permission::PermissionMode,
-};
+use super::{within_cap, Unoffered};
+use crate::{caller_context::ModeCap, permission::PermissionMode};
 
 /// A case's name, the mode the session opened in, the modes it offers, the
 /// cap, and the mode it is put in, or the refusal.
@@ -14,16 +11,17 @@ type Case = (
     Wire,
     &'static [Wire],
     PermissionMode,
-    Result<Option<Wire>, ErrorCode>,
+    Result<Option<Wire>, Unoffered>,
 );
 
-// Covers: the mode a linked machine's new session is put in so it runs
-// within its grant's cap: left as it opened when within, else the most
-// permissive mode it offers within the cap, and refused when it offers
-// none or runs in a mode this rho cannot rank.
-// Owner: daemon_host::mesh::linked.
+// Covers: the mode a session opened under a grant's mode cap, as a linked
+// machine's and the sessions its line starts are, is put in so it runs
+// within the cap: left as it opened when within, else the most permissive
+// mode it offers within the cap, and refused when it offers none or runs
+// in a mode this rho cannot rank.
+// Owner: daemon_host::sessions::mode_cap.
 #[test]
-fn a_linked_machines_session_is_put_in_the_most_permissive_mode_within_its_cap() {
+fn a_capped_session_is_put_in_the_most_permissive_mode_within_its_cap() {
     const ALL: &[Wire] = &[
         Wire::Plan,
         Wire::Supervised,
@@ -58,7 +56,7 @@ fn a_linked_machines_session_is_put_in_the_most_permissive_mode_within_its_cap()
             Wire::Bypass,
             &[Wire::Auto, Wire::Bypass],
             PermissionMode::Plan,
-            Err(ErrorCode::NotForLinkedMachines),
+            Err(Unoffered),
         ),
         (
             "a mode this rho cannot rank counts as above any cap",
@@ -69,13 +67,7 @@ fn a_linked_machines_session_is_put_in_the_most_permissive_mode_within_its_cap()
         ),
     ];
     for (name, current, available, cap, expected) in cases {
-        let limit = SessionLimit {
-            machine: "mac".to_owned(),
-            call: rho_protocol::methods::SESSION_NEW,
-            max_mode: cap,
-            workspaces: Workspaces::Any,
-        };
-        let got = within_cap(current, available, &limit).map_err(|error| error.error_code());
-        assert_eq!(got, expected.map_err(Some), "{name}");
+        let got = within_cap(current, available, ModeCap(cap));
+        assert_eq!(got, expected, "{name}");
     }
 }

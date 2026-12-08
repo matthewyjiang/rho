@@ -91,6 +91,8 @@ fn limited_to_the_workspace(sandbox: &Sandbox, depth: u32) -> SessionGrant {
         depth,
         access: GrantAccess::Write,
         workspaces: GrantWorkspaces::Only(vec![sandbox.workspace.clone()]),
+        origin: None,
+        max_permission_mode: None,
     }
 }
 
@@ -111,11 +113,15 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
         depth: 0,
         access: GrantAccess::Write,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let prompting = SessionGrant {
         depth: 2,
         access: GrantAccess::Read,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let deeper = limited_to_the_workspace(&sandbox, 2);
     // What the caller's environment claims loses to the grant it names.
@@ -233,12 +239,16 @@ async fn a_session_another_started_is_held_to_its_parents_grant() {
         depth: 0,
         access: GrantAccess::Write,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let held = limited_to_the_workspace(&sandbox, 1);
     let less = SessionGrant {
         depth: 5,
         access: GrantAccess::Read,
         workspaces: GrantWorkspaces::Any,
+        origin: None,
+        max_permission_mode: None,
     };
     let held_and_less = SessionGrant {
         access: GrantAccess::Read,

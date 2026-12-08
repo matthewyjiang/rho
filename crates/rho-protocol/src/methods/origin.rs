@@ -28,6 +28,19 @@ pub enum MessageOrigin {
         /// later renames leave it. Absent while that session had none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        /// The sending session's whole address, when another machine's
+        /// session sent it; `id` is then its id on that machine, and no
+        /// session of this daemon's.
+        ///
+        /// NEXT_MAJOR(rho-protocol): name the sender of MessageOrigin::Session by a SessionAddress and remove address and machine.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        // Boxed, as `machine` is, so the remote sender's names cost the
+        // events of every other message a pointer each.
+        address: Option<Box<super::SessionAddress>>,
+        /// What this machine called the sending session's machine when it
+        /// sent the message, beside `address`; later renames leave it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<Box<str>>,
     },
     /// Rho wrote it, for the reason `notice` names.
     #[non_exhaustive]
@@ -43,7 +56,23 @@ pub enum MessageOrigin {
 impl MessageOrigin {
     /// Session `id` sent the message, titled `title` then, if it had one.
     pub fn session(id: SessionId, title: Option<String>) -> Self {
-        Self::Session { id, title }
+        Self::Session {
+            id,
+            title,
+            address: None,
+            machine: None,
+        }
+    }
+
+    /// Session `address`, of the machine this one calls `machine`, sent
+    /// the message.
+    pub fn remote_session(address: super::SessionAddress, machine: impl Into<String>) -> Self {
+        Self::Session {
+            id: address.session.clone(),
+            title: None,
+            address: Some(Box::new(address)),
+            machine: Some(machine.into().into_boxed_str()),
+        }
     }
 
     /// Rho wrote the message, for the reason `notice` names.
@@ -98,12 +127,40 @@ pub struct SessionPromptQuery {
     /// [`super::DaemonFeature::MessageOrigins`] ignores `from`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<SessionId>,
+    /// The session on another machine whose turn sends the prompt, as
+    /// session control names it when it reaches a linked machine. The
+    /// daemon takes it only from the linked machine it names
+    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
+    /// machine with [`crate::ErrorCode::InvalidParams`], and only from
+    /// such a machine: anyone else's is ignored. It then names the
+    /// message's sender as `from` does, with
+    /// [`MessageOrigin::Session::address`], and the turn owes that session
+    /// the notice of its end. A daemon that does not name
+    /// [`super::DaemonFeature::Mesh`] ignores it.
+    ///
+    /// NEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_address: Option<super::SessionAddress>,
 }
 
 impl SessionPromptQuery {
     /// `params`, from the person.
     pub fn new(params: SessionPromptParams) -> Self {
-        Self { params, from: None }
+        Self {
+            params,
+            from: None,
+            from_address: None,
+        }
+    }
+
+    /// The prompt, sent by `from`, a session of another machine
+    /// ([`Self::from_address`]).
+    #[must_use]
+    pub fn sent_from(self, from: super::SessionAddress) -> Self {
+        Self {
+            from_address: Some(from),
+            ..self
+        }
     }
 
     /// The prompt, sent by session `from` ([`Self::from`]).

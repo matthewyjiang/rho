@@ -11,8 +11,10 @@ use std::{
 };
 
 use anyhow::Context;
-use rho_protocol::{DaemonId, DaemonIdentity};
+use rho_protocol::{DaemonId, DaemonIdentity, SessionAddress};
 use serde::{Deserialize, Serialize};
+
+use super::addressed::Addressed;
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "identity.json";
@@ -124,12 +126,30 @@ impl ThisMachine {
         }
     }
 
+    /// The daemon's state directory, where it keeps its identity.
+    pub(crate) fn state_dir(&self) -> &Path {
+        &self.state_dir
+    }
+
     /// The identity now.
     pub(crate) fn identity(&self) -> DaemonIdentity {
         self.current
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// How this daemon names the session at `address`, which a peer sent:
+    /// an address naming this daemon, as a peer may echo back, is always
+    /// one of its own sessions, never another machine's. `None` for an
+    /// address naming this daemon with an id no session could have.
+    pub(crate) fn addressed(&self, address: SessionAddress) -> Option<Addressed> {
+        if address.machine != self.identity().id {
+            return Some(Addressed::There(address));
+        }
+        rho_sdk::SessionId::from_string(address.session.as_str())
+            .ok()
+            .map(Addressed::Here)
     }
 
     /// Names the machine `name`, keeping its id: saved first, so a rename

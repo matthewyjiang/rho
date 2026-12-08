@@ -120,6 +120,7 @@ mod locate;
 mod marks;
 mod mcp;
 mod mcp_reload;
+mod mode_cap;
 mod new;
 mod next_turn;
 mod observe;
@@ -254,6 +255,9 @@ pub(super) struct Sessions {
     /// The calls each session has yet to take in turn, in the order the
     /// daemon read them (see [`line`]).
     lines: line::Lines,
+    /// The sessions its sessions started on linked machines, once the
+    /// daemon's mesh handed them over ([`Self::list_remote_children`]).
+    remote_children: std::sync::OnceLock<crate::app::mesh::children::RemoteChildren>,
     /// Write-held by a test to hold each change before it joins its
     /// session's queue, as a change slow to get there would be.
     #[cfg(test)]
@@ -726,6 +730,7 @@ impl Sessions {
             index_build: search::IndexBuild::default(),
             push: Arc::default(),
             lines: line::Lines::default(),
+            remote_children: std::sync::OnceLock::new(),
             #[cfg(test)]
             hold_changes: tokio::sync::RwLock::new(()),
         })
