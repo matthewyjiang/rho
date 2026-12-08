@@ -323,7 +323,7 @@ async fn run_foreground(
     })?;
     let identity = crate::app::mesh::identity::load_or_create(
         &paths.state_dir,
-        crate::app::daemon_http::device_pair::machine_name,
+        crate::app::daemon_http::device_pair::host_name,
     )?;
     let bound = match inherited {
         None => daemon::bind(paths, lock)?,
@@ -345,7 +345,7 @@ async fn run_foreground(
         bound.started_at(),
         shutdown.clone(),
         store_environment,
-        identity,
+        crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
     ));
     // Not awaited: a credential store that waits, as a keychain asking to
     // trust a new binary does, must not hold the daemon's start. Until it

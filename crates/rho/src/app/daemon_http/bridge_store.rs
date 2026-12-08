@@ -144,6 +144,11 @@ fn running(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
     Ok(recorded(state_dir)?.filter(|recorded| process_runs(recorded.pid)))
 }
 
+/// Whether a bridge that recorded its store runs on `rho_home`.
+pub(crate) fn runs(rho_home: &Path) -> anyhow::Result<bool> {
+    Ok(running(&crate::daemon::state_dir(rho_home))?.is_some())
+}
+
 /// The store the bridge running on `rho_home` reads its tokens from,
 /// opened, as whatever acts on the bridge's devices must: `rho/device/*`
 /// and push. `None` when no bridge that recorded one runs.

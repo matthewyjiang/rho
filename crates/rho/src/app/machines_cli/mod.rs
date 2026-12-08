@@ -1,0 +1,423 @@
+//! `rho machines`: this machine, the machines linked with it, and the
+//! devices paired with it, in the words of Rho UI's Machines page
+//! (`docs/mesh.md`). Every subcommand asks this rho home's daemon, starting
+//! one when none runs, as a person's frontend: linking, unlinking, changing
+//! what a machine may do and pairing each act for a person.
+
+mod link;
+mod text;
+
+use std::{
+    io::{self, IsTerminal, Write as _},
+    path::PathBuf,
+    time::Duration,
+};
+
+use rho_protocol::{
+    methods::{
+        DeviceList, DevicePair, DeviceRevoke, MeshGrantSet, MeshList, MeshListen, MeshRename,
+        MeshUnlink,
+    },
+    Client, ClientError, DaemonId, Device, DeviceKind, DeviceListParams, DevicePairParams,
+    DeviceRevokeParams, ErrorCode, LinkedMachine, MeshGrantSetParams, MeshListParams,
+    MeshListResponse, MeshListenParams, MeshListenResponse, MeshRenameParams, MeshUnlinkParams,
+    PermissionMode,
+};
+
+use super::daemon_cli::{self, Reach};
+use crate::{cli::MachinesCommand, daemon::ConnectAs};
+use text::{Clock, Listing, Reader};
+
+/// How often a command waiting for another machine or a device to take
+/// its string asks the daemon whether one has.
+//
+// A person watches the wait, so it should end within about a second of
+// the other side; each ask is one read of the credential store.
+const WAIT_POLL: Duration = Duration::from_secs(1);
+
+/// `rho machines`: runs `command`, or lists, as `--json` says.
+pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow::Result<()> {
+    let command = command.unwrap_or(MachinesCommand::List { json });
+    let connection = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
+    let client = &connection.client;
+    let reader = Reader {
+        clock: Clock::local(),
+        home: crate::paths::home_dir(),
+    };
+    match command {
+        MachinesCommand::List { json } => {
+            let listing = listing(client).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&listing)?);
+            } else {
+                print!("{}", text::listing(&listing, &reader));
+            }
+        }
+        MachinesCommand::Show { machine, json } => {
+            let what = format!("show {machine}");
+            let listed = machines(client, &what).await?;
+            let found = linked(&listed, &machine).map_err(|why| could_not_say(&what, &why))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(found)?);
+            } else {
+                print!("{}", text::machine(found, &listed.this_machine, &reader));
+            }
+        }
+        MachinesCommand::Link { target, json, rho } => {
+            link::run(client, &reader, target, json, &rho).await?;
+        }
+        MachinesCommand::Allow {
+            machine,
+            up_to,
+            folders,
+            any_folder,
+            no_sessions,
+        } => {
+            let change = GrantChange {
+                up_to,
+                folders,
+                any_folder,
+                no_sessions,
+            };
+            allow(client, &reader, &machine, change).await?;
+        }
+        MachinesCommand::Unlink { machine, yes } => unlink(client, &machine, yes).await?,
+        MachinesCommand::Pair { name, json } => pair(client, name, json).await?,
+        MachinesCommand::Unpair { device } => unpair(client, &device).await?,
+        MachinesCommand::Rename { name } => {
+            let renamed = client
+                .request::<MeshRename>(&MeshRenameParams::new(name))
+                .await
+                .map_err(|error| could_not("rename this machine", error))?;
+            println!("renamed this machine {}", renamed.this_machine.name);
+        }
+    }
+    Ok(())
+}
+
+/// This machine and the machines linked with it; `could not {what}`
+/// otherwise.
+async fn machines(client: &Client, what: &str) -> anyhow::Result<MeshListResponse> {
+    client
+        .request::<MeshList>(&MeshListParams::default())
+        .await
+        .map_err(|error| could_not(what, error))
+}
+
+/// What `rho machines` lists: this machine, the machines linked with it,
+/// and the devices paired with it, but not the linked machines' own
+/// credentials, which are machines rather than devices.
+async fn listing(client: &Client) -> anyhow::Result<Listing> {
+    let mesh = machines(client, "list machines").await?;
+    let devices = match client
+        .request::<DeviceList>(&DeviceListParams::default())
+        .await
+    {
+        Ok(listed) => Some(listed.devices),
+        // The bridge, which keeps the devices, is not running.
+        Err(ClientError::Rpc { error, .. })
+            if error.error_code() == Some(ErrorCode::BridgeNotSetUp) =>
+        {
+            None
+        }
+        Err(error) => return Err(could_not("list devices", error)),
+    };
+    Ok(Listing {
+        this_machine: mesh.this_machine,
+        url: mesh.url,
+        machines: mesh.machines,
+        devices: devices.map(|devices| {
+            devices
+                .into_iter()
+                .filter(|device| device.kind != Some(DeviceKind::Peer))
+                .collect()
+        }),
+    })
+}
+
+/// The machine linked as `listed` says whose daemon id is `name`, or else
+/// that this machine calls `name`, as the daemon finds one; or why there
+/// is none.
+fn linked<'a>(listed: &'a MeshListResponse, name: &str) -> Result<&'a LinkedMachine, String> {
+    let mut machines = listed.machines.iter();
+    match DaemonId::new(name) {
+        Ok(id) => machines.find(|machine| machine.identity.id == id),
+        Err(_) => machines.find(|machine| machine.name == name),
+    }
+    .ok_or_else(|| {
+        format!(
+            "{name} is not linked with {}; `rho machines` lists the machines that are",
+            listed.this_machine.name
+        )
+    })
+}
+
+/// What `rho machines allow` changes; what it does not name stays.
+struct GrantChange {
+    up_to: Option<PermissionMode>,
+    folders: Vec<PathBuf>,
+    any_folder: bool,
+    no_sessions: bool,
+}
+
+/// `rho machines allow`: changes what `name` may do here, and says what it
+/// may do now.
+async fn allow(
+    client: &Client,
+    reader: &Reader,
+    name: &str,
+    change: GrantChange,
+) -> anyhow::Result<()> {
+    let what = format!("change what {name} may do");
+    let listed = machines(client, &what).await?;
+    let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
+    let mut grant = machine.may_here.clone();
+    grant.sessions = !change.no_sessions;
+    if let Some(mode) = change.up_to {
+        grant.max_permission_mode = mode;
+    }
+    if change.any_folder {
+        grant.folders = None;
+    } else if !change.folders.is_empty() {
+        // The daemon checks each is a folder there, and keeps it canonical.
+        let folders = change
+            .folders
+            .iter()
+            .map(std::path::absolute)
+            .collect::<io::Result<Vec<_>>>()?;
+        grant.folders = Some(folders);
+    }
+    let set = client
+        .request::<MeshGrantSet>(&MeshGrantSetParams::new(
+            machine.identity.id.to_string(),
+            grant,
+        ))
+        .await
+        .map_err(|error| could_not(&what, error))?
+        .grant;
+    println!(
+        "{}",
+        text::grant_sentence(&machine.name, "here", &set, reader.home.as_deref())
+    );
+    Ok(())
+}
+
+/// `rho machines unlink`: forgets `name`, after asking unless `yes`.
+async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
+    let what = format!("unlink {name}");
+    let listed = machines(client, &what).await?;
+    let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
+    let name = &machine.name;
+    if !yes {
+        let question = format!(
+            "unlink {name}? it can no longer start or drive sessions here, and this machine forgets how to reach it [y/N] "
+        );
+        if !confirm(&question).map_err(|why| could_not_say(&what, &why))? {
+            println!("left {name} linked");
+            return Ok(());
+        }
+    }
+    client
+        .request::<MeshUnlink>(&MeshUnlinkParams::new(machine.identity.id.to_string()))
+        .await
+        .map_err(|error| could_not(&what, error))?;
+    println!(
+        "unlinked {name}; {name} lists this machine until you run `rho machines unlink {}` there",
+        listed.this_machine.id
+    );
+    Ok(())
+}
+
+/// Asks `question` at the terminal: whether the person said yes. Without a
+/// terminal to ask at, why not.
+fn confirm(question: &str) -> Result<bool, String> {
+    if !crate::stdio::stdin_is_terminal() || !io::stdout().is_terminal() {
+        return Err("pass --yes to do it without a terminal to ask at".to_owned());
+    }
+    print!("{question}");
+    io::stdout().flush().map_err(|error| error.to_string())?;
+    let mut answer = String::new();
+    io::stdin()
+        .read_line(&mut answer)
+        .map_err(|error| error.to_string())?;
+    let answer = answer.trim();
+    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
+}
+
+/// `rho machines pair`: has this machine listen, mints a device's pairing
+/// string, and waits for the device to take it, unless `json`.
+async fn pair(client: &Client, name: Option<String>, json: bool) -> anyhow::Result<()> {
+    let what = "pair a device";
+    listen(client, what).await?;
+    let before = devices(client)
+        .await
+        .map_err(|error| could_not(what, error))?;
+    let params = name
+        .clone()
+        .map_or_else(DevicePairParams::unnamed, DevicePairParams::named);
+    let paired = client
+        .request::<DevicePair>(&params)
+        .await
+        .map_err(|error| could_not(what, error))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&paired)?);
+        return Ok(());
+    }
+    let until = Clock::local().moment(paired.expires_at);
+    eprintln!(
+        "scan it in Rho on the phone, or paste the string there; it works once, until {until}"
+    );
+    if io::stdout().is_terminal() {
+        if let Some(code) = qr(&paired.pairing) {
+            println!("{code}");
+        }
+    }
+    println!("{}", paired.pairing);
+    eprintln!("waiting for a device… (Ctrl+C stops waiting; the string stays good until {until})");
+    let device = wait_for(
+        paired.expires_at,
+        &format!("could not {what}: no device took the string before it expired; run `rho machines pair` again"),
+        async || {
+            let now = devices(client)
+                .await
+                .map_err(|error| could_not(what, error))?;
+            Ok(newly_paired(&before, &now, name.as_deref()).cloned())
+        },
+    )
+    .await?;
+    let platform = device
+        .platform
+        .as_deref()
+        .map(|platform| format!(" ({platform})"))
+        .unwrap_or_default();
+    println!("paired {}{platform}", device.name);
+    Ok(())
+}
+
+/// Asks `poll` every [`WAIT_POLL`] until it finds what is waited for, or
+/// else, once Unix second `expires_at` passes, fails with `expired`.
+async fn wait_for<T>(
+    expires_at: u64,
+    expired: &str,
+    mut poll: impl AsyncFnMut() -> anyhow::Result<Option<T>>,
+) -> anyhow::Result<T> {
+    loop {
+        tokio::time::sleep(WAIT_POLL).await;
+        if let Some(found) = poll().await? {
+            return Ok(found);
+        }
+        if Clock::local().now > expires_at {
+            anyhow::bail!("{expired}");
+        }
+    }
+}
+
+/// The devices paired now.
+async fn devices(client: &Client) -> Result<Vec<Device>, ClientError> {
+    Ok(client
+        .request::<DeviceList>(&DeviceListParams::default())
+        .await?
+        .devices)
+}
+
+/// The device that paired between `before` and `now`: one named `name`,
+/// paired again, or else one that was not there.
+fn newly_paired<'a>(
+    before: &[Device],
+    now: &'a [Device],
+    name: Option<&str>,
+) -> Option<&'a Device> {
+    now.iter().find(|device| {
+        let earlier = before.iter().find(|old| old.name == device.name);
+        match (name, earlier) {
+            (Some(name), Some(earlier)) => {
+                device.name == name && device.paired_at > earlier.paired_at
+            }
+            (Some(name), None) => device.name == name,
+            (None, earlier) => earlier.is_none() && device.kind != Some(DeviceKind::Peer),
+        }
+    })
+}
+
+/// `rho machines unpair`: unpairs `device`, but not a linked machine,
+/// whose credential the device list also holds, as unlinking does.
+//
+// The daemon refuses that itself once peer tokens are kept apart
+// (rho-3a(b)); this check can go then.
+async fn unpair(client: &Client, device: &str) -> anyhow::Result<()> {
+    let what = format!("unpair {device}");
+    let paired = devices(client)
+        .await
+        .map_err(|error| could_not(&what, error))?;
+    if paired
+        .iter()
+        .any(|paired| paired.name == device && paired.kind == Some(DeviceKind::Peer))
+    {
+        return Err(could_not_say(
+            &what,
+            &format!(
+                "{device} is a linked machine, not a device; unlink it with `rho machines unlink`"
+            ),
+        ));
+    }
+    let revoked = client
+        .request::<DeviceRevoke>(&DeviceRevokeParams::new(device))
+        .await
+        .map_err(|error| could_not(&what, error))?;
+    if !revoked.revoked {
+        anyhow::bail!(
+            "could not {what}: no device of that name is paired; `rho machines` lists the devices that are"
+        );
+    }
+    println!("unpaired {device}");
+    Ok(())
+}
+
+/// Has this machine listen for other machines and devices, saying so when
+/// that turned its bridge on, with what a person should know about it;
+/// `could not {what}` with what a person does otherwise.
+async fn listen(client: &Client, what: &str) -> anyhow::Result<MeshListenResponse> {
+    let listening = client
+        .request::<MeshListen>(&MeshListenParams::default())
+        .await
+        .map_err(|error| could_not(what, error))?;
+    if listening.started {
+        eprintln!(
+            "turned this machine's bridge on; other machines and devices reach it at {}",
+            listening.url
+        );
+    }
+    for note in &listening.notes {
+        eprintln!("{note}");
+    }
+    Ok(listening)
+}
+
+/// `text` as a QR code drawn in text, light on dark so a terminal with a
+/// dark background shows dark modules on light, as a camera reads them;
+/// none for a text too long for one.
+fn qr(text: &str) -> Option<String> {
+    use qrcode::render::unicode::Dense1x2;
+
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    Some(
+        code.render::<Dense1x2>()
+            .dark_color(Dense1x2::Light)
+            .light_color(Dense1x2::Dark)
+            .quiet_zone(true)
+            .build(),
+    )
+}
+
+/// `could not {what}: …`, with what the daemon said.
+fn could_not(what: &str, error: ClientError) -> anyhow::Error {
+    match error {
+        ClientError::Rpc { error, .. } => could_not_say(what, &error.message),
+        error => could_not_say(what, &error.to_string()),
+    }
+}
+
+/// `could not {what}: {why}`.
+fn could_not_say(what: &str, why: &str) -> anyhow::Error {
+    anyhow::anyhow!("could not {what}: {why}")
+}

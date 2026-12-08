@@ -174,9 +174,13 @@ const NEEDS_ANSWER: &[&str] = &[
     MCP_PROBE,
     // A link lets another machine start sessions here, with a credential
     // of its own, and a grant says how far; only a person decides either.
+    // Listening opens this machine to the network, and a new name is what
+    // pairing strings and push alerts show.
     MESH_GRANT_SET,
     MESH_LINK,
     MESH_LINK_CODE,
+    MESH_LISTEN,
+    MESH_RENAME,
     MESH_UNLINK,
     // An approval or a plan approval waits for a person.
     SESSION_ANSWER,

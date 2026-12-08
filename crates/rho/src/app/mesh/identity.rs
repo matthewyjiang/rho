@@ -1,9 +1,14 @@
 //! The daemon's identity: a [`DaemonId`] made once per rho home, and the
 //! name its machine goes by. Both live in `<rho home>/daemon/identity.json`,
 //! so the id outlives restarts, upgrades and host renames, and other
-//! machines can keep naming this one by it.
+//! machines can keep naming this one by it. A running daemon holds it as a
+//! [`ThisMachine`], which a person renames (`rho/mesh/rename`).
 
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, RwLock},
+};
 
 use anyhow::Context;
 use rho_protocol::{DaemonId, DaemonIdentity};
@@ -69,6 +74,100 @@ pub(crate) fn load(
     Ok(stored.map(|stored| DaemonIdentity::new(stored.id, stored.name.unwrap_or_else(host_name))))
 }
 
+/// The longest name a person may give the machine, in characters: as long
+/// as a device's token name may be, which a name sits beside in lists.
+const MAX_NAME_CHARS: usize = crate::app::http_guard::NAME_MAX;
+
+/// A name a person gave the machine: trimmed, 1 to [`MAX_NAME_CHARS`]
+/// characters, none of them control characters, which a terminal would
+/// act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MachineName(String);
+
+impl MachineName {
+    /// The name a person asked for, trimmed; why it is refused otherwise.
+    pub(crate) fn parse(name: &str) -> Result<Self, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a machine's name can't be empty".to_owned());
+        }
+        let chars = name.chars().count();
+        if chars > MAX_NAME_CHARS {
+            return Err(format!(
+                "a machine's name is at most MAX_NAME_CHARS ({MAX_NAME_CHARS}) characters; {name:?} has {chars}"
+            ));
+        }
+        if name.chars().any(char::is_control) {
+            return Err(format!(
+                "a machine's name can't hold control characters: {name:?}"
+            ));
+        }
+        Ok(Self(name.to_owned()))
+    }
+}
+
+/// The daemon's identity as it runs: what every hello, status and link
+/// names, kept in `state_dir`'s file, which a rename rewrites first.
+#[derive(Clone, Debug)]
+pub(crate) struct ThisMachine {
+    state_dir: PathBuf,
+    current: Arc<RwLock<DaemonIdentity>>,
+}
+
+impl ThisMachine {
+    /// The daemon `identity`, kept in `state_dir`, as [`load_or_create`]
+    /// made or read it there.
+    pub(crate) fn new(state_dir: PathBuf, identity: DaemonIdentity) -> Self {
+        Self {
+            state_dir,
+            current: Arc::new(RwLock::new(identity)),
+        }
+    }
+
+    /// The identity now.
+    pub(crate) fn identity(&self) -> DaemonIdentity {
+        self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Names the machine `name`, keeping its id: saved first, so a rename
+    /// that answered outlives a restart, and so the bridge, and the
+    /// daemon's device pairing strings and pushes, which read the name
+    /// from the file ([`load`]), never show an older name than the daemon
+    /// does. Blocking.
+    pub(crate) fn rename(&self, MachineName(name): MachineName) -> anyhow::Result<DaemonIdentity> {
+        let mut current = self
+            .current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stored = Stored {
+            id: current.id.clone(),
+            name: Some(name.clone()),
+        };
+        let path = self.state_dir.join(FILE);
+        staged(&self.state_dir, &stored)?
+            .persist(&path)
+            .with_context(|| format!("could not save the machine's name in {}", path.display()))?;
+        // The file holds the name now, so this daemon goes by it too.
+        *current = DaemonIdentity::new(stored.id, name);
+        if let Err(error) = crate::daemon::sync_dir(&self.state_dir) {
+            tracing::warn!(%error, "could not sync the machine's new name to disk");
+        }
+        Ok(current.clone())
+    }
+}
+
+/// `stored`, written and synced to a temporary file in `state_dir`, for
+/// the caller to move into place.
+fn staged(state_dir: &Path, stored: &Stored) -> io::Result<tempfile::NamedTempFile> {
+    let mut staged = tempfile::NamedTempFile::new_in(state_dir)?;
+    serde_json::to_writer_pretty(&mut staged, stored)?;
+    staged.as_file().sync_all()?;
+    Ok(staged)
+}
+
 fn read(path: &Path) -> anyhow::Result<Option<Stored>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
@@ -84,10 +183,7 @@ fn create(state_dir: &Path, path: &Path) -> io::Result<()> {
         id: DaemonId::new(uuid::Uuid::new_v4().to_string()).expect("a UUID is a daemon id"),
         name: None,
     };
-    let mut staged = tempfile::NamedTempFile::new_in(state_dir)?;
-    serde_json::to_writer_pretty(&mut staged, &new)?;
-    staged.as_file().sync_all()?;
-    match staged.persist_noclobber(path) {
+    match staged(state_dir, &new)?.persist_noclobber(path) {
         Ok(_) => crate::daemon::sync_dir(state_dir),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error.error),

@@ -1,7 +1,7 @@
 //! `rho/mesh/*`: the machines linked with this one (`docs/mesh.md`).
 //! Minting a link code, linking with another machine by its code, listing
-//! and unlinking the links, and reading and changing what each may do
-//! here.
+//! and unlinking the links, reading and changing what each may do here,
+//! having this machine listen for them, and renaming it.
 //!
 //! The links are kept beside the bridge's tokens, in the credential store
 //! the bridge last recorded it reads ([`bridge_store::open_recorded`]), so
@@ -18,9 +18,11 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    Caller, DaemonIdentity, ErrorCode, LinkGrant, MeshGrantGetParams, MeshGrantResponse,
-    MeshGrantSetParams, MeshLinkCodeParams, MeshLinkCodeResponse, MeshLinkParams, MeshLinkResponse,
-    MeshListParams, MeshListResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse, RpcError,
+    Caller, DaemonIdentity, ErrorCode, LinkGrant, ListenRefusal, MeshGrantGetParams,
+    MeshGrantResponse, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkCodeResponse,
+    MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
+    MeshListenResponse, MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams,
+    MeshUnlinkResponse, RpcError,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -34,11 +36,13 @@ use crate::{
     app::{
         daemon_http::{
             bridge_store,
-            device_pair::{self, Minting},
+            device_pair::{self, Minting, PairRefused},
+            listen::{self, ListenFailed},
         },
         mcp_server::token_store,
         mesh::{
             grants,
+            identity::{MachineName, ThisMachine},
             link::{self, LinkFailed, Redeeming},
             store::{AlreadyLinked, LinkSet, NotLinked},
         },
@@ -51,24 +55,28 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Mesh {
     /// This daemon, which every link names; the daemon's machine sets it.
-    identity: Option<DaemonIdentity>,
+    this_machine: Option<ThisMachine>,
 }
 
 impl Mesh {
-    /// The mesh of the daemon `identity`.
-    pub(super) fn of(identity: DaemonIdentity) -> Self {
+    /// The mesh of the daemon `this_machine`.
+    pub(super) fn of(this_machine: ThisMachine) -> Self {
         Self {
-            identity: Some(identity),
+            this_machine: Some(this_machine),
         }
     }
 
-    fn identity(&self) -> Result<DaemonIdentity, RpcError> {
-        self.identity.clone().ok_or_else(|| {
+    fn this_machine(&self) -> Result<&ThisMachine, RpcError> {
+        self.this_machine.as_ref().ok_or_else(|| {
             RpcError::new(
                 ErrorCode::InternalError,
                 "this daemon has no identity to link with",
             )
         })
+    }
+
+    fn identity(&self) -> Result<DaemonIdentity, RpcError> {
+        self.this_machine().map(ThisMachine::identity)
     }
 }
 
@@ -111,8 +119,22 @@ impl MeshService for Mesh {
 
     async fn list(&self, _: Caller, _: MeshListParams) -> Result<MeshListResponse, RpcError> {
         let this = self.identity()?;
-        let links = off_workers(load_links).await??;
-        Ok(MeshListResponse::new(this, links.listed()))
+        let (links, url) = off_workers(|| {
+            let url = match device_pair::bridge_url() {
+                Ok(url) => Some(url),
+                Err(PairRefused::NoBridge(_)) => None,
+                Err(PairRefused::Failed(error)) => {
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "could not read where the bridge's setup has it listen"
+                    );
+                    None
+                }
+            };
+            Ok::<_, RpcError>((load_links()?, url))
+        })
+        .await??;
+        Ok(MeshListResponse::new(this, links.listed()).with_url(url.map(|url| url.to_string())))
     }
 
     async fn unlink(
@@ -171,6 +193,72 @@ impl MeshService for Mesh {
         // The linked machine shows the change once links are kept up, which
         // tells it here; until then it shows the grant it last heard.
         Ok(MeshGrantResponse::new(grant))
+    }
+
+    async fn listen(
+        &self,
+        caller: Caller,
+        _: MeshListenParams,
+    ) -> Result<MeshListenResponse, RpcError> {
+        let this = self.identity()?;
+        let listening = listen::listen().await.map_err(|failed| match failed {
+            ListenFailed::Refused(refusal) => cannot_listen(&refusal, &this.name),
+            ListenFailed::Failed(error) => store_error(error),
+        });
+        let listening = log_failure(&caller, "turn the bridge on", listening)?;
+        if listening.started {
+            log_call(&caller, "turned the bridge on for linked machines");
+        }
+        Ok(listening)
+    }
+
+    async fn rename(
+        &self,
+        caller: Caller,
+        params: MeshRenameParams,
+    ) -> Result<MeshRenameResponse, RpcError> {
+        let this_machine = self.this_machine()?.clone();
+        let renamed = match MachineName::parse(&params.name) {
+            Ok(name) => off_workers(move || this_machine.rename(name))
+                .await?
+                .map_err(|error| RpcError::new(ErrorCode::InternalError, format!("{error:#}"))),
+            Err(why) => Err(RpcError::new(ErrorCode::InvalidParams, why)),
+        };
+        let renamed = log_failure(&caller, "rename this machine", renamed)?;
+        log_call(&caller, "renamed this machine");
+        Ok(MeshRenameResponse::new(renamed))
+    }
+}
+
+/// [`ErrorCode::CannotListen`] for `refusal`, saying what a person on this
+/// machine, `this`, does about it.
+fn cannot_listen(refusal: &ListenRefusal, this: &str) -> RpcError {
+    let prompt = match refusal {
+        ListenRefusal::NoOverlayAddress { why } => format!(
+            "no Tailscale or NetBird address found on {this} ({why}); connect {this} to Tailscale or NetBird, or set its bridge up on an address of your choosing with `rho daemon bridge setup --http <address>`"
+        ),
+        ListenRefusal::PortTaken { address } => format!(
+            "another program listens on {address}, where {this}'s bridge would; stop it, or set the bridge up on another port with `rho daemon bridge setup --http <address>`"
+        ),
+        ListenRefusal::SavedByHand { path } => format!(
+            "{this}'s bridge service, {path}, was saved by hand, so rho leaves it alone; move it aside"
+        ),
+        ListenRefusal::SetUpByEarlierRho { path } => format!(
+            "{this}'s bridge service, {path}, was set up by an earlier rho, which did not record where it listens, or holds a record this rho can't read, so rho leaves it alone; run `rho daemon bridge setup` there again, with the flags you set it up with"
+        ),
+        ListenRefusal::AddressGone { address } => format!(
+            "{this}'s bridge was set up on {address}, which {this} no longer has, as when its Tailscale or NetBird is disconnected or gave it another address; reconnect it, or move the bridge with `rho daemon bridge setup` there, with the flags you set it up with"
+        ),
+        ListenRefusal::Unsupported => format!(
+            "rho can't run a bridge as a service on {this}'s OS; run `rho daemon serve --http` there as a service by hand"
+        ),
+        ListenRefusal::NotStarted { why } => format!("{this}'s bridge did not start: {why}"),
+        _ => format!("{this} can't listen for other machines"),
+    };
+    let error = RpcError::new(ErrorCode::CannotListen, prompt);
+    match serde_json::to_value(refusal) {
+        Ok(data) => error.with_data(data),
+        Err(_) => error,
     }
 }
 

@@ -46,16 +46,16 @@ use crate::{
 
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
 /// gives the bridge, beside `rho mcp serve --http`'s 8765.
-const DEFAULT_PORT: u16 = 8766;
+pub(super) const DEFAULT_PORT: u16 = 8766;
 
 /// How long setup waits for the installed bridge to accept the new token.
 //
 // Tripwire. Measured on Linux under systemd 249, 4 runs with no daemon
 // running: the whole setup, the service start, the daemon's start on the
 // first upgrade and the probe included, took 1.22 to 2.72 s.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
-const PROBE_INTERVAL: Duration = Duration::from_millis(200);
+pub(super) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Where the bridge listens, as the flags ask, before any overlay is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,7 +198,7 @@ fn this_manager() -> anyhow::Result<ServiceManager> {
     }
 }
 
-/// The `rho` the service runs: as this command was started, so a service
+/// The `rho` the service runs: as this process was started, so a service
 /// keeps following a symlink an update moves, rather than the file it
 /// pointed to.
 fn installed_rho() -> anyhow::Result<PathBuf> {
@@ -210,13 +210,27 @@ fn installed_rho() -> anyhow::Result<PathBuf> {
     {
         return Ok(found);
     }
-    crate::daemon::started_path().context("could not find the rho executable")
+    let running = crate::daemon::started_path().context("could not find the rho executable")?;
+    // A daemon, which `rho/mesh/listen` sets the bridge up from, runs the
+    // file its starter resolved; the `rho` on the PATH that is that file,
+    // as Homebrew's symlink, is the path an update keeps. A path a person
+    // typed, symlink or not, stays as typed.
+    if std::fs::canonicalize(&running).is_ok_and(|resolved| resolved == running) {
+        if let Some(on_path) = which::which("rho")
+            .ok()
+            .filter(|on_path| same_file::is_same_file(on_path, &running).unwrap_or(false))
+        {
+            return Ok(on_path);
+        }
+    }
+    Ok(running)
 }
 
-/// The variables the service runs with: this shell's `PATH`, which the
-/// daemon's own lookups and the sessions of clients that send no
-/// environment look tools up on (rho-ui and rho-mobile send the machine's
-/// login environment), and which rho home and credential store it serves.
+/// The variables the service runs with: this process's `PATH`, the shell's
+/// for setup and the daemon's for `rho/mesh/listen`, which the daemon's own
+/// lookups and the sessions of clients that send no environment look tools
+/// up on (rho-ui and rho-mobile send the machine's login environment), and
+/// which rho home and credential store it serves.
 fn service_environment() -> Vec<(String, String)> {
     ["PATH", "RHO_HOME", "RHO_CREDENTIAL_STORE"]
         .into_iter()
@@ -233,6 +247,80 @@ pub(super) fn bridge_service() -> anyhow::Result<(ServiceFiles, PathBuf)> {
     Ok((service, home))
 }
 
+/// What runs the bridge as `plan` says, reading `config`, the `--config`
+/// its setup was given, for the same credential store.
+pub(super) fn service_spec(plan: &Plan, config: Option<&Path>) -> anyhow::Result<ServiceSpec> {
+    let config = match config {
+        Some(path) => vec![
+            "--config".to_owned(),
+            std::path::absolute(path)?
+                .to_str()
+                .context("--config is not UTF-8")?
+                .to_owned(),
+        ],
+        None => Vec::new(),
+    };
+    Ok(ServiceSpec {
+        program: installed_rho()?,
+        args: config.into_iter().chain(serve_args(plan)).collect(),
+        environment: service_environment(),
+        pair_with: PairWith {
+            url: plan.url.clone(),
+            listen: plan.listen,
+        },
+    })
+}
+
+/// Whether the bridge keeps running after logout and starts at boot.
+pub(super) enum Linger {
+    /// It does, as it did, or its service manager, launchd, needs nothing.
+    On,
+    /// This call turned systemd linger on for the user.
+    TurnedOn,
+    /// systemd linger is off and could not be turned on: why.
+    Off(std::io::Error),
+}
+
+impl Linger {
+    /// What to tell the person, if anything.
+    pub(super) fn note(&self) -> Option<String> {
+        match self {
+            Self::On => None,
+            Self::TurnedOn => Some(
+                "turned on systemd linger for this user, so the bridge starts at boot and keeps running after logout".to_owned(),
+            ),
+            Self::Off(error) => Some(format!(
+                "could not turn on systemd linger, so the bridge stops when you log out and waits for a login after a reboot: {error}; run `sudo loginctl enable-linger $USER`"
+            )),
+        }
+    }
+}
+
+/// Has systemd keep `service` running after logout and start it at boot
+/// (linger), as it must to answer other machines and devices. Blocking.
+pub(super) fn keep_running_after_logout(service: &ServiceFiles) -> Linger {
+    if service.manager != ServiceManager::Systemd {
+        return Linger::On;
+    }
+    match crate::daemon::keep_user_services_running() {
+        Ok(true) => Linger::On,
+        Ok(false) => Linger::TurnedOn,
+        Err(error) => Linger::Off(error),
+    }
+}
+
+/// Why the bridge's tokens may be unreadable after a reboot, when they are
+/// in the OS keyring under systemd: the Secret Service's login keyring
+/// stays locked until a desktop login, and the bridge reads its tokens per
+/// connection.
+pub(super) fn keyring_warning(service: &ServiceFiles) -> anyhow::Result<Option<&'static str>> {
+    Ok((service.manager == ServiceManager::Systemd
+        && crate::credential_store::configured_backend()? == CredentialStoreBackend::Os)
+        .then_some(
+            "the bridge's tokens are in the OS keyring, which stays locked after a reboot until you log in to the desktop; for a bridge that answers from boot, run `rho credential-store set file` and set it up again",
+        ))
+}
+
 /// `rho daemon bridge setup`.
 pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
     let (service, home) = bridge_service()?;
@@ -245,47 +333,15 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     };
     let plan = plan(listen, overlay, &args.allow_host)?;
     ConfigRepository::new(cli.config.clone()).open_credential_store()?;
-    if service.manager == ServiceManager::Systemd
-        && crate::credential_store::configured_backend()? == CredentialStoreBackend::Os
-    {
-        // The bridge reads its tokens per connection, and the Secret
-        // Service's login keyring stays locked until a desktop login.
-        eprintln!(
-            "the bridge's tokens are in the OS keyring, which stays locked after a reboot until you log in to the desktop; for a bridge that answers from boot, run `rho credential-store set file` and set it up again"
-        );
+    if let Some(warning) = keyring_warning(&service)? {
+        eprintln!("{warning}");
     }
     // The service reads the config this command did, for the same store.
-    let config = match &cli.config {
-        Some(path) => vec![
-            "--config".to_owned(),
-            std::path::absolute(path)?
-                .to_str()
-                .context("--config is not UTF-8")?
-                .to_owned(),
-        ],
-        None => Vec::new(),
-    };
-    let spec = ServiceSpec {
-        program: installed_rho()?,
-        args: config.into_iter().chain(serve_args(&plan)).collect(),
-        environment: service_environment(),
-        pair_with: PairWith {
-            url: plan.url.clone(),
-            listen: plan.listen,
-        },
-    };
+    let spec = service_spec(&plan, cli.config.as_deref())?;
     let text = setup_service::render(&service, &spec, &home)?;
     install(&service, &text, plan.listen)?;
-    if service.manager == ServiceManager::Systemd {
-        match crate::daemon::keep_user_services_running() {
-            Ok(true) => {}
-            Ok(false) => eprintln!(
-                "turned on systemd linger for this user, so the bridge starts at boot and keeps running after logout"
-            ),
-            Err(error) => eprintln!(
-                "could not turn on systemd linger, so the bridge stops when you log out and waits for a login after a reboot: {error}; run `sudo loginctl enable-linger $USER`"
-            ),
-        }
+    if let Some(note) = keep_running_after_logout(&service).note() {
+        eprintln!("{note}");
     }
     issue_pairing(
         &service,
@@ -349,7 +405,7 @@ async fn issue_pairing(
 //
 // Tripwire. The bridge listens on this machine's own address: measured 5
 // connects to it, open and closed ports alike, each answered in under 10 ms.
-const LISTENING_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const LISTENING_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// `rho daemon bridge pair`: pairs device `name` with the bridge setup
 /// installed, leaving the service as it is.
@@ -381,16 +437,38 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Why [`install`] left the bridge's service as it was, or could not start
+/// it.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum InstallFailed {
+    #[error("{} was saved by hand, so setup leaves it alone; move it aside to let setup manage the bridge", .0.display())]
+    ByHand(PathBuf),
+    #[error("could not listen on {0}; pass --http with a free port")]
+    PortTaken(SocketAddr, #[source] std::io::Error),
+    /// The service's file could not be read.
+    #[error(transparent)]
+    Unreadable(anyhow::Error),
+    /// The service manager did not take the service, or start it.
+    #[error(transparent)]
+    NotStarted(anyhow::Error),
+}
+
 /// Leaves `service` running `text`. An unchanged definition is only
 /// started; a changed one replaces the old once `listen` is known free,
 /// and the old one keeps running when it is not.
-fn install(service: &ServiceFiles, text: &str, listen: SocketAddr) -> anyhow::Result<()> {
-    let replaced = match Installed::of(service)? {
-        Installed::ByHand => anyhow::bail!(
-            "{} was saved by hand, so setup leaves it alone; move it aside to let setup manage the bridge",
-            service.definition.display()
-        ),
-        Installed::BySetup(installed) if installed == text => return Ok(service.start()?),
+pub(super) fn install(
+    service: &ServiceFiles,
+    text: &str,
+    listen: SocketAddr,
+) -> Result<(), InstallFailed> {
+    let replaced = match Installed::of(service).map_err(InstallFailed::Unreadable)? {
+        Installed::ByHand => return Err(InstallFailed::ByHand(service.definition.clone())),
+        Installed::BySetup(installed) if installed == text => {
+            return service
+                .start()
+                .with_context(|| format!("could not start {}", service.unit))
+                .map_err(InstallFailed::NotStarted)
+        }
         Installed::BySetup(_) => true,
         Installed::Absent => false,
     };
@@ -402,13 +480,12 @@ fn install(service: &ServiceFiles, text: &str, listen: SocketAddr) -> anyhow::Re
         if replaced {
             let _ = service.start();
         }
-        return Err(error).with_context(|| {
-            format!("could not listen on {listen}; pass --http with a free port")
-        });
+        return Err(InstallFailed::PortTaken(listen, error));
     }
     service
         .install(text)
         .with_context(|| format!("could not install {}", service.definition.display()))
+        .map_err(InstallFailed::NotStarted)
 }
 
 /// Opens a WebSocket on the bridge at `listen` with `token`, retrying until

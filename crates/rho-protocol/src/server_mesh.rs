@@ -90,6 +90,27 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_GRANT_SET)
     }
+
+    /// Answers `rho/mesh/listen`: turns this machine's bridge on unless it
+    /// listens already, and answers where it listens.
+    fn listen(
+        &self,
+        caller: Caller,
+        params: MeshListenParams,
+    ) -> impl Future<Output = Result<MeshListenResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_LISTEN)
+    }
+
+    /// Answers `rho/mesh/rename`: renames this machine.
+    fn rename(
+        &self,
+        caller: Caller,
+        params: MeshRenameParams,
+    ) -> impl Future<Output = Result<MeshRenameResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_RENAME)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -100,6 +121,8 @@ pub(crate) enum MeshCall {
     Unlink(MeshUnlinkParams),
     GrantGet(MeshGrantGetParams),
     GrantSet(MeshGrantSetParams),
+    Listen(MeshListenParams),
+    Rename(MeshRenameParams),
 }
 
 impl MeshCall {
@@ -116,6 +139,8 @@ impl MeshCall {
             MESH_UNLINK => decode_params::<MeshUnlink>(params).map(Self::Unlink),
             MESH_GRANT_GET => decode_params::<MeshGrantGet>(params).map(Self::GrantGet),
             MESH_GRANT_SET => decode_params::<MeshGrantSet>(params).map(Self::GrantSet),
+            MESH_LISTEN => decode_params::<MeshListen>(params).map(Self::Listen),
+            MESH_RENAME => decode_params::<MeshRename>(params).map(Self::Rename),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -143,6 +168,8 @@ impl MeshCall {
             Self::GrantSet(params) => {
                 call.answer::<MeshGrantSet>(mesh.grant_set(caller, params).await)
             }
+            Self::Listen(params) => call.answer::<MeshListen>(mesh.listen(caller, params).await),
+            Self::Rename(params) => call.answer::<MeshRename>(mesh.rename(caller, params).await),
         }
     }
 }

@@ -7,7 +7,7 @@ use rho_protocol::{BridgeUrl, CodePairing, DaemonIdentity};
 use rho_providers::credentials::CredentialStore;
 
 use super::pairing_codes::{DeviceName, PairingCodeSet};
-use crate::app::mcp_server::token_store;
+use crate::app::{mcp_server::token_store, mesh::identity};
 
 /// What a code is minted for.
 #[derive(Debug)]
@@ -40,8 +40,8 @@ pub(crate) enum PairRefused {
 
 /// Mints a code, good from `now`, for what `minting` says, with the bridge
 /// at `url` ([`bridge_url`]), in `store`, where that bridge redeems it. A
-/// device's string names the machine by its host name, a link string by
-/// its daemon's identity.
+/// device's string names the machine by its [`machine_name`], a link
+/// string by its daemon's identity, the same name.
 pub(crate) fn pair(
     store: &dyn CredentialStore,
     url: BridgeUrl,
@@ -88,11 +88,21 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     ))
 }
 
-/// This machine's host name, up to its first dot, as every pairing string
-/// names it and a push's clear alert shows it. Here rather than in
-/// `setup`, which `rho daemon bridge pair` also takes it from, because
-/// `setup` builds only on Unix.
+/// This machine's name, as every pairing string names it and a push's
+/// clear alert shows it: the one a person gave it (`rho machines rename`),
+/// as its daemon's identity keeps it, or else its [`host_name`]. Here
+/// rather than in `setup`, which `rho daemon bridge pair` also takes it
+/// from, because `setup` builds only on Unix.
 pub(crate) fn machine_name() -> String {
+    crate::daemon::DaemonPaths::of_this_process()
+        .ok()
+        .and_then(|paths| identity::load(&paths.state_dir, host_name).ok().flatten())
+        .map_or_else(host_name, |identity| identity.name)
+}
+
+/// This machine's host name, up to its first dot: what it goes by until a
+/// person names it.
+pub(crate) fn host_name() -> String {
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     name.split('.').next().unwrap_or_default().to_owned()
 }
