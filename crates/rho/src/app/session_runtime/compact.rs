@@ -64,12 +64,12 @@ impl SessionRuntime {
     /// work runs as a task: a cancel aborts it only while it is still running.
     /// A task that already finished has committed, and its outcome is saved
     /// like any other, as the TUI's abort does. The node saved is marked as
-    /// `handoff` when the compaction is one.
+    /// the `handoff` when the compaction is one, and records its settings.
     pub(super) async fn compact_and_save(
         &mut self,
         prompt: &PromptScope,
         instructions: Option<String>,
-        handoff: Option<rho_protocol::ContextHandoff>,
+        handoff: Option<HandoffNode>,
     ) -> anyhow::Result<Option<SavedCompaction>> {
         let cancel = CancellationToken::new();
         prompt.activate(ActiveWork::command(cancel.clone()));
@@ -98,7 +98,12 @@ impl SessionRuntime {
             Err(error) if error.is_cancelled() => return Ok(None),
             Err(error) => return Err(anyhow::anyhow!("could not compact context: {error}")),
         };
-        let snapshot = self.durable_snapshot();
+        let mut state = self.durable_state();
+        let handoff = handoff.map(|node| {
+            state.settings = node.settings;
+            node.handoff
+        });
+        let snapshot = state.decorate(self.built.session.snapshot());
         // Kept with the handoff, so a replay and the tree show the summary
         // of that handoff rather than the session's latest.
         let handoff = handoff.map(|handoff| match self.latest_summary() {
@@ -123,6 +128,15 @@ impl SessionRuntime {
         self.built.diagnostics.compaction_committed();
         Ok(Some(SavedCompaction { outcome, handoff }))
     }
+}
+
+/// What [`SessionRuntime::compact_and_save`] saves a handoff's node with.
+pub(super) struct HandoffNode {
+    /// What the handoff moves the session between.
+    pub(super) handoff: rho_protocol::ContextHandoff,
+    /// The session's settings once it switches, not as they stand while
+    /// it summarizes (see [`SessionRuntime::settings_after_switch`]).
+    pub(super) settings: super::saved_settings::SettingsRecord,
 }
 
 /// A compaction [`SessionRuntime::compact_and_save`] saved, with the

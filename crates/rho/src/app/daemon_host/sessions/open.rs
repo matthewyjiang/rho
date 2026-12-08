@@ -597,7 +597,10 @@ async fn open_runtime(
                     &environment,
                 )?,
                 Opening::Saved(stored) | Opening::Fork(stored) => {
-                    bind_saved_agent(cwd, &config, stored, available_tools, &environment)?
+                    let agent =
+                        bind_saved_agent(cwd, &config, stored, available_tools, &environment)?;
+                    stored.require_runtime(agent.definition().runtime.runtime())?;
+                    agent
                 }
             };
             Ok((opening, agent, starter))

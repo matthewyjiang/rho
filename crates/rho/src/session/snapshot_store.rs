@@ -187,6 +187,13 @@ impl Session {
                     },
                 )
         };
+        // Before the node's rows are encoded in the header's format.
+        if compaction_facts
+            .as_ref()
+            .is_some_and(StoredCompactionFacts::changes_runtime)
+        {
+            self.raise_to_engine_change_version(&mut cursor, &mut tree)?;
+        }
         let node_timestamp = timestamp();
         let display_messages = StoredDisplayRow::encode(
             display_tail,
@@ -239,6 +246,28 @@ impl Session {
     ) -> anyhow::Result<super::SessionIndexRecord> {
         let (_, record) = self.save_node(snapshot, display_tail, NodeMarks::default())?;
         record.ok_or_else(|| anyhow::anyhow!("save produced no mirrored index record"))
+    }
+
+    /// Saves `snapshot`, which must change its parent's compaction state,
+    /// as the node of `handoff`, as a host's handoff saves it.
+    #[cfg(test)]
+    pub(crate) fn save_handoff_for_tests(
+        &self,
+        snapshot: &SessionSnapshot,
+        handoff: rho_protocol::ContextHandoff,
+    ) -> anyhow::Result<NodeId> {
+        let marks = NodeMarks {
+            compaction: Some(StoredCompactionFacts {
+                previous_messages: 0,
+                current_messages: snapshot.history().len(),
+                previous_tokens: 0,
+                current_tokens: 0,
+                cost_usd_micros: None,
+                handoff: Some(handoff),
+            }),
+            ..NodeMarks::default()
+        };
+        Ok(self.save_node(snapshot, &[], marks)?.0)
     }
 
     #[cfg(test)]

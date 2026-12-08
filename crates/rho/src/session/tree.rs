@@ -229,6 +229,14 @@ impl StoredCompactionFacts {
             cost_usd_micros: self.cost_usd_micros,
         }
     }
+
+    /// Whether the handoff it records moved the session's turns to
+    /// another runtime, which only version 6 files hold.
+    pub(crate) fn changes_runtime(&self) -> bool {
+        self.handoff
+            .as_ref()
+            .is_some_and(|handoff| handoff.from.runtime != handoff.to.runtime)
+    }
 }
 
 /// One tree node record. `D` is the display row type: stored rows as read
@@ -625,6 +633,22 @@ impl SessionTree {
 
     pub(crate) fn effective_format_version(&self) -> u32 {
         self.version.unwrap_or(SESSION_VERSION)
+    }
+
+    /// Records that the file's header now declares `version`, once it was
+    /// rewritten so.
+    pub(super) fn set_version(&mut self, version: u32) {
+        self.version = Some(version);
+    }
+
+    /// The latest handoff on the active branch, which says what runs the
+    /// session's turns from it on; `None` when no handoff there.
+    pub(super) fn latest_handoff(&self) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
+        Ok(self
+            .active_path()?
+            .into_iter()
+            .rev()
+            .find_map(|node| node.compaction_facts()?.handoff.as_ref()))
     }
 
     /// Row encoding for nodes in this file. The header version fixes it, so

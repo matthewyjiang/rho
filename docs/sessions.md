@@ -514,7 +514,9 @@ Manual and automatic compactions are durable tree states. A compaction node stor
 
 New session files use session format 5. Each tree node stores the model messages it adds and the transcript rows it shows. Most rows are the same messages, so format 5 stores a row as a reference to a message in the same node and keeps full content only for rows that differ, such as user input rewritten for the model. This avoids storing most messages twice. Resume, export, `/tree`, the session list, and session search show the same transcript as before.
 
-Rho reads formats 4 and 5. A file keeps the format its header declares. Continuing a format 4 session appends format 4 records, so a Rho release that predates format 5 can still open it.
+Rho reads formats 4, 5, and 6. A file keeps the format its header declares. Continuing a format 4 session appends format 4 records, so a Rho release that predates format 5 can still open it.
+
+Format 6 marks a session that a handoff moved to another runtime. It stores records the same way as format 5. When the first such handoff is saved, Rho rewrites the file's header to format 6, whatever format the file had. Rho reopens such a session only on the runtime its latest handoff moved it to. A handoff that keeps the runtime and changes only the model keeps the file's format, and the session reopens on the model the handoff moved it to.
 
 Rho 3 doesn't open format 1, 2, or 3 files. Rho 0.4.0 through 1.10.x wrote them, between June 21 and July 21, 2026. A file from then keeps its old format even if a later Rho continued it. Resuming, exporting, or opening one through the daemon fails with this error:
 
@@ -524,7 +526,7 @@ this session was created by rho before 1.11 (session format v2) and can't be ope
 
 Use Rho 2.x to open and continue these sessions. In Rho 3, `rho sessions list` shows them as untitled rows, the resume picker and session hub hide them, and session search skips them.
 
-Rho releases that predate format 5 refuse format 5 files rather than show an incomplete transcript. Resuming or exporting one fails with `unsupported session version 5`. Their session list may still show a row a newer Rho indexed, and their session search skips the file. Upgrade Rho to open these sessions.
+Rho releases that predate format 5 refuse format 5 files rather than show an incomplete transcript. Resuming or exporting one fails with `unsupported session version 5`. Their session list may still show a row a newer Rho indexed, and their session search skips the file. Upgrade Rho to open these sessions. Releases that predate format 6 refuse format 6 files the same way, with `unsupported session version 6`, rather than reopen the session on the runtime it was created on.
 
 Auto compaction is not a privacy or deletion feature.
 
