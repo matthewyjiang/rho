@@ -7,14 +7,15 @@ name: Windows
 # even be created.
 on:
   push:
-    # ci.yml lists the same branches; keep them in sync.
+    # ci.yml and macos.yml list the same branches; keep them in sync.
     branches:
       - main
       - daemon-v3
   pull_request:
     # Nothing under docs/, no top-level Markdown file and neither npm manifest
     # (the docs site's) is compiled into a crate. The docs workflow and the
-    # Linux workspace job's docs proof plate still run.
+    # Linux workspace job's docs proof plate still run. macos.yml uses the
+    # same filter; keep them in sync.
     paths-ignore:
       - 'docs/**'
       - '*.md'

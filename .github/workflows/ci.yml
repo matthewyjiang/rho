@@ -2,14 +2,11 @@ name: CI
 
 on:
   push:
-    # windows.yml lists the same branches; keep them in sync.
+    # windows.yml and macos.yml list the same branches; keep them in sync.
     branches:
       - main
       - daemon-v3
   pull_request:
-  # Runs CI, macOS included, on a branch on demand:
-  # `gh workflow run ci.yml --ref <branch>`.
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -150,7 +147,8 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
   # The Linux workspace tests as one build-then-shards chain
-  # (workspace-tests.yml). Windows runs the same chain from windows.yml.
+  # (workspace-tests.yml). Windows and macOS run the same chain from
+  # windows.yml and macos.yml.
   linux:
     name: Linux workspace
     uses: ./.github/workflows/workspace-tests.yml
@@ -158,48 +156,6 @@ jobs:
       os: ubuntu-latest
       shards: '[1, 2, 3]'
       docs-proof-plate: true
-
-  # macOS runs only on pushes and on demand (workflow_dispatch): GitHub
-  # allows an account 5 concurrent macOS jobs, shared with rho-ui, and its
-  # arm64 runner shortage dropped pull request macOS jobs. A macOS-only break
-  # turns main red and gets a fix PR, which proves its fix by dispatching CI
-  # on its branch.
-  # One job rather than build-then-shards: shards need three macOS runners
-  # per push instead of one, and nobody waits on this job in a pull request.
-  # The shards of main run 46925289744 waited 15 min and never got a runner.
-  macos:
-    name: macOS workspace
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: workspace-tests-macos-latest
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Run Clippy
-        # Lints the macOS-only code Linux's Clippy never compiles.
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Compile and test the workspace
-        # A Clippy failure still leaves the tests running.
-        if: ${{ !cancelled() }}
-        env:
-          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
-        run: cargo nextest run --workspace --all-targets --locked --build-jobs 8 --no-fail-fast
-      - name: Upload native PTY failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-pty-macos-latest-artifacts
-          path: ${{ runner.temp }}/rho-pty-native-artifacts/
-          if-no-files-found: ignore
 
   package:
     name: release package checks

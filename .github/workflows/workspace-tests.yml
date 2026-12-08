@@ -1,12 +1,12 @@
 name: workspace tests
 
 # One OS's workspace test suite, called once per OS (ci.yml for Linux,
-# windows.yml for Windows) so each OS builds and tests on its own: a slow or
-# failing build on one OS never holds back another's tests. One job compiles
-# the tests into a nextest archive and the shard jobs run parts of it in
-# parallel. The suite is CPU-bound (about 950 test-seconds on Linux's 4
-# cores), so the shards cut its wall time roughly by the shard count, and
-# none of them compiles anything.
+# windows.yml for Windows, macos.yml for macOS) so each OS builds and tests
+# on its own: a slow or failing build on one OS never holds back another's
+# tests. One job compiles the tests into a nextest archive and the shard jobs
+# run parts of it in parallel. The suite is CPU-bound (about 950 test-seconds
+# on Linux's 4 cores), so the shards cut its wall time roughly by the shard
+# count, and none of them compiles anything.
 on:
   workflow_call:
     inputs:
@@ -18,7 +18,7 @@ on:
         type: string
         required: true
       all-targets:
-        # Windows also builds and tests examples and benches.
+        # Windows and macOS also build and test examples and benches.
         type: boolean
         default: false
       docs-proof-plate:
