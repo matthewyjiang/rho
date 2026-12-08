@@ -459,9 +459,11 @@ fn untold(id: &JobId, record: &JobRecord, starter: &Addressed) -> Option<UntoldE
     let (JobState::Ended(end), Some(turn)) = (&record.state, record.turn.as_ref()) else {
         return None;
     };
-    let report = match owed_as(turn, starter)? {
-        OwedAs::Starter => turn.report,
-        OwedAs::Prompter => None,
+    // Only the starter holds the questions its session asks, and hears of
+    // them.
+    let (report, asking) = match owed_as(turn, starter)? {
+        OwedAs::Starter => (turn.report, super::questions::waits_on(record)),
+        OwedAs::Prompter => (None, None),
     };
     Some(UntoldEnd {
         job: id.clone(),
@@ -471,6 +473,7 @@ fn untold(id: &JobId, record: &JobRecord, starter: &Addressed) -> Option<UntoldE
         end: end.clone(),
         outcome: record.outcome.clone(),
         report,
+        asking,
     })
 }
 
@@ -527,6 +530,11 @@ pub(in crate::app::daemon_host) struct UntoldEnd {
     pub(in crate::app::daemon_host) outcome: Option<rho_protocol::TurnOutcome>,
     /// What the turn reported, for a session that reports to its starter.
     pub(in crate::app::daemon_host) report: Option<crate::app::starter_report::ReportKind>,
+    /// What the open question its session asked without waiting asks, if
+    /// one still waits, for a starter, which holds it. A turn a daemon's end
+    /// interrupted tells this question's stop rather than its end (see
+    /// `Sessions::tell_untold`).
+    pub(in crate::app::daemon_host) asking: Option<String>,
 }
 
 #[cfg(test)]
