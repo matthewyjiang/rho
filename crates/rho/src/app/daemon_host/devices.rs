@@ -1,8 +1,9 @@
 //! `rho/device/*`: the devices paired with the daemon's WebSocket bridge
 //! (`docs/bridge.md`, "Pairing from a connected client"). Pairing mints a
 //! one-time code, which the new device redeems on the bridge for a token
-//! of its own. Listing reads the tokens and marks the devices connected
-//! now; revoking deletes one.
+//! of its own. Listing reads the tokens, and the machines linked with this
+//! one, and marks those connected now; revoking deletes a device's token,
+//! never a link.
 //!
 //! Each acts on the credential store the bridge reads its tokens from, as
 //! the bridge recorded it ([`bridge_store`]), never the daemon's own, which
@@ -15,10 +16,7 @@
 //! a failure is logged with why, as a pairing that did not happen leaves
 //! nothing else behind.
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::Mutex,
-};
+use std::{collections::HashMap, sync::Mutex};
 
 use super::{
     auth::off_workers,
@@ -27,11 +25,11 @@ use super::{
 };
 use crate::app::daemon_http::{
     device_pair::Minting,
-    devices::{self, PushRefused},
+    devices::{self, Connected, PushRefused},
     pairing_codes::DeviceName,
 };
 use rho_protocol::{
-    Caller, ConnectionId, DeviceListParams, DeviceListResponse, DevicePairParams,
+    Caller, ConnectionId, DaemonId, DeviceListParams, DeviceListResponse, DevicePairParams,
     DevicePairResponse, DevicePushRegisterParams, DevicePushRegisterResponse,
     DevicePushReloadParams, DevicePushReloadResponse, DevicePushUnregisterParams,
     DevicePushUnregisterResponse, DeviceRevokeParams, DeviceRevokeResponse, DeviceService,
@@ -41,8 +39,8 @@ use rho_protocol::{
 /// The daemon's answers to `rho/device/*`, which the machine hands out,
 /// and the bridge devices with a connection open now.
 pub(super) struct Devices {
-    /// Each open connection the bridge opened, and the device it named.
-    bridged: Mutex<HashMap<ConnectionId, String>>,
+    /// Each open connection the bridge opened, and who it named.
+    bridged: Mutex<HashMap<ConnectionId, Bridged>>,
     /// Push notifications, which `rho/device/push/reload` turns on and off.
     push: std::sync::Arc<crate::app::push::Push>,
 }
@@ -58,25 +56,43 @@ impl Devices {
         }
     }
 
-    /// The devices with a connection open now.
-    fn connected(&self) -> BTreeSet<String> {
-        self.bridged
+    /// The devices and linked machines with a connection open now.
+    fn connected(&self) -> Connected {
+        let mut connected = Connected::default();
+        for bridged in self
+            .bridged
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
-            .cloned()
-            .collect()
+        {
+            match bridged {
+                Bridged::Device(name) => connected.devices.insert(name.clone()),
+                Bridged::Machine(id) => connected.machines.insert(id.clone()),
+            };
+        }
+        connected
     }
+}
+
+/// Who opened a connection through the bridge.
+enum Bridged {
+    /// A paired device, by its token's name.
+    Device(String),
+    /// A linked machine, by its daemon's id.
+    Machine(DaemonId),
 }
 
 impl DeviceService for Devices {
     fn bridged(&self, caller: &Caller) {
-        if let Some(device) = caller.bridge_device() {
-            self.bridged
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(caller.connection, device.to_owned());
-        }
+        let bridged = match (caller.bridge_peer(), caller.bridge_device()) {
+            (Some(peer), _) => Bridged::Machine(peer.id.clone()),
+            (None, Some(device)) => Bridged::Device(device.to_owned()),
+            (None, None) => return,
+        };
+        self.bridged
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(caller.connection, bridged);
     }
 
     fn left(&self, connection: ConnectionId) {

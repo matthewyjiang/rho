@@ -18,7 +18,7 @@ use rho_sdk::{SteeringId, SteeringRetraction};
 
 use super::{
     acp_steer::{AcpSteerError, STEER_SLOTS},
-    Sessions,
+    SessionLimit, Sessions,
 };
 use crate::{
     agent::AgentRuntime,
@@ -43,6 +43,16 @@ impl Sessions {
         &self,
         query: SessionSteerQuery,
     ) -> Result<SessionSteerResponse, RpcError> {
+        self.steer_within(query, /*limit*/ None).await
+    }
+
+    /// [`Self::steer`], refused when its session is beyond `limit`, a
+    /// linked machine's.
+    pub(in crate::app::daemon_host) async fn steer_within(
+        &self,
+        query: SessionSteerQuery,
+        limit: Option<&SessionLimit>,
+    ) -> Result<SessionSteerResponse, RpcError> {
         let attaches = query
             .attachments
             .iter()
@@ -56,6 +66,9 @@ impl Sessions {
         let Some(session) = self.loaded_session(&query.params.session).await? else {
             return Err(not_steerable());
         };
+        if let Some(limit) = limit {
+            limit.admits(&session)?;
+        }
         session.require(SessionCapability::Steer)?;
         if attaches {
             session.require(SessionCapability::Attachments)?;

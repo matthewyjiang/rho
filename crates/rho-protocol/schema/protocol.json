@@ -4866,7 +4866,7 @@
       "type": "object"
     },
     "Device": {
-      "description": "One device paired with the bridge, which its token stands for. Every\ndevice controls the daemon fully, so any may revoke any other.\nProtocol minors may add optional fields.",
+      "description": "One device paired with the bridge, which its token stands for, or a\nmachine linked with this one ([`DeviceKind::Peer`]). Every app controls\nthe daemon fully, so any may revoke any other; a linked machine controls\nonly sessions, and unlinking it ([`super::MESH_UNLINK`]) removes it.\nProtocol minors may add optional fields.",
       "properties": {
         "connected": {
           "description": "The device has a connection to the daemon open through the bridge\nright now.",
@@ -4893,7 +4893,7 @@
           ]
         },
         "name": {
-          "description": "The token's name, which [`DEVICE_REVOKE`] and `rho daemon token`\ntake.",
+          "description": "The token's name, which [`DEVICE_REVOKE`] and `rho daemon token`\ntake; for a linked machine, the name this machine calls it.",
           "type": "string"
         },
         "paired_at": {
@@ -6788,7 +6788,7 @@
       "type": "object"
     },
     "HelloQuery": {
-      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info and bridge_device to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
+      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
         "bridge_device": {
           "description": "The bridge device whose token opened the connection: the name of\nthe token `rho daemon serve --http` authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]), which decides only which device\na call acting for the caller's own device acts for, such as a push\nregistration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.",
@@ -6796,6 +6796,17 @@
             "string",
             "null"
           ]
+        },
+        "bridge_peer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine whose token opened the connection, by its\ndaemon's id and the name this machine calls it: the bridge sets it\non every hello it relays for such a token, with the role `agent`\nand no capabilities, replacing whatever the client sent, and\nremoves it from every other. A client sends none itself.\n\nTrusted as [`Self::bridge_device`] is. It only narrows: such a\nconnection may only control sessions, within what this machine lets\nthat machine do ([`crate::Caller::bridge_peer`]). A hello that\ncarries one the daemon cannot read, or with another role or a\ncapability, is [`crate::ErrorCode::InvalidParams`]."
         },
         "build": {
           "anyOf": [
@@ -22393,6 +22404,9 @@
     },
     "-32032": {
       "name": "NotDriver"
+    },
+    "-32049": {
+      "name": "NotForLinkedMachines"
     },
     "-32005": {
       "name": "NotSteerable"

@@ -1,0 +1,164 @@
+//! The session calls of a connection a linked machine opened
+//! ([`crate::Caller::bridge_peer`]): [`crate::server_calls`] runs them
+//! through the [`LinkedService`] the host hands out
+//! ([`crate::HostService::linked`]) rather than the [`crate::Service`], so
+//! the daemon holds each to what this machine lets that machine do.
+//!
+//! Which methods such a connection may call at all is decided before, by
+//! what its hello declared (`crate::declared`): session control only. The
+//! reads among them run as any connection's do, and any other call that
+//! reaches [`ServiceCall::run_linked`] is refused, so a method added to that
+//! list later drives no session until it is routed here.
+
+use std::{future::Future, ops::ControlFlow};
+
+use serde_json::Value;
+
+use crate::methods::*;
+use crate::{
+    server_calls::ServiceCall, server_codec::encode_result, DaemonIdentity, ErrorCode, RpcError,
+};
+
+/// Runs the session calls a linked machine makes, holding each to what this
+/// machine lets it do: whether it may start and drive sessions at all, the
+/// most permissive mode a session it opens or prompts runs in, and the
+/// folders it may work in.
+///
+/// `peer` is the linked machine, by its daemon's id and the name this
+/// machine calls it. An implementor reads what it may do when each call
+/// comes, so a change applies to its next call, then refuses the call or
+/// runs it as [`crate::Service`]'s matching method would, within those
+/// limits. Each method this trait has is refused by default with
+/// [`ErrorCode::NotForLinkedMachines`], so a daemon that implements none
+/// lets a linked machine control no session.
+pub trait LinkedService: Send + Sync {
+    /// [`crate::Service::new_session_query`], for `peer`.
+    fn new_session(
+        &self,
+        peer: &DaemonIdentity,
+        query: SessionNewQuery,
+    ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
+        let _ = query;
+        refused(peer, SESSION_NEW)
+    }
+
+    /// [`crate::Service::answer_prompt_query`], for `peer`.
+    fn prompt(
+        &self,
+        peer: &DaemonIdentity,
+        query: SessionPromptQuery,
+    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
+        let _ = query;
+        refused(peer, SESSION_PROMPT)
+    }
+
+    /// [`crate::Service::steer_session_query`], for `peer`.
+    fn steer(
+        &self,
+        peer: &DaemonIdentity,
+        query: SessionSteerQuery,
+    ) -> impl Future<Output = Result<SessionSteerResponse, RpcError>> + Send {
+        let _ = query;
+        refused(peer, SESSION_STEER)
+    }
+
+    /// [`crate::Service::cancel_session`], for `peer`.
+    fn cancel(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionCancelParams,
+    ) -> impl Future<Output = Result<SessionCancelResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, SESSION_CANCEL)
+    }
+
+    /// [`crate::Service::answer_question`], for `peer`.
+    fn answer_question(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionAnswerQuestionParams,
+    ) -> impl Future<Output = Result<SessionAnswerQuestionResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, SESSION_ANSWER_QUESTION)
+    }
+
+    /// [`crate::Service::answer_question_by_agent`], for `peer`.
+    fn answer_question_by_agent(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionAnswerQuestionByAgentParams,
+    ) -> impl Future<Output = Result<SessionAnswerQuestionByAgentResponse, RpcError>> + Send {
+        let _ = params;
+        refused(peer, SESSION_ANSWER_QUESTION_BY_AGENT)
+    }
+}
+
+impl ServiceCall {
+    /// Runs the call linked machine `peer` made through `linked`, when it
+    /// starts or drives a session, and breaks with its answer. A read
+    /// continues, to run as any connection's does; any other call is
+    /// refused.
+    pub(crate) async fn run_linked(
+        self,
+        linked: &impl LinkedService,
+        peer: &DaemonIdentity,
+    ) -> ControlFlow<Result<Value, RpcError>, Self> {
+        ControlFlow::Break(match self {
+            Self::NewSession(query) => linked
+                .new_session(peer, query)
+                .await
+                .and_then(|opened| encode_result::<SessionNew>(&opened)),
+            Self::PromptSession(query) => linked
+                .prompt(peer, query)
+                .await
+                .and_then(|answer| encode_result::<SessionPromptAnswered>(&answer)),
+            Self::SteerSession(query) => linked
+                .steer(peer, query)
+                .await
+                .and_then(|steered| encode_result::<SessionSteer>(&steered)),
+            Self::CancelSession(params) => linked
+                .cancel(peer, params)
+                .await
+                .and_then(|cancelled| encode_result::<SessionCancel>(&cancelled)),
+            Self::AnswerQuestion(params) => linked
+                .answer_question(peer, params)
+                .await
+                .and_then(|answered| encode_result::<SessionAnswerQuestion>(&answered)),
+            Self::AnswerQuestionByAgent(params) => linked
+                .answer_question_by_agent(peer, params)
+                .await
+                .and_then(|answered| encode_result::<SessionAnswerQuestionByAgent>(&answered)),
+            read @ (Self::ListSessions(_) | Self::SessionHistory(_)) => {
+                return ControlFlow::Continue(read)
+            }
+            // Refused whatever a newer allowlist says, until routed above.
+            _ => Err(RpcError::new(
+                ErrorCode::NotForLinkedMachines,
+                format!(
+                    "{} may not make this call: a linked machine's connection may only control sessions",
+                    peer.name
+                ),
+            )),
+        })
+    }
+}
+
+/// The refusal of `method` from `peer` by a daemon that lets linked
+/// machines control no session.
+fn refused<T: Send>(
+    peer: &DaemonIdentity,
+    method: &str,
+) -> impl Future<Output = Result<T, RpcError>> + Send {
+    let refusal = RpcError::new(
+        ErrorCode::NotForLinkedMachines,
+        format!(
+            "this daemon lets no linked machine call {method}, {} included",
+            peer.name
+        ),
+    );
+    std::future::ready(Err(refusal))
+}
+
+#[cfg(test)]
+#[path = "server_linked_tests.rs"]
+mod tests;

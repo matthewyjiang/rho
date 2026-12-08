@@ -53,7 +53,7 @@ pub enum Compression {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add compression, host_info and bridge_device to HelloParams and remove HelloQuery and HelloQueried.
+/// NEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
 ///
 /// `HelloParams` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -94,6 +94,19 @@ pub struct HelloQuery {
     /// registration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_device: Option<String>,
+    /// The linked machine whose token opened the connection, by its
+    /// daemon's id and the name this machine calls it: the bridge sets it
+    /// on every hello it relays for such a token, with the role `agent`
+    /// and no capabilities, replacing whatever the client sent, and
+    /// removes it from every other. A client sends none itself.
+    ///
+    /// Trusted as [`Self::bridge_device`] is. It only narrows: such a
+    /// connection may only control sessions, within what this machine lets
+    /// that machine do ([`crate::Caller::bridge_peer`]). A hello that
+    /// carries one the daemon cannot read, or with another role or a
+    /// capability, is [`crate::ErrorCode::InvalidParams`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_peer: Option<super::DaemonIdentity>,
 }
 
 impl From<HelloParams> for HelloQuery {
@@ -110,6 +123,7 @@ impl HelloQuery {
             compression: Vec::new(),
             host_info: false,
             bridge_device: None,
+            bridge_peer: None,
         }
     }
 

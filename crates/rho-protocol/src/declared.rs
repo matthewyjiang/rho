@@ -11,18 +11,34 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{server_host::HostCall, ErrorCode, ProtocolVersion, RpcError};
 
-/// The role and capabilities an accepted hello declared, which hold until
-/// its connection ends.
+/// The role and capabilities an accepted hello declared, and whether a
+/// linked machine opened its connection, which hold until it ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Declared {
     role: ClientRole,
     capabilities: BTreeSet<ClientCapability>,
+    opener: Opener,
+}
+
+/// Who opened a connection, as far as what it may call goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opener {
+    /// A client of this machine's, or a device through the bridge.
+    Client,
+    /// A linked machine, through the bridge ([`crate::Caller::bridge_peer`]),
+    /// which may call only [`FOR_LINKED_MACHINES`].
+    LinkedMachine,
 }
 
 impl Declared {
-    /// What `hello` declares, with the client it names, unless it declares a
-    /// capability its role may not, which is invalid params.
-    pub(crate) fn accept(hello: HelloParams) -> Result<(Self, ClientInfo), RpcError> {
+    /// What `hello`, from a connection `opener` opened, declares, with the
+    /// client it names, unless it declares a capability its role may not,
+    /// or is a linked machine's and declares a role other than `agent` or
+    /// any capability, which is invalid params.
+    pub(crate) fn accept(
+        hello: HelloParams,
+        opener: Opener,
+    ) -> Result<(Self, ClientInfo), RpcError> {
         let HelloParams {
             protocol: _,
             client,
@@ -43,13 +59,41 @@ impl Declared {
                 ),
             ));
         }
-        Ok((Self { role, capabilities }, client))
+        match opener {
+            Opener::LinkedMachine if role != ClientRole::Agent || !capabilities.is_empty() => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "a linked machine's connection is of role `agent`, with no capability",
+                ));
+            }
+            Opener::LinkedMachine | Opener::Client => {}
+        }
+        Ok((
+            Self {
+                role,
+                capabilities,
+                opener,
+            },
+            client,
+        ))
     }
 
-    /// Refuses `method` when it needs a capability this connection did not
-    /// declare. It reads no params, so the refusal comes before they are
-    /// decoded.
+    /// Refuses `method` when a linked machine opened this connection and it
+    /// is not session control, or when it needs a capability this
+    /// connection did not declare. It reads no params, so the refusal comes
+    /// before they are decoded.
     pub(crate) fn permit(&self, method: &str) -> Result<(), RpcError> {
+        match self.opener {
+            Opener::LinkedMachine if !FOR_LINKED_MACHINES.contains(&method) => {
+                return Err(RpcError::new(
+                    ErrorCode::NotForLinkedMachines,
+                    format!(
+                        "{method} is not for a linked machine: its connection may only control sessions"
+                    ),
+                ));
+            }
+            Opener::LinkedMachine | Opener::Client => {}
+        }
         match needed_by(method).filter(|needed| !self.capabilities.contains(needed)) {
             Some(needed) => Err(RpcError::new(
                 ErrorCode::CapabilityRequired,
@@ -190,6 +234,28 @@ const NEEDS_ANSWER: &[&str] = &[
     // comparing tells whether a guessed secret is right.
     SYNC_COMPARE,
     SYNC_EXPORT,
+];
+
+/// The methods a linked machine's connection may call, in name order: session
+/// control, as the `sessions` tool makes it, and what it reads. No terminal,
+/// file, setting, secret, pairing or sync: a link lets another machine run
+/// and talk to sessions here, nothing more. The calls that start or drive a
+/// session run through [`crate::LinkedService`], which holds each to the
+/// link's grant here; the rest read.
+const FOR_LINKED_MACHINES: &[&str] = &[
+    JOB_LIST,
+    // The `sessions` tool picks a new session's model from the list.
+    MODEL_LIST,
+    SESSION_ANSWER_QUESTION,
+    SESSION_ANSWER_QUESTION_BY_AGENT,
+    SESSION_CANCEL,
+    SESSION_DETACH,
+    SESSION_HISTORY,
+    SESSION_LIST,
+    SESSION_NEW,
+    SESSION_OBSERVE,
+    SESSION_PROMPT,
+    SESSION_STEER,
 ];
 
 /// `role` as the wire names it.

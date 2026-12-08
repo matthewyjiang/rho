@@ -25,7 +25,7 @@ use rho_protocol::{
 
 use super::{
     inputs::{self, AgentAnswerer},
-    reopen, Sessions,
+    reopen, SessionLimit, Sessions,
 };
 use crate::app::{daemon_host::jobs::AnswerRefused, mesh::addressed::Addressed};
 
@@ -38,6 +38,16 @@ impl Sessions {
         &self,
         params: SessionAnswerQuestionParams,
     ) -> Result<SessionAnswerQuestionResponse, RpcError> {
+        self.answer_question_within(params, /*limit*/ None).await
+    }
+
+    /// [`Self::answer_question`], refused when the asking session is beyond
+    /// `limit`, a linked machine's.
+    pub(in crate::app::daemon_host) async fn answer_question_within(
+        &self,
+        params: SessionAnswerQuestionParams,
+        limit: Option<&SessionLimit>,
+    ) -> Result<SessionAnswerQuestionResponse, RpcError> {
         let SessionAnswerQuestionParams {
             session,
             request,
@@ -47,6 +57,9 @@ impl Sessions {
         let Some(asking) = self.loaded_session(&session).await? else {
             return Err(inputs::not_open(request));
         };
+        if let Some(limit) = limit {
+            limit.admits(&asking)?;
+        }
         let answering = reopen::parse_session(&by)?;
         let allowed = match asking.feed.holder_of(request) {
             // A holder is loaded: one that unloads gives its questions to
@@ -92,6 +105,17 @@ impl Sessions {
         &self,
         params: SessionAnswerQuestionByAgentParams,
     ) -> Result<SessionAnswerQuestionByAgentResponse, RpcError> {
+        self.answer_question_by_agent_within(params, /*limit*/ None)
+            .await
+    }
+
+    /// [`Self::answer_question_by_agent`], refused when the asking session
+    /// is beyond `limit`, a linked machine's.
+    pub(in crate::app::daemon_host) async fn answer_question_by_agent_within(
+        &self,
+        params: SessionAnswerQuestionByAgentParams,
+        limit: Option<&SessionLimit>,
+    ) -> Result<SessionAnswerQuestionByAgentResponse, RpcError> {
         let SessionAnswerQuestionByAgentParams {
             session,
             request,
@@ -101,6 +125,9 @@ impl Sessions {
         let Some(asking) = self.loaded_session(&session).await? else {
             return Err(inputs::not_open(request));
         };
+        if let Some(limit) = limit {
+            limit.admits(&asking)?;
+        }
         asking.change_inputs(|inputs| {
             inputs.answer_question(request, answer, AgentAnswerer::Outside)
         })?;

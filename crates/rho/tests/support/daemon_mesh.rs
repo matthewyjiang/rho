@@ -1,20 +1,31 @@
 //! Linking two machines (`rho/mesh/*`), through two real daemons in
 //! sandboxed homes, each with its own credential store: one with a real
 //! `rho daemon serve --http` on loopback, whose link code the other
-//! redeems at that bridge (`POST /link`, then `POST /link/finish`).
+//! redeems at that bridge (`POST /link`, then `POST /link/finish`), and
+//! the linked machine then controlling sessions over that bridge.
 
 use pretty_assertions::assert_eq;
+use std::path::PathBuf;
+
 use rho_protocol::{
     methods::{
-        DevicePair, MeshGrantGet, MeshGrantSet, MeshLink, MeshLinkCode, MeshList, MeshUnlink,
+        DeviceList, DevicePair, JobList, MeshGrantGet, MeshGrantSet, MeshLink, MeshLinkCode,
+        MeshList, MeshUnlink, SessionConfigure, SessionNew, Status,
     },
-    AnyPairing, Client, CodePairing, DaemonId, DaemonIdentity, DevicePairParams, ErrorCode,
-    LinkGrant, LinkedMachine, MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams,
-    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode,
+    AnyPairing, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind, DeviceListParams,
+    DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkedMachine, MeshGrantGetParams,
+    MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshUnlinkParams,
+    PairRequest, PermissionMode, SessionChange, SessionConfigureParams, SessionId,
+    SessionNewParams, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use super::{auth::rpc_error, devices::serve_bridge, sessions::Sandbox};
+use super::{
+    auth::rpc_error,
+    devices::{connect_over_bridge, serve_bridge},
+    sessions::Sandbox,
+};
 
 /// A daemon id neither machine has.
 const ANOTHER_DAEMON: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
@@ -129,17 +140,13 @@ impl Machines {
             .map_err(rpc_error)
     }
 
-    /// The status `there`'s bridge answers an upgrade to its WebSocket
-    /// sent with bearer `token`.
-    async fn websocket_status(&self, token: &str) -> u16 {
-        self.http
-            .get(format!("http://{}/ws", self.address))
-            .bearer_auth(token)
-            .send()
+    /// `there`'s grant to `here` set to `grant`.
+    async fn grant(&self, grant: LinkGrant) {
+        self.there
+            .client
+            .request::<MeshGrantSet>(&MeshGrantSetParams::new(&self.here.identity().name, grant))
             .await
-            .unwrap()
-            .status()
-            .as_u16()
+            .unwrap();
     }
 }
 
@@ -247,14 +254,11 @@ async fn two_machines_link_both_ways_once() {
         .with_may_there(Some(LinkGrant::default()))
     );
     assert_eq!(
-        (
-            machines.websocket_status(&machines.here.dial_token()).await,
-            machines
-                .link(&machines.link_code().await)
-                .await
-                .map_err(|error| error.code),
-        ),
-        (401, Err(ErrorCode::LinkFailed.code()))
+        machines
+            .link(&machines.link_code().await)
+            .await
+            .map_err(|error| error.code),
+        Err(ErrorCode::LinkFailed.code())
     );
 }
 
@@ -337,4 +341,134 @@ async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
             Some(machines.there.identity().id),
         )
     );
+}
+
+/// Whether a request succeeded, or the code it was refused with.
+fn refused<T>(result: Result<T, rho_protocol::ClientError>) -> Result<(), Option<ErrorCode>> {
+    result.map(drop).map_err(|error| error.error_code())
+}
+
+/// A new session in `cwd`, with `sandbox`'s environment.
+fn new_session(cwd: PathBuf, sandbox: &Sandbox) -> SessionNewParams {
+    SessionNewParams {
+        cwd,
+        environment: sandbox.client_environment(),
+        agent: None,
+        setup: SessionSetup::default(),
+        parent: None,
+        grant: None,
+        worktree: false,
+    }
+}
+
+// Covers: once linked, the machine with no bridge reaches the other's with
+// the token the link gave it, as a linked machine whatever its hello
+// claims: an agent calling session control alone, listed among the
+// devices there as a connected peer. A session it starts opens in no more
+// permissive a mode than its grant allows, in the grant's folders only,
+// and a session a person there raised above that mode, until lowered, or
+// gave a directory outside the folders, is out of its reach. A grant without sessions refuses its starts, and
+// unlinking closes its connection.
+// Owner: daemon mesh linked-machine access, through the bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_linked_machine_controls_sessions_within_its_grant() {
+    let machines = Machines::start().await;
+    machines.link(&machines.link_code().await).await.unwrap();
+    let (here, there) = (machines.here.identity(), &machines.there);
+    let workspace = there.sandbox.workspace.canonicalize().unwrap();
+    machines
+        .grant(
+            LinkGrant::default()
+                .up_to(PermissionMode::Plan)
+                .in_folders(vec![workspace.clone()]),
+        )
+        .await;
+    let (peer, closed) =
+        connect_over_bridge(&machines.address, &machines.here.dial_token(), "victim").await;
+    let status = refused(peer.request::<Status>(&StatusParams {}).await);
+    let pair = refused(
+        peer.request::<DevicePair>(&DevicePairParams::unnamed())
+            .await,
+    );
+    let jobs = refused(peer.request::<JobList>(&JobListParams {}).await);
+    let outside = refused(
+        peer.request::<SessionNew>(&new_session(std::env::temp_dir(), &there.sandbox))
+            .await,
+    );
+    let opened = peer
+        .request::<SessionNew>(&new_session(workspace.clone(), &there.sandbox))
+        .await
+        .unwrap();
+    let listed = there
+        .client
+        .request::<DeviceList>(&DeviceListParams::default())
+        .await
+        .unwrap();
+    let not_for_linked = Err(Some(ErrorCode::NotForLinkedMachines));
+    assert_eq!(
+        (
+            status,
+            pair,
+            jobs,
+            outside,
+            opened.options.permission_mode.current,
+        ),
+        (
+            not_for_linked,
+            not_for_linked,
+            Ok(()),
+            not_for_linked,
+            PermissionMode::Plan,
+        )
+    );
+    assert_eq!(
+        listed
+            .devices
+            .into_iter()
+            .filter(|device| device.kind == Some(DeviceKind::Peer))
+            .map(|device| (device.name, device.connected))
+            .collect::<Vec<_>>(),
+        [(here.name.clone(), true)]
+    );
+
+    let set_mode = |session: &SessionId, mode| SessionConfigureParams {
+        session: session.clone(),
+        change: SessionChange::PermissionMode { mode },
+    };
+    let configure = |params| async move {
+        there
+            .client
+            .request::<SessionConfigure>(&params)
+            .await
+            .unwrap();
+    };
+    configure(set_mode(&opened.session, PermissionMode::Supervised)).await;
+    let raised = there.sandbox.prompt(&peer, &opened.session).await;
+    configure(set_mode(&opened.session, PermissionMode::Plan)).await;
+    let lowered = there.sandbox.prompt(&peer, &opened.session).await;
+    // A person's session in the folders, reaching a directory outside them.
+    let mut reaching_out = new_session(workspace.clone(), &there.sandbox);
+    reaching_out.setup.additional_directories = vec![std::env::temp_dir()];
+    let reaching_out = there
+        .client
+        .request::<SessionNew>(&reaching_out)
+        .await
+        .unwrap()
+        .session;
+    configure(set_mode(&reaching_out, PermissionMode::Plan)).await;
+    let reaching_out = there.sandbox.prompt(&peer, &reaching_out).await;
+    machines
+        .grant(LinkGrant::default().without_sessions())
+        .await;
+    let without_sessions = refused(
+        peer.request::<SessionNew>(&new_session(workspace, &there.sandbox))
+            .await,
+    );
+    assert_eq!(
+        (raised, lowered, reaching_out, without_sessions),
+        (not_for_linked, Ok(()), not_for_linked, not_for_linked)
+    );
+
+    assert!(there.unlink(&here.name).await);
+    assert_eq!(closed.await.unwrap(), Some(CloseCode::Policy));
 }

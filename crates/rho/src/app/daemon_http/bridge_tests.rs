@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::MAX_LINE_BYTES;
+use rho_protocol::{DaemonId, DaemonIdentity, MAX_LINE_BYTES};
 use serde_json::{json, Map, Value};
 
 use futures_util::{SinkExt, StreamExt};
@@ -18,9 +18,18 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    close_frame, prepare_daemon_line, relay_websocket, Relayed as Relay, TooLarge, CUT_OFF_DRAIN,
-    ENVIRONMENT_METHODS, IDLE_TIMEOUT,
+    close_frame, prepare_daemon_line, relay_websocket, Opener, Relayed as Relay, TooLarge,
+    CUT_OFF_DRAIN, ENVIRONMENT_METHODS, IDLE_TIMEOUT,
 };
+
+/// The opener of a device's WebSocket.
+fn phone() -> Opener {
+    Opener::Device("phone".to_owned())
+}
+
+/// A linked machine's daemon id, and one a client forges.
+const MAC: &str = "6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d";
+const DECOY: &str = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
 
 fn sample_host_env() -> Map<String, Value> {
     Map::from_iter([
@@ -46,7 +55,7 @@ fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
     let host_env = sample_host_env();
     let host_env = Relay {
         host_env: &host_env,
-        device: None,
+        opener: &phone(),
     };
 
     // 1. Omitted environment on rho/session/new gets host_env.
@@ -118,44 +127,87 @@ fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
     );
 }
 
-// Covers: the daemon hears only the bridge's word for which device opened
-// a connection: a hello's `bridge_device` is set to the WebSocket's token,
-// replacing a forged one, and stripped when the bridge names none, while
-// a request that is not a hello keeps the field as sent.
+// Covers: the daemon hears only the bridge's word for who opened a
+// connection: a device's hello carries its token as `bridge_device`, and a
+// linked machine's carries `bridge_peer` as an agent's with no capability,
+// each replacing whatever the client sent of both, while a request that
+// is not a hello keeps the fields as sent.
 // Owner: daemon_http::bridge.
 #[test]
-fn a_hello_carries_the_bridges_device_never_the_clients() {
+fn a_hello_carries_the_bridges_opener_never_the_clients() {
     let env = Map::new();
-    let sent = |frame: Value, device: Option<&str>| -> Value {
+    let phone = phone();
+    let mac = Opener::Machine(DaemonIdentity::new(DaemonId::new(MAC).unwrap(), "mac"));
+    let sent = |frame: Value, opener: &Opener| -> Value {
         let relayed = Relay {
             host_env: &env,
-            device,
+            opener,
         };
         let line = prepare_daemon_line(&frame.to_string(), &relayed).unwrap();
-        serde_json::from_slice(&one_line(line.bytes)).unwrap()
+        let sent: Value = serde_json::from_slice(&one_line(line.bytes)).unwrap();
+        sent["params"].clone()
     };
     let hello =
         |params: Value| json!({"jsonrpc": "2.0", "id": 1, "method": "rho/hello", "params": params});
-    let forged = json!({"protocol": {"major": 0, "minor": 1}, "bridge_device": "victim"});
+    let forged = json!({
+        "role": "frontend",
+        "capabilities": ["answer"],
+        "bridge_device": "victim",
+        "bridge_peer": {"id": DECOY, "name": "victim"},
+    });
     let other = json!({"jsonrpc": "2.0", "id": 2, "method": "rho/daemon/status", "params": {"bridge_device": "x"}});
     assert_eq!(
         [
-            sent(hello(forged.clone()), Some("phone"))["params"]["bridge_device"].clone(),
-            sent(hello(forged), None)["params"]
-                .get("bridge_device")
-                .cloned()
-                .unwrap_or(Value::Null),
-            sent(hello(json!({})), Some("phone"))["params"]["bridge_device"].clone(),
-            sent(hello(json!(["not", "an", "object"])), Some("phone"))["params"]["bridge_device"]
-                .clone(),
-            sent(other.clone(), Some("phone"))["params"]["bridge_device"].clone(),
+            sent(hello(forged.clone()), &phone),
+            sent(hello(forged), &mac),
+            sent(hello(json!(["not", "an", "object"])), &phone),
+            sent(other, &mac),
         ],
         [
-            json!("phone"),
-            Value::Null,
-            json!("phone"),
-            json!("phone"),
-            json!("x")
+            json!({"role": "frontend", "capabilities": ["answer"], "bridge_device": "phone"}),
+            json!({"role": "agent", "capabilities": [], "bridge_peer": {"id": MAC, "name": "mac"}}),
+            json!({"bridge_device": "phone"}),
+            json!({"bridge_device": "x"}),
+        ]
+    );
+}
+
+// Covers: a linked machine's request runs with this machine's environment
+// alone, whatever environment it sent, so it cannot bring its own project
+// trust or credentials, while a device's entries still overlay it.
+// Owner: daemon_http::bridge.
+#[test]
+fn a_linked_machines_environment_is_this_machines() {
+    let host_env = sample_host_env();
+    let mac = Opener::Machine(DaemonIdentity::new(DaemonId::new(MAC).unwrap(), "mac"));
+    let phone = phone();
+    let sent = |opener: &Opener, environment: Value| -> Value {
+        let relayed = Relay {
+            host_env: &host_env,
+            opener,
+        };
+        let frame = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "rho/session/new",
+            "params": {"cwd": "/tmp", "environment": environment},
+        });
+        let line = prepare_daemon_line(&frame.to_string(), &relayed).unwrap();
+        let sent: Value = serde_json::from_slice(&one_line(line.bytes)).unwrap();
+        sent["params"]["environment"].clone()
+    };
+    let mut overlaid = host_env.clone();
+    overlaid.insert("HOME".to_owned(), json!("/elsewhere"));
+    assert_eq!(
+        [
+            sent(&mac, json!({"HOME": "/elsewhere"})),
+            sent(&mac, json!("not an object")),
+            sent(&phone, json!({"HOME": "/elsewhere"})),
+        ],
+        [
+            Value::Object(host_env.clone()),
+            Value::Object(host_env.clone()),
+            Value::Object(overlaid),
         ]
     );
 }
@@ -207,7 +259,7 @@ async fn a_client_lives_while_its_bytes_arrive_and_goes_once_silent() {
         let empty = Map::new();
         let relayed = Relay {
             host_env: &empty,
-            device: None,
+            opener: &phone(),
         };
         relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
     });
@@ -244,7 +296,7 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
         let empty = Map::new();
         let relayed = Relay {
             host_env: &empty,
-            device: None,
+            opener: &phone(),
         };
         relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
     });
@@ -367,7 +419,7 @@ async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
             let empty = Map::new();
             let relayed = Relay {
                 host_env: &empty,
-                device: None,
+                opener: &phone(),
             };
             relay_websocket(socket, daemon_side, &relayed, draining, cut_off).await;
         });
@@ -383,7 +435,12 @@ async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
             let mut forwarded = String::new();
             daemon.read_line(&mut forwarded).await.unwrap();
             let forwarded: Value = serde_json::from_str(&forwarded).unwrap();
-            assert_eq!(&forwarded, request, "{}", case.name);
+            // As sent, but for the device the bridge names on a hello.
+            let mut expected = request.clone();
+            if expected["method"] == "rho/hello" {
+                expected["params"]["bridge_device"] = json!("phone");
+            }
+            assert_eq!(forwarded, expected, "{}", case.name);
         }
         for write in &case.writes {
             daemon.get_mut().write_all(write).await.unwrap();
@@ -436,7 +493,7 @@ async fn a_cut_off_websocket_gets_its_answers_then_the_close() {
             let empty = Map::new();
             let relayed = Relay {
                 host_env: &empty,
-                device: None,
+                opener: &phone(),
             };
             let cut_off = async move {
                 let _ = cut_off.await;

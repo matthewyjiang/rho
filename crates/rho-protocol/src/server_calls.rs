@@ -3,6 +3,8 @@
 //! handler that answers it. [`crate::server`] decodes each and runs it in
 //! its own task.
 
+use std::ops::ControlFlow;
+
 use serde_json::Value;
 
 use crate::methods::*;
@@ -494,7 +496,16 @@ impl ServiceCall {
         service: &Svc,
         caller: Caller,
     ) -> Result<Value, RpcError> {
-        match self {
+        // A linked machine's call runs as `LinkedService` decides, or is
+        // refused, unless it only reads.
+        let call = match caller.bridge_peer() {
+            Some(peer) => match self.run_linked(service.host().linked(), peer).await {
+                ControlFlow::Break(answered) => return answered,
+                ControlFlow::Continue(read) => read,
+            },
+            None => self,
+        };
+        match call {
             Self::Status => {
                 let mut answer = service.answer_status().await;
                 answer.identity = answer.identity.or_else(|| service.identity());

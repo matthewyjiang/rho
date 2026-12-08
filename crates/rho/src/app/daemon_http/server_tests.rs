@@ -41,6 +41,8 @@ use rho_providers::credentials::MemoryCredentialStore;
 use tempfile::TempDir;
 
 use super::{accept_until, BoxFuture, DaemonConnector, ServerState, TokenLoader};
+use crate::app::daemon_http::bridge::Opener;
+use crate::app::mesh::store::{DialToken, LinkSet, Linked};
 use crate::app::{
     daemon_http::{
         pairing_codes::{DeviceName, PairingCodeSet},
@@ -251,6 +253,11 @@ impl SharedTokenLoader {
 
 impl TokenLoader for SharedTokenLoader {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>> {
+        let loaded = self.accounts.load();
+        Box::pin(async move { loaded })
+    }
+
+    fn load_links(&self) -> BoxFuture<anyhow::Result<LinkSet>> {
         let loaded = self.accounts.load();
         Box::pin(async move { loaded })
     }
@@ -677,6 +684,58 @@ async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
     harness.stop().await;
 }
 
+// Covers: a linked machine's token opens the WebSocket as that machine,
+// which the daemon hears from the bridge alone (its hello was a
+// frontend's), so it may call session control and nothing else, and its
+// WebSocket closes with `Policy` once the machine is unlinked.
+// Owner: daemon_http::server linked machines + bridge stamp.
+#[tokio::test]
+async fn a_linked_machines_token_controls_sessions_until_it_is_unlinked() {
+    let harness = TestHarness::start().await;
+    let its_token: rho_protocol::BridgeToken =
+        format!("rho_daemon_{}", "1".repeat(64)).parse().unwrap();
+    let mac = rho_protocol::DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
+    let linked = Linked {
+        peer: rho_protocol::DaemonIdentity::new(mac.clone(), "mac"),
+        url: "ws://100.75.181.167:8766/ws".to_owned(),
+        dial_token: DialToken::from(&its_token),
+        its_token: its_token.clone(),
+        may_there: None,
+    };
+    harness
+        .accounts
+        .update(|links: &mut LinkSet| Ok(links.linked(linked, unix_now())))
+        .unwrap()
+        .unwrap();
+    let (client, _notifications, closed) = connect_client(
+        authorized_request(harness.addr, its_token.secret()),
+        HandshakeOptions::default(),
+    )
+    .await;
+    let status = client.request::<methods::Status>(&StatusParams {}).await;
+    let jobs = client
+        .request::<methods::JobList>(&rho_protocol::JobListParams {})
+        .await;
+    assert_eq!(
+        (
+            status.err().and_then(|error| error.error_code()),
+            jobs.map(|jobs| jobs.jobs.len()).ok(),
+        ),
+        (Some(rho_protocol::ErrorCode::NotForLinkedMachines), Some(0))
+    );
+
+    harness
+        .accounts
+        .update(|links: &mut LinkSet| Ok(links.unlink(mac.as_str())))
+        .unwrap();
+    harness.token_changes.notify_waiters();
+    assert_eq!(
+        closed.await.unwrap().close.map(|frame| frame.code),
+        Some(CloseCode::Policy)
+    );
+    harness.stop().await;
+}
+
 /// Admits the upgrade's read with `admitting` and answers every later read
 /// with `after`. The set never says it changed, so only a check made
 /// without waiting for a change can read `after`.
@@ -694,6 +753,10 @@ impl TokenLoader for CheckedOnceLoader {
             self.after.clone().map_err(anyhow::Error::new)
         };
         Box::pin(async move { answer })
+    }
+
+    fn load_links(&self) -> BoxFuture<anyhow::Result<LinkSet>> {
+        Box::pin(async { Ok(LinkSet::default()) })
     }
 
     fn changed(&self) -> BoxFuture<()> {
@@ -1100,8 +1163,9 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
     let loader = SharedTokenLoader::new(accounts.clone());
     let writes = Arc::clone(&loader.seen_writes);
     let changes = Arc::clone(&loader.changes);
-    let checking =
-        tokio::spawn(async move { super::until_cut_off(&loader, &secret, "phone").await });
+    let checking = tokio::spawn(async move {
+        super::until_cut_off(&loader, &secret, &Opener::Device("phone".to_owned())).await
+    });
     let wait_for = |count: usize| {
         let writes = Arc::clone(&writes);
         async move {
@@ -1166,6 +1230,10 @@ impl TokenLoader for StuckSeenLoader {
         self.0.load()
     }
 
+    fn load_links(&self) -> BoxFuture<anyhow::Result<LinkSet>> {
+        self.0.load_links()
+    }
+
     fn changed(&self) -> BoxFuture<()> {
         self.0.changed()
     }
@@ -1191,8 +1259,9 @@ async fn a_stuck_last_seen_write_does_not_hold_up_a_revocation() {
     let seen = Arc::new(Notify::new());
     let loader = StuckSeenLoader(SharedTokenLoader::new(accounts.clone()), Arc::clone(&seen));
     let changes = Arc::clone(&loader.0.changes);
-    let checking =
-        tokio::spawn(async move { super::until_cut_off(&loader, &secret, "phone").await });
+    let checking = tokio::spawn(async move {
+        super::until_cut_off(&loader, &secret, &Opener::Device("phone".to_owned())).await
+    });
     tokio::time::timeout(Duration::from_secs(30), seen.notified())
         .await
         .expect("the first check records the token seen");

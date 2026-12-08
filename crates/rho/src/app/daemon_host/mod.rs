@@ -234,6 +234,9 @@ impl DaemonHost {
             started_at,
             started: Instant::now(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
+            machine: machine::Machine::new(rho_home, daemon)
+                .with_push(Arc::clone(&push))
+                .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
             sessions,
             logins,
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
@@ -244,9 +247,6 @@ impl DaemonHost {
             jobs,
             store_environment,
             sync: sync::SecretSync::default(),
-            machine: machine::Machine::new(rho_home, daemon)
-                .with_push(Arc::clone(&push))
-                .with_identity(this_machine.clone()),
             push,
             this_machine,
         }

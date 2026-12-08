@@ -96,9 +96,14 @@ impl Machine {
         self
     }
 
-    /// The machine of the daemon `this_machine`, which its links name.
-    pub(super) fn with_identity(mut self, this_machine: ThisMachine) -> Self {
-        self.mesh = Mesh::of(this_machine);
+    /// The machine of the daemon `this_machine`, which its links name,
+    /// whose sessions a linked machine controls are `sessions`.
+    pub(super) fn with_mesh(
+        mut self,
+        this_machine: ThisMachine,
+        sessions: std::sync::Arc<super::sessions::Sessions>,
+    ) -> Self {
+        self.mesh = Mesh::of(this_machine, sessions);
         self
     }
 }
@@ -367,6 +372,11 @@ impl HostService for Machine {
 
     /// Answered in `mesh.rs`.
     fn mesh(&self) -> &impl rho_protocol::MeshService {
+        &self.mesh
+    }
+
+    /// Answered in `mesh/linked.rs`.
+    fn linked(&self) -> &impl rho_protocol::LinkedService {
         &self.mesh
     }
 }

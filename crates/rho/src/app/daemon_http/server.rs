@@ -13,7 +13,7 @@ use futures_util::FutureExt as _;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use rho_protocol::ClientEnvironment;
+use rho_protocol::{ClientEnvironment, DaemonIdentity};
 use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -25,8 +25,8 @@ use tokio_tungstenite::tungstenite::{
 };
 
 use super::{
-    bridge::Relayed,
     bridge::{close_frame, relay_websocket},
+    bridge::{Opener, Relayed},
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
@@ -37,7 +37,10 @@ use crate::app::{
     },
     http_upgrade::{adopted_listener, Drain, Upgrade},
     mcp_server::token_store::Accounts,
-    mesh::link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
+    mesh::{
+        link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
+        store::LinkSet,
+    },
 };
 
 /// WebSocket endpoint path served by `rho daemon serve --http`.
@@ -89,6 +92,10 @@ pub(super) trait DaemonConnector: Send + Sync + 'static {
 pub(super) trait TokenLoader: Send + Sync + 'static {
     fn load(&self) -> BoxFuture<anyhow::Result<DaemonTokenSet>>;
 
+    /// The machines linked with this one, whose tokens open a WebSocket
+    /// too ([`Opener::Machine`]).
+    fn load_links(&self) -> BoxFuture<anyhow::Result<LinkSet>>;
+
     /// Resolves once the set may have changed since this was called.
     fn changed(&self) -> BoxFuture<()>;
 
@@ -130,6 +137,11 @@ impl TokenLoader for StoreTokenLoader {
         Box::pin(async move { accounts.load_fresh().await })
     }
 
+    fn load_links(&self) -> BoxFuture<anyhow::Result<LinkSet>> {
+        let accounts = self.0.clone();
+        Box::pin(async move { accounts.load_fresh().await })
+    }
+
     fn changed(&self) -> BoxFuture<()> {
         Box::pin(tokio::time::sleep(RECHECK_INTERVAL))
     }
@@ -149,21 +161,29 @@ impl TokenLoader for StoreTokenLoader {
     }
 }
 
-/// Resolves with the close for a WebSocket whose bearer secret `presented`
-/// no longer authenticates. It checks as soon as the relay starts, so a
-/// token revoked while its WebSocket opened is cut off then, and again
-/// whenever the set may have changed. `token_name` names the token in logs.
-///
-/// A set that cannot be read closes the WebSocket too: a new connection
-/// could not authenticate without it, so an open one must not outlive it.
-///
-/// While the token authenticates, it also refreshes the token's
-/// `last_seen`, at most every [`LAST_SEEN_INTERVAL`], beside the checks
-/// rather than in their way: a write waits for the store's lock, which a
-/// `rho daemon token` command may hold, and a revocation must not wait
-/// behind it. One write runs at a time. A failed refresh is logged and
+/// Resolves with the close for a WebSocket `opener` opened whose bearer
+/// secret `presented` no longer authenticates: a device's once its token
+/// was revoked or rotated ([`until_revoked`]), a linked machine's once it
+/// was unlinked ([`until_unlinked`]). Each checks as soon as the relay
+/// starts, so a token revoked while its WebSocket opened is cut off then,
+/// and again whenever the set may have changed. A set that cannot be read
+/// closes the WebSocket too: a new connection could not authenticate
+/// without it, so an open one must not outlive it.
+async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, opener: &Opener) -> CloseFrame {
+    match opener {
+        Opener::Device(name) => until_revoked(tokens, presented, name).await,
+        Opener::Machine(peer) => until_unlinked(tokens, presented, peer).await,
+    }
+}
+
+/// [`until_cut_off`] for the WebSocket of the device whose token is named
+/// `token_name`. While the token authenticates, it also refreshes the
+/// token's `last_seen`, at most every [`LAST_SEEN_INTERVAL`], beside the
+/// checks rather than in their way: a write waits for the store's lock,
+/// which a `rho daemon token` command may hold, and a revocation must not
+/// wait behind it. One write runs at a time. A failed refresh is logged and
 /// tried again at the next re-check; it never closes the WebSocket.
-async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, token_name: &str) -> CloseFrame {
+async fn until_revoked(tokens: &impl TokenLoader, presented: &str, token_name: &str) -> CloseFrame {
     let mut refreshed: Option<tokio::time::Instant> = None;
     let mut writing: Option<tokio::task::JoinHandle<anyhow::Result<()>>> = None;
     loop {
@@ -195,6 +215,33 @@ async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, token_name: &
                 return close_frame(
                     CloseCode::Error,
                     "the server could not read its bearer tokens".to_owned(),
+                );
+            }
+        }
+        tokens.changed().await;
+    }
+}
+
+/// [`until_cut_off`] for the WebSocket of linked machine `peer`: resolves
+/// once no finished link holds `presented`, as after an unlink. A linked
+/// machine's token keeps no `last_seen`.
+async fn until_unlinked(
+    tokens: &impl TokenLoader,
+    presented: &str,
+    peer: &DaemonIdentity,
+) -> CloseFrame {
+    loop {
+        match tokens.load_links().await {
+            Ok(links) if links.authenticate(presented).is_some() => {}
+            Ok(_) => return close_frame(CloseCode::Policy, "the link was removed".to_owned()),
+            Err(error) => {
+                eprintln!(
+                    "rho daemon serve: closing the WebSocket of linked machine {:?} ({}): could not read the machine links to check it: {error:#}",
+                    peer.name, peer.id
+                );
+                return close_frame(
+                    CloseCode::Error,
+                    "the server could not read its machine links".to_owned(),
                 );
             }
         }
@@ -477,8 +524,23 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
             );
         }
     };
-    let Some(token) = tokens.authenticate(&presented) else {
-        return unauthorized("invalid bearer token");
+    let opener = match tokens.authenticate(&presented) {
+        Some(token) => Opener::Device(token.name.clone()),
+        None => match state.tokens.load_links().await {
+            Ok(links) => match links.authenticate(&presented) {
+                Some(link) => {
+                    Opener::Machine(DaemonIdentity::new(link.peer.id.clone(), link.name.clone()))
+                }
+                None => return unauthorized("invalid bearer token"),
+            },
+            Err(error) => {
+                eprintln!("rho daemon serve: could not read the machine links: {error:#}");
+                return refusal(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not read the server's tokens",
+                );
+            }
+        },
     };
     if request.method() != Method::GET {
         let mut response = refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
@@ -514,7 +576,6 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     };
 
     let accept = derive_accept_key(ws_key.as_bytes());
-    let token_name = token.name.clone();
     let upgrade = hyper::upgrade::on(request);
     // Counted from the response on, so a drain that begins meanwhile waits
     // for this WebSocket too.
@@ -524,11 +585,11 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         let _call = call;
         match upgrade.await {
             Ok(upgraded) => {
-                tracing::debug!(token = %token_name, "accepted daemon WebSocket client");
-                let cut_off = until_cut_off(&state.tokens, &presented, &token_name);
+                tracing::debug!(%opener, "accepted daemon WebSocket client");
+                let cut_off = until_cut_off(&state.tokens, &presented, &opener);
                 let relayed = Relayed {
                     host_env: &state.host_env,
-                    device: Some(&token_name),
+                    opener: &opener,
                 };
                 relay_websocket(
                     TokioIo::new(upgraded),
@@ -538,10 +599,10 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
                     cut_off,
                 )
                 .await;
-                tracing::debug!(token = %token_name, "daemon WebSocket client disconnected");
+                tracing::debug!(%opener, "daemon WebSocket client disconnected");
             }
             Err(error) => {
-                tracing::debug!(token = %token_name, %error, "WebSocket upgrade failed");
+                tracing::debug!(%opener, %error, "WebSocket upgrade failed");
             }
         }
     });

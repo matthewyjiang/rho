@@ -14,6 +14,11 @@
 //!
 //! Each call that changes a link is logged with who made it, never with a
 //! code or token, and a failure is logged with why.
+//!
+//! A linked machine's own session calls here are held to its grant in
+//! [`linked`].
+
+mod linked;
 
 use std::sync::Arc;
 
@@ -31,6 +36,7 @@ use super::{
     bridge_calls::{log_call, log_failure, mint_code},
     jobs::unix_now,
     mcp_secrets::{open_store, store_error},
+    sessions::Sessions,
 };
 use crate::{
     app::{
@@ -51,23 +57,37 @@ use crate::{
     daemon::DaemonPaths,
 };
 
-/// The daemon's answers to `rho/mesh/*`, which the machine hands out.
+/// The daemon's answers to `rho/mesh/*`, and to a linked machine's
+/// session calls, which the machine hands out.
 #[derive(Default)]
 pub(super) struct Mesh {
-    /// This daemon, which every link names; the daemon's machine sets it.
-    this_machine: Option<ThisMachine>,
+    /// The daemon, which the daemon's machine sets; none for a machine of
+    /// a test, which links nothing and runs no session for a linked one.
+    this: Option<ThisDaemon>,
+}
+
+/// The daemon a [`Mesh`] answers for.
+struct ThisDaemon {
+    /// The machine, whose identity every link names.
+    machine: ThisMachine,
+    /// Its sessions, which a linked machine controls within its grant.
+    sessions: Arc<Sessions>,
 }
 
 impl Mesh {
-    /// The mesh of the daemon `this_machine`.
-    pub(super) fn of(this_machine: ThisMachine) -> Self {
+    /// The mesh of the daemon `this_machine`, whose sessions are
+    /// `sessions`.
+    pub(super) fn of(this_machine: ThisMachine, sessions: Arc<Sessions>) -> Self {
         Self {
-            this_machine: Some(this_machine),
+            this: Some(ThisDaemon {
+                machine: this_machine,
+                sessions,
+            }),
         }
     }
 
     fn this_machine(&self) -> Result<&ThisMachine, RpcError> {
-        self.this_machine.as_ref().ok_or_else(|| {
+        self.this.as_ref().map(|this| &this.machine).ok_or_else(|| {
             RpcError::new(
                 ErrorCode::InternalError,
                 "this daemon has no identity to link with",

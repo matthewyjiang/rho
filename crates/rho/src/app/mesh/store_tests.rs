@@ -46,8 +46,8 @@ fn linked(id: &str, name: &str, its_token: char) -> Linked {
 // Covers: on the machine whose code was redeemed, the peer's token is
 // held as soon as it is redeemed, finishing with it once fills in what the
 // peer said, and an unfinished link is neither listed nor found by name
-// for its grant, and linking again replaces it keeping nothing of what its
-// redeemer claimed.
+// for its grant, nor opens the bridge with its token, and linking again
+// replaces it keeping nothing of what its redeemer claimed.
 // Owner: app::mesh::store.
 #[test]
 fn a_redeemed_link_is_finished_once_by_its_token() {
@@ -65,13 +65,21 @@ fn a_redeemed_link_is_finished_once_by_its_token() {
     links
         .redeemed(identity(MAC, "mac"), &again, LINKED_AT + 60)
         .unwrap();
+    let opens = |links: &LinkSet| {
+        links
+            .authenticate(again.secret())
+            .map(|link| link.name.clone())
+    };
+    let opened_unfinished = opens(&links);
     let finished = links.finished(again.secret(), finish('2'), LINKED_AT + 61);
+    let opened_finished = opens(&links);
     let finished_again = links
         .finished(again.secret(), finish('4'), LINKED_AT + 62)
         .is_some();
     assert_eq!(
         (
             unfinished,
+            (opened_unfinished, opened_finished),
             holder(&links, first.secret()),
             finished.map(|link| (link.name, link.url, link.may_there, link.linked_at)),
             finished_again,
@@ -79,6 +87,7 @@ fn a_redeemed_link_is_finished_once_by_its_token() {
         ),
         (
             (0, false, false),
+            (None, Some("mac".to_owned())),
             None,
             Some((
                 "mac".to_owned(),

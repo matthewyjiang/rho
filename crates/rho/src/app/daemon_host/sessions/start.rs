@@ -27,8 +27,8 @@ use super::{
     grant, marks,
     peer_hops::Tally,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
-    reopen, stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, Sessions,
-    TurnKind, TurnLimit, TurnSlot, TurnTask,
+    reopen, stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
+    Sessions, TurnKind, TurnLimit, TurnSlot, TurnTask,
 };
 use crate::{
     app::prompt_content::Prompt, session::tree::MessageKey, session_environment::TrustMismatch,
@@ -116,7 +116,16 @@ impl Sessions {
         &self,
         query: impl Into<SessionPromptQuery>,
     ) -> Result<SessionPromptAnswer, RpcError> {
-        let query = query.into();
+        self.prompt_within(query.into(), /*limit*/ None).await
+    }
+
+    /// [`Self::prompt`], refused before its turn starts when its session is
+    /// beyond `limit`, a linked machine's.
+    pub(in crate::app::daemon_host) async fn prompt_within(
+        &self,
+        query: SessionPromptQuery,
+        limit: Option<&SessionLimit>,
+    ) -> Result<SessionPromptAnswer, RpcError> {
         let from = query.from;
         let params = query.params;
         self.refuse_when_stopping()?;
@@ -177,6 +186,9 @@ impl Sessions {
                     &with,
                     FirstTurn::Prompt,
                     |session, turn| {
+                        if let Some(limit) = limit {
+                            limit.admits_turn(session, turn)?;
+                        }
                         if attaches {
                             session.require(SessionCapability::Attachments)?;
                         }
@@ -191,8 +203,9 @@ impl Sessions {
                         } else {
                             self.tally(sender, prompter.as_ref(), session)?
                         };
-                        let limit = params.timeout_ms.map(TurnLimit::starting_now);
-                        let entered = self.start_turn(session, turn, &with, key.clone(), limit)?;
+                        let timeout = params.timeout_ms.map(TurnLimit::starting_now);
+                        let entered =
+                            self.start_turn(session, turn, &with, key.clone(), timeout)?;
                         if let Entered::Started(_) = &entered {
                             session.show_until_titled(&params.content);
                             tally.record(&self.jobs, session);
