@@ -1,9 +1,10 @@
 //! `rho daemon bridge setup`, `pair` and `remove`: the one-time setup of a
 //! machine rho-ui reaches over the WebSocket bridge. Setup leaves
 //! `rho daemon serve --http` running as a service that survives reboots,
-//! and prints a pairing string ([`rho_protocol::Pairing`]) once. Pair
-//! prints one for another device, under a token of its own, from where
-//! setup recorded clients reach the bridge. Remove undoes setup.
+//! and prints a pairing string ([`rho_protocol::Pairing`]) once. Pair,
+//! deprecated for `rho machines pair`, prints one for another device, under
+//! a token of its own, from where setup recorded clients reach the bridge.
+//! Remove undoes setup.
 //!
 //! Where the bridge listens ([`Listen`]):
 //! - by default, on this machine's Tailscale or NetBird address, port
@@ -352,7 +353,7 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     )
     .await?;
     eprintln!(
-        "the bridge serves {} as {}; paste the line above in Rho UI. It holds token {:?} and is shown only this once: running setup again replaces it.",
+        "the bridge serves {} as {}; paste the line above in Rho UI. It holds token {:?} and is shown only this once: running setup again replaces it. Pair more devices with `rho machines pair`.",
         plan.url, service.unit, args.token
     );
     Ok(())
@@ -408,10 +409,15 @@ async fn issue_pairing(
 pub(super) const LISTENING_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// `rho daemon bridge pair`: pairs device `name` with the bridge setup
-/// installed, leaving the service as it is.
+/// installed, leaving the service as it is. Deprecated: it says so on
+/// stderr, leaving stdout to the pairing string scripts read.
+// NEXT_MAJOR(cli): remove rho daemon bridge pair; rho machines pair replaces it.
 pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
-    let (service, home) = bridge_service()?;
     validate_name("token", name)?;
+    eprintln!(
+        "`rho daemon bridge pair` is deprecated and goes away in the next major release: `rho machines pair --name {name}` replaces it, with a one-time code instead of a long-lived token (scripts add --json)"
+    );
+    let (service, home) = bridge_service()?;
     let target = Installed::of(&service)?.pair_with()?;
     // A token rotated for a bridge that is down cuts its device off for
     // nothing.
