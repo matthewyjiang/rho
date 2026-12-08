@@ -15,10 +15,9 @@ name: macOS
 # A normal run holds 2 macOS jobs at once: Clippy beside the build, then
 # the test job. One test job, not shards: on #2396's first main run (run
 # 48049983999) the 2 shards ran 3.9 and 4.4 min but waited 9.8 and 19.2 min
-# for runners at the cap, the second only after the first had finished. One
-# job runs the suite in about 8 min and needs one free runner, not two.
-# #2192 undid an earlier split after run 46925289744's shards got no runner
-# during a GitHub outage.
+# for runners at the cap, and the second started 5 min after the first had
+# finished. Their test steps took 7.5 min in all; one job needs one free
+# runner for that, not two.
 #
 # Run it on a branch on demand: `gh workflow run macos.yml --ref <branch>`.
 on:

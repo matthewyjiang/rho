@@ -14,7 +14,8 @@ on:
         type: string
         required: true
       shards:
-        # JSON list of shard numbers, e.g. '[1, 2, 3]'.
+        # JSON list of shard numbers, e.g. '[1, 2, 3]'. '[1]' runs the whole
+        # archive in one job (macOS, where runners are scarce).
         type: string
         required: true
       all-targets:
