@@ -266,7 +266,11 @@ pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {
             since,
             reason: AwayReason::Stopping,
         } => format!("rho stopped there since {}", clock.moment(*since)),
-        LinkState::Asleep { since, .. } => format!("asleep since {}", clock.moment(*since)),
+        LinkState::Asleep {
+            since,
+            reason: AwayReason::Sleep,
+        } => format!("asleep since {}", clock.moment(*since)),
+        LinkState::Asleep { since, .. } => format!("away since {}", clock.moment(*since)),
         LinkState::Unreachable { since } => {
             format!("unreachable since {}", clock.moment(*since))
         }

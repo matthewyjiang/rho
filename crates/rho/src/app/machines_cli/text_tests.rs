@@ -43,6 +43,7 @@ fn the_listing_is_a_tree_of_machines_with_both_grants_then_devices() {
             ]),
         NOW - 86_400,
     )
+    .with_url(Some("ws://100.101.102.103:8766/ws".to_owned()))
     .with_state(LinkState::Asleep {
         since: NOW - 2880,
         reason: AwayReason::Sleep,
@@ -95,7 +96,7 @@ workstation (this machine)   reached at ws://100.75.54.239:8766/ws
 ├─ lab                       rho stopped there since 01:12 · direct
 │    lab may start sessions here, up to bypass, in any folder
 │    what workstation may do on lab is set on lab, which has not said yet
-├─ mac                       asleep since 01:12 · relayed · mac dials
+├─ mac                       asleep since 01:12 · relayed
 │    mac may start sessions here, up to allow_edits, in ~/src, ~/work and /srv/data
 │    workstation may start sessions on mac, up to bypass, in /Users/m/src (set on mac)
 ├─ vps-2                     connecting · vps-2 dials

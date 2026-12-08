@@ -64,11 +64,13 @@ use tokio::{
 use super::{
     dial::{self, DialFailed, Opened},
     identity::ThisMachine,
-    overlay,
     routes::SessionRoutes,
     store::{DialToken, LinkSet},
 };
-use crate::{app::pull_requests::unix_ms, daemon::reverse::ReverseStream};
+use crate::{
+    app::{overlay::Statuses, pull_requests::unix_ms},
+    daemon::reverse::ReverseStream,
+};
 
 /// The first wait before dialing again after a dial failed, doubled after
 /// each failure up to [`MAX_BACKOFF`], and the least time between two
@@ -130,11 +132,12 @@ const MIN_HELD: Duration = PING_INTERVAL;
 // takes a relayed round trip, a few hundred milliseconds.
 const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How often a live connection's path is read from the overlay.
+/// How often the live connections' paths are read from the overlays, once
+/// for all of them, and at once when one comes up.
 //
 // An overlay moves a connection between relayed and direct as its hole
 // punching succeeds or the network changes, within a minute or so; reading
-// it takes `netbird status --json` 0.03 s (`overlay::OVERLAY_TIMEOUT`).
+// it takes `netbird status --json` 0.03 s (`app::overlay::OVERLAY_TIMEOUT`).
 const PATH_REFRESH: Duration = Duration::from_secs(60);
 
 /// Reads the links from the store they are kept in. Blocking.
@@ -152,6 +155,8 @@ struct Inner {
     host_env: Map<String, Value>,
     peers: Mutex<Peers>,
     refresh: Notify,
+    /// Has the paths read now, as a connection came up.
+    read_paths: Notify,
     stop: CancellationToken,
     next_live: AtomicU64,
     /// Numbers each read of the store, so a read that ends after a later
@@ -305,6 +310,7 @@ impl Links {
             host_env,
             peers: Mutex::new(Peers::default()),
             refresh: Notify::new(),
+            read_paths: Notify::new(),
             stop: CancellationToken::new(),
             next_live: AtomicU64::new(1),
             next_load: AtomicU64::new(1),
@@ -313,8 +319,13 @@ impl Links {
 
     /// Keeps every link up until [`Self::stop`]: reads the links every
     /// [`STORE_POLL`] and on [`Self::refresh`], dialing the new ones and
-    /// closing those no longer kept.
+    /// closing those no longer kept, and reads how the live ones cross the
+    /// network every [`PATH_REFRESH`].
     pub(crate) async fn keep_up(&self) {
+        tokio::join!(self.keep_links(), self.keep_paths());
+    }
+
+    async fn keep_links(&self) {
         let mut failing: Option<String> = None;
         loop {
             let refreshed = self.0.refresh.notified();
@@ -334,6 +345,39 @@ impl Links {
                 () = self.0.stop.cancelled() => return,
                 () = tokio::time::sleep(STORE_POLL) => {}
                 () = refreshed => {}
+            }
+        }
+    }
+
+    /// Reads how each live connection crosses the network, from the hosts
+    /// of their bridges, every [`PATH_REFRESH`] and as one comes up, until
+    /// [`Self::stop`]. Apart from the pings, so a wedged overlay CLI never
+    /// delays them.
+    async fn keep_paths(&self) {
+        loop {
+            let wanted = self.0.read_paths.notified();
+            tokio::pin!(wanted);
+            wanted.as_mut().enable();
+            let hosts: Vec<(DaemonId, String)> = self
+                .peers()
+                .by_id
+                .iter()
+                .filter(|(_, peer)| matches!(peer.conn, Conn::Live(_)))
+                .filter_map(|(id, peer)| Some((id.clone(), bridge_host(&peer.dial.as_ref()?.0)?)))
+                .collect();
+            if !hosts.is_empty() {
+                let statuses = Statuses::read().await;
+                let mut peers = self.peers();
+                for (id, host) in hosts {
+                    if let Some(peer) = peers.by_id.get_mut(&id) {
+                        peer.path = statuses.path_to(&host);
+                    }
+                }
+            }
+            tokio::select! {
+                () = self.0.stop.cancelled() => return,
+                () = tokio::time::sleep(PATH_REFRESH) => {}
+                () = wanted => {}
             }
         }
     }
@@ -494,6 +538,7 @@ impl Links {
     /// Closes every live connection, which each dial loop then dials again:
     /// after this machine slept, a connection may be dead without either
     /// side seeing it until a ping goes unanswered.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) fn redial(&self) {
         for peer in self.peers().by_id.values() {
             if let Conn::Live(live) = &peer.conn {
@@ -586,6 +631,8 @@ impl Links {
                 if let Conn::Down(_) = peer.conn {
                     peer.set(Conn::Down(Down::Connecting));
                 }
+                // Of the old bridge's host.
+                peer.path = None;
                 peer.dialing = dial.clone().map(|(url, token)| {
                     let links = self.clone();
                     let id = id.clone();
@@ -703,6 +750,7 @@ impl Links {
             }));
             peer.last_seen = Some(now);
         }
+        self.0.read_paths.notify_one();
         parts.spawn(routes.serve(notifications));
         parts.spawn({
             let (links, id) = (self.clone(), id.clone());
@@ -753,26 +801,7 @@ impl Links {
         let Conn::Down(current) = &peer.conn else {
             return;
         };
-        let down = match &failed {
-            DialFailed::Unreachable(_) => match current {
-                // Not dialed while it sleeps, as it said.
-                Down::Asleep { since, reason } => Down::Asleep {
-                    since: *since,
-                    reason: *reason,
-                },
-                Down::Unreachable { since } => Down::Unreachable { since: *since },
-                _ => Down::Unreachable { since: now },
-            },
-            DialFailed::Refused => match current {
-                Down::Unlinked { since } => Down::Unlinked { since: *since },
-                _ => Down::Unlinked { since: now },
-            },
-            DialFailed::Outdated { version } => Down::NeedsUpdate {
-                version: version
-                    .clone()
-                    .unwrap_or_else(|| "from before rho kept links up".to_owned()),
-            },
-        };
+        let down = current.after(&failed, now);
         let (machine, why) = (&peer.identity.name, failed.to_string());
         if std::mem::discriminant(&down) == std::mem::discriminant(current) {
             tracing::debug!(%machine, daemon = %id, %why, "could not reach a linked machine");
@@ -783,13 +812,11 @@ impl Links {
     }
 
     /// Pings `client`, connection `live_id` to `id`, every
-    /// [`PING_INTERVAL`], first at once, keeping the round trip, and reads
-    /// its path every [`PATH_REFRESH`]; returns
+    /// [`PING_INTERVAL`], first at once, keeping the round trip; returns
     /// once one goes unanswered for [`PING_TIMEOUT`] or the connection
     /// fails. Any answer counts, as a daemon that doesn't know the ping
     /// still answers it.
     async fn ping(&self, id: &DaemonId, live_id: u64, client: &Client) {
-        let mut path_read: Option<Instant> = None;
         loop {
             let sent = Instant::now();
             let answered = tokio::time::timeout(
@@ -810,38 +837,14 @@ impl Links {
                     }
                 }
             }
-            if path_read.is_none_or(|read| read.elapsed() >= PATH_REFRESH) {
-                path_read = Some(Instant::now());
-                self.read_path(id).await;
-            }
             tokio::time::sleep(PING_INTERVAL).await;
         }
     }
+}
 
-    /// Reads how the connection to `id` crosses the network from the
-    /// overlay that has its bridge's host, if this machine knows the
-    /// bridge and the overlay says.
-    async fn read_path(&self, id: &DaemonId) {
-        let url = self
-            .peers()
-            .by_id
-            .get(id)
-            .and_then(|peer| peer.dial.as_ref().map(|(url, _)| url.clone()));
-        let Some(host) =
-            url.and_then(|url| Some(url::Url::parse(&url).ok()?.host_str()?.to_owned()))
-        else {
-            return;
-        };
-        let host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_owned();
-        if let Some(path) = overlay::path_to(&host).await {
-            if let Some(peer) = self.peers().by_id.get_mut(id) {
-                peer.path = Some(path);
-            }
-        }
-    }
+/// The host of the bridge at `url`, as an overlay names it.
+fn bridge_host(url: &str) -> Option<String> {
+    Some(url::Url::parse(url).ok()?.host_str()?.to_owned())
 }
 
 /// Reports `grant`, what this machine lets a linked machine do here, over
@@ -912,6 +915,30 @@ impl Peer {
 }
 
 impl Down {
+    /// How it is once a dial failed, as `failed` says, at `now`, having
+    /// been as `self` says: since when it went quiet, it said it was going
+    /// away, or its bridge first refused this machine stays as it was.
+    fn after(&self, failed: &DialFailed, now: u64) -> Self {
+        match (failed, self) {
+            // Stays asleep while dials fail, as it said it would be.
+            (DialFailed::Unreachable(_), Self::Asleep { since, reason }) => Self::Asleep {
+                since: *since,
+                reason: *reason,
+            },
+            (DialFailed::Unreachable(_), Self::Unreachable { since }) => {
+                Self::Unreachable { since: *since }
+            }
+            (DialFailed::Unreachable(_), _) => Self::Unreachable { since: now },
+            (DialFailed::Refused, Self::Unlinked { since }) => Self::Unlinked { since: *since },
+            (DialFailed::Refused, _) => Self::Unlinked { since: now },
+            (DialFailed::Outdated { version }, _) => Self::NeedsUpdate {
+                version: version
+                    .clone()
+                    .unwrap_or_else(|| "from before rho kept links up".to_owned()),
+            },
+        }
+    }
+
     /// How `rho/mesh/list` shows it.
     fn state(&self) -> LinkState {
         match self.clone() {

@@ -4,9 +4,9 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use serde::Deserialize;
-
-use crate::app::mesh::overlay::{status_json, tailscale_programs};
+use crate::app::overlay::{
+    status_json, tailscale_programs, NetbirdStatus, TailscaleStatus, NETBIRD_PROGRAMS,
+};
 
 /// This machine on an overlay network.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,23 +31,6 @@ impl Overlay {
     }
 }
 
-/// `tailscale status --json`, as far as setup reads it.
-#[derive(Deserialize)]
-struct TailscaleStatus {
-    #[serde(rename = "BackendState")]
-    backend_state: String,
-    #[serde(rename = "Self")]
-    this: Option<TailscalePeer>,
-}
-
-#[derive(Deserialize)]
-struct TailscalePeer {
-    #[serde(rename = "DNSName", default)]
-    dns_name: String,
-    #[serde(rename = "TailscaleIPs", default)]
-    tailscale_ips: Vec<IpAddr>,
-}
-
 /// This machine on Tailscale, from `tailscale status --json`.
 pub(super) fn parse_tailscale(json: &[u8]) -> Result<Overlay, String> {
     let status: TailscaleStatus =
@@ -69,17 +52,6 @@ pub(super) fn parse_tailscale(json: &[u8]) -> Result<Overlay, String> {
         ip,
         fqdn: (!fqdn.is_empty()).then(|| fqdn.to_owned()),
     })
-}
-
-/// `netbird status --json`, as far as setup reads it.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NetbirdStatus {
-    daemon_status: String,
-    #[serde(default)]
-    netbird_ip: String,
-    #[serde(default)]
-    fqdn: String,
 }
 
 /// This machine on NetBird, from `netbird status --json`.
@@ -107,7 +79,7 @@ type ParseStatus = fn(&[u8]) -> Result<Overlay, String>;
 pub(super) async fn find_overlay() -> Result<Overlay, String> {
     let overlays: [(&str, &[&str], ParseStatus); 2] = [
         ("Tailscale", tailscale_programs(), parse_tailscale),
-        ("NetBird", &["netbird"], parse_netbird),
+        ("NetBird", NETBIRD_PROGRAMS, parse_netbird),
     ];
     let mut why = Vec::new();
     for (name, programs, parse) in overlays {

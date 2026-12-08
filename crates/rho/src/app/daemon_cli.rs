@@ -413,6 +413,7 @@ async fn run_foreground(
                 let links = links.clone();
                 Arc::new(move |peer, stream| links.accept_reverse(peer, stream))
             };
+            let goodbye = links.clone();
             let served = bound
                 .serve(
                     Arc::clone(&host),
@@ -420,8 +421,16 @@ async fn run_foreground(
                     reverse,
                     // While the connections a link runs on are still open,
                     // so linked machines show this one stopped once they
-                    // end.
-                    links.say_away(AwayReason::Stopping),
+                    // end. A restart is back within seconds, and dials
+                    // them again.
+                    |ending| async move {
+                        match ending {
+                            Ending::Stop | Ending::Replace => {
+                                goodbye.say_away(AwayReason::Stopping).await;
+                            }
+                            Ending::Restart => {}
+                        }
+                    },
                 )
                 .await;
             // Serving ends only once the stop was asked for; asking here

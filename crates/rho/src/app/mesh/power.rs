@@ -1,10 +1,11 @@
 //! Telling linked machines this one is going to sleep, before it does, so
 //! they show it asleep rather than unreachable (`rho/mesh/away`), and
 //! dialing them again once it wakes. Best effort: the operating system's
-//! notice comes from logind on Linux ([`logind`]) and IOKit on macOS
-//! ([`iokit`]); elsewhere, or when the notice can't be had, the links learn
+//! notice comes from logind on Linux (`logind.rs`) and IOKit on macOS
+//! (`iokit.rs`); elsewhere, or when the notice can't be had, the links learn
 //! as they would of any machine gone quiet.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use rho_protocol::AwayReason;
 
 use super::supervisor::Links;
@@ -15,11 +16,13 @@ mod iokit;
 mod logind;
 
 /// What the operating system's notice does to the links.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone)]
 struct Sleeper {
     links: Links,
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Sleeper {
     /// The machine is about to sleep: says goodbye to every linked machine
     /// connected now ([`Links::say_away`]).
@@ -40,11 +43,10 @@ impl Sleeper {
 /// Watches for the machine going to sleep and waking, for `links`, for as
 /// long as the daemon runs.
 pub(crate) fn watch(links: Links) {
-    let sleeper = Sleeper { links };
     #[cfg(target_os = "linux")]
-    tokio::spawn(logind::watch(sleeper));
+    tokio::spawn(logind::watch(Sleeper { links }));
     #[cfg(target_os = "macos")]
-    iokit::watch(sleeper, tokio::runtime::Handle::current());
+    iokit::watch(Sleeper { links }, tokio::runtime::Handle::current());
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let _ = sleeper;
+    let _ = links;
 }

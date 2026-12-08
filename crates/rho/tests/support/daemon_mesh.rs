@@ -548,7 +548,8 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // grant `there` lowers reaches `here`'s mirror over `there`'s connection.
 // When `here`'s daemon stops, it says goodbye first, and `there` lists it
 // stopped rather than unreachable; once it starts again, it dials, and the
-// two are online again.
+// two are online again. When it dies without a word, `there` lists it
+// unreachable.
 // Owner: daemon mesh link supervisor, through two real daemons and a
 // bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -588,4 +589,25 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
     machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
     machines.here.wait_for("here online again", online).await;
     machines.there.wait_for("there online again", online).await;
+
+    // A daemon that dies says nothing: the goodbye before the restart is
+    // forgotten with the connection it came on.
+    #[cfg(unix)]
+    {
+        let pid = machines
+            .here
+            .client
+            .request::<Status>(&StatusParams {})
+            .await
+            .unwrap()
+            .pid;
+        // SAFETY: kill takes a pid and a signal and touches no memory.
+        unsafe { libc::kill(i32::try_from(pid).unwrap(), libc::SIGKILL) };
+        machines
+            .there
+            .wait_for("here unreachable", |machine| {
+                matches!(machine.state, LinkState::Unreachable { .. })
+            })
+            .await;
+    }
 }

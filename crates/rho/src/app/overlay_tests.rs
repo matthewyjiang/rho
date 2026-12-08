@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::LinkPath;
 
-use super::{netbird_path, tailscale_path};
+use super::Statuses;
 
 /// `tailscale status --json`, cut to what a path reads: one peer it reaches
 /// directly, one only through a relay, one it knows nothing of yet.
@@ -45,30 +45,33 @@ const NETBIRD: &str = r#"{
 
 // Covers: a link's path reads as direct when the overlay talks straight to
 // the peer its bridge's host names, by address, full name or first label,
-// and relayed when it goes through a relay; a peer the overlay hasn't
+// and relayed when it goes through a relay; on a machine with both
+// overlays, a full name or address finds its own overlay's peer before
+// another's first label does; a peer the overlay hasn't
 // connected, one it doesn't list, or an answer it can't read says nothing.
-// Owner: mesh::overlay.
+// Owner: app::overlay.
 #[test]
 fn a_links_path_is_what_the_overlay_says_of_its_bridges_host() {
+    let tailscale = Statuses::of(Some(TAILSCALE), None);
+    let netbird = Statuses::of(None, Some(NETBIRD));
+    let both = Statuses::of(Some(TAILSCALE), Some(NETBIRD));
+    let unreadable = Statuses::of(Some("not json"), Some("not json"));
     let cases = [
-        (TAILSCALE, "100.101.102.103", Some(LinkPath::Direct)),
-        (TAILSCALE, "mac.tail1234.ts.net", Some(LinkPath::Direct)),
-        (TAILSCALE, "lab", Some(LinkPath::Relayed)),
-        (TAILSCALE, "fd7a:115c:a1e0::1", Some(LinkPath::Direct)),
-        (TAILSCALE, "vps", None),
-        (TAILSCALE, "100.64.0.9", None),
-        (NETBIRD, "100.75.19.168", Some(LinkPath::Direct)),
-        (NETBIRD, "mac.netbird.cloud", Some(LinkPath::Relayed)),
-        (NETBIRD, "win", None),
-        (NETBIRD, "node0.example.com", None),
-        ("not json", "mac", None),
+        (&tailscale, "100.101.102.103", Some(LinkPath::Direct)),
+        (&tailscale, "mac.tail1234.ts.net", Some(LinkPath::Direct)),
+        (&tailscale, "lab", Some(LinkPath::Relayed)),
+        (&tailscale, "[fd7a:115c:a1e0::1]", Some(LinkPath::Direct)),
+        (&tailscale, "vps", None),
+        (&tailscale, "100.64.0.9", None),
+        (&netbird, "100.75.19.168", Some(LinkPath::Direct)),
+        (&netbird, "mac.netbird.cloud", Some(LinkPath::Relayed)),
+        (&netbird, "win", None),
+        (&netbird, "node0.example.com", None),
+        (&both, "mac.netbird.cloud", Some(LinkPath::Relayed)),
+        (&both, "100.75.19.168", Some(LinkPath::Direct)),
+        (&unreadable, "mac", None),
     ];
-    for (json, host, expected) in cases {
-        let read = if json == NETBIRD {
-            netbird_path(json.as_bytes(), host)
-        } else {
-            tailscale_path(json.as_bytes(), host)
-        };
-        assert_eq!(read, expected, "{host}");
+    for (statuses, host, expected) in cases {
+        assert_eq!(statuses.path_to(host), expected, "{host}");
     }
 }

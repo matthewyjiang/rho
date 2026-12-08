@@ -148,10 +148,10 @@ Each machine lists the other as:
 
 Each machine also tells the other what it lets it do as soon as they connect and whenever it changes, so the "set on mac" half shows the change, even one made while the two were apart. `rho machines list --json` and `rho/mesh/list` show when the other last reported it, which machine opened the connection, and when it was last heard from.
 
-When the two machines are on Tailscale or NetBird, `rho machines` also says whether their connection goes **direct** between them or is **relayed** through one of the overlay's servers, which makes each round trip longer, as the overlay on this machine reports it every minute:
+When the two machines are on Tailscale or NetBird and this machine knows the other's bridge, `rho machines` also says whether their connection goes **direct** between them or is **relayed** through one of the overlay's servers, which makes each round trip longer, as the overlay on this machine reports it every minute:
 
 ```console
-├─ mac                       asleep since 01:12 · relayed · mac dials
+├─ mac                       asleep since 01:12 · relayed
 ```
 
 ## Devices
