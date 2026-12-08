@@ -18,16 +18,14 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{DevicePair, MeshListen, MeshRename},
-    Client, DaemonIdentity, Device, DevicePairParams, LinkGrant, LinkedMachine, ListenRefusal,
-    MeshListenParams, MeshListenResponse, MeshRenameParams, PairRequest, PairResponse,
-    PermissionMode,
+    methods::{DevicePair, MeshRename},
+    Client, DaemonIdentity, Device, DevicePairParams, LinkGrant, LinkedMachine, MeshRenameParams,
+    PairRequest, PairResponse, PermissionMode,
 };
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::{
-    auth::rpc_error,
     devices::serve_bridge,
     sessions::{Sandbox, DEADLINE},
 };
@@ -471,92 +469,99 @@ async fn a_paired_device_is_listed_until_unpaired() {
     );
 }
 
-/// The address the stand-in NetBird gives a machine: loopback, which Linux
-/// answers on all of `127/8`, away from any bridge a developer runs.
+/// `rho/mesh/listen` setting the bridge up through a stand-in systemd,
+/// which only Linux has.
 #[cfg(target_os = "linux")]
-const OVERLAY_IP: &str = "127.38.76.6";
+mod listening {
+    use std::path::Path;
 
-/// Stops the bridge the stand-in `systemctl` started in `bin`.
-#[cfg(target_os = "linux")]
-struct StartedBridge<'a>(&'a Path);
+    use pretty_assertions::assert_eq;
+    use rho_protocol::{methods::MeshListen, ListenRefusal, MeshListenParams, MeshListenResponse};
 
-#[cfg(target_os = "linux")]
-impl Drop for StartedBridge<'_> {
-    fn drop(&mut self) {
-        if let Ok(pid) = std::fs::read_to_string(self.0.join("bridge.pid")) {
-            if let Ok(pid) = pid.trim().parse::<i32>() {
-                // SAFETY: kill takes a pid and a signal and touches no memory.
-                unsafe { libc::kill(pid, libc::SIGTERM) };
+    use super::{super::auth::rpc_error, Machine};
+
+    /// The address the stand-in NetBird gives a machine: loopback, which Linux
+    /// answers on all of `127/8`, away from any bridge a developer runs.
+    const OVERLAY_IP: &str = "127.38.76.6";
+
+    /// Stops the bridge the stand-in `systemctl` started in `bin`.
+    struct StartedBridge<'a>(&'a Path);
+
+    impl Drop for StartedBridge<'_> {
+        fn drop(&mut self) {
+            if let Ok(pid) = std::fs::read_to_string(self.0.join("bridge.pid")) {
+                if let Ok(pid) = pid.trim().parse::<i32>() {
+                    // SAFETY: kill takes a pid and a signal and touches no memory.
+                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                }
             }
         }
     }
-}
 
-// Covers: `rho/mesh/listen` refuses, typed, what a person must enable
-// (no overlay address, the bridge's port taken by another program, a
-// bridge an earlier rho set up without recording where it listens, then
-// one set up on an address the machine no longer has) and installs
-// nothing and replaces nothing; then installs the bridge's service on the
-// overlay's address, has the service manager start it and keep it after
-// logout, and answers where it listens once it takes connections; asked
-// again, it answers the same without asking the service manager anything.
-// Owner: daemon mesh listen, against stand-in systemd, loginctl and NetBird.
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn listening_sets_the_bridge_up_once_and_says_what_blocks_it() {
-    let lab = Machine::start("lab").await;
-    let _bridge = StartedBridge(&lab.bin);
-    let listen = async || {
-        lab.client
-            .request::<MeshListen>(&MeshListenParams::default())
-            .await
-            .map_err(rpc_error)
-    };
-    let refusal = |error: rho_protocol::RpcError| ListenRefusal::of(&error);
-    let no_overlay = listen().await.map_err(refusal);
+    // Covers: `rho/mesh/listen` refuses, typed, what a person must enable
+    // (no overlay address, the bridge's port taken by another program, a
+    // bridge an earlier rho set up without recording where it listens, then
+    // one set up on an address the machine no longer has) and installs
+    // nothing and replaces nothing; then installs the bridge's service on the
+    // overlay's address, has the service manager start it and keep it after
+    // logout, and answers where it listens once it takes connections; asked
+    // again, it answers the same without asking the service manager anything.
+    // Owner: daemon mesh listen, against stand-in systemd, loginctl and NetBird.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn listening_sets_the_bridge_up_once_and_says_what_blocks_it() {
+        let lab = Machine::start("lab").await;
+        let _bridge = StartedBridge(&lab.bin);
+        let listen = async || {
+            lab.client
+                .request::<MeshListen>(&MeshListenParams::default())
+                .await
+                .map_err(rpc_error)
+        };
+        let refusal = |error: rho_protocol::RpcError| ListenRefusal::of(&error);
+        let no_overlay = listen().await.map_err(refusal);
 
-    std::fs::write(
+        std::fs::write(
         lab.bin.join("netbird.json"),
         format!(
             r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16","fqdn":"lab.netbird.test"}}"#
         ),
     )
     .unwrap();
-    let address = format!("{OVERLAY_IP}:8766");
-    let taken = std::net::TcpListener::bind(&address).unwrap();
-    let port_taken = listen().await.map_err(refusal);
-    let unit = lab
-        .sandbox
-        .isolated
-        .home
-        .join(".config/systemd/user/rho-daemon-http.service");
-    let installed_while_refused = unit.exists();
-    drop(taken);
+        let address = format!("{OVERLAY_IP}:8766");
+        let taken = std::net::TcpListener::bind(&address).unwrap();
+        let port_taken = listen().await.map_err(refusal);
+        let unit = lab
+            .sandbox
+            .isolated
+            .home
+            .join(".config/systemd/user/rho-daemon-http.service");
+        let installed_while_refused = unit.exists();
+        drop(taken);
 
-    // As `rho daemon bridge setup` before 3.12 wrote it: marked, but with
-    // no record of where the bridge listens.
-    let earlier = "# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.\n[Service]\nExecStart=rho daemon serve --http 192.168.1.20:8766\n";
-    std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
-    std::fs::write(&unit, earlier).unwrap();
-    let set_up_earlier = listen().await.map_err(refusal);
-    let kept_earlier = std::fs::read_to_string(&unit).unwrap() == earlier;
-    // TEST-NET-1, which no machine here has.
-    let gone = format!(
+        // As `rho daemon bridge setup` before 3.12 wrote it: marked, but with
+        // no record of where the bridge listens.
+        let earlier = "# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.\n[Service]\nExecStart=rho daemon serve --http 192.168.1.20:8766\n";
+        std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        std::fs::write(&unit, earlier).unwrap();
+        let set_up_earlier = listen().await.map_err(refusal);
+        let kept_earlier = std::fs::read_to_string(&unit).unwrap() == earlier;
+        // TEST-NET-1, which no machine here has.
+        let gone = format!(
         "{earlier}# rho-bridge-pair {{\"url\":\"ws://192.0.2.1:8766/ws\",\"listen\":\"192.0.2.1:8766\"}}\n"
     );
-    std::fs::write(&unit, &gone).unwrap();
-    let address_gone = listen().await.map_err(refusal);
-    let kept_gone = std::fs::read_to_string(&unit).unwrap() == gone;
-    std::fs::remove_file(&unit).unwrap();
+        std::fs::write(&unit, &gone).unwrap();
+        let address_gone = listen().await.map_err(refusal);
+        let kept_gone = std::fs::read_to_string(&unit).unwrap() == gone;
+        std::fs::remove_file(&unit).unwrap();
 
-    let started = listen().await;
-    let calls_once_started = lab.calls();
-    let again = listen().await;
-    let calls_again = lab.calls();
-    let url = format!("ws://{address}/ws");
-    // SAFETY: getuid has no arguments or memory-safety preconditions.
-    let uid = unsafe { libc::getuid() };
-    assert_eq!(
+        let started = listen().await;
+        let calls_once_started = lab.calls();
+        let again = listen().await;
+        let calls_again = lab.calls();
+        let url = format!("ws://{address}/ws");
+        // SAFETY: getuid has no arguments or memory-safety preconditions.
+        let uid = unsafe { libc::getuid() };
+        assert_eq!(
         (
             no_overlay,
             port_taken,
@@ -603,4 +608,5 @@ async fn listening_sets_the_bridge_up_once_and_says_what_blocks_it() {
             calls_once_started.clone(),
         )
     );
+    }
 }
