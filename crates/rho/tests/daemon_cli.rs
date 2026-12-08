@@ -190,6 +190,9 @@ mod serve_relaunch;
 #[path = "support/daemon_serve_copy.rs"]
 mod serve_copy;
 
+#[path = "support/serve_http.rs"]
+mod serve_http;
+
 // Unix: it holds turns open with the FIFOs `upgrade` makes.
 #[cfg(unix)]
 #[path = "support/daemon_skew.rs"]

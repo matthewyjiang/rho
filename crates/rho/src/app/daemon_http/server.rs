@@ -66,6 +66,10 @@ pub(crate) struct HttpOptions {
     /// How the server upgrades in place once its executable is replaced;
     /// without one it keeps its binary.
     pub(crate) upgrade: Option<Upgrade>,
+    /// The installed rho, which starts the daemon when none runs: the
+    /// server's own executable, or for a server running from a copy, the
+    /// file it copied, so the daemon runs from a copy of its own.
+    pub(crate) installed: std::path::PathBuf,
 }
 
 pub(super) type Body = BoxBody<Bytes, Infallible>;
@@ -199,14 +203,18 @@ async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, token_name: &
 }
 
 /// Production connector: connects raw to the local daemon, starting it first
-/// if it is not yet running.
-struct LocalDaemonConnector;
+/// from the installed rho at `executable` if it is not yet running.
+struct LocalDaemonConnector {
+    executable: std::path::PathBuf,
+}
 
 impl DaemonConnector for LocalDaemonConnector {
     type Stream = crate::daemon::RawStream;
 
     fn connect(&self) -> BoxFuture<anyhow::Result<Self::Stream>> {
-        Box::pin(crate::app::daemon_cli::connect_raw_or_start())
+        Box::pin(crate::app::daemon_cli::connect_raw_or_start(
+            self.executable.clone(),
+        ))
     }
 }
 
@@ -301,7 +309,9 @@ pub(crate) async fn serve_http(
         allowed_hosts,
         allowed_origins,
         environment,
-        LocalDaemonConnector,
+        LocalDaemonConnector {
+            executable: options.installed,
+        },
         StoreTokenLoader(accounts.clone()),
         accounts,
         state_dir,

@@ -32,11 +32,16 @@ pub(crate) fn stage(executable: &Path, dir: &Path) -> io::Result<PathBuf> {
         // Copied under another name first, so `copy` never names a partial
         // file that a later start would trust.
         let partial = dir.join(format!(".partial-{}", std::process::id()));
-        fs::copy(executable, &partial)
-            .and_then(|_| fs::rename(&partial, &copy))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(&partial);
-            })?;
+        let staged = fs::copy(executable, &partial).and_then(|_| fs::rename(&partial, &copy));
+        if let Err(error) = staged {
+            let _ = fs::remove_file(&partial);
+            // Another process staged the same copy meanwhile, as two bridges
+            // upgrading together do; Windows refuses to rename over it once
+            // it runs.
+            if !copy.try_exists()? {
+                return Err(error);
+            }
+        }
     }
     remove_others(dir, &name);
     Ok(copy)

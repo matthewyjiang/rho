@@ -1,6 +1,7 @@
 //! `rho daemon serve`, `rho daemon token` and `rho daemon bridge`: the CLI
 //! over the HTTP WebSocket bridge, its bearer tokens, and its setup.
 
+use anyhow::Context as _;
 use rho_protocol::ClientEnvironment;
 
 use super::{
@@ -25,26 +26,33 @@ use crate::{
 pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<()> {
     let paths = DaemonPaths::of_this_process()?;
     paths.prepare_state_dir()?;
-    let executable = match &args.copy_of {
-        Some(installed) => Ok(Executable::at(installed.clone())),
+    // The installed rho, and the file this server watches for upgrades.
+    let (installed, executable) = match &args.copy_of {
+        Some(installed) => (installed.clone(), Ok(Executable::at(installed.clone()))),
         None => {
-            // A Scoop install's bridge runs from a copy, as its daemon does,
-            // so it never keeps `scoop update` from replacing rho. Moved
-            // first, so the copy takes over what an upgrade handed this one.
-            if let Some(installed) = std::env::current_exe()
-                .ok()
-                .filter(|installed| RunFrom::of(installed) == RunFrom::Copy)
-            {
-                let watched = started_path().unwrap_or_else(|_| installed.clone());
-                return Err(http_upgrade::move_to_copy(
-                    "rho daemon serve",
-                    &installed,
-                    &watched,
-                    &paths.bridge_copies_dir(),
-                    std::env::args_os().skip(1),
-                ));
+            let installed = std::env::current_exe().context("could not find the rho executable")?;
+            match RunFrom::of(&installed) {
+                // A Scoop install's bridge runs from a copy, as its daemon
+                // does, so it never keeps `scoop update` from replacing rho.
+                // Before `take_over`, so the copy takes over what an upgrade
+                // handed this process. Returns only if the move failed.
+                RunFrom::Copy => {
+                    let watched = started_path().unwrap_or_else(|_| installed.clone());
+                    let error = http_upgrade::move_to_copy(
+                        "rho daemon serve",
+                        &installed,
+                        &watched,
+                        &paths.bridge_copies_dir(),
+                        std::env::args_os().skip(1),
+                    );
+                    eprintln!(
+                        "rho daemon serve: {error:#}; running from {}, which keeps Scoop from updating rho until the bridge restarts",
+                        installed.display()
+                    );
+                }
+                RunFrom::Installed => {}
             }
-            Executable::of_this_process()
+            (installed, Executable::of_this_process())
         }
     };
     // Taken before anything this process starts could inherit it.
@@ -79,6 +87,7 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
             allowed_origins: args.allow_origin.clone(),
             inherited_listener,
             upgrade,
+            installed,
         },
         ClientEnvironment::of_this_process(),
         async move {

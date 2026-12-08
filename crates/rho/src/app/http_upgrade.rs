@@ -147,14 +147,17 @@ impl Upgrade {
     }
 }
 
-/// Moves a server that has not yet taken over or listened onto a copy of
-/// `executable` staged in `dir`, as a Scoop install's runs
-/// (`daemon::RunFrom::Copy`): runs the copy with `args`, the arguments this
-/// server started with, and `--copy-of watched`, the path the copy watches
-/// for upgrades. On Unix the copy re-executes as this process, keeping a
-/// socket an upgrade handed it; on Windows it starts in this process's
-/// console, with its output streams, and this process exits. Returns only
-/// with why that failed.
+/// Moves a server onto a copy of `executable` staged in `dir`, as a Scoop
+/// install's runs (`daemon::RunFrom::Copy`): runs the copy with `args`, the
+/// arguments this server started with, and `--copy-of watched`, the path
+/// the copy watches for upgrades. On Unix the copy re-executes as this
+/// process; on Windows it starts in this process's console, with its output
+/// streams, and this process exits. Returns only with why that failed.
+///
+/// Call it before [`take_over`]: the copy takes over what an upgrade handed
+/// this process, as `--listener-fd` and `--predecessor` in `args` say, and
+/// on Unix the socket stays open across the exec only until `take_over`
+/// adopts it, which closes it on exec.
 pub(crate) fn move_to_copy(
     label: &str,
     executable: &Path,
@@ -172,13 +175,13 @@ pub(crate) fn move_to_copy(
             ))
         }
     };
-    let mut args = without(args, &[COPY_OF_FLAG]);
+    let mut args: Vec<OsString> = args.collect();
     args.extend([COPY_OF_FLAG.into(), watched.into()]);
     let why = format!("so {} can be updated while it runs", watched.display());
     #[cfg(unix)]
     let error = {
         eprintln!("{label}: running from a copy, {}, {why}", copy.display());
-        unix::relaunch(None, &copy, args)
+        unix::relaunch(/*handed*/ None, &copy, args)
     };
     #[cfg(windows)]
     let error = windows::hand_over(&copy, args, |pid| {
@@ -409,7 +412,9 @@ mod unix {
 
     /// Re-executes `executable` as this process with `args`, handing it
     /// `handed`, the listening socket, if any; without one the exec closes
-    /// it. Returns only if that failed.
+    /// the socket, unless this process has yet to adopt a socket it was
+    /// handed itself, which stays open for the new program. Returns only if
+    /// that failed.
     pub(super) fn relaunch(
         handed: Option<&TcpListener>,
         executable: &Path,
@@ -459,11 +464,10 @@ mod windows {
         args: Vec<OsString>,
     ) -> io::Error {
         drop(listener);
-        let args = args.into_iter().chain(
-            predecessor
-                .into_iter()
-                .flat_map(|pid| [PREDECESSOR_FLAG.into(), pid.to_string().into()]),
-        );
+        let mut args = args;
+        if let Some(pid) = predecessor {
+            args.extend([PREDECESSOR_FLAG.into(), pid.to_string().into()]);
+        }
         hand_over(executable, args, |pid| {
             format!("{label}: started {version} as process {pid} to take over; exiting")
         })
@@ -474,7 +478,7 @@ mod windows {
     /// exits. Returns only if it did not start.
     pub(super) fn hand_over(
         executable: &Path,
-        args: impl IntoIterator<Item = OsString>,
+        args: Vec<OsString>,
         started: impl FnOnce(u32) -> String,
     ) -> io::Error {
         match Command::new(executable).args(args).spawn() {

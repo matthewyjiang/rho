@@ -28,7 +28,7 @@ use {
         JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
         VersionMismatch,
     },
-    std::{ffi::OsString, sync::Arc, time::Duration},
+    std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration},
 };
 
 pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Result<()> {
@@ -118,10 +118,11 @@ pub(super) async fn connect() -> Result<daemon::Connection, Unreachable> {
 }
 
 /// Opens a raw stream to this rho home's daemon without performing `rho/hello`,
-/// starting the daemon first if none is running. Used by `rho daemon serve`
-/// so remote WebSocket clients complete the handshake end-to-end with the
-/// daemon.
-pub(super) async fn connect_raw_or_start() -> anyhow::Result<daemon::RawStream> {
+/// starting the daemon from the rho at `executable` first if none is
+/// running. Used by `rho daemon serve` so remote WebSocket clients complete
+/// the handshake end-to-end with the daemon. A bridge that runs from a copy
+/// passes the installed rho, so the daemon runs from a copy of its own.
+pub(super) async fn connect_raw_or_start(executable: PathBuf) -> anyhow::Result<daemon::RawStream> {
     let paths = DaemonPaths::of_this_process()?;
     match daemon::connect_raw(&paths).await {
         Ok(stream) => return Ok(stream),
@@ -130,7 +131,7 @@ pub(super) async fn connect_raw_or_start() -> anyhow::Result<daemon::RawStream> 
     }
     // Ensure the daemon is running via the standard serialized spawn path,
     // then open a fresh unhandshaken stream for the remote client.
-    drop(connect().await?);
+    drop(connect_starting(&paths, executable, ConnectAs::Command).await?);
     Ok(daemon::connect_raw(&paths).await?)
 }
 
@@ -149,9 +150,19 @@ pub(super) async fn connect_with(
     }
     let executable = std::env::current_exe()
         .map_err(|error| Unreachable::new(format!("could not find the rho executable: {error}")))?;
+    connect_starting(&paths, executable, connect_as).await
+}
+
+/// Connects to the daemon at `paths`, declaring what `connect_as` does,
+/// starting one from the rho at `executable` when none runs.
+async fn connect_starting(
+    paths: &DaemonPaths,
+    executable: PathBuf,
+    connect_as: ConnectAs,
+) -> Result<daemon::Connection, Unreachable> {
     let run_from = daemon::RunFrom::of(&executable);
     let spawner = daemon::ProcessSpawner::new(executable, run_from);
-    daemon::connect_or_spawn(&paths, connect_as.hello(), &CheckedSpawner(spawner))
+    daemon::connect_or_spawn(paths, connect_as.hello(), &CheckedSpawner(spawner))
         .await
         .map_err(|error| Unreachable::of_spawn(&error))
 }
