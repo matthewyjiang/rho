@@ -627,6 +627,22 @@ impl SessionTree {
         self.version.unwrap_or(SESSION_VERSION)
     }
 
+    /// Records that the file's header now declares `version`, once it was
+    /// rewritten so.
+    pub(super) fn set_version(&mut self, version: u32) {
+        self.version = Some(version);
+    }
+
+    /// The latest handoff on the active branch, which says what runs the
+    /// session's turns from it on; `None` when no handoff there.
+    pub(super) fn latest_handoff(&self) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
+        Ok(self
+            .active_path()?
+            .into_iter()
+            .rev()
+            .find_map(|node| node.compaction_facts()?.handoff.as_ref()))
+    }
+
     /// Row encoding for nodes in this file. The header version fixes it, so
     /// resuming an older file keeps it readable by older binaries.
     pub(crate) fn display_row_format(&self) -> DisplayRowFormat {

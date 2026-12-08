@@ -18,7 +18,9 @@ use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::ServiceTier, ReasoningLevel, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 
-use super::{CurrentModel, SessionRuntime, SettingChangeError, StartedSessions};
+use super::{
+    switch::NextProvider, CurrentModel, SessionRuntime, SettingChangeError, StartedSessions,
+};
 use crate::{config::Config, permission::PermissionMode, session::Session as StoredSession};
 
 /// The snapshot metadata key of a session's [`SavedSettings`].
@@ -89,16 +91,22 @@ pub(super) struct SavedSettings {
 
 impl SavedSettings {
     fn of(runtime: &SessionRuntime) -> Self {
+        Self::on(runtime, runtime.current_model(), runtime.reasoning_level())
+    }
+
+    /// The settings of `runtime` once it runs `model` at `reasoning`, with
+    /// the fast-mode preference and permission mode it keeps.
+    fn on(runtime: &SessionRuntime, model: CurrentModel, reasoning: ReasoningLevel) -> Self {
         let CurrentModel {
             provider,
             model,
             auth,
-        } = runtime.current_model();
+        } = model;
         Self {
             provider,
             model,
             auth,
-            reasoning: runtime.reasoning_level(),
+            reasoning,
             fast_mode: runtime.fast_mode(),
             permission_mode: runtime.permission_mode().as_str().to_owned(),
         }
@@ -112,6 +120,19 @@ impl SessionRuntime {
             SettingsPolicy::FollowConfig => SettingsRecord::FollowConfig,
             SettingsPolicy::Keep => SettingsRecord::Keep(SavedSettings::of(self)),
         }
+    }
+
+    /// What a handoff's node records of the session's settings: those it
+    /// runs with once `next`'s switch is installed, which it keeps from
+    /// then on, as after any switch. The switch saves them only after the
+    /// node, so a reopen in between restores the model the handoff moved
+    /// the session to, not the one it left.
+    pub(super) fn settings_after_switch(
+        &self,
+        next: &NextProvider,
+    ) -> anyhow::Result<SavedSettings> {
+        let model = CurrentModel::from(next.config.require_conversation_model()?);
+        Ok(SavedSettings::on(self, model, next.config.reasoning))
     }
 
     /// Keeps the session's settings with its file from now on, so a reopen

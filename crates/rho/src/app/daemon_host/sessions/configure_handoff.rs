@@ -82,6 +82,15 @@ async fn switch_to(
             (&model.provider, &model.model) == (&current.provider, &current.model)
         });
         if still_on_from {
+            // The handoff's node records the settings it switched to; the
+            // newest node records what the session runs on instead, so a
+            // reopen keeps it on `from`, as this answer says.
+            if let Err(saved) = runtime.save_state() {
+                tracing::warn!(
+                    error = format!("{saved:#}"),
+                    "could not save the session's settings after a failed switch"
+                );
+            }
             error.message = format!(
                 "handed off to {} but could not switch to it: {}; still on {}",
                 side_label(&handoff.to),

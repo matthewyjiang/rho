@@ -183,7 +183,7 @@ fn rejects_sessions_from_unsupported_or_malformed_versions() {
             "future-version",
             format!(
                 "{{\"type\":\"session\",\"version\":{},\"id\":\"future-version\",\"timestamp\":\"1\",\"cwd\":\"/tmp\"}}\n",
-                SESSION_VERSION + 1
+                MAX_SESSION_VERSION + 1
             ),
             "unsupported session version",
         ),

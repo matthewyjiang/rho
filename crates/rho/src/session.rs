@@ -20,6 +20,7 @@ pub(crate) mod catalog;
 mod delete;
 mod display_rows;
 mod engine;
+mod engine_change;
 mod id_match;
 mod index;
 mod layout;
@@ -60,7 +61,7 @@ pub(crate) use layout::session_root_in;
 use persistence::{parse_timestamp, session_root, unix_timestamp_secs, SessionStore};
 #[cfg(test)]
 use persistence::{
-    read_entries, session_dir_in_root, summarize_session_file, SessionEntry, SESSION_VERSION,
+    read_entries, session_dir_in_root, summarize_session_file, SessionEntry, MAX_SESSION_VERSION,
 };
 
 pub(crate) use agent_identity::{SavedAgent, SavedRoot};

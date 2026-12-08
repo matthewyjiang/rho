@@ -4,7 +4,11 @@ use pretty_assertions::assert_eq;
 use rho_providers::model::{Message, ModelIdentity};
 
 use super::{
-    super::{persistence::MIN_SESSION_VERSION, tree::SessionTree, Session, SESSION_VERSION},
+    super::{
+        persistence::{MIN_SESSION_VERSION, SESSION_VERSION},
+        tree::SessionTree,
+        Session,
+    },
     SavedAgent, SavedRoot,
 };
 use crate::agent::{AgentDefinition, PromptPolicy};

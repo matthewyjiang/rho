@@ -16,7 +16,7 @@ use std::sync::Arc;
 use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide, ModelRef};
 
 use super::{
-    compact::SavedCompaction,
+    compact::{HandoffNode, SavedCompaction},
     model_scoped_config,
     switch::{ModelSwitch, NextProvider},
     PromptScope, SessionRuntime,
@@ -92,7 +92,9 @@ impl SessionRuntime {
     }
 
     /// Hands the conversation off for `planned`'s switch and saves the
-    /// result as a handoff node; `None` when it was cancelled first. The
+    /// result as a handoff node, which records the settings the session
+    /// switches to, so a reopen before the switch saves them still lands
+    /// on the new model; `None` when it was cancelled first. The
     /// outgoing model writes the summary, then the configured compaction
     /// model, then the incoming one (see [`HandoffCompactor`]). Cancelled
     /// or failed, the session keeps its history and compactor; either way
@@ -103,6 +105,10 @@ impl SessionRuntime {
         process_config: &Config,
     ) -> anyhow::Result<Option<SavedCompaction>> {
         let PlannedHandoff { next, handoff } = planned;
+        let node = HandoffNode {
+            handoff,
+            settings: self.settings_after_switch(next)?,
+        };
         let config = model_scoped_config(&self.current_model(), process_config);
         let session = self.built.session.clone();
         let (compactor, policy) =
@@ -121,7 +127,7 @@ impl SessionRuntime {
         // A prompt of its own, so the session's cancel reaches it.
         let prompt = PromptScope::begin(&self.handle);
         let result = self
-            .compact_and_save(&prompt, /*instructions*/ None, Some(handoff))
+            .compact_and_save(&prompt, /*instructions*/ None, Some(node))
             .await;
         drop(prompt);
         self.note_credential_failure(&result);
@@ -133,3 +139,7 @@ impl SessionRuntime {
         Ok(outcome)
     }
 }
+
+#[cfg(test)]
+#[path = "handoff_tests.rs"]
+mod tests;

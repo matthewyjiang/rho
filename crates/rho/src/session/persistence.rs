@@ -44,9 +44,16 @@ pub(super) const MIN_SESSION_VERSION: u32 = 4;
 /// reference same-node model messages (`display_rows::MODEL_REF_VERSION`);
 /// older binaries reject the header instead of misreading rows.
 pub(super) const SESSION_VERSION: u32 = 5;
+/// Version of a file a handoff moved to another runtime, which its header
+/// takes as that handoff is saved (`engine_change.rs`): an older binary would
+/// reopen it on the runtime the header names, so it rejects the header.
+/// Rows are stored as in version 5.
+pub(super) const ENGINE_CHANGE_VERSION: u32 = 6;
+/// Newest header version this binary opens.
+pub(super) const MAX_SESSION_VERSION: u32 = ENGINE_CHANGE_VERSION;
 /// Header versions this binary opens, as the search index reads them.
 pub(super) const SUPPORTED_SESSION_VERSIONS: std::ops::RangeInclusive<u64> =
-    MIN_SESSION_VERSION as u64..=SESSION_VERSION as u64;
+    MIN_SESSION_VERSION as u64..=MAX_SESSION_VERSION as u64;
 #[derive(Clone, Debug)]
 pub(super) struct ResolvedSession {
     pub(super) id: String,
@@ -423,6 +430,50 @@ impl Session {
         Ok(())
     }
 
+    /// The file's header, and the records after it as they are, for a
+    /// rewrite of its header ([`Self::replace_file`]).
+    pub(super) fn read_for_rewrite(&self) -> anyhow::Result<(SessionEntry, Vec<u8>)> {
+        let mut contents = fs::read(&self.path)?;
+        let rest = match contents.iter().position(|byte| *byte == b'\n') {
+            Some(end) => contents.split_off(end + 1),
+            None => Vec::new(),
+        };
+        if contents.iter().all(u8::is_ascii_whitespace) {
+            anyhow::bail!("session file is empty");
+        }
+        Ok((serde_json::from_slice(&contents)?, rest))
+    }
+
+    /// Replaces the file `cursor` appends to, atomically, with `header`
+    /// then `rest`, records as they are written; the next append and read
+    /// find the file anew. Holds no lock itself: the caller holds
+    /// `cursor`'s.
+    pub(super) fn replace_file(
+        &self,
+        cursor: &mut AppendCursor,
+        header: &SessionEntry,
+        rest: &[u8],
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            matches!(header, SessionEntry::Session { .. }),
+            "a session file starts with session metadata"
+        );
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("session file has no parent directory"))?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        set_private_file_permissions(temporary.as_file())?;
+        serde_json::to_writer(&mut temporary, header)?;
+        temporary.write_all(b"\n")?;
+        temporary.write_all(rest)?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(&self.path)?;
+        cursor.valid_len = None;
+        cursor.invalidate_tree();
+        Ok(())
+    }
+
     pub(super) fn append_session_metadata(
         &self,
         id: String,
@@ -686,11 +737,11 @@ pub(crate) struct PreTreeSession {
 
 pub(super) fn validate_session_version(version: u32, path: &Path) -> anyhow::Result<()> {
     match version {
-        MIN_SESSION_VERSION..=SESSION_VERSION => Ok(()),
+        MIN_SESSION_VERSION..=MAX_SESSION_VERSION => Ok(()),
         1..MIN_SESSION_VERSION => Err(PreTreeSession { version }.into()),
         _ => {
             eprintln!(
-                "warning: skipping session {} with unsupported version {version} (maximum supported: {SESSION_VERSION})",
+                "warning: skipping session {} with unsupported version {version} (maximum supported: {MAX_SESSION_VERSION})",
                 path.display()
             );
             anyhow::bail!("unsupported session version {version}")
