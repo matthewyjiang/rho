@@ -317,8 +317,8 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
 // Covers: a list of every machine lists this machine's sessions and the
 // linked machine's, qualified; with the linked machine's daemon stopped it
 // lists this machine's at once, naming the other machine with why it can't
-// be reached, and an action on that machine's session fails at once with
-// the same reason, while this machine's session list still holds the
+// be reached, as its daemon said goodbye when it stopped, and an action on
+// that machine's session fails at once with the same reason, while this machine's session list still holds the
 // remote child.
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -379,9 +379,12 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
 
     let mut expected = vec![json!(linked.agent), json!(worker)];
     expected.sort_by_key(Value::to_string);
-    let reason = one["unreachable"][0]["error"].as_str().unwrap_or_default();
-    // Down, or dialed again and not up yet: either way, at once.
-    let down = reason.starts_with("b is unreachable") || reason.starts_with("b is not connected");
+    // Stopped, as it said, or dialed again and not up yet: either way, at
+    // once.
+    let says_down = |reason: &str| {
+        reason.starts_with("rho stopped on b") || reason.starts_with("b is not connected")
+    };
+    let down = says_down(one["unreachable"][0]["error"].as_str().unwrap_or_default());
     assert_eq!(
         (
             sessions(&both),
@@ -390,7 +393,7 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
             one["unreachable"][0]["machine"].clone(),
             down,
             took < PROMPTLY,
-            waited.map_err(|error| error.starts_with("b is ")),
+            waited.map_err(|error| says_down(&error)),
             remote.len(),
         ),
         (
