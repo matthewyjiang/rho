@@ -130,14 +130,57 @@ pub(crate) fn outcome_counts(
     }
 }
 
+/// What a text-summary compaction keeps verbatim around its new summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompactionScope {
+    /// `/compact` and automatic compaction: also a recent tail, sized so the
+    /// result fits `target_tokens`.
+    Tail { target_tokens: u64 },
+    /// A handoff to another model or runtime: the leading system messages,
+    /// the first user turn when it fits [`VERBATIM_USER_MAX_TOKENS`], the
+    /// summary, and the latest user message while no reply follows it. No
+    /// recent tail: it would carry the outgoing model's native blocks, which
+    /// the next model may not read. Every kept message is portable, so the
+    /// next model reads all of it as written.
+    Handoff,
+}
+
+impl CompactionScope {
+    /// How this scope splits `messages`, or `None` when it would summarize
+    /// nothing. For [`Self::Handoff`], `None` means there is nothing to hand
+    /// off: switching models needs no summary.
+    pub(crate) fn partition<'a>(
+        self,
+        messages: &'a [Message],
+        tools: &[ToolSpec],
+    ) -> Option<CompactionPartition<'a>> {
+        match self {
+            Self::Tail { target_tokens } => {
+                partition_messages_for_compaction(messages, tools, target_tokens)
+            }
+            Self::Handoff => handoff_partition(messages),
+        }
+    }
+
+    /// Tokens kept free for the summary. A handoff keeps no tail to trade
+    /// against, so it leaves room for the longest summary.
+    pub(crate) fn summary_reserve_tokens(self) -> u64 {
+        match self {
+            Self::Tail { target_tokens } => summary_reserve_tokens(target_tokens),
+            Self::Handoff => SUMMARY_RESERVE_MAX_TOKENS,
+        }
+    }
+}
+
 /// History split for text-summary compaction, as positions in the partitioned
 /// history.
 ///
 /// Replacement history keeps, in order: the leading system messages, the first
 /// user turn when it fits [`VERBATIM_USER_MAX_TOKENS`], one new summary, the
 /// latest user message when it would otherwise be only summarized, and the
-/// recent tail. The summary an earlier compaction wrote is not summarized
-/// again: the summarizer gets its text as the summary to update.
+/// recent tail, which [`CompactionScope::Handoff`] leaves empty. The summary
+/// an earlier compaction wrote is not summarized again: the summarizer gets
+/// its text as the summary to update.
 #[derive(Clone, Debug)]
 pub(crate) struct CompactionPartition<'a> {
     messages: &'a [Message],
@@ -228,23 +271,48 @@ pub(crate) fn partition_messages_for_compaction<'a>(
     })
 }
 
+/// The start of a history that compaction may keep verbatim, as positions.
+struct Head {
+    /// End of the leading system messages.
+    leading_end: usize,
+    /// End of the first user turn, or `leading_end` when it is too large to
+    /// keep.
+    first_turn_end: usize,
+    /// The summary an earlier compaction put right after the first turn. A
+    /// summary anywhere else is summarized like any other message.
+    previous_summary: Option<usize>,
+}
+
+impl Head {
+    fn of(messages: &[Message]) -> Self {
+        let leading_end = messages
+            .iter()
+            .position(|message| !matches!(message, Message::System(_)))
+            .unwrap_or(messages.len());
+        let first_turn_end = first_turn_end(messages, leading_end);
+        let previous_summary = messages
+            .get(first_turn_end)
+            .is_some_and(|message| matches!(message, Message::CompactionSummary(_)))
+            .then_some(first_turn_end);
+        Self {
+            leading_end,
+            first_turn_end,
+            previous_summary,
+        }
+    }
+}
+
 fn partition<'a>(
     messages: &'a [Message],
     tools: &[ToolSpec],
     target_tokens: u64,
     keep_user_turns: bool,
 ) -> Option<CompactionPartition<'a>> {
-    let leading_end = messages
-        .iter()
-        .position(|message| !matches!(message, Message::System(_)))
-        .unwrap_or(messages.len());
-    let natural_first_turn_end = first_turn_end(messages, leading_end);
-    // An earlier compaction put its summary right after the first turn. A
-    // summary anywhere else is summarized like any other message.
-    let previous_summary = messages
-        .get(natural_first_turn_end)
-        .is_some_and(|message| matches!(message, Message::CompactionSummary(_)))
-        .then_some(natural_first_turn_end);
+    let Head {
+        leading_end,
+        first_turn_end: natural_first_turn_end,
+        previous_summary,
+    } = Head::of(messages);
     let first_turn_end = if keep_user_turns {
         natural_first_turn_end
     } else {
@@ -288,6 +356,51 @@ fn partition<'a>(
             latest_user,
             recent_start,
         })
+}
+
+/// [`CompactionScope::Handoff`]'s split: everything after the head is
+/// summarized except a latest user message no reply follows, which the next
+/// model answers. A history that is already a bare handoff result, with at
+/// most a new prompt after it, summarizes nothing, so a second switch
+/// before any reply costs no second summary.
+fn handoff_partition(messages: &[Message]) -> Option<CompactionPartition<'_>> {
+    let Head {
+        leading_end,
+        first_turn_end,
+        previous_summary,
+    } = Head::of(messages);
+    let history_start = previous_summary.map_or(first_turn_end, |index| index + 1);
+    // Kept at any size: the next model's first turn reads it in full anyway.
+    let unanswered_prompt = messages[history_start..]
+        .iter()
+        .rposition(|message| is_user_input(message) || is_reply(message))
+        .map(|offset| history_start + offset)
+        .filter(|&index| is_user_input(&messages[index]));
+    (first_turn_end..messages.len())
+        .any(|index| Some(index) != previous_summary && Some(index) != unanswered_prompt)
+        .then_some(CompactionPartition {
+            messages,
+            first_turn: leading_end..first_turn_end,
+            previous_summary,
+            latest_user: unanswered_prompt,
+            recent_start: messages.len(),
+        })
+}
+
+/// A message the model wrote, finished or aborted.
+fn is_reply(message: &Message) -> bool {
+    match message.semantic() {
+        SemanticMessage::Assistant(_)
+        | SemanticMessage::EnrichedAssistant(_)
+        | SemanticMessage::AbortedAssistant(_) => true,
+        SemanticMessage::System(_)
+        | SemanticMessage::User(_)
+        | SemanticMessage::ToolResult(_)
+        | SemanticMessage::CompactionSummary(_)
+        | SemanticMessage::ModelContext(_)
+        | SemanticMessage::BoundaryInput(_)
+        | SemanticMessage::ReasoningShift(_) => false,
+    }
 }
 
 /// Input a person sent, as opposed to tool images, compaction summaries,
@@ -690,3 +803,7 @@ mod tests {
 #[cfg(test)]
 #[path = "compaction_group_tests.rs"]
 mod group_tests;
+
+#[cfg(test)]
+#[path = "compaction_handoff_tests.rs"]
+mod handoff_tests;

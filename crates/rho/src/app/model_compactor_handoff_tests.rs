@@ -1,0 +1,235 @@
+use std::sync::Arc;
+
+use pretty_assertions::assert_eq;
+use rho_sdk::{
+    model::{Message, ModelIdentity, ServiceTier},
+    provider::{ScriptedProvider, ScriptedTurn},
+    ProviderError, ProviderErrorKind, Retryability,
+};
+
+use super::{
+    session_tests::{
+        cached_session_request, read_spec, sent, session_compactor, summary_text, SentSummary,
+    },
+    tests::RecordingUsage,
+    IncomingModel, Summarizer,
+};
+use crate::compaction_metrics::{CompactionRunOutcome, CompactionTier};
+
+// Covers: a handoff summary comes from the outgoing model on its own cached
+// history first, then the configured summarizer, then the incoming model,
+// both on a transcript; a source that fails or does not fit falls through,
+// and the handoff fails only when every source does. The native tier never
+// runs, and the replacement keeps no tail.
+// Owner: ModelCompactor handoff summary plans.
+#[tokio::test]
+async fn handoff_summary_tries_outgoing_then_configured_then_incoming() {
+    let outgoing = ModelIdentity::new("anthropic", "anthropic-messages", "claude-out");
+    let configured = ModelIdentity::new("openai", "openai-responses", "gpt-mini");
+    let incoming = ModelIdentity::new("google", "gemini-generate-content", "gemini-in");
+    let cached = || SentSummary {
+        session_history: true,
+        tools: vec![read_spec()],
+        reasoning: rho_sdk::ReasoningLevel::High,
+        service_tier: Some(ServiceTier::Priority),
+        prompt_cache_key: Some("rho:session".into()),
+    };
+    let transcript = |reasoning| SentSummary {
+        session_history: false,
+        tools: Vec::new(),
+        reasoning,
+        service_tier: None,
+        prompt_cache_key: None,
+    };
+    let failed = || {
+        ScriptedTurn::failed(ProviderError::new(
+            ProviderErrorKind::RateLimit,
+            "rate limited",
+            Retryability::Permanent,
+        ))
+    };
+    struct Case {
+        name: &'static str,
+        window: u64,
+        outgoing_turns: Vec<ScriptedTurn>,
+        /// `None` when no compaction model is configured.
+        configured_turns: Option<Vec<ScriptedTurn>>,
+        incoming_turns: Vec<ScriptedTurn>,
+        sent: Vec<(ModelIdentity, SentSummary)>,
+        /// The last model asked, which wrote the summary when one did.
+        last: &'static str,
+        outcome: CompactionRunOutcome,
+    }
+    let cases = [
+        Case {
+            name: "outgoing model on its own history",
+            window: 100_000,
+            outgoing_turns: vec![summary_text()],
+            configured_turns: Some(vec![]),
+            incoming_turns: vec![],
+            sent: vec![(outgoing.clone(), cached())],
+            last: "anthropic/claude-out",
+            outcome: CompactionRunOutcome::Completed,
+        },
+        Case {
+            name: "configured model takes over",
+            window: 100_000,
+            outgoing_turns: vec![failed()],
+            configured_turns: Some(vec![summary_text()]),
+            incoming_turns: vec![],
+            sent: vec![
+                (outgoing.clone(), cached()),
+                (configured.clone(), transcript(rho_sdk::ReasoningLevel::Low)),
+            ],
+            last: "openai/gpt-mini",
+            outcome: CompactionRunOutcome::Completed,
+        },
+        Case {
+            name: "incoming model takes over",
+            window: 100_000,
+            outgoing_turns: vec![failed()],
+            configured_turns: Some(vec![failed()]),
+            incoming_turns: vec![summary_text()],
+            sent: vec![
+                (outgoing.clone(), cached()),
+                (configured.clone(), transcript(rho_sdk::ReasoningLevel::Low)),
+                (
+                    incoming.clone(),
+                    transcript(rho_sdk::ReasoningLevel::Medium),
+                ),
+            ],
+            last: "google/gemini-in",
+            outcome: CompactionRunOutcome::Completed,
+        },
+        Case {
+            name: "no configured model",
+            window: 100_000,
+            outgoing_turns: vec![failed()],
+            configured_turns: None,
+            incoming_turns: vec![summary_text()],
+            sent: vec![
+                (outgoing.clone(), cached()),
+                (
+                    incoming.clone(),
+                    transcript(rho_sdk::ReasoningLevel::Medium),
+                ),
+            ],
+            last: "google/gemini-in",
+            outcome: CompactionRunOutcome::Completed,
+        },
+        Case {
+            name: "history larger than the outgoing window",
+            window: 2_000,
+            outgoing_turns: vec![],
+            configured_turns: None,
+            incoming_turns: vec![summary_text()],
+            sent: vec![(
+                incoming.clone(),
+                transcript(rho_sdk::ReasoningLevel::Medium),
+            )],
+            last: "google/gemini-in",
+            outcome: CompactionRunOutcome::Completed,
+        },
+        Case {
+            name: "every source fails",
+            window: 100_000,
+            outgoing_turns: vec![failed()],
+            configured_turns: Some(vec![failed()]),
+            incoming_turns: vec![failed()],
+            sent: vec![
+                (outgoing.clone(), cached()),
+                (configured.clone(), transcript(rho_sdk::ReasoningLevel::Low)),
+                (
+                    incoming.clone(),
+                    transcript(rho_sdk::ReasoningLevel::Medium),
+                ),
+            ],
+            last: "google/gemini-in",
+            outcome: CompactionRunOutcome::Failed,
+        },
+    ];
+
+    for case in cases {
+        let history = vec![
+            Message::System("system".into()),
+            Message::user_text("do the task"),
+            Message::assistant_text("y".repeat(8_000)),
+            Message::user_text("now do the second part"),
+        ];
+        // A native compaction the handoff must not take.
+        let native = rho_sdk::CompactionOutput::new(vec![Message::user_text("native")]).unwrap();
+        let outgoing_provider = ScriptedProvider::new(outgoing.clone(), case.outgoing_turns)
+            .with_native_compactions([Ok(native)]);
+        let configured_provider = case
+            .configured_turns
+            .map(|turns| ScriptedProvider::new(configured.clone(), turns));
+        let incoming_provider = ScriptedProvider::new(incoming.clone(), case.incoming_turns);
+        let compactor = session_compactor(
+            outgoing_provider.clone(),
+            RecordingUsage::default(),
+            Some(case.window),
+            configured_provider.clone().map(|provider| {
+                Summarizer::with_provider(
+                    crate::agent::ResolvedRhoModel {
+                        providers: Default::default(),
+                        provider: "openai".into(),
+                        model: "gpt-mini".into(),
+                        auth: "api-key".into(),
+                        reasoning: rho_sdk::ReasoningLevel::Low,
+                    },
+                    Arc::new(provider),
+                )
+            }),
+        );
+        let target = IncomingModel {
+            provider: Arc::new(incoming_provider.clone()),
+            reasoning: rho_sdk::ReasoningLevel::Medium,
+        };
+
+        let result = compactor
+            .hand_off(cached_session_request(history.clone()), &target)
+            .await;
+
+        let recorded = [
+            Some(outgoing_provider),
+            configured_provider,
+            Some(incoming_provider),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|provider| {
+            let identity = rho_sdk::provider::ModelProvider::identity(&provider);
+            provider
+                .recorded_requests()
+                .into_iter()
+                .map(move |request| (identity.clone(), request))
+        })
+        .map(|(identity, request)| (identity, sent(&request, &history)))
+        .collect::<Vec<_>>();
+        assert_eq!(recorded, case.sent, "{}", case.name);
+        let record = compactor.diagnostics.last_compaction().unwrap();
+        assert_eq!(
+            (record.outcome, record.tier, record.model.as_deref()),
+            (
+                case.outcome,
+                Some(CompactionTier::TextSummary),
+                Some(case.last)
+            ),
+            "{}",
+            case.name
+        );
+        if case.outcome == CompactionRunOutcome::Completed {
+            assert_eq!(
+                result.unwrap().messages(),
+                [
+                    history[0].clone(),
+                    history[1].clone(),
+                    Message::compaction_summary(rho_sdk::CompactionTrigger::Manual, "summary text"),
+                    history[3].clone(),
+                ],
+                "{}",
+                case.name
+            );
+        }
+    }
+}

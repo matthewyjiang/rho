@@ -31,7 +31,7 @@ fn summarized_history() -> Vec<Message> {
     ]
 }
 
-fn cached_session_request(history: Vec<Message>) -> CompactionRequest {
+pub(super) fn cached_session_request(history: Vec<Message>) -> CompactionRequest {
     CompactionRequest::new(history, Default::default())
         .with_prompt_cache_key("rho:session")
         .with_tool_specs(vec![read_spec()])
@@ -49,11 +49,11 @@ fn completed(blocks: Vec<ContentBlock>) -> ScriptedTurn {
     ScriptedTurn::completed(ModelResponse::Assistant(blocks))
 }
 
-fn summary_text() -> ScriptedTurn {
+pub(super) fn summary_text() -> ScriptedTurn {
     completed(vec![ContentBlock::Text("summary text".into())])
 }
 
-fn session_compactor(
+pub(super) fn session_compactor(
     provider: ScriptedProvider,
     usage: RecordingUsage,
     context_window: Option<u64>,
@@ -67,15 +67,18 @@ fn session_compactor(
 
 /// Shape of one recorded summary request, as the cache sees it.
 #[derive(Debug, PartialEq)]
-struct SentSummary {
-    session_history: bool,
-    tools: Vec<rho_sdk::model::ToolSpec>,
-    reasoning: rho_sdk::ReasoningLevel,
-    service_tier: Option<ServiceTier>,
-    prompt_cache_key: Option<String>,
+pub(super) struct SentSummary {
+    pub(super) session_history: bool,
+    pub(super) tools: Vec<rho_sdk::model::ToolSpec>,
+    pub(super) reasoning: rho_sdk::ReasoningLevel,
+    pub(super) service_tier: Option<ServiceTier>,
+    pub(super) prompt_cache_key: Option<String>,
 }
 
-fn sent(request: &rho_sdk::provider::RecordedModelRequest, history: &[Message]) -> SentSummary {
+pub(super) fn sent(
+    request: &rho_sdk::provider::RecordedModelRequest,
+    history: &[Message],
+) -> SentSummary {
     let session_history = request.messages.len() == history.len() + 1
         && request.messages[..history.len()] == *history;
     SentSummary {
