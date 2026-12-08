@@ -38,6 +38,7 @@ mod http_upgrade;
 mod interactive;
 pub(crate) mod interactive_presenter;
 mod login;
+mod machines_cli;
 mod mcp_cli;
 mod mcp_server;
 mod mesh;

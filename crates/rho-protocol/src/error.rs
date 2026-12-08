@@ -115,6 +115,11 @@ error_codes! {
         /// reads its tokens from, so the daemon did nothing. The message
         /// says which and what to run.
         BridgeNotSetUp = -32058,
+        /// [`crate::MESH_LISTEN`] could not turn this machine's bridge on,
+        /// for a reason a person on this machine resolves: the message
+        /// says what to do, and `data` is a [`crate::ListenRefusal`]
+        /// naming it.
+        CannotListen = -32096 => crate::ListenRefusal,
         /// The method needs a [`crate::ClientCapability`] this connection's
         /// `rho/hello` did not declare, such as `rho/session/answer` from an
         /// agent's session control, whose role may not declare it. Nothing

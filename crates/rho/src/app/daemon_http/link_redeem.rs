@@ -18,7 +18,7 @@ use hyper::{Request, Response, StatusCode};
 use rho_protocol::{BridgeToken, BridgeUrl, DaemonIdentity, PairingCode};
 
 use super::{
-    device_pair::machine_name,
+    device_pair::host_name,
     pairing_codes::{CodeRefused, PairingCodeSet},
     redeem::{json_answer, no_store, Redeemer},
     server::{refusal, Body},
@@ -60,7 +60,7 @@ fn redeem_link(
         .map_err(LinkRefused::Failed)?
         .map_err(LinkRefused::Code)?;
     // After the code, which dies whatever follows.
-    let this = identity::load(state_dir, machine_name)
+    let this = identity::load(state_dir, host_name)
         .map_err(LinkRefused::Failed)?
         .ok_or_else(|| {
             LinkRefused::Failed(anyhow::anyhow!(

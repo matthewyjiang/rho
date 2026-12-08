@@ -223,6 +223,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("JobState", reads_as(unseen(), JobState::Unknown)),
         ("LinkState", reads_as(unseen_kind(), LinkState::Unknown)),
         (
+            "ListenRefusal",
+            reads_as(unseen_kind(), ListenRefusal::Unknown),
+        ),
+        (
             "LoginOutcome",
             reads_as(unseen_tag(), LoginOutcome::Unknown),
         ),

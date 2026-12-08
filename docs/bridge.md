@@ -18,6 +18,8 @@ the bridge serves ws://100.101.102.103:8766/ws as rho-daemon-http.service; paste
 
 The pairing string is the only thing on stdout, so a script can capture it.
 
+You don't need setup to [link machines](/mesh) or pair a phone: `rho machines link` and `rho machines pair` turn the bridge on as setup does, on the overlay's address, when it isn't on yet. The daemon sets that bridge up, so it runs with the daemon's `PATH` and the `rho` the daemon runs, rather than your shell's. Run setup yourself from a terminal for your shell's, to choose another address, or to pair Rho UI with a long-lived token as above.
+
 ## What it does
 
 1. **Picks an address.** By default, this machine's [Tailscale](https://tailscale.com) or [NetBird](https://netbird.io) address on port 8766. Setup asks `tailscale status --json`, then `netbird status --json`. It also allows the overlay's DNS names for the machine, such as `devbox.tail1234.ts.net` and `devbox`, so Rho UI can use those instead of the IP. To choose the address yourself, see [Choosing the address](#choosing-the-address).

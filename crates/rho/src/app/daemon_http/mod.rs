@@ -26,6 +26,7 @@ pub(super) mod cli;
 pub(super) mod device_pair;
 pub(super) mod devices;
 mod link_redeem;
+pub(super) mod listen;
 pub(super) mod pairing_codes;
 mod push_registrations;
 pub(super) mod redeem;

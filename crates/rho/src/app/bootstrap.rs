@@ -26,7 +26,7 @@ use super::{
     agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
     automation, cli_config,
     config_repository::ConfigRepository,
-    daemon_cli, doctor_cli, interactive, login, mcp_cli, plugins_cli,
+    daemon_cli, doctor_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
     sdk_config::SdkBootstrapOptions,
     session_runtime::LeftOut,
     sessions_cli, workflow_cli, worktrees_cli,
@@ -229,6 +229,11 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     #[cfg(feature = "browser")]
     if let Some(Command::Browser { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(browser_cli::run(command, cli).await));
+    }
+    if let Some(Command::Machines { command, json }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(
+            machines_cli::run(command.clone(), *json).await,
+        ));
     }
     if let Some(Command::Worktrees { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(worktrees_cli::run(command).await));

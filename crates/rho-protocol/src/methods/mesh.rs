@@ -133,6 +133,13 @@ pub const MESH_GRANT_GET: &str = "rho/mesh/grant/get";
 /// Change what a linked machine may do on this one.
 pub const MESH_GRANT_SET: &str = "rho/mesh/grant/set";
 
+/// Have this machine listen for the machines linked with it: turn its
+/// bridge on, as `rho daemon bridge setup` does, unless it listens already.
+pub const MESH_LISTEN: &str = "rho/mesh/listen";
+
+/// Rename this machine.
+pub const MESH_RENAME: &str = "rho/mesh/rename";
+
 /// Params of [`MESH_LINK_CODE`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -228,17 +235,29 @@ pub struct MeshListParams {}
 pub struct MeshListResponse {
     /// This machine, as every hello names it.
     pub this_machine: DaemonIdentity,
+    /// Where other machines reach this one's bridge, as its setup recorded
+    /// it, whether or not the bridge runs now. Absent while none is set up
+    /// ([`MESH_LISTEN`] sets one up).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// Every machine linked with this one, by [`LinkedMachine::name`].
     pub machines: Vec<LinkedMachine>,
 }
 
 impl MeshListResponse {
-    /// This machine, `this_machine`, linked with `machines`.
+    /// This machine, `this_machine`, linked with `machines`, listening at
+    /// no address known.
     pub fn new(this_machine: DaemonIdentity, machines: Vec<LinkedMachine>) -> Self {
         Self {
             this_machine,
+            url: None,
             machines,
         }
+    }
+
+    /// The list, whose machine listens at `url`, if it does.
+    pub fn with_url(self, url: Option<String>) -> Self {
+        Self { url, ..self }
     }
 }
 
@@ -535,6 +554,136 @@ impl MeshGrantSetParams {
             machine: machine.into(),
             grant,
         }
+    }
+}
+
+/// Params of [`MESH_LISTEN`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshListenParams {}
+
+/// Result of [`MESH_LISTEN`]: this machine listens. Protocol minors may add
+/// optional fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshListenResponse {
+    /// Where other machines reach this one's bridge, as
+    /// [`MeshListResponse::url`] lists it.
+    pub url: String,
+    /// This call turned the bridge on. `false` when it listened already, so
+    /// a client may ask every time it links.
+    pub started: bool,
+    /// What a person should know about how the bridge keeps running, such
+    /// as that it stops at logout because systemd linger could not be
+    /// turned on, for a client to show. Empty when there is nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+impl MeshListenResponse {
+    /// The bridge listens at `url`, as it did before the call.
+    pub fn already(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            started: false,
+            notes: Vec::new(),
+        }
+    }
+
+    /// The call turned the bridge on, at `url`.
+    pub fn started(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            started: true,
+            notes: Vec::new(),
+        }
+    }
+
+    /// The answer, with `notes` for a person.
+    pub fn with_notes(self, notes: Vec<String>) -> Self {
+        Self { notes, ..self }
+    }
+}
+
+/// Why [`MESH_LISTEN`] could not turn this machine's bridge on: the `data`
+/// of [`crate::ErrorCode::CannotListen`], whose message says what a person
+/// does about it. Each is something on this machine for a person to
+/// enable, so a client shows it as one prompt. Protocol minors may add
+/// reasons.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ListenRefusal {
+    /// Neither Tailscale nor NetBird gave this machine an address for the
+    /// bridge: `why` says what each answered. Connect one of them, or set
+    /// the bridge up on an address of your choosing with
+    /// `rho daemon bridge setup --http`.
+    NoOverlayAddress { why: String },
+    /// Another program listens on `address`, where the bridge would.
+    PortTaken { address: String },
+    /// The bridge's service file, at `path`, was saved by hand, so rho
+    /// leaves it alone and cannot tell where it listens.
+    SavedByHand { path: String },
+    /// The bridge's service file, at `path`, was written by a
+    /// `rho daemon bridge setup` that did not record where it listens, as
+    /// before rho 3.12, or holds a record this rho cannot read. Running
+    /// setup again, with the flags it was run with, records it; rho does
+    /// not replace a bridge it cannot read.
+    SetUpByEarlierRho { path: String },
+    /// The bridge was set up on `address`, which this machine no longer
+    /// has, as when its overlay is disconnected or gave it another address.
+    AddressGone { address: String },
+    /// rho does not run the bridge as a service on this OS.
+    Unsupported,
+    /// The service manager did not start the bridge, or it did not answer:
+    /// `why`.
+    NotStarted { why: String },
+    /// A reason a newer daemon names.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+impl ListenRefusal {
+    /// The reason `error` carries, when it is a
+    /// [`crate::ErrorCode::CannotListen`] whose `data` this crate reads.
+    pub fn of(error: &crate::RpcError) -> Option<Self> {
+        if error.error_code() != Some(crate::ErrorCode::CannotListen) {
+            return None;
+        }
+        serde_json::from_value(error.data.clone()?).ok()
+    }
+}
+
+/// Params of [`MESH_RENAME`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshRenameParams {
+    /// The machine's new name: 1 to 64 characters, no control characters,
+    /// and not only spaces; leading and trailing spaces are dropped.
+    /// Others is [`crate::ErrorCode::InvalidParams`].
+    pub name: String,
+}
+
+impl MeshRenameParams {
+    /// Renaming this machine `name`.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
+}
+
+/// Result of [`MESH_RENAME`]. Protocol minors may add optional fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MeshRenameResponse {
+    /// This machine, as every hello names it from now on.
+    pub this_machine: DaemonIdentity,
+}
+
+impl MeshRenameResponse {
+    /// This machine is now `this_machine`.
+    pub fn new(this_machine: DaemonIdentity) -> Self {
+        Self { this_machine }
     }
 }
 

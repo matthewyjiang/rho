@@ -11,11 +11,14 @@ use crate::{
 
 #[path = "cli_daemon.rs"]
 mod daemon;
+#[path = "cli_machines.rs"]
+mod machines;
 
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand,
 };
+pub use machines::MachinesCommand;
 
 fn parse_permission_mode(value: &str) -> Result<PermissionMode, PermissionModeParseError> {
     value.parse()
@@ -379,6 +382,18 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
     Browser {
         #[command(subcommand)]
         command: BrowserCommand,
+    },
+    /// List this machine, link it with your other machines, and pair
+    /// devices with it.
+    ///
+    /// Without a subcommand, lists them.
+    #[command(alias = "machine", args_conflicts_with_subcommands = true)]
+    Machines {
+        #[command(subcommand)]
+        command: Option<MachinesCommand>,
+        /// Print the list as one JSON document instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Inspect and clean up the git worktrees under the rho home.
     Worktrees {

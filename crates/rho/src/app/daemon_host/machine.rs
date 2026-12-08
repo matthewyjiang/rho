@@ -31,6 +31,7 @@ use super::{
     machine_update::{self, Daemon, RhoInstall, Updates},
     mesh::Mesh,
 };
+use crate::app::mesh::identity::ThisMachine;
 
 /// How long the login shell may take to print its environment.
 //
@@ -95,9 +96,9 @@ impl Machine {
         self
     }
 
-    /// The machine of the daemon `identity`, which its links name.
-    pub(super) fn with_identity(mut self, identity: rho_protocol::DaemonIdentity) -> Self {
-        self.mesh = Mesh::of(identity);
+    /// The machine of the daemon `this_machine`, which its links name.
+    pub(super) fn with_identity(mut self, this_machine: ThisMachine) -> Self {
+        self.mesh = Mesh::of(this_machine);
         self
     }
 }

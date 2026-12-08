@@ -4,20 +4,63 @@ title: Machines
 
 When you run Rho on more than one computer, say a workstation and a laptop, you can **link** the two machines. A link is made once, by a person, and works both ways: each machine keeps a record of the other, a credential to reach it with, and what the other may do on it. Agents on either machine will then start and talk to sessions on the other.
 
-Linking is still being built. Today two daemons can be linked, listed, unlinked, and told what the other may do, but a linked machine can't reach the other's sessions yet, and no daemon advertises linking to clients. The command line, `rho machines`, and the Machines page in Rho UI come in later releases.
+Linking is still being built. Today two machines can be linked, listed, unlinked, and told what the other may do, with `rho machines`, but a linked machine can't reach the other's sessions yet, and no daemon advertises linking to clients. The Machines page in Rho UI comes in a later release.
 
 ## Words
 
-- A **machine** is a computer running Rho, named by its daemon's id, which stays the same across restarts, upgrades and a renamed host, and by its name, the host name unless you rename it. **This machine** is the one you're on.
+- A **machine** is a computer running Rho, named by its daemon's id, which stays the same across restarts, upgrades and a renamed host, and by its name, the host name unless you rename it with `rho machines rename`. **This machine** is the one you're on.
 - Two machines are **linked** once a person links them, and **unlinked** when either forgets the other.
 - A **device**, such as a phone, is paired with one machine's [bridge](/bridge). It isn't a machine and doesn't run Rho.
 
 ## Linking two machines
 
-One machine mints a one-time **link string**, and the other redeems it. The machine that mints it needs a [bridge](/bridge) the other can reach, such as one on a NetBird or Tailscale address; the one that redeems it doesn't.
+From the machine you're on, link another you can ssh to, once:
 
-1. On the machine with the bridge, a person's app calls `rho/mesh/link_code`. It answers a `rho_pair_2_…` string, good once, for 10 minutes.
-2. On the other machine, a person's app calls `rho/mesh/link` with that string.
+```console
+mac$ rho machines link workstation
+over ssh to workstation, once
+linked mac and workstation
+  workstation may start sessions here, up to bypass, in any folder
+  mac may start sessions on workstation, up to bypass, in any folder (set on workstation)
+change what workstation may do here with `rho machines allow workstation`
+```
+
+ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. Give `--rho ~/.local/bin/rho` when `rho` isn't on the other machine's `PATH` over ssh, as a non-interactive ssh shell often lacks `~/.local/bin` and mise's shims.
+
+Without ssh between the two, print a link string on one and paste it on the other. It works once, within 10 minutes:
+
+```console
+workstation$ rho machines link
+paste this on the other machine with `rho machines link <string>`, or in Rho UI's Paste pairing string…
+it works once, until 01:43
+rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9fY29kZV9hOWYz…
+waiting for a machine… (Ctrl+C stops waiting; the string stays good until 01:43)
+linked workstation and mac
+
+mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
+linked mac and workstation
+…
+```
+
+`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait.
+
+### Both machines listen
+
+Either machine reaches the other on its [bridge](/bridge), so linking turns the bridge on on every machine it runs on, the one that prints the string and the one that redeems it, unless it already listens. It sets the bridge up as `rho daemon bridge setup` does: on the machine's Tailscale or NetBird address, port 8766, as a service that survives reboots. That needs no token and prints nothing more, but the first time it says where other machines now reach the machine, and anything that keeps the bridge from running after a logout or a reboot, such as systemd linger it could not turn on. When something on a machine has to be enabled first, linking stops and says what:
+
+```console
+mac$ rho machines link workstation
+Error: could not link workstation: no Tailscale or NetBird address found on mac (Tailscale: not installed; NetBird: state Disconnected); connect mac to Tailscale or NetBird, or set its bridge up on an address of your choosing with `rho daemon bridge setup --http <address>`
+```
+
+The other reasons are another program on the bridge's port, a bridge service file you saved by hand, a bridge set up by a rho before 3.12, which did not record where it listens (run `rho daemon bridge setup` again, with the flags you set it up with), a bridge set up on an address the machine no longer has, as when Tailscale is down or gave it another address, and an OS rho can't run a service on. Rho never replaces a bridge it can't read. A bridge you set up yourself with `rho daemon bridge setup`, on any address, counts as listening.
+
+### What linking does
+
+A person's app does the same over the protocol:
+
+1. On one machine, it calls `rho/mesh/listen`, then `rho/mesh/link_code`. That answers a `rho_pair_2_…` string, good once, for 10 minutes.
+2. On the other machine, it calls `rho/mesh/listen`, then `rho/mesh/link` with that string.
 
 The redeeming machine first checks that the bridge answers as the machine the string names, and sends nothing of its own until it does. The two then hand each other a token, each its own, to reach the other's bridge with, and tell each other what the other may do. Both now list each other.
 
@@ -27,7 +70,7 @@ Two machines that are linked can't link again until both have unlinked each othe
 
 If a machine you link with already goes by the name of another linked machine, this machine calls the new one by that name with `-2`, `-3`, and so on added.
 
-Linking, unlinking and changing what a machine may do all act for a person: an agent's connection can't do any of them.
+Linking, unlinking, changing what a machine may do, turning its bridge on and renaming it all act for a person: an agent's connection can't do any of them.
 
 ## What a linked machine may do here
 
@@ -37,13 +80,68 @@ Each machine decides what each linked machine may do **on it**, and enforces it.
 - **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one.
 - **In** folders: any folder, or only the folders you name on this machine, each with everything under it.
 
-A new link may start sessions, up to **Bypass**, in **any folder**, both ways, so a build you start on the other machine never stops for an approval. Lower it on the machine that keeps it, with `rho/mesh/grant/set`. Each machine also shows what the other lets it do there, as the other last reported it; only the other machine can change that.
+A new link may start sessions, up to **Bypass**, in **any folder**, both ways, so a build you start on the other machine never stops for an approval. Lower it on the machine that keeps it:
+
+```console
+workstation$ rho machines allow mac --up-to allow_edits --folder ~/src --folder ~/work
+mac may start sessions here, up to allow_edits, in ~/src and ~/work
+workstation$ rho machines allow mac --any-folder
+mac may start sessions here, up to allow_edits, in any folder
+workstation$ rho machines allow mac --no-sessions
+mac may only list, read and wait for sessions here
+```
+
+What you don't name stays as it was, and `allow` without `--no-sessions` lets the machine start sessions again. A folder must exist on this machine. Apps use `rho/mesh/grant/set`. Each machine also shows what the other lets it do there, as the other last reported it, marked "set on" the other; only the other machine can change that.
 
 ## Seeing and unlinking machines
 
-`rho/mesh/list` lists this machine and each machine linked with it: its name and id, where its bridge is if it has one, what it may do here, what this machine may do there, and when the two were linked. Every linked machine is listed as not connected for now.
+`rho machines` lists this machine, where other machines reach its bridge as set up, each machine linked with it and what each of the two may do on the other, and the devices paired with it:
 
-`rho/mesh/unlink` forgets a linked machine and revokes the token it reaches this machine with. The other machine keeps its record until it hears of it, which will happen once linked machines stay connected.
+```console
+workstation$ rho machines
+workstation (this machine)   reached at ws://100.75.54.239:8766/ws
+├─ mac                       not connected
+│    mac may start sessions here, up to bypass, in any folder
+│    workstation may start sessions on mac, up to auto, in /Users/m/src (set on mac)
+└─ Matthew's iPhone          device · ios · connected · push
+```
+
+Every linked machine is listed as not connected for now. `rho machines show mac` adds its id, where this machine reaches it, and when the two were linked. Both take `--json`, which prints the records apps read: `rho/mesh/list` lists the machines, and `rho/device/list` the devices.
+
+```console
+workstation$ rho machines unlink mac
+unlink mac? it can no longer start or drive sessions here, and this machine forgets how to reach it [y/N] y
+unlinked mac; mac lists this machine until you run `rho machines unlink 67e55044-10b1-426f-9247-bb680e5fe0c8` there
+```
+
+`--yes` skips the question. Unlinking (`rho/mesh/unlink`) forgets a linked machine and revokes the token it reaches this machine with. The other machine keeps its record until it hears of it, which will happen once linked machines stay connected; until then, unlink there too, and the two can link again.
+
+## Devices
+
+A device, such as a phone, pairs with this machine's bridge, which pairing turns on as linking does:
+
+```console
+workstation$ rho machines pair
+scan it in Rho on the phone, or paste the string there; it works once, until 01:43
+█▀▀▀▀▀█ ▄▀▄▄ █▀▀▀▀▀█
+…
+rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9fY29kZV8…
+waiting for a device… (Ctrl+C stops waiting; the string stays good until 01:43)
+paired iPhone (ios)
+workstation$ rho machines unpair iPad
+unpaired iPad
+```
+
+`--name` names the device's token instead of letting the device name itself, and `--json` prints the string and when it expires without waiting. The QR code shows only in a terminal. A device's pairing string isn't a link string: `rho machines link` refuses it and says where to get one.
+
+## Renaming this machine
+
+```console
+workstation$ rho machines rename lab
+renamed this machine lab
+```
+
+Hellos, pairing strings and push alerts use the new name from then on, and so do machines this one links with later. Machines it's already linked with keep the name they know it by, for now.
 
 ## Where links are kept
 

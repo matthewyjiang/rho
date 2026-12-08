@@ -163,6 +163,7 @@ pub(super) fn prompt_for_command(command: &Option<Command>) -> anyhow::Result<Op
             | Command::Uninstall { .. }
             | Command::Doctor { .. }
             | Command::Worktrees { .. }
+            | Command::Machines { .. }
             | Command::Acp(_)
             | Command::Daemon { .. },
         )

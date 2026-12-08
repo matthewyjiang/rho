@@ -9272,6 +9272,139 @@
       ],
       "type": "object"
     },
+    "ListenRefusal": {
+      "anyOf": [
+        {
+          "description": "Neither Tailscale nor NetBird gave this machine an address for the\nbridge: `why` says what each answered. Connect one of them, or set\nthe bridge up on an address of your choosing with\n`rho daemon bridge setup --http`.",
+          "properties": {
+            "kind": {
+              "const": "no_overlay_address",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Another program listens on `address`, where the bridge would.",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "port_taken",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The bridge's service file, at `path`, was saved by hand, so rho\nleaves it alone and cannot tell where it listens.",
+          "properties": {
+            "kind": {
+              "const": "saved_by_hand",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The bridge's service file, at `path`, was written by a\n`rho daemon bridge setup` that did not record where it listens, as\nbefore rho 3.12, or holds a record this rho cannot read. Running\nsetup again, with the flags it was run with, records it; rho does\nnot replace a bridge it cannot read.",
+          "properties": {
+            "kind": {
+              "const": "set_up_by_earlier_rho",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The bridge was set up on `address`, which this machine no longer\nhas, as when its overlay is disconnected or gave it another address.",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "address_gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "rho does not run the bridge as a service on this OS.",
+          "properties": {
+            "kind": {
+              "const": "unsupported",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The service manager did not start the bridge, or it did not answer:\n`why`.",
+          "properties": {
+            "kind": {
+              "const": "not_started",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why [`MESH_LISTEN`] could not turn this machine's bridge on: the `data`\nof [`crate::ErrorCode::CannotListen`], whose message says what a person\ndoes about it. Each is something on this machine for a person to\nenable, so a client shows it as one prompt. Protocol minors may add\nreasons."
+    },
     "Location": {
       "description": "A file a tool call touches, and the line when one applies.",
       "properties": {
@@ -10410,11 +10543,73 @@
         "this_machine": {
           "$ref": "#/$defs/DaemonIdentity",
           "description": "This machine, as every hello names it."
+        },
+        "url": {
+          "description": "Where other machines reach this one's bridge, as its setup recorded\nit, whether or not the bridge runs now. Absent while none is set up\n([`MESH_LISTEN`] sets one up).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "this_machine",
         "machines"
+      ],
+      "type": "object"
+    },
+    "MeshListenParams": {
+      "description": "Params of [`MESH_LISTEN`].",
+      "type": "object"
+    },
+    "MeshListenResponse": {
+      "description": "Result of [`MESH_LISTEN`]: this machine listens. Protocol minors may add\noptional fields.",
+      "properties": {
+        "notes": {
+          "description": "What a person should know about how the bridge keeps running, such\nas that it stops at logout because systemd linger could not be\nturned on, for a client to show. Empty when there is nothing.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "started": {
+          "description": "This call turned the bridge on. `false` when it listened already, so\na client may ask every time it links.",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "Where other machines reach this one's bridge, as\n[`MeshListResponse::url`] lists it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "started"
+      ],
+      "type": "object"
+    },
+    "MeshRenameParams": {
+      "description": "Params of [`MESH_RENAME`].",
+      "properties": {
+        "name": {
+          "description": "The machine's new name: 1 to 64 characters, no control characters,\nand not only spaces; leading and trailing spaces are dropped.\nOthers is [`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "MeshRenameResponse": {
+      "description": "Result of [`MESH_RENAME`]. Protocol minors may add optional fields.",
+      "properties": {
+        "this_machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "This machine, as every hello names it from now on."
+        }
+      },
+      "required": [
+        "this_machine"
       ],
       "type": "object"
     },
@@ -22115,6 +22310,12 @@
     "-32058": {
       "name": "BridgeNotSetUp"
     },
+    "-32096": {
+      "data": {
+        "$ref": "#/$defs/ListenRefusal"
+      },
+      "name": "CannotListen"
+    },
     "-32023": {
       "name": "CapabilityRequired"
     },
@@ -22888,6 +23089,22 @@
       },
       "result": {
         "$ref": "#/$defs/MeshListResponse"
+      }
+    },
+    "rho/mesh/listen": {
+      "params": {
+        "$ref": "#/$defs/MeshListenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshListenResponse"
+      }
+    },
+    "rho/mesh/rename": {
+      "params": {
+        "$ref": "#/$defs/MeshRenameParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshRenameResponse"
       }
     },
     "rho/mesh/unlink": {

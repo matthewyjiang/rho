@@ -171,6 +171,11 @@ mod devices;
 #[cfg(unix)]
 #[path = "support/daemon_mesh.rs"]
 mod mesh;
+// Unix: its machines' bridges are the ones `devices` sets up, and its
+// stand-ins are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_machines.rs"]
+mod machines;
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_started.rs"]
