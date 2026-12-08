@@ -1,0 +1,78 @@
+name: macOS
+
+# The macOS checks, in their own workflow like windows.yml, so a pull
+# request's path filter can skip them without a gate job and a long main run
+# never holds ci.yml's queue.
+#
+# The account runs at most 5 macOS jobs at once, shared with rho-ui and
+# rho-mobile (pull requests, main and releases), so each run takes few:
+# - Clippy runs on every pull request that changes code, and on every push
+#   and dispatch. It lints the macOS-only code Linux's Clippy never compiles,
+#   in 4-7 min with main's cache.
+# - The workspace tests run on pushes and on demand: one build job, then 2
+#   shards. The test build takes 22-37 min on main's 3-core, 7.5 GB runners,
+#   too much to spend on every pull request.
+# A normal run holds 2 macOS jobs at once: Clippy beside the build, then the
+# 2 shards. 2 shards, not 3: a replay of Dec 5-8 (rho, rho-ui, rho-mobile)
+# put demand over the cap in 0.46% of minutes with 2 and 0.61% with 3, and a
+# third shard would save under 2 min of 4-5 min shards. A shard still waits
+# when the account is at its cap: #2396's waited 7 and 13 min. #2192 undid
+# an earlier split after run 46925289744's shards got no runner during a
+# GitHub outage.
+#
+# Run it on a branch on demand: `gh workflow run macos.yml --ref <branch>`.
+on:
+  push:
+    # ci.yml and windows.yml list the same branches; keep them in sync.
+    branches:
+      - main
+      - daemon-v3
+  pull_request:
+    # Same filter as windows.yml: nothing here is compiled into a crate.
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - package.json
+      - package-lock.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Same policy as ci.yml: a new push cancels a pull request's running run; on
+# main the running one finishes and only the newest pending one waits.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Same as ci.yml's env; workspace-tests.yml repeats it for the tests.
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  clippy:
+    name: macOS clippy
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          # Its own key: two jobs saving one key keep only the first's, and
+          # Clippy's check build shares little with the test build.
+          shared-key: clippy-macos-latest
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  tests:
+    name: macOS workspace
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      os: macos-latest
+      shards: '[1, 2]'
+      all-targets: true
