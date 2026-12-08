@@ -596,6 +596,9 @@ impl SessionControl {
             content,
             timeout_ms: None,
             environment: Self::child_environment(caller),
+            // The daemon takes only its scope, keeping the session at its own
+            // depth; an older daemon still reads the depth.
+            // NEXT_MAJOR(rho-protocol): send only the scope once a prompt's grant has no depth.
             grant: Some(caller.child_context().into()),
             idempotency_key: registration.as_ref().map(Registration::key),
         });

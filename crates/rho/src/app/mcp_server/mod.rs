@@ -133,10 +133,12 @@ impl SessionTools {
                 (grant, CallerContext::ROOT)
             }
         };
-        Ok(
-            Caller::new(grant, &sent.unwrap_or(default), self.environment.clone())
-                .with_max_depth(self.max_depth),
-        )
+        Ok(Caller::new(
+            grant,
+            &sent.unwrap_or(default),
+            self.environment.clone(),
+            self.max_depth,
+        ))
     }
 }
 

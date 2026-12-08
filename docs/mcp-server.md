@@ -127,7 +127,7 @@ Over HTTP, each token may also [watch](#webhooks) `--max-watches` sessions at on
 A request past a budget is refused with the budget, its limit, and the value asked for:
 
 ```text
-session depth budget: limit 10, asked 11; a session at depth 10 may not start another (raise `behavior.max_session_depth` in config.toml)
+session depth budget: limit 10, asked 11; a session at depth 10 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)
 concurrent sessions budget for token "ci": limit 10, asked 11
 session watches budget for token "ci": limit 50, asked 51
 ```

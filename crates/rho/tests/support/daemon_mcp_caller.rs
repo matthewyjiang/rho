@@ -1,8 +1,8 @@
 //! The caller context (#1765) through the real binary: sessions that start
 //! sessions through `rho mcp serve`, over stdio and HTTP, stop at
-//! `--max-depth` whichever server they reach, a session reused from another
-//! ancestry included, and a restricted token's limits hold for the sessions
-//! it starts.
+//! `--max-depth` whichever server they reach, a server a session keeps
+//! across turns answers for the turn that calls it, and a restricted
+//! token's limits hold for the sessions it starts.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::SessionId;
@@ -82,7 +82,7 @@ fn started_session(answer: &str) -> SessionId {
 // not the scope that server started with (#1765).
 // Owner: caller context, stdio MCP client to rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn delegation_over_stdio_stops_at_max_depth_even_through_a_reused_session() {
+async fn delegation_over_stdio_stops_at_max_depth_and_a_reused_server_answers_for_its_turn() {
     let sandbox = Sandbox::new();
     let starts = sandbox.isolated.home.join("starts.txt");
     // The flag beats the config.
@@ -225,11 +225,7 @@ async fn a_restricted_token_gains_nothing_through_the_sessions_it_starts() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let sandbox = Sandbox::new();
     let starts = sandbox.isolated.home.join("starts.txt");
-    // The flag beats the config.
-    sandbox.set_config(
-        "bypass",
-        &format!("max_session_depth = 5\n{}", stdio_rho_server(&starts)),
-    );
+    sandbox.set_config("bypass", &stdio_rho_server(&starts));
     let allowed = sandbox.workspace.display().to_string();
     let writer = rotate(
         &sandbox,

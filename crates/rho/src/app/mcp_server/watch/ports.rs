@@ -159,10 +159,12 @@ impl Ports for ServerPorts {
             remotes.require(server).map_err(Denied::Drop)?;
             return Ok(target);
         }
+        // Only follows, so it starts no session at any depth.
         let caller = Caller::new(
             token.grant(),
             &CallerContext::ROOT,
             ClientEnvironment::default(),
+            /*max_depth*/ 0,
         );
         // Never starts the daemon: a stopped one stalls the watch until
         // the server restarts or the session is watched again.

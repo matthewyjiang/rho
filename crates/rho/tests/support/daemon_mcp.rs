@@ -562,7 +562,7 @@ async fn the_caps_refuse_starts_past_their_limits() {
             freed.map(|_| ()),
         ),
         (
-            Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start another (raise `behavior.max_session_depth` in config.toml)".into()),
+            Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)".into()),
             Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
             Ok(true),
             Ok(json!(session)),

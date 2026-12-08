@@ -505,7 +505,7 @@ async fn starting_past_the_nesting_cap_is_refused() {
 
     assert_eq!(
         answer(&host, &agent).await,
-        "session depth budget: limit 3, asked 4; a session at depth 3 may not start another (raise `behavior.max_session_depth` in config.toml)"
+        "session depth budget: limit 3, asked 4; a session at depth 3 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)"
     );
 }
 

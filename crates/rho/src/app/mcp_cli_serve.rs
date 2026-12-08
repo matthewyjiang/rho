@@ -7,7 +7,6 @@
 
 use std::sync::Arc;
 
-use anyhow::Context;
 use rho_protocol::ClientEnvironment;
 
 use crate::{
@@ -23,6 +22,7 @@ use crate::{
     },
     caller_context::{Access, CallerContext},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
+    config::DEFAULT_MAX_SESSION_DEPTH,
     credential_store::UntrackedCredentialStore,
     daemon::Executable,
 };
@@ -31,13 +31,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     // Taken first, before anything this process starts could inherit it.
     let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
     let max_sessions = args.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS);
-    let max_depth = match args.max_depth {
-        Some(max_depth) => max_depth,
-        None => ConfigRepository::new(cli.config.clone())
-            .load()
-            .context("could not read `behavior.max_session_depth`; pass --max-depth to serve without the config")?
-            .max_session_depth,
-    };
+    let max_depth = args.max_depth.unwrap_or_else(|| configured_max_depth(cli));
     let control = Arc::new(SessionControl::new(
         Limits { max_sessions },
         Reach::StartIfNeeded,
@@ -80,6 +74,23 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                 environment,
             )
             .await
+        }
+    }
+}
+
+/// The config's `behavior.max_session_depth`. A config that does not load
+/// leaves the default, said in a warning, as it leaves the credential store
+/// unread: a stdio host still drives this machine's sessions.
+fn configured_max_depth(cli: &Cli) -> u32 {
+    match ConfigRepository::new(cli.config.clone()).load() {
+        Ok(config) => config.max_session_depth,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                max_depth = DEFAULT_MAX_SESSION_DEPTH,
+                "could not read `behavior.max_session_depth`; starting sessions no deeper than the default, or pass --max-depth"
+            );
+            DEFAULT_MAX_SESSION_DEPTH
         }
     }
 }

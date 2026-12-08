@@ -342,7 +342,10 @@ Limits apply:
   [agent budget](/daemon#sessions-other-sessions-start): one started past it
   waits `queued` for a slot rather than being refused, and `list` and `wait`
   show its place in line.
-- Rho refuses to start or prompt a session 4 or more levels deep.
+- Rho refuses to start a session deeper than
+  [`behavior.max_session_depth`](/configuration#behavior), 10 by default. A
+  session keeps its own depth when another session prompts it, so a prompt is
+  never refused for depth.
 - A session can have at most 64 sessions it started or prompted running or
   queued at once.
 - The tool needs a daemon that is already running. It never starts one.

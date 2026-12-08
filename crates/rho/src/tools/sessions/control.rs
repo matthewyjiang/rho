@@ -125,8 +125,12 @@ pub(super) async fn prepare<'a>(
     let told = peers.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let caller = Caller {
         told: peers,
-        ..Caller::session(SessionId::new(session), &context, ambient.to_client())
-            .with_max_depth(max_session_depth)
+        ..Caller::session(
+            SessionId::new(session),
+            &context,
+            ambient.to_client(),
+            max_session_depth,
+        )
     };
     let Call { action, arguments } = call;
     let core = core(agent_concurrency);

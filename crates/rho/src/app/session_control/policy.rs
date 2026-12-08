@@ -184,18 +184,19 @@ pub(crate) struct Caller {
     pub(crate) told: Option<crate::app::peer_sessions::PeerInbox>,
     /// The deepest a session this caller starts may run: the calling
     /// session's `behavior.max_session_depth`, or the server's for a caller
-    /// of `rho mcp serve` (see [`Self::with_max_depth`]).
+    /// of `rho mcp serve`.
     pub(crate) max_depth: u32,
 }
 
 impl Caller {
-    /// The caller `grant`'s holder is from `context`, in `environment`: a
-    /// scope the calling session carries can only narrow the grant, never
-    /// widen it.
+    /// The caller `grant`'s holder is from `context`, in `environment`,
+    /// starting sessions no deeper than `max_depth`: a scope the calling
+    /// session carries can only narrow the grant, never widen it.
     pub(crate) fn new(
         grant: Grant,
         context: &CallerContext,
         environment: ClientEnvironment,
+        max_depth: u32,
     ) -> Self {
         Self {
             grant: Grant {
@@ -207,13 +208,8 @@ impl Caller {
             environment,
             daemon: DaemonUse::Call,
             told: None,
-            max_depth: crate::config::DEFAULT_MAX_SESSION_DEPTH,
+            max_depth,
         }
-    }
-
-    /// This caller, starting sessions no deeper than `max_depth`.
-    pub(crate) fn with_max_depth(self, max_depth: u32) -> Self {
-        Self { max_depth, ..self }
     }
 
     /// This caller, asking only a daemon already running: a hub's watch,
@@ -226,12 +222,14 @@ impl Caller {
     }
 
     /// The agent of `session`, at the depth and scope of its `context`,
-    /// in the session's `environment`: it holds a full grant of its own,
-    /// which only its context narrows.
+    /// in the session's `environment`, starting sessions no deeper than
+    /// `max_depth`: it holds a full grant of its own, which only its
+    /// context narrows.
     pub(crate) fn session(
         session: rho_protocol::SessionId,
         context: &CallerContext,
         environment: ClientEnvironment,
+        max_depth: u32,
     ) -> Self {
         let grant = Grant {
             holder: Holder::Session(session.clone()),
@@ -239,7 +237,7 @@ impl Caller {
         };
         Self {
             session: Some(session),
-            ..Self::new(grant, context, environment)
+            ..Self::new(grant, context, environment, max_depth)
         }
     }
 
@@ -291,7 +289,7 @@ pub(crate) enum Refusal {
         allowed: Vec<PathBuf>,
     },
     #[error(
-        "session depth budget: limit {limit}, asked {asked}; a session at depth {} may not start another (raise `behavior.max_session_depth` in config.toml)",
+        "session depth budget: limit {limit}, asked {asked}; a session at depth {} may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)",
         asked - 1
     )]
     Depth { limit: u32, asked: u32 },

@@ -365,6 +365,8 @@ pub struct SessionPromptParams {
     /// scope counts: the turn runs at the session's own depth, the one it
     /// opened at, whatever `depth` the prompt names, so a prompt from a
     /// deeper session never runs the session, or those it starts, deeper.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name only the scope a prompt narrows the turn to (access and workspaces), not a SessionGrant whose depth the daemon ignores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<super::SessionGrant>,
     /// The client's name for this prompt, which makes sending it again
