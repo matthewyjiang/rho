@@ -100,11 +100,7 @@ fn core(agent_concurrency: usize) -> &'static SessionControl {
 }
 
 fn capped_at(max_sessions: u32) -> SessionControl {
-    let limits = Limits {
-        max_sessions,
-        ..Limits::default()
-    };
-    SessionControl::new(limits, Reach::Running)
+    SessionControl::new(Limits { max_sessions }, Reach::Running)
 }
 
 /// Checks `call` from `session`, whose children see `environment`, and
@@ -112,11 +108,13 @@ fn capped_at(max_sessions: u32) -> SessionControl {
 /// watching calls read other sessions' transcripts, so they ask for the
 /// read of the session store `root` that searching history asks for. A
 /// session with an inbox, `peers`, is told of the turns its `new` and
-/// `prompt` start (see `app::peer_sessions`).
+/// `prompt` start (see `app::peer_sessions`). The sessions it starts run no
+/// deeper than `max_session_depth`.
 pub(super) async fn prepare<'a>(
     call: Call,
     session: &str,
     agent_concurrency: usize,
+    max_session_depth: u32,
     peers: Option<PeerInbox>,
     environment: &SessionEnvironment,
     root: &Result<PathBuf, String>,
@@ -128,6 +126,7 @@ pub(super) async fn prepare<'a>(
     let caller = Caller {
         told: peers,
         ..Caller::session(SessionId::new(session), &context, ambient.to_client())
+            .with_max_depth(max_session_depth)
     };
     let Call { action, arguments } = call;
     let core = core(agent_concurrency);

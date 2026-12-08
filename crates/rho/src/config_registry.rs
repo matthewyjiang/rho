@@ -35,6 +35,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &ADVISOR_REASONING,
     &ENABLE_SUBAGENTS,
     &AGENT_CONCURRENCY,
+    &MAX_SESSION_DEPTH,
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
@@ -321,6 +322,27 @@ static AGENT_CONCURRENCY: Setting<Config, u64> = Setting {
     },
     get: |config| config.agent_concurrency as u64,
     set: |config, slots| config.agent_concurrency = slots as usize,
+    validate: any_value,
+};
+
+static MAX_SESSION_DEPTH: Setting<Config, u64> = Setting {
+    key: "behavior.max_session_depth",
+    meta: meta(
+        "agent",
+        Some("Subagents"),
+        "Session depth",
+        "Deepest a session started through the sessions tool may run: depth 1 for one a person's session starts, one more for each session in between. A tripwire against runaway recursion, not a sandbox.",
+        Apply::NextSession,
+    ),
+    // The ceiling is the type's: a larger depth turns the tripwire off
+    // anyway. Receipt for the default: `DEFAULT_MAX_SESSION_DEPTH`.
+    spec: IntegerSpec {
+        min: 1,
+        max: Some(u32::MAX as u64),
+        unit: None,
+    },
+    get: |config| u64::from(config.max_session_depth),
+    set: |config, depth| config.max_session_depth = depth as u32,
     validate: any_value,
 };
 

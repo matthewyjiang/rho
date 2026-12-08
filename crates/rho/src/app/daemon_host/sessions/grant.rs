@@ -14,7 +14,12 @@
 //! (#1796), itself no more than its parent's turn could give: its job keeps
 //! that as the limit of every later grant, so a prompt from a person, or
 //! from a session with more, cannot widen it. A session that opens without
-//! one, as a person's does, has no limit, and each prompt grants it anew.
+//! one, as a person's does, has no limit, and each prompt scopes it anew.
+//!
+//! The depth a session's turns run at is where it sits among the sessions
+//! that started it, fixed when it opens: the limit's, or 0 without one. A
+//! later grant only narrows the scope, so a prompt from a session deeper in
+//! the tree, as from one the session started, never moves it deeper.
 
 use std::{collections::BTreeMap, sync::Arc};
 

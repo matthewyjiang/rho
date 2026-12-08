@@ -8,13 +8,16 @@
 //! carries its [`Caller`]: the transport's [`Grant`], narrowed by the scope of the
 //! session that calls, and that session's depth (`crate::caller_context`).
 //! The core enforces it: the access the action needs, the workspaces the
-//! grant reaches, the nesting depth ([`Limits::max_depth`]), and how many
-//! sessions each holder may have running ([`Limits::max_sessions`]). Every
-//! refusal names its budget, its limit, and the value asked for
-//! ([`Refusal`]). A session the core starts or prompts runs with the
-//! caller's context one level deeper, so the limits follow it down: the core
-//! names that context as the request's grant, and the daemon records it on
-//! the session's job and writes the session's environment from it (#1780). A
+//! grant reaches, the nesting depth a start reaches ([`Caller::max_depth`]),
+//! and how many sessions each holder may have running
+//! ([`Limits::max_sessions`]). Every refusal names its budget, its limit,
+//! and the value asked for ([`Refusal`]). A session the core starts runs
+//! with the caller's context one level deeper, so the limits follow it
+//! down: the core names that context as the request's grant, and the daemon
+//! records it on the session's job and writes the session's environment
+//! from it (#1780). A session the core prompts keeps its own depth, where it
+//! sits among the sessions that started it, and runs the turn with no more
+//! scope than its own and the caller's both allow. A
 //! session a caller starts from a session of its own, as the native
 //! `sessions` tool's callers do, records the job writing that session as its
 //! parent, and its turns wait for capacity in the daemon-wide agent budget

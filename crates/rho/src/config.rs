@@ -169,6 +169,20 @@ pub const DEFAULT_AGENT_CONCURRENCY: usize = 10;
 /// check time instead of spawning. Raise this if a real workload hits it.
 pub const MAX_AGENT_CONCURRENCY: usize = 64;
 
+/// Default for `behavior.max_session_depth`, the deepest a session started
+/// through session control may run.
+///
+/// Receipt (2026-12-07, one heavy user's 1,454 recorded daemon jobs, 453 of
+/// them sessions): the deepest any session opened at was 3, and 13 sessions
+/// ran turns deeper than they opened at because a prompt deepened them, the
+/// bug that made a lead's starts hit the old limit of 3. The deepest flow in
+/// use is a lead, its orchestrators, and their PR workers, at depth 3 when
+/// another session starts the lead; subagents and workflow nodes add none,
+/// and a session started on another machine adds one per hop. 10 leaves that
+/// flow room for another layer of orchestration and two machine hops, and
+/// still stops a runaway recursion within a few starts.
+pub const DEFAULT_MAX_SESSION_DEPTH: u32 = 10;
+
 /// Persisted application configuration owned by `rho-coding-agent`.
 ///
 /// This type is not part of the SDK contract. Convert it through
@@ -216,6 +230,9 @@ pub struct Config {
     pub enable_subagents: bool,
     /// Maximum delegated agents that may execute at once, including background.
     pub agent_concurrency: usize,
+    /// The deepest a session started through session control may run (see
+    /// [`DEFAULT_MAX_SESSION_DEPTH`]).
+    pub max_session_depth: u32,
     /// Offer the `advisor` tool, which reviews the session with the model
     /// configured for the `advisor` internal agent.
     pub advisor_mode: bool,
@@ -300,6 +317,7 @@ impl Default for Config {
             edit_tool: EditTool::default(),
             enable_subagents: true,
             agent_concurrency: DEFAULT_AGENT_CONCURRENCY,
+            max_session_depth: DEFAULT_MAX_SESSION_DEPTH,
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,

@@ -172,18 +172,21 @@ pub(super) struct JobRecord {
     /// for a job a client started.
     pub(super) parent: Option<JobId>,
     /// What a session job's turn under way, or its last, may do through
-    /// session control, as the request that started it said (#1780), held
-    /// to `grant_limit`; before the first turn, what the session opened
+    /// session control (#1780): the session's own depth and the scope the
+    /// request that started the turn asked for, held to `grant_limit` (see
+    /// [`Self::held`]); before the first turn, what the session opened
     /// with. The session's `RHO_SESSION_*` variables are written from it.
     /// Other jobs keep [`CallerContext::ROOT`].
     #[serde(default = "root_grant", skip_serializing_if = "CallerContext::is_root")]
     pub(super) grant: CallerContext,
-    /// The most `grant` may ever be, for a session that opened under a
-    /// limit, as one an agent starts through session control does (#1796):
-    /// the grant it opened with, which is no more than a session its
+    /// The grant a session that opened under a limit, as one an agent
+    /// starts through session control does, opened with (#1796): its depth,
+    /// where the session sits among the sessions that started it, and the
+    /// most scope `grant` may ever have, no more than a session its
     /// parent's turn starts may have. Set once, when the session opens.
     /// `None` for a session that opened without a limit, as a person's
-    /// does, which each prompt grants anew, and for other jobs.
+    /// does, which sits at depth 0 and each prompt scopes anew, and for
+    /// other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grant_limit: Option<CallerContext>,
     /// How a session job's turns get under way; subagent and workflow jobs
@@ -440,14 +443,18 @@ impl JobRecord {
         )
     }
 
-    /// The grant a request that asks for `asked` gets on this job: `asked`
-    /// held to the job's limit, if it has one. Every grant the record takes
-    /// after it opens goes through here.
+    /// The grant a request that asks for `asked` gets on this job: the
+    /// session's own depth, whatever depth `asked` names, with the scope
+    /// both `asked` and the job's limit allow. Every grant the record takes
+    /// after it opens goes through here, so a prompt or a reopen narrows
+    /// what a session's turn may do but never moves it deeper or shallower:
+    /// a prompt from a session deeper in the tree, as from one the session
+    /// started, leaves the sessions its turn starts at their own depth.
     pub(super) fn held(&self, asked: CallerContext) -> CallerContext {
-        match &self.grant_limit {
-            Some(limit) => asked.within(limit),
-            None => asked,
-        }
+        self.grant_limit
+            .as_ref()
+            .unwrap_or(&CallerContext::ROOT)
+            .narrowed_to(&asked.scope)
     }
 
     /// Where the job sorts among others: by creation, then id. The latest

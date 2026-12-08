@@ -442,8 +442,9 @@ fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
     );
     let id = job.id.clone();
     registry.register(job).unwrap();
+    // At depth 0, the depth of a session a person opened.
     let limited = CallerContext {
-        depth: 2,
+        depth: 0,
         scope: Scope {
             access: Access::Read,
             workspaces: Workspaces::Only(vec![PathBuf::from("/work")]),
@@ -492,10 +493,12 @@ fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
     assert_eq!(record.next_input_request, rho_protocol::InputRequestId(3));
 }
 
-// Covers: a job with a grant limit, as a session an agent started has, never records more than the limit: a turn that asks for no limit, as
-// a person's prompt does, gets the limit; one that asks for less gets less;
-// a reopen is held the same; a daemon that starts over the records still
-// holds it; and a job without a limit takes each grant as asked (#1796).
+// Covers: a job with a grant limit, as a session an agent started has, never
+// records more than the limit: a turn that asks for no limit, as a person's
+// prompt does, gets the limit; one that asks for less scope gets less, at
+// the limit's depth whatever depth it asks for; a reopen is held the same;
+// a daemon that starts over the records still holds it; and a job without a
+// limit takes each grant's scope as asked, at depth 0 (#1796).
 // Owner: daemon job registry, session grants.
 #[test]
 fn a_jobs_grant_never_exceeds_its_limit() {
@@ -514,6 +517,10 @@ fn a_jobs_grant_never_exceeds_its_limit() {
             access: Access::Read,
             workspaces: only("/work/deep"),
         },
+    };
+    let at_depth = |depth| CallerContext {
+        depth,
+        scope: narrower.scope.clone(),
     };
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
@@ -550,7 +557,7 @@ fn a_jobs_grant_never_exceeds_its_limit() {
     let asking_less = turn(&registry, &child, &narrower);
     registry.set_grant(&child, CallerContext::ROOT);
     let reopened = registry.grant_of(&child).unwrap();
-    let unlimited = turn(&registry, &top_level, &CallerContext::ROOT);
+    let unlimited = turn(&registry, &top_level, &narrower);
     drop(registry);
     let restarted = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let after_a_restart = turn(&restarted, &child, &CallerContext::ROOT);
@@ -565,9 +572,9 @@ fn a_jobs_grant_never_exceeds_its_limit() {
         ),
         (
             (limit.clone(), limit.clone()),
-            (narrower.clone(), narrower),
+            (at_depth(2), at_depth(2)),
             limit.clone(),
-            (CallerContext::ROOT, CallerContext::ROOT),
+            (at_depth(0), at_depth(0)),
             (limit.clone(), limit),
         )
     );

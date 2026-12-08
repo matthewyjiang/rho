@@ -169,6 +169,7 @@ pub(super) fn sdk_bundle(
     max_output_bytes: usize,
     environment: SessionEnvironment,
     agent_concurrency: usize,
+    max_session_depth: u32,
 ) -> super::sdk_registry::StaticToolBundle {
     super::sdk_registry::StaticToolBundle::new(vec![Arc::new(Sessions {
         binding,
@@ -176,6 +177,7 @@ pub(super) fn sdk_bundle(
         max_output_bytes,
         environment,
         agent_concurrency,
+        max_session_depth,
         root: crate::paths::rho_dir()
             .map(|path| path.join("sessions"))
             .map_err(|error| error.to_string()),
@@ -196,6 +198,9 @@ struct Sessions {
     /// sessions it may have running through the tool when it is the first
     /// to call the core outside the daemon (see `control::core`).
     agent_concurrency: usize,
+    /// The session's `behavior.max_session_depth`, the deepest a session
+    /// its agent starts may run.
+    max_session_depth: u32,
     root: Result<std::path::PathBuf, String>,
 }
 
@@ -258,6 +263,7 @@ impl Tool for Sessions {
                         call,
                         &self.current()?,
                         self.agent_concurrency,
+                        self.max_session_depth,
                         peers,
                         &self.environment,
                         &self.root,

@@ -480,16 +480,17 @@ async fn the_session_that_started_another_answers_its_question() {
     );
 }
 
-// Covers: an agent at the nesting cap's depth cannot start another session;
-// the native tool's refusal names the budget, its limit, and the depth
-// asked for, as the MCP server's does (#1714).
+// Covers: an agent at the depth `behavior.max_session_depth` sets cannot
+// start another session; the native tool's refusal names the budget, its
+// limit, the depth asked for, and the key that sets the limit, as the MCP
+// server's does (#1714).
 // Owner: session-control core depth cap, through the native tool.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn starting_past_the_nesting_cap_is_refused() {
     let sandbox = Sandbox::new();
-    sandbox.set_permission_mode("bypass");
+    sandbox.set_config("bypass", "max_session_depth = 3\n");
     let workspace = elsewhere(&sandbox);
-    // Sessions it starts run at depth 3, the default cap.
+    // Sessions it starts run at depth 3, the configured cap.
     let host = stdio_server(&sandbox, "tool-call", &[], &[("RHO_SESSION_DEPTH", "2")]).await;
     let start = native(json!({"action": "new", "workspace": workspace, "prompt": "hello"}));
 
@@ -504,7 +505,7 @@ async fn starting_past_the_nesting_cap_is_refused() {
 
     assert_eq!(
         answer(&host, &agent).await,
-        "session depth budget: limit 3, asked 4; a session at depth 3 may not start or prompt another"
+        "session depth budget: limit 3, asked 4; a session at depth 3 may not start another (raise `behavior.max_session_depth` in config.toml)"
     );
 }
 

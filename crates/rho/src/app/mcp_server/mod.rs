@@ -77,6 +77,9 @@ pub(super) struct SessionTools {
     /// The environment the sessions a call starts or prompts run with, the
     /// call's context set in it: this process's.
     environment: ClientEnvironment,
+    /// The deepest a session a call starts may run: `--max-depth`, else
+    /// `behavior.max_session_depth`.
+    max_depth: u32,
 }
 
 /// Where a call's grant, and its caller context when the request sends
@@ -130,11 +133,10 @@ impl SessionTools {
                 (grant, CallerContext::ROOT)
             }
         };
-        Ok(Caller::new(
-            grant,
-            &sent.unwrap_or(default),
-            self.environment.clone(),
-        ))
+        Ok(
+            Caller::new(grant, &sent.unwrap_or(default), self.environment.clone())
+                .with_max_depth(self.max_depth),
+        )
     }
 }
 
@@ -276,13 +278,14 @@ fn tool(action: Action, schema: serde_json::Map<String, serde_json::Value>) -> T
 
 /// Serves the tools over stdio until the host closes stdin, for the
 /// process's caller with `access`, in `context` unless a call sends its
-/// own, the sessions they start running with `environment`, as the server
-/// called `name`.
+/// own, the sessions they start running with `environment` and no deeper
+/// than `max_depth`, as the server called `name`.
 pub(super) async fn serve_stdio(
     control: Arc<SessionControl>,
     access: Access,
     context: CallerContext,
     environment: ClientEnvironment,
+    max_depth: u32,
     name: String,
 ) -> anyhow::Result<()> {
     let tools = SessionTools {
@@ -293,6 +296,7 @@ pub(super) async fn serve_stdio(
         },
         servers: Servers::new(name),
         environment,
+        max_depth,
     };
     let running = tools.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;

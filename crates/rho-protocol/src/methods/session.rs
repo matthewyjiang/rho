@@ -361,7 +361,10 @@ pub struct SessionPromptParams {
     /// [`SessionNewParams::grant`]. The daemon records it on the session's
     /// job when the turn starts, held to the job's
     /// [`super::JobSummary::grant_limit`]: a prompt that asks for more than
-    /// the limit is not refused, its turn runs under the limit.
+    /// the limit is not refused, its turn runs under the limit. Only its
+    /// scope counts: the turn runs at the session's own depth, the one it
+    /// opened at, whatever `depth` the prompt names, so a prompt from a
+    /// deeper session never runs the session, or those it starts, deeper.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<super::SessionGrant>,
     /// The client's name for this prompt, which makes sending it again

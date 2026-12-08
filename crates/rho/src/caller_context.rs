@@ -168,6 +168,14 @@ impl CallerContext {
         }
     }
 
+    /// This context, at its own depth, with no more scope than `scope`.
+    pub(crate) fn narrowed_to(&self, scope: &Scope) -> Self {
+        Self {
+            depth: self.depth,
+            scope: self.scope.intersect(scope),
+        }
+    }
+
     /// The context in an environment, read through `read`: a process's own,
     /// or a session's. A variable that is set but does not parse is an
     /// error, never the unlimited default.

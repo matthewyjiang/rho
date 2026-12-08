@@ -2,7 +2,9 @@
 //! through the real binary: what a session's turn may do through session
 //! control is what the daemon recorded, not what its caller's environment
 //! says. A session another session started is held to the grant it opened
-//! with, which is no more than its parent's turn could give (#1796).
+//! with, which is no more than its parent's turn could give (#1796). A
+//! session's turns run at the depth it opened at, whatever depth a prompt
+//! or a reopen names; those only narrow its scope.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -95,9 +97,10 @@ fn limited_to_the_workspace(sandbox: &Sandbox, depth: u32) -> SessionGrant {
 // Covers: the daemon records the grant a request names on the session's job
 // and writes the session's variables from it, over what the client's
 // environment carried; a session started naming a parent records the
-// parent's job beside the grant it named; a prompt's grant replaces the
-// record's on a session that opened without a limit, and a prompt that
-// names none from an environment that carries none leaves no limit (#1780).
+// parent's job beside the grant it named; a prompt's grant scopes the
+// turn of a session that opened without a limit, which stays at depth 0
+// whatever depth the prompt names, and a prompt that names none from an
+// environment that carries none leaves no limit (#1780).
 // Owner: daemon job records, session grants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
@@ -150,10 +153,13 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
             (Some(opened.id), Some(deeper)),
             (
                 (
-                    "2".to_owned(),
+                    "0".to_owned(),
                     json!({"access": "read", "workspaces": "any"})
                 ),
-                Some(prompting)
+                Some(SessionGrant {
+                    depth: 0,
+                    ..prompting
+                })
             ),
             (("unset".to_owned(), Value::Null), None),
         ),
@@ -164,8 +170,9 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
 
 // Covers: a session that opened without a limit, which the daemon unloaded
 // and an attach reopens, runs under the grant the attaching client's
-// environment carries, and its job says so: the record never keeps a last
-// turn's grant the reopened session's processes no longer see (#1780).
+// environment carries, at its own depth, and its job says so: the record
+// never keeps a last turn's grant the reopened session's processes no
+// longer see (#1780).
 // Owner: daemon job records, session grants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
@@ -195,7 +202,13 @@ async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
 
     assert_eq!(
         (before, reopened),
-        (Some(limited), None),
+        (
+            Some(SessionGrant {
+                depth: 0,
+                ..limited
+            }),
+            None
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -203,12 +216,13 @@ async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
 
 // Covers: a session another session started never runs with more than its
 // parent's turn could give: opened asking for no limit, it gets the
-// parent's scope one level deeper, and its job reports that as its limit; a
-// person's prompt into it, which asks for no limit, runs under the same
-// limit, in the record and in what its processes see; a prompt that asks
-// for less gets less; and the parent, a session a person opened without a
-// limit, has none and loses its turn's grant to a person's prompt as before
-// (#1796).
+// parent's scope one level below the parent's own depth, and its job
+// reports that as its limit; a person's prompt into it, which asks for no
+// limit, runs under the same limit, in the record and in what its
+// processes see; a prompt that asks for less scope gets less, at the
+// session's own depth whatever depth it names; and the parent, a session a
+// person opened without a limit, has none and loses its turn's grant to a
+// person's prompt as before (#1796).
 // Owner: daemon job records, session grants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_another_started_is_held_to_its_parents_grant() {
@@ -220,15 +234,15 @@ async fn a_session_another_started_is_held_to_its_parents_grant() {
         access: GrantAccess::Write,
         workspaces: GrantWorkspaces::Any,
     };
-    let held = limited_to_the_workspace(&sandbox, 2);
+    let held = limited_to_the_workspace(&sandbox, 1);
     let less = SessionGrant {
         depth: 5,
         access: GrantAccess::Read,
         workspaces: GrantWorkspaces::Any,
     };
     let held_and_less = SessionGrant {
-        workspaces: held.workspaces.clone(),
-        ..less.clone()
+        access: GrantAccess::Read,
+        ..held.clone()
     };
     let scope_seen =
         |access: &str| json!({"access": access, "workspaces": {"only": [sandbox.workspace]}});
@@ -269,11 +283,11 @@ async fn a_session_another_started_is_held_to_its_parents_grant() {
         (
             (Some(held.clone()), Some(held.clone())),
             (
-                ("2".to_owned(), scope_seen("write")),
+                ("1".to_owned(), scope_seen("write")),
                 (Some(held.clone()), Some(held.clone()))
             ),
             (
-                ("5".to_owned(), scope_seen("read")),
+                ("1".to_owned(), scope_seen("read")),
                 (Some(held_and_less), Some(held.clone()))
             ),
             (("unset".to_owned(), Value::Null), (None, None)),

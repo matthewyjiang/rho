@@ -72,7 +72,7 @@ impl SessionControl {
     /// Parses `arguments` for `action` and checks them for `caller`:
     /// whether its grant allows the action and reaches the session's
     /// workspace, the session is one the daemon knows, a prompt is not
-    /// empty, a start or prompt stays within the nesting depth, and an
+    /// empty, a start stays within the caller's nesting depth, and an
     /// answer gives answers or declines, from a calling session or an agent
     /// outside any, to a question the session has open, naming its choices
     /// by value or label. Whether a calling session may answer is the
@@ -123,7 +123,7 @@ impl SessionControl {
                 let workspace = canonical(&params.workspace)?;
                 caller.grant.reach(&workspace)?;
                 prompt_content(&params.prompt)?;
-                self.check_depth(caller)?;
+                Self::check_depth(caller)?;
                 let target = target(None, workspace.clone(), Some(params.prompt.clone()));
                 (CheckedCall::New { params, workspace }, target)
             }
@@ -131,7 +131,6 @@ impl SessionControl {
                 let params: PromptParams = parse_arguments(action.name(), arguments)?;
                 let workspace = self.reach_session(caller, &params.session).await?;
                 prompt_content(&params.prompt)?;
-                self.check_depth(caller)?;
                 let target = target(
                     Some(params.session.clone()),
                     workspace,
@@ -197,12 +196,13 @@ impl SessionControl {
         })
     }
 
-    /// Refuses a start or prompt deeper than [`super::Limits::max_depth`].
-    fn check_depth(&self, caller: &Caller) -> Result<(), Refusal> {
+    /// Refuses a start deeper than [`Caller::max_depth`]. A prompt runs its
+    /// target at the target's own depth, so only a start is counted.
+    fn check_depth(caller: &Caller) -> Result<(), Refusal> {
         let asked = caller.depth.saturating_add(1);
-        if asked > self.limits.max_depth {
+        if asked > caller.max_depth {
             return Err(Refusal::Depth {
-                limit: self.limits.max_depth,
+                limit: caller.max_depth,
                 asked,
             });
         }

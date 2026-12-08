@@ -27,7 +27,9 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct SessionGrant {
     /// How many sessions started one another to reach this one: 0 for a
-    /// session a person drives, 1 for one that session's agent started.
+    /// session a person opens, 1 for one that session's agent started.
+    /// Fixed when the session opens: a prompt's depth is ignored, and the
+    /// turn it starts runs at the session's own.
     pub depth: u32,
     pub access: GrantAccess,
     pub workspaces: GrantWorkspaces,

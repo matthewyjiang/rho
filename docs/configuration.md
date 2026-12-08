@@ -97,7 +97,7 @@ cycle_permission_mode = "alt+m"
 | Provider, model, reasoning | `[model]`, `/model`, or `/config` → **Models** |
 | Theme, zen, reasoning display, output streaming | `~/.rho/tui.toml` (theme), `~/.rho/clients/tui.toml`, or `/config` → **Display**. See [Theme](/interactive-tui/theme), [Transcript display](/interactive-tui/transcript), and [Text streaming](/interactive-tui#text-streaming) |
 | Permission mode | [Permission modes](/configuration/permissions) |
-| Concurrent agents, subagents, rewind | [Behavior](#behavior) |
+| Concurrent agents, subagents, session depth, rewind | [Behavior](#behavior) |
 | Where session worktrees start | [Git](#git) |
 | Questionnaire timeout | [Questionnaire timeout](#questionnaire-timeout) |
 | Push notification grace period | [Push notifications](#push-notifications) |
@@ -381,6 +381,8 @@ These keys live under `[behavior]`.
 `enable_subagents` controls the `agent` and `agents` tools. It defaults to `true`. Set it to `false` to remove both tools and tell the model not to delegate. The change applies to the next session. `--no-subagents` does the same for one run.
 
 `agent_concurrency` is the maximum number of delegated agents that may run at once, including background runs. It defaults to `10` and must stay between `1` and `64`. A change applies immediately. Running agents keep their slots, and queued agents start in order as slots free up. A Rho subagent waiting for an answer to its question gives its slot back, and takes one again, ahead of agents yet to start, before its next model request; it shows `queued` meanwhile. The daemon shares this budget across all its sessions ([Subagents](/daemon#subagents)). `RHO_AGENT_CONCURRENCY` is no longer read. Claude-cli runs also take a nested cap of 2 by default (`RHO_CLAUDE_AGENT_CONCURRENCY`), always `min(total, claude_cap)`.
+
+`max_session_depth` is the deepest a session started through the [`sessions` tool](/sessions#starting-and-driving-other-sessions) or [`rho mcp serve`](/mcp-server#limits) may run: a session a person opens is depth 0, a session it starts is depth 1, and each session in between adds one, across machines too. It defaults to `10` and must be at least `1`. A change applies to sessions opened afterwards, and to `rho mcp serve` when it starts; its `--max-depth` flag overrides it. A session keeps the depth it opened at however deep the session that prompts it runs. Past the limit, a start is refused with `session depth budget: limit 10, asked 11`, naming this key. It is a tripwire against runaway recursion, not a sandbox.
 
 `inline_shell` selects the shell for `!` and `!!` in the TUI. It defaults to `bash` on macOS and Linux and `powershell` on Windows. See [inline shell](/inline-shell).
 

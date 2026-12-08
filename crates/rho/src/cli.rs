@@ -733,9 +733,10 @@ pub struct McpServeArgs {
     /// repeated.
     #[arg(long, value_name = "ORIGIN", requires = "http")]
     pub allow_origin: Vec<String>,
-    /// The deepest a session this server starts or prompts may run: 1 for
-    /// a session started by a person's or an outside agent's call, one more
-    /// for each session in between. Defaults to 3.
+    /// The deepest a session this server starts may run: 1 for a session
+    /// started by a person's or an outside agent's call, one more for each
+    /// session in between. Defaults to `behavior.max_session_depth`, 10
+    /// unless the config sets it.
     #[arg(long, value_name = "N")]
     pub max_depth: Option<u32>,
     /// How many sessions each caller (each token, over HTTP) may have
