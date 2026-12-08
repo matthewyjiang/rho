@@ -28,6 +28,13 @@ pub struct ContextHandoff {
     /// shows it with the handoff, so the person sees the change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode_change: Option<PermissionModeChange>,
+    /// The summary `to` starts from, as Markdown, once it is written: absent
+    /// from the [`super::SessionEvent::Handoff`] sent as the handoff starts,
+    /// present in the one sent again right before its compaction's
+    /// `completed`, in a replay, and in a tree row. A few kilobytes, as long
+    /// as the summary is. Absent from a daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 impl ContextHandoff {
@@ -37,7 +44,14 @@ impl ContextHandoff {
             from,
             to,
             permission_mode_change: None,
+            summary: None,
         }
+    }
+
+    /// The same handoff, its summary written as `summary`.
+    pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
+        self.summary = Some(summary.into());
+        self
     }
 
     /// The same handoff, having moved the permission mode as `change` says.

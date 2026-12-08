@@ -97,11 +97,14 @@ impl Session {
         Ok(node)
     }
 
+    /// Saves `snapshot`, which `outcome` compacted, as a compaction node,
+    /// marked as a handoff when `handoff` names one.
     pub(crate) fn save_compaction_snapshot(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         outcome: &rho_sdk::CompactionOutcome,
+        handoff: Option<rho_protocol::ContextHandoff>,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
             compaction: Some(StoredCompactionFacts {
@@ -110,6 +113,7 @@ impl Session {
                 previous_tokens: outcome.previous_tokens(),
                 current_tokens: outcome.current_tokens(),
                 cost_usd_micros: outcome.cost_usd_micros(),
+                handoff,
             }),
             ..NodeMarks::default()
         };
@@ -163,6 +167,7 @@ impl Session {
                     .last_current_tokens()
                     .unwrap_or_default(),
                 cost_usd_micros: None,
+                handoff: None,
             })
         });
         // A compacted baseline shares no delta continuity with its predecessor.

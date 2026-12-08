@@ -2,8 +2,6 @@
 //! applies between prompts, which later turns use. Also the one error every
 //! setting change returns, these and the permission mode and model switches.
 
-use std::sync::Arc;
-
 use rho_providers::{
     model::{
         models_dev::cached_reasoning_capabilities, ReasoningRequestSource, ReasoningResolution,
@@ -13,11 +11,7 @@ use rho_providers::{
 use rho_sdk::{model::ServiceTier, ReasoningLevel};
 
 use super::{model_scoped_config, CurrentModel, SessionRuntime};
-use crate::{
-    app::runtime_builder::{refresh_session_compaction, CompactionSetup},
-    compaction::CompactionConfig,
-    config::Config,
-};
+use crate::{app::runtime_builder::refresh_session_compaction, config::Config};
 
 /// Why a setting change (permission mode, model, reasoning level, or fast
 /// mode) did not apply. The session keeps its old setting either way.
@@ -76,21 +70,7 @@ impl SessionRuntime {
         let level = supported_level(&model, requested)?;
         let session = &self.built.session;
         session.set_reasoning_level(level)?;
-        let refreshed = refresh_session_compaction(
-            session,
-            CompactionSetup {
-                provider: Arc::clone(&self.built.provider),
-                tool_specs: self.built.tools.specs(),
-                reasoning: level,
-                compaction: CompactionConfig::from(&config),
-                context_window: self.configured_context_window(),
-                usage_recording: self.built.runtime.usage_recording(),
-                diagnostics: self.built.diagnostics.clone(),
-                recall: self.built.tools.recall_store(),
-                todo: Some(self.built.tools.todo_state()),
-                credentials: self.built.tools.credentials(),
-            },
-        );
+        let refreshed = refresh_session_compaction(session, self.compaction_setup(&config, level));
         if let Err(error) = refreshed {
             // Restore the previous level so a failed compaction rebuild does
             // not leave the session on a level its compactor does not match.

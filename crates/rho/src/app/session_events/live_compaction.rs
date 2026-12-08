@@ -1,7 +1,7 @@
 //! How a compaction under way shows to clients: its start, and its end
 //! under the id it started with.
 
-use rho_protocol::{CompactionId, CompactionStatus, CompactionTrigger};
+use rho_protocol::{CompactionId, CompactionStatus, CompactionTrigger, ContextHandoff};
 use rho_sdk::CompactionOutcome;
 
 use super::LiveEvents;
@@ -10,6 +10,12 @@ use crate::app::session_events::WireEvent;
 /// How a compaction ended, as [`LiveEvents::compaction_ended`] reports it.
 pub(crate) enum CompactionEnd<'a> {
     Completed(&'a CompactionOutcome),
+    /// A handoff completed: its `handoff` event again, now with the
+    /// summary, right before its completion, as a replay sends them.
+    HandedOff {
+        outcome: &'a CompactionOutcome,
+        handoff: ContextHandoff,
+    },
     Cancelled,
     /// Failed with this error, which clients see: never a provider's raw
     /// text, which may echo a credential.
@@ -32,35 +38,61 @@ impl LiveEvents {
         }]
     }
 
+    /// A handoff starting: its compaction's start, then what it moves the
+    /// session between, under the same id, so a client can say where the
+    /// session goes while the summary is written.
+    pub(crate) fn handoff_started(&mut self, handoff: ContextHandoff) -> Vec<WireEvent> {
+        let mut events = self.compaction_started(CompactionTrigger::Handoff);
+        if let Some(compaction) = self.compaction.clone() {
+            events.push(WireEvent::Handoff {
+                compaction,
+                handoff: Box::new(handoff),
+            });
+        }
+        events
+    }
+
     /// The compaction under way ending as `end`, under the id it started
     /// with; a cancel or failure with no compaction under way reports
     /// nothing.
     pub(crate) fn compaction_ended(&mut self, end: CompactionEnd<'_>) -> Vec<WireEvent> {
-        let (id, status, usage) = match end {
-            CompactionEnd::Completed(outcome) => (
-                // A completion whose start was not seen still gets an id.
-                Some(self.compaction.take().unwrap_or_else(fresh_compaction_id)),
-                CompactionStatus::Completed {
-                    counts: crate::compaction::outcome_counts(outcome),
-                },
-                // The compacted context's fill, as ACP reports it.
-                Some(outcome.current_tokens()),
-            ),
-            CompactionEnd::Cancelled => (self.compaction.take(), CompactionStatus::Cancelled, None),
-            CompactionEnd::Failed(error) => (
-                self.compaction.take(),
-                CompactionStatus::Failed { error },
-                None,
-            ),
+        let (outcome, handoff) = match end {
+            CompactionEnd::Completed(outcome) => (outcome, None),
+            CompactionEnd::HandedOff { outcome, handoff } => (outcome, Some(handoff)),
+            CompactionEnd::Cancelled => {
+                return self.compaction_stopped(CompactionStatus::Cancelled)
+            }
+            CompactionEnd::Failed(error) => {
+                return self.compaction_stopped(CompactionStatus::Failed { error })
+            }
         };
-        let Some(id) = id else {
-            return Vec::new();
-        };
+        // A completion whose start was not seen still gets an id.
+        let id = self.compaction.take().unwrap_or_else(fresh_compaction_id);
         // Called outside [`Self::map`] too: a compaction ends any message.
         self.messages.interrupt();
-        std::iter::once(WireEvent::Compaction { id, status })
-            .chain(usage.map(|used| self.fill(used)))
-            .collect()
+        let handoff = handoff.map(|handoff| WireEvent::Handoff {
+            compaction: id.clone(),
+            handoff: Box::new(handoff),
+        });
+        let completed = WireEvent::Compaction {
+            id,
+            status: CompactionStatus::Completed {
+                counts: crate::compaction::outcome_counts(outcome),
+            },
+        };
+        // The compacted context's fill, as ACP reports it.
+        let fill = self.fill(outcome.current_tokens());
+        handoff.into_iter().chain([completed, fill]).collect()
+    }
+
+    /// The compaction under way ending as `status`, a cancel or failure;
+    /// nothing when none is under way.
+    fn compaction_stopped(&mut self, status: CompactionStatus) -> Vec<WireEvent> {
+        let Some(id) = self.compaction.take() else {
+            return Vec::new();
+        };
+        self.messages.interrupt();
+        vec![WireEvent::Compaction { id, status }]
     }
 }
 

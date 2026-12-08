@@ -57,6 +57,7 @@ mod credentials;
 mod delegation;
 mod events;
 mod handle;
+mod handoff;
 mod host_prompt;
 mod inspect;
 mod left_out;
@@ -104,6 +105,7 @@ pub(crate) use events::{
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
 pub(crate) use handle::{SessionHandle, SteerError};
+pub(crate) use handoff::PlannedHandoff;
 pub(crate) use host_prompt::saved as saved_host_prompt;
 pub(crate) use left_out::LeftOut;
 pub(crate) use mode::{ModeMove, SameMode, SessionPermission};
@@ -119,7 +121,7 @@ pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
     StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
 };
-pub(crate) use switch::resolve_switch_reasoning;
+pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]
 pub(in crate::app) use test_support::{
     host_woken_runtime_on, idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,

@@ -113,6 +113,9 @@ pub(crate) enum CompactionTriggerKind {
     Automatic,
     Manual,
     ContextOverflow,
+    /// A change of model handed the conversation off
+    /// ([`crate::app::model_compactor::HandoffCompactor`]).
+    Handoff,
     /// A trigger added to the SDK after this host was built.
     Other,
 }
@@ -123,6 +126,7 @@ impl CompactionTriggerKind {
             Self::Automatic => "automatic",
             Self::Manual => "manual",
             Self::ContextOverflow => "context_overflow",
+            Self::Handoff => "handoff",
             Self::Other => "other",
         }
     }

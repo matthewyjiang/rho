@@ -35,8 +35,8 @@ use crate::{
         summary_replacement, CompactionConfig, CompactionPartition, CompactionScope,
     },
     compaction_metrics::{
-        removed_tool_calls, CompactionRecord, CompactionRunOutcome, CompactionTier, RecordIdentity,
-        SummaryRequestPath,
+        removed_tool_calls, CompactionRecord, CompactionRunOutcome, CompactionTier,
+        CompactionTriggerKind, RecordIdentity, SummaryRequestPath,
     },
     diagnostics::RuntimeDiagnostics,
     session::recall::RecallStore,
@@ -125,6 +125,24 @@ pub(crate) struct IncomingModel {
     pub(crate) reasoning: rho_sdk::ReasoningLevel,
 }
 
+/// The compactor a session runs a handoff with: every compaction it runs
+/// hands the conversation off to `incoming`. A host installs it for the one
+/// compaction, then puts `inner` back.
+pub(crate) struct HandoffCompactor {
+    pub(crate) inner: Arc<ModelCompactor>,
+    pub(crate) incoming: IncomingModel,
+}
+
+impl Compactor for HandoffCompactor {
+    fn compact<'a>(&'a self, request: CompactionRequest) -> CompactionFuture<'a> {
+        self.inner.hand_off(request, &self.incoming)
+    }
+
+    fn cancellation_mode(&self) -> rho_sdk::CompactorCancellationMode {
+        self.inner.cancellation_mode()
+    }
+}
+
 /// What a compactor call is for.
 #[derive(Clone, Copy)]
 enum Goal<'a> {
@@ -207,10 +225,6 @@ impl ModelCompactor {
     /// summarizer, then `incoming`, take over when it fails. When every
     /// source fails, so does the handoff. Returns the history unchanged when
     /// there is nothing to hand off.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "model switches hand off in a later PR")
-    )]
     pub(crate) fn hand_off<'a>(
         &'a self,
         request: CompactionRequest,
@@ -273,7 +287,10 @@ impl ModelCompactor {
             let record = CompactionRecord {
                 identity: record_identity(&request, occurred_at_ms),
                 outcome: CompactionRunOutcome::of(&result),
-                trigger: request.trigger().into(),
+                trigger: match goal {
+                    Goal::Shrink => request.trigger().into(),
+                    Goal::HandOff(_) => CompactionTriggerKind::Handoff,
+                },
                 tier: trace.tier,
                 request_path: trace.request_path,
                 model: trace.model,

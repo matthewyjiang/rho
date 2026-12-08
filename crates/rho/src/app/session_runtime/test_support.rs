@@ -384,6 +384,15 @@ impl SessionRuntime {
         })
     }
 
+    /// Where the session is saved, for host tests that make saving fail.
+    pub(in crate::app) fn saved_path_for_tests(&self) -> std::path::PathBuf {
+        self.storage
+            .file()
+            .expect("a saved session")
+            .path()
+            .to_owned()
+    }
+
     /// The session's live history, for host tests that compare it with what
     /// was saved.
     pub(in crate::app) fn history_for_tests(&self) -> Vec<rho_sdk::model::Message> {

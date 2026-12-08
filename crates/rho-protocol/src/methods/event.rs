@@ -230,8 +230,10 @@ pub enum SessionEvent {
     /// [`CompactionStatus::Started`], so a client can say where the
     /// session goes while the summary is written, and in a replay right
     /// before a saved handoff's [`CompactionStatus::Completed`], with no
-    /// other event of that compaction before it. Key it by the compaction's
-    /// id. The session runs
+    /// other event of that compaction before it. A completed live handoff
+    /// sends it again right before its `Completed`, then carrying the
+    /// [summary](super::ContextHandoff::summary), as a replay does. Key it
+    /// by the compaction's id and keep the latest. The session runs
     /// on `handoff.to` only once the compaction completes: one that is
     /// cancelled or fails leaves it on `handoff.from`, its mode and its
     /// history as they were. A daemon that predates it sends none.

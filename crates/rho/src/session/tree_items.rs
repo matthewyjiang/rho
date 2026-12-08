@@ -140,6 +140,7 @@ impl SessionTree {
             previous_tokens: compaction.last_previous_tokens().unwrap_or_default(),
             current_tokens: compaction.last_current_tokens().unwrap_or_default(),
             cost_usd_micros: None,
+            handoff: None,
         }
     }
 

@@ -8,8 +8,8 @@ use std::{
 };
 
 use rho_protocol::{
-    display::Presentation, CompactionId, CompactionStatus, MessageId, MessageOrigin, PlanEntry,
-    SearchLocation, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolStatus,
+    display::Presentation, CompactionId, MessageId, MessageOrigin, PlanEntry, SearchLocation,
+    SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolStatus,
 };
 use rho_sdk::{
     model::{self, Message, SemanticMessage, ToolResult},
@@ -23,7 +23,6 @@ use self::{
     finished::{FinishedCalls, JoinedEvents},
 };
 use super::{
-    card,
     deferred::DeferrableIndex,
     message_ids::{keyed_message_id, KeyedPart},
     opened_call,
@@ -33,7 +32,7 @@ use super::{
 };
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
-    display_transcript::{DisplayRow, DisplayTranscript},
+    display_transcript::DisplayTranscript,
     session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage, SubagentLink, TurnEnd},
     tools::{
         agent::starts_subagent,
@@ -708,16 +707,10 @@ impl Replay {
                     return;
                 };
                 for row in &transcript.0 {
-                    let event = match row {
-                        // The event that ended it live, its start left out:
-                        // a client draws the card it drew live.
-                        DisplayRow::Compaction(counts) => FeedEvent::from(WireEvent::Compaction {
-                            id: self.message_ids.compaction(),
-                            status: CompactionStatus::Completed { counts: *counts },
-                        }),
-                        DisplayRow::Notification(_) | DisplayRow::Notice(_) => card(row),
-                    };
-                    self.push(event);
+                    let ids = &mut self.message_ids;
+                    for event in rows::replayed_row(row, || ids.compaction()) {
+                        self.push(event);
+                    }
                 }
             }
             // Display rows never hold model-only entries.
@@ -994,6 +987,8 @@ mod entries;
 mod finished;
 #[path = "replay_newest.rs"]
 mod newest;
+#[path = "replay_rows.rs"]
+mod rows;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]
