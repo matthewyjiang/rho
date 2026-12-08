@@ -1,7 +1,9 @@
 //! HTTP/1.1 + WebSocket server for `rho daemon serve --http`: `GET /ws`;
 //! `POST /pair`, where a new device redeems a pairing code
-//! ([`super::redeem`]); and `POST /link` and `POST /link/finish`, where
-//! another machine links with this one ([`super::link_redeem`]).
+//! ([`super::redeem`]); `POST /link` and `POST /link/finish`, where
+//! another machine links with this one ([`super::link_redeem`]); and
+//! `GET /machine` and `GET /peer`, where a linked machine keeps its link
+//! with this one ([`super::peer`]).
 
 use std::{
     convert::Infallible, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration,
@@ -16,7 +18,7 @@ use hyper_util::rt::TokioIo;
 use rho_protocol::{ClientEnvironment, DaemonIdentity};
 use serde_json::{Map, Value};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::TcpListener,
 };
 use tokio_tungstenite::tungstenite::{
@@ -26,7 +28,8 @@ use tokio_tungstenite::tungstenite::{
 
 use super::{
     bridge::{close_frame, relay_websocket},
-    bridge::{Opener, Relayed},
+    bridge::{Flow, Opener, Relayed},
+    peer::{relay_peer, serve_machine, MACHINE_ENDPOINT, PEER_ENDPOINT},
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
@@ -465,6 +468,10 @@ enum Route {
     Link,
     /// `POST /link/finish`, with the token `POST /link` handed out.
     LinkFinish,
+    /// `GET /machine`, without one.
+    Machine,
+    /// `GET /peer`, with a linked machine's token.
+    Peer,
 }
 
 impl Route {
@@ -474,6 +481,8 @@ impl Route {
             PAIR_ENDPOINT => Some(Self::Pair),
             LINK_ENDPOINT => Some(Self::Link),
             LINK_FINISH_ENDPOINT => Some(Self::LinkFinish),
+            MACHINE_ENDPOINT => Some(Self::Machine),
+            PEER_ENDPOINT => Some(Self::Peer),
             _ => None,
         }
     }
@@ -481,7 +490,7 @@ impl Route {
     /// refusals.
     fn is_redeem(self) -> bool {
         match self {
-            Self::WebSocket => false,
+            Self::WebSocket | Self::Machine | Self::Peer => false,
             Self::Pair | Self::Link | Self::LinkFinish => true,
         }
     }
@@ -504,12 +513,16 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         return refusal(status, reason);
     }
     // Served without a device's token: a new device or machine has none
-    // yet, and a link's finish brings a linked machine's own.
+    // yet, a link's finish brings a linked machine's own, and which daemon
+    // this is is asked before any token is sent.
     match route {
         Route::Pair => return state.redeemer.serve(request, peer).await,
         Route::Link => return state.redeemer.serve_link(request, peer).await,
         Route::LinkFinish => return state.redeemer.serve_link_finish(request, peer).await,
-        Route::WebSocket => {}
+        Route::Machine => {
+            return serve_machine(state.redeemer.state_dir.clone(), request.method()).await
+        }
+        Route::WebSocket | Route::Peer => {}
     }
     let Some(presented) = bearer_token(&request) else {
         return unauthorized("missing bearer token");
@@ -542,6 +555,12 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
             }
         },
     };
+    if let (Route::Peer, Opener::Device(_)) = (route, &opener) {
+        return refusal(
+            StatusCode::FORBIDDEN,
+            "only a linked machine opens /peer; a device's token opens /ws",
+        );
+    }
     if request.method() != Method::GET {
         let mut response = refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
         response
@@ -552,7 +571,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     let Some(ws_key) = validate_websocket_upgrade(&request) else {
         let mut response = refusal(
             StatusCode::UPGRADE_REQUIRED,
-            "WebSocket upgrade required on /ws",
+            &format!("WebSocket upgrade required on {}", request.uri().path()),
         );
         response.headers_mut().insert(
             header::UPGRADE,
@@ -587,18 +606,40 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
             Ok(upgraded) => {
                 tracing::debug!(%opener, "accepted daemon WebSocket client");
                 let cut_off = until_cut_off(&state.tokens, &presented, &opener);
-                let relayed = Relayed {
-                    host_env: &state.host_env,
-                    opener: &opener,
-                };
-                relay_websocket(
-                    TokioIo::new(upgraded),
-                    daemon_stream,
-                    &relayed,
-                    draining,
-                    cut_off,
-                )
-                .await;
+                match (route, &opener) {
+                    (Route::Peer, Opener::Machine(machine)) => {
+                        let mut daemon_stream = daemon_stream;
+                        let opening = crate::daemon::reverse::opening(machine);
+                        if let Err(error) = daemon_stream.write_all(&opening).await {
+                            tracing::debug!(%opener, %error, "could not hand the daemon a reverse channel");
+                            return;
+                        }
+                        relay_peer(
+                            TokioIo::new(upgraded),
+                            daemon_stream,
+                            &state.host_env,
+                            &opener,
+                            draining,
+                            cut_off,
+                        )
+                        .await;
+                    }
+                    _ => {
+                        let relayed = Relayed {
+                            host_env: &state.host_env,
+                            opener: &opener,
+                            flow: Flow::Asks,
+                        };
+                        relay_websocket(
+                            TokioIo::new(upgraded),
+                            daemon_stream,
+                            &relayed,
+                            draining,
+                            cut_off,
+                        )
+                        .await;
+                    }
+                }
                 tracing::debug!(%opener, "daemon WebSocket client disconnected");
             }
             Err(error) => {

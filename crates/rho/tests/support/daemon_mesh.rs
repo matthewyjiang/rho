@@ -1,8 +1,9 @@
 //! Linking two machines (`rho/mesh/*`), through two real daemons in
 //! sandboxed homes, each with its own credential store: one with a real
 //! `rho daemon serve --http` on loopback, whose link code the other
-//! redeems at that bridge (`POST /link`, then `POST /link/finish`), and
-//! the linked machine then controlling sessions over that bridge.
+//! redeems at that bridge (`POST /link`, then `POST /link/finish`), the
+//! linked machine then controlling sessions over that bridge, and the two
+//! keeping their link up.
 
 use pretty_assertions::assert_eq;
 use std::path::PathBuf;
@@ -13,10 +14,10 @@ use rho_protocol::{
         MeshList, MeshUnlink, SessionConfigure, SessionNew, Status,
     },
     AnyPairing, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind, DeviceListParams,
-    DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkedMachine, MeshGrantGetParams,
-    MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshUnlinkParams,
-    PairRequest, PermissionMode, SessionChange, SessionConfigureParams, SessionId,
-    SessionNewParams, SessionSetup, StatusParams,
+    DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkOpener, LinkState, LinkedMachine,
+    MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
+    MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
+    SessionId, SessionNewParams, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -24,7 +25,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use super::{
     auth::rpc_error,
     devices::{connect_over_bridge, serve_bridge},
-    sessions::Sandbox,
+    sessions::{Sandbox, DEADLINE},
 };
 
 /// A daemon id neither machine has.
@@ -59,6 +60,27 @@ impl Machine {
             .daemon_identity()
             .expect("the daemon names itself")
             .clone()
+    }
+
+    /// Stops its daemon, as `rho daemon stop` does.
+    async fn stop(&self) {
+        let stopped = tokio::process::Command::from(self.sandbox.rho("fixed"))
+            .args(["daemon", "stop"])
+            .status()
+            .await
+            .unwrap();
+        assert!(stopped.success(), "rho daemon stop");
+    }
+
+    /// Waits until the machine lists one linked machine for which `ready`
+    /// holds, and answers it.
+    async fn wait_for(&self, what: &str, ready: impl Fn(&LinkedMachine) -> bool) -> LinkedMachine {
+        self.sandbox
+            .poll_until(what, async || {
+                let listed = self.list().await;
+                listed.into_iter().find(|machine| ready(machine))
+            })
+            .await
     }
 
     async fn list(&self) -> Vec<LinkedMachine> {
@@ -150,6 +172,27 @@ impl Machines {
     }
 }
 
+/// `machine`, but for what comes and goes as the two connect, and when the
+/// other side last reported its grant: the link as both sides keep it.
+pub(super) fn at_rest(mut machine: LinkedMachine) -> LinkedMachine {
+    machine.state = LinkState::NotConnected;
+    machine.opened_by = None;
+    machine.last_seen = None;
+    machine.may_there_reported_at = None;
+    machine
+}
+
+/// Whether `machine` is online, and a ping over the link has been timed.
+pub(super) fn online(machine: &LinkedMachine) -> bool {
+    matches!(
+        machine.state,
+        LinkState::Online {
+            rtt_ms: Some(_),
+            ..
+        }
+    )
+}
+
 fn code_pairing(pairing: &str) -> CodePairing {
     match pairing.parse::<AnyPairing>() {
         Ok(AnyPairing::Code(pairing)) => pairing,
@@ -237,9 +280,22 @@ async fn two_machines_link_both_ways_once() {
     )
     .with_url(Some(bridge_url))
     .with_may_there(Some(LinkGrant::default()));
-    assert_eq!(linked, expected_there);
-    assert_eq!(machines.here.list().await, [expected_there]);
-    let listed_there = machines.there.list().await;
+    assert_eq!(at_rest(linked), expected_there);
+    let listed_here: Vec<_> = machines
+        .here
+        .list()
+        .await
+        .into_iter()
+        .map(at_rest)
+        .collect();
+    assert_eq!(listed_here, [expected_there]);
+    let listed_there: Vec<_> = machines
+        .there
+        .list()
+        .await
+        .into_iter()
+        .map(at_rest)
+        .collect();
     let [listed_here] = listed_there.as_slice() else {
         panic!("one linked machine, not {listed_there:?}");
     };
@@ -265,12 +321,14 @@ async fn two_machines_link_both_ways_once() {
 // Covers: the machine that keeps a grant lowers it, kept with its folders
 // canonical, and reads it back; an agent may read it but not change it,
 // nor unlink; a machine not linked is named in the error. Unlinking forgets
-// the machine, and only once both have unlinked do they link again: a
-// machine still linked on the far side is refused there.
+// the machine; one unlinked while its daemon was stopped isn't told, so it
+// keeps its half, finds its token refused once it starts again and lists
+// the other as having unlinked it, and can't link again until it unlinks
+// too, after which the two link again.
 // Owner: daemon mesh grants and unlink.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
-    let machines = Machines::start().await;
+    let mut machines = Machines::start().await;
     machines.link(&machines.link_code().await).await.unwrap();
     let here = machines.here.identity();
     let there = &machines.there;
@@ -317,27 +375,35 @@ async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
         ]
     );
 
-    let unlinked_here = machines.here.unlink(&machines.there.identity().name).await;
+    machines.here.stop().await;
+    let unlinked_there = machines.there.unlink(&here.name).await;
+    let listed = machines.there.list().await;
+    machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
+    let told = machines
+        .here
+        .wait_for("here refused by there", |machine| {
+            matches!(machine.state, LinkState::Unlinked { .. })
+        })
+        .await;
     let one_side = machines
         .link(&machines.link_code().await)
         .await
         .map_err(|error| error.code);
-    let unlinked_there = there.unlink(&here.name).await;
-    let listed = there.list().await;
+    let unlinked_here = machines.here.unlink(&told.name).await;
     let both_sides = machines.link(&machines.link_code().await).await;
     assert_eq!(
         (
-            unlinked_here,
-            one_side,
             unlinked_there,
             listed,
+            one_side,
+            unlinked_here,
             both_sides.map(|linked| linked.identity.id).ok(),
         ),
         (
             true,
+            Vec::new(),
             Err(ErrorCode::LinkFailed.code()),
             true,
-            Vec::new(),
             Some(machines.there.identity().id),
         )
     );
@@ -471,4 +537,50 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 
     assert!(there.unlink(&here.name).await);
     assert_eq!(closed.await.unwrap(), Some(CloseCode::Policy));
+}
+
+// Covers: once linked, the machine that knows the other's bridge dials it
+// and keeps one link up, over which each machine times a ping on its own
+// connection to the other: `here` on the bridge's `/ws` it opened, and
+// `there`, which can't dial `here`, on the reverse channel `here` opened
+// at its `/peer`. Each lists the other online, saying who opened it. A
+// grant `there` lowers reaches `here`'s mirror over `there`'s connection.
+// When `here`'s daemon stops, `there` lists it unreachable; once it starts
+// again, it dials, and the two are online again.
+// Owner: daemon mesh link supervisor, through two real daemons and a
+// bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_is_kept_up_both_ways_and_dialed_again() {
+    let mut machines = Machines::start().await;
+    machines.link(&machines.link_code().await).await.unwrap();
+    let on_here = machines.here.wait_for("here online", online).await;
+    let on_there = machines.there.wait_for("there online", online).await;
+    assert_eq!(
+        (on_here.opened_by, on_there.opened_by),
+        (Some(LinkOpener::ThisMachine), Some(LinkOpener::Peer))
+    );
+
+    let lowered = LinkGrant::default().up_to(PermissionMode::AllowEdits);
+    machines.grant(lowered.clone()).await;
+    let mirrored = machines
+        .here
+        .wait_for("here's mirror of the lowered grant", |machine| {
+            machine.may_there.as_ref() == Some(&lowered)
+        })
+        .await;
+    assert!(mirrored.may_there_reported_at >= Some(mirrored.linked_at));
+
+    machines.here.stop().await;
+    let down = machines
+        .there
+        .wait_for("here unreachable", |machine| {
+            matches!(machine.state, LinkState::Unreachable { .. })
+        })
+        .await;
+    assert_eq!(down.opened_by, None);
+    machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
+    let started = std::time::Instant::now();
+    machines.here.wait_for("here online again", online).await;
+    machines.there.wait_for("there online again", online).await;
+    assert!(started.elapsed() < DEADLINE);
 }

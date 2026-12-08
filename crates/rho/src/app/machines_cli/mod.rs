@@ -217,14 +217,18 @@ async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
             return Ok(());
         }
     }
-    client
+    let unlinked = client
         .request::<MeshUnlink>(&MeshUnlinkParams::new(machine.identity.id.to_string()))
         .await
         .map_err(|error| could_not(&what, error))?;
-    println!(
-        "unlinked {name}; {name} lists this machine until you run `rho machines unlink {}` there",
-        listed.this_machine.id
-    );
+    if unlinked.unlinked_there {
+        println!("unlinked {name}; {name} forgot this machine too");
+    } else {
+        println!(
+            "unlinked {name}; {name} shows this machine as unlinked once the two connect, until you run `rho machines unlink {}` there",
+            listed.this_machine.id
+        );
+    }
     Ok(())
 }
 

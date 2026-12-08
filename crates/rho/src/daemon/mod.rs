@@ -30,6 +30,7 @@ mod lock;
 mod login_session;
 mod paths;
 mod platform;
+pub(crate) mod reverse;
 mod server;
 mod service;
 mod shutdown;

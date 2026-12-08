@@ -100,7 +100,7 @@ pub(super) fn listing(listing: &Listing, reader: &Reader) -> String {
     let mut rows = vec![(format!("{this} (this machine)"), listens, Vec::new())];
     for machine in &listing.machines {
         let grants = vec![may_here(machine, reader), may_there(machine, this)];
-        rows.push((machine.name.clone(), state(&machine.state, reader), grants));
+        rows.push((machine.name.clone(), state(machine, reader), grants));
     }
     for device in listing.devices.iter().flatten() {
         rows.push((
@@ -151,7 +151,7 @@ pub(super) fn machine(machine: &LinkedMachine, this: &DaemonIdentity, reader: &R
         }),
     ));
     rows.push(("linked", reader.clock.date(machine.linked_at)));
-    let mut text = format!("{}  {}\n", machine.name, state(&machine.state, reader));
+    let mut text = format!("{}  {}\n", machine.name, state(machine, reader));
     for (label, value) in rows {
         text.push_str(&format!("  {label:<14}{value}\n"));
     }
@@ -247,20 +247,34 @@ fn and_list(items: impl Iterator<Item = String>) -> String {
     }
 }
 
-/// Whether a linked machine and this one are connected, as words.
-pub(super) fn state(state: &LinkState, reader: &Reader) -> String {
+/// Whether a linked machine and this one are connected, as words, and
+/// that only it dials when this machine knows no bridge of it.
+pub(super) fn state(machine: &LinkedMachine, reader: &Reader) -> String {
     let clock = &reader.clock;
-    match state {
-        LinkState::Online { .. } => "online".to_owned(),
+    let name = &machine.name;
+    let mut said = match &machine.state {
+        LinkState::Online {
+            rtt_ms: Some(rtt_ms),
+            ..
+        } => format!("online · {rtt_ms} ms"),
+        LinkState::Online { rtt_ms: None, .. } => "online".to_owned(),
         LinkState::Connecting => "connecting".to_owned(),
         LinkState::Asleep { since } => format!("asleep since {}", clock.moment(*since)),
         LinkState::Unreachable { since } => {
             format!("unreachable since {}", clock.moment(*since))
         }
         LinkState::NeedsUpdate { version } => format!("needs update (rho {version} there)"),
+        LinkState::Unlinked { since } => format!(
+            "unlinked by {name} since {}; unlink it here too",
+            clock.moment(*since)
+        ),
         LinkState::NotConnected => "not connected".to_owned(),
         _ => "in a state this rho does not know".to_owned(),
+    };
+    if machine.url.is_none() {
+        said.push_str(&format!(" · {name} dials"));
     }
+    said
 }
 
 /// A device's row: what it runs, whether it is connected, and push.

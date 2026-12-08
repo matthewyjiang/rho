@@ -221,6 +221,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("IntegerUnit", reads_as(unseen(), IntegerUnit::Unknown)),
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
+        ("LinkOpener", reads_as(unseen(), LinkOpener::Unknown)),
         ("LinkState", reads_as(unseen_kind(), LinkState::Unknown)),
         (
             "ListenRefusal",

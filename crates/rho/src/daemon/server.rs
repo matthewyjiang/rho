@@ -20,6 +20,7 @@ use super::{
     lock::{self, DaemonLock, DaemonRecord},
     paths::DaemonPaths,
     platform::{self, Listener},
+    reverse::{self, Opened, ReverseChannels},
     shutdown::{Ending, Shutdown},
 };
 
@@ -192,6 +193,8 @@ impl BoundDaemon {
     /// Accepts connections and routes their requests to `service` until
     /// `shutdown` is requested, by the service (on `rho/daemon/stop` or
     /// `rho/daemon/restart`) or by the caller (for example on a signal).
+    /// A connection that opens as a reverse channel goes to `reverse`
+    /// instead ([`super::reverse`]), which owns it from then on.
     ///
     /// Shutdown is graceful: stop accepting, let every connection answer the
     /// requests it has already read, then remove the socket and info file.
@@ -201,6 +204,7 @@ impl BoundDaemon {
         self,
         service: Arc<Svc>,
         shutdown: Shutdown,
+        reverse: ReverseChannels,
     ) -> Served {
         let Self {
             mut listener,
@@ -231,7 +235,23 @@ impl BoundDaemon {
                         let service = Arc::clone(&service);
                         let info = Arc::clone(&info);
                         let closing = closing.clone();
+                        let reverse = Arc::clone(&reverse);
                         connections.spawn(async move {
+                            let opened = tokio::select! {
+                                opened = reverse::sort(stream) => opened,
+                                () = closing.cancelled() => return,
+                            };
+                            let stream = match opened {
+                                Ok(Opened::Client(stream)) => stream,
+                                Ok(Opened::Reverse { peer, stream }) => {
+                                    reverse(peer, stream);
+                                    return;
+                                }
+                                Err(error) => {
+                                    tracing::debug!(%error, "dropped a connection that opened wrongly");
+                                    return;
+                                }
+                            };
                             let served = rho_protocol::serve_connection(
                                 stream,
                                 &info,

@@ -26,7 +26,7 @@ use std::{fmt, path::PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::PermissionMode;
+use super::{LinkOpener, PermissionMode};
 
 /// A daemon's stable id: a UUID the daemon makes once for its rho home and
 /// keeps, in the lowercase hyphenated form. It names the daemon for as long
@@ -284,8 +284,22 @@ pub struct LinkedMachine {
     /// it has. Only it can change that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may_there: Option<LinkGrant>,
+    /// Unix time, in seconds, when it last reported `may_there`: when the
+    /// two linked, or when it last told this machine over their link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_there_reported_at: Option<u64>,
     /// Unix time, in seconds, when the two were linked.
     pub linked_at: u64,
+    /// Which of the two opened the connection they keep, while `state` is
+    /// [`LinkState::Online`]. This machine dials it only when it knows
+    /// where its bridge is (`url`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_by: Option<LinkOpener>,
+    /// Unix time, in seconds, when this machine last heard from it over
+    /// their link; absent when it has not since this machine's daemon
+    /// started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<u64>,
 }
 
 impl LinkedMachine {
@@ -305,7 +319,10 @@ impl LinkedMachine {
             state: LinkState::NotConnected,
             may_here,
             may_there: None,
+            may_there_reported_at: None,
             linked_at,
+            opened_by: None,
+            last_seen: None,
         }
     }
 
@@ -323,6 +340,26 @@ impl LinkedMachine {
     /// on it, if it has.
     pub fn with_may_there(self, may_there: Option<LinkGrant>) -> Self {
         Self { may_there, ..self }
+    }
+
+    /// The machine, which last reported `may_there` at `reported_at`.
+    pub fn with_may_there_reported_at(self, reported_at: Option<u64>) -> Self {
+        Self {
+            may_there_reported_at: reported_at,
+            ..self
+        }
+    }
+
+    /// The machine, whose live connection with this one `opened_by`
+    /// opened, if they keep one.
+    pub fn with_opened_by(self, opened_by: Option<LinkOpener>) -> Self {
+        Self { opened_by, ..self }
+    }
+
+    /// The machine, last heard from at `last_seen`, if since this daemon
+    /// started.
+    pub fn with_last_seen(self, last_seen: Option<u64>) -> Self {
+        Self { last_seen, ..self }
     }
 }
 
@@ -348,8 +385,16 @@ pub enum LinkState {
     Unreachable { since: u64 },
     /// Its rho, of `version`, cannot keep a link with this one.
     NeedsUpdate { version: String },
-    /// This machine keeps no connection to it, as a daemon that does not
-    /// yet keep links up.
+    /// It unlinked this machine while the two were apart: its bridge
+    /// refused this machine's token at `since`, in Unix seconds. Unlink it
+    /// here too; the two can then link again.
+    Unlinked { since: u64 },
+    /// This machine keeps no connection to it, as a daemon before rho
+    /// kept links up.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove LinkState::NotConnected, which only a daemon before links were kept up sends.
     NotConnected,
     /// A state a newer daemon names.
     #[serde(other)]
@@ -484,17 +529,37 @@ pub struct MeshUnlinkResponse {
     /// A machine of that name was linked and is no longer. `false` when
     /// none was, which is no error, so an unlink may be sent again.
     pub unlinked: bool,
+    /// The other machine heard of it over the two machines' live link and
+    /// forgot this one too. `false` while they kept none: it learns the
+    /// next time it reaches this one, as its token is refused, and shows
+    /// the link as [`LinkState::Unlinked`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlinked_there: bool,
 }
 
 impl MeshUnlinkResponse {
     /// The machine was linked, and is no longer.
     pub fn unlinked() -> Self {
-        Self { unlinked: true }
+        Self {
+            unlinked: true,
+            unlinked_there: false,
+        }
     }
 
     /// No machine of that name was linked.
     pub fn was_not_linked() -> Self {
-        Self { unlinked: false }
+        Self {
+            unlinked: false,
+            unlinked_there: false,
+        }
+    }
+
+    /// The answer, the other machine having forgotten this one too, or not.
+    pub fn with_unlinked_there(self, unlinked_there: bool) -> Self {
+        Self {
+            unlinked_there,
+            ..self
+        }
     }
 }
 

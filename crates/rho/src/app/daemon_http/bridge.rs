@@ -148,7 +148,7 @@ const ENVIRONMENT_METHODS: [&str; 24] = [
 ];
 
 /// WebSocket configuration sized to match `rho-protocol`'s 16 MiB message cap.
-fn websocket_config() -> WebSocketConfig {
+pub(super) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_LINE_BYTES))
         .max_frame_size(Some(MAX_LINE_BYTES))
@@ -179,6 +179,24 @@ pub(super) async fn relay_websocket<S, D>(
         Some(websocket_config()),
     )
     .await;
+    relay_frames(ws, daemon, relayed, draining, cut_off).await;
+}
+
+/// [`relay_websocket`], over a WebSocket already open on either side: the
+/// bridge's, upgraded from a client's request, or one this daemon dialed
+/// to a linked machine's bridge (`super::peer`). The WebSocket's far end
+/// is "the client" here and `daemon` the local end, whichever of the two
+/// sends the requests ([`Flow`]).
+pub(super) async fn relay_frames<S, D>(
+    ws: WebSocketStream<S>,
+    daemon: D,
+    relayed: &Relayed<'_>,
+    draining: impl Future<Output = ()>,
+    cut_off: impl Future<Output = CloseFrame>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+    D: AsyncRead + AsyncWrite + Unpin,
+{
     let (ws_sink, ws_stream) = ws.split();
     let (daemon_read, daemon_write) = tokio::io::split(daemon);
     let (frames, outgoing) = mpsc::channel::<WsMessage>(OUTGOING_QUEUE);
@@ -409,7 +427,7 @@ where
 /// may send one large frame for longer than that, and a client mid-frame
 /// gets no ping to answer. A write that never waits proves nothing; pings
 /// to a dead client fit in the kernel's buffer.
-struct ClientSocket<S> {
+pub(super) struct ClientSocket<S> {
     socket: S,
     silence: Pin<Box<Sleep>>,
     /// The last write waited for room.
@@ -417,7 +435,7 @@ struct ClientSocket<S> {
 }
 
 impl<S> ClientSocket<S> {
-    fn new(socket: S) -> Self {
+    pub(super) fn new(socket: S) -> Self {
         Self {
             socket,
             silence: Box::pin(tokio::time::sleep(IDLE_TIMEOUT)),
@@ -616,6 +634,23 @@ pub(super) struct Relayed<'a> {
     /// the client sends names to the daemon in place of whatever the
     /// client sent ([`stamp_opener`]).
     pub(super) opener: &'a Opener,
+    /// Which end sends the requests.
+    pub(super) flow: Flow,
+}
+
+/// Which end of a relayed WebSocket sends the requests, and so which end
+/// the bridge vouches for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flow {
+    /// The WebSocket's far end asks and the daemon answers: a device's or
+    /// a linked machine's connection to this daemon. Its hellos carry its
+    /// opener ([`stamp_opener`]), and its requests the host's environment.
+    Asks,
+    /// The local end asks the WebSocket's far end, which answers: a
+    /// reverse channel, on which a daemon calls a linked machine's daemon
+    /// (`super::peer`). The answering daemon's own relay vouches for the
+    /// asking one, so frames pass as they are, one line each.
+    Answers,
 }
 
 /// Whose token opened a WebSocket.
@@ -688,8 +723,12 @@ pub(super) fn prepare_daemon_line(
         Cow::Borrowed(frame)
     };
     let mut hello = None;
-    let mut bytes = match serde_json::from_str::<Value>(&frame) {
-        Ok(mut value) => {
+    let parsed = match relayed.flow {
+        Flow::Asks => serde_json::from_str::<Value>(&frame).ok(),
+        Flow::Answers => None,
+    };
+    let mut bytes = match parsed {
+        Some(mut value) => {
             let overlay = match relayed.opener {
                 Opener::Machine(_) => Overlay::Replace,
                 Opener::Device(_) => Overlay::Merge,
@@ -705,7 +744,7 @@ pub(super) fn prepare_daemon_line(
             }
             bytes
         }
-        Err(_) => frame.into_owned().into_bytes(),
+        None => frame.into_owned().into_bytes(),
     };
     if bytes.len() > MAX_LINE_BYTES {
         return Err(TooLarge { bytes: bytes.len() });

@@ -106,6 +106,12 @@ impl Machine {
         self.mesh = Mesh::of(this_machine, sessions);
         self
     }
+
+    /// The links to other machines it keeps up; none for a test's machine,
+    /// which links nothing.
+    pub(super) fn links(&self) -> Option<&crate::app::mesh::supervisor::Links> {
+        self.mesh.links()
+    }
 }
 
 /// Where the environment a machine's calls run programs with comes from.
