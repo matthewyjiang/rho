@@ -602,8 +602,11 @@ impl AppToolSet {
         options: super::mcp::McpSessionOptions,
         secret_asks: super::request_secret::SessionSecretAsks,
     ) {
-        self.mcp.allow_reload(options, secret_asks);
-        self.add_bundle(super::mcp::McpReloadBundle::new(self.mcp.clone()));
+        self.mcp.allow_reload(options);
+        self.add_bundle(super::mcp::McpReloadBundle::new(
+            self.mcp.clone(),
+            secret_asks,
+        ));
     }
 
     /// Registers `request_secret` when the host shows a person a secret ask

@@ -26,6 +26,9 @@ pub(crate) const TOOL_NAME: &str = "mcp_reload";
 
 struct McpReloadTool {
     host: McpHost,
+    /// Whether the session has `request_secret`, which decides how a
+    /// server waiting for a secret gets it.
+    secret_asks: SessionSecretAsks,
 }
 
 impl Tool for McpReloadTool {
@@ -62,7 +65,7 @@ impl Tool for McpReloadTool {
             Ok(ToolOutput::text(reloaded_text(
                 &changes,
                 &report,
-                self.host.secret_asks(),
+                self.secret_asks,
             )))
         })
     }
@@ -120,9 +123,10 @@ fn reloaded_text(
             match secret_asks {
                 SessionSecretAsks::Available => {
                     "A server that needs a secret starts once it is stored: ask the user for it \
-                     with request_secret (call it through codemode), store it with \
-                     `printf %s \"$NAME\" | rho mcp secret set <server> <NAME>` in the same \
-                     turn, then call mcp_reload again."
+                     with request_secret (call it through codemode) as any variable VAR, store \
+                     it under the server's secret name in the same turn with \
+                     `printf %s \"$VAR\" | rho mcp secret set <server> <NAME>`, then call \
+                     mcp_reload again."
                 }
                 SessionSecretAsks::Unavailable => {
                     "A server that needs a secret starts once it is stored: have the user run \
@@ -153,9 +157,9 @@ pub(crate) struct McpReloadBundle {
 }
 
 impl McpReloadBundle {
-    pub(crate) fn new(host: McpHost) -> Self {
+    pub(crate) fn new(host: McpHost, secret_asks: SessionSecretAsks) -> Self {
         Self {
-            tools: vec![Arc::new(McpReloadTool { host })],
+            tools: vec![Arc::new(McpReloadTool { host, secret_asks })],
         }
     }
 }

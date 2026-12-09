@@ -20,7 +20,6 @@ use super::{
     config::McpConfig, McpBundle, McpCatalog, McpReload, McpReloadChanges, McpSessionOptions,
     McpSessionReport,
 };
-use crate::tools::request_secret::SessionSecretAsks;
 
 /// The servers of one session, shared by its tool set and its tools.
 #[derive(Clone, Default)]
@@ -43,9 +42,6 @@ struct State {
     /// What a reload connects servers with; `None` for a session that does
     /// not connect them.
     options: Option<McpSessionOptions>,
-    /// Whether the session can ask a person for a server's secret, with
-    /// `request_secret`.
-    secret_asks: SessionSecretAsks,
     discovery: Option<McpDiscovery>,
     changes: Option<McpChanges>,
 }
@@ -123,17 +119,9 @@ impl McpHost {
     }
 
     /// Lets the servers reload, connecting them with `options`, those the
-    /// session connected its servers with at start, in a session that can
-    /// ask a person for their secrets when `secret_asks` says so.
-    pub(crate) fn allow_reload(&self, options: McpSessionOptions, secret_asks: SessionSecretAsks) {
-        let mut state = self.state();
-        state.options = Some(options);
-        state.secret_asks = secret_asks;
-    }
-
-    /// Whether the session can ask a person for a server's secret.
-    pub(crate) fn secret_asks(&self) -> SessionSecretAsks {
-        self.state().secret_asks
+    /// session connected its servers with at start.
+    pub(crate) fn allow_reload(&self, options: McpSessionOptions) {
+        self.state().options = Some(options);
     }
 
     /// Sets how a reload finds the session's servers in config.

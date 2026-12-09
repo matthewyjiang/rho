@@ -59,7 +59,8 @@ impl DaemonPrompt {
             Ask::SessionSecret(ask) => Ok(Self::Secret(ask.clone())),
             // `Unknown`, an ask a newer daemon sends, or an MCP server's
             // secret ask (`Ask::Secret`), which this TUI never declares it
-            // shows, so no daemon sends it one.
+            // shows: only a session an older client opened on an older
+            // daemon can hold one.
             _ => Err("this rho does not know what it asks; answer it from another client".into()),
         }
     }
