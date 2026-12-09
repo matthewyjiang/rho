@@ -152,7 +152,9 @@ impl Outbox {
     /// before, and only then sends it. A notice for a machine not linked is
     /// dropped, and logged, and `handed` still runs: nothing could ever
     /// deliver it. Returns whether it was kept; one this machine could not
-    /// save is not, and `handed` does not run, so what kept it still does.
+    /// save, or number, as a machine that took numbers up to the highest
+    /// leaves none, is not, and `handed` does not run, so what kept it
+    /// still does.
     pub(crate) fn append(&self, machine: &DaemonId, owed: Owed, handed: impl FnOnce()) -> bool {
         let added = {
             let mut state = self.state();
@@ -171,7 +173,11 @@ impl Outbox {
                 None
             } else {
                 let seq = peer.next.max(1);
-                peer.next = seq + 1;
+                let Some(next) = seq.checked_add(1) else {
+                    tracing::warn!(daemon = %machine, seq, "could not number a notice owed to a linked machine, which took numbers up to the highest; it is handed over again as the daemon next starts");
+                    return false;
+                };
+                peer.next = next;
                 peer.pending.push(Entry {
                     key: owed.key.clone(),
                     notice: MeshNotice::new(seq, owed.to, owed.about, owed.name, owed.event),
@@ -296,9 +302,12 @@ impl Outbox {
             return false;
         };
         let count = peer.pending.len() as u64;
+        // Short of the highest number, so the next notice's own next one
+        // can still be counted.
         let Some(next) = through
             .checked_add(1)
             .and_then(|first| first.checked_add(count))
+            .filter(|next| *next < u64::MAX)
         else {
             return false;
         };
