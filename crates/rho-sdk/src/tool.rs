@@ -223,6 +223,8 @@ impl ToolContext {
         cancellation: CancellationToken,
         progress: ToolProgressSender,
     ) -> Self {
+        // Progress passes the runtime's text filter as the tool sends it.
+        let progress = progress.with_text_filter(authorization.text_filter().cloned());
         Self {
             workspace,
             authorization,

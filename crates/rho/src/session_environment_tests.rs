@@ -52,7 +52,11 @@ fn a_clients_process_environment_loses_only_provider_credentials() {
         ),
     ];
     for (name, ambient, expected) in cases {
-        assert_eq!(ambient.process_environment(None), expected, "{name}");
+        assert_eq!(
+            ambient.process_environment(None, Vec::new()),
+            expected,
+            "{name}"
+        );
     }
 }
 
@@ -186,36 +190,39 @@ fn a_trust_mismatch_names_the_variables_only_one_side_grants() {
 
 // Covers: a secret given to a daemon session reaches the processes it and
 // its clones (delegated agents) start, layered over a client variable of
-// that name, until the turn ends; a workflow run's snapshot never gets it,
-// since the run outlives the turn; a session in this process's own
-// environment refuses it.
+// that name, until the asking session's turn guard drops; a workflow run's
+// snapshot never gets it, since the run outlives the turn; a session in
+// this process's own environment refuses it.
 // Owner: unit (session environment)
 #[test]
 fn a_secret_reaches_the_sessions_processes_until_the_turn_ends() {
     let environment =
         SessionEnvironment::new(Ambient::client(&[("PATH", "/bin"), ("K", "client")]));
     let clone = environment.clone();
-    environment
-        .give_secret(
+    let give = |environment: &SessionEnvironment| {
+        environment.give_secret(
             crate::session_secrets::EnvName::parse("K").unwrap(),
-            zeroize::Zeroizing::new("given".to_owned()),
+            zeroize::Zeroizing::new("given-value".to_owned()),
+            environment.secrets_view().turn(),
         )
-        .unwrap();
+    };
+    let turn = environment.secrets_end_with_turn();
+    give(&environment).unwrap();
     let given = (
         clone.process().current(),
         environment.snapshot().process().current(),
     );
-    environment.end_turn_secrets();
-    let refused = SessionEnvironment::new(Ambient::ThisProcess).give_secret(
-        crate::session_secrets::EnvName::parse("K").unwrap(),
-        zeroize::Zeroizing::new("given".to_owned()),
-    );
+    drop(turn);
 
     assert_eq!(
-        (given, clone.process().current(), refused),
+        (
+            given,
+            clone.process().current(),
+            give(&SessionEnvironment::new(Ambient::ThisProcess)),
+        ),
         (
             (
-                explicit(&[("PATH", "/bin"), ("K", "given")]),
+                explicit(&[("PATH", "/bin"), ("K", "given-value")]),
                 explicit(&[("PATH", "/bin"), ("K", "client")]),
             ),
             explicit(&[("PATH", "/bin"), ("K", "client")]),

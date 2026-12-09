@@ -114,8 +114,7 @@ pub(crate) fn notification_prompt(notifications: &[ProcessNotification]) -> Stri
 }
 
 /// The first `budget` bytes of `text`, cut at a character boundary.
-pub(crate) fn excerpt_output(text: std::borrow::Cow<'_, str>, budget: usize) -> String {
-    let mut text = text.into_owned();
+pub(crate) fn excerpt_output(mut text: String, budget: usize) -> String {
     if text.len() <= budget {
         return text;
     }

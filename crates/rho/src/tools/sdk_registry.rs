@@ -298,10 +298,8 @@ pub struct AppToolSet {
     /// `mcp_reload` tool so a reload can reconcile them during a turn.
     mcp: super::mcp::McpHost,
     /// Where the secret tools (`request_secret`, `mcp_request_secret`) send
-    /// their asks; `None` when neither is installed.
-    secret_sender: Option<super::request_secret::SecretRequestSender>,
-    /// Their asks, for the host to answer, while no turn holds them.
-    secret_requests: Option<super::request_secret::SecretRequestReceiver>,
+    /// their asks, for the host to answer.
+    secret_asks: super::request_secret::SecretAskChannel,
     openapi_report: super::openapi::report::OpenApiReport,
     session_search: super::sessions::SessionBinding,
     /// Where `questionnaire` asks without waiting, once the host binds the
@@ -318,8 +316,9 @@ pub struct AppToolSet {
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     /// The credentials of the session the tools belong to.
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
-    /// Masks the secrets given to the session in every tool call's text.
-    secret_filter: crate::session_secrets::SecretFilter,
+    /// What the tools see of the session's secrets, which the runtime and
+    /// processes mask in tool text.
+    secrets: crate::session_environment::SecretsView,
 }
 
 impl AppToolSet {
@@ -350,8 +349,7 @@ impl AppToolSet {
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
             mcp: super::mcp::McpHost::default(),
-            secret_sender: None,
-            secret_requests: None,
+            secret_asks: Default::default(),
             openapi_report: super::openapi::report::OpenApiReport::default(),
             session_search: super::sessions::SessionBinding::default(),
             self_asks: super::questionnaire_tool::SelfAsks::default(),
@@ -360,7 +358,7 @@ impl AppToolSet {
             surfaces: None,
             pull_requests: None,
             credentials,
-            secret_filter: crate::session_secrets::SecretFilter::default(),
+            secrets: Default::default(),
         }
     }
 
@@ -379,7 +377,7 @@ impl AppToolSet {
             caller,
         } = options;
         let mut tool_set = Self::disabled_for(environment.credentials());
-        tool_set.secret_filter = environment.secret_filter();
+        tool_set.secrets = environment.secrets_view();
         tool_set.workflow_tracker = workflow_tracker;
         tool_set.checkpoint_tracker = Arc::new(
             crate::session::workspace_checkpoint::WorkspaceCheckpointTracker::new(
@@ -405,7 +403,7 @@ impl AppToolSet {
                 tool_set.checkpoint_tracker.clone(),
                 process_keep_warm,
                 caller,
-                tool_set.secret_filter.clone(),
+                Arc::new(tool_set.secrets.filter()),
             );
             tool_set.processes = Some(bundle.manager_handle());
             tool_set.add_bundle(bundle);
@@ -609,7 +607,7 @@ impl AppToolSet {
         self.add_bundle(super::mcp::McpReloadBundle::new(self.mcp.clone()));
         match secret_asks {
             super::mcp::McpSecretAsks::Available => {
-                let sender = self.secret_sender();
+                let sender = self.secret_asks.sender();
                 self.add_bundle(super::mcp::McpSecretBundle::new(self.mcp.clone(), sender));
             }
             super::mcp::McpSecretAsks::Unavailable => {}
@@ -621,23 +619,11 @@ impl AppToolSet {
     pub(crate) fn allow_session_secrets(&mut self, asks: super::request_secret::SessionSecretAsks) {
         match asks {
             super::request_secret::SessionSecretAsks::Available => {
-                let sender = self.secret_sender();
-                self.add_bundle(super::request_secret::bundle(sender));
+                let sender = self.secret_asks.sender();
+                self.add_bundle(super::request_secret::bundle(sender, self.secrets.clone()));
             }
             super::request_secret::SessionSecretAsks::Unavailable => {}
         }
-    }
-
-    /// Where a secret tool sends its asks: one channel for every such tool,
-    /// whose receiver the host takes for each prompt.
-    fn secret_sender(&mut self) -> super::request_secret::SecretRequestSender {
-        self.secret_sender
-            .get_or_insert_with(|| {
-                let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-                self.secret_requests = Some(receiver);
-                sender
-            })
-            .clone()
     }
 
     /// Takes the secret asks the host answers, for one prompt;
@@ -645,16 +631,14 @@ impl AppToolSet {
     pub(crate) fn take_secret_requests(
         &mut self,
     ) -> Option<super::request_secret::SecretRequestReceiver> {
-        self.secret_requests.take()
+        self.secret_asks.take()
     }
 
     pub(crate) fn restore_secret_requests(
         &mut self,
         requests: Option<super::request_secret::SecretRequestReceiver>,
     ) {
-        if requests.is_some() {
-            self.secret_requests = requests;
-        }
+        self.secret_asks.restore(requests);
     }
 
     /// The session's MCP servers, which a reload reconciles.
@@ -791,7 +775,7 @@ impl AppToolSet {
     /// builder: it masks the secrets given to the session, whose
     /// environment delegated agents share, so theirs is masked too.
     pub(crate) fn tool_text_filter(&self) -> Arc<dyn rho_sdk::tool::ToolTextFilter> {
-        Arc::new(self.secret_filter.clone())
+        Arc::new(self.secrets.filter())
     }
 
     pub fn specs(&self) -> Vec<rho_sdk::model::ToolSpec> {

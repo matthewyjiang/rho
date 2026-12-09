@@ -85,10 +85,11 @@ pub struct ProcessManager {
     exited: Arc<Notify>,
     /// Fires as a process is registered, before it starts.
     started: Arc<Notify>,
-    /// Masks the secrets given to the session in output that leaves other
-    /// than as a tool result, which the runtime masks itself: finished
-    /// processes' notifications and the host's peek.
-    secret_filter: crate::session_secrets::SecretFilter,
+    /// Masks text the host wants kept from the agent and the transcript,
+    /// such as a session's secrets, in output that leaves other than as a
+    /// tool result, which the runtime masks itself: finished processes'
+    /// notifications and the host's peek.
+    text_filter: Arc<dyn rho_sdk::tool::ToolTextFilter>,
 }
 
 impl std::fmt::Debug for ProcessManager {
@@ -104,12 +105,19 @@ impl ProcessManager {
     /// stricter child-process policy.
     #[cfg(test)]
     pub fn new(limits: ProcessLimits) -> Self {
-        Self::with_environment(limits, rho_sdk::ProcessEnvironment::InheritAll)
+        Self::with_environment(
+            limits,
+            rho_sdk::ProcessEnvironment::InheritAll,
+            Arc::new(crate::session_secrets::SecretFilter::default()),
+        )
     }
 
+    /// A manager whose processes start in `environment`, and whose output
+    /// leaving other than as a tool result passes `text_filter`.
     pub fn with_environment(
         limits: ProcessLimits,
         environment: impl Into<rho_tools::SharedProcessEnvironment>,
+        text_filter: Arc<dyn rho_sdk::tool::ToolTextFilter>,
     ) -> Self {
         let exited = Arc::new(Notify::new());
         Self {
@@ -120,18 +128,8 @@ impl ProcessManager {
             environment: environment.into(),
             exited,
             started: Arc::new(Notify::new()),
-            secret_filter: crate::session_secrets::SecretFilter::default(),
+            text_filter,
         }
-    }
-
-    /// Masks the session's secrets in what leaves the manager other than
-    /// as a tool result.
-    pub(crate) fn with_secret_filter(
-        mut self,
-        secret_filter: crate::session_secrets::SecretFilter,
-    ) -> Self {
-        self.secret_filter = secret_filter;
-        self
     }
 
     /// Starts a shell command as a task with no keep-warm hold. Only tests
@@ -453,13 +451,15 @@ impl ProcessManager {
                         // Masked whole, so a secret two reads split is
                         // masked too, then cut to the excerpt.
                         output: super::notify::excerpt_output(
-                            self.secret_filter.filter_str(
-                                &record
-                                    .chunks
-                                    .iter()
-                                    .map(|item| item.chunk.text.as_str())
-                                    .collect::<String>(),
-                            ),
+                            self.text_filter
+                                .filter(
+                                    &record
+                                        .chunks
+                                        .iter()
+                                        .map(|item| item.chunk.text.as_str())
+                                        .collect::<String>(),
+                                )
+                                .into_owned(),
                             super::notify::output_excerpt_budget(),
                         ),
                         terminal_detail: record.detail.clone(),
@@ -657,7 +657,7 @@ impl ProcessManager {
         // split shows here unmasked, to the people the session's clients
         // show it to, never to the agent.
         for chunk in &mut snapshot.chunks {
-            chunk.text = self.secret_filter.filter_str(&chunk.text).into_owned();
+            chunk.text = self.text_filter.filter(&chunk.text).into_owned();
         }
         let record = rec.lock().unwrap();
         let (elapsed_seconds, quiet_seconds) = record.host_timing();

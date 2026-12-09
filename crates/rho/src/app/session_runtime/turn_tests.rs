@@ -566,3 +566,64 @@ fn row_kind(message: &Message) -> &'static str {
         _ => "other",
     }
 }
+
+// Covers: the session whose host asks for secrets ends them with its turn,
+// while a turn whose host asks for none, as a delegated agent's that shares
+// the asker's environment, leaves them for the turn that asked.
+// Owner: session runtime turn (session secrets' lifetime)
+#[tokio::test]
+async fn only_the_asking_sessions_turn_ends_its_secrets() {
+    use crate::{
+        session_environment::{Ambient, SessionEnvironment},
+        session_secrets::EnvName,
+        tools::request_secret::SessionSecretAsks,
+    };
+    let variables = |pairs: &[(&str, &str)]| rho_sdk::ProcessEnvironment::Explicit {
+        variables: pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+    };
+    for (asks, after) in [
+        (SessionSecretAsks::Available, variables(&[])),
+        (
+            SessionSecretAsks::Unavailable,
+            variables(&[("K", "given-value")]),
+        ),
+    ] {
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("test", "test", "secrets"),
+            [ScriptedTurn::completed(ModelResponse::Assistant(vec![
+                ContentBlock::Text("done".into()),
+            ]))],
+        );
+        let root = tempfile::tempdir().unwrap();
+        let config = Config::with_test_model();
+        let shared: Arc<dyn ModelProvider> = Arc::new(provider);
+        let tools = AppToolSet::disabled();
+        let sdk = agent_runtime(Arc::clone(&shared), &tools, root.path(), no_compaction());
+        let mut runtime = unattended_runtime_on(
+            root.path(),
+            &config,
+            QuestionSupport::Unavailable,
+            sdk,
+            shared,
+        )
+        .await;
+        let environment = SessionEnvironment::new(Ambient::client(&[]));
+        runtime.build.host.environment = environment.clone();
+        runtime.build.host.session_secret_asks = asks;
+        environment
+            .give_secret(
+                EnvName::parse("K").unwrap(),
+                zeroize::Zeroizing::new("given-value".to_owned()),
+                environment.secrets_view().turn(),
+            )
+            .unwrap();
+
+        run_prompt(&mut runtime, &config, "hello").await;
+
+        assert_eq!(environment.process().current(), after, "{asks:?}");
+        runtime.shutdown().await;
+    }
+}

@@ -15,10 +15,19 @@ pub struct ToolProgress {
 
 impl ToolProgress {
     /// Its message and metadata, filtered.
-    pub(crate) fn filter_text(mut self, filter: &TextFilter) -> Self {
-        self.message = filter.string(self.message);
-        self.metadata = self.metadata.filter_text(filter);
-        self
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self {
+            message,
+            completed_units,
+            total_units,
+            metadata,
+        } = self;
+        Self {
+            message: filter.string(message),
+            completed_units,
+            total_units,
+            metadata: metadata.filter_text(filter),
+        }
     }
 
     pub fn new(message: impl Into<String>) -> Self {
@@ -62,12 +71,24 @@ impl ToolProgress {
 #[derive(Clone, Debug)]
 pub struct ToolProgressSender {
     sender: mpsc::Sender<ToolProgress>,
+    /// The runtime's text filter, which each update passes as it is sent.
+    filter: Option<TextFilter>,
 }
 
 impl ToolProgressSender {
     /// Sends progress with backpressure. Returns `false` if the host dropped it.
     pub async fn send(&self, progress: ToolProgress) -> bool {
+        let progress = match &self.filter {
+            Some(filter) => progress.filter_text(filter),
+            None => progress,
+        };
         self.sender.send(progress).await.is_ok()
+    }
+
+    /// Filters every update sent from here on with `filter`, if any.
+    pub(crate) fn with_text_filter(mut self, filter: Option<TextFilter>) -> Self {
+        self.filter = filter;
+        self
     }
 }
 
@@ -75,51 +96,33 @@ impl ToolProgressSender {
 #[derive(Debug)]
 pub struct ToolProgressReceiver {
     receiver: mpsc::Receiver<ToolProgress>,
-    /// The runtime's text filter, applied to each update as it is taken.
-    filter: Option<TextFilter>,
 }
 
 impl ToolProgressReceiver {
     pub async fn recv(&mut self) -> Option<ToolProgress> {
-        let progress = self.receiver.recv().await;
-        progress.map(|progress| self.filtered(progress))
+        self.receiver.recv().await
     }
 
     pub(crate) fn try_recv(&mut self) -> Option<ToolProgress> {
-        let progress = self.receiver.try_recv().ok();
-        progress.map(|progress| self.filtered(progress))
-    }
-
-    /// Filters every update taken from here on with `filter`, if any.
-    pub(crate) fn with_text_filter(mut self, filter: Option<TextFilter>) -> Self {
-        self.filter = filter;
-        self
-    }
-
-    fn filtered(&self, progress: ToolProgress) -> ToolProgress {
-        match &self.filter {
-            Some(filter) => progress.filter_text(filter),
-            None => progress,
-        }
+        self.receiver.try_recv().ok()
     }
 
     pub(crate) fn poll_recv(
         &mut self,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<ToolProgress>> {
-        self.receiver
-            .poll_recv(cx)
-            .map(|progress| progress.map(|progress| self.filtered(progress)))
+        self.receiver.poll_recv(cx)
     }
 }
 
+/// Creates a bounded progress channel. Capacity is explicit and never zero.
 pub fn tool_progress_channel(capacity: NonZeroUsize) -> (ToolProgressSender, ToolProgressReceiver) {
     let (sender, receiver) = mpsc::channel(capacity.get());
     (
-        ToolProgressSender { sender },
-        ToolProgressReceiver {
-            receiver,
+        ToolProgressSender {
+            sender,
             filter: None,
         },
+        ToolProgressReceiver { receiver },
     )
 }

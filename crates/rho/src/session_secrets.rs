@@ -80,39 +80,78 @@ impl fmt::Display for EnvName {
     }
 }
 
+/// The shortest value a session takes as a secret. The mask replaces every
+/// occurrence of every value given for as long as the session is loaded, so
+/// a short one would mask ordinary words and numbers in all tool text, and
+/// show the agent where a guessable value appears. API keys and tokens run
+/// far longer (36 to 51 characters for Exa, GitHub, and OpenAI keys); this
+/// only stops an accidental short answer.
+pub(crate) const MIN_SECRET_CHARS: usize = 8;
+
+/// Which turn of a session a secret is asked for and given in: one that
+/// ended takes no secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SecretTurn(u64);
+
+/// Why the session took no secret it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum GiveRefused {
+    #[error("the turn that asked for the secret has ended")]
+    TurnEnded,
+    #[error("a secret must be at least {MIN_SECRET_CHARS} characters; this one has {0}")]
+    TooShort(usize),
+}
+
 /// The secrets of one loaded session. Clones share them.
 #[derive(Clone, Default)]
 pub(crate) struct SessionSecrets(Arc<RwLock<Held>>);
 
 #[derive(Default)]
 struct Held {
+    /// The turn running now, as [`SessionSecrets::end_turn`] counts them.
+    turn: u64,
     /// What the session's processes get, until the turn that asked ends.
     active: BTreeMap<EnvName, Zeroizing<String>>,
     /// Every value given since the session loaded, which tool text never
-    /// shows, longest first, so a value that holds another is masked whole.
+    /// shows.
     given: Vec<(EnvName, Zeroizing<String>)>,
 }
 
 impl SessionSecrets {
+    /// The turn running now, which a secret ask names.
+    pub(crate) fn turn(&self) -> SecretTurn {
+        SecretTurn(self.0.read().unwrap_or_else(PoisonError::into_inner).turn)
+    }
+
     /// Gives the session's processes `value` as `name` until
-    /// [`Self::end_turn`], replacing any value `name` had.
-    pub(crate) fn give(&self, name: EnvName, value: Zeroizing<String>) {
+    /// [`Self::end_turn`], replacing any value `name` had, when `turn`, the
+    /// turn that asked, still runs.
+    pub(crate) fn give(
+        &self,
+        name: EnvName,
+        value: Zeroizing<String>,
+        turn: SecretTurn,
+    ) -> Result<(), GiveRefused> {
+        let chars = value.chars().count();
+        if chars < MIN_SECRET_CHARS {
+            return Err(GiveRefused::TooShort(chars));
+        }
         let mut held = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        if SecretTurn(held.turn) != turn {
+            return Err(GiveRefused::TurnEnded);
+        }
         held.active.insert(name.clone(), value.clone());
         held.given.retain(|(_, given)| given != &value);
         held.given.push((name, value));
-        held.given
-            .sort_by_key(|(_, value)| std::cmp::Reverse(value.len()));
+        Ok(())
     }
 
-    /// The turn that asked ended: no process started from now on gets the
-    /// secrets. Whether any was active, so the caller rebuilds the process
-    /// environment only then. The values stay masked in tool text.
-    pub(crate) fn end_turn(&self) -> bool {
+    /// The turn ended: no process started from now on gets the secrets, and
+    /// an ask it made takes none. The values stay masked in tool text.
+    pub(crate) fn end_turn(&self) {
         let mut held = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        let any = !held.active.is_empty();
+        held.turn += 1;
         held.active.clear();
-        any
     }
 
     /// The variables a process started now gets, names with values.
@@ -138,6 +177,7 @@ impl fmt::Debug for SessionSecrets {
         let held = self.0.read().unwrap_or_else(PoisonError::into_inner);
         formatter
             .debug_struct("SessionSecrets")
+            .field("turn", &held.turn)
             .field("active", &held.active.keys().collect::<Vec<_>>())
             .field("given", &held.given.len())
             .finish()
@@ -150,16 +190,36 @@ pub(crate) struct SecretFilter(SessionSecrets);
 
 impl SecretFilter {
     /// `text` with every value given to the session shown as
-    /// `[secret NAME]`.
+    /// `[secret NAME]`, in one pass from the left, the longest value where
+    /// two start at one place, so a mask is never searched again.
     pub(crate) fn filter_str<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let held = (self.0).0.read().unwrap_or_else(PoisonError::into_inner);
-        let mut masked = Cow::Borrowed(text);
-        for (name, value) in &held.given {
-            if masked.contains(value.as_str()) {
-                masked = Cow::Owned(masked.replace(value.as_str(), &format!("[secret {name}]")));
+        let next = |rest: &str| {
+            held.given
+                .iter()
+                .filter_map(|(name, value)| {
+                    let at = rest.find(value.as_str())?;
+                    Some((at, std::cmp::Reverse(value.len()), name))
+                })
+                .min()
+        };
+        let Some(mut found) = next(text) else {
+            return Cow::Borrowed(text);
+        };
+        let mut masked = String::with_capacity(text.len());
+        let mut rest = text;
+        loop {
+            let (at, std::cmp::Reverse(len), name) = found;
+            masked.push_str(&rest[..at]);
+            masked.push_str(&format!("[secret {name}]"));
+            rest = &rest[at + len..];
+            match next(rest) {
+                Some(again) => found = again,
+                None => break,
             }
         }
-        masked
+        masked.push_str(rest);
+        Cow::Owned(masked)
     }
 }
 

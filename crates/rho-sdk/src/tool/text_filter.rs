@@ -1,12 +1,13 @@
 //! Host rewriting of the text tools produce, before the runtime keeps it.
 //!
 //! A host installs one [`ToolTextFilter`] with
-//! [`crate::RhoBuilder::tool_text_filter_shared`]. The runtime applies it to
-//! every tool call's progress, result, and error as they leave the tool, so
-//! what the filter removes never reaches history, events, hooks, or the
-//! model. Each type that carries tool text owns the walk over its own fields
-//! (`filter_text` beside its definition); this module holds the trait and
-//! the shared mechanics.
+//! [`crate::RhoBuilder::tool_text_filter_shared`]. The runtime's
+//! authorization services carry it to every call they run, child tool hosts'
+//! calls included: progress passes it as the tool sends it, and the result
+//! or error as the tool returns it, so what the filter removes never reaches
+//! history, events, hooks, or the model. Each type that carries tool text
+//! owns the walk over its own fields (`filter_text` beside its definition);
+//! this module holds the trait and the shared mechanics.
 
 use std::{borrow::Cow, fmt, sync::Arc};
 
@@ -16,11 +17,14 @@ use serde_json::Value;
 /// the host, or hands it to hooks: a host keeps values it gave tools, such as
 /// secrets, out of the conversation this way.
 ///
-/// The runtime calls it on every string of a tool's progress, output, and
-/// error: content, structured content, process streams, and presentation
-/// metadata. It sees each string whole, so a match never spans two calls.
-/// Implementors must be cheap, must not block, and must return
-/// [`Cow::Borrowed`] when nothing changes.
+/// The runtime calls it on every string of a running tool's progress,
+/// output, and error: content, structured content, process streams, and
+/// presentation metadata. It does not see what a tool's `prepare` returns
+/// (start metadata or a preparation error), which should come from the
+/// call's arguments alone. Each call sees one string, so text a tool already
+/// cut, such as a streamed tail or a bounded window, can split a match and
+/// show part of it. Implementors must be cheap, must not block, and must
+/// return [`Cow::Borrowed`] when nothing changes.
 pub trait ToolTextFilter: Send + Sync {
     /// `text` as the runtime should keep it.
     fn filter<'a>(&self, text: &'a str) -> Cow<'a, str>;

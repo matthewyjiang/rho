@@ -32,7 +32,7 @@ use rho_sdk::ProcessEnvironment;
 use crate::{
     client_variables::{self, ClientVariables},
     credential_store::{AppCredentialStore, ClientCredentialStore},
-    session_secrets::{EnvName, SecretFilter, SessionSecrets},
+    session_secrets::{EnvName, GiveRefused, SecretFilter, SecretTurn, SessionSecrets},
     session_temp_dir::SessionTempDir,
     workspace::ProjectTrusts,
 };
@@ -128,13 +128,19 @@ impl Ambient {
     }
 
     /// The environment tools' processes start with: this one without
-    /// provider credentials, so commands cannot read API keys, and with
-    /// `temp_dir` as their temp directory. This process's credential names
-    /// are the ones set when this is called.
-    fn process_environment(&self, temp_dir: Option<&SessionTempDir>) -> ProcessEnvironment {
+    /// provider credentials, so commands cannot read API keys, with
+    /// `temp_dir` as their temp directory, and with `secrets`, the session's
+    /// secrets for this turn, over all of it. This process's credential
+    /// names are the ones set when this is called.
+    fn process_environment(
+        &self,
+        temp_dir: Option<&SessionTempDir>,
+        secrets: Vec<(String, String)>,
+    ) -> ProcessEnvironment {
         match self {
-            // Only a daemon session has a temp dir of its own, and each runs
-            // in a client's variables.
+            // Only a daemon session has a temp dir of its own or secrets
+            // (`SessionEnvironment::give_secret` refuses them here), and each
+            // runs in a client's variables.
             Self::ThisProcess => {
                 ProcessEnvironment::inherit_except(rho_providers::credential_env_vars())
             }
@@ -145,6 +151,7 @@ impl Ambient {
                     .map(|(name, value)| (name.to_owned(), value.to_owned()))
                     // Later pairs win.
                     .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
+                    .chain(secrets)
                     .collect(),
             },
         }
@@ -247,7 +254,7 @@ impl SessionEnvironment {
     /// trust `ambient` grants for as long as the session is open.
     pub(crate) fn new(ambient: Ambient) -> Self {
         Self {
-            process: ambient.process_environment(None).into(),
+            process: ambient.process_environment(None, Vec::new()).into(),
             temp_dir: Arc::default(),
             project_trust: ambient.project_trusts(),
             opened_with: ambient.clone(),
@@ -265,7 +272,7 @@ impl SessionEnvironment {
         let current = self.current();
         Self {
             process: self
-                .process_environment_with(&current, /*secrets*/ Vec::new())
+                .process_environment_of(&current, /*secrets*/ Vec::new())
                 .into(),
             temp_dir: Arc::clone(&self.temp_dir),
             project_trust: self.project_trust,
@@ -282,52 +289,56 @@ impl SessionEnvironment {
     pub(crate) fn use_temp_dir(&self, temp_dir: SessionTempDir) {
         let current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
         if self.temp_dir.set(temp_dir).is_ok() {
-            self.process.replace(self.process_environment_of(&current));
+            self.process.replace(self.process_environment_now(&current));
         }
     }
 
     /// Gives every process the session starts from now until the turn ends
-    /// `value` as the variable `name` ([`crate::session_secrets`]). Refused
-    /// for a session in this process's own environment, whose processes
-    /// inherit it rather than take a list of variables: only daemon
-    /// sessions, which run in a client's, may take a secret.
+    /// `value` as the variable `name` ([`crate::session_secrets`]), when
+    /// `turn`, the turn that asked, still runs. Refused for a session in
+    /// this process's own environment, whose processes inherit it rather
+    /// than take a list of variables: only daemon sessions, which run in a
+    /// client's, may take a secret.
     pub(crate) fn give_secret(
         &self,
         name: EnvName,
         value: zeroize::Zeroizing<String>,
+        turn: SecretTurn,
     ) -> Result<(), SecretRefused> {
-        let current = self.ambient.read().unwrap_or_else(PoisonError::into_inner);
+        // Written, so a turn's end cannot rebuild the processes'
+        // environment between this give and its own.
+        let current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
         if matches!(*current, Ambient::ThisProcess) {
             return Err(SecretRefused::ThisProcess);
         }
-        self.secrets.give(name, value);
-        self.process.replace(self.process_environment_of(&current));
+        self.secrets.give(name, value, turn)?;
+        self.process.replace(self.process_environment_now(&current));
         Ok(())
     }
 
-    /// The turn that asked for the session's secrets ended: processes
-    /// started from now on run without them. Tool text keeps masking them.
-    pub(crate) fn end_turn_secrets(&self) {
-        let current = self.ambient.read().unwrap_or_else(PoisonError::into_inner);
-        if self.secrets.end_turn() {
-            self.process.replace(self.process_environment_of(&current));
-        }
+    /// Ends the session's secrets with the turn: once the returned guard
+    /// drops, however the turn ended, processes started from then on run
+    /// without them and the turn's asks take none. Tool text keeps masking
+    /// them. Only the session that asks for secrets holds one; a delegated
+    /// agent's turn shares the environment and must leave them.
+    pub(crate) fn secrets_end_with_turn(&self) -> SecretTurnEnd {
+        SecretTurnEnd(self.clone())
     }
 
-    /// The tool text filter that masks every secret given to the session.
-    pub(crate) fn secret_filter(&self) -> SecretFilter {
-        self.secrets.filter()
+    /// What the session's tools see of its secrets: the mask, and the turn
+    /// an ask names.
+    pub(crate) fn secrets_view(&self) -> SecretsView {
+        SecretsView(self.secrets.clone())
+    }
+
+    /// [`Self::process_environment_of`] with the secrets given this turn.
+    fn process_environment_now(&self, ambient: &Ambient) -> ProcessEnvironment {
+        self.process_environment_of(ambient, self.secrets.variables())
     }
 
     /// `ambient`'s process environment, with the session's temp dir when it
-    /// is there, made again if a temp cleaner removed it, and the secrets
-    /// it was given this turn.
-    fn process_environment_of(&self, ambient: &Ambient) -> ProcessEnvironment {
-        self.process_environment_with(ambient, self.secrets.variables())
-    }
-
-    /// [`Self::process_environment_of`] with `secrets` for the secrets.
-    fn process_environment_with(
+    /// is there, made again if a temp cleaner removed it, and `secrets`.
+    fn process_environment_of(
         &self,
         ambient: &Ambient,
         secrets: Vec<(String, String)>,
@@ -342,20 +353,7 @@ impl SessionEnvironment {
                 false
             }
         });
-        let environment = ambient.process_environment(temp_dir);
-        match environment {
-            ProcessEnvironment::Explicit { variables } if !secrets.is_empty() => {
-                ProcessEnvironment::Explicit {
-                    variables: variables
-                        .iter()
-                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                        // Later pairs win.
-                        .chain(secrets)
-                        .collect(),
-                }
-            }
-            environment => environment,
-        }
+        ambient.process_environment(temp_dir, secrets)
     }
 
     /// The environment of a session opened only to read what it saved: no
@@ -423,7 +421,7 @@ impl SessionEnvironment {
     /// a host first refuses an `ambient` with a [`Self::trust_mismatch`].
     pub(crate) fn replace(&self, ambient: Ambient) {
         let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
-        self.process.replace(self.process_environment_of(&ambient));
+        self.process.replace(self.process_environment_now(&ambient));
         *current = ambient;
     }
 }
@@ -433,6 +431,43 @@ impl SessionEnvironment {
 pub(crate) enum SecretRefused {
     #[error("this session's commands run in rho's own environment, which takes no secret; only a daemon session can")]
     ThisProcess,
+    #[error(transparent)]
+    Give(#[from] GiveRefused),
+}
+
+/// Ends a session's secrets with its turn when dropped (see
+/// [`SessionEnvironment::secrets_end_with_turn`]).
+pub(crate) struct SecretTurnEnd(SessionEnvironment);
+
+impl Drop for SecretTurnEnd {
+    fn drop(&mut self) {
+        let environment = &self.0;
+        let current = environment
+            .ambient
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        environment.secrets.end_turn();
+        environment
+            .process
+            .replace(environment.process_environment_now(&current));
+    }
+}
+
+/// What a session's tools see of its secrets: which turn runs now, and the
+/// filter that masks them; never a value. The default sees none.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SecretsView(SessionSecrets);
+
+impl SecretsView {
+    /// The turn running now, which a secret ask names.
+    pub(crate) fn turn(&self) -> SecretTurn {
+        self.0.turn()
+    }
+
+    /// The filter that masks every secret given to the session.
+    pub(crate) fn filter(&self) -> SecretFilter {
+        self.0.filter()
+    }
 }
 
 /// How an environment's project trust differs from a session's (see

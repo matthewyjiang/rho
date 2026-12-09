@@ -28,9 +28,9 @@ pub(super) async fn answer(
     }
     let target = session.change_inputs(|inputs| inputs.begin_secret(request))?;
     let given = match target {
-        SecretTarget::Session(name) => session
+        SecretTarget::Session { name, turn } => session
             .environment
-            .give_secret(name, Zeroizing::new(value.expose().to_owned()))
+            .give_secret(name, Zeroizing::new(value.expose().to_owned()), turn)
             .map_err(|refused| RpcError::new(ErrorCode::InvalidParams, refused.to_string())),
         SecretTarget::McpServer { server, name, .. } => {
             mcp_secrets::store(server, name, value.expose().to_owned()).await

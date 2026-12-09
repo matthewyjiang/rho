@@ -60,26 +60,46 @@ impl ToolMetadata {
 
     /// Its text, filtered: summaries, URLs, the diff, file contents, notices,
     /// and the command line. Paths, assets, and the host terminal's id stay.
-    pub(crate) fn filter_text(mut self, filter: &TextFilter) -> Self {
-        self.command_summary = self.command_summary.map(|text| filter.string(text));
-        self.urls = self
-            .urls
-            .into_iter()
-            .map(|url| filter.string(url))
-            .collect();
-        self.diff = self.diff.map(|text| filter.string(text));
-        if let Some(extras) = self.extras.as_deref_mut() {
-            extras.file_changes = std::mem::take(&mut extras.file_changes)
-                .into_iter()
-                .map(|change| change.filter_text(filter))
-                .collect();
-            extras.presentation_notices = std::mem::take(&mut extras.presentation_notices)
-                .into_iter()
-                .map(|notice| filter.string(notice))
-                .collect();
-            extras.command_line = extras.command_line.take().map(|text| filter.string(text));
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        // Destructured whole, so a field added later must say whether its
+        // text is filtered.
+        let Self {
+            operation,
+            affected_paths,
+            command_summary,
+            urls,
+            diff,
+            assets,
+            extras,
+        } = self;
+        Self {
+            operation,
+            affected_paths,
+            command_summary: command_summary.map(|text| filter.string(text)),
+            urls: urls.into_iter().map(|url| filter.string(url)).collect(),
+            diff: diff.map(|text| filter.string(text)),
+            assets,
+            extras: extras.map(|extras| {
+                let MetadataExtras {
+                    file_changes,
+                    presentation_notices,
+                    command_line,
+                    host_terminal,
+                } = *extras;
+                Box::new(MetadataExtras {
+                    file_changes: file_changes
+                        .into_iter()
+                        .map(|change| change.filter_text(filter))
+                        .collect(),
+                    presentation_notices: presentation_notices
+                        .into_iter()
+                        .map(|notice| filter.string(notice))
+                        .collect(),
+                    command_line: command_line.map(|text| filter.string(text)),
+                    host_terminal,
+                })
+            }),
         }
-        self
     }
 
     fn extras_mut(&mut self) -> &mut MetadataExtras {
@@ -213,17 +233,30 @@ struct OutputExtras {
 
 impl ToolOutput {
     /// Every string it holds, filtered; images stay as they are.
-    pub(crate) fn filter_text(mut self, filter: &TextFilter) -> Self {
-        self.content = filter.string(self.content);
-        self.metadata = self.metadata.filter_text(filter);
-        if let Some(extras) = self.extras.as_deref_mut() {
-            extras.structured = extras.structured.take().map(|value| filter.json(value));
-            extras.process = extras
-                .process
-                .take()
-                .map(|process| process.filter_text(filter));
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self {
+            content,
+            metadata,
+            images,
+            failure,
+            extras,
+        } = self;
+        Self {
+            content: filter.string(content),
+            metadata: metadata.filter_text(filter),
+            images,
+            failure,
+            extras: extras.map(|extras| {
+                let OutputExtras {
+                    structured,
+                    process,
+                } = *extras;
+                Box::new(OutputExtras {
+                    structured: structured.map(|value| filter.json(value)),
+                    process: process.map(|process| process.filter_text(filter)),
+                })
+            }),
         }
-        self
     }
 
     pub fn text(content: impl Into<String>) -> Self {
@@ -333,10 +366,19 @@ pub struct ProcessResult {
 
 impl ProcessResult {
     /// Its streams, filtered.
-    pub(crate) fn filter_text(mut self, filter: &TextFilter) -> Self {
-        self.stdout = filter.string(self.stdout);
-        self.stderr = filter.string(self.stderr);
-        self
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self {
+            exit_code,
+            stdout,
+            stderr,
+            truncated,
+        } = self;
+        Self {
+            exit_code,
+            stdout: filter.string(stdout),
+            stderr: filter.string(stderr),
+            truncated,
+        }
     }
 
     /// `exit_code` is `None` when the process ended without one, for example
@@ -397,9 +439,12 @@ pub struct ToolError {
 
 impl ToolError {
     /// Its message, filtered.
-    pub(crate) fn filter_text(mut self, filter: &TextFilter) -> Self {
-        self.message = filter.string(self.message);
-        self
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self { kind, message } = self;
+        Self {
+            kind,
+            message: filter.string(message),
+        }
     }
 
     pub fn new(kind: ToolErrorKind, message: impl Into<String>) -> Self {

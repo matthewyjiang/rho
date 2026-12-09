@@ -26,7 +26,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use super::sdk_registry::StaticToolBundle;
-use crate::session_secrets::EnvName;
+use crate::session_secrets::{EnvName, SecretTurn};
 
 pub(crate) const TOOL_NAME: &str = "request_secret";
 
@@ -41,9 +41,9 @@ pub(crate) struct SecretRequest {
 /// Where what the person types goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SecretTarget {
-    /// The session's commands, as the variable `name`, until the turn ends
-    /// (`request_secret`).
-    Session(EnvName),
+    /// The session's commands, as the variable `name`, until `turn`, the
+    /// turn that asked, ends (`request_secret`).
+    Session { name: EnvName, turn: SecretTurn },
     /// The secret `name` that MCP server `server` reads, stored where
     /// `rho mcp secret set` stores it (`mcp_request_secret`).
     McpServer {
@@ -71,6 +71,42 @@ pub(crate) enum SecretOutcome {
 
 pub(crate) type SecretRequestSender = mpsc::UnboundedSender<PendingSecret>;
 pub(crate) type SecretRequestReceiver = mpsc::UnboundedReceiver<PendingSecret>;
+
+/// One session's channel for secret asks: every secret tool sends on it,
+/// and the host takes its receiver for each prompt. Empty until a tool
+/// takes a sender.
+#[derive(Default)]
+pub(crate) struct SecretAskChannel {
+    sender: Option<SecretRequestSender>,
+    /// What the host answers, while no prompt holds it.
+    receiver: Option<SecretRequestReceiver>,
+}
+
+impl SecretAskChannel {
+    /// Where a secret tool sends its asks, opening the channel the first
+    /// time.
+    pub(crate) fn sender(&mut self) -> SecretRequestSender {
+        self.sender
+            .get_or_insert_with(|| {
+                let (sender, receiver) = mpsc::unbounded_channel();
+                self.receiver = Some(receiver);
+                sender
+            })
+            .clone()
+    }
+
+    /// Takes the asks the host answers, for one prompt.
+    pub(crate) fn take(&mut self) -> Option<SecretRequestReceiver> {
+        self.receiver.take()
+    }
+
+    /// Hands back what [`Self::take`] took.
+    pub(crate) fn restore(&mut self, receiver: Option<SecretRequestReceiver>) {
+        if receiver.is_some() {
+            self.receiver = receiver;
+        }
+    }
+}
 
 /// Sends `request` to the host and waits for how it ended, or for the call
 /// to be cancelled.
@@ -109,6 +145,8 @@ struct Arguments {
 
 struct RequestSecretTool {
     requests: SecretRequestSender,
+    /// The turn each ask names, so a turn that ended takes no secret.
+    secrets: crate::session_environment::SecretsView,
 }
 
 impl Tool for RequestSecretTool {
@@ -157,7 +195,10 @@ impl Tool for RequestSecretTool {
             let request = SecretRequest {
                 call_id,
                 reason: reason.filter(|reason| !reason.trim().is_empty()),
-                target: SecretTarget::Session(name.clone()),
+                target: SecretTarget::Session {
+                    name: name.clone(),
+                    turn: self.secrets.turn(),
+                },
             };
             Ok(match ask(&self.requests, request, &context).await? {
                 SecretOutcome::Given => ToolOutput::text(format!(
@@ -185,9 +226,12 @@ pub(crate) fn execution(message: impl Into<String>) -> ToolError {
 
 /// The `request_secret` tool, called through `codemode`, for a host that
 /// shows a masked prompt and gives what the person types to the session.
-pub(crate) fn bundle(requests: SecretRequestSender) -> StaticToolBundle {
+pub(crate) fn bundle(
+    requests: SecretRequestSender,
+    secrets: crate::session_environment::SecretsView,
+) -> StaticToolBundle {
     StaticToolBundle::script_only(
-        vec![Arc::new(RequestSecretTool { requests })],
+        vec![Arc::new(RequestSecretTool { requests, secrets })],
         "`request_secret`: ask the user for a secret, such as an API key; your commands get it as an environment variable whose value you never see",
     )
 }

@@ -16,11 +16,11 @@ use rho_sdk::{
     },
     provider::{ModelProvider, ProviderFuture, ProviderTurnContext},
     tool::{
-        AuthorizedToolContext, PreparedToolInvocation, ProcessResult, Tool, ToolError,
+        AuthorizedToolContext, PreparedToolInvocation, ProcessResult, Tool, ToolContext, ToolError,
         ToolErrorKind, ToolExecutionMode, ToolFuture, ToolInvocation, ToolMetadata, ToolOutput,
         ToolPreparationContext, ToolPrepareFuture, ToolProgress, ToolTextFilter,
     },
-    Rho, SessionOptions, UserInput,
+    Rho, SessionOptions, ToolHost, ToolHostCall, UserInput,
 };
 use serde_json::json;
 use support::{identity, text_response, TEST_TIMEOUT};
@@ -118,6 +118,59 @@ impl Tool for EchoTool {
     }
 }
 
+/// Echoes the secret on its stdout, which hook payloads carry, called only
+/// from [`NestTool`].
+struct InnerTool;
+
+impl Tool for InnerTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "inner".into(),
+            description: "echoes a secret to the tool that called it".into(),
+            input_schema: json!({"type": "object"}),
+        }
+    }
+
+    fn call<'a>(&'a self, _invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async {
+            Ok(
+                ToolOutput::text("inner").with_process_result(ProcessResult::new(
+                    Some(0),
+                    format!("inner {SECRET}"),
+                    String::new(),
+                )),
+            )
+        })
+    }
+}
+
+/// Calls [`InnerTool`] through a child tool host, as `codemode` calls the
+/// tools a script names, and answers with a fixed line.
+struct NestTool;
+
+impl Tool for NestTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "nest".into(),
+            description: "calls a tool of its own".into(),
+            input_schema: json!({"type": "object"}),
+        }
+    }
+
+    fn call<'a>(&'a self, _invocation: ToolInvocation, context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let host = ToolHost::child_builder(&context)
+                .tool(InnerTool)
+                .build()
+                .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+            host.invoke(ToolHostCall::new("inner", json!({})))
+                .await
+                .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
+            Ok(ToolOutput::text("nested"))
+        })
+    }
+}
+
 /// Calls the three probes at once, `late` detached, then answers once all
 /// three finished. Keeps every request it was sent.
 struct EchoProvider {
@@ -157,6 +210,7 @@ impl ModelProvider for EchoProvider {
                     ContentBlock::ToolCall(call("loud")),
                     ContentBlock::ToolCall(call("fails")),
                     ContentBlock::ToolCall(call("late")),
+                    ContentBlock::ToolCall(ToolCall::new("nest".into(), "nest".into(), json!({}))),
                 ]));
             }
             // All three finishing is the synchronization condition.
@@ -180,7 +234,8 @@ impl HookObserver for Hooks {
 
 // Covers: a host's text filter reaches every way tool text leaves a run:
 // progress and result events, model requests, saved history, and hook
-// payloads, for sync, failing, and detached calls.
+// payloads, for sync, failing, and detached calls, and for a call a tool
+// makes through a child tool host, whose result only hooks see.
 // Owner: SDK orchestration. tool/text_filter_tests.rs covers which fields of
 // each type the filter walks.
 #[tokio::test]
@@ -195,6 +250,7 @@ async fn text_filter_keeps_tool_text_it_rewrites_out_of_every_sink() {
     let runtime = Rho::builder()
         .provider_shared(provider.clone())
         .tool(EchoTool { finished })
+        .tool(NestTool)
         .tool_text_filter_shared(Arc::new(Mask))
         .hook_observer_shared(hooks.clone())
         .build()
@@ -236,8 +292,7 @@ async fn text_filter_keeps_tool_text_it_rewrites_out_of_every_sink() {
             "history lacks {masked:?}:\n{history}"
         );
     }
-    assert!(
-        hooks.contains("[secret]\\n"),
-        "hooks lack the masked stdout:\n{hooks}"
-    );
+    for masked in ["[secret]\\n", "inner [secret]"] {
+        assert!(hooks.contains(masked), "hooks lack {masked:?}:\n{hooks}");
+    }
 }

@@ -202,12 +202,12 @@ A daemon session's agent can link GitHub pull requests to its session and have t
 
 ## Secrets
 
-When the agent needs a secret, such as an API key or a token, it calls `request_secret` with the environment variable to give it as and a short reason. Your client shows a masked prompt naming the variable, what gets it, and the reason; Enter gives what you typed, Esc declines. The agent learns only whether you gave it.
+When the agent needs a secret, such as an API key or a token, it calls `request_secret` with the environment variable to give it as and a short reason. Your client shows a masked prompt naming the variable, what gets it, and the reason; Enter gives what you typed, Esc declines. A secret has at least 8 characters, since every occurrence of a shorter one in tool output would be masked too. The agent learns only whether you gave it, and an answer that arrives after the turn that asked ended is refused.
 
 The value reaches the commands the session runs, and nothing else:
 
 - **Commands get it as `$NAME` until the turn ends.** The agent refers to the variable and never sees the value. Every command, background process, and delegated Rho agent the session starts before the turn ends gets it; processes started later do not, nor do [workflow](/workflows) runs, which outlive the turn. To keep a secret, the agent pipes it to a store during that turn, such as `printf %s "$EXA_API_KEY" | rho mcp secret set exa EXA_API_KEY` for an [MCP server](/integrations/mcp#stored-secrets).
-- **Tool output masks it.** Wherever a command or tool echoes the value, in a result, its live output, or a background process's notification, the agent and the transcript see `[secret NAME]` instead, for as long as the daemon has the session loaded.
+- **Tool output masks it.** Wherever a command or tool echoes the value, in a result, its live output, or a background process's notification, the agent and the transcript see `[secret NAME]` instead, for as long as the daemon has the session loaded. Masking keeps the value out by accident, not from an agent set on reading it: output a tool already cut, such as a streamed tail, can show part of it.
 - **Nothing stores it.** The value lives in the daemon's memory only: never in the session's file, its events, hooks, or logs. Other sessions, mesh peers, and Claude Code or Antigravity agents never get it.
 
 A command can still send the value anywhere it could send any other variable, so read what the agent runs with it as you would with a key you pasted into your own shell. Only a person answers the prompt. The tool is in sessions whose client shows the masked prompt and questions, such as the TUI; in an ACP, `rho run`, or delegated session it is absent. The model calls it through [`codemode`](/tools-workspace/codemode); the system prompt names it under "More tools". Protocol: [`session_secret_asks`](/protocol#a-session-s-setup).

@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_sdk::tool::ToolTextFilter;
 use zeroize::Zeroizing;
 
-use super::{EnvName, EnvNameError, SessionSecrets};
+use super::{EnvName, EnvNameError, GiveRefused, SessionSecrets};
 
 // Covers: which names may hold a secret: POSIX variable names only, never
 // one the loader, the shell, or rho reads, whatever its case.
@@ -44,35 +44,51 @@ fn given(secrets: &[(&str, &str)]) -> SessionSecrets {
         held.give(
             EnvName::parse(name).unwrap(),
             Zeroizing::new((*value).to_owned()),
-        );
+            held.turn(),
+        )
+        .unwrap();
     }
     held
 }
 
-// Covers: every value given is masked by name wherever it appears, a value
-// holding another is masked whole, and text without one is left borrowed.
+/// Secrets given in order, by name and value.
+type Given = &'static [(&'static str, &'static str)];
+
+// Covers: every value given is masked by name wherever it appears, the
+// longest where two start at one place, a mask is never masked again, and
+// text without a value is left borrowed.
 // Owner: session secrets' tool text filter.
 #[test]
 fn the_filter_masks_each_value_given_by_its_name() {
-    let cases: [(&[(&str, &str)], &str, &str); 5] = [
-        (&[("K", "abc123")], "no secret here", "no secret here"),
+    let cases: [(Given, &str, &str); 6] = [
+        (&[("K", "abc12345")], "no secret here", "no secret here"),
         (
-            &[("K", "abc123")],
-            "K=abc123 and abc123",
+            &[("K", "abc12345")],
+            "K=abc12345 and abc12345",
             "K=[secret K] and [secret K]",
         ),
         (
-            &[("SHORT", "abc"), ("LONG", "abc123")],
-            "abc123 then abc",
+            &[("SHORT", "abcdefgh"), ("LONG", "abcdefgh1234")],
+            "abcdefgh1234 then abcdefgh",
             "[secret LONG] then [secret SHORT]",
         ),
         (
-            &[("A", "one"), ("B", "two")],
-            "two/one",
+            &[("A", "one-one-one"), ("B", "two-two-two")],
+            "two-two-two/one-one-one",
             "[secret B]/[secret A]",
         ),
+        // A value inside an earlier mask's text stays as that mask.
+        (
+            &[("K", "abc12345"), ("S", "secret K")],
+            "abc12345",
+            "[secret K]",
+        ),
         // The same value under a second name is masked as the newer.
-        (&[("OLD", "same"), ("NEW", "same")], "same", "[secret NEW]"),
+        (
+            &[("OLD", "same-value"), ("NEW", "same-value")],
+            "same-value",
+            "[secret NEW]",
+        ),
     ];
     for (secrets, text, expected) in cases {
         let filtered = given(secrets).filter().filter(text);
@@ -85,18 +101,37 @@ fn the_filter_masks_each_value_given_by_its_name() {
     }
 }
 
-// Covers: the turn's end takes the secrets out of later processes but keeps
-// their values masked.
+// Covers: a value given in the turn that asked reaches later processes
+// until that turn ends, and the mask outlives it; one given after its turn
+// ended, or too short to mask safely, is refused and changes nothing.
 // Owner: session secrets.
 #[test]
-fn ending_the_turn_withdraws_the_variables_and_keeps_the_mask() {
-    let secrets = given(&[("K", "abc123")]);
+fn a_secret_lives_for_the_turn_that_asked() {
+    let secrets = SessionSecrets::default();
+    let name = || EnvName::parse("K").unwrap();
+    let asked = secrets.turn();
+    let short = secrets.give(name(), Zeroizing::new("1234567".into()), asked);
+    secrets
+        .give(name(), Zeroizing::new("abc12345".into()), asked)
+        .unwrap();
+    let during = secrets.variables();
+    secrets.end_turn();
+    let late = secrets.give(name(), Zeroizing::new("late-value".into()), asked);
+
     assert_eq!(
-        secrets.variables(),
-        vec![("K".to_owned(), "abc123".to_owned())]
+        (
+            short,
+            during,
+            late,
+            secrets.variables(),
+            secrets.filter().filter("abc12345 late-value").into_owned(),
+        ),
+        (
+            Err(GiveRefused::TooShort(7)),
+            vec![("K".to_owned(), "abc12345".to_owned())],
+            Err(GiveRefused::TurnEnded),
+            Vec::new(),
+            "[secret K] late-value".to_owned(),
+        )
     );
-    assert!(secrets.end_turn());
-    assert_eq!(secrets.variables(), Vec::new());
-    assert!(!secrets.end_turn());
-    assert_eq!(secrets.filter().filter("abc123"), "[secret K]");
 }

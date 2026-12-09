@@ -20,10 +20,21 @@ pub struct ToolFileChange {
 
 impl ToolFileChange {
     /// Its contents, filtered; paths stay.
-    pub(crate) fn filter_text(mut self, filter: &super::text_filter::TextFilter) -> Self {
-        self.old_text = self.old_text.map(|text| filter.shared(text));
-        self.new_text = filter.shared(self.new_text);
-        self
+    pub(crate) fn filter_text(self, filter: &super::text_filter::TextFilter) -> Self {
+        let Self {
+            path,
+            old_text,
+            new_text,
+            deleted,
+            moved_from,
+        } = self;
+        Self {
+            path,
+            old_text: old_text.map(|text| filter.shared(text)),
+            new_text: filter.shared(new_text),
+            deleted,
+            moved_from,
+        }
     }
 
     /// A newly created file. Its original contents are absent, not empty.

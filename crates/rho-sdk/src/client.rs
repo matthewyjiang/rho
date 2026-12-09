@@ -394,8 +394,10 @@ impl RhoBuilder {
         self
     }
 
-    /// Rewrites the text every tool call produces, its progress, output and
-    /// error, before the runtime records it, emits it, or hands it to hooks.
+    /// Rewrites the text every tool call produces while it runs, its
+    /// progress, output and error, before the runtime records it, emits it,
+    /// or hands it to hooks. Calls a tool makes through
+    /// [`crate::ToolHost::child_builder`] pass it too.
     ///
     /// Without one, tool text is kept as the tool returned it.
     pub fn tool_text_filter_shared(mut self, filter: Arc<dyn crate::tool::ToolTextFilter>) -> Self {

@@ -24,7 +24,7 @@ use crate::{
 /// server's.
 pub(super) fn secret(request: &SecretRequest) -> Ask {
     match &request.target {
-        SecretTarget::Session(name) => {
+        SecretTarget::Session { name, .. } => {
             Ask::SessionSecret(SessionSecretAsk::new(name.as_str(), request.reason.clone()))
         }
         SecretTarget::McpServer {
