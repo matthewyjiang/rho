@@ -494,25 +494,31 @@ fn a_receipt_runs_once_its_notice_is_delivered() {
     }
 }
 
-// Covers: a turn hears from a session once a boundary of it delivered that
-// session's notice, not when the notice was only taken or was put back,
-// and the next turn hears from nobody until it takes one. A miss counts a
-// prompt as a reply to a session the turn never heard from, refusing it
-// for the peer conversation budget, or lets a reply go uncounted.
+// Covers: a turn hears from a session once a boundary of it offered that
+// session's notice to a run that acts on it before its commit, or delivered
+// it, and still after a batch so offered is put back, as its run ended; not
+// when the notice was only taken, or put back unoffered; and the next turn
+// hears from nobody until it takes one. A miss counts a prompt as a reply
+// to a session the turn never heard from, refusing it for the peer
+// conversation budget, or lets a reply go uncounted (#2410).
 // Owner: peer inbox, whom a turn heard from.
 #[test]
-fn a_turn_hears_from_the_sessions_whose_notices_it_was_delivered() {
+fn a_turn_hears_from_the_sessions_whose_notices_it_was_offered_or_delivered() {
     #[derive(Clone, Copy, Debug)]
     enum Delivery {
         Take,
+        Offer,
         Restore,
         Commit,
         TurnBegan,
     }
-    use Delivery::{Commit, Restore, Take, TurnBegan};
+    use Delivery::{Commit, Offer, Restore, Take, TurnBegan};
     let cases = [
         (vec![Take], false),
         (vec![Take, Restore], false),
+        (vec![Take, Offer], true),
+        (vec![Take, Offer, Restore], true),
+        (vec![Take, Offer, Commit, TurnBegan], false),
         (vec![Take, Commit], true),
         (vec![Take, Restore, Take, Commit], true),
         (vec![Take, Commit, TurnBegan], false),
@@ -531,6 +537,7 @@ fn a_turn_hears_from_the_sessions_whose_notices_it_was_delivered() {
         for step in steps {
             match step {
                 Take => batch = inbox.take(),
+                Offer => inbox.offered(&batch),
                 Restore => inbox.restore(&batch),
                 Commit => inbox.commit(&mut batch),
                 TurnBegan => inbox.turn_began(),

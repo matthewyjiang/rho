@@ -92,8 +92,8 @@ struct State {
     /// The prompts registered whose turn has yet to start: the prompted
     /// session and the prompt's idempotency key.
     registered: HashSet<(Addressed, IdempotencyKey)>,
-    /// The sessions whose notices the session's turn under way took (see
-    /// [`PeerInbox::heard_from`]).
+    /// The sessions whose notices the session's turn under way was offered
+    /// or delivered (see [`PeerInbox::heard_from`]).
     heard: HashSet<Addressed>,
 }
 
@@ -367,14 +367,26 @@ impl PeerInbox {
     /// this inbox and its run applied: the turn heard from each session the
     /// batch tells of, and the batch's receipts run.
     pub(crate) fn commit(&self, batch: &mut PeerBatch) {
-        self.state()
-            .heard
-            .extend(batch.notices.iter().map(|notice| notice.session.clone()));
+        self.offered(batch);
         batch.commit();
     }
 
-    /// Whether the session's turn under way took a notice of `session`, one
-    /// way it hears from `session` (see `daemon_host::sessions::peer_hops`).
+    /// The session's turn offers `batch`, which a boundary of it took from
+    /// this inbox, to a run that acts on it as soon as it accepts it, before
+    /// its host learns so and commits it, as an SDK run does (see
+    /// `session_runtime::delegation`): the turn hears from each session the
+    /// batch tells of from now on, since the run may reply before the commit
+    /// (#2410). A run that never accepts it has ended, and the next turn
+    /// starts over.
+    pub(crate) fn offered(&self, batch: &PeerBatch) {
+        self.state()
+            .heard
+            .extend(batch.notices.iter().map(|notice| notice.session.clone()));
+    }
+
+    /// Whether the session's turn under way was offered or delivered a
+    /// notice of `session`, one way it hears from `session` (see
+    /// `daemon_host::sessions::peer_hops`).
     pub(crate) fn heard_from(&self, session: &Addressed) -> bool {
         self.state().heard.contains(session)
     }

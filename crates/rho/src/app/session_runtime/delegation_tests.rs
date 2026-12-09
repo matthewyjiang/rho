@@ -539,6 +539,37 @@ async fn rejected_boundary_restores_terminal_results() {
     );
 }
 
+// Covers: a turn hears from a started session as its boundary offers that
+// session's notice to the run, before the host learns the run accepted it:
+// the run goes on at once and may reply to that session before the host
+// commits the delivery. A miss lets that reply go uncounted by the peer
+// conversation budget (#2410).
+// Owner: shared CLI/daemon delivery receipts.
+#[tokio::test]
+async fn a_started_sessions_notice_is_heard_once_offered() {
+    let mut fixture = Fixture::new().await;
+    let request = fixture.final_boundary().await;
+    fixture.peers.expect_for_tests("started").tell_ended(
+        /*title*/ None,
+        PeerTurnEnd::Cancelled,
+        Receipt::new(|| {}),
+    );
+
+    let heard = {
+        let mut responding = std::pin::pin!(fixture.host.respond(request));
+        // The first poll offers the notice and waits for the run's receipt,
+        // which this single-threaded runtime cannot give it before the next
+        // await: nothing is committed yet.
+        assert!(futures_util::poll!(&mut responding).is_pending());
+        fixture.peers.heard_from(&here("started"))
+    };
+    fixture.run.cancel();
+    while fixture.run.next_event().await.is_some() {}
+    let _ = fixture.run.outcome().await;
+
+    assert!(heard, "the offered notice's session was not heard from");
+}
+
 // Covers: started sessions' notices a boundary reserved and then put back
 // come before those that arrived while it held them, in the order they
 // first came, and a newer notice of a session that arrived meanwhile

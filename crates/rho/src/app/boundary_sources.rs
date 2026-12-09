@@ -132,6 +132,23 @@ impl Reserved {
         }
     }
 
+    /// The input that offers the results goes to a run that acts on them
+    /// as soon as it accepts them, before its host learns so and commits
+    /// them ([`Self::commit`]). A started session's notice counts from now
+    /// as heard by the turn (see [`PeerInbox::offered`]); every other result
+    /// waits for the commit.
+    pub(crate) fn offered(&self) {
+        match self {
+            Self::Peers(inbox, notices) => inbox.offered(notices),
+            Self::Subagents(..)
+            | Self::Workflows(..)
+            | Self::Processes(..)
+            | Self::Surfaces(..)
+            | Self::PullRequests(..)
+            | Self::Answers(..) => {}
+        }
+    }
+
     /// The run applied the input that offered the results: they are
     /// delivered. Pull request news is also removed from disk now, and only
     /// now, so a crash before this delivers it again rather than never.
