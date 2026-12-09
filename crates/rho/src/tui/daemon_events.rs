@@ -30,17 +30,19 @@ use std::{
 
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
-    CompactionStatus, CompactionTrigger, ContentBlock, InputRequest, InputRequestId, JobState,
-    LoginId, LoginOutcome, LoginPrompt, MessageId, MessageOrigin, PlanEntry, PlanStatus, Replay,
-    RetryReason, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId, ToolCallUpdate,
-    ToolContent, ToolStatus, TurnId, TurnOutcome,
+    ContentBlock, InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt,
+    MessageId, MessageOrigin, PlanEntry, PlanStatus, Replay, RetryReason, SessionEvent, SessionId,
+    SteerId, ToolCallId as WireCallId, ToolCallUpdate, ToolContent, ToolStatus, TurnId,
+    TurnOutcome,
 };
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
 
 use super::{
     activity::ProviderRetryHint,
-    compaction_display::{CompactionDisplayFacts, CompactionUiOutcome},
+    compaction_display::CompactionUiOutcome,
+    daemon_compaction::DaemonCompactions,
     daemon_inputs::{AnswerRefusal, OpenInputs},
+    handoff_display::HandoffUiEnd,
     sent_message::user_view,
     StreamKind,
 };
@@ -142,6 +144,19 @@ pub(super) enum DaemonView {
     /// shows, and the status line is left alone.
     CompactionEnded {
         outcome: CompactionUiOutcome,
+        replayed: bool,
+    },
+    /// A handoff started: its card opens, naming where the session goes.
+    /// `command` when a `/handoff` prompt started it, so the turn is the
+    /// handoff, as a `/compact` turn is its compaction.
+    HandoffStarted {
+        handoff: Box<rho_protocol::ContextHandoff>,
+        command: bool,
+    },
+    /// The handoff under way ended as `end` says, `replayed` as a
+    /// compaction's end is.
+    HandoffEnded {
+        end: HandoffUiEnd,
         replayed: bool,
     },
     /// The turn a `/compact` prompt started is over, live or replayed:
@@ -322,6 +337,7 @@ pub(super) struct DaemonEvents {
     /// Why a turn failed, which that turn's `failed` job state shows.
     failure: Option<(TurnId, String)>,
     compact_turn: CompactTurn,
+    compactions: DaemonCompactions,
     /// Where the replay under way ends, as its attach answered: the job's
     /// state, and the turn it is of. `None` once the replay is over.
     replay_end: Option<(JobState, Option<TurnId>)>,
@@ -463,6 +479,9 @@ impl DaemonEvents {
                         .map(DaemonView::SteerApplied),
                 );
                 let text = user_text(&content);
+                if steer.is_none() {
+                    self.compactions.prompted(&text);
+                }
                 if !text.is_empty() {
                     views.push(user_view(text, origin.as_ref()));
                 }
@@ -491,11 +510,19 @@ impl DaemonEvents {
                 },
                 DaemonView::Spend(cost_usd_micros),
             ],
-            SessionEvent::Compaction { status, .. } => {
-                let views = compaction(status, self.replay_end.is_some());
-                if matches!(views[..], [DaemonView::CompactionStarted { command: true }]) {
-                    self.compact_turn = CompactTurn::UnderWay;
-                }
+            SessionEvent::Compaction { id, status } => {
+                let views = self
+                    .compactions
+                    .status(id, status, self.replay_end.is_some());
+                self.note_command_turn(&views);
+                views
+            }
+            SessionEvent::Handoff {
+                compaction,
+                handoff,
+            } => {
+                let views = self.compactions.handoff(compaction, *handoff);
+                self.note_command_turn(&views);
                 views
             }
             SessionEvent::ResponseDiscarded => {
@@ -531,6 +558,7 @@ impl DaemonEvents {
             }
             SessionEvent::Notice { text } => vec![DaemonView::Notice(text)],
             SessionEvent::TurnEnded { turn, outcome } => {
+                self.compactions.turn_ended();
                 let views = self.turn_ended(turn, outcome, missing_reply);
                 self.end_messages();
                 views
@@ -636,6 +664,17 @@ impl DaemonEvents {
             SessionEvent::Browser { .. } => Vec::new(),
             // `Unknown`, or an event a newer daemon sends.
             _ => Vec::new(),
+        }
+    }
+
+    /// Notes a `/compact` or `/handoff` turn starting among `views`.
+    fn note_command_turn(&mut self, views: &[DaemonView]) {
+        if matches!(
+            views,
+            [DaemonView::CompactionStarted { command: true }
+                | DaemonView::HandoffStarted { command: true, .. }]
+        ) {
+            self.compact_turn = CompactTurn::UnderWay;
         }
     }
 
@@ -853,28 +892,6 @@ fn todo_list(entries: &[PlanEntry]) -> Option<TodoList> {
         })
         .collect();
     (!todos.is_empty()).then_some(TodoList { todos })
-}
-
-/// The compaction card and status line for `status`, `replayed` or live.
-fn compaction(status: CompactionStatus, replayed: bool) -> Vec<DaemonView> {
-    let outcome = match status {
-        CompactionStatus::Started { trigger } => {
-            return vec![DaemonView::CompactionStarted {
-                command: trigger == Some(CompactionTrigger::Command),
-            }]
-        }
-        CompactionStatus::Completed { counts } => {
-            CompactionUiOutcome::from_facts(CompactionDisplayFacts::from_wire(counts))
-        }
-        CompactionStatus::Cancelled => CompactionUiOutcome::Cancelled,
-        CompactionStatus::Failed { error } => CompactionUiOutcome::failed(error),
-        // `Unknown`, or a status a newer daemon sends: every status but
-        // `started` ends the compaction.
-        _ => CompactionUiOutcome::Unchanged {
-            detail: "compaction ended".into(),
-        },
-    };
-    vec![DaemonView::CompactionEnded { outcome, replayed }]
 }
 
 /// The hint for a retry for `reason`, which reads as the SDK reason it came

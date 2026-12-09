@@ -30,6 +30,7 @@ impl CommandContext {
             | CommandId::Init
             | CommandId::Help
             | CommandId::Compact
+            | CommandId::Handoff
             | CommandId::Copy
             | CommandId::Skills
             | CommandId::Theme

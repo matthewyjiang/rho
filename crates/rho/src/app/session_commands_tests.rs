@@ -12,6 +12,7 @@ use crate::app::{session_runtime::AgentTask, workflow_cli::discover::WorkflowLau
 const ALL: CommandSet = CommandSet {
     built_ins: &[
         BuiltInCommand::Compact,
+        BuiltInCommand::Handoff,
         BuiltInCommand::Init,
         BuiltInCommand::CreateAgent,
     ],
@@ -29,6 +30,7 @@ enum Resolved {
         skills: Vec<String>,
     },
     Compact(Option<String>),
+    Handoff(Option<String>),
     Workflow {
         file: String,
         inputs: serde_json::Value,
@@ -57,6 +59,7 @@ async fn resolved(text: &str, scope: &CommandScope<'_>, commands: CommandSet) ->
                 .collect(),
         },
         Ok(PromptCommand::Compact { instructions }) => Resolved::Compact(instructions),
+        Ok(PromptCommand::Handoff { instructions }) => Resolved::Handoff(instructions),
         Ok(PromptCommand::StartWorkflow(WorkflowLaunch::Source(start))) => Resolved::Workflow {
             file: start.workflow.relative_path,
             inputs: json!(start.inputs),
@@ -110,6 +113,12 @@ async fn resolve_routes_prompts_to_commands() {
             "compact with instructions",
             "/compact keep the API notes",
             Resolved::Compact(Some("keep the API notes".into())),
+        ),
+        ("handoff", "/handoff", Resolved::Handoff(None)),
+        (
+            "handoff with a focus",
+            "/handoff the failing migration",
+            Resolved::Handoff(Some("the failing migration".into())),
         ),
         (
             "init",

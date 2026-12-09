@@ -8,16 +8,18 @@ use std::time::Instant;
 
 use super::{
     activity::ActivityPhase,
+    compaction_display::compaction_call_id,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
     event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
+    handoff_display,
     program_status::ProgramStatus,
     settings_screen::SettingsUpdate,
     App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
 };
 use rho_protocol::display::Presentation;
 
-/// A turn of the followed daemon session that a `/compact` prompt started:
-/// the turn is the compaction, and shows as one.
+/// A turn of the followed daemon session that a `/compact` or `/handoff`
+/// prompt started: the turn is the compaction, and shows as one.
 #[derive(Default)]
 pub(super) struct DaemonCompactTurn {
     /// How its compaction ended, as the status line says it; the turn rests
@@ -143,6 +145,43 @@ impl App {
                     }
                     self.handle_agent_event(compact_started_event(), terminal)?;
                     self.set_status("compacting context");
+                }
+                DaemonView::HandoffStarted { handoff, command } => {
+                    if command {
+                        self.begin_daemon_compact_turn();
+                    }
+                    self.handle_agent_event(
+                        ViewModelEvent::ToolStarted {
+                            call_id: compaction_call_id(),
+                            card: handoff_display::running_card(&handoff),
+                        },
+                        terminal,
+                    )?;
+                    self.turn.set_activity_phase(ActivityPhase::HandingOff);
+                    self.set_status(handoff_display::running_status(&handoff));
+                }
+                DaemonView::HandoffEnded { end, replayed } => {
+                    let status = end.status_label();
+                    // The model the session runs on, which a handoff that
+                    // did not complete leaves it on.
+                    let still_on = self.daemon_options.as_ref().map(|options| {
+                        let model = &options.model.current;
+                        rho_providers::provider::model_reference(&model.provider, &model.model)
+                    });
+                    self.handle_agent_event(
+                        ViewModelEvent::ToolFinished {
+                            call_id: compaction_call_id(),
+                            presentation: end.presentation(still_on.as_deref()),
+                            image_asset: None,
+                        },
+                        terminal,
+                    )?;
+                    if !replayed {
+                        self.set_status(status);
+                    }
+                    if let Some(turn) = &mut self.daemon_compact_turn {
+                        turn.rest_status = Some(status);
+                    }
                 }
                 DaemonView::CompactTurnOver => self.daemon_compact_turn = None,
                 DaemonView::CompactionEnded { outcome, replayed } => {

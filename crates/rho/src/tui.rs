@@ -44,6 +44,7 @@ mod copy_interaction;
 // The TUI as a daemon client (#1667).
 mod daemon_answers;
 mod daemon_asks;
+mod daemon_compaction;
 mod daemon_events;
 mod daemon_gate;
 mod daemon_inputs;
@@ -81,6 +82,7 @@ mod file_picker;
 mod first_run;
 mod frame_context;
 mod frame_scheduler;
+mod handoff_display;
 mod line_editor;
 mod line_editor_view;
 mod panel_overlay;

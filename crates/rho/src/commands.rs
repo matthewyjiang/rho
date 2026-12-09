@@ -26,6 +26,7 @@ pub enum CommandId {
     Init,
     Help,
     Compact,
+    Handoff,
     Copy,
     Skills,
     Theme,
@@ -354,6 +355,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         usage: "/fast [on|off]",
         description: "toggle faster responses at a higher rate",
         argument_choices: FAST_ARGUMENT_CHOICES,
+    },
+    CommandSpec {
+        id: CommandId::Handoff,
+        name: "handoff",
+        usage: "/handoff [focus]",
+        description: "start over from a full summary on the current model, optionally saying what to focus on",
+        argument_choices: &[],
     },
     CommandSpec {
         id: CommandId::Help,

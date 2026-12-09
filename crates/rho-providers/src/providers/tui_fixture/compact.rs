@@ -32,21 +32,42 @@ fn history_contains_user_text(request: &ModelRequest<'_>, needle: &str) -> bool 
     })
 }
 
-/// A summary request, a handoff's among them, that stays in flight until
-/// the scenario cancels it, for a conversation that holds
-/// `fixture summary until cancel`.
-pub(super) async fn summary_until_cancel(
+/// Workspace-relative marker that releases a summary request held by
+/// `fixture summary until release`. Mirrored in
+/// `crates/rho-tui-pty/src/scenarios/fixture_release.rs`.
+const SUMMARY_RELEASE_MARKER: &str = ".rho-fixture-release-summary";
+
+/// A summary request, a handoff's among them, for a conversation that holds
+/// one of these: `fixture summary until cancel` stays in flight until the
+/// scenario cancels it, `fixture summary until release` until it writes
+/// [`SUMMARY_RELEASE_MARKER`], then is answered as any summary is, and
+/// `fixture summary fails` fails at once, as a provider that refuses it.
+pub(super) async fn held_summary(
     request: &ModelRequest<'_>,
 ) -> Option<Result<rho_sdk::model::ModelResponse, ProviderError>> {
-    if !super::response_scenarios::is_compaction_request(request)
-        || !history_contains_user_text(request, "fixture summary until cancel")
-    {
+    if !super::response_scenarios::is_compaction_request(request) {
         return None;
     }
-    request.cancellation.cancelled().await;
-    Some(Err(ProviderError::interrupted(
-        "fixture provider cancelled",
-    )))
+    if history_contains_user_text(request, "fixture summary until cancel") {
+        request.cancellation.cancelled().await;
+        return Some(Err(ProviderError::interrupted(
+            "fixture provider cancelled",
+        )));
+    }
+    if history_contains_user_text(request, "fixture summary until release") {
+        return wait_for_release_or_cancel(SUMMARY_RELEASE_MARKER, &request.cancellation)
+            .await
+            .err()
+            .map(Err);
+    }
+    if history_contains_user_text(request, "fixture summary fails") {
+        return Some(Err(ProviderError::new(
+            ProviderErrorKind::Unavailable,
+            "fixture summary refused",
+            Retryability::Permanent,
+        )));
+    }
+    None
 }
 
 pub(super) fn native_compact(request: ModelRequest<'_>) -> Option<NativeCompactionFuture<'_>> {

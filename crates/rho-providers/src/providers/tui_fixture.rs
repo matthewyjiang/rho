@@ -105,7 +105,7 @@ impl ModelProvider for TuiFixtureProvider {
                 messages: &messages,
                 ..request
             };
-            if let Some(response) = compact::summary_until_cancel(&request).await {
+            if let Some(response) = compact::held_summary(&request).await {
                 return response;
             }
             fixture_response(&request)
@@ -151,7 +151,7 @@ async fn fixture_stream(
     request: ModelRequest<'_>,
     events: ProviderEventSender,
 ) -> Result<ModelResponse, ProviderError> {
-    if let Some(response) = compact::summary_until_cancel(&request).await {
+    if let Some(response) = compact::held_summary(&request).await {
         return response;
     }
     let prompt = last_user_text(&request).unwrap_or_default();

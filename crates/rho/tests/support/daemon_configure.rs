@@ -133,7 +133,7 @@ async fn a_change_reaches_attached_clients_and_the_next_turn() {
         .partition(|name| name.starts_with("agent:"));
     assert_eq!(
         built_ins,
-        ["compact", "create-agent", "init"],
+        ["compact", "create-agent", "handoff", "init"],
         "agents: {agents:?}"
     );
     assert!(!agents.is_empty(), "the menu lists the workspace's agents");

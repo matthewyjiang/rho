@@ -131,15 +131,22 @@ pub(super) fn running_card() -> ToolCard {
 
 /// Finished compaction card driven only by available facts.
 pub(super) fn completed_card(facts: CompactionDisplayFacts) -> ToolCard {
-    let mut card = ToolCard::new(
+    ToolCard::new(
         ToolCardStatus::Ok,
         ToolFamily::Default,
         ToolHeader::call("compact", None),
-    );
+    )
+    .with_facts(completed_facts(facts))
+}
 
+/// What a finished compaction did, as card facts: tokens and messages
+/// before and after, and its cost when priced. The handoff card shows the
+/// same.
+pub(super) fn completed_facts(facts: CompactionDisplayFacts) -> Vec<ToolFact> {
+    let mut lines = Vec::new();
     let has_token_signal = facts.previous_tokens > 0 || facts.current_tokens > 0;
     if has_token_signal {
-        card.push_fact(ToolFact::Meta {
+        lines.push(ToolFact::Meta {
             text: token_summary_line(facts),
         });
     }
@@ -150,18 +157,17 @@ pub(super) fn completed_card(facts: CompactionDisplayFacts) -> ToolCard {
         || facts.previous_messages != facts.current_messages
         || facts.previous_messages > 0
     {
-        card.push_fact(ToolFact::Meta {
+        lines.push(ToolFact::Meta {
             text: message_summary_line(facts),
         });
     }
 
     if let Some(cost) = facts.cost_usd_micros.filter(|cost| *cost > 0) {
-        card.push_fact(ToolFact::Meta {
+        lines.push(ToolFact::Meta {
             text: format!("cost {}", format_usd(cost)),
         });
     }
-
-    card
+    lines
 }
 
 /// Failed compact card.

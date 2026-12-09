@@ -22,7 +22,7 @@ const SIZE: crate::pty::PtySize = crate::pty::PtySize {
 const HANDED_OFF_PROMPT: &str = "prompt after the handoff";
 const CANCELLED_PROMPT: &str = "prompt whose handoff is cancelled";
 /// The fixture holds a summary request for a conversation that has this
-/// until it is cancelled (`tui_fixture::compact::summary_until_cancel`).
+/// until it is cancelled (`tui_fixture::compact::held_summary`).
 const SUMMARY_UNTIL_CANCEL: &str = "fixture summary until cancel";
 
 /// Starts a session that sends `prompt`, then rewrites its saved answer as
@@ -108,7 +108,8 @@ pub(super) fn run_handoff_gate(
             harness.submit_text(HANDED_OFF_PROMPT)?;
             harness.wait_for_text(&format!("fixture response: {HANDED_OFF_PROMPT}"), STREAM)?;
             // The handoff's compaction card, above the prompt it ran for.
-            harness.assert_screen_contains("✓ compact")?;
+            harness
+                .assert_screen_contains("✓ handoff anthropic/claude-fable-5 → openai/gpt-5.5")?;
             Ok(())
         })?;
 
@@ -116,7 +117,7 @@ pub(super) fn run_handoff_gate(
         resumed(runner, &home, &session_id, |harness| {
             harness.set_phase("tui_follows_the_handoff");
             harness.submit_text(CANCELLED_PROMPT)?;
-            harness.wait_for_text("compacting context", SETTLE)?;
+            harness.wait_for_text("writing the summary…", SETTLE)?;
             harness.set_phase("esc_cancels_the_handoff");
             harness.inject_key(&Key::Esc)?;
             // The handoff's card ends cancelled, and the composer is free.

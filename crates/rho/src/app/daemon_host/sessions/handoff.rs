@@ -4,14 +4,21 @@
 //! again, now with its summary, before a completion.
 //!
 //! A `model` change runs one before it switches (`configure_handoff.rs`),
-//! and every turn checks before its first request that the session's model
+//! every turn checks before its first request that the session's model
 //! reads all of the history ([`before_turn`]), so no turn starts on history
-//! its model would be sent only part of.
+//! its model would be sent only part of, and `/handoff` runs one to the
+//! session's own model ([`command`]).
+
+use rho_protocol as wire;
+use rho_sdk::UserInput;
 
 use super::{turn::DaemonView, LoadedSession};
 use crate::app::{
     session_events::CompactionEnd,
-    session_runtime::{PlannedHandoff, PromptScope, SessionRuntime, UnsavedCompaction},
+    session_runtime::{
+        CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SessionRuntime,
+        UnsavedCompaction,
+    },
 };
 use crate::{config::Config, display_transcript::side_label};
 
@@ -38,13 +45,14 @@ impl NotHandedOff {
 
 /// Runs `planned` within `prompt`, telling the session's clients as it
 /// goes, and saves what it compacted to the transcript a reset replays.
+/// Returns the context before and after it.
 pub(super) async fn run(
     session: &LoadedSession,
     runtime: &mut SessionRuntime,
     prompt: &PromptScope,
     planned: PlannedHandoff,
     config: &Config,
-) -> Result<(), NotHandedOff> {
+) -> Result<wire::CompactionCounts, NotHandedOff> {
     let handoff = planned.handoff().clone();
     let started = session.live().handoff_started(handoff.clone());
     session.feed.publish(started);
@@ -53,7 +61,7 @@ pub(super) async fn run(
     if let (Ok(Some(_)), Some(keep)) = (&result, &session.cache_warm) {
         keep.prefix_rewritten();
     }
-    let (end, refusal) = match result {
+    let (end, done) = match result {
         Ok(Some(ref saved)) => (
             CompactionEnd::HandedOff {
                 outcome: &saved.outcome,
@@ -61,27 +69,24 @@ pub(super) async fn run(
                 // lacks the summary, is only a fallback.
                 handoff: saved.handoff.clone().unwrap_or_else(|| handoff.clone()),
             },
-            None,
+            Ok(crate::compaction::outcome_counts(&saved.outcome)),
         ),
-        Ok(None) => (CompactionEnd::Cancelled, Some(NotHandedOff::Cancelled)),
+        Ok(None) => (CompactionEnd::Cancelled, Err(NotHandedOff::Cancelled)),
         Err(error) => {
             let shown = super::turn::client_error(session, runtime, &error).message;
             (
                 CompactionEnd::Failed(shown.clone()),
-                Some(NotHandedOff::Failed { error, shown }),
+                Err(NotHandedOff::Failed { error, shown }),
             )
         }
     };
     let ended = session.live().compaction_ended(end);
     let ended = super::cost::priced(ended, &session.id).await;
     session.feed.publish(ended);
-    match refusal {
-        None => {
-            super::turn::save_transcript(session, runtime);
-            Ok(())
-        }
-        Some(why) => Err(why),
+    if done.is_ok() {
+        super::turn::save_transcript(session, runtime);
     }
+    done
 }
 
 /// Whether a turn may send its first request, once [`before_turn`] ran.
@@ -118,12 +123,65 @@ pub(super) async fn before_turn(
     view.accepted();
     let to = side_label(&planned.handoff().to);
     match run(&view.session, runtime, prompt, planned, config).await {
-        Ok(()) => Ok(Gate::Open),
+        Ok(_) => Ok(Gate::Open),
         Err(NotHandedOff::Cancelled) => Ok(Gate::Cancelled),
         Err(NotHandedOff::Failed { error, .. }) => Err(error.context(format!(
             "could not hand off to {to}; the prompt was not sent"
         ))),
     }
+}
+
+/// Runs `/handoff` within `prompt`: the session's model starts over from a
+/// full summary, with no verbatim tail, `instructions` saying what it
+/// should focus on. Clients see the command, `display`, then the handoff as
+/// a model switch shows one, then what it did as an agent message, which
+/// the turn answers with too. Neither message is saved, as for `/compact`:
+/// a reload replays the handoff alone. With nothing to hand off, as right
+/// after a handoff, the prompt is refused before it begins.
+pub(super) async fn command(
+    runtime: &mut SessionRuntime,
+    view: &mut DaemonView,
+    prompt: &PromptScope,
+    display: &UserInput,
+    instructions: Option<String>,
+    config: &Config,
+) -> anyhow::Result<super::turn::Ran> {
+    let planned = match runtime.restart_handoff(instructions, config).await {
+        Ok(Some(planned)) => planned,
+        Ok(None) => anyhow::bail!(CommandRejected(
+            "could not hand off: nothing to hand off yet".into()
+        )),
+        Err(UnsavedCompaction) => anyhow::bail!(super::turn::UNSAVED_COMPACTION),
+    };
+    let to = side_label(&planned.handoff().to);
+    let shown = [view
+        .session
+        .live()
+        .shown_prompt(display, &InsertedMessage::Unreplayed)];
+    view.inserted(&shown);
+    view.session.feed.publish(shown);
+    // Nothing refuses the command from here on; the prompt's request need
+    // not wait for the summary.
+    view.began();
+    let counts = match run(&view.session, runtime, prompt, planned, config).await {
+        Ok(counts) => counts,
+        Err(NotHandedOff::Cancelled) => return Ok(super::turn::Ran::Cancelled),
+        // A failure's error reaches clients again, redacted, in the turn's
+        // end.
+        Err(NotHandedOff::Failed { error, .. }) => {
+            return Err(error.context(format!("could not hand off to {to}")))
+        }
+    };
+    let text = crate::compaction::handoff_summary(&to, &counts);
+    let reply = view
+        .session
+        .live()
+        .shown_reply(&InsertedMessage::Unreplayed, text.clone());
+    view.session.feed.publish([reply]);
+    Ok(super::turn::Ran::Completed(wire::TurnOutcome::Answered {
+        text,
+        stop: wire::AnswerStop::Command,
+    }))
 }
 
 #[cfg(test)]

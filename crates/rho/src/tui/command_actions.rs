@@ -140,6 +140,7 @@ impl App {
             | CommandId::Codemode
             | CommandId::Init
             | CommandId::Compact
+            | CommandId::Handoff
             | CommandId::CreateAgent => {
                 unreachable!("command_route sends /{} to the daemon", invocation.name)
             }
