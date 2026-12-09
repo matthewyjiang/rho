@@ -171,12 +171,12 @@ impl Sandbox {
     ) -> (Child, Client) {
         // Outside every session's workspace, as a service manager starts it,
         // so nothing a session runs can lean on the daemon's own directory.
-        let daemon = command
+        command
             .current_dir(self.isolated.rho_home())
             .args(["daemon", "run"])
-            .args(args)
-            .spawn()
-            .unwrap();
+            .args(args);
+        own_process_group(&mut command);
+        let daemon = command.spawn().unwrap();
         // A daemon killed earlier left its socket file behind, so wait for
         // one that answers rather than one that exists.
         let client = self
@@ -3625,4 +3625,17 @@ pub(super) fn plain_canonical(path: &Path) -> PathBuf {
             .expect("a canonical path on a drive"),
     );
     path
+}
+
+/// Starts `command`, a `rho daemon run`, in a process group of its own, as
+/// rho starts a daemon a client needs. A signal to the test's group, as a
+/// stopped or timed-out test run sends, then leaves the daemon to its
+/// sandbox's owner lock (`RHO_TEST_OWNER_LOCK`): it stops gracefully once
+/// the test is gone and ends the tool processes its sessions started, which
+/// a kill would orphan.
+pub(super) fn own_process_group(command: &mut Command) {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    let _ = command;
 }

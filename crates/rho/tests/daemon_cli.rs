@@ -34,8 +34,8 @@ use std::{
     fs::File,
     io::{BufRead, BufReader},
     panic::AssertUnwindSafe,
-    path::{Path, PathBuf},
-    process::{Output, Stdio},
+    path::PathBuf,
+    process::{Child, Output, Stdio},
     time::{Duration, Instant},
 };
 
@@ -286,11 +286,9 @@ async fn daemon_lifecycle_through_the_cli() {
         "status, stop, and attach never spawn"
     );
 
-    let mut daemon = sandbox
-        .rho("fixed")
-        .args(["daemon", "run"])
-        .spawn()
-        .unwrap();
+    let mut daemon = sandbox.rho("fixed");
+    sessions::own_process_group(daemon.args(["daemon", "run"]));
+    let mut daemon = daemon.spawn().unwrap();
     let socket = sandbox
         .poll_until("the daemon socket", async || {
             sandbox.isolated.daemon_socket()
@@ -600,9 +598,20 @@ fn a_dropped_sandbox_stops_the_daemon_a_client_started() {
 /// starts, so [`a_test_that_is_killed`] runs only there.
 const KILLED_TEST: &str = "RHO_DAEMON_CLI_KILLED_TEST";
 
-/// What [`a_test_that_is_killed`] prints before its sandbox's root, once a
-/// client in it started the daemon.
-const KILLED_TEST_ROOT: &str = "killed test sandbox: ";
+/// What [`a_test_that_is_killed`] prints, followed by its daemon's pid and
+/// its sandbox's root, once a client in it started the daemon.
+const KILLED_TEST_SANDBOX: &str = "killed test sandbox: ";
+
+/// A test process that is killed, and reaped, when this drops, so a test
+/// that fails early never leaves it, or the daemon it owns, running.
+struct KilledOnDrop(Child);
+
+impl Drop for KilledOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 // Covers: a test process that dies without unwinding, as a killed or
 // timed-out test run's does, still leaves no daemon running: its sandbox
@@ -611,56 +620,62 @@ const KILLED_TEST_ROOT: &str = "killed test sandbox: ";
 // Owner: daemon test sandbox teardown (process).
 #[test]
 fn a_killed_test_leaves_no_daemon_running() {
-    let mut test = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "a_test_that_is_killed",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env(KILLED_TEST, "1")
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let root = BufReader::new(test.stdout.take().unwrap())
+    let mut test = KilledOnDrop(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "a_test_that_is_killed",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(KILLED_TEST, "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    // Anywhere on a line: a single-threaded libtest prints the test's name
+    // on the line its output starts.
+    let (pid, root) = BufReader::new(test.0.stdout.take().unwrap())
         .lines()
         .map_while(Result::ok)
-        .find_map(|line| line.strip_prefix(KILLED_TEST_ROOT).map(PathBuf::from));
-    let Some(root) = root else {
-        test.kill().unwrap();
-        panic!(
-            "the killed test exited before its daemon ran: {:?}",
-            test.wait()
-        );
-    };
-    let rho_home = root.join("home/.rho");
+        .find_map(|line| {
+            let (_, sandbox) = line.split_once(KILLED_TEST_SANDBOX)?;
+            let (pid, root) = sandbox.split_once(' ')?;
+            Some((pid.parse::<u32>().ok()?, PathBuf::from(root)))
+        })
+        .expect("the killed test names its daemon before it exits");
     // Whether a shared lock is granted, which the daemon's exclusive one
     // refuses until it exits.
-    let lock = File::open(rho_home.join("daemon/daemon.lock")).unwrap();
+    let lock = File::open(root.join("home/.rho/daemon/daemon.lock")).unwrap();
     let free = || fs2::FileExt::try_lock_shared(&lock).is_ok();
-    assert!(!free(), "the daemon holds its lock");
+    let held = !free();
 
-    test.kill().unwrap();
-    test.wait().unwrap();
+    drop(test);
     let started = Instant::now();
     while !free() && started.elapsed() < sessions::DEADLINE {
-        std::thread::sleep(Duration::from_millis(20));
+        // The interval the harness polls the same lock at
+        // (`DAEMON_POLL_INTERVAL` in `rho-tui-pty`).
+        std::thread::sleep(Duration::from_millis(10));
     }
 
     let released = free();
     if !released {
         // The daemon must not outlive a failed test either.
-        kill(daemon_pid(&rho_home));
+        kill(pid);
     }
     drop(lock);
     // The killed test never deleted it. Best effort, as its own teardown is.
     let _ = std::fs::remove_dir_all(&root);
-    assert!(released, "the daemon still holds its lock");
+    assert_eq!(
+        (held, released),
+        (true, true),
+        "whether the daemon (pid {pid}) held its lock before the kill, and let go after"
+    );
 }
 
 /// The test process [`a_killed_test_leaves_no_daemon_running`] kills: a
-/// client in its sandbox starts the daemon, it prints the sandbox's root,
-/// and it waits to be killed.
+/// client in its sandbox starts the daemon, it names that daemon and the
+/// sandbox, and it waits to be killed.
 #[test]
 #[ignore = "a_killed_test_leaves_no_daemon_running runs it, in a process it kills"]
 fn a_test_that_is_killed() {
@@ -678,18 +693,14 @@ fn a_test_that_is_killed() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
-    println!("{KILLED_TEST_ROOT}{}", sandbox.isolated.path().display());
+    let pid = sandbox.isolated.daemon_pid().expect("the daemon's record");
+    println!(
+        "{KILLED_TEST_SANDBOX}{pid} {}",
+        sandbox.isolated.path().display()
+    );
     loop {
         std::thread::park();
     }
-}
-
-/// The pid in the daemon record of `rho_home`.
-fn daemon_pid(rho_home: &Path) -> u32 {
-    let record: Value =
-        serde_json::from_slice(&std::fs::read(rho_home.join("daemon/daemon.json")).unwrap())
-            .unwrap();
-    record["pid"].as_u64().unwrap().try_into().unwrap()
 }
 
 /// Ends process `pid` at once.

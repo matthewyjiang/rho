@@ -405,15 +405,10 @@ async fn run_foreground(
     });
     // A test sandbox's daemon stops with the test, however the test ended.
     #[cfg(debug_assertions)]
-    if let Some(gone) = daemon::test_owner::gone() {
+    daemon::test_owner::stop_when_gone({
         let host = Arc::clone(&host);
-        tokio::spawn(async move {
-            if gone.await.is_ok() {
-                tracing::info!("the test that owns this daemon's home ended; shutting down");
-                host.begin_stop();
-            }
-        });
-    }
+        move || host.begin_stop()
+    });
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop`, `rho daemon restart`, an upgrade, or a signal: the turns'
     // drain budget runs from then, not from when the requests in flight

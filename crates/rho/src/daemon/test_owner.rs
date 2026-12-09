@@ -10,7 +10,7 @@
 //! so the lock is what tells its daemon, and each daemon that re-executes
 //! in place, that nobody will stop it.
 
-use std::fs::File;
+use std::{fs::File, io};
 
 use tokio::sync::oneshot;
 
@@ -18,27 +18,49 @@ use tokio::sync::oneshot;
 /// by `rho-tui-pty`'s `IsolatedHome`, which cannot name this constant.
 pub(crate) const VARIABLE: &str = "RHO_TEST_OWNER_LOCK";
 
-/// Resolves once the test named in [`VARIABLE`] is gone; `None` when this
-/// daemon has no owning test.
+/// Calls `stop` on the runtime once the test named in [`VARIABLE`] is gone;
+/// does nothing when this daemon has no owning test.
 ///
-/// A lock file that cannot be opened is gone with its sandbox, and so is
-/// the test that made it.
-pub(crate) fn gone() -> Option<oneshot::Receiver<()>> {
-    let lock = std::env::var_os(VARIABLE)?;
-    let (gone, receiver) = oneshot::channel();
+/// A lock file that cannot be opened or locked is gone with its sandbox,
+/// and so is the test that made it: a sandbox daemon errs on stopping.
+pub(crate) fn stop_when_gone(stop: impl FnOnce() + Send + 'static) {
+    let Some(lock) = std::env::var_os(VARIABLE) else {
+        return;
+    };
+    let (gone, released) = oneshot::channel();
     // A thread of its own rather than `spawn_blocking`: it blocks for the
     // daemon's whole life, and the runtime's shutdown waits for blocking
     // tasks, while a process exits without waiting for its threads.
-    std::thread::Builder::new()
+    let watching = std::thread::Builder::new()
         .name("rho-test-owner".to_owned())
         .spawn(move || {
-            // Granted only once the test's exclusive lock is released.
-            let _ = File::open(&lock).and_then(|file| fs2::FileExt::lock_shared(&file));
-            let _ = gone.send(());
-        })
-        .inspect_err(|error| {
-            tracing::warn!(%error, "could not watch for the end of the test that owns this daemon");
-        })
-        .ok()?;
-    Some(receiver)
+            let _ = gone.send(File::open(&lock).and_then(|file| wait_for_shared_lock(&file)));
+        });
+    if let Err(error) = watching {
+        tracing::warn!(%error, "could not watch for the end of the test that owns this daemon");
+        return;
+    }
+    tokio::spawn(async move {
+        // A watcher that panicked tells nothing.
+        let Ok(released) = released.await else {
+            return;
+        };
+        if let Err(error) = released {
+            tracing::debug!(%error, "could not wait on the owning test's lock");
+        }
+        tracing::info!("the test that owns this daemon's home ended; shutting down");
+        stop();
+    });
+}
+
+/// Blocks until `file`'s shared lock is granted, which the test's exclusive
+/// one refuses while the test runs. A signal that interrupts the wait is
+/// not the test ending.
+fn wait_for_shared_lock(file: &File) -> io::Result<()> {
+    loop {
+        match fs2::FileExt::lock_shared(file) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            locked => return locked,
+        }
+    }
 }
