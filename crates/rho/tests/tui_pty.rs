@@ -56,19 +56,12 @@ fn assert_pass(name: &str) {
     );
 }
 
-// Covers: confirmation rejection/failure parks remaining queued follow-ups.
-// Owner: interactive turn orchestration (PTY).
-#[test]
-fn send_confirm_handoff() {
-    assert_pass("daemon_send_confirm_handoff");
-}
-
-// Covers: resuming a session that needs a context handoff under Auto with no
-// classifier model opens the handoff, then the classifier gate.
+// Covers: a resumed session whose history its model cannot read hands off
+// before the first prompt's turn, which the TUI follows and Esc cancels.
 // Owner: interactive TUI (PTY).
 #[test]
-fn auto_permission_mode_recovered_handoff() {
-    assert_pass("daemon_auto_permission_mode_recovered_handoff");
+fn daemon_handoff_gate() {
+    assert_pass("daemon_handoff_gate");
 }
 
 // Covers: review a long plan and preserve approval feedback in model history.

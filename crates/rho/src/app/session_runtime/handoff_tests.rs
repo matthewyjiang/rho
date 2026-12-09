@@ -37,11 +37,13 @@ async fn a_handoff_saved_before_its_switch_reopens_on_the_new_model() {
     let switch = runtime.switch_to_provider_for_tests(Arc::new(incoming), &config);
 
     let planned = runtime
-        .planned_handoff(&switch)
+        .planned_handoff(&switch, &config)
+        .await
         .unwrap()
         .expect("a reply to hand off");
+    let prompt = runtime.begin_change();
     runtime
-        .hand_off(planned, &config)
+        .hand_off(&prompt, planned, &config)
         .await
         .unwrap()
         .expect("the handoff completes");

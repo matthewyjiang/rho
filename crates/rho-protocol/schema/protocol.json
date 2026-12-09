@@ -19195,7 +19195,7 @@
       "type": "object"
     },
     "SessionProviderContextReport": {
-      "description": "The provider-native context blocks in the session's conversation that\nits model cannot be sent, because another model produced them. A\nfrontend asks before a resume or a prompt sends the conversation\nwithout them.",
+      "description": "The provider-native context blocks in the session's conversation that\nits model cannot be sent, because another model produced them. A\nfrontend asks before a resume or a prompt sends the conversation\nwithout them. A daemon that hands such history off before every turn\nalways answers it empty.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove SessionReport::ProviderContext, SessionProviderContextReport and ProviderContextBlockId; the turn-start handoff keeps the report empty.",
       "properties": {
         "can_compact": {
           "description": "Whether compacting would summarize any of the conversation first.\nCompacting does not make native blocks sendable.",
@@ -19481,7 +19481,7 @@
         },
         {
           "const": "provider_context",
-          "description": "The provider-native context in the session's conversation that its\nmodel cannot be sent, the model that produced it, and whether\ncompacting could summarize the conversation first.",
+          "description": "The provider-native context in the session's conversation that its\nmodel cannot be sent, the model that produced it, and whether\ncompacting could summarize the conversation first. A daemon that\nhands off such history before every turn answers it empty.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove SessionReport::ProviderContext, SessionProviderContextReport and ProviderContextBlockId; the turn-start handoff keeps the report empty.\n\nClients that predate the turn-start handoff still ask for it, so a\nminor release keeps answering it.",
           "type": "string"
         }
       ]

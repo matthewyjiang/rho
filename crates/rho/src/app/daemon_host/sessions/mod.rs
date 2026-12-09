@@ -104,6 +104,9 @@ mod errors;
 mod feed;
 mod fork;
 mod grant;
+mod handoff;
+#[cfg(test)]
+mod handoff_test_support;
 mod held_context;
 mod held_questions;
 mod history;

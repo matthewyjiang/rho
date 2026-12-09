@@ -32,6 +32,8 @@ mod daemon_context;
 mod daemon_detach;
 mod daemon_doctor;
 #[cfg(unix)]
+mod daemon_handoff_gate;
+#[cfg(unix)]
 mod daemon_jobs_view;
 #[cfg(unix)]
 mod daemon_lazy_session;
@@ -114,8 +116,6 @@ mod resume_delete;
 mod resume_scrollback;
 mod run_events;
 mod runtime_info;
-#[cfg(unix)]
-mod send_confirm;
 mod sessions_control;
 mod sessions_hub;
 mod sessions_tool;
@@ -417,12 +417,9 @@ const ALL_SCENARIOS: &[Scenario] = &[
     )
     .with_setup(setup_auto_without_classifier)
     .with_env(OPENAI_KEY_ENV),
-    // Custom multi-process scenario: see config::run_auto_recovered_handoff.
+    // Custom multi-process scenario: see daemon_handoff_gate::run_handoff_gate.
     #[cfg(unix)]
-    config::AUTO_RECOVERED_HANDOFF_SCENARIO,
-    // Custom multi-process scenario: see send_confirm::run_send_confirm_handoff.
-    #[cfg(unix)]
-    send_confirm::SCENARIO,
+    daemon_handoff_gate::SCENARIO,
     codemode_stream::CODEMODE_CARD_SCENARIO,
     codemode_stream::CODEMODE_LARGE_SCRIPT_SCENARIO,
     Scenario::new(

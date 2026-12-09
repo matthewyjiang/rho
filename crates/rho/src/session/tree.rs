@@ -636,11 +636,15 @@ impl SessionTree {
     /// The latest handoff on the active branch, which says what runs the
     /// session's turns from it on; `None` when no handoff there.
     pub(super) fn latest_handoff(&self) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
-        Ok(self
-            .active_path()?
-            .into_iter()
-            .rev()
-            .find_map(|node| node.compaction_facts()?.handoff.as_ref()))
+        Ok(latest_handoff_on(self.active_path()?))
+    }
+
+    /// As [`Self::latest_handoff`], for the conversation at `target_id`.
+    pub(crate) fn latest_handoff_at(
+        &self,
+        target_id: &NodeId,
+    ) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
+        Ok(latest_handoff_on(self.path_to(target_id)?))
     }
 
     /// Row encoding for nodes in this file. The header version fixes it, so
@@ -933,4 +937,11 @@ impl SessionTree {
             (None, Some(_)) => anyhow::bail!("materialized state exists without an active leaf"),
         }
     }
+}
+
+/// The latest handoff among `path`'s nodes, root first.
+fn latest_handoff_on(path: Vec<&RestoredNode>) -> Option<&rho_protocol::ContextHandoff> {
+    path.into_iter()
+        .rev()
+        .find_map(|node| node.compaction_facts()?.handoff.as_ref())
 }

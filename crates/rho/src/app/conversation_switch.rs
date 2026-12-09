@@ -9,11 +9,7 @@ use std::sync::Arc;
 
 use rho_providers::model::{ReasoningCapabilities, ReasoningRequestSource, ReasoningResolution};
 use rho_providers::reasoning::ReasoningLevel;
-use rho_sdk::{
-    model::{handoff::HandoffReport, Message},
-    provider::ModelProvider,
-    Error, Session,
-};
+use rho_sdk::{model::Message, provider::ModelProvider, Error, Session};
 
 use super::runtime_builder::{build_compaction, CompactionSetup};
 use crate::{
@@ -67,9 +63,7 @@ pub(crate) struct ConversationSwitch<'a> {
     pub(crate) diagnostics: crate::diagnostics::RuntimeDiagnostics,
 }
 
-pub(crate) fn apply_conversation_switch(
-    switch: ConversationSwitch<'_>,
-) -> Result<HandoffReport, Error> {
+pub(crate) fn apply_conversation_switch(switch: ConversationSwitch<'_>) -> Result<(), Error> {
     let previous_provider = Arc::clone(&switch.previous_provider);
     let previous_reasoning = switch.session.reasoning_level();
     let previous_prompt_model = PromptModel::from_sdk_identity(&previous_provider.identity());
@@ -83,16 +77,15 @@ pub(crate) fn apply_conversation_switch(
     let previous_history = switch.session.history();
 
     switch.session.set_reasoning_level(switch.new_reasoning)?;
-    let report = match switch
+    // What the new provider omits is the host's to hand off first (see
+    // `session_runtime/handoff.rs`), so the report is not needed here.
+    if let Err(error) = switch
         .session
         .replace_provider(Arc::clone(&switch.new_provider))
     {
-        Ok(report) => report,
-        Err(error) => {
-            let _ = switch.session.set_reasoning_level(previous_reasoning);
-            return Err(error);
-        }
-    };
+        let _ = switch.session.set_reasoning_level(previous_reasoning);
+        return Err(error);
+    }
 
     if let Err(error) = refresh_session_compaction(&switch) {
         return Err(restore_after_failed_step(
@@ -139,7 +132,7 @@ pub(crate) fn apply_conversation_switch(
             switch.auth,
         );
     }
-    Ok(report)
+    Ok(())
 }
 
 /// Replace the assembled leading prompt without accumulating model overlays or

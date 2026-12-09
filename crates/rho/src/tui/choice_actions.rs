@@ -39,13 +39,6 @@ impl App {
                     | InlineChoicePending::ClaudeCodeLogout => {
                         self.set_status(self.busy_status_label());
                     }
-                    InlineChoicePending::ContextHandoff(pending) => {
-                        self.resolve_context_handoff(None, *pending, terminal)
-                            .await?;
-                    }
-                    InlineChoicePending::ConfirmSend(pending) => {
-                        self.resolve_send_confirm(None, *pending, terminal).await?;
-                    }
                     InlineChoicePending::DeleteSession { .. }
                     | InlineChoicePending::DeleteDirectorySessions { .. }
                     | InlineChoicePending::CleanupMissingSessionDirectories { .. } => {
@@ -93,19 +86,13 @@ impl App {
 
     /// Confirms the open inline choice with `value`, as Enter does, then
     /// closes it and runs its pending action. Keys and pointer double clicks
-    /// share this. `false` when nothing resolved: no inline choice is open, or
-    /// the focused option requires full visibility and the disclosure is
-    /// clipped (the choice stays open with a status explaining why).
+    /// share this. `false` when nothing resolved: no inline choice is open.
     pub(super) async fn resolve_inline_choice(
         &mut self,
         value: String,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
-        let requires_full_visibility = match self.input_ui.composer() {
-            ComposerMode::InlineChoice(modal) => modal.choice.selected_requires_full_visibility(),
-            _ => return Ok(false),
-        };
-        if requires_full_visibility && !self.inline_choice_fully_visible(terminal) {
+        if !matches!(self.input_ui.composer(), ComposerMode::InlineChoice(_)) {
             return Ok(false);
         }
         let ComposerMode::InlineChoice(modal) = self.input_ui.take_composer() else {
@@ -119,14 +106,6 @@ impl App {
                     self.input_ui.set_composer(ComposerMode::Picker(*parent));
                 }
                 self.submit_credential_store_choice(modal.choice, next, terminal)
-                    .await?;
-            }
-            InlineChoicePending::ContextHandoff(pending) => {
-                self.resolve_context_handoff(Some(&value), *pending, terminal)
-                    .await?;
-            }
-            InlineChoicePending::ConfirmSend(pending) => {
-                self.resolve_send_confirm(Some(&value), *pending, terminal)
                     .await?;
             }
             InlineChoicePending::ClaudeCodeLogin => {
@@ -178,21 +157,5 @@ impl App {
             }
         }
         Ok(true)
-    }
-
-    /// Submission must not bypass a disclosure clipped by the terminal viewport.
-    fn inline_choice_fully_visible(&mut self, terminal: &DefaultTerminal) -> bool {
-        let Ok(size) = terminal.size() else {
-            self.set_status("could not check choice visibility; resize the terminal or Esc cancel");
-            return false;
-        };
-        let frame = self.frame_context(ratatui::layout::Rect::new(0, 0, size.width, size.height));
-        let needed = frame.composer.lines.len();
-        let visible = usize::from(frame.layout.composer.height);
-        if frame.layout.composer_start != 0 || visible < needed {
-            self.set_status(format!("enlarge terminal to review choice: disclosure needs {needed} rows, {visible} visible; Esc cancel"));
-            return false;
-        }
-        true
     }
 }

@@ -568,9 +568,11 @@ impl Change {
                 return match runtime.select_node(&node, config).await {
                     Ok(()) => Ok(Applied::Restarted),
                     Err(SelectNodeError::Change(error)) => Err(setting_error(error)),
-                    Err(error @ (SelectNodeError::Unsaved | SelectNodeError::UnknownNode(_))) => {
-                        Err(invalid(error.to_string()))
-                    }
+                    Err(
+                        error @ (SelectNodeError::Unsaved
+                        | SelectNodeError::UnknownNode(_)
+                        | SelectNodeError::OtherRuntime(_)),
+                    ) => Err(invalid(error.to_string())),
                 };
             }
             Self::RewindWorkspace { checkpoint, tip } => {

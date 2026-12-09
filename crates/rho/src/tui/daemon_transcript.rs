@@ -8,7 +8,6 @@ use std::time::Instant;
 
 use super::{
     activity::ActivityPhase,
-    compaction_display::CompactionUiOutcome,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
     event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
     program_status::ProgramStatus,
@@ -24,8 +23,6 @@ pub(super) struct DaemonCompactTurn {
     /// How its compaction ended, as the status line says it; the turn rests
     /// on it.
     rest_status: Option<&'static str>,
-    /// Whether its compaction reduced the conversation, once it ended.
-    compacted: Option<bool>,
 }
 
 impl App {
@@ -150,7 +147,6 @@ impl App {
                 DaemonView::CompactTurnOver => self.daemon_compact_turn = None,
                 DaemonView::CompactionEnded { outcome, replayed } => {
                     let status = outcome.status_label();
-                    let compacted = matches!(outcome, CompactionUiOutcome::Completed(_));
                     self.handle_agent_event(compact_finished_event(outcome), terminal)?;
                     // A replayed one is history: its card says so, and the
                     // status line keeps saying what the session does now.
@@ -159,7 +155,6 @@ impl App {
                     }
                     if let Some(turn) = &mut self.daemon_compact_turn {
                         turn.rest_status = Some(status);
-                        turn.compacted = Some(compacted);
                     }
                 }
                 DaemonView::Plan(list) => {
@@ -481,7 +476,6 @@ impl App {
         };
         self.turn.stop_loading();
         self.turn.set_current_turn_start(None);
-        let compacted = compact_turn.as_ref().and_then(|turn| turn.compacted);
         // A `/compact` turn rests as its compaction ended.
         let compaction_status = compact_turn
             .and_then(|turn| turn.rest_status)
@@ -490,7 +484,6 @@ impl App {
         if let Some(status) = compaction_status.or(status) {
             self.set_background_status(status);
         }
-        self.settle_daemon_compact_handoff(compacted);
         self.settled_program_status = settled;
         self.notifier.turn_finished();
         self.report_resting_herdr_state().await;

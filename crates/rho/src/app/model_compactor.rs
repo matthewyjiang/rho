@@ -131,16 +131,33 @@ pub(crate) struct IncomingModel {
 pub(crate) struct HandoffCompactor {
     pub(crate) inner: Arc<ModelCompactor>,
     pub(crate) incoming: IncomingModel,
+    pub(crate) outgoing: Outgoing,
 }
 
 impl Compactor for HandoffCompactor {
     fn compact<'a>(&'a self, request: CompactionRequest) -> CompactionFuture<'a> {
-        self.inner.hand_off(request, &self.incoming)
+        self.inner.hand_off(request, &self.incoming, self.outgoing)
     }
 
     fn cancellation_mode(&self) -> rho_sdk::CompactorCancellationMode {
         self.inner.cancellation_mode()
     }
+}
+
+/// Who a handoff's outgoing model, the compactor's own, is: whether it
+/// writes the summary first, and with which service tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outgoing {
+    /// The session's model, on its own history and cache: it goes first,
+    /// with the session's service tier.
+    Session,
+    /// The model that wrote the history, though the session runs another
+    /// now: it goes first, without that model's service tier, which it may
+    /// not offer and which would bill it at that model's rate.
+    Writer,
+    /// The model that wrote the history cannot be reached, so the
+    /// configured summarizer, then the incoming model, write it.
+    Unavailable,
 }
 
 /// What a compactor call is for.
@@ -151,27 +168,39 @@ enum Goal<'a> {
     Shrink,
     /// A handoff to the incoming model: one text summary that keeps nothing
     /// native.
-    HandOff(&'a IncomingModel),
+    HandOff(&'a IncomingModel, Outgoing),
 }
 
 impl<'a> Goal<'a> {
     /// Who writes the text summary, in the order [`ModelCompactor::summarize`]
     /// tries them.
-    fn summary_order(self) -> SummaryOrder<'a> {
+    fn summary_order(self, request: &CompactionRequest) -> SummaryOrder<'a> {
         match self {
             // A configured summarizer is the model the person asked for; the
             // session model backs it up.
             Self::Shrink => SummaryOrder {
-                first: [SummarySource::Configured, SummarySource::SessionHistory],
+                first: &[SummarySource::Configured, SummarySource::SessionHistory],
                 last: TranscriptWriter::Session,
+                service_tier: request.service_tier(),
             },
             // The outgoing model is the only one that reads its own signed or
             // encrypted reasoning, and its cache is warm. The incoming model
             // comes last so a handoff still works when the outgoing provider
             // is down, which is often why people switch.
-            Self::HandOff(incoming) => SummaryOrder {
-                first: [SummarySource::SessionHistory, SummarySource::Configured],
+            Self::HandOff(incoming, Outgoing::Session) => SummaryOrder {
+                first: &[SummarySource::SessionHistory, SummarySource::Configured],
                 last: TranscriptWriter::Incoming(incoming),
+                service_tier: request.service_tier(),
+            },
+            Self::HandOff(incoming, Outgoing::Writer) => SummaryOrder {
+                first: &[SummarySource::SessionHistory, SummarySource::Configured],
+                last: TranscriptWriter::Incoming(incoming),
+                service_tier: None,
+            },
+            Self::HandOff(incoming, Outgoing::Unavailable) => SummaryOrder {
+                first: &[SummarySource::Configured],
+                last: TranscriptWriter::Incoming(incoming),
+                service_tier: None,
             },
         }
     }
@@ -180,18 +209,22 @@ impl<'a> Goal<'a> {
 /// Who writes a text summary, in order.
 struct SummaryOrder<'a> {
     /// Tried first, each only when it is available.
-    first: [SummarySource; 2],
+    first: &'static [SummarySource],
     /// Always available, so every summary has a last plan to try.
     last: TranscriptWriter<'a>,
+    /// What [`SummarySource::SessionHistory`] sends: the session turn's,
+    /// so its cached prefix matches, unless another model writes on it.
+    service_tier: Option<rho_sdk::model::ServiceTier>,
 }
 
 /// A summary source that may be unavailable.
 #[derive(Clone, Copy)]
 enum SummarySource {
     /// The session model on the session's own history, tools, reasoning,
-    /// service tier, and cache key, so the provider serves the prefix from
-    /// its cache. During a handoff, this is the outgoing model. Unavailable
-    /// when recovering from overflow or when it would not fit the window.
+    /// service tier ([`SummaryOrder::service_tier`]), and cache key, so the
+    /// provider serves the prefix from its cache. During a handoff, this is
+    /// the outgoing model. Unavailable when recovering from overflow or
+    /// when it would not fit the window.
     SessionHistory,
     /// The configured summarizer on a rendered transcript, when one is
     /// configured.
@@ -221,7 +254,8 @@ impl ModelCompactor {
     /// Compacts `request`, the outgoing model's history, for a handoff to
     /// `incoming`: the replacement keeps only portable messages
     /// ([`CompactionScope::Handoff`]), so `incoming` reads all of it. The
-    /// outgoing model writes the summary on its own history; the configured
+    /// outgoing model, this compactor's, writes the summary on its own
+    /// history unless it is [`Outgoing::Unavailable`]; the configured
     /// summarizer, then `incoming`, take over when it fails. When every
     /// source fails, so does the handoff. Returns the history unchanged when
     /// there is nothing to hand off.
@@ -229,8 +263,9 @@ impl ModelCompactor {
         &'a self,
         request: CompactionRequest,
         incoming: &'a IncomingModel,
+        outgoing: Outgoing,
     ) -> CompactionFuture<'a> {
-        self.run(request, Goal::HandOff(incoming))
+        self.run(request, Goal::HandOff(incoming, outgoing))
     }
 
     /// Runs `goal` on `request`, then restates the checklist and records the
@@ -257,8 +292,8 @@ impl ModelCompactor {
                     self.compact_tiers(&request, todo.as_ref(), context, context_window, &mut trace)
                         .await
                 }
-                Goal::HandOff(incoming) => {
-                    self.hand_off_summary(&request, context, incoming, &mut trace)
+                Goal::HandOff(incoming, outgoing) => {
+                    self.hand_off_summary(&request, context, incoming, outgoing, &mut trace)
                         .await
                 }
             }
@@ -289,7 +324,7 @@ impl ModelCompactor {
                 outcome: CompactionRunOutcome::of(&result),
                 trigger: match goal {
                     Goal::Shrink => request.trigger().into(),
-                    Goal::HandOff(_) => CompactionTriggerKind::Handoff,
+                    Goal::HandOff(..) => CompactionTriggerKind::Handoff,
                 },
                 tier: trace.tier,
                 request_path: trace.request_path,
@@ -512,7 +547,7 @@ impl ModelCompactor {
                 request,
                 &partition,
                 SummaryBudget { context, scope },
-                Goal::Shrink.summary_order(),
+                Goal::Shrink.summary_order(request),
                 &mut next_attempt_index,
                 trace,
             )
@@ -532,6 +567,7 @@ impl ModelCompactor {
         request: &CompactionRequest,
         context: ContextEstimate,
         incoming: &IncomingModel,
+        outgoing: Outgoing,
         trace: &mut Trace,
     ) -> Result<CompactionOutput, Error> {
         trace.context_tokens = context.tokens();
@@ -547,7 +583,7 @@ impl ModelCompactor {
                 request,
                 &partition,
                 SummaryBudget { context, scope },
-                Goal::HandOff(incoming).summary_order(),
+                Goal::HandOff(incoming, outgoing).summary_order(request),
                 &mut next_attempt_index,
                 trace,
             )
@@ -595,8 +631,10 @@ impl ModelCompactor {
         trace: &mut Trace,
     ) -> Result<Summary, Error> {
         let mut spent = ModelUsage::default();
-        for source in order.first {
-            let Some(plan) = self.summary_plan(source, request, partition, budget) else {
+        for &source in order.first {
+            let Some(plan) =
+                self.summary_plan(source, request, partition, budget, order.service_tier)
+            else {
                 continue;
             };
             let path = plan.path;
@@ -640,9 +678,12 @@ impl ModelCompactor {
         request: &'a CompactionRequest,
         partition: &CompactionPartition<'a>,
         budget: SummaryBudget,
+        service_tier: Option<rho_sdk::model::ServiceTier>,
     ) -> Option<SummaryPlan<'a>> {
         match source {
-            SummarySource::SessionHistory => self.session_history_plan(request, budget),
+            SummarySource::SessionHistory => {
+                self.session_history_plan(request, budget, service_tier)
+            }
             SummarySource::Configured => Some(SummaryPlan::transcript(
                 SummaryRequestPath::Summarizer,
                 None,
@@ -721,6 +762,7 @@ impl ModelCompactor {
         &'a self,
         request: &'a CompactionRequest,
         budget: SummaryBudget,
+        service_tier: Option<rho_sdk::model::ServiceTier>,
     ) -> Option<SummaryPlan<'a>> {
         if request.trigger() == rho_sdk::CompactionTrigger::ContextOverflow {
             return None;
@@ -741,7 +783,7 @@ impl ModelCompactor {
             partition,
             tools,
             reasoning: self.reasoning,
-            service_tier: request.service_tier(),
+            service_tier,
             prompt_cache_key: request.prompt_cache_key(),
             from_elided: false,
         })

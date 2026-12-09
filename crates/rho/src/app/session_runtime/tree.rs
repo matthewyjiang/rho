@@ -3,9 +3,14 @@
 //! The runtime is rebuilt around the node's conversation, as a permission
 //! mode change rebuilds it around the live one, and the session file's leaf
 //! moves there, so later turns branch from the node and the nodes after it
-//! stay in the tree. The session keeps its model, settings, tools, and
-//! added directories: those belong to the session, not to a node. Clients
-//! find the nodes in [`SessionRuntime::tree_rows`].
+//! stay in the tree. The session keeps its settings, tools, and added
+//! directories: those belong to the session, not to a node. Its model
+//! belongs to it too, unless it cannot read the node: the session then
+//! continues on the model that wrote what it cannot read, when that model
+//! reads all of it and the session can switch to it; else its next turn
+//! hands the node's conversation off first (see `handoff.rs`). A node
+//! another runtime ran is refused. Clients find the nodes in
+//! [`SessionRuntime::tree_rows`].
 
 use std::collections::HashMap;
 
@@ -40,8 +45,18 @@ pub(crate) enum SelectNodeError {
     /// The session's tree holds no such node.
     #[error("the session's tree has no node '{0}'")]
     UnknownNode(NodeId),
+    /// Another runtime ran the conversation at the node, which a session on
+    /// rho's loop cannot continue yet.
+    #[error("{} ran the conversation at that point, and a session cannot move back across a switch of runtime yet", runtime_name(*.0))]
+    OtherRuntime(rho_protocol::AgentRuntime),
     #[error(transparent)]
     Change(SettingChangeError),
+}
+
+/// A runtime as a refusal names it.
+fn runtime_name(runtime: rho_protocol::AgentRuntime) -> &'static str {
+    crate::agent::AgentRuntime::try_from(runtime)
+        .map_or("another runtime", crate::agent::AgentRuntime::display_name)
 }
 
 impl SessionRuntime {
@@ -117,11 +132,27 @@ impl SessionRuntime {
             .cloned()
             .ok_or(SelectNodeError::Unsaved)?;
         let read = |error: anyhow::Error| SelectNodeError::Change(SettingChangeError::Apply(error));
-        let known = stored
-            .with_session_tree(|tree| Ok(tree.node(node).is_some()))
+        // What runs the conversation at `node`: `None` when the tree has no
+        // such node. Without a handoff on its path it is the runtime the
+        // session was created on, which is rho's for a session this
+        // runtime opened.
+        let runtime = stored
+            .with_session_tree(|tree| {
+                if tree.node(node).is_none() {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    tree.latest_handoff_at(node)?
+                        .map_or(rho_protocol::AgentRuntime::Rho, |handoff| {
+                            handoff.to.runtime
+                        }),
+                ))
+            })
             .map_err(read)?;
-        if !known {
-            return Err(SelectNodeError::UnknownNode(node.clone()));
+        match runtime {
+            None => return Err(SelectNodeError::UnknownNode(node.clone())),
+            Some(rho_protocol::AgentRuntime::Rho) => {}
+            Some(runtime) => return Err(SelectNodeError::OtherRuntime(runtime)),
         }
         let conversation = stored
             .snapshot_for_node(
@@ -145,7 +176,44 @@ impl SessionRuntime {
         }
         // Later turns continue another conversation, not the compacted one.
         self.built.diagnostics.end_compaction_follow_up();
+        self.resume_on_writer(process_config).await;
         Ok(())
+    }
+
+    /// Moves the session to the model that wrote what of its conversation
+    /// the session's model cannot read, when that model reads all of it and
+    /// the session can switch to it, so the node's conversation goes on
+    /// unchanged rather than handed off. A session whose model reads all of
+    /// it keeps its model; otherwise it stays as it is, for the next turn
+    /// to hand off from.
+    async fn resume_on_writer(&mut self, process_config: &Config) {
+        let Some(writer) = self
+            .unreadable_writer()
+            .filter(|writer| self.reads_all(writer))
+        else {
+            return;
+        };
+        let auths = crate::app::session_options::available_auths(self.credentials()).await;
+        let Some(selection) = self.writer_selection(&writer, &auths) else {
+            return;
+        };
+        if let Err(error) = self.switch_model(&selection, process_config).await {
+            tracing::warn!(
+                %error,
+                provider = writer.provider,
+                model = writer.model,
+                "could not continue on the model that wrote this point; the next turn hands it off"
+            );
+            return;
+        }
+        if let Err(error) = self.keep_settings() {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                provider = writer.provider,
+                model = writer.model,
+                "continues on the model that wrote this point, but could not save it; a reopen may not"
+            );
+        }
     }
 
     /// Rebuilds the runtime around `conversation`, a point of the

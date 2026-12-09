@@ -32,6 +32,23 @@ fn history_contains_user_text(request: &ModelRequest<'_>, needle: &str) -> bool 
     })
 }
 
+/// A summary request, a handoff's among them, that stays in flight until
+/// the scenario cancels it, for a conversation that holds
+/// `fixture summary until cancel`.
+pub(super) async fn summary_until_cancel(
+    request: &ModelRequest<'_>,
+) -> Option<Result<rho_sdk::model::ModelResponse, ProviderError>> {
+    if !super::response_scenarios::is_compaction_request(request)
+        || !history_contains_user_text(request, "fixture summary until cancel")
+    {
+        return None;
+    }
+    request.cancellation.cancelled().await;
+    Some(Err(ProviderError::interrupted(
+        "fixture provider cancelled",
+    )))
+}
+
 pub(super) fn native_compact(request: ModelRequest<'_>) -> Option<NativeCompactionFuture<'_>> {
     // Match the seed prompt anywhere in history. Compact requests can grow a
     // later empty or non-fixture user entry; last-only matching then falls

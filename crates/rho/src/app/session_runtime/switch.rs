@@ -22,6 +22,16 @@ use crate::{
     },
 };
 
+/// A selection's provider, built as a switch to it would build it
+/// ([`SessionRuntime::build_selection`]).
+pub(super) struct BuiltSelection {
+    pub(super) provider: Arc<dyn rho_sdk::provider::ModelProvider>,
+    /// The config it runs under, at the reasoning level it takes.
+    pub(super) config: Config,
+    /// The credentials it read.
+    read: CredentialGeneration,
+}
+
 impl SessionRuntime {
     /// Moves the session to the auth it would start on now that
     /// `available` are the auths with credentials (see
@@ -83,6 +93,29 @@ impl SessionRuntime {
         if same_model && selection.auth == current.auth {
             return Ok(ModelSwitch::Keep);
         }
+        let BuiltSelection {
+            provider,
+            config,
+            read,
+        } = self.build_selection(selection, process_config).await?;
+        let next = self
+            .next_provider(provider, config, read)
+            .map_err(SettingChangeError::Apply)?;
+        Ok(if same_model {
+            ModelSwitch::Auth(next)
+        } else {
+            ModelSwitch::Model(next)
+        })
+    }
+
+    /// The provider `selection` runs on, at the session's reasoning level
+    /// as it carries over, with the config it runs under and the
+    /// credentials it read; changes nothing about the session.
+    pub(super) async fn build_selection(
+        &self,
+        selection: &ModelSelection,
+        process_config: &Config,
+    ) -> Result<BuiltSelection, SettingChangeError> {
         let reasoning = resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
         let mut config = process_config.clone();
         config.run_conversation_on(
@@ -104,13 +137,10 @@ impl SessionRuntime {
         )
         .await
         .map_err(|error| SettingChangeError::Apply(error.into()))?;
-        let next = self
-            .next_provider(provider, config, read)
-            .map_err(SettingChangeError::Apply)?;
-        Ok(if same_model {
-            ModelSwitch::Auth(next)
-        } else {
-            ModelSwitch::Model(next)
+        Ok(BuiltSelection {
+            provider,
+            config,
+            read,
         })
     }
 
@@ -199,8 +229,7 @@ impl SessionRuntime {
         let previous_context_window = self.configured_context_window();
         let next = config.require_conversation_model()?;
         let context_window = model_context_window(&next.provider, &next.model);
-        // HandoffReport could reach the host later; no host has a place for it yet.
-        let _handoff = apply_conversation_switch(ConversationSwitch {
+        apply_conversation_switch(ConversationSwitch {
             prepared_prompt: prepared_prompt.as_ref(),
             session: &self.built.session,
             tools: &self.built.tools,
