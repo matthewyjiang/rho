@@ -114,7 +114,7 @@ pub(super) struct PumpSources<'a> {
     /// Plan approvals from `exit_plan_mode`; `None` when the session has no
     /// plan handoff.
     pub(super) plan_approvals: Option<&'a mut PlanPermissionReceiver>,
-    /// Secret asks from `mcp_request_secret`; `None` when the session's
+    /// Secret asks from `request_secret`; `None` when the session's
     /// host cannot take them.
     pub(super) secret_asks: Option<&'a mut SecretRequestReceiver>,
     /// Background results offered to the run; tests of the event and

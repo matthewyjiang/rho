@@ -5,8 +5,8 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    self as wire, ErrorCode, InputAnswer, InputRequestId, QuestionAnswer, Resolution, SecretAsk,
-    SecretValue,
+    self as wire, ErrorCode, InputAnswer, InputRequestId, QuestionAnswer, Resolution, SecretValue,
+    SessionSecretAsk,
 };
 use rho_sdk::{ApprovalDecision, HostInputRefusal, HostInputResponse, HostInputSource};
 use tokio::sync::mpsc;
@@ -16,15 +16,12 @@ use crate::{
     app::{
         daemon_host::sessions::test_events::{
             approval, approval_withdrawn, elicitation, plan, question, question_id,
-            question_with_fallback, question_withdrawn, secret,
+            question_with_fallback, question_withdrawn, secret, secret_target,
         },
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
     permission::PermissionMode,
-    tools::{
-        plan_exit::PlanExitDecision,
-        request_secret::{SecretOutcome, SecretTarget},
-    },
+    tools::{plan_exit::PlanExitDecision, request_secret::SecretOutcome},
 };
 
 /// The id a new session's first request gets.
@@ -922,7 +919,7 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
 // store; a store that fails leaves the ask open for another try; one that
 // succeeds answers it, and only that it was stored reaches the turn. Any
 // other request refuses a value and stays as it was; clients see the ask as
-// the server, name, and destination, never a value.
+// the variable's name, never a value.
 // Owner: daemon input requests.
 #[test]
 fn a_secret_ask_resolves_only_once_its_value_is_stored() {
@@ -958,24 +955,9 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
             asked_turn.try_recv().ok(),
         ),
         (
-            wire::Ask::Secret(SecretAsk {
-                server: "probe".into(),
-                name: "TOKEN".into(),
-                reason: None,
-                destination: rho_protocol::SecretDestination::Process {
-                    command: "python3".into(),
-                    args: vec!["probe.py".into()],
-                },
-            }),
+            wire::Ask::SessionSecret(SessionSecretAsk::new("TOKEN", None)),
             Err(Some(ErrorCode::InvalidParams)),
-            SecretTarget::McpServer {
-                server: "probe".into(),
-                name: "TOKEN".into(),
-                destination: rho_protocol::SecretDestination::Process {
-                    command: "python3".into(),
-                    args: vec!["probe.py".into()],
-                },
-            },
+            secret_target(),
             (
                 Err(Some(ErrorCode::InvalidParams)),
                 Err(Some(ErrorCode::InvalidParams)),

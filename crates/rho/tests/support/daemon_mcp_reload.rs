@@ -11,8 +11,8 @@ use rho_protocol::{
         SessionMcpReloadAnswered,
     },
     Ask, Client, InputAnswer, JobListParams, JobState, McpSecretKind, McpSecretSetParams,
-    McpSecretSlot, SecretAsk, SecretAsks, SecretDestination, SecretValue, SessionAnswerParams,
-    SessionId, SessionMcpParams, SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpStatus,
+    McpSecretSlot, SecretAsks, SecretValue, SessionAnswerParams, SessionId, SessionMcpParams,
+    SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpStatus, SessionSecretAsk,
     SessionSetup,
 };
 use serde_json::json;
@@ -200,14 +200,12 @@ async fn the_mcp_reload_tool_starts_a_server_added_mid_session() {
     );
 }
 
-// Covers: in a session whose client masks secret asks, the agent's
-// `mcp_request_secret` opens one clients see as the server and name; a
-// person's answer is stored where `rho mcp secret set` stores it, so a
-// reload starts the server with it; and the value lands nowhere else the
-// daemon writes: not the transcript, the tool result, nor the log. A
-// session whose client does not mask them has no such tool, so its agent
-// never asks.
-// Owner: daemon secret asks.
+// Covers: an agent configuring a server gets its secret from the person
+// with `request_secret` and stores it by piping the variable to
+// `rho mcp secret set`, so a reload starts the server with it; and the
+// value lands nowhere else the daemon writes: not the transcript, the tool
+// result, nor the log.
+// Owner: daemon secret asks -> MCP stored secrets.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
     const VALUE: &str = "tok-asked-7f3e";
@@ -215,20 +213,22 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
     let probe = Probe::new(&sandbox);
     sandbox.set_config("bypass", &probe.table("env_from_secret = [\"TOKEN\"]"));
     let client = sandbox.start_daemon("tool-call").await;
-    let ask = through_codemode(
-        "ask",
-        "mcp_request_secret",
-        json!({"server": "probe", "name": "TOKEN", "reason": "the probe reads it"}),
+    let rho = env!("CARGO_BIN_EXE_rho");
+    let script = format!(
+        r#"asked = call_tool("request_secret", {{"name": "TOKEN", "reason": "the probe reads it"}})
+if asked["is_error"]:
+    fail(asked["content"])
+stored = call_tool("bash", {{"command": "printf %s \"$TOKEN\" | '{rho}' mcp secret set probe TOKEN"}})
+if stored["is_error"]:
+    fail(stored["content"])"#
     );
-    let unmasked = sandbox.new_session(&client).await;
-    run(&sandbox, &client, &unmasked, ask.clone()).await;
-    let unmasked_job = settled_job(&sandbox, &client, &unmasked).await;
+    let ask = json!({"id": "ask", "name": "codemode", "arguments": {"script": script}});
 
     let session = sandbox
         .new_session_with_setup(
             &client,
             SessionSetup {
-                secret_asks: SecretAsks::Shown,
+                session_secret_asks: SecretAsks::Shown,
                 ..SessionSetup::default()
             },
         )
@@ -253,7 +253,7 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
         })
         .await
         .unwrap();
-    settled_job(&sandbox, &client, &session).await;
+    let job = settled_job(&sandbox, &client, &session).await;
     let reloaded = client
         .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session))
         .await
@@ -262,7 +262,7 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
     let root = sandbox.workspace.parent().unwrap();
     assert_eq!(
         (
-            unmasked_job.state,
+            job.state,
             request.ask,
             reloaded.outcome,
             probe.starts(),
@@ -270,15 +270,10 @@ async fn a_secret_the_agent_asks_for_is_stored_for_its_server_alone() {
         ),
         (
             JobState::Completed,
-            Ask::Secret(SecretAsk {
-                server: "probe".into(),
-                name: "TOKEN".into(),
-                reason: Some("the probe reads it".into()),
-                destination: SecretDestination::Process {
-                    command: "python3".into(),
-                    args: vec![path(&probe.server), path(&probe.log)],
-                },
-            }),
+            Ask::SessionSecret(SessionSecretAsk::new(
+                "TOKEN",
+                Some("the probe reads it".into())
+            )),
             SessionMcpReloadOutcome::Reloaded {
                 kept: Vec::new(),
                 started: vec!["probe".to_owned()],

@@ -24,7 +24,7 @@ pub(crate) trait ToolBundle: Send + Sync {
     /// tells the model of built-in [`ContextExposure::Hidden`] tools it
     /// calls through `codemode`. `None` for direct tools, for catalogs the
     /// prompt lists by source (MCP servers, OpenAPI sources), and for tools
-    /// a skill tells the model of (`mcp_reload`, `mcp_request_secret`).
+    /// a skill tells the model of (`mcp_reload`).
     fn script_only_summary(&self) -> Option<&str> {
         None
     }

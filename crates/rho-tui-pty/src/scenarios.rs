@@ -88,7 +88,6 @@ mod login;
 mod markdown_stream;
 mod mcp;
 mod mcp_composer;
-mod mcp_secret;
 mod mermaid;
 #[cfg(unix)]
 mod message_origins;
@@ -510,7 +509,6 @@ const ALL_SCENARIOS: &[Scenario] = &[
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,
-    mcp_secret::MCP_REQUEST_SECRET_SCENARIO,
     session_secret::REQUEST_SECRET_SCENARIO,
     MCP_CONNECTING_SCENARIO,
     MCP_CONNECT_RELEASE_SCENARIO,

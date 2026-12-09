@@ -205,7 +205,7 @@ fn secret() -> (PendingSecret, oneshot::Receiver<SecretOutcome>) {
             request: SecretRequest {
                 call_id: ToolCallId::new(),
                 reason: None,
-                target: SecretTarget::Session {
+                target: SecretTarget {
                     name: EnvName::parse("TOKEN").unwrap(),
                     turn: crate::session_environment::SecretsView::default().turn(),
                 },

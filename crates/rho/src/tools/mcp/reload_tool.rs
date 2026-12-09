@@ -17,8 +17,10 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{McpHost, McpReloadChanges, McpSecretAsks, McpServerStatus, McpSessionReport};
-use crate::tools::{code_mode::ContextExposure, sdk_registry::ToolBundle};
+use super::{McpHost, McpReloadChanges, McpServerStatus, McpSessionReport};
+use crate::tools::{
+    code_mode::ContextExposure, request_secret::SessionSecretAsks, sdk_registry::ToolBundle,
+};
 
 pub(crate) const TOOL_NAME: &str = "mcp_reload";
 
@@ -71,7 +73,7 @@ impl Tool for McpReloadTool {
 fn reloaded_text(
     changes: &McpReloadChanges,
     report: &McpSessionReport,
-    secret_asks: McpSecretAsks,
+    secret_asks: SessionSecretAsks,
 ) -> String {
     let McpReloadChanges {
         kept,
@@ -116,12 +118,13 @@ fn reloaded_text(
     }) {
         lines.push(
             match secret_asks {
-                McpSecretAsks::Available => {
+                SessionSecretAsks::Available => {
                     "A server that needs a secret starts once it is stored: ask the user for it \
-                     with mcp_request_secret (call it through codemode), then call mcp_reload \
-                     again."
+                     with request_secret (call it through codemode), store it with \
+                     `printf %s \"$NAME\" | rho mcp secret set <server> <NAME>` in the same \
+                     turn, then call mcp_reload again."
                 }
-                McpSecretAsks::Unavailable => {
+                SessionSecretAsks::Unavailable => {
                     "A server that needs a secret starts once it is stored: have the user run \
                      `rho mcp secret set <server> <NAME>`, then call mcp_reload again."
                 }

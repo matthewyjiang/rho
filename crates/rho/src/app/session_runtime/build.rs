@@ -73,9 +73,6 @@ pub(crate) struct SessionLaunch {
 pub(crate) struct HostCapabilities {
     /// Whether the host can put questions to a person.
     pub(crate) questions: QuestionSupport,
-    /// Whether the host can ask a person for an MCP server's secret and
-    /// store it.
-    pub(crate) secret_asks: crate::tools::mcp::McpSecretAsks,
     /// Whether the host can ask a person for a secret and give it to the
     /// session's commands.
     pub(crate) session_secret_asks: crate::tools::request_secret::SessionSecretAsks,
@@ -151,7 +148,6 @@ impl HostCapabilities {
     pub(crate) fn unattended(approvals: UnattendedApprovals) -> Self {
         Self {
             questions: QuestionSupport::Unavailable,
-            secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
             session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
             surfaces: None,
             pull_requests: None,
@@ -427,7 +423,6 @@ pub(super) async fn build_session(
         } else {
             crate::tools::mcp::McpElicitationSupport::Unavailable
         },
-        mcp_secret_asks: build.host.secret_asks,
         session_secret_asks: build.host.session_secret_asks,
         tool_source_attach: match build.host.session_use {
             SessionUse::Run(_) => ToolSourceAttach::Connect,

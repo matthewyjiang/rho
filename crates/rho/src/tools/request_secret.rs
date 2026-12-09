@@ -8,7 +8,7 @@
 //! whether it did, so the value stays out of the model's context, the
 //! transcript, and hooks; tool text that echoes it shows `[secret NAME]`.
 //!
-//! This module also holds what every secret ask shares with the host that
+//! This module also holds what a secret ask shares with the host that
 //! answers it: the request, its outcome, and the channel between them.
 
 use std::sync::Arc;
@@ -38,20 +38,12 @@ pub(crate) struct SecretRequest {
     pub(crate) target: SecretTarget,
 }
 
-/// Where what the person types goes.
+/// Where what the person types goes: the session's commands, as the
+/// variable `name`, until `turn`, the turn that asked, ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum SecretTarget {
-    /// The session's commands, as the variable `name`, until `turn`, the
-    /// turn that asked, ends (`request_secret`).
-    Session { name: EnvName, turn: SecretTurn },
-    /// The secret `name` that MCP server `server` reads, stored where
-    /// `rho mcp secret set` stores it (`mcp_request_secret`).
-    McpServer {
-        server: String,
-        name: String,
-        /// What receives it, as config names the server when it asks.
-        destination: rho_protocol::SecretDestination,
-    },
+pub(crate) struct SecretTarget {
+    pub(crate) name: EnvName,
+    pub(crate) turn: SecretTurn,
 }
 
 /// A [`SecretRequest`] waiting on the host. Dropping `reply` unanswered
@@ -72,8 +64,8 @@ pub(crate) enum SecretOutcome {
 pub(crate) type SecretRequestSender = mpsc::UnboundedSender<PendingSecret>;
 pub(crate) type SecretRequestReceiver = mpsc::UnboundedReceiver<PendingSecret>;
 
-/// One session's channel for secret asks: every secret tool sends on it,
-/// and the host takes its receiver for each prompt. Empty until a tool
+/// One session's channel for secret asks: `request_secret` sends on it,
+/// and the host takes its receiver for each prompt. Empty until the tool
 /// takes a sender.
 #[derive(Default)]
 pub(crate) struct SecretAskChannel {
@@ -83,7 +75,7 @@ pub(crate) struct SecretAskChannel {
 }
 
 impl SecretAskChannel {
-    /// Where a secret tool sends its asks, opening the channel the first
+    /// Where `request_secret` sends its asks, opening the channel the first
     /// time.
     pub(crate) fn sender(&mut self) -> SecretRequestSender {
         self.sender
@@ -110,7 +102,7 @@ impl SecretAskChannel {
 
 /// Sends `request` to the host and waits for how it ended, or for the call
 /// to be cancelled.
-pub(crate) async fn ask(
+async fn ask(
     requests: &SecretRequestSender,
     request: SecretRequest,
     context: &ToolContext,
@@ -195,7 +187,7 @@ impl Tool for RequestSecretTool {
             let request = SecretRequest {
                 call_id,
                 reason: reason.filter(|reason| !reason.trim().is_empty()),
-                target: SecretTarget::Session {
+                target: SecretTarget {
                     name: name.clone(),
                     turn: self.secrets.turn(),
                 },
@@ -216,11 +208,11 @@ impl Tool for RequestSecretTool {
     }
 }
 
-pub(crate) fn invalid(message: impl Into<String>) -> ToolError {
+fn invalid(message: impl Into<String>) -> ToolError {
     ToolError::new(ToolErrorKind::InvalidArguments, message.into())
 }
 
-pub(crate) fn execution(message: impl Into<String>) -> ToolError {
+fn execution(message: impl Into<String>) -> ToolError {
     ToolError::new(ToolErrorKind::Execution, message.into())
 }
 

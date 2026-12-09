@@ -38,11 +38,7 @@ use crate::{
     },
     prompt::{HostPrompt, HostPromptMode},
     session::{Session as StoredSession, SessionPersistence},
-    tools::{
-        mcp::{config::McpConfig, McpSecretAsks},
-        request_secret::SessionSecretAsks,
-        ui::SurfaceHost,
-    },
+    tools::{mcp::config::McpConfig, request_secret::SessionSecretAsks, ui::SurfaceHost},
 };
 
 /// What a session opens with.
@@ -56,9 +52,6 @@ pub(super) struct Setup {
     pub(super) questions: QuestionSupport,
     /// Its A2UI surfaces, when the request says its client draws them.
     pub(super) surfaces: Option<SurfaceHost>,
-    /// Whether it asks for MCP servers' secrets: when the request says its
-    /// client masks them, and it shows questions at all.
-    pub(super) secret_asks: McpSecretAsks,
     /// Whether it asks for secrets for its commands: when the request says
     /// its client masks them, and it shows questions at all.
     pub(super) session_secret_asks: SessionSecretAsks,
@@ -169,12 +162,8 @@ impl Setup {
             Surfaces::Unsupported => None,
             Surfaces::Drawn => Some(SurfaceHost::default()),
         };
-        let secret_asks = match (requested.secret_asks, questions) {
-            (SecretAsks::Shown, QuestionSupport::Available) => McpSecretAsks::Available,
-            (SecretAsks::Shown, QuestionSupport::Unavailable) | (SecretAsks::Unsupported, _) => {
-                McpSecretAsks::Unavailable
-            }
-        };
+        // `requested.secret_asks` is for MCP servers' secret asks, which
+        // this daemon never sends: `request_secret` replaced them.
         let session_secret_asks = match (requested.session_secret_asks, questions) {
             (SecretAsks::Shown, QuestionSupport::Available) => SessionSecretAsks::Available,
             (SecretAsks::Shown, QuestionSupport::Unavailable) | (SecretAsks::Unsupported, _) => {
@@ -200,7 +189,6 @@ impl Setup {
             host_prompt,
             questions,
             surfaces,
-            secret_asks,
             session_secret_asks,
             children,
             idle_turns,

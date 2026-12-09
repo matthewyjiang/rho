@@ -413,14 +413,6 @@ fn idle_session_does_not_redraw_while_catalog_fetch_is_in_flight() {
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
 
-// Covers: an agent's secret ask shows masked, refuses a blank value, never
-// echoes what is typed, and stores the value for the server.
-// Owner: interactive secret ask (PTY).
-#[test]
-fn mcp_request_secret_masks_and_stores_the_value() {
-    assert_pass("mcp_request_secret");
-}
-
 // Covers: an agent's session secret ask shows masked, never echoes what is
 // typed, gives the value to the next command, and masks it in its output.
 // Owner: interactive secret ask (PTY).

@@ -34,7 +34,7 @@ what scripts can call.
 | `codemode`, `tool_search` | declared | declared |
 | `ui` | declared | declared |
 | Native tools | declared | script-only |
-| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `request_secret`, `mcp_reload`, `mcp_request_secret` | script-only | script-only |
+| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `request_secret`, `mcp_reload` | script-only | script-only |
 | MCP and OpenAPI tools | script-only | script-only |
 
 - `on`: the model can call native tools directly or through a script.
@@ -45,8 +45,8 @@ The tools list the model sees changes only when the mode, plan mode, or advisor
 mode changes. Searching, connecting an MCP server later, or reloading one never
 changes it, so the provider's prompt cache, which starts at the tools list,
 survives them. The system prompt names the script-only built-ins a session has
-under "More tools", except `mcp_reload` and `mcp_request_secret`, which the
-`rho-config` skill describes, and the MCP servers and OpenAPI sources it
+under "More tools", except `mcp_reload`, which the `rho-config` skill
+describes, and the MCP servers and OpenAPI sources it
 connected.
 
 Top-level `tool_search` finds tools that are not declared and **returns each

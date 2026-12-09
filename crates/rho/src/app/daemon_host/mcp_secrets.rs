@@ -29,13 +29,6 @@ pub(super) async fn set(params: McpSecretSetParams) -> Result<McpSecretSetRespon
         value,
         ..
     } = params;
-    store(server, name, value).await?;
-    Ok(McpSecretSetResponse::default())
-}
-
-/// Stores `value` as MCP server `server`'s secret `name`, as
-/// `rho/mcp/secret/set` does and as a person's answer to a secret ask does.
-pub(super) async fn store(server: String, name: String, value: String) -> Result<(), RpcError> {
     validate(&server, &name)?;
     if value.is_empty() {
         return Err(RpcError::new(
@@ -48,7 +41,7 @@ pub(super) async fn store(server: String, name: String, value: String) -> Result
         secrets::store(&UntrackedCredentialStore, &server, &name, &value).map_err(store_error)?;
         McpSightings::process().forget(&server);
         tracing::info!(server = %server, secret = %name, "stored an MCP secret");
-        Ok(())
+        Ok(McpSecretSetResponse::default())
     })
     .await?
 }
