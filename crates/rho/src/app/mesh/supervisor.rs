@@ -32,7 +32,8 @@
 //!   sessions, in order ([`Outbox::drain`]).
 //! - A machine no longer linked, or whose bridge refuses this one's token
 //!   as it unlinked this machine, is owed no notices ([`Outbox::keep_only`]),
-//!   and the daemon hears it is gone ([`Gone`]).
+//!   its notices taken here are forgotten, so its numbers start over
+//!   (`Received::keep_only`), and the daemon hears it is gone ([`Gone`]).
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, once their connection ends. How each

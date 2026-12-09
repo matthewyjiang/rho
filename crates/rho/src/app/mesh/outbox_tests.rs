@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{DaemonId, MeshNoticeEvent, SessionId};
+use rho_protocol::{DaemonId, DaemonIdentity, MeshNoticeEvent, SessionAddress, SessionId};
 
 use super::{Outbox, Owed};
+use crate::app::mesh::received::Received;
 
 fn mac() -> DaemonId {
     DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap()
@@ -154,12 +155,12 @@ fn notices_are_never_numbered_past_the_highest_number() {
     );
 }
 
-// Covers: unlinking a machine starts its numbers over, across a restart,
-// as its record of what it took does, so a machine that used up the
-// numbers, as by answering past them, can be linked again and told anew.
+// Covers: unlinking a machine that used up the numbers, as by answering
+// past them, starts its numbers over, across a restart, so it can be
+// linked again and told anew.
 // Owner: mesh::outbox.
 #[test]
-fn a_machine_linked_again_is_numbered_from_1() {
+fn a_machine_whose_numbers_ran_out_is_numbered_from_1_once_linked_again() {
     let dir = tempfile::tempdir().unwrap();
     let outbox = Outbox::load(dir.path());
     outbox.keep_only(HashSet::from([mac()]));
@@ -175,5 +176,45 @@ fn a_machine_linked_again_is_numbered_from_1() {
     assert_eq!(
         (used_up, pending(&relinked, &mac())),
         (true, vec![(1, "relinked".to_owned())])
+    );
+}
+
+// Covers: a machine that missed an unlink, keeping the last number it
+// took, is linked again: the notices owed it go on numbered past that
+// one, so it keeps the next rather than taking it for one it took.
+// Owner: mesh::outbox (with mesh::received, the far side).
+#[test]
+fn a_machine_that_missed_an_unlink_still_takes_the_next_notice() {
+    let (sender, far) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let outbox = Outbox::load(sender.path());
+    let received = Received::load(far.path());
+    let this = DaemonIdentity::new(mac(), "mac");
+    for about in ["before", "after"] {
+        let asked = SessionAddress::new(mac(), SessionId::new(about));
+        received.prompting(&SessionId::new("lead"), &asked).unwrap();
+    }
+    let send = |outbox: &Outbox| {
+        let notice = outbox.next(&mac()).expect("a notice waits");
+        let seq = notice.seq;
+        let (through, kept) = received.take(&this, vec![notice]).unwrap();
+        outbox.kept(&mac(), through);
+        let about: Vec<String> = kept.iter().map(|kept| kept.about.to_string()).collect();
+        (seq, through, about)
+    };
+    outbox.keep_only(HashSet::from([mac()]));
+    outbox.append(&mac(), owed("before"), || {});
+    let before = send(&outbox);
+    outbox.keep_only(HashSet::new());
+    let relinked = Outbox::load(sender.path());
+    relinked.keep_only(HashSet::from([mac()]));
+    relinked.append(&mac(), owed("after"), || {});
+    let after = send(&relinked);
+
+    assert_eq!(
+        (before, after),
+        (
+            (1, 1, vec!["before".to_owned()]),
+            (2, 2, vec!["after".to_owned()])
+        )
     );
 }

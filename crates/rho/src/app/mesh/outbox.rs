@@ -22,9 +22,10 @@
 //! The notices live in one file in the daemon's state directory, rewritten
 //! whole on each change. They are bounded by the link, not by a count:
 //! notices of a machine no longer linked are dropped, and logged, as the
-//! links are read ([`Outbox::keep_only`]), and none are kept for one; its
-//! numbers start over, as the far machine's record of them does
-//! (`mesh::received`).
+//! links are read ([`Outbox::keep_only`]), and none are kept for one. Its
+//! numbers go on rising should the two link again, so a far machine that
+//! missed the unlink, and kept the last number it took, still takes the
+//! next; only numbers used up to the highest start over.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -214,22 +215,29 @@ impl Outbox {
     }
 
     /// Keeps notices only for `linked`, the machines linked now, dropping
-    /// and logging those of every other, whose numbers start over should
-    /// the two link again, as the other's record of them does
-    /// (`Received::forget`): from then on, a notice for a machine not
-    /// among them is dropped as it comes.
+    /// and logging those of every other: from then on, a notice for a
+    /// machine not among them is dropped as it comes. Each machine's
+    /// numbers go on where they were, so one that missed the unlink never
+    /// takes a new notice for one it took; numbers used up to the highest,
+    /// which [`Self::append`] refuses to go past, start over.
     pub(crate) fn keep_only(&self, linked: HashSet<DaemonId>) {
         let mut state = self.state();
-        let before = state.boxes.len();
+        let mut changed = false;
         state.boxes.retain(|machine, peer| {
-            let keep = linked.contains(machine);
-            if !keep && !peer.pending.is_empty() {
-                tracing::info!(daemon = %machine, dropped = peer.pending.len(), "dropped the notices owed to a machine no longer linked");
+            if linked.contains(machine) {
+                return true;
             }
-            keep
+            if !peer.pending.is_empty() {
+                let dropped = std::mem::take(&mut peer.pending).len();
+                tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
+                changed = true;
+            }
+            let used_up = peer.next == u64::MAX;
+            changed |= used_up;
+            !used_up
         });
         state.linked = Some(linked);
-        if state.boxes.len() == before {
+        if !changed {
             return;
         }
         if let Err(error) = self.save(&state) {

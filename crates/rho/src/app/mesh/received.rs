@@ -267,32 +267,34 @@ impl Received {
     /// numbered from 1 again, and the turns asked of it are forgotten. The
     /// notices kept of it stay, for the sessions they are for.
     pub(crate) fn forget(&self, machine: &DaemonId) {
-        let mut state = self.state();
-        let numbered = state.through.remove(machine).is_some();
-        let prompted = state.prompted.remove(machine).is_some();
-        if !numbered && !prompted {
-            return;
-        }
-        if let Err(error) = self.save(&state) {
-            tracing::warn!(error = %format!("{error:#}"), "could not save that an unlinked machine's notices start over");
-        }
+        self.forget_where(|forgotten| forgotten == machine);
     }
 
     /// Forgets, as [`Self::forget`] does, every machine not in `linked`,
     /// the machines linked now, as the links are read: so a forget this
     /// daemon missed, as by stopping between unlinking a machine and
-    /// forgetting it, or by failing to save it, still happens, and the
-    /// numbers start over on both sides should the two link again.
+    /// forgetting it, or by failing to save it, still happens.
     pub(crate) fn keep_only(&self, linked: &HashSet<DaemonId>) {
+        self.forget_where(|machine| !linked.contains(machine));
+    }
+
+    /// Forgets each machine `gone` says is, keeping what it held should
+    /// that not save, so the next forget tries again.
+    fn forget_where(&self, gone: impl Fn(&DaemonId) -> bool) {
         let mut state = self.state();
-        let before = (state.through.len(), state.prompted.len());
-        state.through.retain(|machine, _| linked.contains(machine));
-        state.prompted.retain(|machine, _| linked.contains(machine));
-        if (state.through.len(), state.prompted.len()) == before {
+        let mut forgotten = state.clone();
+        forgotten.through.retain(|machine, _| !gone(machine));
+        forgotten.prompted.retain(|machine, _| !gone(machine));
+        if (forgotten.through.len(), forgotten.prompted.len())
+            == (state.through.len(), state.prompted.len())
+        {
             return;
         }
-        if let Err(error) = self.save(&state) {
-            tracing::warn!(error = %format!("{error:#}"), "could not save that an unlinked machine's notices start over");
+        match self.save(&forgotten) {
+            Ok(()) => *state = forgotten,
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "could not save that an unlinked machine's notices start over; it is forgotten as the links are next read");
+            }
         }
     }
 
