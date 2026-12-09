@@ -52,3 +52,7 @@ pub(crate) fn server_args(agent: &RunAgent) -> Vec<OsString> {
     ]);
     argv
 }
+
+#[cfg(all(test, windows))]
+#[path = "executable_tests.rs"]
+mod tests;

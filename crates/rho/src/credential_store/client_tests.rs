@@ -1,16 +1,17 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_providers::credentials::CredentialStore;
 
 use super::ClientCredentialStore;
+use crate::client_variables::ClientVariables;
 
 fn client(variables: &[(&str, &str)]) -> ClientCredentialStore {
     ClientCredentialStore::new(Arc::new(
         variables
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect::<BTreeMap<_, _>>(),
+            .collect::<ClientVariables>(),
     ))
 }
 

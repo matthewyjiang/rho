@@ -26,6 +26,7 @@ use rho_protocol::{
 };
 
 use super::machine::{absolute, blocking, failed, log_call, Machine};
+use crate::client_variables;
 
 mod terminal;
 
@@ -138,17 +139,9 @@ impl Machine {
     /// starts.
     fn shell_program(&self, environment: &ClientEnvironment) -> (PathBuf, &'static [&'static str]) {
         let named = |wanted: &str| {
-            environment
-                .iter()
-                .find(|(name, value)| {
-                    let same = if cfg!(windows) {
-                        name.eq_ignore_ascii_case(wanted)
-                    } else {
-                        *name == wanted
-                    };
-                    same && !value.is_empty()
-                })
-                .map(|(_, value)| PathBuf::from(value))
+            client_variables::find(environment.iter(), wanted)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
         };
         if cfg!(windows) {
             let program = named("ComSpec").unwrap_or_else(|| PathBuf::from("cmd.exe"));

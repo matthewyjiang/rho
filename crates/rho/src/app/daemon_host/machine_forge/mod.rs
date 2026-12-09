@@ -28,6 +28,7 @@ use super::machine::{
 };
 use crate::{
     app::pull_requests::quiet_gh,
+    client_variables,
     process_tree::{supervised_output, supervised_output_with_input},
 };
 
@@ -69,11 +70,10 @@ impl ForgeService for Machine {
     }
 }
 
-/// The value of `name` in `environment`, if set.
+/// The value of `name` in `environment`, if set, its name matched as the
+/// OS matches it ([`client_variables::find`]).
 fn var<'a>(environment: &'a ClientEnvironment, name: &str) -> Option<&'a str> {
-    environment
-        .iter()
-        .find_map(|(set, value)| (set == name).then_some(value))
+    client_variables::find(environment.iter(), name)
 }
 
 /// `gh` at `program`, to run with only the login's `environment`, quiet,

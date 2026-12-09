@@ -24,8 +24,11 @@ use super::{
     absolute, blocking, canonical, check_name, failed, git_answer, git_command, host_path,
     log_call, make_root, spawn_stream, toplevel, Machine, PIPE_READ_BYTES,
 };
-use crate::git::{
-    forbid_prompts, git_failure, output_within, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV,
+use crate::{
+    client_variables,
+    git::{
+        forbid_prompts, git_failure, output_within, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV,
+    },
 };
 
 /// How a clone ended.
@@ -136,9 +139,9 @@ fn without_userinfo(url: &str) -> String {
 /// git can't say, as when it fails or runs past its deadline: the clone
 /// then only runs ssh in batch mode.
 async fn ssh_command(folder: &Path, environment: &ClientEnvironment) -> SshCommand {
-    if environment
+    if SSH_COMMAND_ENV
         .iter()
-        .any(|(name, _)| SSH_COMMAND_ENV.contains(&name))
+        .any(|name| client_variables::find(environment.iter(), name).is_some())
     {
         return SshCommand::UserConfigured;
     }

@@ -14,6 +14,7 @@ mod child_env;
 mod claude_runtime;
 mod cli;
 mod cli_runtime;
+mod client_variables;
 mod clipboard;
 mod commands;
 mod compaction;

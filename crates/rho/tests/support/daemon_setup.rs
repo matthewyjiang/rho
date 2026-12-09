@@ -1,7 +1,8 @@
 //! What a client chooses for a session the daemon opens for it, through the
 //! real binary and its socket: the agent it runs as and its setup, the
 //! directories, MCP servers, parts left out, and host child threads that
-//! `rho acp` takes per session and `rho` takes as flags.
+//! `rho acp` takes per session and `rho` takes as flags, and which runtimes
+//! the runtime list offers a client to run one on.
 
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -984,6 +985,46 @@ async fn a_session_the_daemon_cannot_set_up_does_not_open() {
             ],
             Vec::new(),
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Windows client's PATH, which Windows names `Path`, is the one
+// the daemon finds a runtime's program on, as a child started with it
+// would: the runtime list offers agy there rather than saying it is not on
+// the PATH the client sent. The Unix side of the lookup is
+// `daemon_acp_sessions.rs`'s.
+// Owner: daemon runtime list (runtimes.rs), through the client's variables.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_finds_agy_on_a_windows_clients_path() {
+    use rho_protocol::{methods::RuntimeList, AgentRuntime, ClientEnvironment, RuntimeListParams};
+
+    let sandbox = Sandbox::new();
+    let bin = sandbox.workspace.parent().unwrap().join("agy-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("agy.exe"), "").unwrap();
+    let windows_client: ClientEnvironment = sandbox
+        .client_environment()
+        .into_iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("PATH"))
+        .chain([("Path".to_owned(), bin.display().to_string())])
+        .collect();
+    let client = sandbox.start_daemon("tool-call").await;
+
+    let antigravity = client
+        .request::<RuntimeList>(&RuntimeListParams::new(windows_client))
+        .await
+        .unwrap()
+        .runtimes
+        .into_iter()
+        .find(|runtime| runtime.runtime == AgentRuntime::Antigravity)
+        .unwrap();
+
+    assert_eq!(
+        antigravity.unavailable,
+        None,
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
