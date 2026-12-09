@@ -5,9 +5,9 @@ use super::{LinkGrantFolders, MeshGrantUpdateParams};
 use crate::methods::{LinkGrant, MeshGrantSetParams, PermissionMode};
 
 // Covers: an update reads as the parts it names, folders as `{"kind": ..}`,
-// reads back what a client writes, and a part this crate does not know is
-// refused, so a newer client's narrowing part never reads as an update
-// without it; folders of a kind it does not know read as unknown, which a
+// reads back what a client writes, and a part, or a field of a folders
+// kind, this crate does not know is refused, so a newer client's narrowing
+// part never reads as an update without it; folders of a kind it does not know read as unknown, which a
 // daemon refuses.
 // Owner: protocol parsing.
 #[test]
@@ -37,6 +37,14 @@ fn an_update_reads_the_parts_it_names_and_refuses_one_it_does_not_know() {
             Some(update().with_folders(LinkGrantFolders::Unknown)),
         ),
         (json!({"machine": "mac", "no_network": true}), None),
+        (
+            json!({"machine": "mac", "folders": {"kind": "only", "folders": ["/src"], "except": ["/src/keys"]}}),
+            None,
+        ),
+        (
+            json!({"machine": "mac", "folders": {"kind": "any", "except": ["/src/keys"]}}),
+            None,
+        ),
     ];
     for (wire, expected) in cases {
         let read = serde_json::from_value::<MeshGrantUpdateParams>(wire.clone()).ok();

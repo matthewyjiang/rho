@@ -115,19 +115,45 @@ impl MeshGrantUpdateParams {
 
 /// The folders a linked machine's sessions may work in, as
 /// [`MeshGrantUpdateParams::folders`] sets them. Protocol minors may add
-/// kinds, which a daemon that does not know them refuses.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// kinds, which a daemon that does not know them refuses, but no field to
+/// a kind: one a daemon dropped would leave a wider grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum LinkGrantFolders {
     /// Any folder.
+    #[schemars(extend("additionalProperties" = false))]
     Any,
     /// Only `folders`, each with everything under it.
+    #[schemars(extend("additionalProperties" = false))]
     Only { folders: Vec<PathBuf> },
     /// A kind a newer client names, which this daemon refuses.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// A [`LinkGrantFolders`] as it is read: a field of a kind this crate does
+/// not know is refused, as serde would ignore it on a unit variant.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum StrictFolders {
+    Any {},
+    Only {
+        folders: Vec<PathBuf>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for LinkGrantFolders {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match StrictFolders::deserialize(deserializer)? {
+            StrictFolders::Any {} => Self::Any,
+            StrictFolders::Only { folders } => Self::Only { folders },
+            StrictFolders::Unknown => Self::Unknown,
+        })
+    }
 }
 
 /// A [`MeshGrantUpdateParams`] as a daemon reads one: every part known.

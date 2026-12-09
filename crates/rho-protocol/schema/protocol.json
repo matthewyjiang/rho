@@ -9111,6 +9111,7 @@
     "LinkGrantFolders": {
       "anyOf": [
         {
+          "additionalProperties": false,
           "description": "Any folder.",
           "properties": {
             "kind": {
@@ -9124,6 +9125,7 @@
           "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "Only `folders`, each with everything under it.",
           "properties": {
             "folders": {
@@ -9157,7 +9159,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "The folders a linked machine's sessions may work in, as\n[`MeshGrantUpdateParams::folders`] sets them. Protocol minors may add\nkinds, which a daemon that does not know them refuses."
+      "description": "The folders a linked machine's sessions may work in, as\n[`MeshGrantUpdateParams::folders`] sets them. Protocol minors may add\nkinds, which a daemon that does not know them refuses, but no field to\na kind: one a daemon dropped would leave a wider grant."
     },
     "LinkOpener": {
       "anyOf": [
