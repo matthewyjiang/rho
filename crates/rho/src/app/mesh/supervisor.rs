@@ -32,7 +32,8 @@
 //!   sessions, in order ([`Outbox::drain`]).
 //! - A machine no longer linked, or whose bridge refuses this one's token
 //!   as it unlinked this machine, is owed no notices ([`Outbox::keep_only`]),
-//!   and the daemon hears it is gone ([`Gone`]).
+//!   the highest of its notices taken here is forgotten
+//!   (`Received::keep_only`), and the daemon hears it is gone ([`Gone`]).
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, once their connection ends. How each
@@ -69,6 +70,7 @@ use super::{
     dial::{self, DialFailed, Opened},
     identity::ThisMachine,
     outbox::Outbox,
+    received::Received,
     routes::SessionRoutes,
     store::{DialToken, LinkSet, Unlinker},
 };
@@ -155,6 +157,9 @@ struct Inner {
     /// The notices this machine owes each linked machine, which each live
     /// connection pushes.
     outbox: Outbox,
+    /// What this machine took of each linked machine's notices, which
+    /// forgets a machine no longer linked as the links are read.
+    received: Received,
     gone: Gone,
     /// What a linked machine's sessions here get as their environment, as
     /// the bridge gives a linked machine its own: this process's.
@@ -308,8 +313,15 @@ fn replaces(new: &DaemonId, existing: &DaemonId) -> bool {
 impl Links {
     /// The links of the daemon `this`, read with `load`, none of them kept
     /// up before [`Self::keep_up`] runs; each connection pushes `outbox`'s
-    /// notices for its machine, and `gone` hears of each machine gone.
-    pub(crate) fn new(this: ThisMachine, load: LoadLinks, outbox: Outbox, gone: Gone) -> Self {
+    /// notices for its machine, `received` forgets each machine no longer
+    /// linked, and `gone` hears of each machine gone.
+    pub(crate) fn new(
+        this: ThisMachine,
+        load: LoadLinks,
+        outbox: Outbox,
+        received: Received,
+        gone: Gone,
+    ) -> Self {
         let host_env = ClientEnvironment::of_this_process()
             .into_iter()
             .map(|(name, value)| (name, Value::String(value)))
@@ -318,6 +330,7 @@ impl Links {
             this,
             load,
             outbox,
+            received,
             gone,
             host_env,
             peers: Mutex::new(Peers::default()),
@@ -623,7 +636,9 @@ impl Links {
                 peer.dial = dial;
             }
         }
-        self.0.outbox.keep_only(owed_notices(&peers));
+        let linked = owed_notices(&peers);
+        self.0.received.keep_only(&linked);
+        self.0.outbox.keep_only(linked);
         drop(peers);
         for identity in gone {
             (self.0.gone)(identity, Unlinker::ThisMachine);

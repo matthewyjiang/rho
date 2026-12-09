@@ -104,6 +104,8 @@ impl LoadedSession {
                     ask: ask.clone(),
                 },
             };
+            // Nothing else keeps a question: one the outbox refuses is
+            // dropped, which it logs.
             reach.outbox.append(&to.machine, owed, || {});
         }
     }
@@ -188,8 +190,8 @@ impl Sessions {
         }
     }
 
-    /// Linked machine `machine` is gone, as `by` unlinked the two: its
-    /// notices start over should the two link again, each remote child
+    /// Linked machine `machine` is gone, as `by` unlinked the two: the
+    /// highest of its notices taken here is forgotten, each remote child
     /// there is marked detached, and each session here that started one
     /// still at work there, or awaits a turn there, is told so once.
     pub(in crate::app::daemon_host) fn machine_gone(&self, machine: &DaemonIdentity, by: Unlinker) {

@@ -9,8 +9,9 @@
 //! session it is for loads, as for a turn of this machine's. Each machine's
 //! notices are numbered; this machine keeps the highest it took of each, and
 //! takes none at or below it again, so a notice sent twice is told once.
-//! The numbers start over when the two machines are unlinked
-//! ([`Received::forget`]), as the sender's do.
+//! Once the two machines are unlinked, this machine forgets the highest it
+//! took ([`Received::forget`]) and takes whatever number comes next, should
+//! the two link again; the sender's numbers go on rising.
 //!
 //! A machine is taken at its word only of the turns a session here asked
 //! of it: a notice is kept only for a session here that prompted the
@@ -30,7 +31,7 @@
 //! unlinked.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -263,18 +264,39 @@ impl Received {
         }
     }
 
-    /// The two machines were unlinked: `machine`'s next notices are
-    /// numbered from 1 again, and the turns asked of it are forgotten. The
-    /// notices kept of it stay, for the sessions they are for.
+    /// The two machines were unlinked: the highest number taken of
+    /// `machine` is forgotten, so its next notice is taken whatever its
+    /// number, and the turns asked of it are forgotten. The notices kept of
+    /// it stay, for the sessions they are for.
     pub(crate) fn forget(&self, machine: &DaemonId) {
+        self.forget_where(|forgotten| forgotten == machine);
+    }
+
+    /// Forgets, as [`Self::forget`] does, every machine not in `linked`,
+    /// the machines linked now, as the links are read: so a forget this
+    /// daemon missed, as by stopping between unlinking a machine and
+    /// forgetting it, or by failing to save it, still happens.
+    pub(crate) fn keep_only(&self, linked: &HashSet<DaemonId>) {
+        self.forget_where(|machine| !linked.contains(machine));
+    }
+
+    /// Forgets each machine `gone` says is, keeping what it held should
+    /// that not save, so the next forget tries again.
+    fn forget_where(&self, gone: impl Fn(&DaemonId) -> bool) {
         let mut state = self.state();
-        let numbered = state.through.remove(machine).is_some();
-        let prompted = state.prompted.remove(machine).is_some();
-        if !numbered && !prompted {
+        let mut forgotten = state.clone();
+        forgotten.through.retain(|machine, _| !gone(machine));
+        forgotten.prompted.retain(|machine, _| !gone(machine));
+        if (forgotten.through.len(), forgotten.prompted.len())
+            == (state.through.len(), state.prompted.len())
+        {
             return;
         }
-        if let Err(error) = self.save(&state) {
-            tracing::warn!(error = %format!("{error:#}"), "could not save that an unlinked machine's notices start over");
+        match self.save(&forgotten) {
+            Ok(()) => *state = forgotten,
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "could not save that an unlinked machine is forgotten; it is forgotten again as the links are next read");
+            }
         }
     }
 

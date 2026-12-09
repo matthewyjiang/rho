@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     DaemonId, DaemonIdentity, MeshNotice, MeshNoticeEvent, SessionAddress, SessionId,
@@ -46,7 +48,7 @@ fn about(taken: &(u64, Vec<super::Kept>)) -> (u64, Vec<String>) {
 // restart here: one sent again, as after a dropped answer or the sender's
 // restart, is answered as taken and kept no second time; a delivered
 // notice is kept no more; and once the two machines are unlinked, the
-// sender's notices, numbered from 1 again, are kept anew.
+// sender's notices are kept anew whatever their numbers, even from 1.
 // Owner: mesh::received.
 #[test]
 fn a_notice_sent_again_is_kept_once_across_a_restart() {
@@ -106,5 +108,29 @@ fn a_notice_is_kept_only_for_a_session_that_asked_its_turn() {
     assert_eq!(
         (about(&unasked), about(&prompted), about(&after_unlink)),
         ((1, vec![]), (2, vec!["worker-2".to_owned()]), (2, vec![]),)
+    );
+}
+
+// Covers: reading the links forgets a machine no longer linked, as an
+// unlink this daemon never got to forget, so its notices are kept anew,
+// whatever their numbers, once the two link again; a linked machine's
+// numbers stay.
+// Owner: mesh::received.
+#[test]
+fn a_machine_no_longer_linked_is_forgotten_as_the_links_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = Received::load(dir.path());
+    lead_prompted(&received, &[1]);
+    received.take(&mac(), vec![notice(1)]).unwrap();
+    received.keep_only(&HashSet::from([mac().id]));
+    let still_linked = received.take(&mac(), vec![notice(1)]).unwrap();
+    received.keep_only(&HashSet::new());
+    let relinked = Received::load(dir.path());
+    lead_prompted(&relinked, &[1]);
+    let after_relink = relinked.take(&mac(), vec![notice(1)]).unwrap();
+
+    assert_eq!(
+        (about(&still_linked), about(&after_relink)),
+        ((1, vec![]), (1, vec!["worker-1".to_owned()]))
     );
 }
