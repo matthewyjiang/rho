@@ -874,7 +874,7 @@
         },
         {
           "$ref": "#/$defs/SecretAsk",
-          "description": "A secret an MCP server reads, for the user to type. Answer\n[`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon\nstores the value in its credential store, as `rho/mcp/secret/set`\ndoes; it never reaches the agent, the transcript, or other clients.\nShow the input masked. Only a person answers it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.\n\nDaemons that ask with [`Ask::SessionSecret`] no longer send it; it\nstays so a client can still parse a daemon from before.",
+          "description": "A secret an MCP server reads, for the user to type. Answer\n[`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon\nstores the value in its credential store, as `rho/mcp/secret/set`\ndoes; it never reaches the agent, the transcript, or other clients.\nShow the input masked. Only a person answers it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.\n\nA daemon whose `request_secret` tool replaced `mcp_request_secret`\nno longer sends it; it stays so a client can still parse a daemon\nfrom before.",
           "properties": {
             "kind": {
               "const": "secret",
@@ -888,7 +888,7 @@
         },
         {
           "$ref": "#/$defs/SessionSecretAsk",
-          "description": "A secret the session's commands get as an environment variable, for\nthe user to type. Answer [`InputAnswer::Secret`] or\n[`InputAnswer::Decline`]. The daemon hands the value to the commands\nthe session runs; it never reaches the agent, the transcript, or\nother clients. Show the input masked. Only a person answers it.",
+          "description": "A secret the session's commands get as an environment variable, for\nthe user to type. Answer [`InputAnswer::Secret`] or\n[`InputAnswer::Decline`]. The daemon never gives the value to the\nagent, the transcript, or other clients, and masks it in tool\noutput, but the commands the session runs can use it or send it\nanywhere: show that scope with the ask. Show the input masked. Only\na person answers it.",
           "properties": {
             "kind": {
               "const": "session_secret",
@@ -15487,7 +15487,7 @@
       "oneOf": [
         {
           "const": "unsupported",
-          "description": "The client cannot mask input: a session it opens cannot ask.",
+          "description": "The client does not show this kind of secret ask: a session it\nopens does not ask with it.",
           "type": "string"
         },
         {
@@ -19829,7 +19829,7 @@
       "type": "object"
     },
     "SessionSecretAsk": {
-      "description": "The agent asks the user for a secret that the commands its session runs\nget as the environment variable `name`, until the turn that asked ends.\nThe agent refers to it by name and never sees the value. Built with\n[`SessionSecretAsk::new`], so a later minor can add an optional field.",
+      "description": "The agent asks the user for a secret that the commands its session runs\nget as the environment variable `name`, until the turn that asked ends.\nThe agent refers to it by name: the daemon never gives it the value and\nmasks the value in tool output, though a command can still pass it on. Built with\n[`SessionSecretAsk::new`], so a later minor can add an optional field.",
       "properties": {
         "name": {
           "description": "The environment variable the session's commands read it as: ASCII\nletters, digits, and `_`, not starting with a digit.",
@@ -19885,7 +19885,7 @@
       "type": "object"
     },
     "SessionSetup": {
-      "description": "Choices a client makes for a session the daemon opens for it.\n\nThe session owns its directories and the parts it leaves out but\nquestions: it saves them, and a reopen adds the opening request's to the\nsaved ones, so a later client can narrow a session, never widen it. The\nopening client owns its MCP servers, whether it shows questions and\ndraws surfaces, and whether its host runs the session's children: a\nreopened session has those its opening request names, and none when a\nprompt reopens it.\n\nThat holds across the daemon's reopens. A host that opens the session\nfile in its own process does not keep it yet: `rho acp`'s\n`session/load` and `session/resume` save the session with that\nprocess's own flags and directories, and the terminal UI keeps what a\nsession saved but does not save its own `--no-*` flags.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.\n\nIts fields are public and it is exhaustive, so each field a minor adds\n(`system_prompt`, `model`) breaks a struct literal that does not end in\n`..SessionSetup::default()`; build it that way until then.",
+      "description": "Choices a client makes for a session the daemon opens for it.\n\nThe session owns its directories and the parts it leaves out but\nquestions: it saves them, and a reopen adds the opening request's to the\nsaved ones, so a later client can narrow a session, never widen it. The\nopening client owns its MCP servers, whether it shows questions and\ndraws surfaces, and whether its host runs the session's children: a\nreopened session has those its opening request names, and none when a\nprompt reopens it.\n\nThat holds across the daemon's reopens. A host that opens the session\nfile in its own process does not keep it yet: `rho acp`'s\n`session/load` and `session/resume` save the session with that\nprocess's own flags and directories, and the terminal UI keeps what a\nsession saved but does not save its own `--no-*` flags.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.\n\nIts fields are public and it is exhaustive, so each field a minor adds\n(`system_prompt`, `model`, `session_secret_asks`) breaks a struct literal\nthat does not end in `..SessionSetup::default()`; build it that way\nuntil then.",
       "properties": {
         "additional_directories": {
           "description": "Directories outside the workspace the session's tools may use, as\n`--add-dir` adds them: absolute paths to existing directories. An\nentry that is not one is [`crate::ErrorCode::InvalidParams`], naming\nit, and the session does not open. One the workspace or another\nentry already holds is folded in. The session saves them; a reopen\nkeeps the saved ones that still exist and adds these.",
@@ -19922,7 +19922,7 @@
         },
         "secret_asks": {
           "$ref": "#/$defs/SecretAsks",
-          "description": "Whether the client shows an [`crate::Ask::Secret`] with a masked\ninput: not, when absent, so the session has no `mcp_request_secret`\ntool. A session that leaves out [`SessionPart::Questions`] has none\neither. Like [`Self::child_threads`], it is the opening client's and\nnever saved.\n\nNEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability."
+          "description": "Whether the client shows an [`crate::Ask::Secret`] with a masked\ninput: not, when absent, so the session has no `mcp_request_secret`\ntool. A session that leaves out [`SessionPart::Questions`] has none\neither. Like [`Self::child_threads`], it is the opening client's and\nnever saved.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.\n\nClients that predate [`Self::session_secret_asks`] still send it, so\nit stays until the ask it names goes."
         },
         "session_secret_asks": {
           "$ref": "#/$defs/SecretAsks",

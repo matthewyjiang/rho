@@ -125,6 +125,7 @@ fn session_new(
             // Nobody watches a detached run.
             surfaces: rho_protocol::Surfaces::Unsupported,
             secret_asks: rho_protocol::SecretAsks::Unsupported,
+            session_secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,
             model: None,
         },

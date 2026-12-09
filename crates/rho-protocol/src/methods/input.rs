@@ -265,14 +265,17 @@ pub enum Ask {
     ///
     /// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
     ///
-    /// Daemons that ask with [`Ask::SessionSecret`] no longer send it; it
-    /// stays so a client can still parse a daemon from before.
+    /// A daemon whose `request_secret` tool replaced `mcp_request_secret`
+    /// no longer sends it; it stays so a client can still parse a daemon
+    /// from before.
     Secret(SecretAsk),
     /// A secret the session's commands get as an environment variable, for
     /// the user to type. Answer [`InputAnswer::Secret`] or
-    /// [`InputAnswer::Decline`]. The daemon hands the value to the commands
-    /// the session runs; it never reaches the agent, the transcript, or
-    /// other clients. Show the input masked. Only a person answers it.
+    /// [`InputAnswer::Decline`]. The daemon never gives the value to the
+    /// agent, the transcript, or other clients, and masks it in tool
+    /// output, but the commands the session runs can use it or send it
+    /// anywhere: show that scope with the ask. Show the input masked. Only
+    /// a person answers it.
     SessionSecret(SessionSecretAsk),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
@@ -451,7 +454,8 @@ pub struct SecretAsk {
 
 /// The agent asks the user for a secret that the commands its session runs
 /// get as the environment variable `name`, until the turn that asked ends.
-/// The agent refers to it by name and never sees the value. Built with
+/// The agent refers to it by name: the daemon never gives it the value and
+/// masks the value in tool output, though a command can still pass it on. Built with
 /// [`SessionSecretAsk::new`], so a later minor can add an optional field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]

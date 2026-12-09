@@ -38,8 +38,9 @@ use serde::{Deserialize, Serialize};
 /// NEXT_MAJOR(rho-protocol): make SessionSetup #[non_exhaustive] and build it with SessionSetup::default() plus with_* setters, so later fields are additive for Rust clients.
 ///
 /// Its fields are public and it is exhaustive, so each field a minor adds
-/// (`system_prompt`, `model`) breaks a struct literal that does not end in
-/// `..SessionSetup::default()`; build it that way until then.
+/// (`system_prompt`, `model`, `session_secret_asks`) breaks a struct literal
+/// that does not end in `..SessionSetup::default()`; build it that way
+/// until then.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionSetup {
     /// Directories outside the workspace the session's tools may use, as
@@ -96,7 +97,12 @@ pub struct SessionSetup {
     /// either. Like [`Self::child_threads`], it is the opening client's and
     /// never saved.
     ///
+    /// # Next major
+    ///
     /// NEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.
+    ///
+    /// Clients that predate [`Self::session_secret_asks`] still send it, so
+    /// it stays until the ask it names goes.
     #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
     pub secret_asks: SecretAsks,
     /// Whether the client shows an [`crate::Ask::SessionSecret`] with a
@@ -289,7 +295,8 @@ impl Surfaces {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretAsks {
-    /// The client cannot mask input: a session it opens cannot ask.
+    /// The client does not show this kind of secret ask: a session it
+    /// opens does not ask with it.
     #[default]
     Unsupported,
     /// The client shows a secret ask masked and answers it with
