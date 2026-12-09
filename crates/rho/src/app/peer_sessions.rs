@@ -92,8 +92,8 @@ struct State {
     /// The prompts registered whose turn has yet to start: the prompted
     /// session and the prompt's idempotency key.
     registered: HashSet<(Addressed, IdempotencyKey)>,
-    /// The sessions whose notices a boundary of the session's turn under way
-    /// took (see [`PeerInbox::heard_from`]).
+    /// The sessions whose notices the session's turn under way was offered
+    /// or delivered (see [`PeerInbox::heard_from`]).
     heard: HashSet<Addressed>,
 }
 
@@ -364,18 +364,31 @@ impl PeerInbox {
     }
 
     /// Delivers `batch`, which a boundary of the session's turn took from
-    /// this inbox and its run applied: the batch's receipts run.
+    /// this inbox and its run applied: the turn heard from each session the
+    /// batch tells of, and the batch's receipts run.
     pub(crate) fn commit(&self, batch: &mut PeerBatch) {
+        self.state()
+            .heard
+            .extend(batch.notices.iter().map(|notice| notice.session.clone()));
         batch.commit();
     }
 
-    /// Whether a boundary of the session's turn under way took a notice of
-    /// `session` to offer its run, one way it hears from `session` (see
-    /// `daemon_host::sessions::peer_hops`). It counts from the offer, not
-    /// from the delivery's commit: the run goes on as soon as it accepts the
-    /// notice, and may reply before its host commits (#2410). A batch is put
-    /// back only once the run that could reply has ended, and the next turn
+    /// The session's turn offers `batch`, which a boundary of it took from
+    /// this inbox, to a run that acts on it as soon as it accepts it, before
+    /// its host learns so and commits it, as an SDK run does (see
+    /// `session_runtime::delegation`): the turn hears from each session the
+    /// batch tells of from now on, since the run may reply before the commit
+    /// (#2410). A run that never accepts it has ended, and the next turn
     /// starts over.
+    pub(crate) fn offered(&self, batch: &PeerBatch) {
+        self.state()
+            .heard
+            .extend(batch.notices.iter().map(|notice| notice.session.clone()));
+    }
+
+    /// Whether the session's turn under way was offered or delivered a
+    /// notice of `session`, one way it hears from `session` (see
+    /// `daemon_host::sessions::peer_hops`).
     pub(crate) fn heard_from(&self, session: &Addressed) -> bool {
         self.state().heard.contains(session)
     }
@@ -385,21 +398,12 @@ impl PeerInbox {
         self.state().heard.clear();
     }
 
-    /// Takes every notice that waits, oldest first, for a boundary of the
-    /// session's turn to offer its run: the turn hears from each session
-    /// they tell of (see [`Self::heard_from`]).
+    /// Takes every notice that waits, oldest first.
     pub(crate) fn take(&self) -> PeerBatch {
         let mut state = self.state();
-        let State {
-            notices,
-            receipts,
-            heard,
-            ..
-        } = &mut *state;
-        heard.extend(notices.iter().map(|notice| notice.session.clone()));
         PeerBatch {
-            notices: std::mem::take(notices),
-            receipts: std::mem::take(receipts),
+            notices: std::mem::take(&mut state.notices),
+            receipts: std::mem::take(&mut state.receipts),
         }
     }
 
@@ -662,7 +666,7 @@ impl Drop for Expectation {
 impl PeerBatch {
     /// The run applied the input that offered the notices: they are
     /// delivered, and their receipts run. Delivered through
-    /// [`PeerInbox::commit`].
+    /// [`PeerInbox::commit`], which notes whom the turn heard from.
     fn commit(&mut self) {
         for receipt in std::mem::take(&mut self.receipts).0 {
             receipt.run();

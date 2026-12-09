@@ -163,6 +163,13 @@ impl Batch {
         reserved.iter().any(|reserved| !reserved.is_empty())
     }
 
+    /// It goes to a run that acts on it before its host commits it (see
+    /// [`Reserved::offered`]).
+    pub(crate) fn offered(&self) {
+        let Self(reserved) = self;
+        reserved.iter().for_each(Reserved::offered);
+    }
+
     /// Whether each source gave it a result, in their order.
     #[cfg(test)]
     pub(crate) fn results_by_source(&self) -> Vec<bool> {

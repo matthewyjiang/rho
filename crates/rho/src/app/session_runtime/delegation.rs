@@ -192,6 +192,11 @@ impl Delegation {
                         }
                         input
                     });
+                    // The run goes on as soon as it accepts the input, before
+                    // this host commits it below.
+                    if input.is_some() {
+                        batch.offered();
+                    }
                     break (request.respond(input), batch, notices);
                 }
             }
