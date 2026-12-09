@@ -348,13 +348,13 @@ impl Sessions {
         {
             return Ok(Entered::SentAgain(sent));
         }
-        // A restart continues the turn with one the daemon starts, under no
-        // limit (see `restart_resume`): only for a client that takes such
-        // turns, and only for a turn that had no limit to lose. A session
-        // the daemon takes turns for though no client asked, as one that
-        // reports to its starter, has no client to attach and continue it,
-        // so its starter is told it was interrupted instead (see
-        // `peer_wake`).
+        // A restart continues the turn, once it began, with one the daemon
+        // starts, under no limit (see `restart_resume`): only for a client
+        // that takes such turns, and only for a turn that had no limit to
+        // lose. A session the daemon takes turns for though no client
+        // asked, as one that reports to its starter, has no client to attach
+        // and continue it, so its starter is told it was interrupted instead
+        // (see `peer_wake`).
         let client_takes_turns = session.setup.idle_wake == IdleWake::Turn;
         let record = TurnRecord {
             continues_after_restart: session.idle_wake.is_some()

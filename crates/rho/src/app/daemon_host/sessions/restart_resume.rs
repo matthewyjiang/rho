@@ -2,10 +2,16 @@
 //! restart`, or an upgrade's re-execution).
 //!
 //! The restarting daemon marks the job of each session whose turn its stop
-//! interrupts, if the turn may be continued (see `jobs`): only a turn with
-//! no time limit, of a session whose client takes the turns the daemon
-//! starts (`idle_wake: turn`, see [`super::idle_wake`]), as its setup
-//! records. The turn that
+//! interrupts, if the turn may be continued (see `jobs`): only a turn that
+//! began, with no time limit, of a session whose client takes the turns the
+//! daemon starts (`idle_wake: turn`, see [`super::idle_wake`]), as its setup
+//! records. One the stop cut short before it saved its prompt has nothing
+//! to continue: a prompt still waiting for its turn to begin is refused as
+//! stopping, which a client such as the TUI sends again to the restarted
+//! daemon. A prompt answered before its turn began, as one queued for
+//! capacity or waiting on a handoff (`DaemonView::accepted`), is lost with
+//! the turn either way. A continuing turn counts as begun from its start,
+//! since it carries on the interrupted turn's work. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
 //! that had a limit, stays interrupted. The daemon the restart re-executes
@@ -149,6 +155,12 @@ impl Sessions {
                 if let Some(starter) = starter {
                     self.carry_starter(session, &started.id, starter);
                 }
+                // It carries on work the interrupted turn began, so a second
+                // restart that cuts it short before it begins its own still
+                // leaves that work to continue. It names no key, so no prompt
+                // sent again reads it as one that ran.
+                self.jobs
+                    .turn_began(&session.job, &started.id, /*message*/ None);
                 tracing::info!(
                     session = %session.id,
                     job = %session.job,

@@ -789,8 +789,8 @@ impl JobRegistry {
     /// Records how the daemon's stop, about to begin, ends. Once it is a
     /// restart in place, each session turn interrupted from then on, by the
     /// stop or as it closes the registry, is marked for the restarted daemon
-    /// to continue (see `sessions/restart_resume.rs`) if its record says it
-    /// [`TurnRecord::continues_after_restart`]; subagent and workflow
+    /// to continue (see `sessions/restart_resume.rs`) if it began and its
+    /// record says it [`TurnRecord::continues_after_restart`]; subagent and workflow
     /// jobs are not, since the turn that started them, or the workflow's
     /// own recovery, decides what becomes of them. A stop asked for after a
     /// restart marks no more; the marks a restart already made are cleared
@@ -842,17 +842,19 @@ impl JobRegistry {
 
     /// Moves `record` on by `event`, as [`apply`] does, under the `jobs`
     /// lock, and sets its restart mark, `resume_after_restart`: set when the
-    /// daemon's restart in place interrupts a session turn that
+    /// daemon's restart in place interrupts a session turn that began and
     /// [`TurnRecord::continues_after_restart`] (see [`Self::stopping_for`]),
     /// cleared by every other transition. Every transition goes through
-    /// here, so no mark outlives the interruption that set it.
+    /// here, so no mark outlives the interruption that set it. A turn that
+    /// had not begun saved nothing to continue, not even its prompt; a
+    /// client whose prompt the stop refused sends it again instead.
     fn transition(&self, record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefused> {
         let marks = matches!(event, JobEvent::TurnEnded(TurnEnd::Interrupted))
             && matches!(record.subject, JobSubject::Session { .. })
             && record
                 .turn
                 .as_ref()
-                .is_some_and(|turn| turn.continues_after_restart)
+                .is_some_and(|turn| turn.began && turn.continues_after_restart)
             && self.restarting.load(Ordering::Relaxed);
         apply(record, event)?;
         record.resume_after_restart = marks;
