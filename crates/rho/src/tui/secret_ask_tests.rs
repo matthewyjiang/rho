@@ -3,7 +3,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{SecretValue, SessionSecretAsk};
 use tokio::sync::oneshot;
 
-use super::{SecretAskComposer, SecretKey, SecretPromptAsk, SecretReply};
+use super::{Refusal, SecretAskComposer, SecretKey, SecretPromptAsk, SecretReply};
 
 fn composer() -> SecretAskComposer {
     let (reply, _) = oneshot::channel();
@@ -23,13 +23,13 @@ struct Case {
     pasted: &'static str,
     typed: &'static str,
     last: KeyEvent,
-    /// The outcome of `last`, and whether the prompt then says the field
-    /// needs a value.
-    expected: (SecretKey, bool),
+    /// The outcome of `last`, and why the prompt then says Enter sent
+    /// nothing, if it does.
+    expected: (SecretKey, Option<Refusal>),
 }
 
 impl Case {
-    fn run(&self) -> (SecretKey, bool) {
+    fn run(&self) -> (SecretKey, Option<Refusal>) {
         let mut composer = composer();
         (self.prepare)(&mut composer);
         composer.insert_text(self.pasted);
@@ -37,7 +37,7 @@ impl Case {
             assert_eq!(composer.apply_key(key(KeyCode::Char(ch))), SecretKey::Kept);
         }
         let outcome = composer.apply_key(self.last);
-        (outcome, composer.blank_refused)
+        (outcome, composer.refused)
     }
 }
 
@@ -47,8 +47,9 @@ fn refused_blank(composer: &mut SecretAskComposer) {
     assert_eq!(composer.apply_key(key(KeyCode::Enter)), SecretKey::Kept);
 }
 
-// Covers: Enter sends only a non-blank secret, trimmed as a pasted key
-// needs; a blank Enter sends nothing and says so until the person types;
+// Covers: Enter sends only a secret of at least the ask's length, trimmed
+// as a pasted key needs; a blank or short Enter sends nothing and says so
+// until the person types;
 // Esc and Ctrl+C decline whatever was typed; and once the request closed
 // elsewhere, only Enter or Esc do anything: they dismiss the prompt.
 // Owner: secret ask prompt
@@ -67,15 +68,37 @@ fn the_prompt_sends_only_what_the_person_meant() {
         expected,
     };
     let cases = [
-        case("blank", asking, "", "", enter, (SecretKey::Kept, true)),
-        case("spaces", asking, "", "   ", enter, (SecretKey::Kept, true)),
+        case(
+            "blank",
+            asking,
+            "",
+            "",
+            enter,
+            (SecretKey::Kept, Some(Refusal::Blank)),
+        ),
+        case(
+            "spaces",
+            asking,
+            "",
+            "   ",
+            enter,
+            (SecretKey::Kept, Some(Refusal::Blank)),
+        ),
         case(
             "trimmed",
             asking,
             " tok",
-            "-pty ",
+            "-pty-k ",
             enter,
-            (save("tok-pty"), false),
+            (save("tok-pty-k"), None),
+        ),
+        case(
+            "short",
+            asking,
+            "",
+            " tok-pty ",
+            enter,
+            (SecretKey::Kept, Some(Refusal::Short { min: 8 })),
         ),
         case(
             "refused, typed",
@@ -83,7 +106,7 @@ fn the_prompt_sends_only_what_the_person_meant() {
             "",
             "t",
             key(KeyCode::Left),
-            (SecretKey::Kept, false),
+            (SecretKey::Kept, None),
         ),
         case(
             "refused, moved",
@@ -91,7 +114,7 @@ fn the_prompt_sends_only_what_the_person_meant() {
             "",
             "",
             key(KeyCode::Left),
-            (SecretKey::Kept, true),
+            (SecretKey::Kept, Some(Refusal::Blank)),
         ),
         case(
             "esc",
@@ -99,16 +122,16 @@ fn the_prompt_sends_only_what_the_person_meant() {
             "",
             "tok",
             key(KeyCode::Esc),
-            (decline(), false),
+            (decline(), None),
         ),
-        case("ctrl+c", asking, "", "tok", ctrl_c, (decline(), false)),
+        case("ctrl+c", asking, "", "tok", ctrl_c, (decline(), None)),
         case(
             "closed, enter",
             SecretAskComposer::close,
             "tok",
             "tok",
             enter,
-            (SecretKey::Dismiss, false),
+            (SecretKey::Dismiss, None),
         ),
         case(
             "closed, ctrl+c",
@@ -116,7 +139,7 @@ fn the_prompt_sends_only_what_the_person_meant() {
             "",
             "tok",
             ctrl_c,
-            (SecretKey::Kept, false),
+            (SecretKey::Kept, None),
         ),
     ];
     for case in cases {

@@ -24,8 +24,10 @@ use serde_json::Value;
 /// call's arguments alone. Each call sees one string, so text a tool already
 /// cut, such as a streamed tail or a bounded window, can split a match and
 /// show part of it. Implementors must be cheap, must not block, and must
-/// return [`Cow::Borrowed`] when nothing changes.
-pub trait ToolTextFilter: Send + Sync {
+/// return [`Cow::Borrowed`] when nothing changes. It must be
+/// [`RefUnwindSafe`](std::panic::RefUnwindSafe), as the progress senders that
+/// carry it are.
+pub trait ToolTextFilter: Send + Sync + std::panic::RefUnwindSafe {
     /// `text` as the runtime should keep it.
     fn filter<'a>(&self, text: &'a str) -> Cow<'a, str>;
 }

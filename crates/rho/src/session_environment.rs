@@ -446,10 +446,11 @@ impl Drop for SecretTurnEnd {
             .ambient
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        environment.secrets.end_turn();
-        environment
-            .process
-            .replace(environment.process_environment_now(&current));
+        if environment.secrets.end_turn() {
+            environment
+                .process
+                .replace(environment.process_environment_now(&current));
+        }
     }
 }
 

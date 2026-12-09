@@ -76,6 +76,16 @@ impl SecretPromptAsk {
         }
     }
 
+    /// The fewest characters the daemon takes: a session secret is masked
+    /// in all tool text, so a short one is refused
+    /// ([`crate::session_secrets::MIN_SECRET_CHARS`]).
+    fn min_chars(&self) -> usize {
+        match self {
+            Self::Mcp(_) => 1,
+            Self::Session(_) => crate::session_secrets::MIN_SECRET_CHARS,
+        }
+    }
+
     /// The key hint for Enter: the daemon stores an MCP server's secret,
     /// and gives the session one of its own.
     fn submit_hint(&self) -> &'static str {
@@ -104,14 +114,23 @@ pub(super) enum SecretKey {
     Dismiss,
 }
 
+/// Why Enter sent nothing: the prompt says so until the person types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    Blank,
+    /// Fewer characters than the ask takes.
+    Short {
+        min: usize,
+    },
+}
+
 /// The open secret ask: what it asks, the masked field, and where the
 /// reply goes, until the request closes elsewhere.
 pub(super) struct SecretAskComposer {
     ask: SecretPromptAsk,
     pub(super) editor: LineEditor,
-    /// The person pressed Enter on a blank field; the prompt says it needs
-    /// a value until they type.
-    blank_refused: bool,
+    /// Why the person's last Enter sent nothing, until they type.
+    refused: Option<Refusal>,
     /// `None` once the request closed elsewhere: the prompt takes no more
     /// input, only its dismissal.
     reply: Option<oneshot::Sender<SecretReply>>,
@@ -124,7 +143,7 @@ impl SecretAskComposer {
         Self {
             ask,
             editor: LineEditor::new(""),
-            blank_refused: false,
+            refused: None,
             reply: Some(reply),
             restore_side,
         }
@@ -150,14 +169,18 @@ impl SecretAskComposer {
         }
         match apply_masked_key(&mut self.editor, key) {
             MaskedKey::Handled => {
-                self.blank_refused &= self.editor.value.is_empty();
+                if !self.editor.value.is_empty() {
+                    self.refused = None;
+                }
                 SecretKey::Kept
             }
-            MaskedKey::Submit => {
-                let reply = typed_reply(&self.editor.value);
-                self.blank_refused = reply.is_none();
-                reply.map_or(SecretKey::Kept, SecretKey::Reply)
-            }
+            MaskedKey::Submit => match typed_reply(&self.editor.value, self.ask.min_chars()) {
+                Ok(reply) => SecretKey::Reply(reply),
+                Err(refusal) => {
+                    self.refused = Some(refusal);
+                    SecretKey::Kept
+                }
+            },
             MaskedKey::Cancel => SecretKey::Reply(SecretReply::Decline),
         }
     }
@@ -181,7 +204,7 @@ impl SecretAskComposer {
     fn close(&mut self) {
         self.editor.value.zeroize();
         self.editor = LineEditor::new("");
-        self.blank_refused = false;
+        self.refused = None;
         self.reply = None;
     }
 }
@@ -198,16 +221,21 @@ impl fmt::Debug for SecretAskComposer {
             .debug_struct("SecretAskComposer")
             .field("ask", &self.ask)
             .field("editor", &"[redacted]")
-            .field("blank_refused", &self.blank_refused)
+            .field("refused", &self.refused)
             .finish_non_exhaustive()
     }
 }
 
 /// The reply Enter gives for `typed`: the value, trimmed as a pasted key
-/// often needs, or none when nothing is left.
-fn typed_reply(typed: &str) -> Option<SecretReply> {
+/// often needs, or why it sends nothing: nothing is left, or fewer than
+/// `min` characters.
+fn typed_reply(typed: &str, min: usize) -> Result<SecretReply, Refusal> {
     let value = typed.trim();
-    (!value.is_empty()).then(|| SecretReply::Save(SecretValue::new(value)))
+    match value.chars().count() {
+        0 => Err(Refusal::Blank),
+        chars if chars < min => Err(Refusal::Short { min }),
+        _ => Ok(SecretReply::Save(SecretValue::new(value))),
+    }
 }
 
 /// What the prompt says receives the secret.
@@ -252,10 +280,12 @@ pub(super) fn secret_ask_frame(composer: &SecretAskComposer, width: usize) -> Co
                 Theme::text(),
             ));
         }
-        let field = if composer.blank_refused {
-            format!("{} must not be empty", ask.name())
-        } else {
-            format!("enter {}", ask.name())
+        let field = match composer.refused {
+            Some(Refusal::Blank) => format!("{} must not be empty", ask.name()),
+            Some(Refusal::Short { min }) => {
+                format!("{} must be at least {min} characters", ask.name())
+            }
+            None => format!("enter {}", ask.name()),
         };
         format!(
             "{field}  {}",

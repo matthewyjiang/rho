@@ -147,11 +147,15 @@ impl SessionSecrets {
     }
 
     /// The turn ended: no process started from now on gets the secrets, and
-    /// an ask it made takes none. The values stay masked in tool text.
-    pub(crate) fn end_turn(&self) {
+    /// an ask it made takes none. Whether any was active, so the caller
+    /// rebuilds the processes' environment only then. The values stay
+    /// masked in tool text.
+    pub(crate) fn end_turn(&self) -> bool {
         let mut held = self.0.write().unwrap_or_else(PoisonError::into_inner);
         held.turn += 1;
+        let any = !held.active.is_empty();
         held.active.clear();
+        any
     }
 
     /// The variables a process started now gets, names with values.
@@ -194,31 +198,41 @@ impl SecretFilter {
     /// two start at one place, so a mask is never searched again.
     pub(crate) fn filter_str<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let held = (self.0).0.read().unwrap_or_else(PoisonError::into_inner);
-        let next = |rest: &str| {
-            held.given
-                .iter()
-                .filter_map(|(name, value)| {
-                    let at = rest.find(value.as_str())?;
-                    Some((at, std::cmp::Reverse(value.len()), name))
-                })
-                .min()
-        };
-        let Some(mut found) = next(text) else {
-            return Cow::Borrowed(text);
-        };
-        let mut masked = String::with_capacity(text.len());
-        let mut rest = text;
+        // Where each value next appears at or after `cursor`; searched again
+        // only once a mask passes it, so each value is scanned about once.
+        let mut next: Vec<Option<usize>> = held
+            .given
+            .iter()
+            .map(|(_, value)| text.find(value.as_str()))
+            .collect();
+        let mut masked = String::new();
+        let mut cursor = 0;
         loop {
-            let (at, std::cmp::Reverse(len), name) = found;
-            masked.push_str(&rest[..at]);
+            let found = next
+                .iter()
+                .zip(&held.given)
+                .filter_map(|(at, (name, value))| {
+                    Some((at.as_ref().copied()?, std::cmp::Reverse(value.len()), name))
+                })
+                .min();
+            let Some((at, std::cmp::Reverse(len), name)) = found else {
+                break;
+            };
+            masked.push_str(&text[cursor..at]);
             masked.push_str(&format!("[secret {name}]"));
-            rest = &rest[at + len..];
-            match next(rest) {
-                Some(again) => found = again,
-                None => break,
+            cursor = at + len;
+            for (at, (_, value)) in next.iter_mut().zip(&held.given) {
+                if at.is_some_and(|at| at < cursor) {
+                    *at = text[cursor..]
+                        .find(value.as_str())
+                        .map(|found| found + cursor);
+                }
             }
         }
-        masked.push_str(rest);
+        if cursor == 0 {
+            return Cow::Borrowed(text);
+        }
+        masked.push_str(&text[cursor..]);
         Cow::Owned(masked)
     }
 }

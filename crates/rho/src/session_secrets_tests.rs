@@ -77,7 +77,9 @@ fn the_filter_masks_each_value_given_by_its_name() {
             "two-two-two/one-one-one",
             "[secret B]/[secret A]",
         ),
-        // A value inside an earlier mask's text stays as that mask.
+        // A value inside an earlier mask's text stays as that mask within
+        // one pass; text filtered twice, as a nested call's result inside
+        // its caller's, may show it masked again, and leaks nothing.
         (
             &[("K", "abc12345"), ("S", "secret K")],
             "abc12345",
