@@ -51,6 +51,7 @@ use super::{
     acp_turns::{self, Opener},
     budget::ModelSlot,
     engine::Engine,
+    open_failed::{open_failed, NotForSessions},
     pull_request_wake::PullRequestWake,
     setup::{Base, Setup},
     Owner,
@@ -71,9 +72,9 @@ use crate::{
         prompt_content::PromptContext,
         session_assembly::SignIn,
         session_runtime::{
-            ApprovalPolicy, BackgroundWait, CacheWarming, ChildAgents, CredentialFailure,
-            HostCapabilities, IdleTurns, RunShape, SessionBuild, SessionLaunch, SessionOpening,
-            SessionRole, SessionRuntime, SessionUse,
+            ApprovalPolicy, BackgroundWait, CacheWarming, ChildAgents, HostCapabilities, IdleTurns,
+            RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime,
+            SessionUse,
         },
         starter_report::StarterReport,
         subagent_pool::SubagentPool,
@@ -119,6 +120,14 @@ impl Workspace {
     pub(in crate::app::daemon_host) fn path(&self) -> &Path {
         &self.0
     }
+}
+
+/// The job a session opens under, and the session of another machine's
+/// that started it through session control, if one did, which the job
+/// records rather than the session's file.
+pub(super) struct OpensUnder<'a> {
+    pub(super) job: &'a JobId,
+    pub(super) remote_starter: Option<rho_protocol::SessionAddress>,
 }
 
 /// What a session opens from.
@@ -319,6 +328,9 @@ enum Purpose<'a> {
         /// Who opens it, which an agent of another runtime that runs the
         /// session asks what its policy leaves to a person.
         opener: Opener,
+        /// The session of another machine's that started it through session
+        /// control, if one did, which its file does not record.
+        remote_starter: Option<rho_protocol::SessionAddress>,
     },
     /// Only reading what it saved.
     Read,
@@ -392,8 +404,12 @@ pub(super) async fn open_session(
     services: RunServices<'_>,
     settings: &ConfigStore,
     global: Arc<Config>,
-    job: &JobId,
+    under: OpensUnder<'_>,
 ) -> Result<OpenedSession, RpcError> {
+    let OpensUnder {
+        job,
+        remote_starter,
+    } = under;
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
@@ -417,6 +433,7 @@ pub(super) async fn open_session(
             setup: Box::new(with.setup.clone()),
             services,
             opener,
+            remote_starter,
         },
         subagents.pool_for(job.clone()),
         settings,
@@ -424,48 +441,6 @@ pub(super) async fn open_session(
     )
     .await
     .map_err(open_failed)
-}
-
-/// The error for a session the daemon could not open: `ModelRequired` when
-/// it needed the conversation model and nobody has chosen one,
-/// `InvalidParams` for a [`SessionSetup::model`] it cannot run,
-/// `SignInRequired` when signing in can fix it, in Rho's words with the
-/// full cause only in the daemon's log, else `SessionOpenFailed`.
-pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
-    if let Some(required) = error.downcast_ref::<crate::config::ModelRequired>() {
-        return RpcError::new(
-            ErrorCode::ModelRequired,
-            format!("could not open session: {required}"),
-        );
-    }
-    if let Some(refused) = error.downcast_ref::<crate::app::session_options::ModelRefused>() {
-        return RpcError::new(
-            ErrorCode::InvalidParams,
-            format!("could not open session: {refused}"),
-        );
-    }
-    if let Some(refused) = error.downcast_ref::<NotForSessions>() {
-        let data =
-            rho_protocol::AgentNotForSessions::new(refused.agent.clone(), refused.runtime.into());
-        return RpcError::new(
-            ErrorCode::AgentNotForSessions,
-            format!("could not open session: {refused}"),
-        )
-        .with_data(serde_json::to_value(data).expect("an agent refusal serializes"));
-    }
-    match CredentialFailure::find(&error) {
-        Some(failure) => {
-            tracing::warn!(error = format!("{error:#}"), "session needs a sign-in");
-            RpcError::new(
-                ErrorCode::SignInRequired,
-                format!("could not open session: {}", failure.message()),
-            )
-        }
-        None => RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!("could not open session: {error:#}"),
-        ),
-    }
 }
 
 /// The project trust `stored` is read under, which no client is there to
@@ -537,19 +512,21 @@ async fn open_runtime(
     global: Arc<Config>,
 ) -> anyhow::Result<OpenedSession> {
     // A session opened to read takes no setup but what its file keeps.
-    let (session_use, requested, services, opener) = match purpose {
+    let (session_use, requested, services, opener, remote_starter) = match purpose {
         Purpose::Run {
             sign_in,
             setup,
             services,
             opener,
+            remote_starter,
         } => (
             SessionUse::Run(sign_in),
             *setup,
             Some(services),
             Some(opener),
+            remote_starter,
         ),
-        Purpose::Read => (SessionUse::Read, SessionSetup::default(), None, None),
+        Purpose::Read => (SessionUse::Read, SessionSetup::default(), None, None, None),
     };
     let cwd = &opening.cwd().to_path_buf();
     let config_path = settings.agent_path().to_path_buf();
@@ -608,8 +585,13 @@ async fn open_runtime(
     // starter reports to it, and runs on the daemon's turns, whatever its
     // client asked. Its file decides on every open, so a reopen keeps them,
     // which a client's setup, never saved, could not: a prompt carries none.
+    // One another machine's session started reports to that session, which
+    // its job records instead.
+    let starter = starter
+        .map(Addressed::Here)
+        .or(remote_starter.map(Addressed::There));
     let starter_report = match (starter, agent.definition().starter_hears) {
-        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(Addressed::Here(starter))),
+        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(starter)),
         (Some(_), StarterHears::TurnEnds) | (None, _) => None,
     };
     let idle_turns = match starter_report {
@@ -907,20 +889,6 @@ fn bind_saved_agent(
     bind_agent(cwd, config, wanted, available_tools, environment)
 }
 
-/// A session asked to run as `agent`, a definition on another runtime than
-/// rho's: only that runtime's built-in agent runs a session on it, which
-/// `rho/session/new`'s `runtime` picks. Such an agent runs through the
-/// `agent` tool.
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "agent '{agent}' runs on {}, which runs a session only as its built-in agent; open the session on that runtime instead",
-    runtime.as_str()
-)]
-struct NotForSessions {
-    agent: String,
-    runtime: AgentRuntime,
-}
-
 /// Which definition of an agent a daemon session's root binds.
 enum Wanted<'a> {
     /// The current definition of the agent with this id, as a new session
@@ -980,7 +948,3 @@ fn bind_agent(
 #[cfg(test)]
 #[path = "open_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "open_failed_tests.rs"]
-mod open_failed_tests;

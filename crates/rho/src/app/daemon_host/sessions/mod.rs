@@ -125,6 +125,7 @@ mod new;
 mod next_turn;
 mod observe;
 mod open;
+mod open_failed;
 mod opening;
 mod options;
 mod owner;
@@ -136,6 +137,7 @@ mod pull_request_wake;
 mod pull_requests;
 mod push;
 mod queued;
+mod remote_notices;
 mod reopen;
 mod restart_notice;
 mod restart_resume;
@@ -179,9 +181,9 @@ use idle_wake::IdleWatch;
 use inputs::Inputs;
 use job_record::{JobOpening, SessionJobRecord};
 pub(super) use limit::SessionLimit;
-use open::open_failed;
 pub(super) use open::{session_environment, Workspace};
 use open::{OpenWith, OpenedSession};
+use open_failed::open_failed;
 use peer_wake::TurnTells;
 pub(super) use prompt_keys::KeyDigest;
 use prompt_keys::PromptKeys;
@@ -638,6 +640,9 @@ impl LoadedSession {
             });
             owed.tell_ended(self.feed.name(), end, receipt);
         }
+        // What it owes another machine's session goes to that machine's
+        // outbox (see `remote_notices`).
+        self.hand_over_remote();
         // Whatever this turn left unanswered of the questions it held moves
         // on.
         if passes_on {

@@ -178,8 +178,10 @@ impl Sessions {
     /// which no turn continues after all, that it stays interrupted, if
     /// that session is loaded: it was told nothing as it loaded, since the
     /// turn waited to continue then (see `peer_wake`). One that loads later
-    /// is told as it loads.
+    /// is told as it loads. One on another machine is handed the end now,
+    /// as the stop that interrupted the turn left it (see `remote_notices`).
     fn tell_starter_it_stays(&self, session: &LoadedSession) {
+        session.hand_over_remote();
         let Some(starter) = self.jobs.starter_of(&session.job) else {
             return;
         };

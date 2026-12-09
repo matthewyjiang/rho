@@ -940,7 +940,8 @@ pub(in crate::app::daemon_host) use seen::JobListing;
 #[path = "registry_starter.rs"]
 mod starter;
 pub(in crate::app::daemon_host) use starter::{
-    Delivered, OwedAs, OwedWord, Owing, Reporter, StarterNotice, UntoldEnd, Word, WordChange,
+    Delivered, OwedAs, OwedWord, Owing, Reporter, StarterNotice, StoppedWord, UntoldEnd, Word,
+    WordChange,
 };
 
 #[cfg(test)]

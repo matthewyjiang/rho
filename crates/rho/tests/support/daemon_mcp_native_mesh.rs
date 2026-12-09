@@ -40,7 +40,9 @@ struct Linked {
     b: Sandbox,
     b_client: Client,
     b_id: DaemonIdentity,
-    _bridge: tokio::process::Child,
+    /// `b`'s bridge, which `a` dials, and where it listens.
+    bridge: tokio::process::Child,
+    bridge_address: String,
 }
 
 /// Names the machine `client` reaches `name`, and answers its identity.
@@ -63,7 +65,7 @@ impl Linked {
         let b_client = b.start_daemon("tool-call").await;
         // Both sandboxes run on this host, whose name each takes.
         let b_id = named(&b_client, "b").await;
-        let (bridge, _) = serve_bridge(&b).await;
+        let (bridge, bridge_address) = serve_bridge(&b).await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
         let a_client = a.start_daemon("tool-call").await;
@@ -91,7 +93,8 @@ impl Linked {
             b,
             b_client,
             b_id,
-            _bridge: bridge,
+            bridge,
+            bridge_address,
         };
         linked.wait_for_b("b online", online).await;
         linked
@@ -166,6 +169,9 @@ impl Linked {
             .current
     }
 }
+
+#[path = "daemon_mcp_native_mesh_notices.rs"]
+mod notices;
 
 /// The id on `b` of the session `qualified` names there.
 fn on_b(qualified: &SessionId) -> SessionId {

@@ -641,8 +641,9 @@ impl LoadedSession {
         // it is told of none, as of no approval.
         questions.retain(|(id, _)| !inputs.is_user_only(*id));
         let owed = self.peer_wake.owed();
-        // Nor one it may not answer: it is another machine's, did not start
-        // this session, or may not act on sessions.
+        // Nor one it may not answer: it did not start this session, or may
+        // not act on sessions. One on another machine hears through its
+        // outbox instead (see `remote_notices`), once the job follows.
         let told = owed
             .as_ref()
             .filter(|_| !questions.is_empty())
@@ -670,6 +671,8 @@ impl LoadedSession {
             let requests: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
             owed.tell_questions(self.feed.name(), questions);
             owed.note_told(self, requests);
+        } else {
+            self.tell_remote_questions(&questions);
         }
         drop(owed);
         inputs.send_answers();

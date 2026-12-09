@@ -247,6 +247,7 @@ fn a_notice_reads_as_what_its_session_did() {
         let name = format!("{event:?}");
         let notice = PeerNotice {
             session: here("child"),
+            from: None,
             name: None,
             event,
         };
@@ -290,6 +291,7 @@ enum Step {
 fn asking(session: &str, request: u64) -> PeerNotice {
     PeerNotice {
         session: here(session),
+        from: None,
         name: None,
         event: PeerEvent::WaitingForInput {
             request: InputRequestId(request),
@@ -302,6 +304,7 @@ fn asking(session: &str, request: u64) -> PeerNotice {
 fn ended(session: &str) -> PeerNotice {
     PeerNotice {
         session: here(session),
+        from: None,
         name: None,
         event: PeerEvent::TurnEnded(PeerTurnEnd::Cancelled),
     }

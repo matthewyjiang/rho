@@ -367,6 +367,13 @@ impl Sessions {
         // it, so clients hear how that work ended before they hear the turn
         // begin.
         session.report_background();
+        // A turn that takes the place of the one that would continue a turn
+        // the restart interrupted leaves that turn interrupted: a starter on
+        // another machine is handed its end before this turn's record
+        // replaces it (see `restart_resume`).
+        if self.restart_resumes.waits(&session.id) {
+            session.hand_over_remote();
+        }
         // Told under the turn lock, which the last turn's end is told under
         // too, so the feed never says `running` before the last turn's end,
         // nor a turn's end after the next turn began; and with the job's

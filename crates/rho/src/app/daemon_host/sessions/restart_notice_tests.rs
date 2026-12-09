@@ -153,6 +153,7 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
 
         let notice = |event| PeerNotice {
             session: Addressed::Here(session.clone()),
+            from: None,
             name: Some("worker".into()),
             event,
         };

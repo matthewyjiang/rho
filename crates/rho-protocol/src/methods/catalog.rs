@@ -257,6 +257,11 @@ pub struct RemoteSessionSummary {
     pub state: Option<super::JobState>,
     /// Unix time, in seconds, when this daemon last heard of it.
     pub updated_at: u64,
+    /// Unix time, in seconds, since when this daemon hears no more of it,
+    /// as the two machines were unlinked then, on either side; absent while
+    /// they are linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_since: Option<u64>,
 }
 
 impl RemoteSessionSummary {
@@ -278,6 +283,17 @@ impl RemoteSessionSummary {
             title: None,
             state: None,
             updated_at,
+            detached_since: None,
+        }
+    }
+
+    /// It, heard of no more since `detached_since`, if the two machines
+    /// were unlinked.
+    #[must_use]
+    pub fn detached_since(self, detached_since: Option<u64>) -> Self {
+        Self {
+            detached_since,
+            ..self
         }
     }
 

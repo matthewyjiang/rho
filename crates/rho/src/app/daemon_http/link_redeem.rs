@@ -3,7 +3,9 @@
 //! it was handed (`crate::app::mesh::link` has the exchange).
 //!
 //! `POST /link` is served without a token, as `POST /pair` is, under the
-//! same guards: the code dies on its first use, whatever follows; a code
+//! same guards: a machine whose rho can't link with this one, as it names
+//! no [`rho_protocol::DaemonFeature::Mesh`], is refused (`426`) before its
+//! code is taken; the code dies on its first use, whatever follows; a code
 //! minted for a device is refused; the store work shares the redeems'
 //! limit and drain; refusals are logged with the peer's address, never a
 //! secret. A machine already linked is refused (`409`): a daemon's id is
@@ -28,7 +30,10 @@ use crate::app::{
     http_guard::bearer_token,
     mesh::{
         identity,
-        link::{mint_token, report, reported_grant, LinkFinishRequest, LinkRequest, LinkResponse},
+        link::{
+            keeps_links, link_features, mint_token, report, reported_grant, LinkFailed,
+            LinkFinishRequest, LinkRequest, LinkResponse,
+        },
         store::{DialToken, Finish, LinkSet},
     },
 };
@@ -86,6 +91,7 @@ fn redeem_link(
         machine: this,
         token: token.secret().to_owned(),
         grant: report(&link.may_here),
+        features: link_features(),
     })
 }
 
@@ -107,6 +113,10 @@ impl Redeemer {
             Ok(link) => link,
             Err(response) => return *response,
         };
+        if !keeps_links(&link.features) {
+            let outdated = LinkFailed::Outdated(link.machine.name.clone());
+            return self.link_refused(peer, StatusCode::UPGRADE_REQUIRED, &outdated.to_string());
+        }
         let code = match link.code.parse::<PairingCode>() {
             Ok(code) => code,
             Err(error) => {

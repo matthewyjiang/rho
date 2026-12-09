@@ -30,6 +30,16 @@ use crate::app::{
     mcp_server::token_store::StoredSet,
 };
 
+/// Which side unlinked two machines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Unlinker {
+    /// This machine unlinked the other.
+    ThisMachine,
+    /// The other machine unlinked this one.
+    Peer,
+}
+
 /// Credential-store account for the links.
 const ACCOUNT: &str = "mesh-links";
 

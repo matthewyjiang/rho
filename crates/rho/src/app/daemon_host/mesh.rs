@@ -18,7 +18,10 @@
 //! A linked machine's own session calls here are held to its grant in
 //! [`linked`]. The link kept up with each ([`Links`]) shows in the list,
 //! carries an unlink and a changed grant to the other side, and brings
-//! the other side's word of its own.
+//! the other side's word of its own, and the notices each owes the
+//! other's sessions (`rho/mesh/notices`, see `sessions::remote_notices`).
+//! An unlink on either side, or a token the other side refuses, tells the
+//! sessions here that nothing more will be heard of theirs there.
 
 mod linked;
 
@@ -29,9 +32,9 @@ use rho_protocol::{
     MeshAwayResponse, MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse,
     MeshGrantResponse, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkCodeResponse,
     MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
-    MeshListenResponse, MeshPingParams, MeshPingResponse, MeshRenameParams, MeshRenameResponse,
-    MeshService, MeshUnlinkParams, MeshUnlinkResponse, MeshUnlinkedParams, MeshUnlinkedResponse,
-    RpcError, SessionAddress, SessionId,
+    MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams, MeshPingResponse,
+    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
+    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress, SessionId,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -52,12 +55,15 @@ use crate::{
         mcp_server::token_store,
         mesh::{
             children::RemoteChildren,
+            expected::ExpectedTurns,
             grants,
             identity::{MachineName, ThisMachine},
             link::{self, reported_grant, LinkFailed, Redeeming},
+            outbox::Outbox,
             reach::{HopCount, MeshReach, RemoteHops},
-            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked},
-            supervisor::Links,
+            received::Received,
+            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlinker},
+            supervisor::{Gone, Links},
         },
     },
     credential_store::UntrackedCredentialStore,
@@ -87,17 +93,38 @@ impl Mesh {
     /// The mesh of the daemon `this_machine`, whose sessions are
     /// `sessions`, keeping its links up, and handing session control its
     /// reach into them ([`MeshReach`]).
+    /// Hands over, too, what the sessions' jobs owe other machines'
+    /// sessions, as a restart left it.
     pub(super) fn of(this_machine: ThisMachine, sessions: Arc<Sessions>) -> Self {
-        let links = Links::new(this_machine.clone(), Arc::new(load_links_kept));
-        let children = RemoteChildren::load(this_machine.state_dir());
+        let state_dir = this_machine.state_dir();
+        let outbox = Outbox::load(state_dir);
+        let gone: Gone = {
+            let sessions = Arc::downgrade(&sessions);
+            Arc::new(move |machine, by| {
+                if let Some(sessions) = sessions.upgrade() {
+                    sessions.machine_gone(&machine, by);
+                }
+            })
+        };
+        let links = Links::new(
+            this_machine.clone(),
+            Arc::new(load_links_kept),
+            outbox.clone(),
+            gone,
+        );
+        let children = RemoteChildren::load(state_dir);
         sessions.list_remote_children(children.clone());
         MeshReach {
             this: this_machine.clone(),
             links: links.clone(),
             children,
             hops: Arc::new(SessionHops(Arc::downgrade(&sessions))),
+            outbox,
+            received: Received::load(state_dir),
+            expected: ExpectedTurns::default(),
         }
         .serve();
+        sessions.hand_over_remote();
         Self {
             this: Some(ThisDaemon {
                 machine: this_machine,
@@ -154,6 +181,26 @@ impl Mesh {
 
     fn identity(&self) -> Result<DaemonIdentity, RpcError> {
         self.this_machine().map(ThisMachine::identity)
+    }
+
+    fn sessions(&self) -> Result<Arc<Sessions>, RpcError> {
+        self.this
+            .as_ref()
+            .map(|this| Arc::clone(&this.sessions))
+            .ok_or_else(|| {
+                RpcError::new(
+                    ErrorCode::InternalError,
+                    "this daemon runs no sessions for linked machines",
+                )
+            })
+    }
+
+    /// Tells this daemon's sessions that linked machine `machine` is gone,
+    /// as `by` unlinked the two (see `sessions::remote_notices`).
+    fn machine_gone(&self, machine: &DaemonIdentity, by: Unlinker) {
+        if let Some(this) = &self.this {
+            this.sessions.machine_gone(machine, by);
+        }
     }
 }
 
@@ -230,18 +277,21 @@ impl MeshService for Mesh {
         // Told first, over the live link, which the unlink then closes; a
         // machine not told learns the next time it reaches this one, as its
         // token is refused.
-        let peer = off_workers(load_links)
+        let peer_identity = off_workers(load_links)
             .await??
             .find(&machine)
             .ok()
-            .map(|link| link.peer.id.clone());
-        let told = match (peer, self.links()) {
-            (Some(peer), Some(links)) => links.tell_unlinked(&peer).await,
+            .map(|link| DaemonIdentity::new(link.peer.id.clone(), link.name.clone()));
+        let told = match (&peer_identity, self.links()) {
+            (Some(peer), Some(links)) => links.tell_unlinked(&peer.id).await,
             _ => false,
         };
         let unlinking = machine.clone();
         let unlinked =
             off_workers(move || update_links(|links| Ok(links.unlink(&unlinking)))).await?;
+        if let (Some(identity), Ok(true)) = (&peer_identity, &unlinked) {
+            self.machine_gone(identity, Unlinker::ThisMachine);
+        }
         if let Some(links) = self.links() {
             links.refresh();
         }
@@ -351,6 +401,16 @@ impl MeshService for Mesh {
     ) -> Result<MeshUnlinkedResponse, RpcError> {
         let peer = Self::calling_machine(&caller, rho_protocol::methods::MESH_UNLINKED)?.clone();
         let forgetting = peer.id.clone();
+        let linked =
+            off_workers(move || load_links().map(|links| links.find(forgetting.as_str()).is_ok()))
+                .await?;
+        // Told before the store forgets it, so the supervisor's next read of
+        // the links, which tells this machine unlinked any machine it finds
+        // gone, finds it told already.
+        if log_failure(&caller, "read the links", linked)? {
+            self.machine_gone(&peer, Unlinker::Peer);
+        }
+        let forgetting = peer.id.clone();
         let unlinked =
             off_workers(move || update_links(|links| Ok(links.unlink(forgetting.as_str()))))
                 .await?;
@@ -396,6 +456,23 @@ impl MeshService for Mesh {
             links.note_away(&peer.id, params.reason);
         }
         Ok(MeshAwayResponse::default())
+    }
+
+    async fn notices(
+        &self,
+        caller: Caller,
+        params: MeshNoticesParams,
+    ) -> Result<MeshNoticesResponse, RpcError> {
+        let peer = Self::calling_machine(&caller, rho_protocol::methods::MESH_NOTICES)?.clone();
+        let sessions = self.sessions()?;
+        // A machine forgotten as it unlinked this one keeps its connection
+        // until the next read of the links; its sessions are told no more.
+        let taken = off_workers(move || {
+            load_links()?.find(peer.id.as_str()).map_err(not_linked)?;
+            sessions.receive_notices(&peer, params.notices)
+        })
+        .await?;
+        log_failure(&caller, "keep a linked machine's notices", taken).map(MeshNoticesResponse::new)
     }
 }
 
@@ -479,6 +556,9 @@ fn link_error(failed: LinkFailed) -> RpcError {
     match failed {
         LinkFailed::NotALinkString(why) => RpcError::new(ErrorCode::InvalidParams, why),
         LinkFailed::FarSide(why) => RpcError::new(ErrorCode::LinkFailed, why),
+        outdated @ LinkFailed::Outdated(_) => {
+            RpcError::new(ErrorCode::MachineNeedsUpdate, outdated.to_string())
+        }
         LinkFailed::Here(error) => RpcError::new(ErrorCode::InternalError, format!("{error:#}")),
     }
 }

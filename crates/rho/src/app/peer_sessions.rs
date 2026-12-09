@@ -24,7 +24,9 @@
 //! until the notice is delivered ([`Receipt`]), so a turn the daemon's end
 //! interrupted, or whose notice was not delivered before it, still tells
 //! its starter after a restart ([`PeerInbox::tell_ended`]), and a turn that
-//! continues it owes the same starter ([`PeerInbox::expect`]).
+//! continues it owes the same starter ([`PeerInbox::expect`]). A notice of a
+//! linked machine's session comes kept on disk instead, until its receipt
+//! lets go of it ([`PeerInbox::tell_from_machine`], `app::mesh::received`).
 
 use std::{
     collections::HashSet,
@@ -35,21 +37,22 @@ use std::{
 
 use rho_protocol::{
     display::{
-        NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
-        NotificationSubject, NotificationTone, NotificationVisibility,
+        NotificationCard, NotificationDelivery, NotificationPreview, NotificationSubject,
+        NotificationVisibility,
     },
     AnswerStop, IdempotencyKey, InputRequestId, SessionId,
 };
 use tokio::sync::Notify;
 
+use self::reading::Reading;
 use crate::{
     app::{
-        mesh::addressed::Addressed, prompt_content::longest_backtick_run,
+        mesh::{addressed::Addressed, store::Unlinker},
+        prompt_content::longest_backtick_run,
         starter_report::ReportKind,
     },
     cli_runtime::stream_format::truncate,
     display_transcript::NotificationRow,
-    subagent::format_elapsed_secs,
     tools::notification_format::{bounded_notification, Excerpt},
 };
 
@@ -99,9 +102,23 @@ struct State {
 pub(crate) struct PeerNotice {
     /// The started session.
     pub(crate) session: Addressed,
+    /// The machine that told it, for a notice of another machine's session
+    /// (see `app::mesh::received`).
+    pub(crate) from: Option<FromMachine>,
     /// What names it: its title, else its first message.
     pub(crate) name: Option<String>,
     pub(crate) event: PeerEvent,
+}
+
+/// The machine that told a notice of one of its sessions, and the notice's
+/// number among those this machine kept of linked machines' (see
+/// `app::mesh::received`), which no inbox queues twice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FromMachine {
+    /// What this machine calls it, which names its sessions as
+    /// `<machine>:<id>`.
+    pub(crate) name: String,
+    pub(crate) kept: u64,
 }
 
 /// A question a session held and left unanswered as its turn ended, which
@@ -141,6 +158,9 @@ pub(crate) enum PeerEvent {
     /// the daemon last started, and watches `pull_requests`, unmerged, whose
     /// news no longer wakes it (see `daemon_host::sessions::restart_notice`).
     Restarted { pull_requests: Vec<String> },
+    /// The session runs on another machine, which this one is no longer
+    /// linked with, as `by` unlinked the two: nothing more is heard of it.
+    Detached { by: Unlinker },
 }
 
 /// How a session that reports to its starter stopped without a report (see
@@ -409,6 +429,7 @@ impl PeerInbox {
         self.queue(
             PeerNotice {
                 session,
+                from: None,
                 name,
                 event: PeerEvent::TurnEnded(end),
             },
@@ -435,6 +456,7 @@ impl PeerInbox {
         self.queue(
             PeerNotice {
                 session,
+                from: None,
                 name,
                 event,
             },
@@ -465,11 +487,29 @@ impl PeerInbox {
         self.queue(
             PeerNotice {
                 session,
+                from: None,
                 name,
                 event: PeerEvent::Restarted { pull_requests },
             },
             Some(receipt),
         )
+    }
+
+    /// Tells this inbox `notice`, of another machine's session, which this
+    /// machine kept (see `app::mesh::received`); `receipt` runs once it is
+    /// delivered. One this inbox holds already, by its number, is not
+    /// queued again.
+    pub(crate) fn tell_from_machine(&self, notice: PeerNotice, receipt: Receipt) {
+        let kept = notice.from.as_ref().map(|from| from.kept);
+        let held = kept.is_some()
+            && self
+                .state()
+                .notices
+                .iter()
+                .any(|queued| queued.from.as_ref().map(|from| from.kept) == kept);
+        if !held {
+            self.queue(notice, Some(receipt));
+        }
     }
 
     /// Tells this inbox's session that it holds question `request` of
@@ -487,6 +527,7 @@ impl PeerInbox {
         self.queue(
             PeerNotice {
                 session,
+                from: None,
                 name,
                 event: PeerEvent::WaitingForInput {
                     request,
@@ -563,6 +604,7 @@ impl Expectation {
         self.inbox.queue(
             PeerNotice {
                 session: self.session.clone(),
+                from: None,
                 name,
                 event: PeerEvent::WaitingForInput {
                     request,
@@ -656,6 +698,17 @@ impl PeerBatch {
 }
 
 impl PeerNotice {
+    /// How the notice names its session: by its id on this machine, and as
+    /// `<machine>:<id>` on another, as the `sessions` tool takes it back.
+    fn shown(&self) -> String {
+        match (&self.session, &self.from) {
+            (Addressed::There(address), Some(from)) => {
+                crate::app::mesh::addressed::qualified(&from.name, address.session.as_str())
+            }
+            (session, _) => shown(session).to_owned(),
+        }
+    }
+
     /// Whether the notice carries a report of a session that reports to its
     /// starter.
     fn is_report(&self) -> bool {
@@ -671,160 +724,13 @@ impl PeerNotice {
     /// The session's line of the model's text: who it is, its state as
     /// `sessions wait` names it, and what the state leaves out.
     fn summary(&self) -> String {
-        let session = shown(&self.session);
+        let session = self.shown();
         let name = match self.name.as_deref() {
             Some(name) => format!("session {session} ({})", detail_line(name)),
             None => format!("session {session}"),
         };
         let Reading { state, said, .. } = self.reading();
         format!("{name}: {state}{said}")
-    }
-
-    /// How the notice reads, in its summary line and on its card.
-    fn reading(&self) -> Reading {
-        use NotificationOutcome as Outcome;
-        use NotificationTone::{Accent, Error, Success, Warning};
-        use PeerEvent::{Restarted, StoppedAsking, TurnEnded, Unreported, WaitingForInput};
-        match &self.event {
-            WaitingForInput {
-                request,
-                ask,
-                passed_up,
-            } => Reading {
-                state: "waiting_for_input",
-                said: format!(
-                    ", for an answer to \"{}\" (input request {request}{}; it may have been \
-                     answered since; if you don't answer it this turn, it goes up to the \
-                     session that started you if you report to one, else to the user)",
-                    detail_line(ask),
-                    passed_up
-                        .as_ref()
-                        .map_or_else(String::new, |passed| format!(
-                            ", passed up to you by session {}, which left it unanswered",
-                            shown(&passed.by)
-                        )),
-                ),
-                label: "Waiting for an answer",
-                tone: Warning,
-                outcome: Outcome::Question,
-            },
-            TurnEnded(PeerTurnEnd::Answered {
-                stop: AnswerStop::MaxTokens,
-                report,
-                ..
-            }) => Reading {
-                state: "completed",
-                said: format!(
-                    "{}, its answer cut off at the model's output limit",
-                    reporting(*report)
-                ),
-                label: "Cut off",
-                tone: Warning,
-                outcome: Outcome::CutOff,
-            },
-            TurnEnded(PeerTurnEnd::Answered {
-                stop: AnswerStop::Refusal,
-                report,
-                ..
-            }) => Reading {
-                state: "completed",
-                said: format!("{}, but the model refused", reporting(*report)),
-                label: "Refused",
-                tone: Warning,
-                outcome: Outcome::Refused,
-            },
-            // `EndTurn`, `Command`, `Unknown`, and any reason a newer SDK
-            // adds, from here on.
-            TurnEnded(PeerTurnEnd::Answered {
-                report: Some(kind), ..
-            }) => {
-                let (label, tone) = match kind {
-                    ReportKind::Done => ("Done", Success),
-                    ReportKind::NeedsDecision => ("Needs a decision", Warning),
-                    ReportKind::Blocked => ("Blocked", Error),
-                };
-                Reading {
-                    state: "completed",
-                    said: reporting(Some(*kind)),
-                    label,
-                    tone,
-                    outcome: Outcome::Reported,
-                }
-            }
-            TurnEnded(PeerTurnEnd::Answered { report: None, .. }) => Reading {
-                state: "completed",
-                said: String::new(),
-                label: "Completed",
-                tone: Success,
-                outcome: Outcome::Completed,
-            },
-            TurnEnded(PeerTurnEnd::StepLimit { .. }) => Reading {
-                state: "completed",
-                said: " at its step limit, before the model answered".into(),
-                label: "Out of steps",
-                tone: Warning,
-                outcome: Outcome::OutOfSteps,
-            },
-            TurnEnded(PeerTurnEnd::Failed { .. }) => Reading {
-                state: "failed",
-                said: String::new(),
-                label: "Failed",
-                tone: Error,
-                outcome: Outcome::Failed,
-            },
-            TurnEnded(PeerTurnEnd::Cancelled) => Reading {
-                state: "cancelled",
-                said: String::new(),
-                label: "Cancelled",
-                tone: Accent,
-                outcome: Outcome::Cancelled,
-            },
-            TurnEnded(PeerTurnEnd::TimedOut { timeout_ms }) => Reading {
-                state: "timed_out",
-                said: format!(" after {}", format_elapsed_secs(timeout_ms / 1000)),
-                label: "Timed out",
-                tone: Error,
-                outcome: Outcome::TimedOut,
-            },
-            TurnEnded(PeerTurnEnd::Interrupted) => Reading {
-                state: "interrupted",
-                said: ", as the daemon stopped".into(),
-                label: "Interrupted",
-                tone: Accent,
-                outcome: Outcome::Interrupted,
-            },
-            Unreported { .. } => Reading {
-                state: "completed",
-                said: ", but stopped without reporting: nothing is left to wake it, and its \
-                       last turn ended without a report"
-                    .into(),
-                label: "Stopped without a report",
-                tone: Warning,
-                outcome: Outcome::Unreported,
-            },
-            StoppedAsking { ask } => Reading {
-                state: "interrupted",
-                said: format!(
-                    ", but the daemon stopped it while it waited for an answer to its question \
-                     \"{}\"; prompt it to carry on, and its question opens again",
-                    detail_line(ask)
-                ),
-                label: "Stopped waiting for an answer",
-                tone: Warning,
-                outcome: Outcome::Unreported,
-            },
-            Restarted { pull_requests } => Reading {
-                state: "completed",
-                said: format!(
-                    ", but the rho daemon restarted since, so it no longer hears of the unmerged \
-                     pull requests it watches ({}) until it is prompted",
-                    pull_requests.join(", ")
-                ),
-                label: "Daemon restarted",
-                tone: Warning,
-                outcome: Outcome::Interrupted,
-            },
-        }
     }
 
     /// The final answer, last reply or error the turn ended with, or the
@@ -850,25 +756,27 @@ impl PeerNotice {
                 passed_up: None, ..
             }
             | PeerEvent::StoppedAsking { .. }
-            | PeerEvent::Restarted { .. } => None,
+            | PeerEvent::Restarted { .. }
+            | PeerEvent::Detached { .. } => None,
         }
     }
 
     /// The session whose output [`Self::text`] quotes: the one the notice
     /// is of, but for a question passed up, whose note is its passer's.
-    fn quoted_from(&self) -> &str {
+    fn quoted_from(&self) -> String {
         match &self.event {
             PeerEvent::WaitingForInput {
                 passed_up: Some(passed),
                 ..
-            } => shown(&passed.by),
+            } => shown(&passed.by).to_owned(),
             PeerEvent::TurnEnded(_)
             | PeerEvent::WaitingForInput {
                 passed_up: None, ..
             }
             | PeerEvent::Unreported { .. }
             | PeerEvent::StoppedAsking { .. }
-            | PeerEvent::Restarted { .. } => shown(&self.session),
+            | PeerEvent::Restarted { .. }
+            | PeerEvent::Detached { .. } => self.shown(),
         }
     }
 
@@ -878,7 +786,7 @@ impl PeerNotice {
     fn row(&self) -> NotificationRow {
         let reading = self.reading();
         let subject = NotificationSubject::Session {
-            id: SessionId::new(shown(&self.session)),
+            id: SessionId::new(self.shown()),
         };
         NotificationRow::single(self.card(&reading), subject, reading.outcome)
     }
@@ -897,20 +805,20 @@ impl PeerNotice {
                 NotificationPreview::Full,
             ),
         };
-        let session = shown(&self.session);
+        let session = self.shown();
         let name = self
             .name
             .as_deref()
-            .map_or_else(|| session.to_owned(), detail_line);
+            .map_or_else(|| session.clone(), detail_line);
         NotificationCard {
             title: format!("{label} · {name}"),
-            sender: session.to_owned(),
+            sender: session.clone(),
             recipient: "parent".into(),
             delivery: NotificationDelivery::Received,
             tone: *tone,
             preview,
             visibility: NotificationVisibility::Conversation,
-            reference: Some(session.to_owned()),
+            reference: Some(session.clone()),
             subtitle: None,
             body,
             output: None,
@@ -919,27 +827,13 @@ impl PeerNotice {
     }
 }
 
-/// How a notice reads ([`PeerNotice::reading`]).
-struct Reading {
-    /// The session's state, as `sessions wait` names it.
-    state: &'static str,
-    /// What the summary line adds to the state.
-    said: String,
-    /// The card's label, ahead of the session's name.
-    label: &'static str,
-    tone: NotificationTone,
-    /// The outcome of the card's one item.
-    outcome: NotificationOutcome,
-}
-
 /// `text`'s first line, trimmed and cut to [`DETAIL_CHARS`], so a title or
 /// an ask can neither add a line of its own nor crowd out the rest.
 pub(crate) fn detail_line(text: &str) -> String {
     truncate(text.lines().next().unwrap_or_default().trim(), DETAIL_CHARS)
 }
 
-/// How a notice names `session`: by its id on its own machine. Every notice
-/// is of one of this daemon's sessions yet.
+/// How a notice names `session` without its machine: by its id.
 fn shown(session: &Addressed) -> &str {
     match session {
         Addressed::Here(session) => session.as_str(),
@@ -947,11 +841,8 @@ fn shown(session: &Addressed) -> &str {
     }
 }
 
-/// What a summary line says of the report a turn made, if it made one.
-fn reporting(report: Option<ReportKind>) -> String {
-    report.map_or_else(String::new, |kind| format!(", reporting {}", kind.as_str()))
-}
-
+#[path = "peer_sessions_reading.rs"]
+mod reading;
 #[cfg(test)]
 #[path = "peer_sessions_tests.rs"]
 mod tests;

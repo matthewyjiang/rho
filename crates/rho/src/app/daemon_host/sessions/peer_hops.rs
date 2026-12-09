@@ -151,15 +151,18 @@ impl Sessions {
 impl Tally {
     /// Records what the prompt did, once its turn `turn` of `to` started. A
     /// linked machine's session that sent it is owed the notice of the
-    /// turn's end, which its job keeps for that machine (rho-6 delivers it):
-    /// as the turn's starter, or as its prompter when `to` reports to
-    /// another session.
+    /// turn's end, which its job keeps until it is handed to that machine's
+    /// outbox (see `remote_notices`): as the turn's starter, or as its
+    /// prompter when `to` reports to another session. When `to` reports to
+    /// that very session, which the turn owes already, it asks more of `to`:
+    /// `to` owes it a report.
     pub(super) fn record(self, jobs: &JobRegistry, to: &LoadedSession, turn: &TurnId) {
         match self {
             Self::Person => jobs.person_prompted(&to.job, &to.address()),
             Self::Session { from, hop } => {
                 if let Addressed::There(_) = &from {
                     match to.peer_wake.reports_to() {
+                        Some(starter) if *starter == from => jobs.owe_word(&to.job, &from),
                         Some(_) => jobs.owe_prompter(&to.job, turn, &from),
                         None => jobs.owe_starter(&to.job, turn, &from),
                     }

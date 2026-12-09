@@ -39,7 +39,7 @@ use rho_protocol::{
 
 use super::{
     capabilities, grant,
-    open::{config_for_new, open_session, OpenWith, OpenedSession, Opening},
+    open::{config_for_new, open_session, OpenWith, OpenedSession, Opening, OpensUnder},
     reopen::FirstTurn,
     reopen::{parse_session, saved_session, SavedFor},
     Admission, JobId, JobRecord, Keeping, SessionJobRecord, Sessions,
@@ -97,7 +97,10 @@ impl Sessions {
             self.run_services(),
             &self.settings,
             global,
-            &job,
+            OpensUnder {
+                job: &job,
+                remote_starter: None,
+            },
         )
         .await?;
         // Held before the fork is added, so even a prompt from a client that

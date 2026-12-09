@@ -392,6 +392,80 @@ impl JobRegistry {
             .filter_map(|(id, record)| untold(id, record, starter))
             .collect()
     }
+
+    /// Job `id`'s last turn's end, for each session of another machine's
+    /// that has yet to take it: the session whose call started it, and the
+    /// one whose call prompted it, should each be another machine's. The
+    /// daemon hands each to that machine's outbox (`mesh::outbox`), then
+    /// records it [`Self::delivered`].
+    pub(in crate::app::daemon_host) fn remote_ends(
+        &self,
+        id: &JobId,
+    ) -> Vec<(rho_protocol::SessionAddress, UntoldEnd)> {
+        let jobs = self.lock();
+        jobs.get(id)
+            .map(|record| remote_ends(id, record))
+            .unwrap_or_default()
+    }
+
+    /// [`Self::remote_ends`] of every job, but those of the sessions `skip`
+    /// names, as one whose turn will continue and tell of its own end.
+    pub(in crate::app::daemon_host) fn all_remote_ends(
+        &self,
+        skip: impl Fn(&rho_sdk::SessionId) -> bool,
+    ) -> Vec<(rho_protocol::SessionAddress, UntoldEnd)> {
+        let jobs = self.lock();
+        jobs.iter()
+            .filter(|(_, record)| {
+                record
+                    .subject
+                    .session()
+                    .is_none_or(|session| !skip(session))
+            })
+            .flat_map(|(id, record)| remote_ends(id, record))
+            .collect()
+    }
+
+    /// The sessions of other machines that sessions here report to and owe
+    /// word, each once.
+    pub(in crate::app::daemon_host) fn remote_reported_to(
+        &self,
+    ) -> Vec<rho_protocol::SessionAddress> {
+        let jobs = self.lock();
+        let mut starters: Vec<rho_protocol::SessionAddress> = jobs
+            .values()
+            .filter_map(|record| record.word.as_ref()?.starter.clone().into_remote())
+            .collect();
+        starters.sort_by(|left, right| {
+            (&left.machine, &left.session).cmp(&(&right.machine, &right.session))
+        });
+        starters.dedup();
+        starters
+    }
+}
+
+/// `record`'s, job `id`'s, last turn's end, for each session of another
+/// machine's it owes and that has yet to take it.
+/// None while a restart in place marked the turn to continue: the turn that
+/// continues it tells of its own end, or the end is handed over once it
+/// stays interrupted (see `sessions::restart_resume`).
+fn remote_ends(id: &JobId, record: &JobRecord) -> Vec<(rho_protocol::SessionAddress, UntoldEnd)> {
+    if record.resume_after_restart {
+        return Vec::new();
+    }
+    let Some(turn) = record.turn.as_ref() else {
+        return Vec::new();
+    };
+    [turn.starter.as_ref(), turn.prompter.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter_map(|owed| {
+            let Addressed::There(address) = owed else {
+                return None;
+            };
+            Some((address.clone(), untold(id, record, owed)?))
+        })
+        .collect()
 }
 
 /// What a session job's turn that ended still owes the session that

@@ -428,9 +428,11 @@ pub enum DaemonFeature {
     /// [`crate::ErrorCode::MethodNotFound`], so a client keeps Done itself.
     SessionSeen,
     /// It links machines: it serves the `rho/mesh/*` methods, which link it
-    /// to the other rho daemons of the same person and let their sessions
-    /// drive its own. No daemon names it until the mesh ships; until then a
-    /// client sees only each daemon's [`HelloAnswer::identity`].
+    /// to the other rho daemons of the same person, let their sessions
+    /// drive its own, and tell the sessions that started or prompted each
+    /// of its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).
+    /// It links only with a machine that names it too, refusing any other
+    /// with [`crate::ErrorCode::MachineNeedsUpdate`].
     ///
     /// # Next major
     ///
