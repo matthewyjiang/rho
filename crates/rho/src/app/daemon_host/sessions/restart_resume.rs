@@ -2,10 +2,12 @@
 //! restart`, or an upgrade's re-execution).
 //!
 //! The restarting daemon marks the job of each session whose turn its stop
-//! interrupts, if the turn may be continued (see `jobs`): only a turn with
-//! no time limit, of a session whose client takes the turns the daemon
-//! starts (`idle_wake: turn`, see [`super::idle_wake`]), as its setup
-//! records. The turn that
+//! interrupts, if the turn may be continued (see `jobs`): only a turn that
+//! began, with no time limit, of a session whose client takes the turns the
+//! daemon starts (`idle_wake: turn`, see [`super::idle_wake`]), as its setup
+//! records. One the stop cut short before it saved its prompt has nothing
+//! to continue: its prompt's request was refused as stopping, which a
+//! client such as the TUI sends again to the restarted daemon. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
 //! that had a limit, stays interrupted. The daemon the restart re-executes

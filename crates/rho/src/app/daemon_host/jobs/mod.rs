@@ -340,10 +340,11 @@ pub(super) struct TurnRecord {
     /// the daemon knew then, which a prompt sent again answers with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<rho_protocol::MessageId>,
-    /// Whether a restart in place that interrupts the turn has the
-    /// restarted daemon continue it (see `sessions/restart_resume.rs`):
-    /// only a turn with no time limit, of a session whose client takes the
-    /// turns the daemon starts (`idle_wake: turn`). The turn that continues
+    /// Whether a restart in place that interrupts the turn, once it
+    /// `began`, has the restarted daemon continue it (see
+    /// `sessions/restart_resume.rs`): only a turn with no time limit, of a
+    /// session whose client takes the turns the daemon starts
+    /// (`idle_wake: turn`). The turn that continues
     /// it is one the daemon starts, with no limit, so it must not run a
     /// turn its client would not have, nor outlive the limit of a turn
     /// that had one, such as `rho run --detach --timeout`'s.

@@ -127,6 +127,23 @@ async fn running_on_b(linked: &Linked, qualified: &SessionId) {
     on_b_in(linked, qualified, &[JobState::Running]).await;
 }
 
+/// Waits until the turn `lead`'s call prompted on `b`'s session `qualified`
+/// began, saving its prompt, and runs on: `lead`'s turn ended, as it does
+/// once `b` answers the prompt, which `b` does once that turn began. `b`'s
+/// job reads `running` from the moment the prompt starts the turn, before
+/// it saved anything, which a restart then would leave nothing to continue.
+async fn began_on_b(linked: &Linked, lead: &SessionId, qualified: &SessionId) {
+    let worker = on_b(qualified);
+    linked
+        .a
+        .poll_until("the lead's turn to end while b's turn runs", async || {
+            let lead_ended = job_of(&linked.a_client, lead).await.state == JobState::Completed;
+            let worker_runs = job_of(&linked.b_client, &worker).await.state == JobState::Running;
+            (lead_ended && worker_runs).then_some(())
+        })
+        .await;
+}
+
 /// The JSON file `name` in `sandbox`'s daemon state directory, or `null`.
 fn state_file(sandbox: &Sandbox, name: &str) -> Value {
     std::fs::read(sandbox.isolated.rho_home().join("daemon").join(name))
@@ -437,7 +454,7 @@ async fn a_turn_continued_after_the_other_machines_restart_tells_its_real_end_on
         json!({"action": "prompt", "session": qualified, "prompt": prompt}),
     )
     .await;
-    running_on_b(&linked, &qualified).await;
+    began_on_b(&linked, &lead, &qualified).await;
 
     linked.b_client = restart(&linked.b).await;
     attach_taking_turns(&linked.b, &linked.b_client, &worker).await;

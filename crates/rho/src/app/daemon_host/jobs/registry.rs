@@ -842,17 +842,19 @@ impl JobRegistry {
 
     /// Moves `record` on by `event`, as [`apply`] does, under the `jobs`
     /// lock, and sets its restart mark, `resume_after_restart`: set when the
-    /// daemon's restart in place interrupts a session turn that
+    /// daemon's restart in place interrupts a session turn that began and
     /// [`TurnRecord::continues_after_restart`] (see [`Self::stopping_for`]),
     /// cleared by every other transition. Every transition goes through
-    /// here, so no mark outlives the interruption that set it.
+    /// here, so no mark outlives the interruption that set it. A turn that
+    /// had not begun saved nothing to continue, not even its prompt, whose
+    /// request the stop refused, so its client sends it again instead.
     fn transition(&self, record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefused> {
         let marks = matches!(event, JobEvent::TurnEnded(TurnEnd::Interrupted))
             && matches!(record.subject, JobSubject::Session { .. })
             && record
                 .turn
                 .as_ref()
-                .is_some_and(|turn| turn.continues_after_restart)
+                .is_some_and(|turn| turn.began && turn.continues_after_restart)
             && self.restarting.load(Ordering::Relaxed);
         apply(record, event)?;
         record.resume_after_restart = marks;

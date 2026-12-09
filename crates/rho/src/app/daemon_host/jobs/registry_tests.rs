@@ -165,9 +165,10 @@ fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
 
 // Covers: only a restart in place marks the session turns it interrupts
 // for the restarted daemon to continue, whether the turn ended interrupted
-// or the closing registry interrupted it, and only a turn its record says
-// may continue: never one with a time limit, or of a session whose client
-// takes no daemon turns, as `rho run --detach --timeout`'s. A dead daemon's
+// or the closing registry interrupted it, and only a turn that began and
+// its record says may continue: never one cut short before it saved its
+// prompt, one with a time limit, or one of a session whose client takes no
+// daemon turns, as `rho run --detach --timeout`'s. A dead daemon's
 // turn swept at the next start, a stop's, one of a restart a stop
 // overrode, a turn cancelled during a restart, and a subagent run are
 // never marked either. The next start takes a mark and clears it on disk,
@@ -187,18 +188,21 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         /// The stop closes the registry with the turn still under way.
         Closed,
     }
-    // A session job running a turn that `continues` after a restart, as
-    // its record says.
-    let session_running = |continues: bool, session: &rho_sdk::SessionId| JobRecord {
+    // A session job running a turn that `began`, or has yet to save its
+    // prompt, and `continues` after a restart, as its record says.
+    let session_running = |began: bool, continues: bool, session: &rho_sdk::SessionId| JobRecord {
         state: JobState::Running,
         turn: Some(TurnRecord {
+            began,
             continues_after_restart: continues,
             ..TurnRecord::starting(/*key*/ None)
         }),
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone())
     };
-    let running_session = |session: &rho_sdk::SessionId| session_running(true, session);
-    let running_not_continued = |session: &rho_sdk::SessionId| session_running(false, session);
+    let running_session = |session: &rho_sdk::SessionId| session_running(true, true, session);
+    let running_not_continued =
+        |session: &rho_sdk::SessionId| session_running(true, false, session);
+    let not_begun = |session: &rho_sdk::SessionId| session_running(false, true, session);
     let running_subagent = |session: &rho_sdk::SessionId| JobRecord {
         state: JobState::Running,
         ..JobRecord::new_subagent(
@@ -214,7 +218,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
     type Job<'a> = &'a dyn Fn(&rho_sdk::SessionId) -> JobRecord;
     // Name, job, the endings asked for in order, how the turn ends, and
     // whether the next start continues it.
-    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 9] = [
+    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 10] = [
         (
             "dead daemon",
             &running_session,
@@ -257,6 +261,13 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             &running_not_continued,
             &[Restart],
             Ends::Closed,
+            false,
+        ),
+        (
+            "restart, turn that had not begun",
+            &not_begun,
+            &[Restart],
+            interrupted(),
             false,
         ),
         (
