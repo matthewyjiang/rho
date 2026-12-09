@@ -30,7 +30,7 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
 
 use crate::{
-    client_variables::ClientVariables,
+    client_variables::{self, ClientVariables},
     credential_store::{AppCredentialStore, ClientCredentialStore},
     session_temp_dir::SessionTempDir,
     workspace::ProjectTrusts,
@@ -140,7 +140,7 @@ impl Ambient {
             Self::Client(variables) => ProcessEnvironment::Explicit {
                 variables: variables
                     .iter()
-                    .filter(|(name, _)| !rho_providers::is_credential_env_var(name))
+                    .filter(|(name, _)| !client_variables::is_credential(name))
                     .map(|(name, value)| (name.to_owned(), value.to_owned()))
                     // Later pairs win.
                     .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))

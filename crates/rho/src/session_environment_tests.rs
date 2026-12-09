@@ -40,6 +40,16 @@ fn a_clients_process_environment_loses_only_provider_credentials() {
             ]),
             explicit(&[("PATH", "/bin"), ("SSH_AUTH_SOCK", "/tmp/agent")]),
         ),
+        (
+            // Windows children read it as `OPENAI_API_KEY`.
+            "a credential named in another case",
+            Ambient::client(&[("openai_api_key", "secret")]),
+            if cfg!(windows) {
+                explicit(&[])
+            } else {
+                explicit(&[("openai_api_key", "secret")])
+            },
+        ),
     ];
     for (name, ambient, expected) in cases {
         assert_eq!(ambient.process_environment(None), expected, "{name}");

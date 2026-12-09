@@ -2,9 +2,12 @@
 //! matched as this machine's OS matches them. Windows ignores case in
 //! variable names, so a client there sends its `PATH` as `Path`, which a
 //! child the daemon starts finds as `PATH`; other systems keep names that
-//! differ in case apart. Every lookup of a client's variable by name goes
-//! through [`ClientVariables`] or [`find`], and a child is given each
-//! variable under the name and with the value the client sent.
+//! differ in case apart. [`crate::session_environment::Ambient`]'s
+//! lookups, its client credentials and the daemon host's lookups of a
+//! client's variables by name go through [`ClientVariables`] or [`find`],
+//! and a child is given each variable under the name and with the value the
+//! client sent. The few variables `rho_tools` reads from a tool's process
+//! environment still match names exactly.
 
 use std::collections::BTreeMap;
 
@@ -63,6 +66,15 @@ pub(crate) fn find<'a>(
         .filter(|(set, _)| same_name(set, name))
         .last()
         .map(|(_, value)| value)
+}
+
+/// Whether the variable `name` is a provider credential, its name matched
+/// as [`find`] matches it: on Windows `openai_api_key` is the
+/// `OPENAI_API_KEY` a child there reads. Every credential name rho reads is
+/// uppercase.
+pub(crate) fn is_credential(name: &str) -> bool {
+    rho_providers::is_credential_env_var(name)
+        || (cfg!(windows) && rho_providers::is_credential_env_var(&name.to_ascii_uppercase()))
 }
 
 /// Whether a variable set as `set` is the one named `name`: on Windows,

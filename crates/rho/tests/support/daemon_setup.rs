@@ -1,7 +1,8 @@
 //! What a client chooses for a session the daemon opens for it, through the
 //! real binary and its socket: the agent it runs as and its setup, the
 //! directories, MCP servers, parts left out, and host child threads that
-//! `rho acp` takes per session and `rho` takes as flags.
+//! `rho acp` takes per session and `rho` takes as flags, and which runtimes
+//! the runtime list offers a client to run one on.
 
 use std::{collections::BTreeSet, path::PathBuf};
 
