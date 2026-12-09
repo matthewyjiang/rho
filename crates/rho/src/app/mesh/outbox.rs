@@ -155,9 +155,9 @@ impl Outbox {
     /// dropped, and logged, and `handed` still runs: nothing could ever
     /// deliver it. Returns whether it was kept; one this machine could not
     /// save, or number, as a machine that took numbers up to the highest
-    /// leaves none, is not, and `handed` does not run: a turn's end, which
-    /// its job keeps, is handed over again as the daemon next starts, but a
-    /// question, which nothing else keeps, is dropped.
+    /// leaves none, is not, and `handed` does not run: a turn's end or a
+    /// stop, which its job keeps, is handed over again as the daemon next
+    /// starts, but a question, which nothing else keeps, is dropped.
     pub(crate) fn append(&self, machine: &DaemonId, owed: Owed, handed: impl FnOnce()) -> bool {
         let added = {
             let mut state = self.state();
@@ -177,7 +177,7 @@ impl Outbox {
             } else {
                 let seq = peer.next.max(1);
                 let Some(next) = seq.checked_add(1) else {
-                    tracing::warn!(daemon = %machine, seq, "could not number a notice owed to a linked machine, which took numbers up to the highest: its numbers in mesh-outbox.json start over once the two are unlinked; a turn's end is handed over again as the daemon next starts, a question is dropped");
+                    tracing::warn!(daemon = %machine, seq, "could not number a notice owed to a linked machine, which took numbers up to the highest: its numbers in mesh-outbox.json start over once the two are unlinked; a turn's end or stop is handed over again as the daemon next starts, a question is dropped");
                     return false;
                 };
                 peer.next = next;
@@ -187,7 +187,7 @@ impl Outbox {
                     ready: false,
                 });
                 if let Err(error) = self.save(&state) {
-                    tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save a notice owed to a linked machine; a turn's end is handed over again as the daemon next starts, a question is dropped");
+                    tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save a notice owed to a linked machine; a turn's end or stop is handed over again as the daemon next starts, a question is dropped");
                     let peer = state.boxes.get_mut(machine).expect("kept above");
                     peer.pending.pop();
                     peer.next = seq;
@@ -220,24 +220,17 @@ impl Outbox {
     /// among them is dropped as it comes.
     pub(crate) fn keep_only(&self, linked: HashSet<DaemonId>) {
         let mut state = self.state();
-        let gone: Vec<DaemonId> = state
-            .boxes
-            .keys()
-            .filter(|machine| !linked.contains(*machine))
-            .cloned()
-            .collect();
-        state.linked = Some(linked);
-        if gone.is_empty() {
-            return;
-        }
-        for machine in &gone {
-            let dropped = state
-                .boxes
-                .remove(machine)
-                .map_or(0, |peer| peer.pending.len());
-            if dropped > 0 {
-                tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
+        let before = state.boxes.len();
+        state.boxes.retain(|machine, peer| {
+            let keep = linked.contains(machine);
+            if !keep && !peer.pending.is_empty() {
+                tracing::info!(daemon = %machine, dropped = peer.pending.len(), "dropped the notices owed to a machine no longer linked");
             }
+            keep
+        });
+        state.linked = Some(linked);
+        if state.boxes.len() == before {
+            return;
         }
         if let Err(error) = self.save(&state) {
             tracing::warn!(error = %format!("{error:#}"), "could not save the notices owed to linked machines");

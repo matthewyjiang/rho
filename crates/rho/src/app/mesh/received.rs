@@ -30,7 +30,7 @@
 //! unlinked.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -271,6 +271,24 @@ impl Received {
         let numbered = state.through.remove(machine).is_some();
         let prompted = state.prompted.remove(machine).is_some();
         if !numbered && !prompted {
+            return;
+        }
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), "could not save that an unlinked machine's notices start over");
+        }
+    }
+
+    /// Forgets, as [`Self::forget`] does, every machine not in `linked`,
+    /// the machines linked now, as the links are read: so a forget this
+    /// daemon missed, as by stopping between unlinking a machine and
+    /// forgetting it, or by failing to save it, still happens, and the
+    /// numbers start over on both sides should the two link again.
+    pub(crate) fn keep_only(&self, linked: &HashSet<DaemonId>) {
+        let mut state = self.state();
+        let before = (state.through.len(), state.prompted.len());
+        state.through.retain(|machine, _| linked.contains(machine));
+        state.prompted.retain(|machine, _| linked.contains(machine));
+        if (state.through.len(), state.prompted.len()) == before {
             return;
         }
         if let Err(error) = self.save(&state) {

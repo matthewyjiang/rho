@@ -98,6 +98,7 @@ impl Mesh {
     pub(super) fn of(this_machine: ThisMachine, sessions: Arc<Sessions>) -> Self {
         let state_dir = this_machine.state_dir();
         let outbox = Outbox::load(state_dir);
+        let received = Received::load(state_dir);
         let gone: Gone = {
             let sessions = Arc::downgrade(&sessions);
             Arc::new(move |machine, by| {
@@ -110,6 +111,7 @@ impl Mesh {
             this_machine.clone(),
             Arc::new(load_links_kept),
             outbox.clone(),
+            received.clone(),
             gone,
         );
         let children = RemoteChildren::load(state_dir);
@@ -120,7 +122,7 @@ impl Mesh {
             children,
             hops: Arc::new(SessionHops(Arc::downgrade(&sessions))),
             outbox,
-            received: Received::load(state_dir),
+            received,
             expected: ExpectedTurns::default(),
         }
         .serve();
