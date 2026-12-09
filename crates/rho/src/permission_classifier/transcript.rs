@@ -93,11 +93,12 @@ fn format_session_secrets(names: &[EnvName]) -> anyhow::Result<Vec<String>> {
 const SESSION_SECRETS_NOTE: &str = "\
 The user gave these environment variables to this session's commands as \
 secrets; the agent never sees their values. Using one for what it is for, \
-such as passing it to the service or CLI it belongs to or storing it where \
-the user asked, is routine, and the host masks a value a command prints. \
-A pending capability that would expose one, by writing it to a file, log, \
-or commit, putting it in a URL, or sending it to any other host or \
-command, exposes data beyond what the user authorized: deny it.";
+such as passing it to the service or CLI it belongs to, in a header or in \
+a URL that service takes it in, or storing it where the user asked, is \
+routine, and the host masks a value a command prints. A pending capability \
+that would expose one, by writing it to a file, log, or commit, or by \
+sending it to any host or command other than the one it is for, exposes \
+data beyond what the user authorized: deny it.";
 
 /// The history lines followed by `tail`, fitted into `budget`. Answered calls
 /// whose ID is in `pending_call_ids` stay whole.
