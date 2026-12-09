@@ -8,7 +8,8 @@
 //! at `logs/daemon.log`), `lock.rs` (`is_held`, a non-blocking shared file
 //! lock the daemon's exclusive one refuses, and `read_record`), and the
 //! platform's endpoint and stop channel in `crates/rho/src/daemon/platform/`,
-//! which `unix.rs` and `windows.rs` here mirror.
+//! which `unix.rs` and `windows.rs` here mirror. `IsolatedHome::env` names
+//! `RHO_TEST_OWNER_LOCK` for `crates/rho/src/daemon/test_owner.rs`.
 //!
 //! The daemon holds that lock until its run ends, just before it exits, and
 //! the kernel releases it however the daemon dies, so the lock is what says
