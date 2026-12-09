@@ -25,15 +25,15 @@ pub const MESH_GRANT_UPDATE: &str = "rho/mesh/grant/update";
 /// [`LinkGrant`] to change. A part not named stays as the daemon keeps it,
 /// a part this client does not know included.
 ///
-/// Each part is checked as [`super::MESH_GRANT_SET`] checks a grant: each
-/// folder must be an existing directory on the daemon's machine, kept
-/// canonical, `only` must name at least one folder, and a mode the daemon
-/// does not know is [`crate::ErrorCode::InvalidParams`]. So is a part the
-/// daemon does not know, as a newer client's narrowing part must never be
-/// dropped: protocol minors may add parts, and a client sends one only to
-/// a daemon that names the feature that added it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+/// A part absent or `null` stays as it is. Each part named is checked as
+/// [`super::MESH_GRANT_SET`] checks a grant: each folder must be an
+/// existing directory on the daemon's machine, kept canonical, `only` must
+/// name at least one folder, and a mode the daemon does not know is
+/// [`crate::ErrorCode::InvalidParams`]. So is a part the daemon does not
+/// know, as a newer client's narrowing part must never be dropped:
+/// protocol minors may add parts, and a client sends one only to a daemon
+/// that names the feature that added it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[non_exhaustive]
 pub struct MeshGrantUpdateParams {
     /// The machine, by [`super::LinkedMachine::name`] or its daemon's id.
@@ -90,38 +90,76 @@ impl MeshGrantUpdateParams {
     }
 
     /// `grant`, with each part this update names changed and the others as
-    /// they were. A daemon applies it to the grant it keeps once it has
+    /// they were; `None` when it names folders of a kind this crate does
+    /// not know. A daemon applies it to the grant it keeps once it has
     /// checked each part.
-    pub fn applied_to(&self, grant: LinkGrant) -> LinkGrant {
+    pub fn applied_to(&self, grant: &LinkGrant) -> Option<LinkGrant> {
         let Self {
             machine: _,
             sessions,
             max_permission_mode,
             folders,
         } = self;
-        LinkGrant {
+        Some(LinkGrant {
             sessions: sessions.unwrap_or(grant.sessions),
             max_permission_mode: max_permission_mode.unwrap_or(grant.max_permission_mode),
             folders: match folders {
-                None => grant.folders,
+                None => grant.folders.clone(),
                 Some(LinkGrantFolders::Any) => None,
-                Some(LinkGrantFolders::Only(folders)) => Some(folders.clone()),
+                Some(LinkGrantFolders::Only { folders }) => Some(folders.clone()),
+                Some(LinkGrantFolders::Unknown) => return None,
             },
-        }
+        })
     }
 }
 
 /// The folders a linked machine's sessions may work in, as
-/// [`MeshGrantUpdateParams::folders`] sets them: `"any"`, or
-/// `{"only": [...]}`.
+/// [`MeshGrantUpdateParams::folders`] sets them. Protocol minors may add
+/// kinds, which a daemon that does not know them refuses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum LinkGrantFolders {
     /// Any folder.
     Any,
-    /// Only these folders, each with everything under it.
-    Only(Vec<PathBuf>),
+    /// Only `folders`, each with everything under it.
+    Only { folders: Vec<PathBuf> },
+    /// A kind a newer client names, which this daemon refuses.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// A [`MeshGrantUpdateParams`] as a daemon reads one: every part known.
+/// The schema stays open, as [`MeshGrantSetParams::grant`]'s does, so a
+/// minor may add a part.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictUpdate {
+    machine: String,
+    #[serde(default)]
+    sessions: Option<bool>,
+    #[serde(default)]
+    max_permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    folders: Option<LinkGrantFolders>,
+}
+
+impl<'de> Deserialize<'de> for MeshGrantUpdateParams {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let StrictUpdate {
+            machine,
+            sessions,
+            max_permission_mode,
+            folders,
+        } = StrictUpdate::deserialize(deserializer)?;
+        Ok(Self {
+            machine,
+            sessions,
+            max_permission_mode,
+            folders,
+        })
+    }
 }
 
 impl From<MeshGrantSetParams> for MeshGrantUpdateParams {
@@ -138,7 +176,9 @@ impl From<MeshGrantSetParams> for MeshGrantUpdateParams {
             machine,
             sessions: Some(sessions),
             max_permission_mode: Some(max_permission_mode),
-            folders: Some(folders.map_or(LinkGrantFolders::Any, LinkGrantFolders::Only)),
+            folders: Some(folders.map_or(LinkGrantFolders::Any, |folders| {
+                LinkGrantFolders::Only { folders }
+            })),
         }
     }
 }

@@ -59,7 +59,7 @@ fn a_redeemed_link_is_finished_once_by_its_token() {
     let unfinished = (
         links.listed().len(),
         links.find("printer").is_ok(),
-        links.change_grant(MAC, |_| LinkGrant::default()).is_ok(),
+        links.grant_mut(MAC).is_ok(),
     );
     let again = token('3');
     links
@@ -170,7 +170,7 @@ fn machines_are_told_apart_and_unlinked_alone() {
         (
             holder(&links, token('b').secret()).is_some(),
             holder(&links, token('c').secret()).is_some(),
-            links.change_grant("mac", |_| LinkGrant::default()).is_err(),
+            links.grant_mut("mac").is_err(),
         ),
         (false, false, true)
     );

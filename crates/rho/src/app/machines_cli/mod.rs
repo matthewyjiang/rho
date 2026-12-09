@@ -196,7 +196,7 @@ async fn allow(
             .iter()
             .map(std::path::absolute)
             .collect::<io::Result<Vec<_>>>()?;
-        update = update.with_folders(LinkGrantFolders::Only(folders));
+        update = update.with_folders(LinkGrantFolders::Only { folders });
     }
     let set = client
         .request::<MeshGrantUpdate>(&update)

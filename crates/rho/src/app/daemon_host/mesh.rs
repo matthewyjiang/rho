@@ -348,15 +348,20 @@ impl MeshService for Mesh {
     ) -> Result<MeshGrantResponse, RpcError> {
         let updated = off_workers(move || {
             let machine = params.machine.clone();
-            let update = grants::checked(params).map_err(|why| {
-                RpcError::new(ErrorCode::InvalidParams, format!("{machine}: {why}"))
-            })?;
+            let refused =
+                |why| RpcError::new(ErrorCode::InvalidParams, format!("{machine}: {why}"));
+            let update = grants::checked(params).map_err(refused)?;
             // Read and written under the links' lock, so two updates of
             // different parts both stick.
             update_links(|links| {
-                Ok(links.change_grant(&update.machine, |grant| update.applied_to(grant)))
+                Ok(links
+                    .grant_mut(update.machine())
+                    .map_err(not_linked)
+                    .and_then(|grant| {
+                        *grant = update.applied_to(grant).map_err(refused)?;
+                        Ok(grant.clone())
+                    }))
             })?
-            .map_err(not_linked)
         })
         .await?;
         let grant = log_failure(&caller, "change what a machine may do here", updated)?;

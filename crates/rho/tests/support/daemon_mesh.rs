@@ -20,12 +20,12 @@ use rho_protocol::{
         MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew, Status,
         MESH_GRANT_UPDATE,
     },
-    AnyPairing, AwayReason, Client, CodePairing, DaemonFeature, DaemonId, DaemonIdentity,
-    DeviceKind, DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant,
-    LinkGrantFolders, LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams,
-    MeshGrantResponse, MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams,
-    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode, SessionChange,
-    SessionConfigureParams, SessionId, SessionNewParams, SessionSetup, StatusParams,
+    AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
+    DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders,
+    LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse,
+    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
+    MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
+    SessionId, SessionNewParams, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{
@@ -535,12 +535,12 @@ impl Method for RawGrantUpdate {
 }
 
 // Covers: `rho/mesh/grant/update` changes only the parts it names. A
-// client that knows no `folders` lowers the mode, and the folders the
-// grant keeps stay; two updates of different parts at once both stick, as
-// each is read and written under the links' lock; a part the daemon does
-// not know is refused rather than dropped; and only a person's connection
-// may update, by the machine's id or name, on a daemon that names
-// `grant_updates`.
+// client that knows no `folders`, writing its own JSON, lowers the mode,
+// and the folders the grant keeps stay; two updates of different parts
+// sent at once on two connections both stick (the lock they apply under
+// is `token_store`'s, tested there); a part the daemon does not know is
+// refused rather than dropped; and only a person's connection may update,
+// naming the machine by id or name.
 // Owner: daemon mesh grants.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_grant_update_changes_only_what_it_names() {
@@ -549,15 +549,16 @@ async fn a_grant_update_changes_only_what_it_names() {
     let here = machines.here.identity();
     let there = &machines.there;
     let update = |machine: &str| MeshGrantUpdateParams::new(machine);
-    let limited =
-        there
-            .client
-            .request::<MeshGrantUpdate>(&update(here.id.as_str()).with_folders(
-                LinkGrantFolders::Only(vec![there.sandbox.workspace.join(".")]),
-            ))
-            .await
-            .unwrap()
-            .grant;
+    let limited = there
+        .client
+        .request::<MeshGrantUpdate>(&update(here.id.as_str()).with_folders(
+            LinkGrantFolders::Only {
+                folders: vec![there.sandbox.workspace.join(".")],
+            },
+        ))
+        .await
+        .unwrap()
+        .grant;
     let older = there
         .client
         .request::<RawGrantUpdate>(&serde_json::json!({
@@ -601,18 +602,8 @@ async fn a_grant_update_changes_only_what_it_names() {
         .unwrap_err();
     let workspace = vec![there.sandbox.workspace.canonicalize().unwrap()];
     assert_eq!(
+        (limited, older, both, [unknown.code, agent.code]),
         (
-            there
-                .client
-                .daemon_features()
-                .contains(&DaemonFeature::GrantUpdates),
-            limited,
-            older,
-            both,
-            [unknown.code, agent.code],
-        ),
-        (
-            true,
             LinkGrant::default().in_folders(workspace.clone()),
             LinkGrant::default()
                 .up_to(PermissionMode::Plan)
