@@ -494,37 +494,31 @@ fn a_receipt_runs_once_its_notice_is_delivered() {
     }
 }
 
-// Covers: a turn hears from a session once a boundary of it offered that
-// session's notice to its run, before the run confirms it took it, and
-// until the notice is put back, unless an earlier delivery of the turn told
-// of that session; the next turn hears from nobody until it takes one. A
-// miss lets a reply the run sends before its host commits the delivery go
-// uncounted (#2410), or counts a prompt as a reply to a session the turn
-// never heard from, refusing it for the peer conversation budget.
+// Covers: a turn hears from a session once a boundary of it took that
+// session's notice to offer its run, before the run's host commits the
+// delivery, and the next turn hears from nobody until it takes one. A miss
+// lets a reply the run sends before its host commits go uncounted by the
+// peer conversation budget (#2410), or counts a prompt as a reply to a
+// session the turn never heard from, refusing it.
 // Owner: peer inbox, whom a turn heard from.
 #[test]
-fn a_turn_hears_from_the_sessions_whose_notices_it_was_offered() {
+fn a_turn_hears_from_the_sessions_whose_notices_it_took() {
     #[derive(Clone, Copy, Debug)]
     enum Delivery {
         Tell,
         Take,
-        Restore,
-        Commit,
         TurnBegan,
     }
-    use Delivery::{Commit, Restore, Take, Tell, TurnBegan};
+    use Delivery::{Take, Tell, TurnBegan};
     let cases = [
+        (vec![Tell], false),
         (vec![Tell, Take], true),
-        (vec![Tell, Take, Restore], false),
-        (vec![Tell, Take, Commit], true),
-        (vec![Tell, Take, Restore, Take, Commit], true),
-        (vec![Tell, Take, Commit, Tell, Take, Restore], true),
-        (vec![Tell, Take, Commit, TurnBegan], false),
+        (vec![Tell, Take, TurnBegan], false),
+        (vec![Tell, Take, TurnBegan, Tell, Take], true),
     ];
     for (steps, expected) in cases {
         let name = format!("{steps:?}");
         let inbox = PeerInbox::default();
-        let mut batch = PeerBatch::default();
         for step in steps {
             match step {
                 Tell => inbox.tell_ended(
@@ -533,9 +527,7 @@ fn a_turn_hears_from_the_sessions_whose_notices_it_was_offered() {
                     PeerTurnEnd::Cancelled,
                     Receipt::new(|| {}),
                 ),
-                Take => batch = inbox.take(),
-                Restore => inbox.restore(&batch),
-                Commit => inbox.commit(&mut batch),
+                Take => drop(inbox.take()),
                 TurnBegan => inbox.turn_began(),
             }
         }

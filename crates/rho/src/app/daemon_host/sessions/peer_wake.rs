@@ -310,7 +310,7 @@ impl PeerWake {
     }
 
     /// Whether the turn under way heard from `session`: its prompt started
-    /// the turn, or a boundary of the turn offered its run its notice. A
+    /// the turn, or a boundary of the turn took its notice for the run. A
     /// prompt the turn sends `session` then replies to it (see `peer_hops`).
     pub(super) fn heard_from(&self, session: &Addressed) -> bool {
         self.prompted_by().as_ref() == Some(session)
