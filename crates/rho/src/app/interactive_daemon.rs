@@ -136,6 +136,8 @@ pub(super) async fn open(
             surfaces: rho_protocol::Surfaces::Drawn,
             // It masks a secret ask, so its agent may ask for one.
             secret_asks: rho_protocol::SecretAsks::Shown,
+            // It does not show a session secret ask yet.
+            session_secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,
             model: None,
         },
