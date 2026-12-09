@@ -85,7 +85,9 @@ impl Machine {
 
     /// What its daemon logged of its last goodbye: the machines that heard
     /// it, refused it, and did not answer, each list as logged, through its
-    /// closing `]`.
+    /// closing `]`. The log is the only place a daemon tells how its goodbye
+    /// went, so this reads its fields, as tracing's text format writes a
+    /// `Vec<String>`'s Debug.
     fn goodbye(&self) -> [String; 3] {
         let log = self.sandbox.isolated.daemon_log();
         let line = log
@@ -640,8 +642,8 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // grant `there` lowers reaches `here`'s mirror over `there`'s connection.
 // When `here` says it is going to sleep, `there` lists it asleep at once,
 // though their connection is still up, and online again once `here` still
-// answers on it a while later, as after a goodbye that arrived late. When `here`'s daemon stops, it says
-// goodbye first, which `there` answers in time, and `there` lists it
+// answers on it a while later, as after a goodbye that arrived late. When
+// `here`'s daemon stops, it says goodbye first, which `there` answers in time, and `there` lists it
 // stopped rather than unreachable; once it starts again, it dials, and the
 // two are online again. When it dies without a word, `there` lists it
 // unreachable.
@@ -689,7 +691,8 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
         "{going:?}"
     );
     // It still answers on the link, so it did not go: a goodbye that
-    // reached `there` late, over an older connection, is undone.
+    // reached `there` over another connection than theirs, as a late one
+    // would, is undone.
     machines
         .there
         .wait_for(

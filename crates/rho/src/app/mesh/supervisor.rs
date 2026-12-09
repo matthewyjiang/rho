@@ -37,7 +37,8 @@
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, at once: their connection may last until
-//!   the machine sleeps, and a new one clears it. How each connection
+//!   the machine sleeps. A new connection clears it, as does the machine
+//!   still answering on that one a while later (`away.rs`). How each connection
 //!   crosses the network is read from the overlay between the two
 //!   ([`paths`]).
 //!
@@ -239,7 +240,8 @@ struct Live {
     since: u64,
     rtt_ms: Option<u64>,
     /// That it said it is going away: it shows asleep from then on, and
-    /// stays asleep once this connection ends.
+    /// stays asleep once this connection ends, unless it still answers on
+    /// it a while later.
     away: Option<Away>,
     /// Ends the connection, every part of it.
     close: CancellationToken,
@@ -388,8 +390,8 @@ impl Links {
     }
 
     /// A client connected to linked machine `machine`'s daemon, as a linked
-    /// machine, or why there is none now: as for one that said it is going
-    /// away, whose connection may last until it goes. It holds while the connection
+    /// machine, or why there is none now, including for one that said it is
+    /// going away while its connection lasts. It holds while the connection
     /// lasts; one that ended fails each request with
     /// [`ClientError::Closed`], and the next call here answers the
     /// connection that replaced it, if any.
@@ -746,16 +748,13 @@ impl Links {
         let Some(peer) = peers.by_id.get_mut(id) else {
             return;
         };
-        match &peer.conn {
-            Conn::Live(live) if live.id == live_id => {}
+        let down = match &peer.conn {
+            Conn::Live(live) if live.id == live_id => live.away.map_or_else(
+                || Down::Unreachable { since: unix_now() },
+                |away| away.down(),
+            ),
             Conn::Live(_) | Conn::Down(_) => return,
-        }
-        // Asleep, if it said it was going away.
-        let down = peer
-            .conn
-            .usable()
-            .err()
-            .unwrap_or(Down::Unreachable { since: unix_now() });
+        };
         tracing::info!(machine = %peer.identity.name, daemon = %id, ?down, "linked machine offline");
         peer.set(Conn::Down(down));
     }
@@ -793,20 +792,12 @@ impl Links {
 
     /// Pings `client`, connection `live_id` to `id`, every
     /// [`PING_INTERVAL`], first at once, keeping the round trip; returns
-    /// once one goes unanswered for [`PING_TIMEOUT`] or the connection
-    /// fails. Any answer counts, as a daemon that doesn't know the ping
-    /// still answers it.
+    /// once one goes unanswered ([`answers`]).
     async fn ping(&self, id: &DaemonId, live_id: u64, client: &Client) {
         loop {
             let sent = Instant::now();
-            let answered = tokio::time::timeout(
-                PING_TIMEOUT,
-                client.request::<MeshPing>(&MeshPingParams::default()),
-            )
-            .await;
-            match answered {
-                Ok(Ok(_) | Err(ClientError::Rpc { .. })) => {}
-                Ok(Err(_)) | Err(_) => return,
+            if !answers(client).await {
+                return;
             }
             let rtt_ms = u64::try_from(sent.elapsed().as_millis()).unwrap_or(u64::MAX);
             if let Some(peer) = self.peers().by_id.get_mut(id) {
@@ -820,6 +811,18 @@ impl Links {
             tokio::time::sleep(PING_INTERVAL).await;
         }
     }
+}
+
+/// Whether the daemon on `client` answers a ping within [`PING_TIMEOUT`].
+/// Any answer counts, as a daemon that doesn't know the ping still answers
+/// it.
+async fn answers(client: &Client) -> bool {
+    let answered = tokio::time::timeout(
+        PING_TIMEOUT,
+        client.request::<MeshPing>(&MeshPingParams::default()),
+    )
+    .await;
+    matches!(answered, Ok(Ok(_) | Err(ClientError::Rpc { .. })))
 }
 
 /// The linked machines owed notices: every one kept, but one whose bridge
@@ -874,10 +877,7 @@ impl Conn {
         match self {
             Self::Live(Live {
                 away: Some(away), ..
-            }) => Err(Down::Asleep {
-                since: away.since,
-                reason: away.reason,
-            }),
+            }) => Err(away.down()),
             Self::Live(live) => Ok(live),
             Self::Down(down) => Err(down.clone()),
         }

@@ -148,7 +148,7 @@ pub trait MeshService: Send + Sync {
 
     /// Answers `rho/mesh/away`: the linked machine that opened the caller's
     /// connection ([`Caller::bridge_peer`]) is going away, so this one shows
-    /// it asleep at once, and once their connection ends. Refuses any other
+    /// it asleep, as [`crate::methods::MESH_AWAY`] says. Refuses any other
     /// connection.
     fn away(
         &self,
