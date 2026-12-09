@@ -57,10 +57,17 @@ const FIXTURE_PREFIXES: &[&str] = &["RHO_AUTOMATION_TEST_", "RHO_TUI_TEST_", "RH
 #[cfg(not(debug_assertions))]
 const FIXTURE_PREFIXES: &[&str] = &[];
 
+/// What a test sandbox tells the daemon its clients start: the test that
+/// owns it ([`super::test_owner`]). Release builds pass none.
+#[cfg(debug_assertions)]
+const TEST_HARNESS: &[&str] = &[super::test_owner::VARIABLE];
+#[cfg(not(debug_assertions))]
+const TEST_HARNESS: &[&str] = &[];
+
 /// Whether an auto-started daemon keeps variable `name` of the client that
 /// starts it.
 fn is_allowed(name: &str) -> bool {
-    [MACHINE_VARIABLES, NETWORK, DAEMON_SETTINGS]
+    [MACHINE_VARIABLES, NETWORK, DAEMON_SETTINGS, TEST_HARNESS]
         .iter()
         .any(|names| names.iter().any(|listed| is_variable(name, listed)))
         || FIXTURE_PREFIXES

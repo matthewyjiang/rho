@@ -1,8 +1,8 @@
 //! `rho daemon` through the real binary. Here: its lifecycle (status,
-//! single instance, and stop), and a dropped test sandbox stopping the
-//! daemon a client in it started. The sessions it hosts are in
-//! [`sessions`], the agent and setup a client opens one with in
-//! [`setup`], forks of them in [`forks`], changing their settings in
+//! single instance, and stop), and a dropped test sandbox, or a killed test
+//! process, stopping the daemon a client in it started. The sessions it
+//! hosts are in [`sessions`], the agent and setup a client opens one with
+//! in [`setup`], forks of them in [`forks`], changing their settings in
 //! [`configure`], and listing,
 //! renaming, and deleting them in [`catalog`],
 //! `rho attach` following them in [`attach`], and `rho run --detach`
@@ -32,8 +32,11 @@
 
 use std::{
     fs::File,
+    io::{BufRead, BufReader},
     panic::AssertUnwindSafe,
+    path::{Path, PathBuf},
     process::{Output, Stdio},
+    time::{Duration, Instant},
 };
 
 use pretty_assertions::assert_eq;
@@ -591,6 +594,102 @@ fn a_dropped_sandbox_stops_the_daemon_a_client_started() {
         std::panic::resume_unwind(panic);
     }
     assert!(released, "the daemon (pid {pid}) still holds its lock");
+}
+
+/// Set on the test process [`a_killed_test_leaves_no_daemon_running`]
+/// starts, so [`a_test_that_is_killed`] runs only there.
+const KILLED_TEST: &str = "RHO_DAEMON_CLI_KILLED_TEST";
+
+/// What [`a_test_that_is_killed`] prints before its sandbox's root, once a
+/// client in it started the daemon.
+const KILLED_TEST_ROOT: &str = "killed test sandbox: ";
+
+// Covers: a test process that dies without unwinding, as a killed or
+// timed-out test run's does, still leaves no daemon running: its sandbox
+// never drops, and the daemon a client in it started stops once the
+// process is gone.
+// Owner: daemon test sandbox teardown (process).
+#[test]
+fn a_killed_test_leaves_no_daemon_running() {
+    let mut test = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "a_test_that_is_killed",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(KILLED_TEST, "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let root = BufReader::new(test.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| line.strip_prefix(KILLED_TEST_ROOT).map(PathBuf::from));
+    let Some(root) = root else {
+        test.kill().unwrap();
+        panic!(
+            "the killed test exited before its daemon ran: {:?}",
+            test.wait()
+        );
+    };
+    let rho_home = root.join("home/.rho");
+    // Whether a shared lock is granted, which the daemon's exclusive one
+    // refuses until it exits.
+    let lock = File::open(rho_home.join("daemon/daemon.lock")).unwrap();
+    let free = || fs2::FileExt::try_lock_shared(&lock).is_ok();
+    assert!(!free(), "the daemon holds its lock");
+
+    test.kill().unwrap();
+    test.wait().unwrap();
+    let started = Instant::now();
+    while !free() && started.elapsed() < sessions::DEADLINE {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let released = free();
+    if !released {
+        // The daemon must not outlive a failed test either.
+        kill(daemon_pid(&rho_home));
+    }
+    drop(lock);
+    // The killed test never deleted it. Best effort, as its own teardown is.
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(released, "the daemon still holds its lock");
+}
+
+/// The test process [`a_killed_test_leaves_no_daemon_running`] kills: a
+/// client in its sandbox starts the daemon, it prints the sandbox's root,
+/// and it waits to be killed.
+#[test]
+#[ignore = "a_killed_test_leaves_no_daemon_running runs it, in a process it kills"]
+fn a_test_that_is_killed() {
+    if std::env::var_os(KILLED_TEST).is_none() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let detached = sandbox
+        .rho("fixed")
+        .args(["run", "--detach", "hello"])
+        .status()
+        .unwrap();
+    assert!(
+        detached.success(),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+    println!("{KILLED_TEST_ROOT}{}", sandbox.isolated.path().display());
+    loop {
+        std::thread::park();
+    }
+}
+
+/// The pid in the daemon record of `rho_home`.
+fn daemon_pid(rho_home: &Path) -> u32 {
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(rho_home.join("daemon/daemon.json")).unwrap())
+            .unwrap();
+    record["pid"].as_u64().unwrap().try_into().unwrap()
 }
 
 /// Ends process `pid` at once.
