@@ -191,10 +191,12 @@ impl SessionRuntime {
 
     /// The handoff `/handoff` runs: the session's model starts over from a
     /// full summary of the conversation, `instructions` saying what it
-    /// should focus on. The session's model writes it, unless another
-    /// model wrote history it cannot read, which that model hands off as a
-    /// turn would (see [`Self::unreadable_handoff`]). `None` when no model
-    /// reply follows what a handoff keeps, as right after one.
+    /// should focus on. It goes from the session's model to itself, as
+    /// clients see it. The session's model writes the summary, unless
+    /// another model wrote history it cannot read, which that model
+    /// summarizes as a turn's handoff would (see
+    /// [`Self::unreadable_handoff`]). `None` when no model reply follows
+    /// what a handoff keeps, as right after one.
     pub(crate) async fn restart_handoff(
         &self,
         instructions: Option<String>,
@@ -203,25 +205,24 @@ impl SessionRuntime {
         if self.unsaved_compaction {
             return Err(UnsavedCompaction);
         }
+        let current = self.current_model();
+        let side = rho_side(&current.provider, &current.model);
         let planned = match self.unreadable_handoff(process_config).await? {
             Some(planned) => planned,
-            None if self.has_reply_to_hand_off() => {
-                let current = self.current_model();
-                let side = rho_side(&current.provider, &current.model);
-                PlannedHandoff {
-                    outgoing: OutgoingWriter::Session,
-                    incoming: IncomingModel {
-                        provider: Arc::clone(&self.built.provider),
-                        reasoning: self.built.session.reasoning_level(),
-                    },
-                    handoff: ContextHandoff::new(side.clone(), side),
-                    settings: NodeSettings::AsTheyStand,
-                    instructions: None,
-                }
-            }
+            None if self.has_reply_to_hand_off() => PlannedHandoff {
+                outgoing: OutgoingWriter::Session,
+                incoming: IncomingModel {
+                    provider: Arc::clone(&self.built.provider),
+                    reasoning: self.built.session.reasoning_level(),
+                },
+                handoff: ContextHandoff::new(side.clone(), side.clone()),
+                settings: NodeSettings::AsTheyStand,
+                instructions: None,
+            },
             None => return Ok(None),
         };
         Ok(Some(PlannedHandoff {
+            handoff: ContextHandoff::new(side.clone(), side),
             instructions,
             ..planned
         }))

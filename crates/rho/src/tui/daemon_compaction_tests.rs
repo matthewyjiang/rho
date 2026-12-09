@@ -12,10 +12,12 @@ use crate::tui::{
 };
 
 /// What a session sends the mapper: a compaction's status, `replayed` or
-/// live, or a `handoff` event.
+/// live, a `handoff` event, the turn's prompt, or the turn's end.
 enum Step {
     Status(&'static str, CompactionStatus, bool),
     Handoff(&'static str, ContextHandoff),
+    Prompt(&'static str),
+    TurnEnded,
 }
 
 fn side(model: &str) -> HandoffSide {
@@ -56,8 +58,9 @@ fn ended(handoff: ContextHandoff, outcome: HandoffUiOutcome, replayed: bool) -> 
 
 // Covers: a handoff's card opens once, on the first `handoff` event of the
 // compaction under way, and closes as a handoff with the latest event's
-// summary, live or replayed; `/handoff` (a handoff that keeps the model) is
-// its turn's command; a handoff never leaks into the next compaction.
+// summary, live or replayed; only a handoff a `/handoff` prompt starts is
+// its turn's command, which a turn's end forgets, and not one that merely
+// keeps the model; a handoff never leaks into the next compaction.
 // Owner: pure daemon compaction mapper
 #[test]
 fn a_handoff_opens_on_its_first_event_and_ends_with_its_latest() {
@@ -72,7 +75,11 @@ fn a_handoff_opens_on_its_first_event_and_ends_with_its_latest() {
                 Step::Status("c1", started(CompactionTrigger::Handoff), false),
                 Step::Handoff("c1", switch.clone()),
                 Step::Handoff("c1", summarized.clone()),
-                Step::Status("c1", CompactionStatus::Completed { counts: counts() }, false),
+                Step::Status(
+                    "c1",
+                    CompactionStatus::Completed { counts: counts() },
+                    false,
+                ),
             ],
             vec![
                 DaemonView::HandoffStarted {
@@ -101,6 +108,7 @@ fn a_handoff_opens_on_its_first_event_and_ends_with_its_latest() {
         (
             "a failed /handoff, then a /compact",
             vec![
+                Step::Prompt("/handoff keep the plan"),
                 Step::Status("c1", started(CompactionTrigger::Handoff), false),
                 Step::Handoff("c1", restart.clone()),
                 Step::Status(
@@ -132,6 +140,19 @@ fn a_handoff_opens_on_its_first_event_and_ends_with_its_latest() {
                 },
             ],
         ),
+        (
+            "a handoff before a prompt's turn, after a /handoff turn ended",
+            vec![
+                Step::Prompt("/handoff"),
+                Step::TurnEnded,
+                Step::Status("c1", started(CompactionTrigger::Handoff), false),
+                Step::Handoff("c1", restart.clone()),
+            ],
+            vec![DaemonView::HandoffStarted {
+                handoff: Box::new(restart.clone()),
+                command: false,
+            }],
+        ),
     ];
     for (name, steps, expected) in cases {
         let mut compactions = DaemonCompactions::default();
@@ -142,6 +163,14 @@ fn a_handoff_opens_on_its_first_event_and_ends_with_its_latest() {
                     compactions.status(CompactionId::new(id), status, replayed)
                 }
                 Step::Handoff(id, handoff) => compactions.handoff(CompactionId::new(id), handoff),
+                Step::Prompt(text) => {
+                    compactions.prompted(text);
+                    Vec::new()
+                }
+                Step::TurnEnded => {
+                    compactions.turn_ended();
+                    Vec::new()
+                }
             })
             .collect();
         assert_eq!(views, expected, "{name}");

@@ -5,15 +5,18 @@
 //! A handoff's compaction starts with the trigger `handoff`, and its card
 //! opens on the `handoff` event right after, which names where the session
 //! goes. A replay sends a saved handoff as its `handoff` event, then its
-//! `completed`, with no start.
+//! `completed`, with no start. A handoff that a `/handoff` prompt starts is
+//! that turn's command, as a `/compact` prompt's compaction is: the turn's
+//! `user_message` says so.
 
 use rho_protocol::{CompactionId, CompactionStatus, CompactionTrigger, ContextHandoff};
 
 use super::{
     compaction_display::{CompactionDisplayFacts, CompactionUiOutcome},
     daemon_events::DaemonView,
-    handoff_display::{is_restart, HandoffUiEnd, HandoffUiOutcome},
+    handoff_display::{HandoffUiEnd, HandoffUiOutcome},
 };
+use crate::commands::{parse_command, CommandId};
 
 /// The compactions of the session the TUI follows.
 #[derive(Default)]
@@ -23,9 +26,26 @@ pub(super) struct DaemonCompactions {
     /// The latest `handoff` event, under its compaction's id, until that
     /// compaction ends.
     handoff: Option<(CompactionId, ContextHandoff)>,
+    /// Whether the turn under way's prompt is `/handoff`, until its handoff
+    /// opens or the turn ends.
+    handoff_prompted: bool,
 }
 
 impl DaemonCompactions {
+    /// The turn under way's prompt is `text`, as its `user_message` shows it.
+    pub(super) fn prompted(&mut self, text: &str) {
+        let first_line = text.lines().next().unwrap_or_default();
+        self.handoff_prompted = matches!(
+            parse_command(first_line),
+            Ok(Some(invocation)) if invocation.id == CommandId::Handoff
+        );
+    }
+
+    /// The turn under way ended.
+    pub(super) fn turn_ended(&mut self) {
+        self.handoff_prompted = false;
+    }
+
     /// What compaction `id` reaching `status` changes, `replayed` or live.
     pub(super) fn status(
         &mut self,
@@ -89,9 +109,7 @@ impl DaemonCompactions {
             .is_none_or(|(seen, _)| *seen != compaction);
         let opens = first && self.live.as_ref() == Some(&compaction);
         let view = opens.then(|| DaemonView::HandoffStarted {
-            // Only `/handoff` starts the session over on its own model, and
-            // that command's turn is the handoff.
-            command: is_restart(&handoff),
+            command: std::mem::take(&mut self.handoff_prompted),
             handoff: Box::new(handoff.clone()),
         });
         self.handoff = Some((compaction, handoff));

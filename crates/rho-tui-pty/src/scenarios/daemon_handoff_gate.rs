@@ -108,7 +108,8 @@ pub(super) fn run_handoff_gate(
             harness.submit_text(HANDED_OFF_PROMPT)?;
             harness.wait_for_text(&format!("fixture response: {HANDED_OFF_PROMPT}"), STREAM)?;
             // The handoff's compaction card, above the prompt it ran for.
-            harness.assert_screen_contains("✓ handoff anthropic/claude-fable-5 → openai/gpt-5.5")?;
+            harness
+                .assert_screen_contains("✓ handoff anthropic/claude-fable-5 → openai/gpt-5.5")?;
             Ok(())
         })?;
 

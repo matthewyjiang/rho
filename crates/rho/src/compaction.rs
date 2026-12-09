@@ -105,16 +105,26 @@ pub(crate) fn counts_summary(counts: &rho_protocol::CompactionCounts) -> String 
     let reduced = counts.current_messages < counts.previous_messages
         || counts.current_tokens < counts.previous_tokens;
     if reduced {
-        format!(
-            "context compacted: {} → {} messages, {} → {} tokens",
-            counts.previous_messages,
-            counts.current_messages,
-            counts.previous_tokens,
-            counts.current_tokens,
-        )
+        format!("context compacted: {}", counts_line(counts))
     } else {
         "context not compacted: compaction ran but did not reduce context".into()
     }
+}
+
+/// What a finished handoff to `to` did, as one line of text, as
+/// [`counts_summary`] says it for a compaction.
+pub(crate) fn handoff_summary(to: &str, counts: &rho_protocol::CompactionCounts) -> String {
+    format!("handed off to {to}: {}", counts_line(counts))
+}
+
+fn counts_line(counts: &rho_protocol::CompactionCounts) -> String {
+    format!(
+        "{} → {} messages, {} → {} tokens",
+        counts.previous_messages,
+        counts.current_messages,
+        counts.previous_tokens,
+        counts.current_tokens,
+    )
 }
 
 /// A finished compaction's counts as clients get them.

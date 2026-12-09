@@ -61,11 +61,7 @@ pub(super) async fn run(
     if let (Ok(Some(_)), Some(keep)) = (&result, &session.cache_warm) {
         keep.prefix_rewritten();
     }
-    let counts = match &result {
-        Ok(Some(saved)) => Some(crate::compaction::outcome_counts(&saved.outcome)),
-        Ok(None) | Err(_) => None,
-    };
-    let (end, refusal) = match result {
+    let (end, done) = match result {
         Ok(Some(ref saved)) => (
             CompactionEnd::HandedOff {
                 outcome: &saved.outcome,
@@ -73,28 +69,24 @@ pub(super) async fn run(
                 // lacks the summary, is only a fallback.
                 handoff: saved.handoff.clone().unwrap_or_else(|| handoff.clone()),
             },
-            None,
+            Ok(crate::compaction::outcome_counts(&saved.outcome)),
         ),
-        Ok(None) => (CompactionEnd::Cancelled, Some(NotHandedOff::Cancelled)),
+        Ok(None) => (CompactionEnd::Cancelled, Err(NotHandedOff::Cancelled)),
         Err(error) => {
             let shown = super::turn::client_error(session, runtime, &error).message;
             (
                 CompactionEnd::Failed(shown.clone()),
-                Some(NotHandedOff::Failed { error, shown }),
+                Err(NotHandedOff::Failed { error, shown }),
             )
         }
     };
     let ended = session.live().compaction_ended(end);
     let ended = super::cost::priced(ended, &session.id).await;
     session.feed.publish(ended);
-    match (refusal, counts) {
-        (None, Some(counts)) => {
-            super::turn::save_transcript(session, runtime);
-            Ok(counts)
-        }
-        (Some(why), _) => Err(why),
-        (None, None) => unreachable!("a handoff that completed has counts"),
+    if done.is_ok() {
+        super::turn::save_transcript(session, runtime);
     }
+    done
 }
 
 /// Whether a turn may send its first request, once [`before_turn`] ran.
@@ -180,13 +172,7 @@ pub(super) async fn command(
             return Err(error.context(format!("could not hand off to {to}")))
         }
     };
-    let text = format!(
-        "handed off to {to}: {} → {} messages, {} → {} tokens",
-        counts.previous_messages,
-        counts.current_messages,
-        counts.previous_tokens,
-        counts.current_tokens,
-    );
+    let text = crate::compaction::handoff_summary(&to, &counts);
     let reply = view
         .session
         .live()

@@ -136,3 +136,93 @@ async fn a_turn_on_history_its_model_cannot_read_hands_off_first() {
         );
     }
 }
+
+// Covers: `/handoff` starts the session over on its own model, as clients
+// see it (`from` and `to` both the session's model) even when another model
+// wrote history the session's model cannot read; it answers with what it
+// did, keeps no reply verbatim, and is refused before it begins when
+// nothing follows the last handoff.
+// Owner: daemon `/handoff` command.
+#[tokio::test]
+async fn handoff_command_starts_over_on_the_sessions_model() {
+    struct Case {
+        name: &'static str,
+        /// The model the session moves to before `/handoff`, with what it
+        /// answers; `None` keeps the writer, which then writes the summary.
+        incoming: Option<Vec<ScriptedTurn>>,
+        model: &'static str,
+        kinds: Vec<&'static str>,
+    }
+    let cases = [
+        Case {
+            name: "on history its model wrote",
+            incoming: None,
+            model: "writer",
+            kinds: vec!["user", "summary"],
+        },
+        Case {
+            name: "on history another model wrote",
+            incoming: Some(vec![answer(SUMMARY)]),
+            model: "incoming",
+            // The switch notice, which no reply followed, is kept.
+            kinds: vec!["user", "summary", "user"],
+        },
+    ];
+    for case in cases {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = sessions_in(&home);
+        let writer = ScriptedProvider::new(
+            model("writer"),
+            vec![native_answer("done the first part"), answer(SUMMARY)],
+        );
+        let session = answered_session(&sessions, &root, writer).await;
+        if let Some(turns) = case.incoming {
+            run_on(&session, ScriptedProvider::new(model("incoming"), turns)).await;
+        }
+
+        let ended_early = prompt(&sessions, &session, "/handoff keep the plan").await;
+        let events = session.feed.buffered_for_tests();
+        let answered = matches!(last_turn(&events), Some(Ended::Answered(_)));
+        let (live, one) = compactions(events);
+        let (kinds, summary) = history(&session);
+        // Nothing follows the handoff yet.
+        let again = prompt(&sessions, &session, "/handoff").await;
+
+        let side = || case.model.to_owned();
+        assert_eq!(
+            (
+                ended_early,
+                answered,
+                live,
+                one,
+                kinds,
+                summary.as_deref(),
+                matches!(again, Some(TurnOutcome::Failed { .. })),
+            ),
+            (
+                None,
+                true,
+                vec![
+                    Seen::Started(Some(CompactionTrigger::Handoff)),
+                    Seen::Handoff {
+                        from: side(),
+                        to: side(),
+                        summary: None
+                    },
+                    Seen::Handoff {
+                        from: side(),
+                        to: side(),
+                        summary: Some(SUMMARY.into())
+                    },
+                    Seen::Completed,
+                ],
+                true,
+                case.kinds,
+                Some(SUMMARY),
+                true,
+            ),
+            "{}",
+            case.name
+        );
+    }
+}

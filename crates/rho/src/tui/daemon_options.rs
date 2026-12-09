@@ -238,13 +238,17 @@ impl App {
                                 &model.provider,
                                 &model.model,
                             );
-                            // Another model takes the conversation over from
-                            // a summary once the turn, which leaves a reply
-                            // to summarize, ends.
-                            let hands_off = self
-                                .daemon_options
-                                .as_ref()
-                                .is_some_and(|options| options.model.current != *model);
+                            // Another model usually takes the conversation
+                            // over from a summary once the turn ends; the
+                            // daemon skips it when there is nothing to
+                            // summarize, which the TUI cannot tell yet.
+                            // A `/compact` or `/handoff` turn leaves only a
+                            // summary, which a switch keeps.
+                            let hands_off = self.daemon_compact_turn.is_none()
+                                && self
+                                    .daemon_options
+                                    .as_ref()
+                                    .is_some_and(|options| options.model.current != *model);
                             if hands_off {
                                 format!("handoff to {to} after this turn")
                             } else {

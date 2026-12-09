@@ -5,14 +5,11 @@
 
 use rho_protocol::{
     display::{Presentation, ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader},
-    AgentRuntime, ContextHandoff, PermissionModeChange,
+    ContextHandoff, PermissionModeChange,
 };
 
-use super::{
-    compaction_display::{message_summary_line, token_summary_line, CompactionDisplayFacts},
-    usage_cost::format_usd,
-};
-use crate::{display_transcript::side_label, permission::PermissionMode};
+use super::compaction_display::{completed_facts, CompactionDisplayFacts};
+use crate::{agent, display_transcript::side_label, permission::PermissionMode};
 
 /// A handoff that ended, with what it moved between.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,13 +41,9 @@ impl HandoffUiEnd {
         match &self.outcome {
             HandoffUiOutcome::HandedOff(facts) => {
                 let mut card = ToolCard::new(ToolCardStatus::Ok, ToolFamily::Default, header);
-                if facts.previous_tokens > 0 || facts.current_tokens > 0 {
-                    card.push_fact(meta(token_summary_line(*facts)));
-                }
-                card.push_fact(meta(message_summary_line(*facts)));
                 push_permission_change(&mut card, &self.handoff);
-                if let Some(cost) = facts.cost_usd_micros.filter(|cost| *cost > 0) {
-                    card.push_fact(meta(format!("cost {}", format_usd(cost))));
+                for fact in completed_facts(*facts) {
+                    card.push_fact(fact);
                 }
                 match &self.handoff.summary {
                     Some(summary) => Presentation::SummaryCard(card.with_body(ToolBody::Lines(
@@ -106,16 +99,11 @@ pub(super) fn running_status(handoff: &ContextHandoff) -> String {
     format!("handing off to {}", side_label(&handoff.to))
 }
 
-/// Whether `handoff` starts the session over on its own model, as
-/// `/handoff` does, rather than moving it to another.
-pub(super) fn is_restart(handoff: &ContextHandoff) -> bool {
-    handoff.from == handoff.to
-}
-
-/// `handoff from → to`, or `handoff model` for a restart on one model.
+/// `handoff from → to`, or `handoff model` for one that starts the session
+/// over on its own model, as `/handoff` does.
 fn header(handoff: &ContextHandoff) -> ToolHeader {
     let to = side_label(&handoff.to);
-    let moved = if is_restart(handoff) {
+    let moved = if handoff.from == handoff.to {
         to
     } else {
         format!("{} → {to}", side_label(&handoff.from))
@@ -132,13 +120,9 @@ fn push_permission_change(card: &mut ToolCard, handoff: &ContextHandoff) {
         return;
     };
     let label = |mode| PermissionMode::try_from(mode).map_or("another mode", PermissionMode::label);
-    let runtime = match handoff.to.runtime {
-        AgentRuntime::Rho => "Rho",
-        AgentRuntime::ClaudeCli => "Claude Code",
-        AgentRuntime::Antigravity => "Antigravity",
-        // `Unknown`, or a runtime a newer daemon names.
-        _ => "the new runtime",
-    };
+    // `Unknown`, or a runtime a newer daemon names, has no name to show.
+    let runtime = agent::AgentRuntime::try_from(handoff.to.runtime)
+        .map_or("the new runtime", agent::AgentRuntime::display_name);
     let (from, to) = (label(from), label(to));
     card.push_fact(meta(format!("{from} → {to}: {runtime} can't run {from}")));
 }

@@ -479,6 +479,9 @@ impl DaemonEvents {
                         .map(DaemonView::SteerApplied),
                 );
                 let text = user_text(&content);
+                if steer.is_none() {
+                    self.compactions.prompted(&text);
+                }
                 if !text.is_empty() {
                     views.push(user_view(text, origin.as_ref()));
                 }
@@ -555,6 +558,7 @@ impl DaemonEvents {
             }
             SessionEvent::Notice { text } => vec![DaemonView::Notice(text)],
             SessionEvent::TurnEnded { turn, outcome } => {
+                self.compactions.turn_ended();
                 let views = self.turn_ended(turn, outcome, missing_reply);
                 self.end_messages();
                 views
