@@ -255,6 +255,7 @@ impl SessionRuntime {
             usage_recording: self.built.runtime.usage_recording(),
             session_writes: writes.clone(),
             credentials: self.build.host.environment.credentials(),
+            secrets: self.build.host.environment.secrets_view(),
         });
         let workspace = WorkspaceOptions {
             root: self.permission.workspace_root.clone(),

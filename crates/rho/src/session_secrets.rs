@@ -169,6 +169,17 @@ impl SessionSecrets {
             .collect()
     }
 
+    /// The names of the secrets the session's processes get now.
+    pub(crate) fn names(&self) -> Vec<EnvName> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     /// The filter that masks every value given to the session in tool text.
     pub(crate) fn filter(&self) -> SecretFilter {
         SecretFilter(self.clone())

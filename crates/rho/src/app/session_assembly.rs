@@ -140,6 +140,8 @@ pub(super) struct ApprovalInputs {
     pub session_writes: SessionWriteLog,
     /// The session's credentials, which Auto's classifier signs in with.
     pub credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// The session's secrets, whose names Auto's classifier reads.
+    pub secrets: crate::session_environment::SecretsView,
 }
 
 /// Approval wiring for one session: the handler the runtime enforces and, for
@@ -380,6 +382,7 @@ where
         usage_recording: usage_recording.clone(),
         session_writes: session_writes.clone(),
         credentials: environment.credentials(),
+        secrets: environment.secrets_view(),
     })?;
     let search_path = environment.current().path();
     let hooks = match hook_start {

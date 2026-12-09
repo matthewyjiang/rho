@@ -52,6 +52,8 @@ pub(crate) struct ClassifyRequest<'a> {
     pub session_id: &'a SessionId,
     pub workspace_path: &'a Path,
     pub usage_recording: ProviderRequestUsageRecording,
+    /// The variables that hold the secrets the session's commands have now.
+    pub secret_names: &'a [crate::session_secrets::EnvName],
 }
 
 impl ClassifyRequest<'_> {
@@ -364,8 +366,13 @@ async fn run_pipeline(
     pending_call_id: Option<&str>,
     request: &ClassifyRequest<'_>,
 ) -> anyhow::Result<ClassifierVerdict> {
-    let transcript =
-        render_with_pending_call(request.history, request.pending, pending_call_id, budget)?;
+    let transcript = render_with_pending_call(
+        request.history,
+        request.pending,
+        pending_call_id,
+        request.secret_names,
+        budget,
+    )?;
     match run_screen(provider, screen, request, pending_call_id, &transcript).await {
         Ok(ScreenVerdict::Allow) => return Ok(ClassifierVerdict::Allow),
         Ok(ScreenVerdict::Escalate) => {}
@@ -461,6 +468,7 @@ async fn run_screen(
                 request.history,
                 request.pending,
                 pending_call_id,
+                request.secret_names,
                 budget,
             )?;
             &fitted

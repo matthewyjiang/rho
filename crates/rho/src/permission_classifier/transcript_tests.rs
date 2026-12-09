@@ -414,6 +414,7 @@ fn call_lifecycle_decides_which_arguments_stay_whole() {
             &history,
             &pending,
             pending_call_id,
+            /*secret_names*/ &[],
             TranscriptBudget::Unbounded,
         )
         .unwrap();
@@ -470,5 +471,60 @@ fn duplicate_results_cannot_answer_an_aborted_questionnaire() {
         [
             r#""questionnaire_answer" call_id="call_0" question_id="q1" question="Format notes.md?" answer="Yes""#
         ]
+    );
+}
+
+// Covers: a session whose commands have secrets names them, with how to
+// weigh them, after the history and right before the pending capability;
+// one without secrets renders as before.
+// Owner: permission classifier transcript rendering.
+#[test]
+fn session_secrets_are_named_before_the_pending_capability() {
+    let pending = ApprovalRequest::new(
+        CapabilityRequest::write_path("config.toml", PathScope::PrimaryWorkspace, source("write")),
+        "write",
+    );
+    let names = [crate::session_secrets::EnvName::parse("EXA_API_KEY").unwrap()];
+    let section = |names: &[crate::session_secrets::EnvName]| {
+        let transcript = render_with_pending_call(
+            &sample_history(),
+            &pending,
+            /*pending_call_id*/ None,
+            names,
+            TranscriptBudget::Unbounded,
+        )
+        .unwrap();
+        let lines: Vec<&str> = transcript.lines().collect();
+        let pending_at = lines
+            .iter()
+            .position(|line| *line == "pending_capability:")
+            .unwrap();
+        let start = lines
+            .iter()
+            .position(|line| *line == "session_secrets:")
+            .unwrap_or(pending_at);
+        // The note is the host's copy; only that it is there matters here.
+        lines[start..pending_at]
+            .iter()
+            .map(|line| {
+                if line.starts_with("  note: ") {
+                    "  note: ...".to_owned()
+                } else {
+                    (*line).to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        (section(&[]), section(&names)),
+        (
+            Vec::<String>::new(),
+            vec![
+                "session_secrets:".to_owned(),
+                r#"  names: ["EXA_API_KEY"]"#.to_owned(),
+                "  note: ...".to_owned(),
+            ],
+        )
     );
 }

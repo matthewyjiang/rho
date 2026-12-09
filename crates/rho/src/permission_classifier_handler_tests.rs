@@ -527,3 +527,50 @@ async fn late_allow_after_concurrent_denials_spend_the_budget_escalates() {
     assert!(matches!(decision, ApprovalDecision::Deny { .. }));
     assert!(cancellation.is_cancelled());
 }
+
+// Covers: each classification names the secrets the session's commands
+// have at that moment: one given after the handler was built, and none once
+// the turn that asked ended.
+// Owner: permission classifier approval handler.
+#[tokio::test]
+async fn each_classification_names_the_secrets_commands_have_then() {
+    use crate::{
+        session_environment::{Ambient, SessionEnvironment},
+        session_secrets::EnvName,
+    };
+    let names = Arc::new(Mutex::new(Vec::new()));
+    let classify: ClassifyFn = {
+        let names = Arc::clone(&names);
+        Arc::new(move |input: ClassificationInput| {
+            names.lock().unwrap().push(
+                input
+                    .secret_names
+                    .iter()
+                    .map(|name| name.as_str().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            Box::pin(std::future::ready(ClassifierVerdict::Allow))
+        })
+    };
+    let environment = SessionEnvironment::new(Ambient::client(&[]));
+    let handler = ClassifierApprovalHandler::for_tests(classify, None)
+        .with_secrets(environment.secrets_view());
+    let turn = environment.secrets_end_with_turn();
+
+    handler.request(request()).await;
+    environment
+        .give_secret(
+            EnvName::parse("EXA_API_KEY").unwrap(),
+            zeroize::Zeroizing::new("given-value".to_owned()),
+            environment.secrets_view().turn(),
+        )
+        .unwrap();
+    handler.request(request()).await;
+    drop(turn);
+    handler.request(request()).await;
+
+    assert_eq!(
+        *names.lock().unwrap(),
+        vec![Vec::new(), vec!["EXA_API_KEY".to_owned()], Vec::new()]
+    );
+}

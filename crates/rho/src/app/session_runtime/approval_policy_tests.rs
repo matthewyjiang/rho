@@ -326,6 +326,7 @@ async fn classifier_template_records_allows_on_the_session_write_log() {
                 usage_recording: Default::default(),
                 session_writes: session_writes.clone(),
                 credentials: Arc::new(crate::credential_store::AppCredentialStore),
+                secrets: Default::default(),
             });
         let session_policy = AppPolicy::for_mode(
             PermissionMode::Auto,

@@ -169,6 +169,7 @@ fn workflow_approval_channel(
     approval_mode: WorkflowApprovalMode,
     session_writes: SessionWriteLog,
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    secrets: crate::session_environment::SecretsView,
 ) -> anyhow::Result<WorkflowApprovalChannel> {
     let (handler, classifier): (Arc<dyn ApprovalHandler>, _) = match permission_mode {
         PermissionMode::Auto => {
@@ -185,6 +186,7 @@ fn workflow_approval_channel(
                 workspace_path,
                 approval_mode.usage_recording(),
                 credentials,
+                secrets,
                 human,
                 Some(session_writes.clone()),
             );
@@ -487,6 +489,7 @@ impl WorkflowRuntime {
             approval_mode,
             session_writes.clone(),
             environment.credentials(),
+            environment.secrets_view(),
         )?;
         let needs_provider_credentials = run.graph.resolved_nodes.values().any(|node| {
             matches!(
