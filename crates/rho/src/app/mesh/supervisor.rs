@@ -36,9 +36,11 @@
 //!   (`Received::keep_only`), and the daemon hears it is gone ([`Gone`]).
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
-//!   it asleep, not unreachable, once their connection ends. How each
-//!   connection crosses the network is read from the overlay between the
-//!   two ([`paths`]).
+//!   it asleep, not unreachable, at once: their connection may last until
+//!   the machine sleeps. A new connection clears it, as does the machine
+//!   still answering on that one a while later (`away.rs`). How each connection
+//!   crosses the network is read from the overlay between the two
+//!   ([`paths`]).
 //!
 //! The links are read from their store every [`STORE_POLL`], as the bridge
 //! finishes a link in its own process, and at once when this daemon changes
@@ -54,10 +56,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{MeshAway, MeshGrantReport, MeshPing, MeshUnlinked, Method},
+    methods::{MeshGrantReport, MeshPing, MeshUnlinked, Method},
     AwayReason, BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity,
-    LinkGrant, LinkOpener, LinkPath, LinkState, MeshAwayParams, MeshGrantReportParams,
-    MeshPingParams, MeshUnlinkedParams,
+    LinkGrant, LinkOpener, LinkPath, LinkState, MeshGrantReportParams, MeshPingParams,
+    MeshUnlinkedParams,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -66,6 +68,7 @@ use tokio::{
     task::AbortHandle,
 };
 
+use self::away::Away;
 use super::{
     dial::{self, DialFailed, Opened},
     identity::ThisMachine,
@@ -128,13 +131,6 @@ const TELL_TIMEOUT: Duration = Duration::from_secs(10);
 // one the lower id opened that this side took for dead, closes within a
 // round trip, and would otherwise be dialed again every MIN_BACKOFF.
 const MIN_HELD: Duration = PING_INTERVAL;
-
-/// The longest a goodbye waits for the machines it goes to, all at once.
-//
-// The machine waits on it to sleep, which logind holds off for at most its
-// InhibitDelayMaxSec, 5 s by default; the far daemon answers at once, so it
-// takes a relayed round trip, a few hundred milliseconds.
-const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Reads the links from the store they are kept in. Blocking.
 pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<LinkSet> + Send + Sync>;
@@ -211,14 +207,16 @@ enum Conn {
     Down(Down),
 }
 
-/// How a linked machine is while the two keep no connection.
+/// How a linked machine is while the two keep no connection it may use:
+/// none at all, or one whose machine said it is going away
+/// ([`Conn::usable`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Down {
     /// The two have not connected since this daemon started or the link's
     /// bridge changed, and no dial has failed since.
     Connecting,
-    /// Said at `since` it was going away, as `reason` says, and quiet
-    /// since.
+    /// Said at `since` it was going away, as `reason` says: quiet since,
+    /// or about to be, over a connection that lasts until it goes.
     Asleep { since: u64, reason: AwayReason },
     /// Quiet since `since`.
     Unreachable { since: u64 },
@@ -241,9 +239,10 @@ struct Live {
     dialer: DaemonId,
     since: u64,
     rtt_ms: Option<u64>,
-    /// When it said it was going away, and why: it is asleep once this
-    /// connection ends.
-    away: Option<(u64, AwayReason)>,
+    /// That it said it is going away: it shows asleep from then on, and
+    /// stays asleep once this connection ends, unless it still answers on
+    /// it a while later.
+    away: Option<Away>,
     /// Ends the connection, every part of it.
     close: CancellationToken,
 }
@@ -391,7 +390,8 @@ impl Links {
     }
 
     /// A client connected to linked machine `machine`'s daemon, as a linked
-    /// machine, or why there is none now. It holds while the connection
+    /// machine, or why there is none now, including for one that said it is
+    /// going away while its connection lasts. It holds while the connection
     /// lasts; one that ended fails each request with
     /// [`ClientError::Closed`], and the next call here answers the
     /// connection that replaced it, if any.
@@ -406,17 +406,15 @@ impl Links {
         let Some(peer) = peers.by_id.get(machine) else {
             return Err(LinkUnavailable::NotLinked(machine.clone()));
         };
-        match &peer.conn {
-            Conn::Live(live) => Ok(PeerLink {
+        match peer.conn.usable() {
+            Ok(live) => Ok(PeerLink {
                 client: Arc::clone(&live.client),
                 routes: Arc::clone(&live.routes),
             }),
-            Conn::Down(Down::Connecting) if peer.dial.is_none() => {
-                Err(LinkUnavailable::NotDialed {
-                    machine: peer.identity.name.clone(),
-                })
-            }
-            Conn::Down(down) => Err(down.unavailable(peer.identity.name.clone())),
+            Err(Down::Connecting) if peer.dial.is_none() => Err(LinkUnavailable::NotDialed {
+                machine: peer.identity.name.clone(),
+            }),
+            Err(down) => Err(down.unavailable(peer.identity.name.clone())),
         }
     }
 
@@ -452,7 +450,9 @@ impl Links {
 
     /// Tells linked machine `machine`, over the live link, that this
     /// machine unlinked it, waiting at most [`TELL_TIMEOUT`]: whether it
-    /// heard, and forgot this machine.
+    /// heard, and forgot this machine. One that said it is going away is
+    /// not told, as it may not answer: it learns when it next reaches this
+    /// one.
     pub(crate) async fn tell_unlinked(&self, machine: &DaemonId) -> bool {
         let Ok(client) = self.client(machine) else {
             return false;
@@ -474,56 +474,21 @@ impl Links {
                 path: None,
             };
         };
-        let (state, opened_by) = match &peer.conn {
-            Conn::Live(live) => (
+        let (state, opened_by) = match peer.conn.usable() {
+            Ok(live) => (
                 LinkState::Online {
                     since: live.since,
                     rtt_ms: live.rtt_ms,
                 },
                 Some(live.opened_by),
             ),
-            Conn::Down(down) => (down.state(), None),
+            Err(down) => (down.state(), None),
         };
         LinkView {
             state,
             opened_by,
             last_seen: peer.last_seen,
             path: peer.path,
-        }
-    }
-
-    /// Notes that linked machine `machine`, over its live connection, said
-    /// it is going away, as `reason` says: it shows asleep once that
-    /// connection ends.
-    pub(crate) fn note_away(&self, machine: &DaemonId, reason: AwayReason) {
-        let mut peers = self.peers();
-        if let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn) {
-            live.away = Some((unix_now(), reason));
-        }
-    }
-
-    /// Says goodbye, as `reason` says, to every linked machine connected
-    /// now, all at once, waiting at most [`AWAY_TIMEOUT`] in all.
-    pub(crate) async fn say_away(&self, reason: AwayReason) {
-        let clients: Vec<Arc<Client>> = self
-            .peers()
-            .by_id
-            .values()
-            .filter_map(|peer| match &peer.conn {
-                Conn::Live(live) => Some(Arc::clone(&live.client)),
-                Conn::Down(_) => None,
-            })
-            .collect();
-        let params = MeshAwayParams::new(reason);
-        let told = futures_util::future::join_all(
-            clients
-                .iter()
-                .map(|client| client.request::<MeshAway>(&params)),
-        );
-        if tokio::time::timeout(AWAY_TIMEOUT, told).await.is_err() {
-            tracing::info!(
-                "not every linked machine heard this one go away within AWAY_TIMEOUT ({AWAY_TIMEOUT:?})"
-            );
         }
     }
 
@@ -783,13 +748,12 @@ impl Links {
         let Some(peer) = peers.by_id.get_mut(id) else {
             return;
         };
-        let away = match &peer.conn {
-            Conn::Live(live) if live.id == live_id => live.away,
+        let down = match &peer.conn {
+            Conn::Live(live) if live.id == live_id => live.away.map_or_else(
+                || Down::Unreachable { since: unix_now() },
+                |away| away.down(),
+            ),
             Conn::Live(_) | Conn::Down(_) => return,
-        };
-        let down = match away {
-            Some((since, reason)) => Down::Asleep { since, reason },
-            None => Down::Unreachable { since: unix_now() },
         };
         tracing::info!(machine = %peer.identity.name, daemon = %id, ?down, "linked machine offline");
         peer.set(Conn::Down(down));
@@ -828,20 +792,12 @@ impl Links {
 
     /// Pings `client`, connection `live_id` to `id`, every
     /// [`PING_INTERVAL`], first at once, keeping the round trip; returns
-    /// once one goes unanswered for [`PING_TIMEOUT`] or the connection
-    /// fails. Any answer counts, as a daemon that doesn't know the ping
-    /// still answers it.
+    /// once one goes unanswered ([`answers`]).
     async fn ping(&self, id: &DaemonId, live_id: u64, client: &Client) {
         loop {
             let sent = Instant::now();
-            let answered = tokio::time::timeout(
-                PING_TIMEOUT,
-                client.request::<MeshPing>(&MeshPingParams::default()),
-            )
-            .await;
-            match answered {
-                Ok(Ok(_) | Err(ClientError::Rpc { .. })) => {}
-                Ok(Err(_)) | Err(_) => return,
+            if !answers(client).await {
+                return;
             }
             let rtt_ms = u64::try_from(sent.elapsed().as_millis()).unwrap_or(u64::MAX);
             if let Some(peer) = self.peers().by_id.get_mut(id) {
@@ -855,6 +811,18 @@ impl Links {
             tokio::time::sleep(PING_INTERVAL).await;
         }
     }
+}
+
+/// Whether the daemon on `client` answers a ping within [`PING_TIMEOUT`].
+/// Any answer counts, as a daemon that doesn't know the ping still answers
+/// it.
+async fn answers(client: &Client) -> bool {
+    let answered = tokio::time::timeout(
+        PING_TIMEOUT,
+        client.request::<MeshPing>(&MeshPingParams::default()),
+    )
+    .await;
+    matches!(answered, Ok(Ok(_) | Err(ClientError::Rpc { .. })))
 }
 
 /// The linked machines owed notices: every one kept, but one whose bridge
@@ -897,6 +865,21 @@ async fn tell<M: Method>(client: &Client, params: &M::Params) -> Option<M::Resul
                 "a linked machine did not answer within TELL_TIMEOUT ({TELL_TIMEOUT:?})"
             );
             None
+        }
+    }
+}
+
+impl Conn {
+    /// The connection the two may use, or how the machine is without one: a
+    /// live connection whose machine said it is going away counts as down,
+    /// asleep, though it may last until the machine sleeps or stops.
+    fn usable(&self) -> Result<&Live, Down> {
+        match self {
+            Self::Live(Live {
+                away: Some(away), ..
+            }) => Err(away.down()),
+            Self::Live(live) => Ok(live),
+            Self::Down(down) => Err(down.clone()),
         }
     }
 }
@@ -987,6 +970,7 @@ impl Down {
     }
 }
 
+mod away;
 mod paths;
 
 #[cfg(test)]
