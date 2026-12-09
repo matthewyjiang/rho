@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.17.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.16.0...rho-protocol-v1.17.0) (2026-12-09)
+
+
+### Features
+
+* **daemon:** hand a Rho session off to Claude Code or Antigravity ([#2421](https://github.com/matthewyjiang/rho/issues/2421)) ([2cbe1db](https://github.com/matthewyjiang/rho/commit/2cbe1dbe416aa2c0d8f7fcdc4c73e832299d090c))
+* **protocol:** change one part of a link's grant ([#2430](https://github.com/matthewyjiang/rho/issues/2430)) ([8ca0d7e](https://github.com/matthewyjiang/rho/commit/8ca0d7ec91de3ae07b84bb7b056c4cc13878169d))
+
+
+### Bug Fixes
+
+* **daemon:** show asleep on a goodbye and log which machines answered it ([#2420](https://github.com/matthewyjiang/rho/issues/2420)) ([0535d04](https://github.com/matthewyjiang/rho/commit/0535d04ec9ebdc73b6701c2876d3aa5850b1ff77))
+
 ## [1.16.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.15.0...rho-protocol-v1.16.0) (2026-12-09)
 
 

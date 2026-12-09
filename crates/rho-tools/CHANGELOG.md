@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.16.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.15.0...rho-agent-tools-v2.16.0) (2026-12-09)
+
+
+### Features
+
+* **protocol:** change one part of a link's grant ([#2430](https://github.com/matthewyjiang/rho/issues/2430)) ([8ca0d7e](https://github.com/matthewyjiang/rho/commit/8ca0d7ec91de3ae07b84bb7b056c4cc13878169d))
+
 ## [2.15.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.14.0...rho-agent-tools-v2.15.0) (2026-12-09)
 
 
