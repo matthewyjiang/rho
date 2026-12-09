@@ -135,3 +135,32 @@ fn notices_numbered_past_what_a_machine_took_still_go() {
         )
     );
 }
+
+// Covers: a machine that took numbers just short of the highest leaves
+// room for as many notices as there are numbers; the next one is not
+// kept, so what kept it still does, rather than numbered past the highest.
+// Owner: mesh::outbox.
+#[test]
+fn notices_are_never_numbered_past_the_highest_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::load(dir.path());
+    outbox.append(&mac(), owed("first"), || {});
+    let renumbered = outbox.renumber(&mac(), u64::MAX - 3);
+    let last = outbox.append(&mac(), owed("last"), || {});
+    let mut handed = false;
+    let past = outbox.append(&mac(), owed("past"), || handed = true);
+
+    assert_eq!(
+        (renumbered, last, past, handed, pending(&outbox, &mac())),
+        (
+            true,
+            true,
+            false,
+            false,
+            vec![
+                (u64::MAX - 2, "first".to_owned()),
+                (u64::MAX - 1, "last".to_owned())
+            ]
+        )
+    );
+}
