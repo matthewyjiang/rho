@@ -9,8 +9,10 @@
 //! its daemon's id; one that names this machine is this machine. Results
 //! name another machine's sessions qualified the same way.
 //!
-//! Only a session of the daemon that keeps the links reaches them
+//! Only a caller of the daemon that keeps the links reaches them
 //! ([`MeshReach`]); `rho mcp serve` reaches this machine alone. A caller
+//! with no session there reaches another machine as an outside agent of
+//! this one, by its holder's name ([`Sender::Machine`]). A caller
 //! whose line a linked machine started (its scope carries an origin) uses
 //! sessions on this machine only, so a link is never chained through a
 //! second; and a grant held to some folders, which name this machine's
@@ -23,7 +25,7 @@ use rho_protocol::{
     SessionAddress, SessionId,
 };
 
-use super::{Caller, ControlError, Daemon, DaemonError, SessionControl};
+use super::{Caller, ControlError, Daemon, DaemonError, Holder, SessionControl};
 use crate::{
     app::mesh::{
         addressed::{self, Addressed},
@@ -123,14 +125,20 @@ pub(super) enum Reached<'a> {
     },
 }
 
-/// Who sends a prompt or steer, as the daemon a call reached takes it.
+/// Who sends a call, as the daemon a call reached takes it.
 pub(super) enum Sender {
     /// This machine's daemon: the calling session, by id, if any.
     Here(Option<SessionId>),
     /// Another machine's: the calling session, by its address.
     There(SessionAddress),
-    /// Another machine's, with no calling session: the other machine takes
-    /// it as its own.
+    /// Another machine's, with no calling session but an outside agent's
+    /// holder, an MCP server token, here: the other machine takes it as
+    /// this machine's, via the token, so it may start sessions there
+    /// (`rho_protocol::MachineStarter`).
+    Machine { via: String },
+    /// Another machine's, with no calling session and no holder to name:
+    /// the other machine takes it as this machine's, and refuses it a
+    /// start.
     Nobody,
 }
 
@@ -190,7 +198,10 @@ impl Reached<'_> {
                 reach.this.identity().id,
                 session.clone(),
             )),
-            (Self::Peer { .. }, None) => Sender::Nobody,
+            (Self::Peer { .. }, None) => match &caller.grant.holder {
+                Holder::Token(name) => Sender::Machine { via: name.clone() },
+                Holder::Local | Holder::Session(_) => Sender::Nobody,
+            },
         }
     }
 

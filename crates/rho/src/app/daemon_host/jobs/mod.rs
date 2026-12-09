@@ -177,6 +177,12 @@ pub(super) struct JobRecord {
     /// `parent` is then `None`. `None` for every other job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) parent_address: Option<Addressed>,
+    /// The linked machine that started a session job's session through
+    /// session control with no session of its own, as an outside agent's
+    /// call there did; `parent` and `parent_address` are then `None`.
+    /// `None` for every other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) started_by_machine: Option<rho_protocol::MachineStarter>,
     /// What a session job's turn under way, or its last, may do through
     /// session control (#1780): the session's own depth and the scope the
     /// request that started the turn asked for, held to `grant_limit` (see
@@ -500,6 +506,7 @@ impl JobRecord {
             workspace,
             parent,
             parent_address: None,
+            started_by_machine: None,
             grant: CallerContext::ROOT,
             grant_limit: None,
             admission: Admission::Immediate,

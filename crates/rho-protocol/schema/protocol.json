@@ -4454,6 +4454,11 @@
           "type": "string"
         },
         {
+          "const": "machine_starter",
+          "description": "It takes [`super::SessionNewQuery::started_by_machine`] from a\nlinked machine that starts a session with no session of its own, as\nan outside agent's call there does, and reports it as\n[`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]; it lists the\nsessions its own outside agents started on linked machines in\n[`super::SessionListDetailedResponse::remote_by_holder`]. An earlier\ndaemon ignores the field, so a machine sends it only to a daemon\nthat names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the MachineStarter feature gate with the Mesh one; every daemon takes a machine as a session's starter.\n\nA daemon of an earlier minor ignores the field, so a machine tells\none that takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4929,6 +4934,17 @@
         },
         "session": {
           "$ref": "#/$defs/SessionId"
+        },
+        "started_by_machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineStarter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine that started this one with no session of its\nown, as an outside agent's call there did, as its job keeps it\n([`super::JobSummary::started_by_machine`]); `parent` and\n`parent_address` are then absent. Absent for a session no job of the\ndaemon runs.\n\nNEXT_MAJOR(rho-protocol): name a listed session's starter with one field that is a session, a session address or a machine, and remove started_by_machine."
         },
         "title": {
           "description": "The session's title; absent until it has one.",
@@ -7030,6 +7046,68 @@
       ],
       "type": "object"
     },
+    "HolderRemoteSession": {
+      "description": "A session of a linked machine that an outside agent of this daemon's,\nholding no session here, started through session control, as\n[`super::SessionListDetailedResponse::remote_by_holder`] lists it: what\nthis daemon last heard of it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): list these beside RemoteSessionSummary under a starter that is a session or a holder, and remove HolderRemoteSession and SessionListDetailedResponse::remote_by_holder.\n\n[`super::RemoteSessionSummary::parent`] names a session and is required,\nso a session no session here started cannot be listed there in a minor.",
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/SessionAddress",
+          "description": "The session, on its machine."
+        },
+        "cwd": {
+          "description": "Its workspace on its machine, as it was started in.",
+          "type": "string"
+        },
+        "detached_since": {
+          "description": "Unix time, in seconds, since when this daemon hears no more of it,\nas the two machines were unlinked then; absent while they are\nlinked.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "holder": {
+          "description": "Whose call started it: the name of the MCP server token its outside\nagent called with.",
+          "type": "string"
+        },
+        "machine": {
+          "description": "What this machine calls that machine, as when it last heard of the\nsession.",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its job's state, as last heard; absent until this daemon heard one."
+        },
+        "title": {
+          "description": "Its title, as last heard; absent until this daemon heard one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "description": "Unix time, in seconds, when this daemon last heard of it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "machine",
+        "holder",
+        "cwd",
+        "updated_at"
+      ],
+      "type": "object"
+    },
     "HookActivityRecord": {
       "description": "One recorded hook invocation.",
       "properties": {
@@ -8994,6 +9072,17 @@
           ],
           "description": "The Rho session the job writes. A subagent run on another runtime\n(Claude Code, Antigravity) keeps that runtime's own conversation and\nis recorded under a session of its own, which observing replays and\nnothing can prompt, fork or resume; a daemon before 3.10 leaves it\n`None` for such a run."
         },
+        "started_by_machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineStarter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine that started this one's session with no session\nof its own, for a [`JobKind::Session`] job an outside agent there\nstarted through session control\n([`super::SessionNewQuery::started_by_machine`]); `parent` and\n`parent_address` are then `None`. Absent for every other job.\n\nNEXT_MAJOR(rho-protocol): name a job's starter with one field that is a job, a session address or a machine, and remove started_by_machine."
+        },
         "state": {
           "$ref": "#/$defs/JobState"
         },
@@ -9818,6 +9907,26 @@
       "required": [
         "url",
         "instruction"
+      ],
+      "type": "object"
+    },
+    "MachineStarter": {
+      "description": "A linked machine that started a session through session control with no\nsession of its own there, as an outside agent's call did: \"node0, via\nGrok Bot\". The session runs held to what this machine lets that machine\ndo, as one a session of it started does, with no session to tell how\nits turns end: its starter learns that by waiting on it.",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonId",
+          "description": "The machine's daemon."
+        },
+        "via": {
+          "description": "What the session was started through on that machine, for people\nto read: the name of the MCP server token the outside agent called\nwith. A label, never a credential. Absent when it names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine"
       ],
       "type": "object"
     },
@@ -18003,6 +18112,13 @@
           },
           "type": "array"
         },
+        "remote_by_holder": {
+          "description": "On the first page of a list that names no\n[`SessionListParams::cwd`] only: the sessions this daemon's outside\nagents, holding no session here, started on linked machines through\nsession control, as this daemon last heard of them, so a client\nlists each under its holder. Empty from a daemon that does not name\n[`super::DaemonFeature::MachineStarter`].",
+          "items": {
+            "$ref": "#/$defs/HolderRemoteSession"
+          },
+          "type": "array"
+        },
         "sessions": {
           "items": {
             "$ref": "#/$defs/DetailedSessionSummary"
@@ -18839,6 +18955,17 @@
             }
           ],
           "description": "The session on another machine whose turn starts this one, for a\nsession a linked machine starts through session control: what\n`params.parent` names for a session of this daemon. The daemon\ntakes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and records it as\nthe new session's [`super::JobSummary::parent_address`] and\n[`super::DetailedSessionSummary::parent_address`]. A daemon that\ndoes not name [`super::DaemonFeature::Mesh`] ignores it.\n\nNEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewQuery::started_by."
+        },
+        "started_by_machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineStarter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine whose call starts this session with no session\nof its own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent\nwith it. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]. A daemon that\ndoes not name [`super::DaemonFeature::MachineStarter`] ignores it.\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine."
         },
         "worktree": {
           "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository, or\none git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",

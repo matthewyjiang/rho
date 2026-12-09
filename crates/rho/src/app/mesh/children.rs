@@ -5,7 +5,9 @@
 //! `rho/session/list_detailed` lists them
 //! ([`rho_protocol::SessionListDetailedResponse::remote`]), so a client
 //! folds a worker on another machine under the session that started it,
-//! even while that machine sleeps.
+//! even while that machine sleeps. So does it the sessions an outside agent
+//! holding an MCP server token, and no session here, started, under the
+//! token ([`rho_protocol::SessionListDetailedResponse::remote_by_holder`]).
 //!
 //! They live in one file in the daemon's state directory, rewritten whole
 //! on each change and read once as the daemon starts. A child is recorded
@@ -20,7 +22,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::{DaemonId, JobState, RemoteSessionSummary, SessionAddress, SessionId};
+use rho_protocol::{
+    DaemonId, HolderRemoteSession, JobState, RemoteSessionSummary, SessionAddress, SessionId,
+};
 use serde::{Deserialize, Serialize};
 
 use super::state_file;
@@ -46,11 +50,9 @@ pub(crate) struct RemoteChild {
     pub(crate) address: SessionAddress,
     /// What this machine called that machine when it last heard of it.
     pub(crate) machine: String,
-    /// The session here that started it.
-    pub(crate) parent: SessionId,
-    /// The workspace the session here that started it works in, which a
-    /// list naming a workspace filters by.
-    pub(crate) parent_workspace: PathBuf,
+    /// Whose call here started it.
+    #[serde(flatten)]
+    pub(crate) starter: ChildStarter,
     /// Its workspace on its machine, as it was started in.
     pub(crate) cwd: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +65,23 @@ pub(crate) struct RemoteChild {
     /// machines were unlinked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) detached_since: Option<u64>,
+}
+
+/// Whose call here started a remote child. Kept flat in the child's
+/// record, so a record from before holders reads as a session's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ChildStarter {
+    Session {
+        /// The session here that started it.
+        parent: SessionId,
+        /// The workspace that session works in, which a list naming a
+        /// workspace filters by.
+        parent_workspace: PathBuf,
+    },
+    /// An outside agent with no session here, by the name of the MCP
+    /// server token it called with.
+    Holder { holder: String },
 }
 
 /// What session control heard of a remote child.
@@ -109,7 +128,10 @@ impl RemoteChildren {
     pub(crate) fn started_by(&self, address: &SessionAddress, parent: &SessionId) -> bool {
         self.lock()
             .iter()
-            .any(|child| child.address == *address && child.parent == *parent)
+            .any(|child| {
+                child.address == *address
+                    && matches!(&child.starter, ChildStarter::Session { parent: started, .. } if started == parent)
+            })
     }
 
     /// Records what session control heard of the session at `address`, if
@@ -156,29 +178,48 @@ impl RemoteChildren {
     }
 
     /// The remote children, as `rho/session/list_detailed` lists them, the
-    /// most recently heard of first: only those whose starting session
-    /// works in `cwd` when one is given.
-    pub(crate) fn listed(&self, cwd: Option<&Path>) -> Vec<RemoteSessionSummary> {
-        let children = self.lock();
-        let mut listed: Vec<&RemoteChild> = children
-            .iter()
-            .filter(|child| cwd.is_none_or(|cwd| child.parent_workspace == cwd))
-            .collect();
-        listed.sort_by_key(|child| std::cmp::Reverse(child.updated_at));
-        listed
-            .into_iter()
-            .map(|child| {
-                RemoteSessionSummary::new(
-                    child.address.clone(),
-                    &child.machine,
-                    child.parent.clone(),
-                    child.cwd.clone(),
-                    child.updated_at,
-                )
-                .heard(child.title.clone(), child.state)
-                .detached_since(child.detached_since)
-            })
-            .collect()
+    /// most recently heard of first: those sessions here started, only
+    /// those whose starting session works in `cwd` when one is given, and
+    /// those holders started, only when none is, as they work in no
+    /// workspace here.
+    pub(crate) fn listed(
+        &self,
+        cwd: Option<&Path>,
+    ) -> (Vec<RemoteSessionSummary>, Vec<HolderRemoteSession>) {
+        let mut children = self.lock().clone();
+        children.sort_by_key(|child| std::cmp::Reverse(child.updated_at));
+        let mut by_session = Vec::new();
+        let mut by_holder = Vec::new();
+        for child in children {
+            match child.starter {
+                ChildStarter::Session {
+                    parent,
+                    parent_workspace,
+                } if cwd.is_none_or(|cwd| parent_workspace == cwd) => by_session.push(
+                    RemoteSessionSummary::new(
+                        child.address,
+                        child.machine,
+                        parent,
+                        child.cwd,
+                        child.updated_at,
+                    )
+                    .heard(child.title, child.state)
+                    .detached_since(child.detached_since),
+                ),
+                ChildStarter::Holder { holder } if cwd.is_none() => by_holder.push(
+                    HolderRemoteSession::new(
+                        child.address,
+                        child.machine,
+                        holder,
+                        child.cwd,
+                        child.updated_at,
+                    )
+                    .heard(child.title, child.state, child.detached_since),
+                ),
+                ChildStarter::Session { .. } | ChildStarter::Holder { .. } => {}
+            }
+        }
+        (by_session, by_holder)
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<RemoteChild>> {

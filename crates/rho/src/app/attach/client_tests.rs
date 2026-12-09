@@ -13,6 +13,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>, session: Option<&str>) -> 
         workspace: PathBuf::from(format!("/work/{id}")),
         parent: parent.map(JobId::new),
         parent_address: None,
+        started_by_machine: None,
         session: session.map(SessionId::new),
         run: None,
         workflow_run: None,

@@ -537,8 +537,9 @@ impl JobRegistry {
         }
     }
 
-    /// Whether a session of linked machine `machine` started the session
-    /// job `id` runs.
+    /// Whether linked machine `machine` started the session job `id` runs:
+    /// a session of it, or the machine itself, as an outside agent's call
+    /// there does.
     pub(in crate::app::daemon_host) fn started_from(
         &self,
         id: &JobId,
@@ -546,6 +547,10 @@ impl JobRegistry {
     ) -> bool {
         self.lock().get(id).is_some_and(|record| {
             matches!(&record.parent_address, Some(Addressed::There(address)) if address.machine == *machine)
+                || record
+                    .started_by_machine
+                    .as_ref()
+                    .is_some_and(|starter| starter.machine == *machine)
         })
     }
 

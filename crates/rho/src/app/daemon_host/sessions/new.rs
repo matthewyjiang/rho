@@ -111,28 +111,46 @@ struct Choosing {
     saved_in: Option<std::path::PathBuf>,
 }
 
+/// What on a linked machine starts a session it opens here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum RemoteStarter {
+    /// A session of it, whose call starts this one: its job records it as
+    /// its [`JobRecord::parent_address`], and its turns share the agent
+    /// budget as those of a session one of this daemon's started do.
+    Session(Addressed),
+    /// The machine itself, with no session in the call, as an outside
+    /// agent's there: its job records it as its
+    /// [`JobRecord::started_by_machine`], and its turns get under way at
+    /// once, as those of an outside agent's session here do.
+    Machine(wire::MachineStarter),
+}
+
 impl Sessions {
     /// Opens a new session in `cwd`, or in a worktree added for it, as
     /// `agent` on `runtime`, with the client's `setup`, and registers the
-    /// job of its turns. A client's `started_by` is ignored: only a linked
-    /// machine's names another machine's session ([`Self::open_new_for`]).
+    /// job of its turns. A client's `started_by` and `started_by_machine`
+    /// are ignored: only a linked machine's name what started it
+    /// ([`Self::open_new_for`]).
     pub(in crate::app::daemon_host) async fn open_new(
         &self,
         query: SessionNewQuery,
     ) -> Result<SessionNewResponse, RpcError> {
-        self.open_new_for(query, /*started_by*/ None).await
+        self.open_new_for(query, /*starter*/ None).await
     }
 
-    /// [`Self::open_new`], for a session `started_by` names, a linked
-    /// machine's session whose call starts it, which its job records as its
-    /// [`JobRecord::parent_address`]; its turns then share the agent budget
-    /// as a session one of this daemon's started does. A session that
-    /// opens under a grant's mode cap is held to it ([`Self::hold_to_cap`]).
+    /// [`Self::open_new`], for a session `remote` on a linked machine
+    /// starts. A session that opens under a grant's mode cap is held to it
+    /// ([`Self::hold_to_cap`]).
     pub(in crate::app::daemon_host) async fn open_new_for(
         &self,
         query: SessionNewQuery,
-        started_by: Option<Addressed>,
+        remote: Option<RemoteStarter>,
     ) -> Result<SessionNewResponse, RpcError> {
+        let (started_by, started_by_machine) = match remote {
+            Some(RemoteStarter::Session(session)) => (Some(session), None),
+            Some(RemoteStarter::Machine(machine)) => (None, Some(machine)),
+            None => (None, None),
+        };
         let SessionNewQuery {
             params:
                 SessionNewParams {
@@ -342,13 +360,15 @@ impl Sessions {
         let record = JobRecord {
             // A session started from one no daemon job writes still shares
             // the budget, with no parent to show; so does one another
-            // machine's session started.
+            // machine's session started, but not one that machine started
+            // with no session, as an outside agent's here does not.
             admission: match (&parent, &started_by) {
                 (Some(_), _) | (_, Some(_)) => Admission::SharedBudget,
                 (None, None) => Admission::Immediate,
             },
             parent: parent_job,
             parent_address: started_by,
+            started_by_machine,
             keeping: match opened.engine.persistence() {
                 crate::session::SessionPersistence::Saved => Keeping::Stored,
                 crate::session::SessionPersistence::Ephemeral => Keeping::MemoryOnly,

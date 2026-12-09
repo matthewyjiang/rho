@@ -214,16 +214,35 @@ pub struct SessionListDetailedResponse {
     /// NEXT_MAJOR(rho-protocol): list another machine's sessions in SessionListDetailedResponse::sessions, named by SessionAddress, and remove remote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote: Vec<RemoteSessionSummary>,
+    /// On the first page of a list that names no
+    /// [`SessionListParams::cwd`] only: the sessions this daemon's outside
+    /// agents, holding no session here, started on linked machines through
+    /// session control, as this daemon last heard of them, so a client
+    /// lists each under its holder. Empty from a daemon that does not name
+    /// [`super::DaemonFeature::MachineStarter`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_by_holder: Vec<super::HolderRemoteSession>,
 }
 
 impl SessionListDetailedResponse {
-    /// Builds it from each of its fields but [`Self::remote`], which
-    /// [`Self::with_remote`] sets.
+    /// Builds it from each of its fields but [`Self::remote`] and
+    /// [`Self::remote_by_holder`], which [`Self::with_remote`] and
+    /// [`Self::with_remote_by_holder`] set.
     pub fn new(sessions: Vec<DetailedSessionSummary>, next_cursor: Option<String>) -> Self {
         Self {
             sessions,
             next_cursor,
             remote: Vec::new(),
+            remote_by_holder: Vec::new(),
+        }
+    }
+
+    /// It, listing `remote_by_holder` ([`Self::remote_by_holder`]).
+    #[must_use]
+    pub fn with_remote_by_holder(self, remote_by_holder: Vec<super::HolderRemoteSession>) -> Self {
+        Self {
+            remote_by_holder,
+            ..self
         }
     }
 
@@ -345,6 +364,15 @@ pub struct DetailedSessionSummary {
     /// NEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_address: Option<super::SessionAddress>,
+    /// The linked machine that started this one with no session of its
+    /// own, as an outside agent's call there did, as its job keeps it
+    /// ([`super::JobSummary::started_by_machine`]); `parent` and
+    /// `parent_address` are then absent. Absent for a session no job of the
+    /// daemon runs.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name a listed session's starter with one field that is a session, a session address or a machine, and remove started_by_machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by_machine: Option<super::MachineStarter>,
     /// How the person has marked the session ([`super::SESSION_MARK`]);
     /// absent while it has no mark, and from a daemon that keeps none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,6 +404,7 @@ impl DetailedSessionSummary {
             agent,
             parent,
             parent_address: None,
+            started_by_machine: None,
             mark,
             engine: None,
             seen: super::SessionSeen::default(),
@@ -388,6 +417,16 @@ impl DetailedSessionSummary {
     pub fn with_parent_address(self, parent: Option<super::SessionAddress>) -> Self {
         Self {
             parent_address: parent,
+            ..self
+        }
+    }
+
+    /// It, started by `machine`, a linked machine with no session of its
+    /// own in the call ([`Self::started_by_machine`]).
+    #[must_use]
+    pub fn with_started_by_machine(self, machine: Option<super::MachineStarter>) -> Self {
+        Self {
+            started_by_machine: machine,
             ..self
         }
     }

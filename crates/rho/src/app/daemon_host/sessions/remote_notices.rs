@@ -38,7 +38,7 @@ use super::{
 use crate::app::{
     mesh::{
         addressed::Addressed,
-        children::Heard,
+        children::{ChildStarter, Heard},
         outbox::{Outbox, Owed},
         reach::MeshReach,
         received::{Kept, Told},
@@ -199,12 +199,17 @@ impl Sessions {
             return;
         };
         reach.received.forget(&machine.id);
+        // A holder's children are marked too; with no session here to tell,
+        // its outside agent learns it from its next call there.
         let mut told: Vec<(wire::SessionId, SessionAddress, Option<String>)> = reach
             .children
             .detach(&machine.id)
             .into_iter()
             .filter(|child| child.state.is_none_or(|state| !state.ended()))
-            .map(|child| (child.parent, child.address, child.title))
+            .filter_map(|child| match child.starter {
+                ChildStarter::Session { parent, .. } => Some((parent, child.address, child.title)),
+                ChildStarter::Holder { .. } => None,
+            })
             .collect();
         for (starter, address) in reach.expected.of_machine(&machine.id) {
             if !told

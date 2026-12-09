@@ -17,7 +17,8 @@
 //!   deeper, in its folders, in no more permissive a mode, and on this
 //!   machine alone ([`SessionLimit::grant`]): the line carries the linked
 //!   machine as its origin, so a link is never chained through a second.
-//! - It answers only the questions of sessions its own sessions started.
+//! - It answers only the questions of sessions it started, by a session of
+//!   its own or as itself.
 //!
 //! It names only its own sessions: as the session that starts a session
 //! here ([`SessionNewQuery::started_by`]), which the session's job records,
@@ -25,6 +26,13 @@
 //! ([`SessionPromptQuery::from_address`]), whose turn then owes it the
 //! notice of its end. One naming another machine's session is refused, and
 //! a session of this machine it names, as a bare `from`, is ignored.
+//!
+//! It starts a session with no session of its own in the call, as an
+//! outside agent's call there does, by naming itself
+//! ([`SessionNewQuery::started_by_machine`]), which the session's job
+//! records. The session is held as one its sessions start is, and no turn
+//! of it owes a notice: the outside agent learns how its turns end by
+//! waiting on it.
 
 use std::sync::Arc;
 
@@ -33,7 +41,7 @@ use rho_protocol::{
         SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_CANCEL, SESSION_NEW,
         SESSION_PROMPT, SESSION_STEER,
     },
-    DaemonIdentity, ErrorCode, LinkGrant, LinkedService, RpcError, SessionAddress,
+    DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError, SessionAddress,
     SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
     SessionCancelResponse, SessionGrant, SessionNewQuery, SessionNewResponse, SessionPromptAnswer,
@@ -45,7 +53,7 @@ use crate::{
     app::{
         daemon_host::{
             auth::off_workers,
-            sessions::{SessionLimit, Sessions, Workspace},
+            sessions::{RemoteStarter, SessionLimit, Sessions, Workspace},
         },
         mesh::addressed::Addressed,
     },
@@ -134,11 +142,19 @@ impl LinkedService for Mesh {
         mut query: SessionNewQuery,
     ) -> Result<SessionNewResponse, RpcError> {
         let (sessions, limit) = self.driving(peer, SESSION_NEW).await?;
-        let started_by = query
-            .started_by
-            .take()
-            .map(|session| self.peers_session(peer, session))
-            .transpose()?;
+        let starter = match (query.started_by.take(), query.started_by_machine.take()) {
+            (Some(session), None) => {
+                Some(RemoteStarter::Session(self.peers_session(peer, session)?))
+            }
+            (None, Some(machine)) => Some(RemoteStarter::Machine(peers_machine(peer, machine)?)),
+            (None, None) => None,
+            (Some(_), Some(_)) => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "a session has one starter: a session of the linked machine, or that machine",
+                ))
+            }
+        };
         let params = &mut query.params;
         if params.parent.is_some() {
             return Err(RpcError::new(
@@ -167,14 +183,29 @@ impl LinkedService for Mesh {
         }
         // Its grant carries the mode cap, so it opens within it.
         params.grant = Some(bounded(params.grant.take(), &limit));
-        let opened = sessions.open_new_for(query, started_by).await?;
-        tracing::info!(
-            machine = %limit.machine,
-            daemon = %peer.id,
-            session = %opened.session,
-            mode = ?opened.options.permission_mode.current,
-            "a linked machine started a session"
+        let by_machine = match &starter {
+            Some(RemoteStarter::Machine(machine)) => Some(machine.via.clone()),
+            Some(RemoteStarter::Session(_)) | None => None,
+        };
+        let opened = sessions.open_new_for(query, starter).await?;
+        let (machine, daemon, session, mode) = (
+            &limit.machine,
+            &peer.id,
+            &opened.session,
+            opened.options.permission_mode.current,
         );
+        match by_machine {
+            // Its turns owe that machine no notice: no session there would
+            // take it. This is the one place that says so.
+            Some(via) => tracing::info!(
+                %machine, %daemon, %session, ?mode, ?via,
+                "a linked machine started a session with no session of its own; no notice of its turns goes there, as its starter waits on them"
+            ),
+            None => tracing::info!(
+                %machine, %daemon, %session, ?mode,
+                "a linked machine started a session"
+            ),
+        }
         Ok(opened)
     }
 
@@ -247,6 +278,43 @@ impl LinkedService for Mesh {
             .answer_question_by_agent_within(params, Some(&limit))
             .await
     }
+}
+
+/// The most characters of [`MachineStarter::via`] this machine keeps.
+//
+// The label is an MCP server token's name on the starting machine, which
+// that machine holds to `http_guard::NAME_MAX` (64) characters; a longer one
+// is no rho's, and a session list shows it.
+const MAX_VIA_CHARS: usize = crate::app::http_guard::NAME_MAX;
+
+/// `starter`, which `peer` names as itself starting a session: refused when
+/// it names another machine, or a label no rho sends.
+fn peers_machine(
+    peer: &DaemonIdentity,
+    starter: MachineStarter,
+) -> Result<MachineStarter, RpcError> {
+    if starter.machine != peer.id {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            format!(
+                "{} named machine {} as the one starting a session",
+                peer.name, starter.machine
+            ),
+        ));
+    }
+    if let Some(via) = &starter.via {
+        let chars = via.chars().count();
+        if chars == 0 || chars > MAX_VIA_CHARS || via.chars().any(char::is_control) {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "{} started a session via {via:?}; that label must be 1 to MAX_VIA_CHARS ({MAX_VIA_CHARS}) characters, none of them control characters, and has {chars}",
+                    peer.name
+                ),
+            ));
+        }
+    }
+    Ok(starter)
 }
 
 /// The grant a linked machine's call names, or none, held to `limit`'s.

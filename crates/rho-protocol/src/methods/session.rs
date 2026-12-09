@@ -261,6 +261,20 @@ pub struct SessionNewQuery {
     /// NEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewQuery::started_by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<super::SessionAddress>,
+    /// The linked machine whose call starts this session with no session
+    /// of its own, as an outside agent's call there does: what
+    /// [`Self::started_by`] names for a session's call, and never sent
+    /// with it. The daemon takes it only from the linked machine it names
+    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
+    /// machine, or comes with `started_by`, with
+    /// [`crate::ErrorCode::InvalidParams`], and records it as the new
+    /// session's [`super::JobSummary::started_by_machine`] and
+    /// [`super::DetailedSessionSummary::started_by_machine`]. A daemon that
+    /// does not name [`super::DaemonFeature::MachineStarter`] ignores it.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by_machine: Option<super::MachineStarter>,
 }
 
 impl SessionNewQuery {
@@ -270,6 +284,17 @@ impl SessionNewQuery {
             params,
             runtime,
             started_by: None,
+            started_by_machine: None,
+        }
+    }
+
+    /// The query, started by `machine`, a linked machine with no session of
+    /// its own in the call ([`Self::started_by_machine`]).
+    #[must_use]
+    pub fn started_by_machine(self, machine: super::MachineStarter) -> Self {
+        Self {
+            started_by_machine: Some(machine),
+            ..self
         }
     }
 

@@ -45,6 +45,18 @@ struct Linked {
     bridge_address: String,
 }
 
+/// Who `a`'s agent calls the `sessions` tool as.
+#[derive(Clone, Copy)]
+enum Caller {
+    /// Its own session, as every agent does.
+    Session,
+    /// The outside agent holding the MCP server token of this name, with
+    /// no session, as a client of `rho mcp serve` does through the daemon;
+    /// a debug build's daemon takes it so for the tests
+    /// (`tools::sessions::control`).
+    Token(&'static str),
+}
+
 /// Names the machine `client` reaches `name`, and answers its identity.
 async fn named(client: &Client, name: &str) -> DaemonIdentity {
     client
@@ -60,6 +72,12 @@ async fn named(client: &Client, name: &str) -> DaemonIdentity {
 
 impl Linked {
     async fn start(grant: LinkGrant) -> Self {
+        Self::start_with(grant, Caller::Session).await
+    }
+
+    /// [`Self::start`], with `a`'s agent calling the `sessions` tool as
+    /// `caller` says.
+    async fn start_with(grant: LinkGrant, caller: Caller) -> Self {
         let b = Sandbox::new();
         b.set_permission_mode("bypass");
         let b_client = b.start_daemon("tool-call").await;
@@ -68,7 +86,14 @@ impl Linked {
         let (bridge, bridge_address) = serve_bridge(&b).await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
-        let a_client = a.start_daemon("tool-call").await;
+        let a_client = match caller {
+            Caller::Session => a.start_daemon("tool-call").await,
+            Caller::Token(token) => {
+                let mut daemon = a.rho("tool-call");
+                daemon.env("RHO_TEST_SESSIONS_TOOL_TOKEN", token);
+                a.spawn_daemon(daemon, &[]).await.1
+            }
+        };
         let a_id = named(&a_client, "a").await;
         let _ = rustls::crypto::ring::default_provider().install_default();
         let code = b_client
@@ -170,6 +195,8 @@ impl Linked {
     }
 }
 
+#[path = "daemon_mcp_native_mesh_machine.rs"]
+mod machine;
 #[path = "daemon_mcp_native_mesh_notices.rs"]
 mod notices;
 

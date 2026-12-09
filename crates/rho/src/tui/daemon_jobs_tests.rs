@@ -18,6 +18,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>) -> JobSummary {
         workspace: PathBuf::from("/work"),
         parent: parent.map(JobId::new),
         parent_address: None,
+        started_by_machine: None,
         session: None,
         run: None,
         workflow_run: None,
