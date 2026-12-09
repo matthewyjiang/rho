@@ -21,7 +21,10 @@ use crate::{
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
     permission::PermissionMode,
-    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
+    tools::{
+        plan_exit::PlanExitDecision,
+        request_secret::{SecretOutcome, SecretTarget},
+    },
 };
 
 /// The id a new session's first request gets.
@@ -947,7 +950,7 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
         (
             ask.ask,
             refused,
-            (slot.server, slot.name),
+            slot,
             while_storing,
             after_failure,
             inputs.take_events(),
@@ -965,7 +968,14 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
                 },
             }),
             Err(Some(ErrorCode::InvalidParams)),
-            ("probe".to_owned(), "TOKEN".to_owned()),
+            SecretTarget::McpServer {
+                server: "probe".into(),
+                name: "TOKEN".into(),
+                destination: rho_protocol::SecretDestination::Process {
+                    command: "python3".into(),
+                    args: vec!["probe.py".into()],
+                },
+            },
             (
                 Err(Some(ErrorCode::InvalidParams)),
                 Err(Some(ErrorCode::InvalidParams)),
@@ -975,7 +985,7 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
             vec![question_id],
             Some(TurnControl::AnswerSecret {
                 id: SecretAskId::nth_for_tests(0),
-                outcome: SecretOutcome::Stored,
+                outcome: SecretOutcome::Given,
             }),
         )
     );

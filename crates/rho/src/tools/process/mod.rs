@@ -56,6 +56,7 @@ pub(super) fn sdk_bundle(
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
     keep_warm: KeepWarmOffer,
     caller: super::sdk_registry::ToolCaller,
+    text_filter: Arc<dyn rho_sdk::tool::ToolTextFilter>,
 ) -> SdkProcessBundle {
     let manager = ProcessManager::with_environment(
         ProcessLimits {
@@ -63,6 +64,7 @@ pub(super) fn sdk_bundle(
             ..ProcessLimits::default()
         },
         environment.clone(),
+        text_filter,
     );
     let tools = vec![sdk_process::tool(
         Process::new(manager.clone())

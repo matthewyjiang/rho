@@ -168,7 +168,7 @@ fn closed_notice(request: &InputRequest, resolution: Resolution) -> String {
         Ask::Approval(_) => "the approval",
         Ask::PlanApproval(_) => "the plan approval",
         Ask::Question(_) => "the questions",
-        Ask::Secret(_) => "the secret request",
+        Ask::Secret(_) | Ask::SessionSecret(_) => "the secret request",
         // `Unknown`, or an ask a newer daemon sends.
         _ => "the request",
     };

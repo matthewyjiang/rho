@@ -656,6 +656,10 @@ impl JobsView {
                 "Secret {} for {}. Enter attach to answer",
                 secret.name, secret.server
             )],
+            Ask::SessionSecret(secret) => vec![format!(
+                "Secret {} for this session. Enter attach to answer",
+                secret.name
+            )],
             // `Ask` is non-exhaustive.
             _ => vec!["A request this rho cannot show. Enter attach".into()],
         };

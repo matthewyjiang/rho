@@ -12,49 +12,21 @@ use std::sync::Arc;
 
 use rho_sdk::{
     model::ToolSpec,
-    tool::{
-        Tool, ToolContext, ToolError, ToolErrorKind, ToolFuture, ToolInvocation, ToolOutput,
-        ToolSecurity,
-    },
-    ToolCallId,
+    tool::{Tool, ToolContext, ToolError, ToolFuture, ToolInvocation, ToolOutput, ToolSecurity},
 };
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::{mpsc, oneshot};
 
 use super::{config::McpTransport, validate_identity, validate_secret_name, McpHost};
-use crate::tools::{code_mode::ContextExposure, sdk_registry::ToolBundle};
+use crate::tools::{
+    code_mode::ContextExposure,
+    request_secret::{
+        ask, execution, invalid, SecretOutcome, SecretRequest, SecretRequestSender, SecretTarget,
+    },
+    sdk_registry::ToolBundle,
+};
 
 pub(crate) const TOOL_NAME: &str = "mcp_request_secret";
-
-/// The secret `name` that MCP server `server` reads, which the agent asks
-/// the user for from its call `call_id`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SecretRequest {
-    pub(crate) call_id: ToolCallId,
-    pub(crate) server: String,
-    pub(crate) name: String,
-    pub(crate) reason: Option<String>,
-    /// What receives the secret, as config names the server when it asks.
-    pub(crate) destination: rho_protocol::SecretDestination,
-}
-
-/// A [`SecretRequest`] waiting on the host. Dropping `reply` unanswered
-/// reports the call as cancelled.
-pub(crate) struct PendingSecret {
-    pub(crate) request: SecretRequest,
-    pub(crate) reply: oneshot::Sender<SecretOutcome>,
-}
-
-/// How a secret ask ended. Never carries the value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum SecretOutcome {
-    Stored,
-    Declined,
-}
-
-pub(crate) type SecretRequestSender = mpsc::UnboundedSender<PendingSecret>;
-pub(crate) type SecretRequestReceiver = mpsc::UnboundedReceiver<PendingSecret>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,26 +84,18 @@ impl Tool for McpSecretTool {
                 .and_then(|()| validate_secret_name(&name))
                 .map_err(|error| invalid(format!("{error:#}")))?;
             let destination = self.destination(&server, &name)?;
-            let (reply, outcome) = oneshot::channel();
-            self.requests
-                .send(PendingSecret {
-                    request: SecretRequest {
-                        call_id,
-                        server: server.clone(),
-                        name: name.clone(),
-                        reason: reason.filter(|reason| !reason.trim().is_empty()),
-                        destination,
-                    },
-                    reply,
-                })
-                .map_err(|_| execution("this session's host cannot ask for secrets"))?;
-            let outcome = tokio::select! {
-                biased;
-                () = context.cancellation().cancelled() => return Err(ToolError::cancelled()),
-                outcome = outcome => outcome.map_err(|_| ToolError::cancelled())?,
+            let request = SecretRequest {
+                call_id,
+                reason: reason.filter(|reason| !reason.trim().is_empty()),
+                target: SecretTarget::McpServer {
+                    server: server.clone(),
+                    name: name.clone(),
+                    destination,
+                },
             };
+            let outcome = ask(&self.requests, request, &context).await?;
             match outcome {
-                SecretOutcome::Stored => Ok(ToolOutput::text(format!(
+                SecretOutcome::Given => Ok(ToolOutput::text(format!(
                     "stored {name} for {server}; call mcp_reload to start the server with it"
                 ))),
                 SecretOutcome::Declined => Ok(ToolOutput::text(format!(
@@ -182,14 +146,6 @@ impl McpSecretTool {
             }
         })
     }
-}
-
-fn invalid(message: impl Into<String>) -> ToolError {
-    ToolError::new(ToolErrorKind::InvalidArguments, message.into())
-}
-
-fn execution(message: impl Into<String>) -> ToolError {
-    ToolError::new(ToolErrorKind::Execution, message.into())
 }
 
 /// The `mcp_request_secret` tool, called through `codemode`, for a host

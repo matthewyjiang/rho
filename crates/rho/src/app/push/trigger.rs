@@ -94,6 +94,9 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
             format!("{} asks for {}", secret.server, secret.name),
             None,
         ),
+        wire::Ask::SessionSecret(secret) => {
+            (Category::Secret, format!("asks for {}", secret.name), None)
+        }
         // An ask a newer protocol adds: say only that it needs the person.
         _ => (Category::Question, String::new(), None),
     };

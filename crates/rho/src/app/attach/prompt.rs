@@ -97,7 +97,7 @@ impl Prompt {
             ),
             // The console cannot hide what the user types: the TUI asks, or
             // the user runs `rho mcp secret set`.
-            Ask::Secret(_) => return None,
+            Ask::Secret(_) | Ask::SessionSecret(_) => return None,
             // An empty question request, or an ask a newer daemon sends:
             // `Ask` is non-exhaustive.
             _ => return None,

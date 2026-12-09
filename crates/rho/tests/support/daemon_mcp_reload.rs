@@ -17,7 +17,7 @@ use rho_protocol::{
 };
 use serde_json::json;
 
-use super::sessions::{settled_job, through_codemode, Sandbox};
+use super::sessions::{files_holding, settled_job, through_codemode, Sandbox};
 
 /// A stdio MCP server serving one tool, `search`, that appends the `TOKEN`
 /// it started with to the log beside it.
@@ -198,28 +198,6 @@ async fn the_mcp_reload_tool_starts_a_server_added_mid_session() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
-}
-
-/// Every file under `root` that holds `needle`, relative to `root`.
-fn files_holding(root: &Path, needle: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut directories = vec![root.to_path_buf()];
-    while let Some(directory) = directories.pop() {
-        for entry in std::fs::read_dir(&directory).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                directories.push(path);
-            } else if std::fs::read(&path).is_ok_and(|bytes| {
-                bytes
-                    .windows(needle.len())
-                    .any(|window| window == needle.as_bytes())
-            }) {
-                found.push(path.strip_prefix(root).unwrap().display().to_string());
-            }
-        }
-    }
-    found.sort();
-    found
 }
 
 // Covers: in a session whose client masks secret asks, the agent's

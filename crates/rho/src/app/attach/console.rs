@@ -456,6 +456,10 @@ fn asked(ask: &Ask) -> String {
             one_line(&secret.name),
             one_line(&secret.server)
         ),
+        Ask::SessionSecret(secret) => format!(
+            "the secret {} for the session's commands",
+            one_line(&secret.name)
+        ),
         // `Ask` is non-exhaustive.
         _ => "input".to_owned(),
     }

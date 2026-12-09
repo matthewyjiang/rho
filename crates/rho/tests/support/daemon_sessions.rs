@@ -563,6 +563,28 @@ impl Sandbox {
     }
 }
 
+/// Every file under `root` that holds `needle`, relative to `root`.
+pub(super) fn files_holding(root: &Path, needle: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut directories = vec![root.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                directories.push(path);
+            } else if std::fs::read(&path).is_ok_and(|bytes| {
+                bytes
+                    .windows(needle.len())
+                    .any(|window| window == needle.as_bytes())
+            }) {
+                found.push(path.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// A `codemode` call, with provider id `id`, whose script calls tool `name`
 /// with `arguments`, as an agent calls a tool that is not declared. The
 /// script fails when the call does, so the codemode result's status is the

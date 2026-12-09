@@ -44,7 +44,10 @@ use crate::{
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
     permission::{PermissionMode, DENIED_BY_USER},
-    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
+    tools::{
+        plan_exit::PlanExitDecision,
+        request_secret::{SecretOutcome, SecretTarget},
+    },
 };
 
 use super::{
@@ -129,8 +132,8 @@ enum Waiting {
         id: HostInputId,
         request: HostInputRequest,
     },
-    /// An MCP server's secret: the daemon stores the answer itself, so
-    /// only that it did reaches the turn ([`Inputs::begin_secret`]).
+    /// A secret: the daemon puts the answer where its target says itself,
+    /// so only that it did reaches the turn ([`Inputs::begin_secret`]).
     Secret(AskedSecret),
 }
 
@@ -138,15 +141,8 @@ enum Waiting {
 /// being stored.
 struct AskedSecret {
     id: SecretAskId,
-    server: String,
-    name: String,
+    target: SecretTarget,
     storing: bool,
-}
-
-/// The secret a value given for a secret ask is stored as.
-pub(super) struct SecretSlot {
-    pub(super) server: String,
-    pub(super) name: String,
 }
 
 impl Inputs {
@@ -240,8 +236,7 @@ impl Inputs {
             SessionEvent::SecretRequested { id, request } => (
                 Waiting::Secret(AskedSecret {
                     id: *id,
-                    server: request.server.clone(),
-                    name: request.name.clone(),
+                    target: request.target.clone(),
                     storing: false,
                 }),
                 asks::secret(request),
@@ -546,11 +541,11 @@ impl Inputs {
     }
 
     /// Marks secret ask `id` as storing the value a person gave, which the
-    /// caller stores as the returned slot, then ends with
+    /// caller puts where the returned target says, then ends with
     /// [`Self::end_secret`]. It stays open meanwhile, refusing other
     /// answers, so it resolves only once the value is stored. Any other
     /// request is refused and left as it was.
-    pub(super) fn begin_secret(&mut self, id: InputRequestId) -> Result<SecretSlot, RpcError> {
+    pub(super) fn begin_secret(&mut self, id: InputRequestId) -> Result<SecretTarget, RpcError> {
         let open = self.open.get_mut(&id).ok_or_else(|| not_open(id))?;
         let Waiting::Secret(asked) = &mut open.waiting else {
             return Err(invalid(format!(
@@ -561,10 +556,7 @@ impl Inputs {
             return Err(storing(id));
         }
         asked.storing = true;
-        Ok(SecretSlot {
-            server: asked.server.clone(),
-            name: asked.name.clone(),
-        })
+        Ok(asked.target.clone())
     }
 
     /// Ends storing a value for secret ask `id`. A stored value answers it,
@@ -585,7 +577,7 @@ impl Inputs {
         }
         let answer = TurnControl::AnswerSecret {
             id: asked.id,
-            outcome: SecretOutcome::Stored,
+            outcome: SecretOutcome::Given,
         };
         // A turn that ended meanwhile finds it withdrawn instead.
         let _ = self.hand_over(id, answer, Resolution::Answered);

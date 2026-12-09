@@ -178,25 +178,28 @@ impl RunControl<'_> {
             }
         }
         jobs.unstarted.extend(calls);
-        let authorization = Arc::new(crate::workspace::AuthorizationServices::new(
-            Arc::clone(&runtime.workspace_policy),
-            Arc::clone(&runtime.approval_handler),
-            core.approvals(),
-            Arc::clone(&runtime.approval_audit),
-            runtime.hooks.clone(),
-            crate::workspace::AuthorizationScope {
-                session_id: core.id().clone(),
-                run_id: Some(hooks.run_id().clone()),
-                workspace_root: runtime
-                    .workspace
-                    .as_ref()
-                    .map(|workspace| workspace.root().to_path_buf()),
-                live_history: {
-                    let core = Arc::clone(core);
-                    Some(Arc::new(move || core.live_history()))
+        let authorization = Arc::new(
+            crate::workspace::AuthorizationServices::new(
+                Arc::clone(&runtime.workspace_policy),
+                Arc::clone(&runtime.approval_handler),
+                core.approvals(),
+                Arc::clone(&runtime.approval_audit),
+                runtime.hooks.clone(),
+                crate::workspace::AuthorizationScope {
+                    session_id: core.id().clone(),
+                    run_id: Some(hooks.run_id().clone()),
+                    workspace_root: runtime
+                        .workspace
+                        .as_ref()
+                        .map(|workspace| workspace.root().to_path_buf()),
+                    live_history: {
+                        let core = Arc::clone(core);
+                        Some(Arc::new(move || core.live_history()))
+                    },
                 },
-            },
-        ));
+            )
+            .with_text_filter(runtime.tool_text_filter.clone()),
+        );
         while let Some(AsyncToolCall { id, call, tool }) = jobs.unstarted.pop_front() {
             let job_cancellation = CancellationToken::new();
             let (progress, progress_receiver) = tool_progress_channel(runtime.event_capacity);

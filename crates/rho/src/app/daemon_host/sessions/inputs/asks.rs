@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use rho_protocol::{
     self as wire, ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, Operation,
     PlanApprovalAsk, Question, QuestionAsk, SecretAsk, Selection, SessionControlAction,
+    SessionSecretAsk,
 };
 use rho_sdk::{
     ApprovalRequest, CapabilityOperation, CapabilitySource, DefaultSelection, HostInputRequest,
@@ -14,16 +15,29 @@ use rho_sdk::{
 };
 use serde_json::Value;
 
-use crate::{app::session_runtime::PlanApprovalRequest, tools::mcp::secret_tool::SecretRequest};
+use crate::{
+    app::session_runtime::PlanApprovalRequest,
+    tools::request_secret::{SecretRequest, SecretTarget},
+};
 
-/// The wire ask for an MCP server's secret.
+/// The wire ask for a secret: one for the session's commands, or an MCP
+/// server's.
 pub(super) fn secret(request: &SecretRequest) -> Ask {
-    Ask::Secret(SecretAsk {
-        server: request.server.clone(),
-        name: request.name.clone(),
-        reason: request.reason.clone(),
-        destination: request.destination.clone(),
-    })
+    match &request.target {
+        SecretTarget::Session { name, .. } => {
+            Ask::SessionSecret(SessionSecretAsk::new(name.as_str(), request.reason.clone()))
+        }
+        SecretTarget::McpServer {
+            server,
+            name,
+            destination,
+        } => Ask::Secret(SecretAsk {
+            server: server.clone(),
+            name: name.clone(),
+            reason: request.reason.clone(),
+            destination: destination.clone(),
+        }),
+    }
 }
 
 /// The wire ask for a tool approval.

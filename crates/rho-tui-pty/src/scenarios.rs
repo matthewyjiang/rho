@@ -117,6 +117,7 @@ mod resume_delete;
 mod resume_scrollback;
 mod run_events;
 mod runtime_info;
+mod session_secret;
 mod sessions_control;
 mod sessions_hub;
 mod sessions_tool;
@@ -510,6 +511,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,
     mcp_secret::MCP_REQUEST_SECRET_SCENARIO,
+    session_secret::REQUEST_SECRET_SCENARIO,
     MCP_CONNECTING_SCENARIO,
     MCP_CONNECT_RELEASE_SCENARIO,
     MCP_HOLD_TAKE_BACK_SCENARIO,

@@ -421,6 +421,14 @@ fn mcp_request_secret_masks_and_stores_the_value() {
     assert_pass("mcp_request_secret");
 }
 
+// Covers: an agent's session secret ask shows masked, never echoes what is
+// typed, gives the value to the next command, and masks it in its output.
+// Owner: interactive secret ask (PTY).
+#[test]
+fn request_secret_masks_the_value_and_gives_it_to_commands() {
+    assert_pass("request_secret");
+}
+
 // Covers: /mcp must open and report in-flight servers while connect is still running.
 // Owner: interactive TUI
 #[test]

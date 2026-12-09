@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use tokio::sync::mpsc;
 
-use super::ToolMetadata;
+use super::{text_filter::TextFilter, ToolMetadata};
 
 /// Progress emitted during one tool invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +14,22 @@ pub struct ToolProgress {
 }
 
 impl ToolProgress {
+    /// Its message and metadata, filtered.
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self {
+            message,
+            completed_units,
+            total_units,
+            metadata,
+        } = self;
+        Self {
+            message: filter.string(message),
+            completed_units,
+            total_units,
+            metadata: metadata.filter_text(filter),
+        }
+    }
+
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -55,12 +71,24 @@ impl ToolProgress {
 #[derive(Clone, Debug)]
 pub struct ToolProgressSender {
     sender: mpsc::Sender<ToolProgress>,
+    /// The runtime's text filter, which each update passes as it is sent.
+    filter: Option<TextFilter>,
 }
 
 impl ToolProgressSender {
     /// Sends progress with backpressure. Returns `false` if the host dropped it.
     pub async fn send(&self, progress: ToolProgress) -> bool {
+        let progress = match &self.filter {
+            Some(filter) => progress.filter_text(filter),
+            None => progress,
+        };
         self.sender.send(progress).await.is_ok()
+    }
+
+    /// Filters every update sent from here on with `filter`, if any.
+    pub(crate) fn with_text_filter(mut self, filter: Option<TextFilter>) -> Self {
+        self.filter = filter;
+        self
     }
 }
 
@@ -87,10 +115,14 @@ impl ToolProgressReceiver {
     }
 }
 
+/// Creates a bounded progress channel. Capacity is explicit and never zero.
 pub fn tool_progress_channel(capacity: NonZeroUsize) -> (ToolProgressSender, ToolProgressReceiver) {
     let (sender, receiver) = mpsc::channel(capacity.get());
     (
-        ToolProgressSender { sender },
+        ToolProgressSender {
+            sender,
+            filter: None,
+        },
         ToolProgressReceiver { receiver },
     )
 }

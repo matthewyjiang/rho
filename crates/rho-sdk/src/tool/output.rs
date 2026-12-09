@@ -2,7 +2,7 @@ use std::{fmt, path::PathBuf, sync::Arc};
 
 use serde_json::Value;
 
-use super::{OperationKind, ToolFileChange};
+use super::{text_filter::TextFilter, OperationKind, ToolFileChange};
 use crate::AuthorizationError;
 
 /// Immutable binary data produced by a tool.
@@ -56,6 +56,50 @@ struct MetadataExtras {
 impl ToolMetadata {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Its text, filtered: summaries, URLs, the diff, file contents, notices,
+    /// and the command line. Paths, assets, and the host terminal's id stay.
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        // Destructured whole, so a field added later must say whether its
+        // text is filtered.
+        let Self {
+            operation,
+            affected_paths,
+            command_summary,
+            urls,
+            diff,
+            assets,
+            extras,
+        } = self;
+        Self {
+            operation,
+            affected_paths,
+            command_summary: command_summary.map(|text| filter.string(text)),
+            urls: urls.into_iter().map(|url| filter.string(url)).collect(),
+            diff: diff.map(|text| filter.string(text)),
+            assets,
+            extras: extras.map(|extras| {
+                let MetadataExtras {
+                    file_changes,
+                    presentation_notices,
+                    command_line,
+                    host_terminal,
+                } = *extras;
+                Box::new(MetadataExtras {
+                    file_changes: file_changes
+                        .into_iter()
+                        .map(|change| change.filter_text(filter))
+                        .collect(),
+                    presentation_notices: presentation_notices
+                        .into_iter()
+                        .map(|notice| filter.string(notice))
+                        .collect(),
+                    command_line: command_line.map(|text| filter.string(text)),
+                    host_terminal,
+                })
+            }),
+        }
     }
 
     fn extras_mut(&mut self) -> &mut MetadataExtras {
@@ -188,6 +232,33 @@ struct OutputExtras {
 }
 
 impl ToolOutput {
+    /// Every string it holds, filtered; images stay as they are.
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self {
+            content,
+            metadata,
+            images,
+            failure,
+            extras,
+        } = self;
+        Self {
+            content: filter.string(content),
+            metadata: metadata.filter_text(filter),
+            images,
+            failure,
+            extras: extras.map(|extras| {
+                let OutputExtras {
+                    structured,
+                    process,
+                } = *extras;
+                Box::new(OutputExtras {
+                    structured: structured.map(|value| filter.json(value)),
+                    process: process.map(|process| process.filter_text(filter)),
+                })
+            }),
+        }
+    }
+
     pub fn text(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -294,6 +365,22 @@ pub struct ProcessResult {
 }
 
 impl ProcessResult {
+    /// Its streams, filtered.
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self {
+            exit_code,
+            stdout,
+            stderr,
+            truncated,
+        } = self;
+        Self {
+            exit_code,
+            stdout: filter.string(stdout),
+            stderr: filter.string(stderr),
+            truncated,
+        }
+    }
+
     /// `exit_code` is `None` when the process ended without one, for example
     /// when a signal terminated it.
     pub fn new(
@@ -351,6 +438,15 @@ pub struct ToolError {
 }
 
 impl ToolError {
+    /// Its message, filtered.
+    pub(crate) fn filter_text(self, filter: &TextFilter) -> Self {
+        let Self { kind, message } = self;
+        Self {
+            kind,
+            message: filter.string(message),
+        }
+    }
+
     pub fn new(kind: ToolErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,

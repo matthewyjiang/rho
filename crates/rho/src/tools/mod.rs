@@ -19,6 +19,7 @@ pub(crate) mod process;
 pub(crate) mod pull_request;
 pub(crate) mod questionnaire_tool;
 pub(crate) mod report_to_starter;
+pub(crate) mod request_secret;
 pub mod rho;
 mod sdk_features;
 pub(crate) mod sessions;

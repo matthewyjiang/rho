@@ -38,25 +38,28 @@ pub(super) async fn prepare_batch<'a>(
         runtime,
         // One shared bundle per batch: policy, approvals, hooks, and the
         // identity every hook envelope from this run reports.
-        authorization: Arc::new(crate::workspace::AuthorizationServices::new(
-            Arc::clone(&runtime.workspace_policy),
-            Arc::clone(&runtime.approval_handler),
-            core.approvals(),
-            Arc::clone(&runtime.approval_audit),
-            runtime.hooks.clone(),
-            crate::workspace::AuthorizationScope {
-                session_id: core.id().clone(),
-                run_id: Some(run_id.clone()),
-                workspace_root: runtime
-                    .workspace
-                    .as_ref()
-                    .map(|workspace| workspace.root().to_path_buf()),
-                live_history: {
-                    let core = Arc::clone(core);
-                    Some(Arc::new(move || core.live_history()))
+        authorization: Arc::new(
+            crate::workspace::AuthorizationServices::new(
+                Arc::clone(&runtime.workspace_policy),
+                Arc::clone(&runtime.approval_handler),
+                core.approvals(),
+                Arc::clone(&runtime.approval_audit),
+                runtime.hooks.clone(),
+                crate::workspace::AuthorizationScope {
+                    session_id: core.id().clone(),
+                    run_id: Some(run_id.clone()),
+                    workspace_root: runtime
+                        .workspace
+                        .as_ref()
+                        .map(|workspace| workspace.root().to_path_buf()),
+                    live_history: {
+                        let core = Arc::clone(core);
+                        Some(Arc::new(move || core.live_history()))
+                    },
                 },
-            },
-        )),
+            )
+            .with_text_filter(runtime.tool_text_filter.clone()),
+        ),
         cancellation,
         limit,
     };

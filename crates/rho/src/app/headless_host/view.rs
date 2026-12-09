@@ -37,7 +37,7 @@ use crate::{
         subagent_pool::{ChildEvent, ChildEventSender},
     },
     config::Config,
-    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
+    tools::{plan_exit::PlanExitDecision, request_secret::SecretOutcome},
 };
 
 /// A child run's prompt is its parent's task, which runs no command.

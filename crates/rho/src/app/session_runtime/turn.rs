@@ -26,6 +26,7 @@ use super::{
 use crate::app::background_delivery::BackgroundSources;
 use crate::config::Config;
 use crate::session::{tree::TurnEnd, workspace_checkpoint::CheckpointOutcome};
+use crate::tools::request_secret::SessionSecretAsks;
 
 /// A model turn: `model` is what the run sends, `display` the prompt as the
 /// user sent it, which the turn saves for display. `calls` run as one host
@@ -117,7 +118,8 @@ impl TurnOutcome {
 }
 
 impl SessionRuntime {
-    /// Runs `turn` to its end within `prompt`, reporting through `io`.
+    /// Runs `turn` to its end within `prompt`, reporting through `io`, then
+    /// takes the secrets given during it out of the session's processes.
     /// Failures are saved with what the turn showed and reported to the
     /// session's hooks before they return; one on the provider's
     /// credentials has the next prompt renew them.
@@ -132,6 +134,16 @@ impl SessionRuntime {
         io: TurnIo,
         process_config: &Config,
     ) -> anyhow::Result<TurnOutcome> {
+        // Secrets a person gave during the turn reach its commands only
+        // (`request_secret`), however it ends. A session whose host asks for
+        // none, such as a delegated agent sharing its parent's environment,
+        // leaves them to the turn that asked.
+        let _secrets = match self.build.host.session_secret_asks {
+            SessionSecretAsks::Available => {
+                Some(self.build.host.environment.secrets_end_with_turn())
+            }
+            SessionSecretAsks::Unavailable => None,
+        };
         let result = self
             .run_delegated(prompt, start.into(), io, process_config)
             .await;

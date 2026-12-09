@@ -456,12 +456,20 @@ impl<'a> PreparedToolInvocation<'a> {
         &self.metadata
     }
 
+    /// Runs the tool. Its result passes the runtime's text filter, which
+    /// `execution` carries, before any executor hands it to hooks, events, or
+    /// history.
     pub(crate) fn execute(self, execution: ToolContext) -> ToolFuture<'a> {
-        match self.executor {
+        let filter = execution.authorization().text_filter().cloned();
+        let future = match self.executor {
             ToolExecutor::Exclusive(executor) => executor(execution),
             ToolExecutor::ResourceAware(executor) => {
                 executor(AuthorizedToolContext::from_execution(execution))
             }
+        };
+        match filter {
+            Some(filter) => Box::pin(async move { filter.result(future.await) }),
+            None => future,
         }
     }
 }

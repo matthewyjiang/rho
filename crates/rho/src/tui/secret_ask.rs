@@ -1,5 +1,6 @@
-//! The masked prompt for a daemon's secret ask: the person types the secret
-//! an MCP server reads, or declines.
+//! The masked prompt for a daemon's secret ask: the person types a secret
+//! the session's commands get (`request_secret`) or one an MCP server reads
+//! (`mcp_request_secret`), or declines.
 //!
 //! The value leaves only in the reply, which becomes the daemon's answer.
 //! It never reaches the transcript, the prompt history, or a log: the field
@@ -15,7 +16,7 @@
 use std::fmt;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rho_protocol::{SecretAsk, SecretDestination, SecretValue};
+use rho_protocol::{SecretAsk, SecretDestination, SecretValue, SessionSecretAsk};
 use tokio::sync::oneshot;
 use zeroize::Zeroize;
 
@@ -29,6 +30,71 @@ use super::{
     view_composer::{editor_frame, ComposerFrame},
     App, ComposerMode, LineFill, Theme, UserWait,
 };
+
+/// What a secret prompt asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SecretPromptAsk {
+    /// A secret an MCP server reads, which the daemon stores.
+    Mcp(SecretAsk),
+    /// A secret the session's commands get until the turn ends.
+    Session(SessionSecretAsk),
+}
+
+impl SecretPromptAsk {
+    /// The variable or header it is given as.
+    fn name(&self) -> &str {
+        match self {
+            Self::Mcp(ask) => &ask.name,
+            Self::Session(ask) => &ask.name,
+        }
+    }
+
+    /// The agent's reason, when it gave one that is not blank.
+    fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Mcp(ask) => ask.reason.as_deref(),
+            Self::Session(ask) => ask.reason.as_deref(),
+        }
+        .filter(|reason| !reason.trim().is_empty())
+    }
+
+    fn title(&self) -> String {
+        match self {
+            Self::Mcp(ask) => format!("Secret for {}", ask.server),
+            Self::Session(ask) => format!("Secret {} for this session", ask.name),
+        }
+    }
+
+    /// What receives the secret: the person should know before they type.
+    fn scope(&self) -> String {
+        match self {
+            Self::Mcp(ask) => destination_line(&ask.name, &ask.destination),
+            Self::Session(ask) => format!(
+                "commands this session runs get it as ${} until this turn ends; the agent sees only the name",
+                ask.name
+            ),
+        }
+    }
+
+    /// The fewest characters the daemon takes: a session secret is masked
+    /// in all tool text, so a short one is refused
+    /// ([`crate::session_secrets::MIN_SECRET_CHARS`]).
+    fn min_chars(&self) -> usize {
+        match self {
+            Self::Mcp(_) => 1,
+            Self::Session(_) => crate::session_secrets::MIN_SECRET_CHARS,
+        }
+    }
+
+    /// The key hint for Enter: the daemon stores an MCP server's secret,
+    /// and gives the session one of its own.
+    fn submit_hint(&self) -> &'static str {
+        match self {
+            Self::Mcp(_) => "Enter save",
+            Self::Session(_) => "Enter give",
+        }
+    }
+}
 
 /// What the person gave at a secret ask.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,14 +114,23 @@ pub(super) enum SecretKey {
     Dismiss,
 }
 
+/// Why Enter sent nothing: the prompt says so until the person types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    Blank,
+    /// Fewer characters than the ask takes.
+    Short {
+        min: usize,
+    },
+}
+
 /// The open secret ask: what it asks, the masked field, and where the
 /// reply goes, until the request closes elsewhere.
 pub(super) struct SecretAskComposer {
-    ask: SecretAsk,
+    ask: SecretPromptAsk,
     pub(super) editor: LineEditor,
-    /// The person pressed Enter on a blank field; the prompt says it needs
-    /// a value until they type.
-    blank_refused: bool,
+    /// Why the person's last Enter sent nothing, until they type.
+    refused: Option<Refusal>,
     /// `None` once the request closed elsewhere: the prompt takes no more
     /// input, only its dismissal.
     reply: Option<oneshot::Sender<SecretReply>>,
@@ -64,11 +139,11 @@ pub(super) struct SecretAskComposer {
 }
 
 impl SecretAskComposer {
-    fn new(ask: SecretAsk, reply: oneshot::Sender<SecretReply>, restore_side: bool) -> Self {
+    fn new(ask: SecretPromptAsk, reply: oneshot::Sender<SecretReply>, restore_side: bool) -> Self {
         Self {
             ask,
             editor: LineEditor::new(""),
-            blank_refused: false,
+            refused: None,
             reply: Some(reply),
             restore_side,
         }
@@ -94,14 +169,18 @@ impl SecretAskComposer {
         }
         match apply_masked_key(&mut self.editor, key) {
             MaskedKey::Handled => {
-                self.blank_refused &= self.editor.value.is_empty();
+                if !self.editor.value.is_empty() {
+                    self.refused = None;
+                }
                 SecretKey::Kept
             }
-            MaskedKey::Submit => {
-                let reply = typed_reply(&self.editor.value);
-                self.blank_refused = reply.is_none();
-                reply.map_or(SecretKey::Kept, SecretKey::Reply)
-            }
+            MaskedKey::Submit => match typed_reply(&self.editor.value, self.ask.min_chars()) {
+                Ok(reply) => SecretKey::Reply(reply),
+                Err(refusal) => {
+                    self.refused = Some(refusal);
+                    SecretKey::Kept
+                }
+            },
             MaskedKey::Cancel => SecretKey::Reply(SecretReply::Decline),
         }
     }
@@ -125,7 +204,7 @@ impl SecretAskComposer {
     fn close(&mut self) {
         self.editor.value.zeroize();
         self.editor = LineEditor::new("");
-        self.blank_refused = false;
+        self.refused = None;
         self.reply = None;
     }
 }
@@ -142,16 +221,21 @@ impl fmt::Debug for SecretAskComposer {
             .debug_struct("SecretAskComposer")
             .field("ask", &self.ask)
             .field("editor", &"[redacted]")
-            .field("blank_refused", &self.blank_refused)
+            .field("refused", &self.refused)
             .finish_non_exhaustive()
     }
 }
 
 /// The reply Enter gives for `typed`: the value, trimmed as a pasted key
-/// often needs, or none when nothing is left.
-fn typed_reply(typed: &str) -> Option<SecretReply> {
+/// often needs, or why it sends nothing: nothing is left, or fewer than
+/// `min` characters.
+fn typed_reply(typed: &str, min: usize) -> Result<SecretReply, Refusal> {
     let value = typed.trim();
-    (!value.is_empty()).then(|| SecretReply::Save(SecretValue::new(value)))
+    match value.chars().count() {
+        0 => Err(Refusal::Blank),
+        chars if chars < min => Err(Refusal::Short { min }),
+        _ => Ok(SecretReply::Save(SecretValue::new(value))),
+    }
 }
 
 /// What the prompt says receives the secret.
@@ -170,59 +254,49 @@ fn destination_line(name: &str, destination: &SecretDestination) -> String {
     }
 }
 
-/// The prompt: the server it is for, what receives the secret, the agent's
+/// The prompt: what it is for, what receives the secret, the agent's
 /// reason, then the masked field under its key hints. Once the request
 /// closed, it says so instead of offering the field.
 pub(super) fn secret_ask_frame(composer: &SecretAskComposer, width: usize) -> ComposerFrame {
     let ask = &composer.ask;
     let mut lines = vec![styled_line(
-        truncate_one_line(&format!("Secret for {}", ask.server), width),
+        truncate_one_line(&ask.title(), width),
         width,
         Theme::input_prompt(),
         LineFill::Natural,
     )];
     lines.extend(indented_wrapped_lines(
-        &destination_line(&ask.name, &ask.destination),
+        &ask.scope(),
         /*indent*/ 0,
         width,
         Theme::dim(),
     ));
-    if !composer.asking() {
-        let prompt = format!(
+    let prompt = if composer.asking() {
+        if let Some(reason) = ask.reason() {
+            lines.extend(indented_wrapped_lines(
+                reason,
+                /*indent*/ 0,
+                width,
+                Theme::text(),
+            ));
+        }
+        let field = match composer.refused {
+            Some(Refusal::Blank) => format!("{} must not be empty", ask.name()),
+            Some(Refusal::Short { min }) => {
+                format!("{} must be at least {min} characters", ask.name())
+            }
+            None => format!("enter {}", ask.name()),
+        };
+        format!(
+            "{field}  {}",
+            composer_chrome::join_footer_parts([ask.submit_hint(), "Esc decline"])
+        )
+    } else {
+        format!(
             "the secret request closed; nothing was sent  {}",
             composer_chrome::join_footer_parts(["Enter/Esc dismiss"])
-        );
-        let mut frame = editor_frame(
-            &prompt,
-            composer.editor.viewport(EditorPresentation::Masked, width),
-            width,
-        );
-        frame.cursor.y = frame.cursor.y.saturating_add(lines.len() as u16);
-        lines.append(&mut frame.lines);
-        frame.lines = lines;
-        return frame;
-    }
-    if let Some(reason) = ask
-        .reason
-        .as_deref()
-        .filter(|reason| !reason.trim().is_empty())
-    {
-        lines.extend(indented_wrapped_lines(
-            reason,
-            /*indent*/ 0,
-            width,
-            Theme::text(),
-        ));
-    }
-    let field = if composer.blank_refused {
-        format!("{} must not be empty", ask.name)
-    } else {
-        format!("enter {}", ask.name)
+        )
     };
-    let prompt = format!(
-        "{field}  {}",
-        composer_chrome::join_footer_parts(["Enter save", "Esc decline"])
-    );
     let mut frame = editor_frame(
         &prompt,
         composer.editor.viewport(EditorPresentation::Masked, width),
@@ -238,7 +312,7 @@ impl App {
     /// Opens the masked prompt for `ask`, whose reply goes to `reply`.
     pub(super) async fn open_secret_ask(
         &mut self,
-        ask: SecretAsk,
+        ask: SecretPromptAsk,
         reply: oneshot::Sender<SecretReply>,
     ) {
         // A paste burst still pending belongs to the composer it began in.

@@ -10,7 +10,7 @@ use crate::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SecretAskId, SessionEvent,
     },
     permission::PermissionMode,
-    tools::mcp::secret_tool::SecretRequest,
+    tools::request_secret::{SecretRequest, SecretTarget},
 };
 
 pub(super) fn approval(n: u64) -> SessionEvent {
@@ -56,12 +56,14 @@ pub(super) fn secret(n: u64) -> SessionEvent {
         id: SecretAskId::nth_for_tests(n),
         request: SecretRequest {
             call_id: ToolCallId::from_string("call").unwrap(),
-            server: "probe".into(),
-            name: "TOKEN".into(),
             reason: None,
-            destination: rho_protocol::SecretDestination::Process {
-                command: "python3".into(),
-                args: vec!["probe.py".into()],
+            target: SecretTarget::McpServer {
+                server: "probe".into(),
+                name: "TOKEN".into(),
+                destination: rho_protocol::SecretDestination::Process {
+                    command: "python3".into(),
+                    args: vec!["probe.py".into()],
+                },
             },
         },
     }

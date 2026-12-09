@@ -28,7 +28,8 @@
 //! which clients list, show, link and unlink, are in [`pull_requests`]; the
 //! ids of a session's input requests across its reloads are in
 //! [`input_ids`]; a session's ended background work, which a client that
-//! came later lists, is in [`ended_background`].
+//! came later lists, is in [`ended_background`]; a secret a person gives a
+//! session's commands is in [`session_secrets`].
 
 use std::{
     fs::File,
@@ -111,6 +112,11 @@ mod tools;
 #[cfg(unix)]
 #[path = "support/daemon_mcp_reload.rs"]
 mod mcp_reload;
+
+// Unix: its commands are shell commands that use `rev`.
+#[cfg(unix)]
+#[path = "support/daemon_session_secrets.rs"]
+mod session_secrets;
 
 // Unix: its MCP servers are Python scripts run through `python3`.
 #[cfg(unix)]
