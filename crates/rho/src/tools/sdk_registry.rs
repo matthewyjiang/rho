@@ -297,8 +297,7 @@ pub struct AppToolSet {
     /// The connected MCP servers, apart from `bundles`, shared with the
     /// `mcp_reload` tool so a reload can reconcile them during a turn.
     mcp: super::mcp::McpHost,
-    /// Where the secret tools (`request_secret`, `mcp_request_secret`) send
-    /// their asks, for the host to answer.
+    /// Where `request_secret` sends its asks, for the host to answer.
     secret_asks: super::request_secret::SecretAskChannel,
     openapi_report: super::openapi::report::OpenApiReport,
     session_search: super::sessions::SessionBinding,
@@ -595,23 +594,19 @@ impl AppToolSet {
     /// `options`, those the session connected its servers with at start,
     /// once the session says how it finds them in config
     /// ([`super::mcp::McpHost::set_discovery`]). Registers the `mcp_reload`
-    /// tool, which reloads them, and, when the host asks a person for
-    /// secrets (`secret_asks`), `mcp_request_secret`, whose secrets only a
-    /// reload brings to a running server.
+    /// tool, which reloads them and, for a server that waits for a secret,
+    /// says how to get it, by `request_secret` when `secret_asks` gives the
+    /// session that tool.
     pub(crate) fn allow_mcp_reload(
         &mut self,
         options: super::mcp::McpSessionOptions,
-        secret_asks: super::mcp::McpSecretAsks,
+        secret_asks: super::request_secret::SessionSecretAsks,
     ) {
-        self.mcp.allow_reload(options, secret_asks);
-        self.add_bundle(super::mcp::McpReloadBundle::new(self.mcp.clone()));
-        match secret_asks {
-            super::mcp::McpSecretAsks::Available => {
-                let sender = self.secret_asks.sender();
-                self.add_bundle(super::mcp::McpSecretBundle::new(self.mcp.clone(), sender));
-            }
-            super::mcp::McpSecretAsks::Unavailable => {}
-        }
+        self.mcp.allow_reload(options);
+        self.add_bundle(super::mcp::McpReloadBundle::new(
+            self.mcp.clone(),
+            secret_asks,
+        ));
     }
 
     /// Registers `request_secret` when the host shows a person a secret ask

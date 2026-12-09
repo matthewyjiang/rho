@@ -19922,7 +19922,7 @@
         },
         "secret_asks": {
           "$ref": "#/$defs/SecretAsks",
-          "description": "Whether the client shows an [`crate::Ask::Secret`] with a masked\ninput: not, when absent, so the session has no `mcp_request_secret`\ntool. A session that leaves out [`SessionPart::Questions`] has none\neither. Like [`Self::child_threads`], it is the opening client's and\nnever saved.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.\n\nClients that predate [`Self::session_secret_asks`] still send it, so\nit stays until the ask it names goes."
+          "description": "Retired: whether the client shows an [`crate::Ask::Secret`] with a\nmasked input, which gave the session an `mcp_request_secret` tool.\nA daemon whose `request_secret` tool replaced that one ignores it;\nset [`Self::session_secret_asks`] instead.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.\n\nClients that predate [`Self::session_secret_asks`] still send it, so\nit stays until the ask it names goes."
         },
         "session_secret_asks": {
           "$ref": "#/$defs/SecretAsks",

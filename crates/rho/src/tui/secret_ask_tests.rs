@@ -3,11 +3,11 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{SecretValue, SessionSecretAsk};
 use tokio::sync::oneshot;
 
-use super::{Refusal, SecretAskComposer, SecretKey, SecretPromptAsk, SecretReply};
+use super::{Refusal, SecretAskComposer, SecretKey, SecretReply};
 
 fn composer() -> SecretAskComposer {
     let (reply, _) = oneshot::channel();
-    let ask = SecretPromptAsk::Session(SessionSecretAsk::new("TOKEN", None));
+    let ask = SessionSecretAsk::new("TOKEN", None);
     SecretAskComposer::new(ask, reply, /*restore_side*/ false)
 }
 

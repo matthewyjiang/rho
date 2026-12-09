@@ -91,11 +91,10 @@ pub struct SessionSetup {
     /// ([`Surfaces::Drawn`]).
     #[serde(default, skip_serializing_if = "Surfaces::is_unsupported")]
     pub surfaces: Surfaces,
-    /// Whether the client shows an [`crate::Ask::Secret`] with a masked
-    /// input: not, when absent, so the session has no `mcp_request_secret`
-    /// tool. A session that leaves out [`SessionPart::Questions`] has none
-    /// either. Like [`Self::child_threads`], it is the opening client's and
-    /// never saved.
+    /// Retired: whether the client shows an [`crate::Ask::Secret`] with a
+    /// masked input, which gave the session an `mcp_request_secret` tool.
+    /// A daemon whose `request_secret` tool replaced that one ignores it;
+    /// set [`Self::session_secret_asks`] instead.
     ///
     /// # Next major
     ///

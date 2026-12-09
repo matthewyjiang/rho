@@ -20,10 +20,7 @@ use rho_sdk::{
 };
 use serde_json::Value;
 
-use super::{
-    approval::ApprovalPrompt,
-    secret_ask::{SecretPromptAsk, SecretReply},
-};
+use super::{approval::ApprovalPrompt, secret_ask::SecretReply};
 use crate::{permission::PermissionMode, tools::plan_exit};
 
 /// How the TUI puts a daemon input request to the person.
@@ -35,7 +32,7 @@ pub(super) enum DaemonPrompt {
         modes: Vec<PermissionMode>,
     },
     Questions(HostInputRequest),
-    Secret(SecretPromptAsk),
+    Secret(rho_protocol::SessionSecretAsk),
 }
 
 impl DaemonPrompt {
@@ -59,9 +56,11 @@ impl DaemonPrompt {
             Ask::Question(ask) => questions(ask, request.timeout.as_ref())
                 .map(Self::Questions)
                 .map_err(|error| error.to_string()),
-            Ask::Secret(ask) => Ok(Self::Secret(SecretPromptAsk::Mcp(ask.clone()))),
-            Ask::SessionSecret(ask) => Ok(Self::Secret(SecretPromptAsk::Session(ask.clone()))),
-            // `Unknown`, or an ask a newer daemon sends.
+            Ask::SessionSecret(ask) => Ok(Self::Secret(ask.clone())),
+            // `Unknown`, an ask a newer daemon sends, or an MCP server's
+            // secret ask (`Ask::Secret`), which this TUI never declares it
+            // shows: only a session an older client opened on an older
+            // daemon can hold one.
             _ => Err("this rho does not know what it asks; answer it from another client".into()),
         }
     }

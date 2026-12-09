@@ -53,7 +53,6 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     /// The session's way to the daemon's browser.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
     pub mcp_elicitation: crate::tools::mcp::McpElicitationSupport,
-    pub(crate) mcp_secret_asks: crate::tools::mcp::McpSecretAsks,
     pub(crate) session_secret_asks: crate::tools::request_secret::SessionSecretAsks,
     pub tool_source_attach: super::tools_prompt::ToolSourceAttach,
     pub tool_source_load: super::tools_prompt::ToolSourceLoad,
@@ -231,7 +230,6 @@ where
         pull_requests,
         browser,
         mcp_elicitation,
-        mcp_secret_asks,
         session_secret_asks,
         tool_source_attach,
         tool_source_load,
@@ -332,7 +330,6 @@ where
         pull_requests,
         browser,
         mcp_elicitation,
-        mcp_secret_asks,
         session_secret_asks,
         tool_source_attach,
         mcp_authorization,

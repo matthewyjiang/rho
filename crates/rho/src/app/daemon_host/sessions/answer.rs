@@ -21,7 +21,7 @@ impl Sessions {
         };
         match params.answer {
             rho_protocol::InputAnswer::Secret { value } => {
-                secret_answer::answer(&session, params.request, value).await?;
+                secret_answer::answer(&session, params.request, value)?;
             }
             answer => session.change_inputs(|inputs| inputs.answer(params.request, answer))?,
         }
