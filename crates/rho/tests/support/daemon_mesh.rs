@@ -42,6 +42,16 @@ use super::{
 /// A daemon id neither machine has.
 const ANOTHER_DAEMON: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
 
+/// How long after a goodbye each machine's daemon checks the machine that
+/// said it is still there (`RHO_TEST_AWAY_CHECK_MS`), in place of the
+/// release's `AWAY_CHECK`. Long enough that what a test reads right after
+/// a goodbye, over a local socket in milliseconds, comes first; short
+/// enough that a test waiting for the check takes seconds. A stopping
+/// daemon stops answering once its goodbye is answered, or the 2 s
+/// `AWAY_TIMEOUT` passed, which this exceeds, so the check never undoes a
+/// stop.
+const AWAY_CHECK_MS: &str = "3000";
+
 /// Two machines: `there`, whose daemon has a bridge on loopback, and
 /// `here`, whose daemon has none, each with a frontend connected directly,
 /// as over ssh.
@@ -62,8 +72,16 @@ struct Machine {
 impl Machine {
     async fn start() -> Self {
         let sandbox = Sandbox::new();
-        let client = sandbox.start_daemon("fixed").await;
+        let client = Self::start_daemon(&sandbox).await;
         Self { sandbox, client }
+    }
+
+    /// Starts `sandbox`'s daemon, checking a goodbye after
+    /// [`AWAY_CHECK_MS`].
+    async fn start_daemon(sandbox: &Sandbox) -> Client {
+        let mut daemon = sandbox.rho("fixed");
+        daemon.env("RHO_TEST_AWAY_CHECK_MS", AWAY_CHECK_MS);
+        sandbox.spawn_daemon(daemon, &[]).await.1
     }
 
     fn identity(&self) -> DaemonIdentity {
@@ -473,7 +491,7 @@ async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
     machines.here.stop().await;
     let unlinked_there = machines.there.unlink(&here.name).await;
     let listed = machines.there.list().await;
-    machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
+    machines.here.client = Machine::start_daemon(&machines.here.sandbox).await;
     let told = machines
         .here
         .wait_for("here refused by there", |machine| {
@@ -643,10 +661,10 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // When `here` says it is going to sleep, `there` lists it asleep at once,
 // though their connection is still up, and online again once `here` still
 // answers on it a while later, as after a goodbye that arrived late. When
-// `here`'s daemon stops, it says goodbye first, which `there` answers in time, and `there` lists it
-// stopped rather than unreachable; once it starts again, it dials, and the
-// two are online again. When it dies without a word, `there` lists it
-// unreachable.
+// `here`'s daemon stops, it says goodbye first, which `there` answers in
+// time, and `there` lists it stopped rather than unreachable; once it
+// starts again, it dials, and the two are online again. When it dies
+// without a word, `there` lists it unreachable.
 // Owner: daemon mesh link supervisor, through two real daemons and a
 // bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -675,6 +693,7 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
     // `here`'s, as it is.
     let (as_here, _) =
         connect_over_bridge(&machines.address, &machines.here.dial_token(), "here").await;
+    let said = std::time::Instant::now();
     as_here
         .request::<MeshAway>(&MeshAwayParams::new(AwayReason::Sleep))
         .await
@@ -688,7 +707,8 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
                 ..
             }
         ),
-        "{going:?}"
+        "{going:?}, read {:?} after the goodbye, which `there` checks after {AWAY_CHECK_MS} ms",
+        said.elapsed()
     );
     // It still answers on the link, so it did not go: a goodbye that
     // reached `there` over another connection than theirs, as a late one
@@ -722,7 +742,7 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
             "[]".to_owned()
         ]
     );
-    machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
+    machines.here.client = Machine::start_daemon(&machines.here.sandbox).await;
     machines.here.wait_for("here online again", online).await;
     machines.there.wait_for("there online again", online).await;
 
