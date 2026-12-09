@@ -185,6 +185,8 @@ fn workflow_approval_channel(
                 workspace_path,
                 approval_mode.usage_recording(),
                 credentials,
+                // A workflow run's commands never get the session's secrets.
+                Default::default(),
                 human,
                 Some(session_writes.clone()),
             );

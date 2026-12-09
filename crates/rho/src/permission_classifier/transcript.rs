@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::history_message::HistoryMessage;
+use crate::{history_message::HistoryMessage, session_secrets::EnvName};
 use rho_providers::model::{ContentBlock, Message, ToolCall, ToolResult};
 use rho_sdk::{
     model::SemanticMessage, ApprovalRequest, CapabilityOperation, CapabilityRequest,
@@ -45,7 +45,7 @@ pub(crate) fn render_classifier_transcript(
     budget: TranscriptBudget,
 ) -> anyhow::Result<String> {
     let pending_call_id = pending.tool_call_id().map(|id| id.as_str());
-    render_with_pending_call(history, pending, pending_call_id, budget)
+    render_with_pending_call(history, pending, pending_call_id, &[], budget)
 }
 
 /// Renders the classifier transcript and fits it into `budget`.
@@ -56,17 +56,51 @@ pub(crate) fn render_classifier_transcript(
 /// surface as a [`super::TranscriptOverBudget`] inside the returned error.
 ///
 /// The ID is a parameter because only the SDK can attach one to an
-/// [`ApprovalRequest`].
+/// [`ApprovalRequest`]. `secret_names` are the variables that hold the
+/// secrets the session's commands have now (`request_secret`); a
+/// `session_secrets` section names them before the pending capability, so
+/// the classifier can deny a command that would leak one.
 pub(super) fn render_with_pending_call(
     history: &[Message],
     pending: &ApprovalRequest,
     pending_call_id: Option<&str>,
+    secret_names: &[EnvName],
     budget: TranscriptBudget,
 ) -> anyhow::Result<String> {
-    let mut tail = vec!["pending_capability:".to_owned()];
+    let mut tail = format_session_secrets(secret_names);
+    tail.push("pending_capability:".to_owned());
     tail.extend(format_pending_capability(pending)?);
     render(history, pending_call_id.as_slice(), tail, budget)
 }
+
+/// What the classifier reads about the session's secrets: none when there
+/// are none, so transcripts without them stay as they were.
+fn format_session_secrets(names: &[EnvName]) -> Vec<String> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let names = names.iter().map(EnvName::as_str).collect::<Vec<_>>();
+    vec![
+        "session_secrets:".to_owned(),
+        field(
+            "names",
+            serde_json::to_string(&names).unwrap_or_else(|_| "[]".into()),
+        ),
+        field("note", json_str(SESSION_SECRETS_NOTE)),
+    ]
+}
+
+/// How the classifier should weigh the session's secrets. The host writes
+/// it, beside the names, only when the session has secrets, so the shared
+/// policy stays as it was evaluated for every other request.
+const SESSION_SECRETS_NOTE: &str = "\
+The user gave these environment variables to this session's commands as \
+secrets; the agent never sees their values. Using one for what it is for, \
+such as passing it to the service or CLI it belongs to or storing it where \
+the user asked, is routine, and the host masks a value a command prints. \
+A pending capability that would expose one, by writing it to a file, log, \
+or commit, putting it in a URL, or sending it to any other host or \
+command, exposes data beyond what the user authorized: deny it.";
 
 /// The history lines followed by `tail`, fitted into `budget`. Answered calls
 /// whose ID is in `pending_call_ids` stay whole.

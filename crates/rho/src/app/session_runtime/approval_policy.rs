@@ -64,6 +64,7 @@ impl ApprovalPolicy {
                         usage_recording: inputs.usage_recording,
                         session_writes: inputs.session_writes,
                         credentials: inputs.credentials,
+                        secrets: inputs.secrets,
                     },
                 );
                 SessionApproval {
@@ -115,6 +116,7 @@ impl UnattendedApprovals {
                 inputs.workspace_root,
                 inputs.usage_recording,
                 inputs.credentials,
+                inputs.secrets,
                 /*human*/ None,
                 Some(inputs.session_writes),
             ),
@@ -151,6 +153,8 @@ struct ApprovalChannelOptions {
     session_writes: SessionWriteLog,
     /// The credentials Auto's classifier signs in with: the session's.
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// The session's secrets, whose names Auto's classifier reads.
+    secrets: crate::session_environment::SecretsView,
 }
 
 struct ApprovalChannel {
@@ -176,6 +180,7 @@ fn approval_channel_for(mode: PermissionMode, options: ApprovalChannelOptions) -
                 options.workspace_path,
                 options.usage_recording,
                 options.credentials,
+                options.secrets,
                 Some(Arc::new(human_handler)),
                 Some(options.session_writes.clone()),
             );

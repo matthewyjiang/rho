@@ -132,6 +132,7 @@ async fn run_pipeline_with_screener(
             session_id: &session_id,
             workspace_path: Path::new("/test/workspace"),
             usage_recording: ProviderRequestUsageRecording::default(),
+            secret_names: &[],
         },
     )
     .await;
@@ -417,6 +418,7 @@ async fn screen_on_another_model_reads_a_transcript_fitted_to_its_budget() {
                 session_id: &session_id,
                 workspace_path: Path::new("/test/workspace"),
                 usage_recording: ProviderRequestUsageRecording::default(),
+                secret_names: &[],
             },
         )
         .await;
@@ -514,6 +516,7 @@ async fn text_screen_without_a_served_window_leaves_the_decision_to_review() {
             session_id: &session_id,
             workspace_path: Path::new("/test/workspace"),
             usage_recording: ProviderRequestUsageRecording::default(),
+            secret_names: &[],
         },
     )
     .await;
@@ -707,6 +710,7 @@ async fn verdict_for_config(config: Config) -> ClassifierVerdict {
             session_id: &session_id,
             workspace_path: Path::new("/test/workspace"),
             usage_recording: ProviderRequestUsageRecording::default(),
+            secret_names: &[],
         },
     )
     .await
@@ -754,6 +758,7 @@ async fn classifier_reads_the_requested_command_when_rtk_rewrites_it() {
                 session_id: &session_id,
                 workspace_path: Path::new("/test/workspace"),
                 usage_recording: ProviderRequestUsageRecording::default(),
+                secret_names: &[],
             },
         )
         .await;

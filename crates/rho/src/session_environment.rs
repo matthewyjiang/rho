@@ -469,6 +469,11 @@ impl SecretsView {
     pub(crate) fn filter(&self) -> SecretFilter {
         self.0.filter()
     }
+
+    /// The variables that hold the secrets the session's processes get now.
+    pub(crate) fn names(&self) -> Vec<EnvName> {
+        self.0.names()
+    }
 }
 
 /// How an environment's project trust differs from a session's (see
