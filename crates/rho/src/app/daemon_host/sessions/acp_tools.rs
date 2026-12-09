@@ -576,8 +576,7 @@ impl ServedTools {
             usage_recording: crate::usage::default_recording().await,
             session_writes: moved.writes.clone(),
             credentials,
-            // An ACP agent's session is never given secrets.
-            secrets: Default::default(),
+            secrets: self.environment.secrets_view(),
         });
         // Children the session starts from here on run in its mode, as a
         // Rho session's do.

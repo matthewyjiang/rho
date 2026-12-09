@@ -106,11 +106,13 @@ impl UnattendedApprovals {
     }
 
     /// Auto's classifier for one build: the parent's template isolated
-    /// onto this session's write grants, else a fresh one with no human to
+    /// onto this session's write grants and secrets, else a fresh one with no human to
     /// escalate to.
     fn classifier(&self, inputs: ApprovalInputs) -> Arc<ClassifierApprovalHandler> {
         match self {
-            Self::ClassifierTemplate(template) => template.isolate_for_run(inputs.session_writes),
+            Self::ClassifierTemplate(template) => {
+                template.isolate_for_run(inputs.session_writes, inputs.secrets)
+            }
             Self::Alone | Self::Inherited(_) => ClassifierApprovalHandler::shared(
                 inputs.config,
                 inputs.workspace_root,

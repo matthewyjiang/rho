@@ -506,9 +506,12 @@ fn session_secrets_are_named_before_the_pending_capability() {
         // The note is the host's copy; only that it is there matters here.
         lines[start..pending_at]
             .iter()
-            .map(|line| match line.starts_with("  note: ") {
-                true => "  note: ...".to_owned(),
-                false => (*line).to_owned(),
+            .map(|line| {
+                if line.starts_with("  note: ") {
+                    "  note: ...".to_owned()
+                } else {
+                    (*line).to_owned()
+                }
             })
             .collect::<Vec<_>>()
     };

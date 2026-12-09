@@ -189,21 +189,27 @@ impl ClassifierApprovalHandler {
     /// log; distinct runs should use [`Self::isolate_for_run`] so they record
     /// into the log their workspace policy consults.
     pub(crate) fn isolate(self: &Arc<Self>) -> Arc<Self> {
-        self.clone_with_reset_streak(self.session_writes.clone())
+        self.clone_with_reset_streak(self.session_writes.clone(), self.secrets.clone())
     }
 
-    /// Isolates a template onto a distinct run's write log.
+    /// Isolates a template onto a distinct run's write log and secrets.
     ///
     /// The deny streak still resets. Classifier allows and human escalations
     /// record into `session_writes` instead of the template's log, which is
-    /// often absent or owned by a different session.
-    pub(crate) fn isolate_for_run(self: &Arc<Self>, session_writes: SessionWriteLog) -> Arc<Self> {
-        self.clone_with_reset_streak(Some(session_writes))
+    /// often absent or owned by a different session, and classifications
+    /// name the run's `secrets`, not the template's.
+    pub(crate) fn isolate_for_run(
+        self: &Arc<Self>,
+        session_writes: SessionWriteLog,
+        secrets: crate::session_environment::SecretsView,
+    ) -> Arc<Self> {
+        self.clone_with_reset_streak(Some(session_writes), secrets)
     }
 
     fn clone_with_reset_streak(
         self: &Arc<Self>,
         session_writes: Option<SessionWriteLog>,
+        secrets: crate::session_environment::SecretsView,
     ) -> Arc<Self> {
         let config = self
             .config
@@ -215,7 +221,7 @@ impl ClassifierApprovalHandler {
             workspace_path: self.workspace_path.clone(),
             usage_recording: self.usage_recording.clone(),
             credentials: Arc::clone(&self.credentials),
-            secrets: self.secrets.clone(),
+            secrets,
             classifier: Arc::clone(&self.classifier),
             inner: self.inner.clone(),
             session_writes,

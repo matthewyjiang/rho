@@ -67,7 +67,7 @@ pub(super) fn render_with_pending_call(
     secret_names: &[EnvName],
     budget: TranscriptBudget,
 ) -> anyhow::Result<String> {
-    let mut tail = format_session_secrets(secret_names);
+    let mut tail = format_session_secrets(secret_names)?;
     tail.push("pending_capability:".to_owned());
     tail.extend(format_pending_capability(pending)?);
     render(history, pending_call_id.as_slice(), tail, budget)
@@ -75,19 +75,16 @@ pub(super) fn render_with_pending_call(
 
 /// What the classifier reads about the session's secrets: none when there
 /// are none, so transcripts without them stay as they were.
-fn format_session_secrets(names: &[EnvName]) -> Vec<String> {
+fn format_session_secrets(names: &[EnvName]) -> anyhow::Result<Vec<String>> {
     if names.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let names = names.iter().map(EnvName::as_str).collect::<Vec<_>>();
-    vec![
+    Ok(vec![
         "session_secrets:".to_owned(),
-        field(
-            "names",
-            serde_json::to_string(&names).unwrap_or_else(|_| "[]".into()),
-        ),
+        field("names", serde_json::to_string(&names)?),
         field("note", json_str(SESSION_SECRETS_NOTE)),
-    ]
+    ])
 }
 
 /// How the classifier should weigh the session's secrets. The host writes
