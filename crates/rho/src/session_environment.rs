@@ -21,7 +21,6 @@
 //! environment changes neither.
 
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
     fmt,
     sync::{Arc, OnceLock, PoisonError, RwLock},
@@ -31,6 +30,7 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
 
 use crate::{
+    client_variables::ClientVariables,
     credential_store::{AppCredentialStore, ClientCredentialStore},
     session_temp_dir::SessionTempDir,
     workspace::ProjectTrusts,
@@ -44,7 +44,7 @@ pub(crate) enum Ambient {
     ThisProcess,
     /// A daemon client's variables, all of them, provider credentials
     /// included.
-    Client(Arc<BTreeMap<String, String>>),
+    Client(Arc<ClientVariables>),
 }
 
 impl Ambient {
@@ -54,7 +54,7 @@ impl Ambient {
     pub(crate) fn read(&self, name: &str) -> Option<String> {
         match self {
             Self::ThisProcess => std::env::var(name).ok(),
-            Self::Client(variables) => variables.get(name).cloned(),
+            Self::Client(variables) => variables.get(name).map(str::to_owned),
         }
     }
 
@@ -141,7 +141,7 @@ impl Ambient {
                 variables: variables
                     .iter()
                     .filter(|(name, _)| !rho_providers::is_credential_env_var(name))
-                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .map(|(name, value)| (name.to_owned(), value.to_owned()))
                     // Later pairs win.
                     .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
                     .collect(),
@@ -157,7 +157,7 @@ impl Ambient {
             Self::ThisProcess => rho_protocol::ClientEnvironment::of_this_process(),
             Self::Client(variables) => variables
                 .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .collect(),
         }
     }

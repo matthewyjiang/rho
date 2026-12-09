@@ -21,13 +21,14 @@
 //! later grant only narrows the scope, so a prompt from a session deeper in
 //! the tree, as from one the session started, never moves it deeper.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionGrant, SessionSetup};
 
 use super::open::{session_environment, OpenWith};
 use crate::{
     caller_context::{CallerContext, ENV_NAMES},
+    client_variables::{self, ClientVariables},
     session_environment::Ambient,
 };
 
@@ -41,10 +42,7 @@ pub(super) fn asked(
     match named {
         Some(grant) => Ok(grant.into()),
         None => CallerContext::from_env(|name| {
-            environment
-                .iter()
-                .find(|(variable, _)| *variable == name)
-                .map(|(_, value)| value.into())
+            client_variables::find(environment.iter(), name).map(Into::into)
         })
         .map_err(|error| RpcError::new(ErrorCode::InvalidParams, format!("{error:#}"))),
     }
@@ -71,7 +69,7 @@ pub(super) fn opening(asked: CallerContext, parents: Option<&CallerContext>) -> 
 /// of any it had.
 pub(super) fn carrying(grant: &CallerContext, environment: &Ambient) -> Ambient {
     let mut variables = match environment {
-        Ambient::Client(variables) => BTreeMap::clone(variables),
+        Ambient::Client(variables) => ClientVariables::clone(variables),
         // Never a daemon session's: each runs in a client's variables.
         Ambient::ThisProcess => return Ambient::ThisProcess,
     };
@@ -80,12 +78,9 @@ pub(super) fn carrying(grant: &CallerContext, environment: &Ambient) -> Ambient 
     }
     // A grant without limits is carried by no variable.
     if !grant.is_root() {
-        variables.extend(
-            grant
-                .env()
-                .into_iter()
-                .map(|(name, value)| (name.to_owned(), value)),
-        );
+        for (name, value) in grant.env() {
+            variables.insert(name.to_owned(), value);
+        }
     }
     Ambient::Client(Arc::new(variables))
 }

@@ -29,6 +29,7 @@ use super::{
 };
 use crate::{
     app::daemon_install::Installed,
+    client_variables,
     daemon::{probe_version, started_path, DaemonPaths},
     installation::{installed_scoop_scope, scoop_root, Probe, ScoopInstallScope},
 };
@@ -318,10 +319,7 @@ impl Login {
 
 impl Probe for Login {
     fn var(&self, name: &str) -> Option<OsString> {
-        self.environment
-            .iter()
-            .find(|(variable, _)| *variable == name)
-            .map(|(_, value)| value.into())
+        client_variables::find(self.environment.iter(), name).map(OsString::from)
     }
 
     fn output(&self, command: std::process::Command) -> io::Result<Output> {
@@ -435,7 +433,7 @@ async fn mise_which(environment: &ClientEnvironment) -> anyhow::Result<PathBuf> 
         .envs(environment.iter())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    if let Some((_, home)) = environment.iter().find(|(name, _)| *name == "HOME") {
+    if let Some(home) = client_variables::find(environment.iter(), "HOME") {
         command.current_dir(home);
     }
     let output = tokio::time::timeout(LOOKUP_TIMEOUT, command.output())
