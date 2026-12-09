@@ -91,7 +91,7 @@ workstation$ rho machines allow mac --no-sessions
 mac may only list, read and wait for sessions here
 ```
 
-What you don't name stays as it was, and `allow` without `--no-sessions` lets the machine start sessions again. A folder must exist on this machine. Apps use `rho/mesh/grant/set`. Each machine also shows what the other lets it do there, as the other last reported it, marked "set on" the other; only the other machine can change that.
+What you don't name stays as it was, and `allow` without `--no-sessions` lets the machine start sessions again. A folder must exist on this machine. Apps use `rho/mesh/grant/update`, which also changes only what it names. Each machine also shows what the other lets it do there, as the other last reported it, marked "set on" the other; only the other machine can change that.
 
 A linked machine reaches this one over the link the two keep ([Staying connected](#staying-connected)), and each of its calls is checked against what it may do then, so a change applies to its next call: a session it starts outside its folders, or with session control off, is refused, one that would open above its mode opens at it, and a session a person here raised above its mode is out of its reach until lowered. Folders limit where its sessions work, not what it reads: it still lists and reads every session here, and a session's tools aren't sandboxed to its folders. It shows in `rho/device/list` as a peer. Each machine also shows what the other lets it do there, as the other last reported it; only the other machine can change that.
 

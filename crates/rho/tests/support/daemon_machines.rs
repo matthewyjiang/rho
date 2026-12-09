@@ -276,9 +276,9 @@ fn linked(this: &str, machine: &str) -> String {
 // both say they linked, each lists the other by its name, with where its
 // bridge is and what a new link may do both ways, so either can reach
 // the other. `allow` lowers what the linked machine may do on the one
-// that keeps it, which `show` then shows. Once the two are online,
-// unlinking forgets the machine on both sides, and a machine not linked
-// is named in the error.
+// that keeps it, and a second `allow` changes only what it names, which
+// `show` then shows. Once the two are online, unlinking forgets the
+// machine on both sides, and a machine not linked is named in the error.
 // Owner: the machines CLI, through two real daemons and bridges.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_printed_link_string_links_both_ways_and_unlinking_forgets_both_halves() {
@@ -347,13 +347,18 @@ async fn a_printed_link_string_links_both_ways_and_unlinking_forgets_both_halves
             folder.to_str().unwrap(),
         ])
         .await;
+    let raised = lab.said(&["allow", "mac", "--up-to", "auto"]).await;
     let shown: LinkedMachine =
         at_rest(serde_json::from_str(&lab.said(&["show", "mac", "--json"]).await).unwrap());
     assert_eq!(
-        (allowed, shown),
+        (allowed, raised, shown),
         (
             format!(
                 "mac may start sessions here, up to plan, in {}\n",
+                folder.display()
+            ),
+            format!(
+                "mac may start sessions here, up to auto, in {}\n",
                 folder.display()
             ),
             link(
@@ -361,7 +366,7 @@ async fn a_printed_link_string_links_both_ways_and_unlinking_forgets_both_halves
                 mac.url(),
                 linked_at(&on_lab),
                 LinkGrant::default()
-                    .up_to(PermissionMode::Plan)
+                    .up_to(PermissionMode::Auto)
                     .in_folders(vec![folder])
             ),
         )

@@ -283,11 +283,17 @@ impl LinkSet {
         true
     }
 
-    /// Lets `machine` do `grant` here from now on.
-    pub(crate) fn set_grant(&mut self, machine: &str, grant: LinkGrant) -> Result<(), NotLinked> {
+    /// Lets `machine` do here from now on what `change` makes of what it
+    /// may do now, and answers that.
+    pub(crate) fn change_grant(
+        &mut self,
+        machine: &str,
+        change: impl FnOnce(LinkGrant) -> LinkGrant,
+    ) -> Result<LinkGrant, NotLinked> {
         let index = self.finished_position(machine)?;
-        self.links[index].may_here = grant;
-        Ok(())
+        let grant = &mut self.links[index].may_here;
+        *grant = change(std::mem::take(grant));
+        Ok(grant.clone())
     }
 
     /// Keeps what linked machine `peer` reported at `now` that this one may

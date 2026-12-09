@@ -91,6 +91,17 @@ pub trait MeshService: Send + Sync {
         unsupported(MESH_GRANT_SET)
     }
 
+    /// Answers `rho/mesh/grant/update`: changes the parts of what a linked
+    /// machine may do here that the params name, leaving the rest as kept.
+    fn grant_update(
+        &self,
+        caller: Caller,
+        params: MeshGrantUpdateParams,
+    ) -> impl Future<Output = Result<MeshGrantResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_GRANT_UPDATE)
+    }
+
     /// Answers `rho/mesh/listen`: turns this machine's bridge on unless it
     /// listens already, and answers where it listens.
     fn listen(
@@ -181,6 +192,7 @@ pub(crate) enum MeshCall {
     Unlink(MeshUnlinkParams),
     GrantGet(MeshGrantGetParams),
     GrantSet(MeshGrantSetParams),
+    GrantUpdate(MeshGrantUpdateParams),
     Listen(MeshListenParams),
     Rename(MeshRenameParams),
     Ping(MeshPingParams),
@@ -204,6 +216,7 @@ impl MeshCall {
             MESH_UNLINK => decode_params::<MeshUnlink>(params).map(Self::Unlink),
             MESH_GRANT_GET => decode_params::<MeshGrantGet>(params).map(Self::GrantGet),
             MESH_GRANT_SET => decode_params::<MeshGrantSet>(params).map(Self::GrantSet),
+            MESH_GRANT_UPDATE => decode_params::<MeshGrantUpdate>(params).map(Self::GrantUpdate),
             MESH_LISTEN => decode_params::<MeshListen>(params).map(Self::Listen),
             MESH_RENAME => decode_params::<MeshRename>(params).map(Self::Rename),
             MESH_PING => decode_params::<MeshPing>(params).map(Self::Ping),
@@ -237,6 +250,9 @@ impl MeshCall {
             }
             Self::GrantSet(params) => {
                 call.answer::<MeshGrantSet>(mesh.grant_set(caller, params).await)
+            }
+            Self::GrantUpdate(params) => {
+                call.answer::<MeshGrantUpdate>(mesh.grant_update(caller, params).await)
             }
             Self::Listen(params) => call.answer::<MeshListen>(mesh.listen(caller, params).await),
             Self::Rename(params) => call.answer::<MeshRename>(mesh.rename(caller, params).await),

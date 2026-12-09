@@ -26,6 +26,7 @@
 //! | [`MESH_UNLINK`] | [`MeshUnlinkParams`] | [`MeshUnlinkResponse`] |
 //! | [`MESH_GRANT_GET`] | [`MeshGrantGetParams`] | [`MeshGrantResponse`] |
 //! | [`MESH_GRANT_SET`] | [`MeshGrantSetParams`] | [`MeshGrantResponse`] |
+//! | [`MESH_GRANT_UPDATE`] | [`MeshGrantUpdateParams`] | [`MeshGrantResponse`] |
 //! | [`MESH_LISTEN`] | [`MeshListenParams`] | [`MeshListenResponse`] |
 //! | [`MESH_RENAME`] | [`MeshRenameParams`] | [`MeshRenameResponse`] |
 //! | [`MESH_PING`] | [`MeshPingParams`] | [`MeshPingResponse`] |
@@ -196,6 +197,7 @@ mod mcp_list;
 mod mcp_probe;
 mod mcp_secret;
 mod mesh;
+mod mesh_grant_update;
 mod mesh_live;
 mod mesh_notices;
 mod models;
@@ -257,6 +259,7 @@ pub use mcp_list::*;
 pub use mcp_probe::*;
 pub use mcp_secret::*;
 pub use mesh::*;
+pub use mesh_grant_update::*;
 pub use mesh_live::*;
 pub use mesh_notices::*;
 pub use models::*;
@@ -594,6 +597,7 @@ protocol! {
         MeshUnlink = MESH_UNLINK: MeshUnlinkParams => MeshUnlinkResponse,
         MeshGrantGet = MESH_GRANT_GET: MeshGrantGetParams => MeshGrantResponse,
         MeshGrantSet = MESH_GRANT_SET: MeshGrantSetParams => MeshGrantResponse,
+        MeshGrantUpdate = MESH_GRANT_UPDATE: MeshGrantUpdateParams => MeshGrantResponse,
         MeshListen = MESH_LISTEN: MeshListenParams => MeshListenResponse,
         MeshRename = MESH_RENAME: MeshRenameParams => MeshRenameResponse,
         MeshPing = MESH_PING: MeshPingParams => MeshPingResponse,

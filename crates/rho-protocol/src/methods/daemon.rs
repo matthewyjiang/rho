@@ -441,6 +441,20 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor cannot be linked, so a client tells one
     /// that can by this name until then.
     Mesh,
+    /// It serves [`super::MESH_GRANT_UPDATE`], which changes only the parts
+    /// of a linked machine's grant it names. A daemon that names
+    /// [`Self::Mesh`] but not this answers it with
+    /// [`crate::ErrorCode::MethodNotFound`], so a client changes a grant
+    /// there with [`super::MESH_GRANT_SET`], or shows it read-only where
+    /// it holds a part or a mode the client does not know.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the GrantUpdates feature gate with the Mesh one; every daemon serves rho/mesh/grant/update.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    GrantUpdates,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

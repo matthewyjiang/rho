@@ -30,11 +30,12 @@ use std::sync::{Arc, Weak};
 use rho_protocol::{
     Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshAwayParams,
     MeshAwayResponse, MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse,
-    MeshGrantResponse, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkCodeResponse,
-    MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
-    MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams, MeshPingResponse,
-    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
-    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress, SessionId,
+    MeshGrantResponse, MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams,
+    MeshLinkCodeResponse, MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse,
+    MeshListenParams, MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams,
+    MeshPingResponse, MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams,
+    MeshUnlinkResponse, MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress,
+    SessionId,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -337,17 +338,28 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshGrantSetParams,
     ) -> Result<MeshGrantResponse, RpcError> {
-        let MeshGrantSetParams { machine, grant, .. } = params;
-        let set = off_workers(move || {
-            let grant = grants::checked(grant).map_err(|why| {
+        self.grant_update(caller, params.into()).await
+    }
+
+    async fn grant_update(
+        &self,
+        caller: Caller,
+        params: MeshGrantUpdateParams,
+    ) -> Result<MeshGrantResponse, RpcError> {
+        let updated = off_workers(move || {
+            let machine = params.machine.clone();
+            let update = grants::checked(params).map_err(|why| {
                 RpcError::new(ErrorCode::InvalidParams, format!("{machine}: {why}"))
             })?;
-            let kept = grant.clone();
-            update_links(move |links| Ok(links.set_grant(&machine, kept)))?.map_err(not_linked)?;
-            Ok::<_, RpcError>(grant)
+            // Read and written under the links' lock, so two updates of
+            // different parts both stick.
+            update_links(|links| {
+                Ok(links.change_grant(&update.machine, |grant| update.applied_to(grant)))
+            })?
+            .map_err(not_linked)
         })
         .await?;
-        let grant = log_failure(&caller, "change what a machine may do here", set)?;
+        let grant = log_failure(&caller, "change what a machine may do here", updated)?;
         log_call(&caller, "changed what a linked machine may do here");
         // The links report it over the live link once they read it, so the
         // other side's copy shows the change; a machine apart hears it when
