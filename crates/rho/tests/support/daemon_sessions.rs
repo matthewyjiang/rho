@@ -32,8 +32,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// Failure bound for each wait on the daemon. Every turn here answers from
 /// the fixture provider without network, and a daemon timer a test waits
-/// on is shortened to seconds, as a goodbye's check (`daemon_mesh.rs`'s
-/// `AWAY_CHECK_MS`); this only stops a hung test.
+/// on is shortened to seconds; this only stops a hung test.
 pub(super) const DEADLINE: Duration = Duration::from_secs(60);
 
 /// How often a wait polls the daemon's socket, process, or job list. The

@@ -31,7 +31,9 @@ const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 // every app's acknowledgement of its sleep notice for 30 s at most
 // (`power/iokit.rs`); logind holds sleep off at most its
 // InhibitDelayMaxSec, 5 s by default; the Mac test's slept 4.8 s after its
-// goodbye; a stopping daemon stops answering once its goodbye is answered.
+// goodbye; a stopping daemon stops reading the connections it serves,
+// which carry every request a linked machine makes of it, once its goodbye
+// is answered (`daemon::server`'s `before_closing`).
 // Half again the longest, 30 s. A machine still answering past it, as one
 // whose InhibitDelayMaxSec was raised past it or a Mac in a dark wake, is
 // shown online, and unreachable once it goes quiet, as without a goodbye.
@@ -42,16 +44,20 @@ const AWAY_CHECK: Duration = Duration::from_secs(45);
 
 /// What a debug build's daemon takes as [`AWAY_CHECK`], in milliseconds,
 /// so a test of a goodbye its machine did not follow needn't wait it out.
+/// Set by the mesh tests' `Machine::start_daemon`, which cannot name this
+/// constant.
 #[cfg(debug_assertions)]
 const AWAY_CHECK_VARIABLE: &str = "RHO_TEST_AWAY_CHECK_MS";
 
 /// [`AWAY_CHECK`], or in a debug build what [`AWAY_CHECK_VARIABLE`] says.
+/// Panics on a value that isn't milliseconds, so a test's typo fails
+/// rather than waiting out [`AWAY_CHECK`].
 fn away_check() -> Duration {
     #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var(AWAY_CHECK_VARIABLE)
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-    {
+    if let Ok(ms) = std::env::var(AWAY_CHECK_VARIABLE) {
+        let ms = ms
+            .parse()
+            .unwrap_or_else(|_| panic!("{AWAY_CHECK_VARIABLE}={ms:?} is not milliseconds"));
         return Duration::from_millis(ms);
     }
     AWAY_CHECK
@@ -111,9 +117,9 @@ impl Links {
     }
 
     /// Asks `machine`, over `client`, connection `live_id`, [`AWAY_CHECK`]
-    /// ([`away_check`]) after it said it is going away, whether it is still there: one that
-    /// answers did not go, and shows online again, unless it said so again
-    /// meanwhile.
+    /// ([`away_check`]) after it said it is going away, whether it is still
+    /// there: one that answers did not go, and shows online again, unless
+    /// it said so again meanwhile.
     async fn check_gone(&self, machine: &DaemonId, live_id: u64, away: Away, client: &Client) {
         tokio::time::sleep(away_check()).await;
         if !answers(client).await {
