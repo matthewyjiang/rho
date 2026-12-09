@@ -38,9 +38,9 @@
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
 //!   it asleep, not unreachable, at once: their connection may last until
 //!   the machine sleeps. A new connection clears it, as does the machine
-//!   still answering on that one a while later (`away.rs`). How each connection
-//!   crosses the network is read from the overlay between the two
-//!   ([`paths`]).
+//!   still answering on that one a while later (`away.rs`). How each
+//!   connection crosses the network is read from the overlay between the
+//!   two ([`paths`]).
 //!
 //! The links are read from their store every [`STORE_POLL`], as the bridge
 //! finishes a link in its own process, and at once when this daemon changes
@@ -239,9 +239,9 @@ struct Live {
     dialer: DaemonId,
     since: u64,
     rtt_ms: Option<u64>,
-    /// That it said it is going away: it shows asleep from then on, and
-    /// stays asleep once this connection ends, unless it still answers on
-    /// it a while later.
+    /// That it said it is going away: it shows asleep from then on, unless
+    /// it still answers on this connection a while later, and stays asleep
+    /// once the connection ends.
     away: Option<Away>,
     /// Ends the connection, every part of it.
     close: CancellationToken,

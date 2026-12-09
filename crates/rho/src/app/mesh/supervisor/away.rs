@@ -32,9 +32,30 @@ const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 // (`power/iokit.rs`); logind holds sleep off at most its
 // InhibitDelayMaxSec, 5 s by default; the Mac test's slept 4.8 s after its
 // goodbye; a stopping daemon stops answering once its goodbye is answered.
-// Half again the longest, 30 s, so a real goodbye is never undone; a
-// stale one keeps the machine shown asleep this long at most.
+// Half again the longest, 30 s. A machine still answering past it, as one
+// whose InhibitDelayMaxSec was raised past it or a Mac in a dark wake, is
+// shown online, and unreachable once it goes quiet, as without a goodbye.
+// A stale goodbye keeps the machine shown asleep this long, plus the
+// check's round trip. `docs/mesh.md`, `docs/protocol.md` and `MESH_AWAY`
+// name it too. Tests shorten it ([`away_check`]).
 const AWAY_CHECK: Duration = Duration::from_secs(45);
+
+/// What a debug build's daemon takes as [`AWAY_CHECK`], in milliseconds,
+/// so a test of a goodbye its machine did not follow needn't wait it out.
+#[cfg(debug_assertions)]
+const AWAY_CHECK_VARIABLE: &str = "RHO_TEST_AWAY_CHECK_MS";
+
+/// [`AWAY_CHECK`], or in a debug build what [`AWAY_CHECK_VARIABLE`] says.
+fn away_check() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var(AWAY_CHECK_VARIABLE)
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    AWAY_CHECK
+}
 
 /// That a linked machine said, over a live connection, it is going away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +63,9 @@ pub(super) struct Away {
     /// Unix seconds when it said so.
     since: u64,
     reason: AwayReason,
-    /// When this machine heard it.
+    /// When this machine heard it, which tells this goodbye from a later
+    /// one on the same connection, as `since` counts whole seconds
+    /// ([`Links::check_gone`]).
     heard: Instant,
 }
 
@@ -88,11 +111,11 @@ impl Links {
     }
 
     /// Asks `machine`, over `client`, connection `live_id`, [`AWAY_CHECK`]
-    /// after it said it is going away, whether it is still there: one that
+    /// ([`away_check`]) after it said it is going away, whether it is still there: one that
     /// answers did not go, and shows online again, unless it said so again
     /// meanwhile.
     async fn check_gone(&self, machine: &DaemonId, live_id: u64, away: Away, client: &Client) {
-        tokio::time::sleep(AWAY_CHECK).await;
+        tokio::time::sleep(away_check()).await;
         if !answers(client).await {
             return;
         }
@@ -141,7 +164,8 @@ impl Links {
                     tracing::info!(%machine, %error, "a linked machine refused this one's goodbye");
                     refused.push(machine);
                 }
-                // Its connection failed before an answer came.
+                // Its connection failed before an answer came, or the
+                // answer did not read.
                 Ok(Err(error)) => {
                     tracing::info!(%machine, %error, "could not hear whether a linked machine took this one's goodbye");
                     unanswered.push(machine);
