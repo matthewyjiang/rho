@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.11.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.10.0...rho-providers-v3.11.0) (2026-12-09)
+
+
+### Features
+
+* **daemon:** no turn starts on history its model can't read ([#2403](https://github.com/matthewyjiang/rho/issues/2403)) ([2cfe404](https://github.com/matthewyjiang/rho/commit/2cfe404c6719f0565f68d615163db201d8852950))
+* **tui:** handoff card, /handoff ([#2409](https://github.com/matthewyjiang/rho/issues/2409)) ([9f1a9ce](https://github.com/matthewyjiang/rho/commit/9f1a9cefec2341a2513412f8625268c73a7991d2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.4.0 to 6.5.0
+
 ## [3.10.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.9.0...rho-providers-v3.10.0) (2026-12-07)
 
 

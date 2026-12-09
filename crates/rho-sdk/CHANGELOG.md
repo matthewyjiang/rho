@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.5.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.4.0...rho-sdk-v6.5.0) (2026-12-09)
+
+
+### Features
+
+* **sessions:** route session control across linked machines ([#2398](https://github.com/matthewyjiang/rho/issues/2398)) ([7cb2fe2](https://github.com/matthewyjiang/rho/commit/7cb2fe233ae43ad5befdee307c9b6d42c9eb2e55))
+* **tools:** request_secret gives commands a secret the agent never sees ([#2418](https://github.com/matthewyjiang/rho/issues/2418)) ([d47ad2d](https://github.com/matthewyjiang/rho/commit/d47ad2d8fbc40e46cb7bdfe4e9d139b0da84ef96))
+
 ## [6.4.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.3.0...rho-sdk-v6.4.0) (2026-12-03)
 
 

@@ -1,5 +1,53 @@
 # Changelog
 
+## [3.16.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.15.0...rho-coding-agent-v3.16.0) (2026-12-09)
+
+
+### Features
+
+* **cli:** deprecate rho daemon bridge pair in favour of rho machines pair ([#2406](https://github.com/matthewyjiang/rho/issues/2406)) ([2a49f3a](https://github.com/matthewyjiang/rho/commit/2a49f3a8ec3ee7015f64210a9bb3ed6cd5ade405))
+* **cli:** rho machines, and rho/mesh/listen to turn a machine's bridge on ([#2389](https://github.com/matthewyjiang/rho/issues/2389)) ([8311780](https://github.com/matthewyjiang/rho/commit/83117809b9e267e4472b848782226f759757d15f))
+* **daemon:** a model switch hands off ([#2397](https://github.com/matthewyjiang/rho/issues/2397)) ([6e2f0cf](https://github.com/matthewyjiang/rho/commit/6e2f0cf04abea381904e4d239364afe61ddb60ef))
+* **daemon:** keep a link up ([#2393](https://github.com/matthewyjiang/rho/issues/2393)) ([cbe125a](https://github.com/matthewyjiang/rho/commit/cbe125aa772f26e36f5a70db006235894fd2364b))
+* **daemon:** let linked machines control sessions within their grant ([#2391](https://github.com/matthewyjiang/rho/issues/2391)) ([173f992](https://github.com/matthewyjiang/rho/commit/173f992ddbafeb8b657a37d1a8be58fca717141d))
+* **daemon:** link two machines with a one-time link string ([#2385](https://github.com/matthewyjiang/rho/issues/2385)) ([0f30abc](https://github.com/matthewyjiang/rho/commit/0f30abc5706701e276d983bd4789a7d00f6648ab))
+* **daemon:** no turn starts on history its model can't read ([#2403](https://github.com/matthewyjiang/rho/issues/2403)) ([2cfe404](https://github.com/matthewyjiang/rho/commit/2cfe404c6719f0565f68d615163db201d8852950))
+* **daemon:** reopen a session handed off to another runtime on it ([#2413](https://github.com/matthewyjiang/rho/issues/2413)) ([9b66a8e](https://github.com/matthewyjiang/rho/commit/9b66a8ead325b0139dd1977baeab896fc49f6a44))
+* **daemon:** say goodbye before sleeping and show a link's path ([#2399](https://github.com/matthewyjiang/rho/issues/2399)) ([e3c3dd3](https://github.com/matthewyjiang/rho/commit/e3c3dd3a6128d67b594ad52c83fdaa43bbe31871))
+* **daemon:** tell starters on linked machines how their turns ended ([#2404](https://github.com/matthewyjiang/rho/issues/2404)) ([e3cf365](https://github.com/matthewyjiang/rho/commit/e3cf36546f998f36806194b150275795a779fad3))
+* **permissions:** tell the auto classifier which secrets the session's commands hold ([#2419](https://github.com/matthewyjiang/rho/issues/2419)) ([9b80cc6](https://github.com/matthewyjiang/rho/commit/9b80cc640ae7665719ff6ef454e41acb541ef1d3))
+* **protocol:** ask a person for a secret for a session's commands ([#2416](https://github.com/matthewyjiang/rho/issues/2416)) ([e241f29](https://github.com/matthewyjiang/rho/commit/e241f29ad34f99b081887c07dabc868db22b2551))
+* **protocol:** name each daemon and add SessionAddress ([#2381](https://github.com/matthewyjiang/rho/issues/2381)) ([e9adf6f](https://github.com/matthewyjiang/rho/commit/e9adf6ff80d17e0b00a1042a6119cd79549aa210))
+* **session:** engine changes within a session ([#2401](https://github.com/matthewyjiang/rho/issues/2401)) ([3a9246e](https://github.com/matthewyjiang/rho/commit/3a9246ebbb55d541d9fc05c2743302a53c0fdb31))
+* **sessions:** guard peer conversations ([#2390](https://github.com/matthewyjiang/rho/issues/2390)) ([569f19f](https://github.com/matthewyjiang/rho/commit/569f19f300f062f687daded13e63f30f08c5668e))
+* **sessions:** keep prompted sessions at their own depth and make the depth limit a setting ([#2387](https://github.com/matthewyjiang/rho/issues/2387)) ([dbfd651](https://github.com/matthewyjiang/rho/commit/dbfd651f357c73c4147a1d4490a9294274534d98))
+* **sessions:** route session control across linked machines ([#2398](https://github.com/matthewyjiang/rho/issues/2398)) ([7cb2fe2](https://github.com/matthewyjiang/rho/commit/7cb2fe233ae43ad5befdee307c9b6d42c9eb2e55))
+* **tools:** request_secret gives commands a secret the agent never sees ([#2418](https://github.com/matthewyjiang/rho/issues/2418)) ([d47ad2d](https://github.com/matthewyjiang/rho/commit/d47ad2d8fbc40e46cb7bdfe4e9d139b0da84ef96))
+* **tui:** handoff card, /handoff ([#2409](https://github.com/matthewyjiang/rho/issues/2409)) ([9f1a9ce](https://github.com/matthewyjiang/rho/commit/9f1a9cefec2341a2513412f8625268c73a7991d2))
+* **update:** update a Scoop install unattended from the daemon ([#2386](https://github.com/matthewyjiang/rho/issues/2386)) ([977e6fc](https://github.com/matthewyjiang/rho/commit/977e6fce13c65cbdf221097d72614873b101b045))
+
+
+### Bug Fixes
+
+* **acp:** follow a started child's turn from where the host left it ([#2405](https://github.com/matthewyjiang/rho/issues/2405)) ([3b73ecc](https://github.com/matthewyjiang/rho/commit/3b73ecc1c8415fc7bd03d59ece9091c48d5e7352))
+* **daemon:** continue only restart-interrupted turns that began ([#2417](https://github.com/matthewyjiang/rho/issues/2417)) ([5147662](https://github.com/matthewyjiang/rho/commit/5147662a0df34b9485a29ce23e5ed4c742a655c1))
+* **daemon:** keep notice numbering sound across an unlink ([#2412](https://github.com/matthewyjiang/rho/issues/2412)) ([40ce0f8](https://github.com/matthewyjiang/rho/commit/40ce0f88bc709b8adbc9f6d44cf35b101b74b72d))
+* **daemon:** match client environment variable names case-insensitively on Windows ([#2407](https://github.com/matthewyjiang/rho/issues/2407)) ([5986fde](https://github.com/matthewyjiang/rho/commit/5986fde6a641b3870cb5d439f9818fb29d32fcce))
+* **daemon:** name the question a restart interrupted mid-turn ([#2402](https://github.com/matthewyjiang/rho/issues/2402)) ([d3195dc](https://github.com/matthewyjiang/rho/commit/d3195dc6d7e01fc01d87ed25e8e7b4d49f7ab1d9))
+* **daemon:** refuse renumbering notices up to the highest number ([#2408](https://github.com/matthewyjiang/rho/issues/2408)) ([91ab361](https://github.com/matthewyjiang/rho/commit/91ab36103bd1eafe6b54b30732a3889c11150c06))
+* **daemon:** run the bridge from a copy on a Scoop install ([#2388](https://github.com/matthewyjiang/rho/issues/2388)) ([e063a87](https://github.com/matthewyjiang/rho/commit/e063a8742f0b411ab8d410f6ed4a33c9bb1a59d9))
+* **sessions:** count a reply its run sends before the host commits the notice ([#2414](https://github.com/matthewyjiang/rho/issues/2414)) ([ec3de2c](https://github.com/matthewyjiang/rho/commit/ec3de2c07cea58a000a810ae0e07947fd1a5e131))
+* **tests:** gate the Linux-only listen test's imports so macOS clippy passes ([#2392](https://github.com/matthewyjiang/rho/issues/2392)) ([e8c4a6a](https://github.com/matthewyjiang/rho/commit/e8c4a6ac791cf433f852e47476b623778d1bcaf8))
+* **tests:** stop a test's daemon when the test process dies ([#2411](https://github.com/matthewyjiang/rho/issues/2411)) ([be49969](https://github.com/matthewyjiang/rho/commit/be4996932d7a327d85ccc5e942144fe0aa7b0311))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.4.0 to 6.5.0
+    * rho-providers bumped from 3.10.0 to 3.11.0
+
 ## [3.15.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.14.0...rho-coding-agent-v3.15.0) (2026-12-07)
 
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.15.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.14.0...rho-agent-tools-v2.15.0) (2026-12-09)
+
+
+### Features
+
+* **protocol:** name each daemon and add SessionAddress ([#2381](https://github.com/matthewyjiang/rho/issues/2381)) ([e9adf6f](https://github.com/matthewyjiang/rho/commit/e9adf6ff80d17e0b00a1042a6119cd79549aa210))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.4.0 to 6.5.0
+
 ## [2.14.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.13.0...rho-agent-tools-v2.14.0) (2026-12-07)
 
 
