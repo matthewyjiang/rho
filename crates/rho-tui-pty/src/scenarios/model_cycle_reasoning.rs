@@ -96,7 +96,7 @@ pub(super) const QUEUED: Scenario = Scenario::new(
         // Ctrl+Shift+P, which legacy Ctrl byte encoding cannot distinguish.
         Step::Custom(cycle_reverse),
         Step::WaitText {
-            text: "model change to poolside/laguna-m.1 queued",
+            text: "handoff to poolside/laguna-m.1 after this turn",
             timeout: SETTLE,
         },
         Step::Key(Key::Esc),
