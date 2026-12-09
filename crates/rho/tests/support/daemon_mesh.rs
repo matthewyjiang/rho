@@ -47,8 +47,9 @@ const ANOTHER_DAEMON: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
 /// release's `AWAY_CHECK`. Long enough that what a test reads right after
 /// a goodbye, over a local socket in milliseconds, comes first; short
 /// enough that a test waiting for the check takes seconds. A stopping
-/// daemon stops answering as soon as its goodbye is answered, so the check
-/// never undoes a stop.
+/// daemon stops answering once its goodbye is answered, or the 2 s
+/// `AWAY_TIMEOUT` passed, which this exceeds, so the check never undoes a
+/// stop.
 const AWAY_CHECK_MS: &str = "3000";
 
 /// Two machines: `there`, whose daemon has a bridge on loopback, and

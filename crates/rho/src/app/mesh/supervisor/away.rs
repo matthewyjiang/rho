@@ -32,8 +32,9 @@ const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 // (`power/iokit.rs`); logind holds sleep off at most its
 // InhibitDelayMaxSec, 5 s by default; the Mac test's slept 4.8 s after its
 // goodbye; a stopping daemon stops reading the connections it serves,
-// which carry every request a linked machine makes of it, once its goodbye
-// is answered (`daemon::server`'s `before_closing`).
+// which carry every request a linked machine makes of it, once every
+// machine answered its goodbye or AWAY_TIMEOUT passed (`daemon::server`'s
+// `before_closing`).
 // Half again the longest, 30 s. A machine still answering past it, as one
 // whose InhibitDelayMaxSec was raised past it or a Mac in a dark wake, is
 // shown online, and unreachable once it goes quiet, as without a goodbye.
@@ -50,8 +51,9 @@ const AWAY_CHECK: Duration = Duration::from_secs(45);
 const AWAY_CHECK_VARIABLE: &str = "RHO_TEST_AWAY_CHECK_MS";
 
 /// [`AWAY_CHECK`], or in a debug build what [`AWAY_CHECK_VARIABLE`] says.
-/// Panics on a value that isn't milliseconds, so a test's typo fails
-/// rather than waiting out [`AWAY_CHECK`].
+/// Panics on a value that isn't milliseconds, in the check's task, so a
+/// test's typo fails, with the panic in the daemon's log, rather than
+/// passing after [`AWAY_CHECK`].
 fn away_check() -> Duration {
     #[cfg(debug_assertions)]
     if let Ok(ms) = std::env::var(AWAY_CHECK_VARIABLE) {
