@@ -296,9 +296,12 @@ impl Outbox {
             return false;
         };
         let count = peer.pending.len() as u64;
+        // Short of the highest number, so the next notice's own next one
+        // can still be counted.
         let Some(next) = through
             .checked_add(1)
             .and_then(|first| first.checked_add(count))
+            .filter(|next| *next < u64::MAX)
         else {
             return false;
         };
