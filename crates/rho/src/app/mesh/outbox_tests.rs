@@ -121,10 +121,16 @@ fn notices_numbered_past_what_a_machine_took_still_go() {
     let next = outbox.next(&mac()).map(|notice| notice.seq);
 
     assert_eq!(
-        (numbered, next, outbox.renumber(&mac(), u64::MAX)),
+        (
+            numbered,
+            next,
+            outbox.renumber(&mac(), u64::MAX),
+            outbox.renumber(&mac(), u64::MAX - 2)
+        ),
         (
             vec![(6, "first".to_owned()), (7, "second".to_owned())],
             Some(7),
+            false,
             false
         )
     );

@@ -119,7 +119,7 @@ Each notice is told **exactly once**, whatever goes wrong between the two:
 | --- | --- |
 | The link drops while the turn there runs, or the other machine sleeps | The turn's end, once the two are connected again |
 | This machine's daemon restarts before it heard | The turn's end, once the two are connected and the session here loads again |
-| The other machine's daemon stops or restarts mid-turn | `interrupted`, as a restart ends a turn on one machine |
+| The other machine's daemon stops or restarts mid-turn, otherwise | `interrupted`, as a restart ends a turn on one machine |
 | The other machine's daemon restarts in place mid-turn, in a session whose client there takes the daemon's turns, such as its TUI | The continued turn's end, once that client attaches again; `interrupted` should another turn start first or the turn not continue |
 | Either machine unlinks the other | `detached`: "mac unlinked this machine" or "this machine unlinked mac", once, for each session still at work there; the list shows it detached |
 
