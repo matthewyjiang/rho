@@ -15,13 +15,13 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        DeviceList, DevicePair, DeviceRevoke, MeshGrantSet, MeshList, MeshListen, MeshRename,
+        DeviceList, DevicePair, DeviceRevoke, MeshGrantUpdate, MeshList, MeshListen, MeshRename,
         MeshUnlink,
     },
-    Client, ClientError, DaemonId, Device, DeviceKind, DeviceListParams, DevicePairParams,
-    DeviceRevokeParams, ErrorCode, LinkedMachine, MeshGrantSetParams, MeshListParams,
-    MeshListResponse, MeshListenParams, MeshListenResponse, MeshRenameParams, MeshUnlinkParams,
-    PermissionMode,
+    Client, ClientError, DaemonFeature, DaemonId, Device, DeviceKind, DeviceListParams,
+    DevicePairParams, DeviceRevokeParams, ErrorCode, LinkGrantFolders, LinkedMachine,
+    MeshGrantUpdateParams, MeshListParams, MeshListResponse, MeshListenParams, MeshListenResponse,
+    MeshRenameParams, MeshUnlinkParams, PermissionMode,
 };
 
 use super::daemon_cli::{self, Reach};
@@ -169,15 +169,26 @@ async fn allow(
     change: GrantChange,
 ) -> anyhow::Result<()> {
     let what = format!("change what {name} may do");
+    if !client
+        .daemon_features()
+        .contains(&DaemonFeature::GrantUpdates)
+    {
+        return Err(could_not_say(
+            &what,
+            "the rho daemon here is older than this rho; run `rho daemon restart` once its sessions finish, then try again",
+        ));
+    }
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
-    let mut grant = machine.may_here.clone();
-    grant.sessions = !change.no_sessions;
+    // Only what the person named, so the daemon keeps every other part of
+    // the grant as it is then, a part this rho does not know included.
+    let mut update = MeshGrantUpdateParams::new(machine.identity.id.to_string())
+        .with_sessions(!change.no_sessions);
     if let Some(mode) = change.up_to {
-        grant.max_permission_mode = mode;
+        update = update.with_max_permission_mode(mode);
     }
     if change.any_folder {
-        grant.folders = None;
+        update = update.with_folders(LinkGrantFolders::Any);
     } else if !change.folders.is_empty() {
         // The daemon checks each is a folder there, and keeps it canonical.
         let folders = change
@@ -185,13 +196,10 @@ async fn allow(
             .iter()
             .map(std::path::absolute)
             .collect::<io::Result<Vec<_>>>()?;
-        grant.folders = Some(folders);
+        update = update.with_folders(LinkGrantFolders::Only { folders });
     }
     let set = client
-        .request::<MeshGrantSet>(&MeshGrantSetParams::new(
-            machine.identity.id.to_string(),
-            grant,
-        ))
+        .request::<MeshGrantUpdate>(&update)
         .await
         .map_err(|error| could_not(&what, error))?
         .grant;

@@ -221,6 +221,7 @@ const NEEDS_ANSWER: &[&str] = &[
     // Listening opens this machine to the network, and a new name is what
     // pairing strings and push alerts show.
     MESH_GRANT_SET,
+    MESH_GRANT_UPDATE,
     MESH_LINK,
     MESH_LINK_CODE,
     MESH_LISTEN,

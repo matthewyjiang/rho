@@ -4449,6 +4449,11 @@
           "type": "string"
         },
         {
+          "const": "grant_updates",
+          "description": "It serves [`super::MESH_GRANT_UPDATE`], which changes only the parts\nof a linked machine's grant it names. A daemon that names\n[`Self::Mesh`] but not this answers it with\n[`crate::ErrorCode::MethodNotFound`], so a client changes a grant\nthere with [`super::MESH_GRANT_SET`], or shows it read-only where\nit holds a part or a mode the client does not know.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the GrantUpdates feature gate with the Mesh one; every daemon serves rho/mesh/grant/update.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -9076,7 +9081,7 @@
       "type": "object"
     },
     "LinkGrant": {
-      "description": "What a linked machine may do on the machine that keeps the grant, which\nenforces it. A new link may start sessions, up to\n[`PermissionMode::Bypass`], in any folder ([`Self::default`]); the\nmachine that keeps it may lower it ([`MESH_GRANT_SET`]). Protocol minors\nmay add fields, which a reader that does not know them ignores where it\nonly shows a grant. Where a grant is set or reported, a field it does\nnot know is refused instead ([`Self::from_value_strictly`]), and a kept\ngrant it cannot read allows nothing, as a newer rho's narrowing field\nmust never be dropped and leave a wider grant.",
+      "description": "What a linked machine may do on the machine that keeps the grant, which\nenforces it. A new link may start sessions, up to\n[`PermissionMode::Bypass`], in any folder ([`Self::default`]); the\nmachine that keeps it may lower it ([`super::MESH_GRANT_UPDATE`]). Protocol minors\nmay add fields, which a reader that does not know them ignores where it\nonly shows a grant. Where a grant is set or reported, a field it does\nnot know is refused instead ([`Self::from_value_strictly`]), and a kept\ngrant it cannot read allows nothing, as a newer rho's narrowing field\nmust never be dropped and leave a wider grant.",
       "properties": {
         "folders": {
           "description": "The folders, canonical on this machine, a session it starts here may\nwork in, each with everything under it; absent for any folder.",
@@ -9102,6 +9107,59 @@
         "max_permission_mode"
       ],
       "type": "object"
+    },
+    "LinkGrantFolders": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "description": "Any folder.",
+          "properties": {
+            "kind": {
+              "const": "any",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Only `folders`, each with everything under it.",
+          "properties": {
+            "folders": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "only",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "folders"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The folders a linked machine's sessions may work in, as\n[`MeshGrantUpdateParams::folders`] sets them. Protocol minors may add\nkinds, which a daemon that does not know them refuses, but no field to\na kind: one a daemon dropped would leave a wider grant."
     },
     "LinkOpener": {
       "anyOf": [
@@ -10705,7 +10763,7 @@
       "type": "object"
     },
     "MeshGrantResponse": {
-      "description": "Result of [`MESH_GRANT_GET`] and [`MESH_GRANT_SET`].",
+      "description": "Result of [`MESH_GRANT_GET`], [`MESH_GRANT_SET`] and\n[`super::MESH_GRANT_UPDATE`].",
       "properties": {
         "grant": {
           "$ref": "#/$defs/LinkGrant",
@@ -10732,6 +10790,48 @@
       "required": [
         "machine",
         "grant"
+      ],
+      "type": "object"
+    },
+    "MeshGrantUpdateParams": {
+      "description": "Params of [`MESH_GRANT_UPDATE`]: the machine, and each part of its\n[`LinkGrant`] to change. A part not named stays as the daemon keeps it,\na part this client does not know included.\n\nA part absent or `null` stays as it is. Each part named is checked as\n[`super::MESH_GRANT_SET`] checks a grant: each folder must be an\nexisting directory on the daemon's machine, kept canonical, `only` must\nname at least one folder, and a mode the daemon does not know is\n[`crate::ErrorCode::InvalidParams`]. So is a part the daemon does not\nknow, as a newer client's narrowing part must never be dropped:\nprotocol minors may add parts, and a client sends one only to a daemon\nthat names the feature that added it.",
+      "properties": {
+        "folders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkGrantFolders"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Sets [`LinkGrant::folders`]."
+        },
+        "machine": {
+          "description": "The machine, by [`super::LinkedMachine::name`] or its daemon's id.\nA client that keeps the machine across a rename names it by id. One\nnot linked is [`crate::ErrorCode::MachineNotLinked`].",
+          "type": "string"
+        },
+        "max_permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Sets [`LinkGrant::max_permission_mode`]."
+        },
+        "sessions": {
+          "description": "Sets [`LinkGrant::sessions`].",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine"
       ],
       "type": "object"
     },
@@ -23954,6 +24054,14 @@
     "rho/mesh/grant/set": {
       "params": {
         "$ref": "#/$defs/MeshGrantSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshGrantResponse"
+      }
+    },
+    "rho/mesh/grant/update": {
+      "params": {
+        "$ref": "#/$defs/MeshGrantUpdateParams"
       },
       "result": {
         "$ref": "#/$defs/MeshGrantResponse"

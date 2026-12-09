@@ -283,11 +283,10 @@ impl LinkSet {
         true
     }
 
-    /// Lets `machine` do `grant` here from now on.
-    pub(crate) fn set_grant(&mut self, machine: &str, grant: LinkGrant) -> Result<(), NotLinked> {
+    /// What finished link `machine` may do here, to change.
+    pub(crate) fn grant_mut(&mut self, machine: &str) -> Result<&mut LinkGrant, NotLinked> {
         let index = self.finished_position(machine)?;
-        self.links[index].may_here = grant;
-        Ok(())
+        Ok(&mut self.links[index].may_here)
     }
 
     /// Keeps what linked machine `peer` reported at `now` that this one may

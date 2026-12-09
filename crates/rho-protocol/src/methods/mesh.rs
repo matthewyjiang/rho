@@ -13,8 +13,8 @@
 //!
 //! What a linked machine may do on this one is a [`LinkGrant`], kept and
 //! enforced by this machine: [`MESH_GRANT_GET`] reads it and
-//! [`MESH_GRANT_SET`] changes it. The other machine shows it as it was
-//! last reported.
+//! [`MESH_GRANT_SET`] changes it whole, [`super::MESH_GRANT_UPDATE`] only
+//! the parts it names. The other machine shows it as it was last reported.
 //!
 //! Linking, unlinking and changing a grant each act for a person, so each
 //! needs [`super::ClientCapability::Answer`]; listing and reading a grant
@@ -130,7 +130,15 @@ pub const MESH_UNLINK: &str = "rho/mesh/unlink";
 /// Read what a linked machine may do on this one.
 pub const MESH_GRANT_GET: &str = "rho/mesh/grant/get";
 
-/// Change what a linked machine may do on this one.
+/// Change what a linked machine may do on this one: set its whole grant.
+/// A client that may not know every part of the grant changes only what it
+/// names with [`super::MESH_GRANT_UPDATE`] instead.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove rho/mesh/grant/set; rho/mesh/grant/update naming every part sets a whole grant without dropping a part the client does not know.
+///
+/// A daemon of an earlier minor serves only this, so it stays until then.
 pub const MESH_GRANT_SET: &str = "rho/mesh/grant/set";
 
 /// Have this machine listen for the machines linked with it: turn its
@@ -463,7 +471,7 @@ pub enum LinkOpener {
 /// What a linked machine may do on the machine that keeps the grant, which
 /// enforces it. A new link may start sessions, up to
 /// [`PermissionMode::Bypass`], in any folder ([`Self::default`]); the
-/// machine that keeps it may lower it ([`MESH_GRANT_SET`]). Protocol minors
+/// machine that keeps it may lower it ([`super::MESH_GRANT_UPDATE`]). Protocol minors
 /// may add fields, which a reader that does not know them ignores where it
 /// only shows a grant. Where a grant is set or reported, a field it does
 /// not know is refused instead ([`Self::from_value_strictly`]), and a kept
@@ -639,7 +647,8 @@ impl MeshGrantGetParams {
     }
 }
 
-/// Result of [`MESH_GRANT_GET`] and [`MESH_GRANT_SET`].
+/// Result of [`MESH_GRANT_GET`], [`MESH_GRANT_SET`] and
+/// [`super::MESH_GRANT_UPDATE`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct MeshGrantResponse {

@@ -16,14 +16,16 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        DeviceList, DevicePair, JobList, MeshAway, MeshGrantGet, MeshGrantSet, MeshLink,
-        MeshLinkCode, MeshList, MeshUnlink, SessionConfigure, SessionNew, Status,
+        DeviceList, DevicePair, JobList, MeshAway, MeshGrantGet, MeshGrantSet, MeshGrantUpdate,
+        MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew, Status,
+        MESH_GRANT_UPDATE,
     },
     AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
-    DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkOpener, LinkState,
-    LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams,
-    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode, SessionChange,
-    SessionConfigureParams, SessionId, SessionNewParams, SessionSetup, StatusParams,
+    DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders,
+    LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse,
+    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
+    MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
+    SessionId, SessionNewParams, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{
@@ -518,6 +520,102 @@ async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
             Err(ErrorCode::LinkFailed.code()),
             true,
             Some(machines.there.identity().id),
+        )
+    );
+}
+
+/// `rho/mesh/grant/update` with params written as JSON, as a client built
+/// against another rho-protocol writes them.
+struct RawGrantUpdate;
+
+impl Method for RawGrantUpdate {
+    const NAME: &'static str = MESH_GRANT_UPDATE;
+    type Params = serde_json::Value;
+    type Result = MeshGrantResponse;
+}
+
+// Covers: `rho/mesh/grant/update` changes only the parts it names. A
+// client that knows no `folders`, writing its own JSON, lowers the mode,
+// and the folders the grant keeps stay; two updates of different parts
+// sent at once on two connections both stick (the lock they apply under
+// is `token_store`'s, tested there); a part the daemon does not know is
+// refused rather than dropped; and only a person's connection may update,
+// naming the machine by id or name.
+// Owner: daemon mesh grants.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grant_update_changes_only_what_it_names() {
+    let machines = Machines::start().await;
+    machines.link(&machines.link_code().await).await.unwrap();
+    let here = machines.here.identity();
+    let there = &machines.there;
+    let update = |machine: &str| MeshGrantUpdateParams::new(machine);
+    let limited = there
+        .client
+        .request::<MeshGrantUpdate>(&update(here.id.as_str()).with_folders(
+            LinkGrantFolders::Only {
+                folders: vec![there.sandbox.workspace.join(".")],
+            },
+        ))
+        .await
+        .unwrap()
+        .grant;
+    let older = there
+        .client
+        .request::<RawGrantUpdate>(&serde_json::json!({
+            "machine": here.id,
+            "max_permission_mode": "plan",
+        }))
+        .await
+        .unwrap()
+        .grant;
+    let other = there.sandbox.connect().await;
+    let no_sessions = update(&here.name).with_sessions(false);
+    let auto = update(&here.name).with_max_permission_mode(PermissionMode::Auto);
+    let (no_sessions, auto) = tokio::join!(
+        there.client.request::<MeshGrantUpdate>(&no_sessions),
+        other.request::<MeshGrantUpdate>(&auto),
+    );
+    no_sessions.unwrap();
+    auto.unwrap();
+    let both = there
+        .client
+        .request::<MeshGrantGet>(&MeshGrantGetParams::new(&here.name))
+        .await
+        .unwrap()
+        .grant;
+    let unknown = there
+        .client
+        .request::<RawGrantUpdate>(&serde_json::json!({
+            "machine": here.id,
+            "no_network": true,
+        }))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    let agent = there
+        .sandbox
+        .connect_as_agent()
+        .await
+        .request::<MeshGrantUpdate>(&update(&here.name).with_sessions(true))
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    let workspace = vec![there.sandbox.workspace.canonicalize().unwrap()];
+    assert_eq!(
+        (limited, older, both, [unknown.code, agent.code]),
+        (
+            LinkGrant::default().in_folders(workspace.clone()),
+            LinkGrant::default()
+                .up_to(PermissionMode::Plan)
+                .in_folders(workspace.clone()),
+            LinkGrant::default()
+                .without_sessions()
+                .up_to(PermissionMode::Auto)
+                .in_folders(workspace),
+            [
+                ErrorCode::InvalidParams.code(),
+                ErrorCode::CapabilityRequired.code(),
+            ],
         )
     );
 }
