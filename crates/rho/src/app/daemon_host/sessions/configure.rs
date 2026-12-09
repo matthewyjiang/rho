@@ -41,7 +41,7 @@ use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
 
 use super::{acp_turns::AcpTurns, capabilities, engine::Engine, LoadedSession};
-use super::{being_deleted, options::available_auths, queued::Queued, stopping, Held, Sessions};
+use super::{options::available_auths, queued::Queued, stopping, Held, Sessions, TurnSlot};
 use crate::{
     agent::AgentRuntime,
     app::{
@@ -191,12 +191,23 @@ impl Sessions {
         }
         let needs = change.capability(session.runtime);
         session.require(needs)?;
+        // A model of another runtime moves the session to that runtime's
+        // agent, which reopens it.
+        let switch = match (&change, needs) {
+            (Change::Model { model, .. }, wire::SessionCapability::SwitchRuntime) => {
+                Some(model.clone())
+            }
+            _ => None,
+        };
         #[cfg(test)]
         drop(self.hold_changes.read().await);
-        let (held, queued, plan_switches, prompt) = {
+        let (held, queued, counted) = {
             // `None` once the idle unload took the session after the lookup.
             let mut turn = session.enter().ok_or_else(not_loaded)?;
-            let held = Held::change(&session, &mut turn).ok_or_else(being_deleted)?;
+            let held = match switch {
+                Some(_) => Held::switch(&session, &mut turn)?,
+                None => Held::change(&session, &mut turn)?,
+            };
             // Queued on the runtime under the turn lock a prompt starts its
             // turn under, as the change counts: a turn started before this
             // runs first, even one not holding the runtime yet, and a prompt
@@ -204,8 +215,7 @@ impl Sessions {
             (
                 held,
                 Queued::join(&session.engine),
-                turn.plan_switches,
-                turn.prompts,
+                CountedAt::of(&turn, after_compaction),
             )
         };
         super::line::took_place(id);
@@ -217,6 +227,16 @@ impl Sessions {
             () = self.stopping.cancelled() => return Err(stopping()),
             runtime = queued.acquire() => runtime,
         };
+        // Answered for the reopened session, unless superseded, which the
+        // session, still on Rho's loop, answers below.
+        if let Some(model) = switch {
+            if !counted.superseded(&session.turn(), &change) {
+                return self
+                    .switch_runtime(&session, runtime, held, &model)
+                    .await
+                    .map(|options| (options, None));
+            }
+        }
         // Only the daemon's stop takes the runtime of a session in use.
         let Some(runtime) = runtime.as_mut() else {
             return Err(stopping());
@@ -242,15 +262,7 @@ impl Sessions {
         // before this ran first, and one queued after runs once this is
         // done, so the options this publishes are never older than one.
         let auths = available_auths(runtime.credentials()).await;
-        let superseded = {
-            let turn = session.turn();
-            match change {
-                Change::PermissionMode(_) => turn.plan_switches != plan_switches,
-                // Dropped unless that turn compacted.
-                _ if after_compaction => turn.compacted_prompt != Some(prompt),
-                _ => false,
-            }
-        };
+        let superseded = counted.superseded(&session.turn(), &change);
         let applied = if superseded {
             Ok(Applied::Superseded)
         } else {
@@ -357,6 +369,36 @@ impl Sessions {
         let options = session.refresh_options(runtime, &auths);
         drop(held);
         applied.map(|()| (options, rewound))
+    }
+}
+
+/// What a session's turn lock read as a change was counted on it, which
+/// decides whether the change is dropped once its turn comes.
+struct CountedAt {
+    plan_switches: u64,
+    prompt: u64,
+    /// Whether the change follows a `/compact`.
+    after_compaction: bool,
+}
+
+impl CountedAt {
+    fn of(turn: &TurnSlot, after_compaction: bool) -> Self {
+        Self {
+            plan_switches: turn.plan_switches,
+            prompt: turn.prompts,
+            after_compaction,
+        }
+    }
+
+    /// Whether `change` is dropped, `turn` read once the session's runtime
+    /// is free for it: a mode change an approved plan's switch overtook, or
+    /// a change after a `/compact` that turn did not compact.
+    fn superseded(&self, turn: &TurnSlot, change: &Change) -> bool {
+        match change {
+            Change::PermissionMode(_) => turn.plan_switches != self.plan_switches,
+            _ if self.after_compaction => turn.compacted_prompt != Some(self.prompt),
+            _ => false,
+        }
     }
 }
 

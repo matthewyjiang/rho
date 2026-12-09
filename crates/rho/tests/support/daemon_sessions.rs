@@ -356,7 +356,8 @@ impl Sandbox {
             .await
     }
 
-    async fn try_new_session_with(
+    /// [`Self::try_new_session`], opened with `setup`.
+    pub(super) async fn try_new_session_with(
         &self,
         client: &Client,
         environment: ClientEnvironment,

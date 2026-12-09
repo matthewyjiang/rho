@@ -5,12 +5,13 @@
 //! [`unavailable`], so what a session advertises and what it refuses
 //! cannot disagree.
 //!
-//! Rho's own loop does everything but switch runtime, which no session
-//! does. An agent of another runtime keeps its own conversation, tools and
-//! context, so rho can do none of what needs them (see `acp_turns.rs`); it
-//! takes image attachments, unless its adapter said it takes no images,
-//! steers once its adapter answered ACP v2, and a model of its own runtime
-//! and a permission mode from its next turn on.
+//! Rho's own loop does everything, a switch to another runtime's agent
+//! included (see `runtime_switch.rs`). An agent of another runtime keeps
+//! its own conversation, tools and context, so rho can do none of what
+//! needs them (see `acp_turns.rs`), nor yet hand its session to another
+//! runtime; it takes image attachments, unless its adapter said it takes
+//! no images, steers once its adapter answered ACP v2, and a model of its
+//! own runtime and a permission mode from its next turn on.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
@@ -65,9 +66,12 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
     let SessionEngine { runtime, adapter } = engine;
     let agent = runtime.display_name();
     let reason = match (runtime, capability) {
-        // No session switches runtime.
-        (_, Can::SwitchRuntime) => "a session's runtime is fixed once it opens".to_owned(),
+        // Rho's loop hands a session off to an agent of another runtime
+        // (`runtime_switch.rs`); no agent hands one back yet.
         (Rho, _) => return None,
+        (ClaudeCli | Antigravity, Can::SwitchRuntime) => {
+            format!("{agent} can't hand the session to another runtime yet")
+        }
         (ClaudeCli | Antigravity, Can::Rewind) => {
             format!("{agent} keeps this conversation, so rho can't rewind it or show its tree")
         }

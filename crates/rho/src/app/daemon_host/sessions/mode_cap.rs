@@ -115,7 +115,7 @@ pub(super) fn refuse_above(
 /// change is applied is admitted or refused as the mode then is.
 pub(super) fn settled_mode(session: &LoadedSession, turn: &TurnSlot) -> Result<(), RpcError> {
     match turn.hold {
-        Some(Hold::Configuring(_)) => Err(RpcError::new(
+        Some(Hold::Configuring { .. }) => Err(RpcError::new(
             ErrorCode::SessionBusy,
             format!(
                 "a change to session {}'s settings is under way; prompt again once it is applied",

@@ -89,6 +89,13 @@ impl Session {
         })
     }
 
+    /// Where an agent a handoff moves the session to keeps its artifacts:
+    /// the session folder's own; `None` for a session saved before sessions
+    /// had folders, which has nowhere of its own to keep them.
+    pub(crate) fn agent_dir(&self) -> Option<std::path::PathBuf> {
+        SessionUnit::from_path(&self.path)?.agent_dir()
+    }
+
     /// The session as a handoff from Rho's loop to an agent left it, if
     /// one did.
     pub(crate) fn handed_off(&self) -> anyhow::Result<Option<HandedOff>> {
@@ -160,7 +167,7 @@ impl Session {
 
 /// The agent runtime a handoff to `runtime` moves a session's turns to;
 /// `None` for Rho's loop and a runtime this rho does not know.
-fn agent_runtime(runtime: AgentRuntime) -> Option<crate::agent::AgentRuntime> {
+pub(super) fn agent_runtime(runtime: AgentRuntime) -> Option<crate::agent::AgentRuntime> {
     use crate::agent::AgentRuntime as Runtime;
     match Runtime::try_from(runtime) {
         Ok(agent @ (Runtime::ClaudeCli | Runtime::Antigravity)) => Some(agent),

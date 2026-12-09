@@ -50,6 +50,7 @@ fn session_picker_offers_only_other_sessions_with_messages() {
         origin: None,
         agent: None,
         started_by: None,
+        handed_off_to: None,
         mark: None,
     };
     let picker = session_picker(

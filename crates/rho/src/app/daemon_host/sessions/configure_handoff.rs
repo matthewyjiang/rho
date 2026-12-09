@@ -74,24 +74,8 @@ async fn switch_to(
         return install(runtime, switch, setup);
     };
     let handoff = planned.handoff().clone();
-    // The model the session runs on, which a handoff from history another
-    // model wrote does not name.
     let current = runtime.current_model();
-    let from = rho_providers::provider::model_reference(&current.provider, &current.model);
-    let prompt = runtime.begin_change();
-    super::super::handoff::run(session, runtime, &prompt, planned, config)
-        .await
-        .map_err(|not| {
-            RpcError::new(
-                ErrorCode::HandoffFailed,
-                format!(
-                    "could not hand off to {}: {}; still on {from}",
-                    side_label(&handoff.to),
-                    not.why(),
-                ),
-            )
-        })?;
-    drop(prompt);
+    super::super::handoff::run_change(session, runtime, planned, config).await?;
     // The provider and prompt were built before the summary, so only the
     // session refusing them, or saving the settings, is left to fail here.
     install(runtime, switch, setup).map_err(|mut error| {
@@ -99,6 +83,7 @@ async fn switch_to(
         // that error already says the model changed.
         let now = runtime.current_model();
         if (&now.provider, &now.model) == (&current.provider, &current.model) {
+            let from = rho_providers::provider::model_reference(&now.provider, &now.model);
             // The handoff's node records the settings it switched to; the
             // newest node records what the session runs on instead, so a
             // reopen keeps it on `from`, as this answer says.

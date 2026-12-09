@@ -334,7 +334,7 @@ impl Sessions {
         // delete.
         let mut turn = session.turn();
         match turn.hold {
-            Some(Hold::Configuring(_)) => return Err(busy(CHANGE_QUEUED)),
+            Some(Hold::Configuring { .. }) => return Err(busy(CHANGE_QUEUED)),
             // Deletes of one session wait on its reopen lock, so none finds
             // another under way.
             Some(Hold::Deleting) => return Err(being_deleted()),
@@ -624,6 +624,7 @@ pub(super) fn summary_to_wire(
         origin: _,
         agent,
         started_by,
+        handed_off_to,
         mark,
     } = summary;
     let summary = wire::SessionSummary {
@@ -639,9 +640,10 @@ pub(super) fn summary_to_wire(
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
-    // Only a runtime's own session agent runs a session on it, under an id
-    // no definition of a user's takes.
-    let engine = crate::agent::session_engine(agent.as_deref());
+    // The runtime a handoff moved it to; else only a runtime's own session
+    // agent runs a session on it, under an id no definition of a user's
+    // takes.
+    let engine = handed_off_to.unwrap_or_else(|| crate::agent::session_engine(agent.as_deref()));
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
         .on_engine(engine.into())
         .with_seen(listing.seen)

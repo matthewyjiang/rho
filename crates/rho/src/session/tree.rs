@@ -786,6 +786,9 @@ impl SessionTree {
                 origin: self.origin,
                 agent: self.agent.clone(),
                 started_by: self.started_by.clone(),
+                handed_off_to: self
+                    .latest_handoff()?
+                    .and_then(|handoff| super::engine_change::agent_runtime(handoff.to.runtime)),
                 mark: None,
             },
             file_size,

@@ -191,9 +191,9 @@ pub enum SessionCapability {
     /// [`super::SESSION_UNSTEER`]).
     Steer,
     /// Switch to a model of another runtime ([`super::SessionChange::Model`]
-    /// naming one), which no session can: its runtime is fixed once it
-    /// opens. A client offers another runtime's models for a new session
-    /// instead.
+    /// naming one), which hands the session off to that runtime's agent in
+    /// place: same id, file and clients. A session Rho's own loop runs can;
+    /// one an agent of another runtime runs cannot yet.
     SwitchRuntime,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]

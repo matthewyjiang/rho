@@ -133,18 +133,7 @@ impl Sessions {
                 || turn.hold.is_some()
                 || session.feed.followed()
                 || session.runtime_keeps_loaded()
-                || session
-                    .peer_wake
-                    .inbox()
-                    .is_some_and(PeerInbox::outstanding)
-                // A session that reports to its starter and owes it word of
-                // its work waits loaded for what wakes it to report.
-                || session.peer_wake.owes_word()
-                // Its own questions are answerable only while it is loaded.
-                || session
-                    .own_questions
-                    .as_ref()
-                    .is_some_and(OwnQuestions::outstanding);
+                || session.waits_on_word();
             let now = Instant::now();
             let idle_since = match turn.residency {
                 Residency::Unloaded => return false,
@@ -260,6 +249,19 @@ impl LoadedSession {
             // A turn that just ended, or a change, still holds it.
             Err(_) => true,
         }
+    }
+
+    /// Whether the session waits on word only it, loaded, takes or gives,
+    /// which unloading it would drop: peer notices it has not heard, word
+    /// of its work it owes its starter, which it waits loaded to report, or
+    /// its own questions, answerable only while it is loaded.
+    pub(super) fn waits_on_word(&self) -> bool {
+        self.peer_wake.inbox().is_some_and(PeerInbox::outstanding)
+            || self.peer_wake.owes_word()
+            || self
+                .own_questions
+                .as_ref()
+                .is_some_and(OwnQuestions::outstanding)
     }
 
     /// Whether the session's runtime keeps it loaded: background work its

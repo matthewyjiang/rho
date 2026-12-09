@@ -125,6 +125,20 @@ impl PermissionMode {
         }
     }
 
+    /// The mode of `admitted` closest to this one that is at least as
+    /// strict: this one when admitted, else the least restrictive of the
+    /// stricter ones; `None` when `admitted` holds none at least as strict,
+    /// so nothing stricter can stand in for it.
+    pub(crate) fn closest_at_least_as_strict(
+        self,
+        admitted: impl IntoIterator<Item = Self>,
+    ) -> Option<Self> {
+        admitted
+            .into_iter()
+            .filter(|mode| mode.restrictiveness_rank() <= self.restrictiveness_rank())
+            .max_by_key(|mode| mode.restrictiveness_rank())
+    }
+
     /// True for Auto and Allow edits: tracked workspace files and later writes
     /// to a path already allowed this session skip the remaining gate.
     pub(crate) const fn allows_tracked_workspace_edits(self) -> bool {

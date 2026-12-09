@@ -117,7 +117,7 @@ impl Sessions {
     /// Reopens saved session `id` from its file, with what `with` brings,
     /// and records its turns on the session's last job, or a new one when
     /// no daemon has run it.
-    async fn reopen(
+    pub(super) async fn reopen(
         &self,
         id: &SessionId,
         with: &OpenWith,

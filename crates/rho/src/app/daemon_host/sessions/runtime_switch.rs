@@ -1,0 +1,338 @@
+//! A `model` change that moves a loaded Rho session to an agent of another
+//! runtime, Claude Code or Antigravity, in place: same id, file, job and
+//! clients (design §3.1). The session's model hands the conversation off,
+//! as for a model switch (`configure_handoff.rs`), into a handoff node whose
+//! side moves the session's turns to the agent's runtime
+//! (`session/engine_change.rs`); the daemon then reopens the session, which
+//! now opens on that agent, and its clients attach again to the reopened
+//! one.
+//!
+//! Everything that refuses the switch is checked before anything changes.
+//! Commit order, so a restart at any point converges (§3.4): the agent's
+//! folder is readied first, then the handoff's node saved, then the session
+//! reopened. A restart before the node finds the session on Rho's loop,
+//! where the change may be sent again; one after it reopens the session on
+//! the agent, where the same change only picks the agent's model.
+
+use std::{path::PathBuf, sync::Arc};
+
+use rho_protocol::{self as wire, ErrorCode, HandoffSide, PermissionModeChange, RpcError};
+use tokio::sync::OwnedMutexGuard;
+
+use super::{
+    acp_turns::{self, settings, Opener},
+    agent_fit::RhoOnly,
+    capabilities,
+    engine::Engine,
+    open::{bind_session_agent, OpenWith},
+    reopen::FirstTurn,
+    setup::{Base, Setup},
+    stopping, Held, LoadedSession, Sessions,
+};
+use crate::{
+    acp_runtime::person::Attendance,
+    agent::AgentRuntime,
+    app::{
+        agent_binding::ExternalAgent,
+        background_delivery::CountedWork,
+        daemon_host::{jobs::SessionJob, runtimes},
+        session_runtime::SessionRuntime,
+    },
+    caller_context::CallerContext,
+    display_transcript::side_label,
+    permission::PermissionMode,
+};
+
+/// What a session an agent of another runtime can run brings to the
+/// switch, once [`Sessions::switchable`] found nothing refuses it.
+struct Switchable {
+    /// The session's folder, which keeps the agent's files.
+    folder: PathBuf,
+    /// Whether another session started it through session control.
+    started: bool,
+}
+
+/// Why [`Sessions::switchable`] found the session cannot move.
+enum Unswitchable {
+    /// Something about the session refuses the switch, for people.
+    Refused(String),
+    /// Reading what decides it failed.
+    Failed(RpcError),
+}
+
+impl Sessions {
+    /// Moves `session`, whose engine `engine` holds and on which `held`
+    /// counts this change, to the agent of the runtime that runs `model`,
+    /// and answers with the reopened session's options. Refused, leaving
+    /// the session as it was, when the runtime's program is not on the
+    /// session's `PATH`, when the agent could not run it (see
+    /// [`Self::switchable`]), or run it in a mode at least as strict as its
+    /// own, or the session has no reply to hand off.
+    pub(super) async fn switch_runtime(
+        &self,
+        session: &Arc<LoadedSession>,
+        mut engine: OwnedMutexGuard<Option<Engine>>,
+        held: Held,
+        model: &wire::ModelRef,
+    ) -> Result<wire::SessionOptions, RpcError> {
+        let to = runtimes::model_runtime(model);
+        let runtime = match engine.as_mut() {
+            Some(Engine::Rho(runtime)) => runtime,
+            // What the capability table refuses was refused before the
+            // change queued; this backs it up.
+            Some(Engine::Acp(_)) => {
+                return Err(capabilities::rho_only(
+                    session.runtime,
+                    wire::SessionCapability::SwitchRuntime,
+                ))
+            }
+            // Only the daemon's stop takes the runtime of a session in use.
+            None => return Err(stopping()),
+        };
+        let could_not = |code: ErrorCode, why: &str| {
+            RpcError::new(
+                code,
+                format!("could not switch to {}: {why}", to.display_name()),
+            )
+        };
+        // As `rho/session/new` refuses an agent session, from the
+        // environment the reopen opens it in.
+        if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
+            return Err(could_not(ErrorCode::InvalidParams, &why));
+        }
+        let Switchable { folder, started } =
+            self.switchable(session, runtime).map_err(|why| match why {
+                Unswitchable::Refused(why) => could_not(ErrorCode::InvalidParams, &why),
+                Unswitchable::Failed(error) => error,
+            })?;
+        {
+            // Under the turn lock every turn starts under. Only the daemon
+            // starts one behind a queued switch (see `hold::Switch`): for a
+            // result, or one a restart cut short, which runs first. From now
+            // on none starts, so none is left behind when the session is
+            // unloaded.
+            let mut turn = session.turn();
+            if matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_)) {
+                return Err(could_not(
+                    ErrorCode::InvalidParams,
+                    "a turn the daemon started on it runs first; send it again once it ends",
+                ));
+            }
+            held.switch_under_way(&mut turn);
+        }
+        // The grant the reopen opens it under.
+        let grant = self
+            .jobs
+            .grant_of(&session.job)
+            .ok_or_else(|| RpcError::new(ErrorCode::InternalError, "the session's job is gone"))?;
+        let attended = acp_turns::attendance(started, Opener::of(&grant));
+        let (agent, mode_change) = self
+            .agent_for(session, runtime, to, model, attended)
+            .await?;
+        let config = session.config();
+        let planned = runtime
+            .runtime_handoff(HandoffSide::new(to.into(), Some(model.clone())), &config)
+            .await
+            .map_err(|_| {
+                could_not(
+                    ErrorCode::HandoffFailed,
+                    super::turn::UNSAVED_COMPACTION,
+                )
+            })?
+            .ok_or_else(|| {
+                could_not(
+                    ErrorCode::InvalidParams,
+                    "no reply to hand off yet; prompt the session first, or start a new session on it",
+                )
+            })?;
+        let planned = match mode_change {
+            Some(change) => planned.with_permission_mode_change(change),
+            None => planned,
+        };
+        let to_label = side_label(&planned.handoff().to);
+        super::store::store_blocking("ready the agent's folder", move || {
+            settings::reset(&folder, &agent)
+        })
+        .await?;
+        super::handoff::run_change(session, runtime, planned, &config).await?;
+        self.reopen_switched(session, engine, held, grant)
+            .await
+            .map_err(|error| RpcError {
+                message: format!(
+                    "handed off to {to_label}, but could not open the session on it: {}",
+                    error.message
+                ),
+                ..error
+            })
+    }
+
+    /// What `session`, which `runtime` runs, brings to a switch to an agent
+    /// of another runtime, or why it cannot move: it is not saved in a
+    /// folder of its own, it holds what only Rho's loop takes, as an open
+    /// on such an agent refuses, or it waits on what the agent could not
+    /// take over: work it started that is not done, or word the idle
+    /// unload would not drop either ([`LoadedSession::waits_on_word`]).
+    fn switchable(
+        &self,
+        session: &LoadedSession,
+        runtime: &SessionRuntime,
+    ) -> Result<Switchable, Unswitchable> {
+        let refused = |why: &str| Err(Unswitchable::Refused(why.to_owned()));
+        let Some(stored) = runtime.saved_file() else {
+            return refused("the session is not saved yet; prompt it first");
+        };
+        // As the reopen that follows resolves it, from the session's file
+        // and what its client opened it with.
+        let setup = Setup::resolve(&session.setup, &session.workspace, Base::Reopened(stored))
+            .map_err(Unswitchable::Failed)?;
+        if let Some(why) = RhoOnly::of(&setup).refusal() {
+            return refused(&why.to_string());
+        }
+        if self.jobs.session_started_in_progress(&session.id)
+            || runtime.has_background_work(CountedWork::Results)
+        {
+            return refused(
+                "wait for or stop the sessions, subagents and background work it started",
+            );
+        }
+        if session.waits_on_word() {
+            return refused(
+                "it waits on notices, its questions, or word it owes its starter; let it finish first",
+            );
+        }
+        let Some(folder) = crate::session::Session::agent_dir(stored) else {
+            return refused("the session was saved before sessions had folders, so it has nowhere to keep the agent's files");
+        };
+        let started = crate::session::Session::started_by(stored)
+            .map_err(|error| {
+                Unswitchable::Failed(RpcError::new(
+                    ErrorCode::InternalError,
+                    format!("could not read who started the session: {error:#}"),
+                ))
+            })?
+            .is_some();
+        Ok(Switchable { folder, started })
+    }
+
+    /// The session agent of `to`, bound and `attended` as the reopen will
+    /// bind it, set to
+    /// run `model` in the session's mode, or the closest mode at least as
+    /// strict that it takes, with that change of mode, if any. Refused with
+    /// the modes it takes when none is that strict.
+    async fn agent_for(
+        &self,
+        session: &LoadedSession,
+        runtime: &SessionRuntime,
+        to: AgentRuntime,
+        model: &wire::ModelRef,
+        attended: Attendance,
+    ) -> Result<(ExternalAgent, Option<PermissionModeChange>), RpcError> {
+        let (workspace, config, environment) = (
+            session.workspace.clone(),
+            (*session.config()).clone(),
+            session.environment.clone(),
+        );
+        let agent = super::store::store_blocking("bind the agent", move || {
+            bind_session_agent(&workspace, &config, to, &environment)
+        })
+        .await?;
+        let mut agent = agent.attended_as(attended);
+        let mode = runtime.permission_mode();
+        let admitted = agent.permission_modes();
+        let Some(settled) = mode.closest_at_least_as_strict(admitted.iter().copied()) else {
+            let mut available: Vec<_> = admitted;
+            available.sort_by_key(|mode| mode.restrictiveness_rank());
+            return Err(mode_unsupported(to, mode, available));
+        };
+        agent.set_permission_mode(settled).map_err(|error| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                format!("could not set the agent's mode: {error:#}"),
+            )
+        })?;
+        agent.set_model(model.model.clone());
+        let change =
+            (settled != mode).then(|| PermissionModeChange::new(mode.into(), settled.into()));
+        Ok((agent, change))
+    }
+
+    /// Reopens `session`, whose handoff node moved it to an agent, on that
+    /// agent: it is unloaded, its Rho engine, which `engine` holds, torn
+    /// down, and reopened with what it opened with, under `grant`, its
+    /// job's. Its clients are detached as lagged, so they attach again to
+    /// the reopened session, or as the daemon's stop told them if it began
+    /// meanwhile. Answers with that session's options.
+    async fn reopen_switched(
+        &self,
+        session: &Arc<LoadedSession>,
+        mut engine: OwnedMutexGuard<Option<Engine>>,
+        held: Held,
+        grant: CallerContext,
+    ) -> Result<wire::SessionOptions, RpcError> {
+        let id = &session.id;
+        // As the idle unload takes them, the stop first: the stop waits for
+        // the first, and a request that would reopen the session for the
+        // second, which the old engine's file must be let go under.
+        let _unloading = tokio::select! {
+            biased;
+            () = self.stopping.cancelled() => return Err(stopping()),
+            unloading = self.unloading.read() => unloading,
+        };
+        let _reopening = tokio::select! {
+            biased;
+            () = self.stopping.cancelled() => return Err(stopping()),
+            reopening = self.reopening.lock(id) => reopening,
+        };
+        {
+            let mut turn = session.turn();
+            if !self.evict(&mut [(id, session, &mut *turn)]) {
+                return Err(stopping());
+            }
+        }
+        let rho = engine.take();
+        drop(engine);
+        drop(held);
+        if let Some(rho) = rho {
+            rho.shutdown().await;
+        }
+        let with = OpenWith {
+            environment: session.environment.current(),
+            setup: session.setup.clone(),
+            grant,
+        };
+        let reopened = self.reopen(id, &with, FirstTurn::Daemon).await;
+        // Either way: a client attaching again finds the reopened session,
+        // or reopens it itself and is told why it does not open. Evicted,
+        // the session's feed is past the stop's reach, so it is told here.
+        let told = self
+            .stop_told
+            .get()
+            .copied()
+            .unwrap_or(wire::DetachReason::Lagged);
+        session.feed.close(told);
+        Ok(reopened?.feed.options())
+    }
+}
+
+/// The refusal of a switch to `runtime` of a session in `mode`, which takes
+/// only `available`, strictest first, every one looser.
+fn mode_unsupported(
+    runtime: AgentRuntime,
+    mode: PermissionMode,
+    available: Vec<PermissionMode>,
+) -> RpcError {
+    let names: Vec<_> = available.iter().map(|mode| mode.label()).collect();
+    let message = format!(
+        "could not switch to {}: it can't run {} or any stricter mode; it takes {}",
+        runtime.display_name(),
+        mode.label(),
+        names.join(", ")
+    );
+    let data = serde_json::to_value(wire::PermissionModeUnsupported::new(
+        runtime.into(),
+        mode.into(),
+        available.into_iter().map(Into::into).collect(),
+    ))
+    .expect("a mode refusal serializes");
+    RpcError::new(ErrorCode::PermissionModeUnsupported, message).with_data(data)
+}

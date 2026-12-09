@@ -16225,7 +16225,7 @@
         },
         {
           "const": "switch_runtime",
-          "description": "Switch to a model of another runtime ([`super::SessionChange::Model`]\nnaming one), which no session can: its runtime is fixed once it\nopens. A client offers another runtime's models for a new session\ninstead.",
+          "description": "Switch to a model of another runtime ([`super::SessionChange::Model`]\nnaming one), which hands the session off to that runtime's agent in\nplace: same id, file and clients. A session Rho's own loop runs can;\none an agent of another runtime runs cannot yet.",
           "type": "string"
         },
         {

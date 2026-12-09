@@ -22,6 +22,25 @@ struct AgentSettings {
     model: Option<String>,
 }
 
+/// Readies the session folder `artifacts` for `agent`, which a handoff
+/// moves the session to: what an agent it ran on before left there goes,
+/// its conversation (so the first run after the handoff starts one of its
+/// own, from the summary), journal and choices for the sessions it starts,
+/// and `agent`'s mode and model are kept in its place. Run before the
+/// handoff's node is saved, and again by a switch run again after a
+/// restart, it leaves the same folder.
+pub(in crate::app::daemon_host::sessions) fn reset(
+    artifacts: &Path,
+    agent: &ExternalAgent,
+) -> anyhow::Result<()> {
+    match std::fs::remove_dir_all(artifacts) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => anyhow::bail!("could not clear {}: {error}", artifacts.display()),
+    }
+    write(artifacts, agent)
+}
+
 /// Saves `agent`'s mode and model in the session folder `artifacts`.
 pub(super) fn write(artifacts: &Path, agent: &ExternalAgent) -> anyhow::Result<()> {
     let settings = AgentSettings {

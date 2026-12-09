@@ -84,6 +84,13 @@ impl IdleWatch {
     pub(super) fn look_again(&self) {
         self.turn_ended();
     }
+
+    /// How many times the watcher was told to look again, turn ends
+    /// included.
+    #[cfg(test)]
+    pub(super) fn looks(&self) -> u64 {
+        *self.turns_ended.borrow()
+    }
 }
 
 impl Drop for IdleWatch {

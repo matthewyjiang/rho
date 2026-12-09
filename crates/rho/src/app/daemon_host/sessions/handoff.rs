@@ -89,6 +89,33 @@ pub(super) async fn run(
     done
 }
 
+/// Runs `planned`, the handoff a change to the session needs before it
+/// applies, between turns, within a prompt of the change's own that the
+/// session's cancel reaches. One that does not complete answers the change
+/// `HandoffFailed`, the session still on the model it ran on.
+pub(super) async fn run_change(
+    session: &LoadedSession,
+    runtime: &mut SessionRuntime,
+    planned: PlannedHandoff,
+    config: &Config,
+) -> Result<(), wire::RpcError> {
+    let to = side_label(&planned.handoff().to);
+    // The model the session runs on, which a handoff from history another
+    // model wrote does not name.
+    let current = runtime.current_model();
+    let from = rho_providers::provider::model_reference(&current.provider, &current.model);
+    let prompt = runtime.begin_change();
+    run(session, runtime, &prompt, planned, config)
+        .await
+        .map(drop)
+        .map_err(|not| {
+            wire::RpcError::new(
+                wire::ErrorCode::HandoffFailed,
+                format!("could not hand off to {to}: {}; still on {from}", not.why()),
+            )
+        })
+}
+
 /// Whether a turn may send its first request, once [`before_turn`] ran.
 pub(super) enum Gate {
     /// Its model reads all of the history.

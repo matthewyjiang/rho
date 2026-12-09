@@ -468,7 +468,7 @@ async fn a_cancel_ends_an_agents_turn_and_the_session_goes_on() {
 // clients grey out and what the daemon refuses cannot disagree: on
 // Antigravity everything rho's loop alone does is off, and a model of its
 // own and a permission mode are on, a mode its runtime cannot enforce
-// still refused; on rho's loop only a switch to another runtime is off.
+// still refused; on rho's loop nothing is off.
 // Owner: daemon session capabilities (capabilities.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_a_session_advertises_off_is_refused_typed() {
@@ -543,7 +543,7 @@ async fn what_a_session_advertises_off_is_refused_typed() {
                     Can::Steer,
                     Can::SwitchRuntime,
                 ],
-                vec![Can::SwitchRuntime],
+                vec![],
             ],
             expected,
             vec![

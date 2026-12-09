@@ -22,7 +22,7 @@
 
 use std::sync::Arc;
 
-use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide, ModelRef};
+use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide, ModelRef, PermissionModeChange};
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{
     model::{handoff::omitted_message_context, ModelIdentity},
@@ -89,6 +89,15 @@ impl PlannedHandoff {
     pub(crate) fn handoff(&self) -> &ContextHandoff {
         &self.handoff
     }
+
+    /// It, moving the session from one permission mode to another as
+    /// `change` says: the runtime it hands off to cannot run the session's.
+    pub(crate) fn with_permission_mode_change(self, change: PermissionModeChange) -> Self {
+        Self {
+            handoff: self.handoff.with_permission_mode_change(change),
+            ..self
+        }
+    }
 }
 
 impl SessionRuntime {
@@ -142,14 +151,7 @@ impl SessionRuntime {
                 .map_err(UnplannedHandoff::Settings)?,
         );
         let Some(writer) = writer else {
-            let current = self.current_model();
-            return Ok(Some(PlannedHandoff {
-                outgoing: OutgoingWriter::Session,
-                incoming,
-                handoff: ContextHandoff::new(rho_side(&current.provider, &current.model), to),
-                settings,
-                instructions: None,
-            }));
+            return Ok(Some(self.own_model_handoff(incoming, to, settings)));
         };
         Ok(Some(
             self.writer_handoff(writer, incoming, to, settings, process_config)
@@ -177,16 +179,37 @@ impl SessionRuntime {
             return Err(UnsavedCompaction);
         }
         let current = self.current_model();
-        let incoming = IncomingModel {
-            provider: Arc::clone(&self.built.provider),
-            reasoning: self.built.session.reasoning_level(),
-        };
         let to = rho_side(&current.provider, &current.model);
-        let settings = NodeSettings::AsTheyStand;
         Ok(Some(
-            self.writer_handoff(writer, incoming, to, settings, process_config)
-                .await,
+            self.writer_handoff(
+                writer,
+                self.own_incoming(),
+                to,
+                NodeSettings::AsTheyStand,
+                process_config,
+            )
+            .await,
         ))
+    }
+
+    /// The handoff a switch to `to`, an agent of another runtime, needs:
+    /// the session's model summarizes the conversation for it, the
+    /// configured compaction model when it cannot, then the session's
+    /// model again on a plain-text transcript, since the agent's own model
+    /// is out of rho's reach. Another model that wrote history the
+    /// session's model cannot read summarizes it, as a turn's handoff
+    /// would (see [`Self::unreadable_handoff`]). Its node keeps the
+    /// session's settings as they stand. `None` when no model reply follows
+    /// what a handoff keeps, so there is nothing to hand the agent.
+    pub(crate) async fn runtime_handoff(
+        &self,
+        to: HandoffSide,
+        process_config: &Config,
+    ) -> Result<Option<PlannedHandoff>, UnsavedCompaction> {
+        if self.unsaved_compaction {
+            return Err(UnsavedCompaction);
+        }
+        Ok(self.handoff_on_own_settings(to, process_config).await)
     }
 
     /// The handoff `/handoff` runs: the session's model starts over from a
@@ -207,25 +230,64 @@ impl SessionRuntime {
         }
         let current = self.current_model();
         let side = rho_side(&current.provider, &current.model);
-        let planned = match self.unreadable_handoff(process_config).await? {
-            Some(planned) => planned,
-            None if self.has_reply_to_hand_off() => PlannedHandoff {
-                outgoing: OutgoingWriter::Session,
-                incoming: IncomingModel {
-                    provider: Arc::clone(&self.built.provider),
-                    reasoning: self.built.session.reasoning_level(),
-                },
-                handoff: ContextHandoff::new(side.clone(), side.clone()),
-                settings: NodeSettings::AsTheyStand,
-                instructions: None,
-            },
-            None => return Ok(None),
+        let Some(planned) = self
+            .handoff_on_own_settings(side.clone(), process_config)
+            .await
+        else {
+            return Ok(None);
         };
         Ok(Some(PlannedHandoff {
             handoff: ContextHandoff::new(side.clone(), side),
             instructions,
             ..planned
         }))
+    }
+
+    /// A handoff to `to` that keeps the session's settings as they stand,
+    /// whose last fallback is the session's own model: written by the
+    /// model that wrote history the session's model cannot read, if one
+    /// did (see [`Self::writer_handoff`]), else by the session's model.
+    /// `None` when no model reply follows what a handoff keeps.
+    async fn handoff_on_own_settings(
+        &self,
+        to: HandoffSide,
+        process_config: &Config,
+    ) -> Option<PlannedHandoff> {
+        let settings = NodeSettings::AsTheyStand;
+        if let Some(writer) = self.unreadable_writer() {
+            return Some(
+                self.writer_handoff(writer, self.own_incoming(), to, settings, process_config)
+                    .await,
+            );
+        }
+        self.has_reply_to_hand_off()
+            .then(|| self.own_model_handoff(self.own_incoming(), to, settings))
+    }
+
+    /// A handoff to `to` the session's own model writes, then `incoming`
+    /// as the last fallback, saved with `settings`.
+    fn own_model_handoff(
+        &self,
+        incoming: IncomingModel,
+        to: HandoffSide,
+        settings: NodeSettings,
+    ) -> PlannedHandoff {
+        let current = self.current_model();
+        PlannedHandoff {
+            outgoing: OutgoingWriter::Session,
+            incoming,
+            handoff: ContextHandoff::new(rho_side(&current.provider, &current.model), to),
+            settings,
+            instructions: None,
+        }
+    }
+
+    /// The session's own model, as the last to summarize a handoff.
+    fn own_incoming(&self) -> IncomingModel {
+        IncomingModel {
+            provider: Arc::clone(&self.built.provider),
+            reasoning: self.built.session.reasoning_level(),
+        }
     }
 
     /// A handoff from `writer`, which wrote history the session's model
