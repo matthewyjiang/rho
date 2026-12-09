@@ -183,29 +183,19 @@ impl LinkedService for Mesh {
         }
         // Its grant carries the mode cap, so it opens within it.
         params.grant = Some(bounded(params.grant.take(), &limit));
-        let by_machine = match &starter {
-            Some(RemoteStarter::Machine(machine)) => Some(machine.via.clone()),
-            Some(RemoteStarter::Session(_)) | None => None,
-        };
+        // A machine that starts a session itself is owed no notice of its
+        // turns, as no session there would take one: this log, naming the
+        // starter, is the one place that says so.
+        let starter_logged = format!("{starter:?}");
         let opened = sessions.open_new_for(query, starter).await?;
-        let (machine, daemon, session, mode) = (
-            &limit.machine,
-            &peer.id,
-            &opened.session,
-            opened.options.permission_mode.current,
+        tracing::info!(
+            machine = %limit.machine,
+            daemon = %peer.id,
+            session = %opened.session,
+            mode = ?opened.options.permission_mode.current,
+            starter = %starter_logged,
+            "a linked machine started a session"
         );
-        match by_machine {
-            // Its turns owe that machine no notice: no session there would
-            // take it. This is the one place that says so.
-            Some(via) => tracing::info!(
-                %machine, %daemon, %session, ?mode, ?via,
-                "a linked machine started a session with no session of its own; no notice of its turns goes there, as its starter waits on them"
-            ),
-            None => tracing::info!(
-                %machine, %daemon, %session, ?mode,
-                "a linked machine started a session"
-            ),
-        }
         Ok(opened)
     }
 
@@ -280,15 +270,11 @@ impl LinkedService for Mesh {
     }
 }
 
-/// The most characters of [`MachineStarter::via`] this machine keeps.
-//
-// The label is an MCP server token's name on the starting machine, which
-// that machine holds to `http_guard::NAME_MAX` (64) characters; a longer one
-// is no rho's, and a session list shows it.
-const MAX_VIA_CHARS: usize = crate::app::http_guard::NAME_MAX;
-
 /// `starter`, which `peer` names as itself starting a session: refused when
-/// it names another machine, or a label no rho sends.
+/// it names another machine, or a label no rho sends. The label is an MCP
+/// server token's name there, held to the same rule as here
+/// (`http_guard::validate_name`), so a session list shows it plainly: no
+/// characters that would make it read as another label.
 fn peers_machine(
     peer: &DaemonIdentity,
     starter: MachineStarter,
@@ -303,16 +289,12 @@ fn peers_machine(
         ));
     }
     if let Some(via) = &starter.via {
-        let chars = via.chars().count();
-        if chars == 0 || chars > MAX_VIA_CHARS || via.chars().any(char::is_control) {
-            return Err(RpcError::new(
+        crate::app::http_guard::validate_name("the starting token's", via).map_err(|error| {
+            RpcError::new(
                 ErrorCode::InvalidParams,
-                format!(
-                    "{} started a session via {via:?}; that label must be 1 to MAX_VIA_CHARS ({MAX_VIA_CHARS}) characters, none of them control characters, and has {chars}",
-                    peer.name
-                ),
-            ));
-        }
+                format!("{} started a session: {error}", peer.name),
+            )
+        })?;
     }
     Ok(starter)
 }

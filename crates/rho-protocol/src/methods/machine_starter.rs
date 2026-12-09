@@ -14,7 +14,7 @@ use super::{DaemonId, JobState, SessionAddress};
 
 /// A linked machine that started a session through session control with no
 /// session of its own there, as an outside agent's call did: "node0, via
-/// Grok Bot". The session runs held to what this machine lets that machine
+/// grok". The session runs held to what this machine lets that machine
 /// do, as one a session of it started does, with no session to tell how
 /// its turns end: its starter learns that by waiting on it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -98,19 +98,22 @@ impl HolderRemoteSession {
         }
     }
 
-    /// It, titled `title` and in `state`, as last heard, and heard of no
-    /// more since `detached_since`, if the two machines were unlinked.
+    /// It, heard of no more since `detached_since`, if the two machines
+    /// were unlinked.
     #[must_use]
-    pub fn heard(
-        self,
-        title: Option<String>,
-        state: Option<JobState>,
-        detached_since: Option<u64>,
-    ) -> Self {
+    pub fn detached_since(self, detached_since: Option<u64>) -> Self {
+        Self {
+            detached_since,
+            ..self
+        }
+    }
+
+    /// It, titled `title` and in `state`, as last heard.
+    #[must_use]
+    pub fn heard(self, title: Option<String>, state: Option<JobState>) -> Self {
         Self {
             title,
             state,
-            detached_since,
             ..self
         }
     }

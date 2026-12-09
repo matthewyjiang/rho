@@ -42,12 +42,9 @@ use crate::app::{
 enum PeerStarter {
     /// The calling session, by its address.
     Session(SessionAddress),
-    /// This machine, via the outside agent's holder that called, by its
-    /// name.
-    Machine {
-        starter: MachineStarter,
-        holder: String,
-    },
+    /// This machine, `this`, via the outside agent's holder that called,
+    /// by its name.
+    Machine { this: DaemonId, holder: String },
 }
 
 impl SessionControl {
@@ -132,8 +129,9 @@ impl SessionControl {
         );
         match &started_by {
             Some(PeerStarter::Session(session)) => query = query.started_by(session.clone()),
-            Some(PeerStarter::Machine { starter, .. }) => {
-                query = query.started_by_machine(starter.clone());
+            Some(PeerStarter::Machine { this, holder }) => {
+                query = query
+                    .started_by_machine(MachineStarter::new(this.clone(), Some(holder.clone())));
             }
             None => {}
         }
@@ -185,22 +183,17 @@ impl SessionControl {
         match (reached.sender(caller), reached) {
             (Sender::There(address), _) => Ok(Some(PeerStarter::Session(address))),
             (
-                Sender::Machine { via },
+                Sender::Machine { holder },
                 Reached::Peer {
                     machine,
                     link,
                     reach,
                 },
             ) => {
-                let starter = machine_starter(
-                    reach.this.identity().id,
-                    &via,
-                    machine,
-                    link.client.daemon_features(),
-                )?;
+                takes_machine_starters(machine, link.client.daemon_features())?;
                 Ok(Some(PeerStarter::Machine {
-                    starter,
-                    holder: via,
+                    this: reach.this.identity().id,
+                    holder,
                 }))
             }
             (Sender::Here(_), _) => Ok(None),
@@ -208,6 +201,7 @@ impl SessionControl {
                 "only a session, or an MCP client with a token, starts sessions on {}",
                 machine.name
             ))),
+            // `Machine` is only ever a peer's; the arm keeps the match whole.
             (Sender::Nobody | Sender::Machine { .. }, Reached::Local(_)) => Ok(None),
         }
     }
@@ -262,23 +256,20 @@ impl SessionControl {
     }
 }
 
-/// This machine, `this`, as the starter of a session on `machine`, whose
-/// daemon named `features` in its hello, via the outside agent's holder
-/// `via`: refused for a machine whose rho would not take it, which would
-/// open the session as started by nobody.
-fn machine_starter(
-    this: DaemonId,
-    via: &str,
+/// Refuses a session this machine itself starts on `machine`, whose daemon
+/// named `features` in its hello, unless its rho takes such a starter: an
+/// earlier one would open the session as started by nobody.
+fn takes_machine_starters(
     machine: &DaemonIdentity,
     features: &BTreeSet<DaemonFeature>,
-) -> Result<MachineStarter, ControlError> {
-    if !features.contains(&DaemonFeature::MachineStarter) {
-        return Err(ControlError::Invalid(format!(
-            "update rho on {} to start sessions there from outside a session",
-            machine.name
-        )));
+) -> Result<(), ControlError> {
+    if features.contains(&DaemonFeature::MachineStarter) {
+        return Ok(());
     }
-    Ok(MachineStarter::new(this, Some(via.to_owned())))
+    Err(ControlError::Invalid(format!(
+        "update rho on {} to start sessions there from outside a session",
+        machine.name
+    )))
 }
 
 /// The model `wanted` names among `offered`, the models the session's

@@ -214,7 +214,8 @@ impl RemoteChildren {
                         child.cwd,
                         child.updated_at,
                     )
-                    .heard(child.title, child.state, child.detached_since),
+                    .heard(child.title, child.state)
+                    .detached_since(child.detached_since),
                 ),
                 ChildStarter::Session { .. } | ChildStarter::Holder { .. } => {}
             }

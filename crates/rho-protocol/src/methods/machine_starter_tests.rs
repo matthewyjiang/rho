@@ -62,11 +62,8 @@ fn a_new_session_names_the_machine_that_started_it() {
 fn a_session_list_names_the_holder_of_a_session_started_elsewhere() {
     let address = SessionAddress::new(node0(), SessionId::new("s1"));
     let listed = SessionListDetailedResponse::new(Vec::new(), None).with_remote_by_holder(vec![
-        HolderRemoteSession::new(address.clone(), "workstation", "grok", "/w".into(), 7).heard(
-            Some("Fix it".to_owned()),
-            Some(JobState::Running),
-            None,
-        ),
+        HolderRemoteSession::new(address.clone(), "workstation", "grok", "/w".into(), 7)
+            .heard(Some("Fix it".to_owned()), Some(JobState::Running)),
     ]);
     let wire = json!({
         "sessions": [],

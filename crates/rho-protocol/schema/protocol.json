@@ -9911,7 +9911,7 @@
       "type": "object"
     },
     "MachineStarter": {
-      "description": "A linked machine that started a session through session control with no\nsession of its own there, as an outside agent's call did: \"node0, via\nGrok Bot\". The session runs held to what this machine lets that machine\ndo, as one a session of it started does, with no session to tell how\nits turns end: its starter learns that by waiting on it.",
+      "description": "A linked machine that started a session through session control with no\nsession of its own there, as an outside agent's call did: \"node0, via\ngrok\". The session runs held to what this machine lets that machine\ndo, as one a session of it started does, with no session to tell how\nits turns end: its starter learns that by waiting on it.",
       "properties": {
         "machine": {
           "$ref": "#/$defs/DaemonId",

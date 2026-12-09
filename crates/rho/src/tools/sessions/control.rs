@@ -203,7 +203,13 @@ pub(super) async fn prepare<'a>(
 /// name, held by an outside agent with no session, as a call of
 /// `rho mcp serve` through the daemon is. Set only by the mesh tests, which
 /// so start sessions on another machine as an outside agent does, and
-/// which cannot name this constant.
+/// which cannot name this constant. The caller keeps the session's scope,
+/// which reaches any folder: a token's own reaches only its folders, which
+/// no other machine takes (`session_control::router`), until a token names
+/// the machines it reaches.
+//
+// Goes once `rho mcp serve` runs session control in the daemon: the mesh
+// tests then call as a token through it.
 #[cfg(debug_assertions)]
 const OUTSIDE_AGENT_VARIABLE: &str = "RHO_TEST_SESSIONS_TOOL_TOKEN";
 

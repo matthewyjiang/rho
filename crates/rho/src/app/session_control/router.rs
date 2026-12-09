@@ -134,8 +134,9 @@ pub(super) enum Sender {
     /// Another machine's, with no calling session but an outside agent's
     /// holder, an MCP server token, here: the other machine takes it as
     /// this machine's, via the token, so it may start sessions there
-    /// (`rho_protocol::MachineStarter`).
-    Machine { via: String },
+    /// (`rho_protocol::MachineStarter`). Only a linked machine's daemon is
+    /// a [`Reached::Peer`], so only it gets this.
+    Machine { holder: String },
     /// Another machine's, with no calling session and no holder to name:
     /// the other machine takes it as this machine's, and refuses it a
     /// start.
@@ -189,8 +190,8 @@ impl Reached<'_> {
         }
     }
 
-    /// The calling session, as this daemon takes it as the sender of a
-    /// prompt or steer.
+    /// Who `caller` is, as this daemon takes the sender of a `new`, prompt
+    /// or steer.
     pub(super) fn sender(&self, caller: &Caller) -> Sender {
         match (self, &caller.session) {
             (Self::Local(_), session) => Sender::Here(session.clone()),
@@ -199,7 +200,9 @@ impl Reached<'_> {
                 session.clone(),
             )),
             (Self::Peer { .. }, None) => match &caller.grant.holder {
-                Holder::Token(name) => Sender::Machine { via: name.clone() },
+                Holder::Token(name) => Sender::Machine {
+                    holder: name.clone(),
+                },
                 Holder::Local | Holder::Session(_) => Sender::Nobody,
             },
         }
