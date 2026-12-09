@@ -229,7 +229,7 @@ pub(super) struct JobRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_removed_at: Option<String>,
     /// Whether the daemon's restart in place interrupted this session job's
-    /// last turn, one that [`TurnRecord::continues_after_restart`], which
+    /// last turn, one that began and [`TurnRecord::continues_after_restart`], which
     /// the restarted daemon then continues (see
     /// `sessions/restart_resume.rs`). Only that interruption sets it; the
     /// job's next transition clears it, and so does every daemon start,
@@ -332,7 +332,8 @@ pub(super) struct TurnRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) key_digest: Option<KeyDigest>,
     /// Whether the turn began, as its prompt's request was answered (see
-    /// `sessions::turn::PromptStart`). A turn that did not begin ran
+    /// `sessions::turn::PromptStart`), or, for a turn that continues one a
+    /// restart interrupted, as it started. A turn that did not begin ran
     /// nothing, so a prompt sent again with its key starts a turn.
     #[serde(default)]
     pub(super) began: bool,

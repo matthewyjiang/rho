@@ -199,10 +199,15 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         }),
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone())
     };
-    let running_session = |session: &rho_sdk::SessionId| session_running(true, true, session);
-    let running_not_continued =
-        |session: &rho_sdk::SessionId| session_running(true, false, session);
-    let not_begun = |session: &rho_sdk::SessionId| session_running(false, true, session);
+    let running_session = |session: &rho_sdk::SessionId| {
+        session_running(/*began*/ true, /*continues*/ true, session)
+    };
+    let running_not_continued = |session: &rho_sdk::SessionId| {
+        session_running(/*began*/ true, /*continues*/ false, session)
+    };
+    let not_begun = |session: &rho_sdk::SessionId| {
+        session_running(/*began*/ false, /*continues*/ true, session)
+    };
     let running_subagent = |session: &rho_sdk::SessionId| JobRecord {
         state: JobState::Running,
         ..JobRecord::new_subagent(
