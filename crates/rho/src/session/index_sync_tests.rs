@@ -491,8 +491,10 @@ fn creating_a_session_indexes_its_agent_and_starter() {
 // Covers: the agent and starter a listing reports are the header's, whoever
 // wrote the row last: this Rho after an `/agent:` rebind; an older Rho,
 // which writes rows without the `agent_starter` column, so its update leaves
-// the column at an earlier stamp and its insert leaves it unset; or nobody,
-// once the index is lost and rebuilt from the files.
+// the column at an earlier stamp and its insert leaves it unset; one that
+// wrote the column without what a handoff moved the session to, even at the
+// file's own stamp; or nobody, once the index is lost and rebuilt from the
+// files.
 // Owner: session index reconciliation
 #[test]
 fn listed_agent_and_starter_follow_the_header() {
@@ -521,6 +523,20 @@ fn listed_agent_and_starter_follow_the_header() {
         .unwrap();
 
     let mut listings = vec![("rebind", listed_agents_and_starters(root.path(), &cwd))];
+    let current: String = connection
+        .lock()
+        .unwrap()
+        .query_row("select agent_starter from sessions", [], |row| row.get(0))
+        .unwrap();
+    let mut without_handoff: serde_json::Value = serde_json::from_str(&current).unwrap();
+    let column = without_handoff.as_object_mut().unwrap();
+    column.remove("reads_handoff");
+    column.insert("agent".to_owned(), "stale".into());
+    set_column(Some(without_handoff.to_string()));
+    listings.push((
+        "older build at the file's stamp",
+        listed_agents_and_starters(root.path(), &cwd),
+    ));
     set_column(before_rebind);
     listings.push((
         "older update",
@@ -541,8 +557,14 @@ fn listed_agent_and_starter_follow_the_header() {
     let header = vec![(Some("reviewer".to_owned()), Some("lead".to_owned()))];
     assert_eq!(
         listings,
-        ["rebind", "older update", "older insert", "lost index"]
-            .map(|writer| (writer, header.clone()))
+        [
+            "rebind",
+            "older build at the file's stamp",
+            "older update",
+            "older insert",
+            "lost index",
+        ]
+        .map(|writer| (writer, header.clone()))
     );
 }
 
@@ -731,6 +753,7 @@ fn test_index_record(id: &str, path: &str, first_user: &str) -> SessionIndexReco
             origin: None,
             agent: None,
             started_by: None,
+            handed_off_to: None,
             mark: None,
         },
         file_size: Some(10),

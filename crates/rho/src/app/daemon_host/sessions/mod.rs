@@ -79,6 +79,7 @@ mod acp_steer;
 mod acp_tools;
 mod acp_turns;
 mod agent_activity;
+mod agent_fit;
 mod answer;
 mod answer_question;
 mod attach;
@@ -144,6 +145,7 @@ mod remote_notices;
 mod reopen;
 mod restart_notice;
 mod restart_resume;
+mod runtime_switch;
 mod search;
 mod secret_answer;
 mod self_questions;
@@ -221,6 +223,9 @@ pub(super) struct Sessions {
     settings: Arc<ConfigStore>,
     /// Cancelled once the daemon starts stopping ([`Self::begin_stop`]).
     stopping: CancellationToken,
+    /// What the stop tells the clients it detaches, set before `stopping`
+    /// is cancelled.
+    stop_told: std::sync::OnceLock<rho_protocol::DetachReason>,
     /// Read-held from each idle unload decision through its teardown, and
     /// through each delete; the stop write-locks it to wait for them.
     unloading: tokio::sync::RwLock<()>,
@@ -723,6 +728,7 @@ impl Sessions {
             loaded: Mutex::default(),
             reopening: ReopenLocks::default(),
             stopping,
+            stop_told: std::sync::OnceLock::new(),
             unloading: tokio::sync::RwLock::new(()),
             rho_home: rho_home.to_path_buf(),
             wakes: WakeDir::in_home(rho_home),

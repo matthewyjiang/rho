@@ -96,6 +96,16 @@ pub(super) enum Opener {
     SessionControl,
 }
 
+impl Opener {
+    /// Who opens a session under `grant`.
+    pub(super) fn of(grant: &crate::caller_context::CallerContext) -> Self {
+        match grant.is_root() {
+            true => Self::Person,
+            false => Self::SessionControl,
+        }
+    }
+}
+
 /// Opens what runs the turns of the session `opening` names, which `agent`,
 /// on an external runtime, runs, as `opener` opens it, serving the agent
 /// the tools `tools` sets up: a new session's file is written now. A mode
@@ -107,7 +117,7 @@ pub(super) fn open(
     opener: Opener,
     tools: ToolsSetup<'_>,
 ) -> anyhow::Result<AcpTurns> {
-    let agent = agent.attended_as(attendance(&opening, opener)?);
+    let agent = agent.attended_as(attendance(opening.starter()?.is_some(), opener));
     let workspace = opening.cwd().to_path_buf();
     let mut turns = match opening {
         Opening::New { started_by, .. } => {
@@ -138,15 +148,16 @@ pub(super) fn open(
     Ok(turns)
 }
 
-/// Whether a person attends the session `opening` opens, as `opener` opens
-/// it: one a person opens that no session started, now or when it was
-/// saved. Its agent asks that person what its policy leaves to one; nobody
-/// answers in a session an agent started or opened.
-fn attendance(opening: &Opening, opener: Opener) -> anyhow::Result<Attendance> {
-    Ok(match (opener, opening.starter()?.is_some()) {
+/// Whether a person attends a session `opener` opens, which another
+/// session started (`started`) or not: one a person opens that no session
+/// started, now or when it was saved. Its agent asks that person what its
+/// policy leaves to one; nobody answers in a session an agent started or
+/// opened.
+pub(super) fn attendance(started: bool, opener: Opener) -> Attendance {
+    match (opener, started) {
         (Opener::Person, false) => Attendance::Attended,
         (Opener::Person, true) | (Opener::SessionControl, _) => Attendance::Unattended,
-    })
+    }
 }
 
 /// A loaded session an agent on an external runtime runs.

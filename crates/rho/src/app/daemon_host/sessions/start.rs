@@ -22,7 +22,7 @@ use super::{
         subagents::TurnBudget,
         wire::state_event,
     },
-    being_deleted, ended_early,
+    ended_early,
     engine::Engine,
     grant, marks, mode_cap,
     peer_hops::Tally,
@@ -202,6 +202,11 @@ impl Sessions {
                         let sent_again = key
                             .as_ref()
                             .is_some_and(|key| turn.keys.sent_with(&session.id, key).is_some());
+                        // A turn the daemon starts may still queue behind
+                        // a switch, which refuses to move past it.
+                        if !sent_again {
+                            Hold::admits_prompt(turn.hold)?;
+                        }
                         let tally = if sent_again {
                             Tally::Untracked
                         } else {
@@ -330,12 +335,9 @@ impl Sessions {
         key: Option<IdempotencyKey>,
         limit: Option<TurnLimit>,
     ) -> Result<Entered, RpcError> {
-        match turn.hold {
-            // The turn queues on the runtime behind the changes, so they
-            // apply first, the prompt waiting for them.
-            Some(Hold::Configuring(_)) | None => {}
-            Some(Hold::Deleting) => return Err(being_deleted()),
-        }
+        // The turn queues on the runtime behind the changes, so they apply
+        // first, the prompt waiting for them; not behind a switch under way.
+        Hold::admits_turn(turn.hold)?;
         // Before anything of the session changes: its job, its feed, and
         // the clients attached to it stay as they were.
         if let Some(mismatch) = session.environment.trust_mismatch(&with.environment) {

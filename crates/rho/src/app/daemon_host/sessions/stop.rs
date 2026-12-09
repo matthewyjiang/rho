@@ -32,6 +32,7 @@ impl Sessions {
         // Under the lock `add` checks `stopping` under, so no session is
         // added after this with its feed open.
         let loaded = self.loaded();
+        let told = *self.stop_told.get_or_init(|| told);
         self.stopping.cancel();
         for session in loaded.values() {
             session.feed.close(told);

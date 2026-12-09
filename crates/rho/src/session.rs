@@ -114,6 +114,10 @@ pub struct SessionSummary {
     /// The session that started this one through session control, by id:
     /// see `SessionProvenance::started_by`.
     pub started_by: Option<String>,
+    /// The agent runtime the latest handoff on the active branch moved the
+    /// session's turns to, which runs them in place of what [`Self::agent`]
+    /// runs; `None` when no handoff there moved them to one.
+    pub(crate) handed_off_to: Option<crate::agent::AgentRuntime>,
     /// How a person has marked the session, if they have. Kept in the
     /// index alone: a summary read from the transcript has none.
     pub(crate) mark: Option<SessionMark>,

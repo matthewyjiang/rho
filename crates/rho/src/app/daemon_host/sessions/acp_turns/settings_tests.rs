@@ -68,3 +68,37 @@ fn a_reopened_session_runs_in_its_kept_or_handed_off_mode() {
         assert_eq!(agent.permission_mode(), expected, "{name}");
     }
 }
+
+// Covers: a handoff readies the agent's folder from scratch: what an agent
+// that ran there before left (its conversation's status, its journal, its
+// mode, its choices for the sessions it starts) goes, and the mode the
+// handoff settled on is what a reopen reads.
+// Owner: daemon sessions on an external runtime (folder settings).
+#[test]
+fn a_handoff_leaves_the_agents_folder_with_only_its_settled_mode() {
+    let cwd = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut earlier = claude_code(cwd.path());
+    earlier.set_permission_mode(PermissionMode::Bypass).unwrap();
+    write(folder.path(), &earlier).unwrap();
+    for left in ["result.json", "attach.jsonl", "started_sessions.json"] {
+        std::fs::write(folder.path().join(left), "{}").unwrap();
+    }
+    let mut agent = claude_code(cwd.path());
+    agent.set_permission_mode(PermissionMode::Plan).unwrap();
+
+    super::reset(folder.path(), &agent).unwrap();
+
+    let mut left: Vec<_> = std::fs::read_dir(folder.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(
+        (left, super::kept_permission_mode(folder.path())),
+        (
+            vec![super::AGENT_SETTINGS_FILE.to_owned()],
+            Some(rho_protocol::PermissionMode::Plan)
+        )
+    );
+}

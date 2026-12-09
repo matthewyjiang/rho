@@ -21,6 +21,15 @@ pub(super) fn being_deleted() -> RpcError {
     RpcError::new(ErrorCode::SessionBusy, "the session is being deleted")
 }
 
+/// The error a prompt or change answers while a switch to another runtime
+/// is queued or under way: the session it would reach is going away.
+pub(super) fn switching() -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionBusy,
+        "the session is switching to another runtime; send it again once it has",
+    )
+}
+
 pub(super) fn stopping() -> RpcError {
     RpcError::new(ErrorCode::DaemonStopping, "the daemon is stopping")
 }

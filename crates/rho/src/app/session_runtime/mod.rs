@@ -393,6 +393,11 @@ impl SessionRuntime {
         self.storage.persistence()
     }
 
+    /// The session's file, once it is saved.
+    pub(crate) fn saved_file(&self) -> Option<&crate::session::Session> {
+        self.storage.file()
+    }
+
     /// Whether the session has saved its file yet: a new session saves it
     /// with its first prompt.
     pub(crate) fn is_saved(&self) -> bool {

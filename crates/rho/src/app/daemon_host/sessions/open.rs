@@ -49,6 +49,7 @@ use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
     acp_background, acp_tools,
     acp_turns::{self, Opener},
+    agent_fit,
     budget::ModelSlot,
     engine::Engine,
     open_failed::{open_failed, NotForSessions},
@@ -63,7 +64,8 @@ use crate::{
     },
     app::{
         agent_binding::{
-            root_host_tools, AgentBinder, AgentInvocation, AgentRole, BoundAgent, LaunchTools,
+            root_host_tools, AgentBinder, AgentInvocation, AgentRole, BoundAgent, ExternalAgent,
+            LaunchTools,
         },
         agent_reopen::{self, Instructions},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
@@ -84,7 +86,7 @@ use crate::{
     browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
-    session::{SavedAgent, SavedRoot, Session as StoredSession, SessionPersistence},
+    session::{SavedAgent, SavedRoot, Session as StoredSession},
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
@@ -416,10 +418,7 @@ pub(super) async fn open_session(
         Opening::Fork(parent) => Base::Forked(parent),
     };
     let setup = Setup::resolve(&with.setup, opening.cwd(), base)?;
-    let opener = match with.grant.is_root() {
-        true => Opener::Person,
-        false => Opener::SessionControl,
-    };
+    let opener = Opener::of(&with.grant);
     let sign_in = match with.setup.sign_in {
         rho_protocol::SignIn::Required => SignIn::Required,
         rho_protocol::SignIn::Later => SignIn::Optional,
@@ -530,6 +529,7 @@ async fn open_runtime(
     };
     let cwd = &opening.cwd().to_path_buf();
     let config_path = settings.agent_path().to_path_buf();
+    let rho_only = agent_fit::RhoOnly::of(&setup);
     let Setup {
         left_out,
         host_prompt,
@@ -607,30 +607,11 @@ async fn open_runtime(
     // none of what Rho's loop builds below.
     let agent = match agent.into_external() {
         Ok(external) => {
-            // What Rho's loop alone takes, refused rather than left unused.
-            let refused =
-                |what: &str| anyhow::anyhow!("an agent of another runtime takes no {what}");
             let (Some(opener), Some(services)) = (opener, services) else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
             };
-            // Its agent keeps its own tools and instructions, which a client
-            // that leaves Rho's out must not get instead.
-            if left_out != crate::app::session_runtime::LeftOut::default() {
-                return Err(refused("leaving out tools, subagents or the system prompt"));
-            }
-            if !added_dirs.as_slice().is_empty() {
-                return Err(refused("added directories"));
-            }
-            if !host_mcp.is_empty() {
-                return Err(refused("MCP servers of its client's"));
-            }
-            if host_prompt.is_some() {
-                return Err(refused("system prompt of its client's"));
-            }
-            if let SessionPersistence::Ephemeral = persistence {
-                return Err(refused(
-                    "unsaved session: it keeps its conversation between turns",
-                ));
+            if let Some(refused) = rho_only.refusal() {
+                anyhow::bail!("{refused}");
             }
             // Rho's tools the agent is served, from what the session's
             // config leaves it, as a Rho session's are. The daemon wakes it
@@ -896,6 +877,25 @@ fn bind_saved_agent(
         },
     };
     bind_agent(cwd, config, wanted, available_tools, environment)
+}
+
+/// The session agent of `runtime`, an agent's runtime, bound for a session
+/// in `cwd` under `config`, as a session it runs reopens as it (see
+/// [`bind_saved_agent`]): what a switch to `runtime` checks the session
+/// against. Blocking.
+pub(super) fn bind_session_agent(
+    cwd: &Path,
+    config: &Config,
+    runtime: AgentRuntime,
+    environment: &SessionEnvironment,
+) -> anyhow::Result<ExternalAgent> {
+    let id = runtime
+        .session_agent()
+        .ok_or_else(|| anyhow::anyhow!("rho's own loop runs no session agent"))?;
+    let tools = root_host_tools(config, LaunchTools::All);
+    bind_agent(cwd, config, Wanted::Current(id), tools, environment)?
+        .into_external()
+        .map_err(|_| anyhow::anyhow!("{} runs on rho's own loop", runtime.display_name()))
 }
 
 /// Which definition of an agent a daemon session's root binds.

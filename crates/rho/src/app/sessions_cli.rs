@@ -457,6 +457,7 @@ mod tests {
             origin: None,
             agent: None,
             started_by: None,
+            handed_off_to: None,
             mark: None,
         };
         assert!(session_matches(&session, "aaaa"));
