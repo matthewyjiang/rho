@@ -48,7 +48,7 @@ fn about(taken: &(u64, Vec<super::Kept>)) -> (u64, Vec<String>) {
 // restart here: one sent again, as after a dropped answer or the sender's
 // restart, is answered as taken and kept no second time; a delivered
 // notice is kept no more; and once the two machines are unlinked, the
-// sender's notices, numbered from 1 again, are kept anew.
+// sender's notices are kept anew whatever their numbers, even from 1.
 // Owner: mesh::received.
 #[test]
 fn a_notice_sent_again_is_kept_once_across_a_restart() {
@@ -112,8 +112,8 @@ fn a_notice_is_kept_only_for_a_session_that_asked_its_turn() {
 }
 
 // Covers: reading the links forgets a machine no longer linked, as an
-// unlink this daemon never got to forget, so its notices, numbered from 1
-// again once the two link again, are kept anew; a linked machine's
+// unlink this daemon never got to forget, so its notices are kept anew,
+// whatever their numbers, once the two link again; a linked machine's
 // numbers stay.
 // Owner: mesh::received.
 #[test]
