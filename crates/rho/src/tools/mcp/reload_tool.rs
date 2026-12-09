@@ -123,9 +123,10 @@ fn reloaded_text(
             match secret_asks {
                 SessionSecretAsks::Available => {
                     "A server that needs a secret starts once it is stored: ask the user for it \
-                     with request_secret (call it through codemode) as any variable VAR, store \
-                     it under the server's secret name in the same turn with \
-                     `printf %s \"$VAR\" | rho mcp secret set <server> <NAME>`, then call \
+                     with request_secret (call it through codemode) as any variable VAR, giving \
+                     a reason that names the server and says the value will be stored for it; in \
+                     the same turn, store it under the server's secret name with \
+                     `printf %s \"$VAR\" | rho mcp secret set <server> <NAME>`; then call \
                      mcp_reload again."
                 }
                 SessionSecretAsks::Unavailable => {
