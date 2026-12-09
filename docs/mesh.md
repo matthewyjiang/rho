@@ -165,7 +165,7 @@ Each machine lists the other as:
 
 - **online**, with the round trip of the last ping, taken every 30 seconds;
 - **connecting**, until the two first connect since the daemon started, the two linked or the other's bridge changed, or a try fails;
-- **asleep since …**, when it said it was going to sleep, as Rho does on Linux and macOS just before the machine sleeps, or **rho stopped there since …**, when its daemon said it was stopping;
+- **asleep since …**, from when it said it was going to sleep, as Rho does on Linux and macOS just before the machine sleeps, or **rho stopped there since …**, when its daemon said it was stopping, until the two connect again;
 - **unreachable since …**, when it went quiet without saying why: its bridge stopped, it crashed or lost power, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went quiet shows unreachable within about 90 seconds;
 - **needs update**, when the other's Rho can't keep a link with this one; linking with a machine whose Rho can't tell this one how its sessions' turns end is refused the same way, with "update rho on mac";
 - **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.

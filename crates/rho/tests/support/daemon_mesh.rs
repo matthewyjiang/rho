@@ -6,20 +6,31 @@
 //! keeping their link up.
 
 use pretty_assertions::assert_eq;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use rho_protocol::{
     methods::{
-        DeviceList, DevicePair, JobList, MeshGrantGet, MeshGrantSet, MeshLink, MeshLinkCode,
-        MeshList, MeshUnlink, SessionConfigure, SessionNew, Status,
+        DeviceList, DevicePair, JobList, MeshAway, MeshGrantGet, MeshGrantSet, MeshLink,
+        MeshLinkCode, MeshList, MeshUnlink, SessionConfigure, SessionNew, Status,
     },
     AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
     DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkOpener, LinkState,
-    LinkedMachine, MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams,
-    MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode, SessionChange,
+    LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantSetParams, MeshLinkCodeParams,
+    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PermissionMode, SessionChange,
     SessionConfigureParams, SessionId, SessionNewParams, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    task::{JoinHandle, JoinSet},
+};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::{
@@ -70,6 +81,25 @@ impl Machine {
             .await
             .unwrap();
         assert!(stopped.success(), "rho daemon stop");
+    }
+
+    /// What its daemon logged of its last goodbye: the machines that
+    /// answered it, and those that did not, each list as logged.
+    fn goodbye(&self) -> (String, String) {
+        let log = self.sandbox.isolated.daemon_log();
+        let line = log
+            .lines()
+            .rev()
+            .find(|line| line.contains(" unconfirmed="))
+            .unwrap_or_else(|| panic!("no goodbye in the daemon log:\n{log}"));
+        let field = |name: &str| {
+            line.split(&format!(" {name}="))
+                .nth(1)
+                .and_then(|rest| rest.split(' ').next())
+                .unwrap_or_else(|| panic!("no {name} in {line:?}"))
+                .to_owned()
+        };
+        (field("heard"), field("unconfirmed"))
     }
 
     /// Waits until the machine lists one linked machine for which `ready`
@@ -169,6 +199,67 @@ impl Machines {
             .request::<MeshGrantSet>(&MeshGrantSetParams::new(&self.here.identity().name, grant))
             .await
             .unwrap();
+    }
+}
+
+/// A loopback TCP relay to a bridge that, once muted, drops everything the
+/// bridge sends back while keeping each connection open, as a network
+/// that went down under a machine going to sleep just after its goodbye
+/// left. Stops relaying when dropped.
+struct Relay {
+    address: String,
+    mute: Arc<AtomicBool>,
+    accepting: JoinHandle<()>,
+}
+
+impl Relay {
+    async fn to(upstream: &str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let mute = Arc::new(AtomicBool::new(false));
+        let upstream = upstream.to_owned();
+        let muted = Arc::clone(&mute);
+        let accepting = tokio::spawn(async move {
+            // Dropped with this task, which ends every connection.
+            let mut connections = JoinSet::new();
+            while let Ok((client, _)) = listener.accept().await {
+                let upstream = TcpStream::connect(&upstream).await.unwrap();
+                let (mut client_read, mut client_write) = client.into_split();
+                let (mut upstream_read, mut upstream_write) = upstream.into_split();
+                connections.spawn(async move {
+                    let _ = tokio::io::copy(&mut client_read, &mut upstream_write).await;
+                    let _ = upstream_write.shutdown().await;
+                });
+                let muted = Arc::clone(&muted);
+                connections.spawn(async move {
+                    let mut buffer = vec![0; 64 * 1024];
+                    while let Ok(read @ 1..) = upstream_read.read(&mut buffer).await {
+                        if !muted.load(Ordering::SeqCst)
+                            && client_write.write_all(&buffer[..read]).await.is_err()
+                        {
+                            return;
+                        }
+                    }
+                    let _ = client_write.shutdown().await;
+                });
+            }
+        });
+        Self {
+            address,
+            mute,
+            accepting,
+        }
+    }
+
+    /// Drops what the bridge sends from now on.
+    fn mute(&self) {
+        self.mute.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.accepting.abort();
     }
 }
 
@@ -546,7 +637,9 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // `there`, which can't dial `here`, on the reverse channel `here` opened
 // at its `/peer`. Each lists the other online, saying who opened it. A
 // grant `there` lowers reaches `here`'s mirror over `there`'s connection.
-// When `here`'s daemon stops, it says goodbye first, and `there` lists it
+// When `here` says it is going to sleep, `there` lists it asleep at once,
+// though their connection is still up. When `here`'s daemon stops, it says
+// goodbye first, which `there` answers in time, and `there` lists it
 // stopped rather than unreachable; once it starts again, it dials, and the
 // two are online again. When it dies without a word, `there` lists it
 // unreachable.
@@ -573,6 +666,27 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
         .await;
     assert!(mirrored.may_there_reported_at >= Some(mirrored.linked_at));
 
+    // As `here`'s daemon does once its machine is about to sleep, over a
+    // second connection with its link's token, which `there` takes as
+    // `here`'s, as it is.
+    let (as_here, _) =
+        connect_over_bridge(&machines.address, &machines.here.dial_token(), "here").await;
+    as_here
+        .request::<MeshAway>(&MeshAwayParams::new(AwayReason::Sleep))
+        .await
+        .unwrap();
+    let [going] = machines.there.list().await.try_into().unwrap();
+    assert!(
+        matches!(
+            going.state,
+            LinkState::Asleep {
+                reason: AwayReason::Sleep,
+                ..
+            }
+        ),
+        "{going:?}"
+    );
+
     machines.here.stop().await;
     machines
         .there
@@ -586,6 +700,10 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
             )
         })
         .await;
+    assert_eq!(
+        machines.here.goodbye(),
+        (format!("{:?}", [&on_here.name]), "[]".to_owned())
+    );
     machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
     machines.here.wait_for("here online again", online).await;
     machines.there.wait_for("there online again", online).await;
@@ -606,4 +724,45 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
             matches!(machine.state, LinkState::Unreachable { .. })
         })
         .await;
+}
+
+// Covers: a goodbye whose answer is lost, as to a network that went down
+// as the machine went to sleep just after the goodbye left, is logged as
+// unanswered by that machine, not as unheard, and the far machine, which
+// heard it, lists the machine stopped.
+// Owner: daemon mesh link supervisor, through two real daemons and a
+// bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goodbye_whose_answer_is_lost_is_logged_unanswered() {
+    let machines = Machines::start().await;
+    let relay = Relay::to(&machines.address).await;
+    let link = machines.link_code().await;
+    let through_relay = CodePairing::new(
+        format!("ws://{}/ws", relay.address).parse().unwrap(),
+        link.code,
+        link.name,
+    )
+    .for_link(machines.there.identity().id);
+    machines.link(&through_relay).await.unwrap();
+    let on_here = machines.here.wait_for("here online", online).await;
+    machines.there.wait_for("there online", online).await;
+
+    relay.mute();
+    machines.here.stop().await;
+    machines
+        .there
+        .wait_for("here stopped", |machine| {
+            matches!(
+                machine.state,
+                LinkState::Asleep {
+                    reason: AwayReason::Stopping,
+                    ..
+                }
+            )
+        })
+        .await;
+    assert_eq!(
+        machines.here.goodbye(),
+        ("[]".to_owned(), format!("{:?}", [&on_here.name]))
+    );
 }

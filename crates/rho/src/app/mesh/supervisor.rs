@@ -36,9 +36,10 @@
 //!   (`Received::keep_only`), and the daemon hears it is gone ([`Gone`]).
 //! - Before this machine sleeps or its daemon stops, it says goodbye to
 //!   each machine it is connected to ([`Links::say_away`]), which then shows
-//!   it asleep, not unreachable, once their connection ends. How each
-//!   connection crosses the network is read from the overlay between the
-//!   two ([`paths`]).
+//!   it asleep, not unreachable, at once: their connection may last until
+//!   the machine sleeps, and a new one clears it. How each connection
+//!   crosses the network is read from the overlay between the two
+//!   ([`paths`]).
 //!
 //! The links are read from their store every [`STORE_POLL`], as the bridge
 //! finishes a link in its own process, and at once when this daemon changes
@@ -54,10 +55,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{MeshAway, MeshGrantReport, MeshPing, MeshUnlinked, Method},
+    methods::{MeshGrantReport, MeshPing, MeshUnlinked, Method},
     AwayReason, BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity,
-    LinkGrant, LinkOpener, LinkPath, LinkState, MeshAwayParams, MeshGrantReportParams,
-    MeshPingParams, MeshUnlinkedParams,
+    LinkGrant, LinkOpener, LinkPath, LinkState, MeshGrantReportParams, MeshPingParams,
+    MeshUnlinkedParams,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -128,13 +129,6 @@ const TELL_TIMEOUT: Duration = Duration::from_secs(10);
 // one the lower id opened that this side took for dead, closes within a
 // round trip, and would otherwise be dialed again every MIN_BACKOFF.
 const MIN_HELD: Duration = PING_INTERVAL;
-
-/// The longest a goodbye waits for the machines it goes to, all at once.
-//
-// The machine waits on it to sleep, which logind holds off for at most its
-// InhibitDelayMaxSec, 5 s by default; the far daemon answers at once, so it
-// takes a relayed round trip, a few hundred milliseconds.
-const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Reads the links from the store they are kept in. Blocking.
 pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<LinkSet> + Send + Sync>;
@@ -241,8 +235,8 @@ struct Live {
     dialer: DaemonId,
     since: u64,
     rtt_ms: Option<u64>,
-    /// When it said it was going away, and why: it is asleep once this
-    /// connection ends.
+    /// When it said it was going away, and why: it shows asleep from then
+    /// on, and stays asleep once this connection ends.
     away: Option<(u64, AwayReason)>,
     /// Ends the connection, every part of it.
     close: CancellationToken,
@@ -407,10 +401,13 @@ impl Links {
             return Err(LinkUnavailable::NotLinked(machine.clone()));
         };
         match &peer.conn {
-            Conn::Live(live) => Ok(PeerLink {
-                client: Arc::clone(&live.client),
-                routes: Arc::clone(&live.routes),
-            }),
+            Conn::Live(live) => match live.going() {
+                None => Ok(PeerLink {
+                    client: Arc::clone(&live.client),
+                    routes: Arc::clone(&live.routes),
+                }),
+                Some(down) => Err(down.unavailable(peer.identity.name.clone())),
+            },
             Conn::Down(Down::Connecting) if peer.dial.is_none() => {
                 Err(LinkUnavailable::NotDialed {
                     machine: peer.identity.name.clone(),
@@ -475,13 +472,16 @@ impl Links {
             };
         };
         let (state, opened_by) = match &peer.conn {
-            Conn::Live(live) => (
-                LinkState::Online {
-                    since: live.since,
-                    rtt_ms: live.rtt_ms,
-                },
-                Some(live.opened_by),
-            ),
+            Conn::Live(live) => match live.going() {
+                None => (
+                    LinkState::Online {
+                        since: live.since,
+                        rtt_ms: live.rtt_ms,
+                    },
+                    Some(live.opened_by),
+                ),
+                Some(down) => (down.state(), None),
+            },
             Conn::Down(down) => (down.state(), None),
         };
         LinkView {
@@ -489,41 +489,6 @@ impl Links {
             opened_by,
             last_seen: peer.last_seen,
             path: peer.path,
-        }
-    }
-
-    /// Notes that linked machine `machine`, over its live connection, said
-    /// it is going away, as `reason` says: it shows asleep once that
-    /// connection ends.
-    pub(crate) fn note_away(&self, machine: &DaemonId, reason: AwayReason) {
-        let mut peers = self.peers();
-        if let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn) {
-            live.away = Some((unix_now(), reason));
-        }
-    }
-
-    /// Says goodbye, as `reason` says, to every linked machine connected
-    /// now, all at once, waiting at most [`AWAY_TIMEOUT`] in all.
-    pub(crate) async fn say_away(&self, reason: AwayReason) {
-        let clients: Vec<Arc<Client>> = self
-            .peers()
-            .by_id
-            .values()
-            .filter_map(|peer| match &peer.conn {
-                Conn::Live(live) => Some(Arc::clone(&live.client)),
-                Conn::Down(_) => None,
-            })
-            .collect();
-        let params = MeshAwayParams::new(reason);
-        let told = futures_util::future::join_all(
-            clients
-                .iter()
-                .map(|client| client.request::<MeshAway>(&params)),
-        );
-        if tokio::time::timeout(AWAY_TIMEOUT, told).await.is_err() {
-            tracing::info!(
-                "not every linked machine heard this one go away within AWAY_TIMEOUT ({AWAY_TIMEOUT:?})"
-            );
         }
     }
 
@@ -783,14 +748,11 @@ impl Links {
         let Some(peer) = peers.by_id.get_mut(id) else {
             return;
         };
-        let away = match &peer.conn {
-            Conn::Live(live) if live.id == live_id => live.away,
+        let going = match &peer.conn {
+            Conn::Live(live) if live.id == live_id => live.going(),
             Conn::Live(_) | Conn::Down(_) => return,
         };
-        let down = match away {
-            Some((since, reason)) => Down::Asleep { since, reason },
-            None => Down::Unreachable { since: unix_now() },
-        };
+        let down = going.unwrap_or_else(|| Down::Unreachable { since: unix_now() });
         tracing::info!(machine = %peer.identity.name, daemon = %id, ?down, "linked machine offline");
         peer.set(Conn::Down(down));
     }
@@ -987,6 +949,7 @@ impl Down {
     }
 }
 
+mod away;
 mod paths;
 
 #[cfg(test)]
