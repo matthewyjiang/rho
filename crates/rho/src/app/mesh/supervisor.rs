@@ -67,6 +67,7 @@ use tokio::{
     task::AbortHandle,
 };
 
+use self::away::Away;
 use super::{
     dial::{self, DialFailed, Opened},
     identity::ThisMachine,
@@ -205,14 +206,16 @@ enum Conn {
     Down(Down),
 }
 
-/// How a linked machine is while the two keep no connection.
+/// How a linked machine is while the two keep no connection it may use:
+/// none at all, or one whose machine said it is going away
+/// ([`Conn::usable`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Down {
     /// The two have not connected since this daemon started or the link's
     /// bridge changed, and no dial has failed since.
     Connecting,
-    /// Said at `since` it was going away, as `reason` says, and quiet
-    /// since.
+    /// Said at `since` it was going away, as `reason` says: quiet since,
+    /// or about to be, over a connection that lasts until it goes.
     Asleep { since: u64, reason: AwayReason },
     /// Quiet since `since`.
     Unreachable { since: u64 },
@@ -235,9 +238,9 @@ struct Live {
     dialer: DaemonId,
     since: u64,
     rtt_ms: Option<u64>,
-    /// When it said it was going away, and why: it shows asleep from then
-    /// on, and stays asleep once this connection ends.
-    away: Option<(u64, AwayReason)>,
+    /// That it said it is going away: it shows asleep from then on, and
+    /// stays asleep once this connection ends.
+    away: Option<Away>,
     /// Ends the connection, every part of it.
     close: CancellationToken,
 }
@@ -385,7 +388,8 @@ impl Links {
     }
 
     /// A client connected to linked machine `machine`'s daemon, as a linked
-    /// machine, or why there is none now. It holds while the connection
+    /// machine, or why there is none now: as for one that said it is going
+    /// away, whose connection may last until it goes. It holds while the connection
     /// lasts; one that ended fails each request with
     /// [`ClientError::Closed`], and the next call here answers the
     /// connection that replaced it, if any.
@@ -400,20 +404,15 @@ impl Links {
         let Some(peer) = peers.by_id.get(machine) else {
             return Err(LinkUnavailable::NotLinked(machine.clone()));
         };
-        match &peer.conn {
-            Conn::Live(live) => match live.going() {
-                None => Ok(PeerLink {
-                    client: Arc::clone(&live.client),
-                    routes: Arc::clone(&live.routes),
-                }),
-                Some(down) => Err(down.unavailable(peer.identity.name.clone())),
-            },
-            Conn::Down(Down::Connecting) if peer.dial.is_none() => {
-                Err(LinkUnavailable::NotDialed {
-                    machine: peer.identity.name.clone(),
-                })
-            }
-            Conn::Down(down) => Err(down.unavailable(peer.identity.name.clone())),
+        match peer.conn.usable() {
+            Ok(live) => Ok(PeerLink {
+                client: Arc::clone(&live.client),
+                routes: Arc::clone(&live.routes),
+            }),
+            Err(Down::Connecting) if peer.dial.is_none() => Err(LinkUnavailable::NotDialed {
+                machine: peer.identity.name.clone(),
+            }),
+            Err(down) => Err(down.unavailable(peer.identity.name.clone())),
         }
     }
 
@@ -449,7 +448,9 @@ impl Links {
 
     /// Tells linked machine `machine`, over the live link, that this
     /// machine unlinked it, waiting at most [`TELL_TIMEOUT`]: whether it
-    /// heard, and forgot this machine.
+    /// heard, and forgot this machine. One that said it is going away is
+    /// not told, as it may not answer: it learns when it next reaches this
+    /// one.
     pub(crate) async fn tell_unlinked(&self, machine: &DaemonId) -> bool {
         let Ok(client) = self.client(machine) else {
             return false;
@@ -471,18 +472,15 @@ impl Links {
                 path: None,
             };
         };
-        let (state, opened_by) = match &peer.conn {
-            Conn::Live(live) => match live.going() {
-                None => (
-                    LinkState::Online {
-                        since: live.since,
-                        rtt_ms: live.rtt_ms,
-                    },
-                    Some(live.opened_by),
-                ),
-                Some(down) => (down.state(), None),
-            },
-            Conn::Down(down) => (down.state(), None),
+        let (state, opened_by) = match peer.conn.usable() {
+            Ok(live) => (
+                LinkState::Online {
+                    since: live.since,
+                    rtt_ms: live.rtt_ms,
+                },
+                Some(live.opened_by),
+            ),
+            Err(down) => (down.state(), None),
         };
         LinkView {
             state,
@@ -748,11 +746,16 @@ impl Links {
         let Some(peer) = peers.by_id.get_mut(id) else {
             return;
         };
-        let going = match &peer.conn {
-            Conn::Live(live) if live.id == live_id => live.going(),
+        match &peer.conn {
+            Conn::Live(live) if live.id == live_id => {}
             Conn::Live(_) | Conn::Down(_) => return,
-        };
-        let down = going.unwrap_or_else(|| Down::Unreachable { since: unix_now() });
+        }
+        // Asleep, if it said it was going away.
+        let down = peer
+            .conn
+            .usable()
+            .err()
+            .unwrap_or(Down::Unreachable { since: unix_now() });
         tracing::info!(machine = %peer.identity.name, daemon = %id, ?down, "linked machine offline");
         peer.set(Conn::Down(down));
     }
@@ -859,6 +862,24 @@ async fn tell<M: Method>(client: &Client, params: &M::Params) -> Option<M::Resul
                 "a linked machine did not answer within TELL_TIMEOUT ({TELL_TIMEOUT:?})"
             );
             None
+        }
+    }
+}
+
+impl Conn {
+    /// The connection the two may use, or how the machine is without one: a
+    /// live connection whose machine said it is going away counts as down,
+    /// asleep, though it may last until the machine sleeps or stops.
+    fn usable(&self) -> Result<&Live, Down> {
+        match self {
+            Self::Live(Live {
+                away: Some(away), ..
+            }) => Err(Down::Asleep {
+                since: away.since,
+                reason: away.reason,
+            }),
+            Self::Live(live) => Ok(live),
+            Self::Down(down) => Err(down.clone()),
         }
     }
 }

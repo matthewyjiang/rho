@@ -7,9 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::{methods::MeshAway, AwayReason, Client, DaemonId, MeshAwayParams};
+use rho_protocol::{
+    methods::{MeshAway, MeshPing},
+    AwayReason, Client, ClientError, DaemonId, MeshAwayParams, MeshPingParams,
+};
 
-use super::{unix_now, Conn, Down, Links, Live};
+use super::{unix_now, Conn, Links, PING_TIMEOUT};
 
 /// The longest a goodbye waits for the machines it goes to, all at once.
 //
@@ -22,14 +25,82 @@ use super::{unix_now, Conn, Down, Links, Live};
 // after it was sent, and no answer came back.
 const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long after a linked machine said it is going away this one asks it,
+/// over the same connection, whether it is still there: one that answers
+/// did not go, and shows online again, as when its goodbye was a stale one
+/// that reached this machine only after it woke and connected again.
+//
+// A machine is gone well within this of its goodbye: logind holds sleep
+// off at most its InhibitDelayMaxSec, 5 s by default; the Mac test's slept
+// 4.8 s after its goodbye (AWAY_TIMEOUT, then 2.8 s); a stopping daemon
+// stops answering once its goodbye is answered. Twice the longest.
+const AWAY_CHECK: Duration = Duration::from_secs(10);
+
+/// That a linked machine said, over a live connection, it is going away.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Away {
+    /// Unix seconds when it said so.
+    pub(super) since: u64,
+    pub(super) reason: AwayReason,
+    /// When this machine heard it, which tells this goodbye from a later
+    /// one on the same connection.
+    heard: Instant,
+}
+
 impl Links {
     /// Notes that linked machine `machine`, over its live connection, said
     /// it is going away, as `reason` says: it shows asleep from now on,
-    /// until a new connection replaces that one.
+    /// until a new connection replaces that one, or it still answers on
+    /// this one [`AWAY_CHECK`] later.
     pub(crate) fn note_away(&self, machine: &DaemonId, reason: AwayReason) {
+        let away = Away {
+            since: unix_now(),
+            reason,
+            heard: Instant::now(),
+        };
+        let (live_id, client) = {
+            let mut peers = self.peers();
+            let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn)
+            else {
+                return;
+            };
+            live.away = Some(away);
+            (live.id, Arc::clone(&live.client))
+        };
+        let links = self.clone();
+        let machine = machine.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = links.check_gone(&machine, live_id, away, &client) => {}
+                () = links.0.stop.cancelled() => {}
+            }
+        });
+    }
+
+    /// Asks `machine`, over `client`, connection `live_id`, [`AWAY_CHECK`]
+    /// after it said it is going away, whether it is still there: one that
+    /// answers did not go, and shows online again, unless it said so again
+    /// meanwhile.
+    async fn check_gone(&self, machine: &DaemonId, live_id: u64, away: Away, client: &Client) {
+        tokio::time::sleep(AWAY_CHECK).await;
+        let answered = tokio::time::timeout(
+            PING_TIMEOUT,
+            client.request::<MeshPing>(&MeshPingParams::default()),
+        )
+        .await;
+        // Any answer counts, as for a ping.
+        if !matches!(answered, Ok(Ok(_) | Err(ClientError::Rpc { .. }))) {
+            return;
+        }
         let mut peers = self.peers();
-        if let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn) {
-            live.away = Some((unix_now(), reason));
+        let Some(peer) = peers.by_id.get_mut(machine) else {
+            return;
+        };
+        if let Conn::Live(live) = &mut peer.conn {
+            if live.id == live_id && live.away.is_some_and(|said| said.heard == away.heard) {
+                live.away = None;
+                tracing::info!(machine = %peer.identity.name, daemon = %machine, "a linked machine that said it was going away still answers; online again");
+            }
         }
     }
 
@@ -58,41 +129,22 @@ impl Links {
         }))
         .await;
         let elapsed_ms = started.elapsed().as_millis();
-        let (mut heard, mut unconfirmed) = (Vec::new(), Vec::new());
+        let (mut heard, mut refused, mut unanswered) = (Vec::new(), Vec::new(), Vec::new());
         for ((machine, _), answer) in connected.into_iter().zip(answers) {
             match answer {
                 Ok(Ok(_)) => heard.push(machine),
                 Ok(Err(error)) => {
-                    tracing::info!(%machine, %error, "a linked machine did not take this one's goodbye");
-                    unconfirmed.push(machine);
+                    tracing::info!(%machine, %error, "a linked machine refused this one's goodbye");
+                    refused.push(machine);
                 }
-                Err(_elapsed) => unconfirmed.push(machine),
+                Err(_elapsed) => unanswered.push(machine),
             }
         }
-        if unconfirmed.is_empty() {
-            tracing::info!(
-                ?heard,
-                ?unconfirmed,
-                elapsed_ms,
-                "every linked machine heard this one is going away"
-            );
+        let outcome = if refused.is_empty() && unanswered.is_empty() {
+            "every linked machine heard this one is going away".to_owned()
         } else {
-            tracing::info!(
-                ?heard,
-                ?unconfirmed,
-                elapsed_ms,
-                "not every linked machine answered this one's goodbye within AWAY_TIMEOUT ({AWAY_TIMEOUT:?}); one may have heard it though its answer was lost, as to a network going down as this machine sleeps"
-            );
-        }
-    }
-}
-
-impl Live {
-    /// How the machine shows while this connection lasts, once it said it
-    /// is going away: asleep, though the connection may last until it
-    /// sleeps or stops.
-    pub(super) fn going(&self) -> Option<Down> {
-        self.away
-            .map(|(since, reason)| Down::Asleep { since, reason })
+            format!("not every linked machine heard this one is going away; one that did not answer within AWAY_TIMEOUT ({AWAY_TIMEOUT:?}) may have heard it anyway")
+        };
+        tracing::info!(?heard, ?refused, ?unanswered, elapsed_ms, "{outcome}");
     }
 }

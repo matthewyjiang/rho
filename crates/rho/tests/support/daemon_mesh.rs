@@ -83,23 +83,24 @@ impl Machine {
         assert!(stopped.success(), "rho daemon stop");
     }
 
-    /// What its daemon logged of its last goodbye: the machines that
-    /// answered it, and those that did not, each list as logged.
-    fn goodbye(&self) -> (String, String) {
+    /// What its daemon logged of its last goodbye: the machines that heard
+    /// it, refused it, and did not answer, each list as logged, through its
+    /// closing `]`.
+    fn goodbye(&self) -> [String; 3] {
         let log = self.sandbox.isolated.daemon_log();
         let line = log
             .lines()
             .rev()
-            .find(|line| line.contains(" unconfirmed="))
+            .find(|line| line.contains(" unanswered="))
             .unwrap_or_else(|| panic!("no goodbye in the daemon log:\n{log}"));
         let field = |name: &str| {
             line.split(&format!(" {name}="))
                 .nth(1)
-                .and_then(|rest| rest.split(' ').next())
+                .and_then(|rest| rest.split_inclusive(']').next())
                 .unwrap_or_else(|| panic!("no {name} in {line:?}"))
                 .to_owned()
         };
-        (field("heard"), field("unconfirmed"))
+        ["heard", "refused", "unanswered"].map(field)
     }
 
     /// Waits until the machine lists one linked machine for which `ready`
@@ -638,7 +639,8 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // at its `/peer`. Each lists the other online, saying who opened it. A
 // grant `there` lowers reaches `here`'s mirror over `there`'s connection.
 // When `here` says it is going to sleep, `there` lists it asleep at once,
-// though their connection is still up. When `here`'s daemon stops, it says
+// though their connection is still up, and online again once `here` still
+// answers on it a while later, as after a goodbye that arrived late. When `here`'s daemon stops, it says
 // goodbye first, which `there` answers in time, and `there` lists it
 // stopped rather than unreachable; once it starts again, it dials, and the
 // two are online again. When it dies without a word, `there` lists it
@@ -686,6 +688,15 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
         ),
         "{going:?}"
     );
+    // It still answers on the link, so it did not go: a goodbye that
+    // reached `there` late, over an older connection, is undone.
+    machines
+        .there
+        .wait_for(
+            "here online again after a goodbye it did not follow",
+            online,
+        )
+        .await;
 
     machines.here.stop().await;
     machines
@@ -702,7 +713,11 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
         .await;
     assert_eq!(
         machines.here.goodbye(),
-        (format!("{:?}", [&on_here.name]), "[]".to_owned())
+        [
+            format!("{:?}", [&on_here.name]),
+            "[]".to_owned(),
+            "[]".to_owned()
+        ]
     );
     machines.here.client = machines.here.sandbox.start_daemon("fixed").await;
     machines.here.wait_for("here online again", online).await;
@@ -763,6 +778,10 @@ async fn a_goodbye_whose_answer_is_lost_is_logged_unanswered() {
         .await;
     assert_eq!(
         machines.here.goodbye(),
-        ("[]".to_owned(), format!("{:?}", [&on_here.name]))
+        [
+            "[]".to_owned(),
+            "[]".to_owned(),
+            format!("{:?}", [&on_here.name])
+        ]
     );
 }

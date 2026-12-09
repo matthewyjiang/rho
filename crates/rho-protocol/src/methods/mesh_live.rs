@@ -26,10 +26,10 @@ pub const MESH_UNLINKED: &str = "rho/mesh/unlinked";
 pub const MESH_GRANT_REPORT: &str = "rho/mesh/grant/report";
 
 /// The linked machine calling is going away, as `reason` says: this one
-/// shows it as [`super::LinkState::Asleep`] at once, though their
-/// connection may last until it goes, and once that connection ends,
-/// rather than unreachable, until the two connect again. Only a linked
-/// machine's connection calls it, for the link to itself.
+/// shows it as [`super::LinkState::Asleep`] from then until the two
+/// connect again, whether or not their connection is still up, rather than
+/// unreachable. Only a linked machine's connection calls it, for the link
+/// to itself.
 pub const MESH_AWAY: &str = "rho/mesh/away";
 
 /// Params of [`MESH_AWAY`].
