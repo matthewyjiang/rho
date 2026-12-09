@@ -38,8 +38,8 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     display_transcript::DisplayTranscript,
     tools::{
-        mcp::secret_tool::{PendingSecret, SecretOutcome, SecretRequestReceiver},
         plan_exit::{PlanExitDecision, PlanPermissionReceiver, PlanPermissionRequest},
+        request_secret::{PendingSecret, SecretOutcome, SecretRequestReceiver},
     },
 };
 

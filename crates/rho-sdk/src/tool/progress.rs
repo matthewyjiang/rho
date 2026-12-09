@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use tokio::sync::mpsc;
 
-use super::ToolMetadata;
+use super::{text_filter::TextFilter, ToolMetadata};
 
 /// Progress emitted during one tool invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +14,13 @@ pub struct ToolProgress {
 }
 
 impl ToolProgress {
+    /// Its message and metadata, filtered.
+    pub(crate) fn filter_text(mut self, filter: &TextFilter) -> Self {
+        self.message = filter.string(self.message);
+        self.metadata = self.metadata.filter_text(filter);
+        self
+    }
+
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -68,22 +75,41 @@ impl ToolProgressSender {
 #[derive(Debug)]
 pub struct ToolProgressReceiver {
     receiver: mpsc::Receiver<ToolProgress>,
+    /// The runtime's text filter, applied to each update as it is taken.
+    filter: Option<TextFilter>,
 }
 
 impl ToolProgressReceiver {
     pub async fn recv(&mut self) -> Option<ToolProgress> {
-        self.receiver.recv().await
+        let progress = self.receiver.recv().await;
+        progress.map(|progress| self.filtered(progress))
     }
 
     pub(crate) fn try_recv(&mut self) -> Option<ToolProgress> {
-        self.receiver.try_recv().ok()
+        let progress = self.receiver.try_recv().ok();
+        progress.map(|progress| self.filtered(progress))
+    }
+
+    /// Filters every update taken from here on with `filter`, if any.
+    pub(crate) fn with_text_filter(mut self, filter: Option<TextFilter>) -> Self {
+        self.filter = filter;
+        self
+    }
+
+    fn filtered(&self, progress: ToolProgress) -> ToolProgress {
+        match &self.filter {
+            Some(filter) => progress.filter_text(filter),
+            None => progress,
+        }
     }
 
     pub(crate) fn poll_recv(
         &mut self,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<ToolProgress>> {
-        self.receiver.poll_recv(cx)
+        self.receiver
+            .poll_recv(cx)
+            .map(|progress| progress.map(|progress| self.filtered(progress)))
     }
 }
 
@@ -91,6 +117,9 @@ pub fn tool_progress_channel(capacity: NonZeroUsize) -> (ToolProgressSender, Too
     let (sender, receiver) = mpsc::channel(capacity.get());
     (
         ToolProgressSender { sender },
-        ToolProgressReceiver { receiver },
+        ToolProgressReceiver {
+            receiver,
+            filter: None,
+        },
     )
 }

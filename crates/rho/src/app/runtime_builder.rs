@@ -112,7 +112,9 @@ where
             ))
             .usage_parent_session_id(parent_session_id);
     }
-    builder = builder.tool_visibility_shared(tools.tool_visibility());
+    builder = builder
+        .tool_visibility_shared(tools.tool_visibility())
+        .tool_text_filter_shared(tools.tool_text_filter());
     if let Some(session) = approval_session {
         builder = builder.approval_session(session);
     }

@@ -36,6 +36,9 @@ pub(crate) struct ToolsAndPromptOptions<'a> {
     /// Whether this run's host asks a person for an MCP server's secret,
     /// which gives a session that reloads its servers `mcp_request_secret`.
     pub(crate) mcp_secret_asks: crate::tools::mcp::McpSecretAsks,
+    /// Whether this run's host asks a person for a secret for the session's
+    /// commands, which gives the session `request_secret`.
+    pub(crate) session_secret_asks: crate::tools::request_secret::SessionSecretAsks,
     /// Whether this run starts MCP servers from user config and Agent Plugins
     /// and loads OpenAPI sources.
     pub(crate) tool_source_attach: ToolSourceAttach,
@@ -387,6 +390,7 @@ pub(crate) async fn assemble_tools_and_prompt(
     if let Some(reload_options) = reload_options {
         tools.allow_mcp_reload(reload_options, options.mcp_secret_asks);
     }
+    tools.allow_session_secrets(options.session_secret_asks);
     if let Some(manager) = tools.subagents() {
         manager.update_added_dirs(options.added_dirs.clone());
     }

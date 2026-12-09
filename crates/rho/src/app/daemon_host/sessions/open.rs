@@ -536,6 +536,7 @@ async fn open_runtime(
         questions,
         surfaces,
         secret_asks,
+        session_secret_asks,
         children,
         idle_turns,
         added_dirs,
@@ -744,6 +745,7 @@ async fn open_runtime(
         },
         host: HostCapabilities {
             secret_asks,
+            session_secret_asks,
             questions,
             surfaces,
             pull_requests,

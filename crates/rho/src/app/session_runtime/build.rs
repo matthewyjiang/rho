@@ -76,6 +76,9 @@ pub(crate) struct HostCapabilities {
     /// Whether the host can ask a person for an MCP server's secret and
     /// store it.
     pub(crate) secret_asks: crate::tools::mcp::McpSecretAsks,
+    /// Whether the host can ask a person for a secret and give it to the
+    /// session's commands.
+    pub(crate) session_secret_asks: crate::tools::request_secret::SessionSecretAsks,
     /// The session's A2UI surfaces, for a host whose clients draw them;
     /// `None` leaves the session without the `ui` tool. One host serves
     /// every tool set the session builds.
@@ -149,6 +152,7 @@ impl HostCapabilities {
         Self {
             questions: QuestionSupport::Unavailable,
             secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
+            session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
             surfaces: None,
             pull_requests: None,
             browser: None,
@@ -424,6 +428,7 @@ pub(super) async fn build_session(
             crate::tools::mcp::McpElicitationSupport::Unavailable
         },
         mcp_secret_asks: build.host.secret_asks,
+        session_secret_asks: build.host.session_secret_asks,
         tool_source_attach: match build.host.session_use {
             SessionUse::Run(_) => ToolSourceAttach::Connect,
             SessionUse::Read => ToolSourceAttach::None,

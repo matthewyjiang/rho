@@ -183,3 +183,43 @@ fn a_trust_mismatch_names_the_variables_only_one_side_grants() {
         );
     }
 }
+
+// Covers: a secret given to a daemon session reaches the processes it and
+// its clones (delegated agents) start, layered over a client variable of
+// that name, until the turn ends; a workflow run's snapshot never gets it,
+// since the run outlives the turn; a session in this process's own
+// environment refuses it.
+// Owner: unit (session environment)
+#[test]
+fn a_secret_reaches_the_sessions_processes_until_the_turn_ends() {
+    let environment =
+        SessionEnvironment::new(Ambient::client(&[("PATH", "/bin"), ("K", "client")]));
+    let clone = environment.clone();
+    environment
+        .give_secret(
+            crate::session_secrets::EnvName::parse("K").unwrap(),
+            zeroize::Zeroizing::new("given".to_owned()),
+        )
+        .unwrap();
+    let given = (
+        clone.process().current(),
+        environment.snapshot().process().current(),
+    );
+    environment.end_turn_secrets();
+    let refused = SessionEnvironment::new(Ambient::ThisProcess).give_secret(
+        crate::session_secrets::EnvName::parse("K").unwrap(),
+        zeroize::Zeroizing::new("given".to_owned()),
+    );
+
+    assert_eq!(
+        (given, clone.process().current(), refused),
+        (
+            (
+                explicit(&[("PATH", "/bin"), ("K", "given")]),
+                explicit(&[("PATH", "/bin"), ("K", "client")]),
+            ),
+            explicit(&[("PATH", "/bin"), ("K", "client")]),
+            Err(super::SecretRefused::ThisProcess),
+        )
+    );
+}

@@ -200,6 +200,9 @@ impl RunControl<'_> {
         while let Some(AsyncToolCall { id, call, tool }) = jobs.unstarted.pop_front() {
             let job_cancellation = CancellationToken::new();
             let (progress, progress_receiver) = tool_progress_channel(runtime.event_capacity);
+            let progress_receiver =
+                progress_receiver.with_text_filter(runtime.tool_text_filter.clone());
+            let filter = runtime.tool_text_filter.clone();
             let context = ToolContext::with_security(
                 runtime.workspace.clone(),
                 Arc::clone(&authorization),
@@ -229,6 +232,10 @@ impl RunControl<'_> {
                     ready_tx,
                 )
                 .await;
+                let result = match filter {
+                    Some(filter) => filter.result(result),
+                    None => result,
+                };
                 let _ = completions_tx.send(JobCompletion {
                     call_id: completion_id,
                     result: result.clone(),

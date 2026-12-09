@@ -19,6 +19,13 @@ pub struct ToolFileChange {
 }
 
 impl ToolFileChange {
+    /// Its contents, filtered; paths stay.
+    pub(crate) fn filter_text(mut self, filter: &super::text_filter::TextFilter) -> Self {
+        self.old_text = self.old_text.map(|text| filter.shared(text));
+        self.new_text = filter.shared(self.new_text);
+        self
+    }
+
     /// A newly created file. Its original contents are absent, not empty.
     pub fn created(path: impl Into<PathBuf>, new_text: impl Into<Arc<str>>) -> Self {
         Self {

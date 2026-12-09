@@ -54,6 +54,7 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
     pub mcp_elicitation: crate::tools::mcp::McpElicitationSupport,
     pub(crate) mcp_secret_asks: crate::tools::mcp::McpSecretAsks,
+    pub(crate) session_secret_asks: crate::tools::request_secret::SessionSecretAsks,
     pub tool_source_attach: super::tools_prompt::ToolSourceAttach,
     pub tool_source_load: super::tools_prompt::ToolSourceLoad,
     /// Whether the session starts its workspace's hooks.
@@ -229,6 +230,7 @@ where
         browser,
         mcp_elicitation,
         mcp_secret_asks,
+        session_secret_asks,
         tool_source_attach,
         tool_source_load,
         hook_start,
@@ -329,6 +331,7 @@ where
         browser,
         mcp_elicitation,
         mcp_secret_asks,
+        session_secret_asks,
         tool_source_attach,
         mcp_authorization,
         await_catalog_names: false,

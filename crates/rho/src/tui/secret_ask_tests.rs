@@ -1,20 +1,13 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
-use rho_protocol::{SecretAsk, SecretDestination, SecretValue};
+use rho_protocol::{SecretValue, SessionSecretAsk};
 use tokio::sync::oneshot;
 
-use super::{SecretAskComposer, SecretKey, SecretReply};
+use super::{SecretAskComposer, SecretKey, SecretPromptAsk, SecretReply};
 
 fn composer() -> SecretAskComposer {
     let (reply, _) = oneshot::channel();
-    let ask = SecretAsk {
-        server: "probe".into(),
-        name: "TOKEN".into(),
-        reason: None,
-        destination: SecretDestination::Http {
-            url: "https://mcp.example".into(),
-        },
-    };
+    let ask = SecretPromptAsk::Session(SessionSecretAsk::new("TOKEN", None));
     SecretAskComposer::new(ask, reply, /*restore_side*/ false)
 }
 

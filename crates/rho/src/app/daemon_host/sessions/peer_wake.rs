@@ -725,7 +725,10 @@ pub(super) fn asked_questions(
             wire::SessionEvent::InputRequested { request } => match &request.ask {
                 wire::Ask::Question(question) => Some((request.id, ask_of(question))),
                 // Only a person answers these, and their client shows them.
-                wire::Ask::Approval(_) | wire::Ask::PlanApproval(_) | wire::Ask::Secret(_) => None,
+                wire::Ask::Approval(_)
+                | wire::Ask::PlanApproval(_)
+                | wire::Ask::Secret(_)
+                | wire::Ask::SessionSecret(_) => None,
                 // `Unknown`, or an ask a newer protocol adds (`Ask` is
                 // non-exhaustive).
                 _ => None,

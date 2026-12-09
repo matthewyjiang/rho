@@ -12,8 +12,8 @@ use crate::{
     run::RunCommand,
     session::{SessionCore, SessionState},
     tool::{
-        FirstCapability, PreparedToolInvocation, ToolContext, ToolError, ToolErrorKind,
-        ToolExecutionPolicy, ToolFuture, ToolOutput, ToolProgress,
+        text_filter::TextFilter, FirstCapability, PreparedToolInvocation, ToolContext, ToolError,
+        ToolErrorKind, ToolExecutionPolicy, ToolFuture, ToolOutput, ToolProgress,
     },
     CancellationToken, CapabilityRequest, Error, HostInputId, RunEvent, ToolCallId,
 };
@@ -196,6 +196,7 @@ pub(in crate::orchestration) async fn execute(
         }
         peak_running = peak_running.max(start_ready(
             &mut batch,
+            runtime.tool_text_filter.as_ref(),
             limit,
             worker_tx.clone(),
             batch_cancellation.clone(),
@@ -466,6 +467,7 @@ async fn start_eligible(
 
 fn start_ready<'a>(
     batch: &mut [BatchCall<'a>],
+    filter: Option<&TextFilter>,
     limit: NonZeroUsize,
     worker_tx: mpsc::Sender<WorkerEvent>,
     cancellation: CancellationToken,
@@ -488,10 +490,13 @@ fn start_ready<'a>(
         else {
             unreachable!()
         };
-        let future = invocation
-            .take()
-            .expect("ready invocation is present")
-            .execute(context);
+        let future = filtered(
+            invocation
+                .take()
+                .expect("ready invocation is present")
+                .execute(context),
+            filter.cloned(),
+        );
         let progress = entry
             .progress
             .take()
@@ -518,6 +523,14 @@ fn start_ready<'a>(
         );
     }
     running
+}
+
+/// `future`, its result passed through the runtime's text filter, if any.
+fn filtered(future: ToolFuture<'_>, filter: Option<TextFilter>) -> ToolFuture<'_> {
+    match filter {
+        Some(filter) => Box::pin(async move { filter.result(future.await) }),
+        None => future,
+    }
 }
 
 fn forward_execution<'a>(

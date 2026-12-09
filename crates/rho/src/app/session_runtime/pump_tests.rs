@@ -28,9 +28,10 @@ use crate::{
         QuestionSupport,
     },
     permission::PermissionMode,
+    session_secrets::EnvName,
     tools::{
-        mcp::secret_tool::{PendingSecret, SecretOutcome, SecretRequest},
         plan_exit::{PlanExitDecision, PlanPermissionRequest},
+        request_secret::{PendingSecret, SecretOutcome, SecretRequest, SecretTarget},
     },
 };
 
@@ -203,13 +204,8 @@ fn secret() -> (PendingSecret, oneshot::Receiver<SecretOutcome>) {
         PendingSecret {
             request: SecretRequest {
                 call_id: ToolCallId::new(),
-                server: "probe".into(),
-                name: "TOKEN".into(),
                 reason: None,
-                destination: rho_protocol::SecretDestination::Process {
-                    command: "python3".into(),
-                    args: vec!["probe.py".into()],
-                },
+                target: SecretTarget::Session(EnvName::parse("TOKEN").unwrap()),
             },
             reply,
         },
@@ -345,7 +341,7 @@ async fn answers_reach_the_request_they_name() {
     });
     harness.answer(TurnControl::AnswerSecret {
         id: SecretAskId(0),
-        outcome: SecretOutcome::Stored,
+        outcome: SecretOutcome::Given,
     });
     drop(abandoned_answer);
     assert_eq!(harness.next().await, Seen::PlanWithdrawn(PlanApprovalId(1)));
@@ -364,7 +360,7 @@ async fn answers_reach_the_request_they_name() {
             },
             ApprovalDecision::AllowForSession,
             PlanExitDecision::approve(PermissionMode::AllowEdits),
-            SecretOutcome::Stored,
+            SecretOutcome::Given,
         )
     );
 

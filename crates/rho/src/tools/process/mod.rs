@@ -56,6 +56,7 @@ pub(super) fn sdk_bundle(
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
     keep_warm: KeepWarmOffer,
     caller: super::sdk_registry::ToolCaller,
+    secret_filter: crate::session_secrets::SecretFilter,
 ) -> SdkProcessBundle {
     let manager = ProcessManager::with_environment(
         ProcessLimits {
@@ -63,7 +64,8 @@ pub(super) fn sdk_bundle(
             ..ProcessLimits::default()
         },
         environment.clone(),
-    );
+    )
+    .with_secret_filter(secret_filter);
     let tools = vec![sdk_process::tool(
         Process::new(manager.clone())
             .with_keep_warm(keep_warm)

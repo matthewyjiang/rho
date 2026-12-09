@@ -52,6 +52,7 @@ Additional tools:
 | `watch_pull_request` / `unwatch_pull_request` | Watch a GitHub [pull request](#pull-requests) so the daemon wakes the session when it changes, or stop |
 | `link_pull_request` / `unlink_pull_request` | Link a [pull request](#pull-requests) to the session without watching it, or remove the link |
 | `list_session_pull_requests` | List the session's linked [pull requests](#pull-requests) with rho's last read of each |
+| `request_secret` | Ask the user for a [secret](#secrets), such as an API key, that the session's commands get as an environment variable the agent never sees |
 | `report_to_starter` | Report done, needs a decision, or blocked to the session that started this one, for a session started as an agent with `starter_hears: reports` ([details](/daemon#sessions-other-sessions-start)) |
 | `advisor` | Second-model review when [advisor mode](/configuration/advisor-mode) is on |
 | `exit_plan_mode` | Present a markdown plan for approval and [hand off to execution](/configuration/permissions#plan-execute-handoff) in interactive Plan mode |
@@ -198,6 +199,18 @@ A daemon session's agent can link GitHub pull requests to its session and have t
 `watch_pull_request` refuses, naming the cause, when the pull request already merged or closed, when `gh` is missing or not signed in to the host on the daemon's machine, when the account's GitHub API budget is at the daemon's floor, and past 25 watched pull requests in one session.
 
 `watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`) have the tools, and not those a T3 Code thread opens. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
+
+## Secrets
+
+When the agent needs a secret, such as an API key or a token, it calls `request_secret` with the environment variable to give it as and a short reason. Your client shows a masked prompt naming the variable, what gets it, and the reason; Enter gives what you typed, Esc declines. The agent learns only whether you gave it.
+
+The value reaches the commands the session runs, and nothing else:
+
+- **Commands get it as `$NAME` until the turn ends.** The agent refers to the variable and never sees the value. Every command, background process, and delegated Rho agent the session starts before the turn ends gets it; processes started later do not, nor do [workflow](/workflows) runs, which outlive the turn. To keep a secret, the agent pipes it to a store during that turn, such as `printf %s "$EXA_API_KEY" | rho mcp secret set exa EXA_API_KEY` for an [MCP server](/integrations/mcp#stored-secrets).
+- **Tool output masks it.** Wherever a command or tool echoes the value, in a result, its live output, or a background process's notification, the agent and the transcript see `[secret NAME]` instead, for as long as the daemon has the session loaded.
+- **Nothing stores it.** The value lives in the daemon's memory only: never in the session's file, its events, hooks, or logs. Other sessions, mesh peers, and Claude Code or Antigravity agents never get it.
+
+A command can still send the value anywhere it could send any other variable, so read what the agent runs with it as you would with a key you pasted into your own shell. Only a person answers the prompt. The tool is in sessions whose client shows the masked prompt and questions, such as the TUI; in an ACP, `rho run`, or delegated session it is absent. The model calls it through [`codemode`](/tools-workspace/codemode); the system prompt names it under "More tools". Protocol: [`session_secret_asks`](/protocol#a-session-s-setup).
 
 ## Background processes
 

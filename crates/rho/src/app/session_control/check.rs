@@ -293,7 +293,9 @@ fn find_question(
     match input.ask {
         Ask::Question(question) => Ok(question),
         // Only a person answers these.
-        Ask::Approval(_) | Ask::PlanApproval(_) | Ask::Secret(_) => Err(Unanswerable::NotQuestion),
+        Ask::Approval(_) | Ask::PlanApproval(_) | Ask::Secret(_) | Ask::SessionSecret(_) => {
+            Err(Unanswerable::NotQuestion)
+        }
         // A kind a newer protocol adds: not a question an answer may name.
         _ => Err(Unanswerable::NotQuestion),
     }

@@ -34,7 +34,7 @@ what scripts can call.
 | `codemode`, `tool_search` | declared | declared |
 | `ui` | declared | declared |
 | Native tools | declared | script-only |
-| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `mcp_reload`, `mcp_request_secret` | script-only | script-only |
+| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `request_secret`, `mcp_reload`, `mcp_request_secret` | script-only | script-only |
 | MCP and OpenAPI tools | script-only | script-only |
 
 - `on`: the model can call native tools directly or through a script.

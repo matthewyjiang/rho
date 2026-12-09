@@ -16,8 +16,8 @@ use crate::{
     permission::PermissionMode,
     session::tree::{DisplayRowOrigin, MessageKey},
     tools::{
-        mcp::secret_tool::{SecretOutcome, SecretRequest},
         plan_exit::PlanExitDecision,
+        request_secret::{SecretOutcome, SecretRequest},
     },
 };
 

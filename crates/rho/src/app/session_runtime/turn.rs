@@ -117,7 +117,8 @@ impl TurnOutcome {
 }
 
 impl SessionRuntime {
-    /// Runs `turn` to its end within `prompt`, reporting through `io`.
+    /// Runs `turn` to its end within `prompt`, reporting through `io`, then
+    /// takes the secrets given during it out of the session's processes.
     /// Failures are saved with what the turn showed and reported to the
     /// session's hooks before they return; one on the provider's
     /// credentials has the next prompt renew them.
@@ -135,6 +136,9 @@ impl SessionRuntime {
         let result = self
             .run_delegated(prompt, start.into(), io, process_config)
             .await;
+        // Secrets a person gave during the turn reach its commands only
+        // (`request_secret`), however it ended.
+        self.build.host.environment.end_turn_secrets();
         self.note_credential_failure(&result);
         if result.is_err() {
             self.ask_for_title_again();

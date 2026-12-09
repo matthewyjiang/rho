@@ -16,12 +16,14 @@ mod preparation;
 mod progress;
 mod registry;
 pub(crate) mod scheduling;
+pub(crate) mod text_filter;
 mod worker;
 
 pub use file_change::ToolFileChange;
 pub use output::{ProcessResult, ToolAsset, ToolError, ToolErrorKind, ToolMetadata, ToolOutput};
 pub use progress::{tool_progress_channel, ToolProgress, ToolProgressReceiver, ToolProgressSender};
 pub use registry::{advertised_specs, DuplicateToolName, ToolRegistry, ToolVisibility};
+pub use text_filter::ToolTextFilter;
 
 pub(crate) use arbiter::ExecutionArbiter;
 pub(crate) use first_capability::FirstCapability;

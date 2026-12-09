@@ -197,6 +197,8 @@ fn execution_context(
     mpsc::Receiver<HostInputEnvelope>,
 ) {
     let (progress, progress_receiver) = tool_progress_channel(scope.limit);
+    let progress_receiver =
+        progress_receiver.with_text_filter(scope.runtime.tool_text_filter.clone());
     let (host_input, host_input_receiver) =
         crate::host_input::channel(scope.limit.get(), scope.cancellation.clone());
     let context = ToolContext::with_security(

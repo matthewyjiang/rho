@@ -188,6 +188,7 @@ pub struct RhoBuilder {
     hook_host_labels: crate::hooks::HookHostLabels,
     force_publish_live_history: bool,
     tool_visibility: Option<Arc<dyn crate::tool::ToolVisibility>>,
+    tool_text_filter: Option<crate::tool::text_filter::TextFilter>,
     request_context: Option<Arc<dyn crate::RequestContext>>,
     model_request_gate: Option<Arc<dyn crate::ModelRequestGate>>,
 }
@@ -393,6 +394,15 @@ impl RhoBuilder {
         self
     }
 
+    /// Rewrites the text every tool call produces, its progress, output and
+    /// error, before the runtime records it, emits it, or hands it to hooks.
+    ///
+    /// Without one, tool text is kept as the tool returned it.
+    pub fn tool_text_filter_shared(mut self, filter: Arc<dyn crate::tool::ToolTextFilter>) -> Self {
+        self.tool_text_filter = Some(crate::tool::text_filter::TextFilter::new(filter));
+        self
+    }
+
     /// Publishes the turn in flight for [`crate::Session::live_history`] even
     /// when no registered tool or approval handler declares it reads live history.
     /// Prefer [`crate::ApprovalHandler::reads_live_history`] for approval handlers.
@@ -480,6 +490,7 @@ impl RhoBuilder {
             lifecycle: Arc::new(RuntimeLifecycle::default()),
             boundary_inputs: None,
             tool_visibility: self.tool_visibility,
+            tool_text_filter: self.tool_text_filter,
             checkpoint_store: None,
             request_context: self.request_context,
             model_request_gate: self.model_request_gate,
@@ -517,6 +528,9 @@ pub struct Rho {
     pub(crate) lifecycle: Arc<RuntimeLifecycle>,
     /// Advertised subset per model request; `None` advertises every tool.
     pub(crate) tool_visibility: Option<Arc<dyn crate::tool::ToolVisibility>>,
+    /// Applied to every tool call's progress, output and error; `None`
+    /// keeps tool text as returned.
+    pub(crate) tool_text_filter: Option<crate::tool::text_filter::TextFilter>,
     /// Per-session step checkpoints; see [`crate::Session::set_checkpoint_store`].
     pub(crate) checkpoint_store: Option<Arc<dyn crate::SessionStore>>,
     pub(crate) request_context: Option<Arc<dyn crate::RequestContext>>,
