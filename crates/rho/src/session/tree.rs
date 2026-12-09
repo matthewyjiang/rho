@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -493,12 +493,17 @@ impl SessionTree {
     /// active. Selecting an older node writes no node, so session-scoped values
     /// saved with every snapshot survive tree navigation.
     pub(crate) fn newest_node_metadata(&self, key: &str) -> Option<&str> {
+        self.newest_metadata()?.get(key).map(String::as_str)
+    }
+
+    /// Every key [`Self::newest_node_metadata`] reads, as the newest node
+    /// saved them; `None` for a file with no node.
+    pub(super) fn newest_metadata(&self) -> Option<&BTreeMap<String, String>> {
         let node = self.order.last().and_then(|id| self.nodes.get(id))?;
-        match node.transition() {
-            StoredStateTransition::Snapshot { snapshot } => snapshot.metadata().get(key),
-            StoredStateTransition::SnapshotDelta { delta } => delta.metadata().get(key),
-        }
-        .map(String::as_str)
+        Some(match node.transition() {
+            StoredStateTransition::Snapshot { snapshot } => snapshot.metadata(),
+            StoredStateTransition::SnapshotDelta { delta } => delta.metadata(),
+        })
     }
 
     #[cfg(test)]
@@ -645,6 +650,13 @@ impl SessionTree {
         target_id: &NodeId,
     ) -> anyhow::Result<Option<&rho_protocol::ContextHandoff>> {
         Ok(latest_handoff_on(self.path_to(target_id)?))
+    }
+
+    /// [`Self::latest_handoff`] with the node that records it.
+    pub(super) fn latest_handoff_node(
+        &self,
+    ) -> anyhow::Result<Option<(&RestoredNode, &rho_protocol::ContextHandoff)>> {
+        Ok(latest_handoff_node_on(self.active_path()?))
     }
 
     /// Row encoding for nodes in this file. The header version fixes it, so
@@ -941,7 +953,14 @@ impl SessionTree {
 
 /// The latest handoff among `path`'s nodes, root first.
 fn latest_handoff_on(path: Vec<&RestoredNode>) -> Option<&rho_protocol::ContextHandoff> {
+    latest_handoff_node_on(path).map(|(_, handoff)| handoff)
+}
+
+/// The last node along `path` that records a handoff, with that handoff.
+fn latest_handoff_node_on(
+    path: Vec<&RestoredNode>,
+) -> Option<(&RestoredNode, &rho_protocol::ContextHandoff)> {
     path.into_iter()
         .rev()
-        .find_map(|node| node.compaction_facts()?.handoff.as_ref())
+        .find_map(|node| Some((node, node.compaction_facts()?.handoff.as_ref()?)))
 }

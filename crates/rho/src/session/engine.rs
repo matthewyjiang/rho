@@ -20,8 +20,7 @@ use rho_sdk::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    agent_identity, resolve_saved, session_root, unix_timestamp_secs, Session, SessionProvenance,
-    SessionStore,
+    agent_identity, session_root, unix_timestamp_secs, Session, SessionProvenance, SessionStore,
 };
 
 /// What runs a session's turns, as its header records it. A header with
@@ -156,7 +155,9 @@ impl Session {
         let session_root = super::layout::session_root_in(&rho_home);
         let created_at = unix_timestamp_secs();
         let path = SessionStore::new(&session_root, cwd).create_path(id, created_at)?;
-        let artifacts = path.with_file_name(super::layout::SESSION_AGENT_DIR_NAME);
+        let artifacts = super::layout::SessionUnit::from_path(&path)
+            .and_then(|unit| unit.agent_dir())
+            .ok_or_else(|| anyhow::anyhow!("a new session at {} has no folder", path.display()))?;
         let engine = SessionEngine::AcpSession {
             artifacts: RunArtifacts::of(&artifacts, &rho_home)?,
             permission_mode,
@@ -173,8 +174,8 @@ impl Session {
     }
 
     /// Saves `history`, the conversation of a session another engine runs
-    /// on `model`, whose last rows, `shown`, it adds. `history` only ever
-    /// grows, so its length orders the saves.
+    /// on `model`, whose last rows, `shown`, it adds, as the next revision
+    /// of the session's active leaf.
     pub(crate) fn save_engine_history(
         &self,
         history: &[Message],
@@ -182,19 +183,6 @@ impl Session {
         model: ModelIdentity,
     ) -> anyhow::Result<()> {
         self.save_snapshot(&self.engine_snapshot(history, model)?, shown)
-    }
-
-    /// What runs the turns of the session saved under exactly `id` in
-    /// `cwd`'s workspace, read without opening it, which another process may
-    /// hold: `None` for Rho's own loop; an error when nothing is saved
-    /// under `id` there.
-    pub(crate) fn engine_by_id(cwd: &Path, id: &str) -> anyhow::Result<Option<SessionEngine>> {
-        agent_identity::read_engine(&resolve_saved(cwd, id)?.path)
-    }
-
-    /// What runs this session's turns: `None` for Rho's own loop.
-    pub(crate) fn engine(&self) -> anyhow::Result<Option<SessionEngine>> {
-        agent_identity::read_engine(&self.path)
     }
 
     /// The session that started this one through session control, by id;
@@ -239,15 +227,37 @@ impl Session {
         history: &[Message],
         model: ModelIdentity,
     ) -> anyhow::Result<SessionSnapshot> {
-        Ok(SessionSnapshot::new(
-            SessionId::from_string(self.id.clone())?,
-            // Each save must advance the revision, or the file does not
-            // reopen: each saves one more message, so its count does.
-            Revision::from_u64(history.len() as u64),
-            history.to_vec(),
-            model,
-            CompactionState::default(),
-        ))
+        // Each save must advance the revision, or the file does not reopen,
+        // keep the compaction state, or it saves as a compaction, and keep
+        // what the session's newest node records, which reads only that
+        // node: a session Rho's loop ran before a handoff moved it to an
+        // agent already has all three.
+        self.with_session_tree(|tree| {
+            let (revision, compaction) =
+                match tree.active_leaf_id().and_then(|leaf| tree.node(leaf)) {
+                    Some(leaf) => (
+                        leaf.facts().revision.checked_next().ok_or_else(|| {
+                            anyhow::anyhow!("the session's revision cannot advance")
+                        })?,
+                        leaf.facts().compaction.clone(),
+                    ),
+                    None => (Revision::from_u64(1), CompactionState::default()),
+                };
+            let snapshot = SessionSnapshot::new(
+                SessionId::from_string(self.id.clone())?,
+                revision,
+                history.to_vec(),
+                model,
+                compaction,
+            );
+            Ok(tree
+                .newest_metadata()
+                .into_iter()
+                .flatten()
+                .fold(snapshot, |snapshot, (key, value)| {
+                    snapshot.with_metadata(key.clone(), value.clone())
+                }))
+        })
     }
 }
 

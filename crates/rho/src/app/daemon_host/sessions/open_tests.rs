@@ -50,3 +50,89 @@ fn a_clients_environment_is_taken_whole_unless_no_process_could_take_it() {
         assert_eq!(actual, expected.map_err(Some), "{name}");
     }
 }
+
+// Covers: a saved session reopens as the agent that runs its turns now: the
+// session agent of the runtime its latest handoff moved them to, which is
+// how a session R6 refused to open on Rho's loop opens on that runtime,
+// and its own root again once a later handoff moved them back to Rho.
+// Kills: `bind_saved_agent` without the handoff's agent (the session opens
+// on Rho's loop, which refuses it).
+// Owner: daemon session open (agent binding).
+#[test]
+fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
+    use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide};
+    use rho_sdk::{model::ModelIdentity, CompactionState, Revision, SessionId, SessionSnapshot};
+
+    let rho = || HandoffSide::new(AgentRuntime::Rho, None);
+    let on = |runtime| HandoffSide::new(runtime, None);
+    let cases = [
+        ("no handoff runs the default agent", vec![], "default"),
+        (
+            "to Claude Code runs its agent",
+            vec![(rho(), on(AgentRuntime::ClaudeCli))],
+            "claude-cli",
+        ),
+        (
+            "to Antigravity runs its agent",
+            vec![(rho(), on(AgentRuntime::Antigravity))],
+            "antigravity",
+        ),
+        (
+            "back to Rho runs its root",
+            vec![
+                (rho(), on(AgentRuntime::ClaudeCli)),
+                (on(AgentRuntime::ClaudeCli), rho()),
+            ],
+            "default",
+        ),
+    ];
+
+    let mut config = crate::config::Config::default();
+    config.set_conversation_model(
+        "openai".into(),
+        "gpt-5.5".into(),
+        "openai-api-key".into(),
+        crate::config::AuthOrigin::Inferred,
+    );
+
+    for (name, handoffs, expected) in cases {
+        let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let stored = crate::session::Session::create_in_root_with_agent(
+            root.path(),
+            cwd.path(),
+            "default",
+            "fingerprint",
+        )
+        .unwrap();
+        let snapshot = |count: u64| {
+            SessionSnapshot::new(
+                SessionId::from_string(stored.id().to_owned()).unwrap(),
+                Revision::from_u64(count + 1),
+                vec![rho_sdk::model::Message::user_text("summary")],
+                ModelIdentity::new("test", "test", "model"),
+                // Each handoff's node changes it, as a compaction's does.
+                match count {
+                    0 => CompactionState::default(),
+                    _ => CompactionState::from_parts(count, 1, Some(Revision::from_u64(count))),
+                },
+            )
+        };
+        let asked = [rho_sdk::model::Message::user_text("do the task")];
+        stored.save_snapshot(&snapshot(0), &asked).unwrap();
+        for (count, (from, to)) in (1..).zip(handoffs) {
+            stored
+                .save_handoff_for_tests(&snapshot(count), ContextHandoff::new(from, to))
+                .unwrap();
+        }
+
+        let bound = super::bind_saved_agent(
+            cwd.path(),
+            &config,
+            &stored,
+            crate::agent::AgentCapabilities::new(Default::default()),
+            &crate::session_environment::SessionEnvironment::default(),
+        )
+        .unwrap();
+        assert_eq!(bound.definition().id.as_str(), expected, "{name}");
+    }
+}

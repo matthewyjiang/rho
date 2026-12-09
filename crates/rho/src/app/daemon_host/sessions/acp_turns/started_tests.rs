@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 
 use crate::permission::PermissionMode;
 
-use super::{read, write, STARTED_SESSIONS_FILE};
+use super::{read_kept, write, STARTED_SESSIONS_FILE};
 use crate::{
     agent::AgentRuntime,
     app::session_runtime::{StartedMode, StartedSessionDefaults, StartedSessions},
@@ -33,14 +33,14 @@ fn a_folder_reads_back_its_choice_and_fails_closed() {
     let cases = [
         (
             Folder::Saved(&chosen),
-            StartedSessions::Chosen(chosen.clone()),
+            Some(StartedSessions::Chosen(chosen.clone())),
         ),
-        (Folder::Empty, StartedSessions::default()),
+        (Folder::Empty, None),
         (
             Folder::Holds(newer),
-            StartedSessions::Unreadable(Some(newer.to_owned())),
+            Some(StartedSessions::Unreadable(Some(newer.to_owned()))),
         ),
-        (Folder::NotAFile, StartedSessions::Unreadable(None)),
+        (Folder::NotAFile, Some(StartedSessions::Unreadable(None))),
     ];
     let mut read_back = Vec::new();
     let mut expected = Vec::new();
@@ -53,7 +53,7 @@ fn a_folder_reads_back_its_choice_and_fails_closed() {
             Folder::Holds(record) => std::fs::write(&file, record).unwrap(),
             Folder::NotAFile => std::fs::create_dir(&file).unwrap(),
         }
-        read_back.push((format!("{folder:?}"), read(dir.path())));
+        read_back.push((format!("{folder:?}"), read_kept(dir.path())));
         expected.push((format!("{folder:?}"), want));
     }
 

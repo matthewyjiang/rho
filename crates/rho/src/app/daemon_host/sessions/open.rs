@@ -851,7 +851,8 @@ async fn open_runtime(
 /// with (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
 /// the root it was rebound from; the runtime then binds the child again
 /// under that root's tools, with the child's own instructions. A runtime's
-/// session agent runs its current definition.
+/// session agent runs its current definition, as it does a session a
+/// handoff moved to its runtime.
 fn bind_saved_agent(
     cwd: &Path,
     config: &Config,
@@ -859,6 +860,14 @@ fn bind_saved_agent(
     available_tools: AgentCapabilities,
     environment: &SessionEnvironment,
 ) -> anyhow::Result<BoundAgent> {
+    // A handoff moved its turns to another runtime, whose agent runs them.
+    if let Some(agent) = stored
+        .handed_off_agent()?
+        .and_then(AgentRuntime::session_agent)
+    {
+        let wanted = Wanted::Current(agent);
+        return bind_agent(cwd, config, wanted, available_tools, environment);
+    }
     let Some(root) = stored.root_agent()? else {
         // A delegated session written before launch identities were saved:
         // nothing names its root, so it runs under the default agent, as it

@@ -182,12 +182,22 @@ pub(super) fn read_origin(path: &Path) -> anyhow::Result<Option<SessionOrigin>> 
     }
 }
 
-/// What runs the session's turns, or `None` for Rho's own loop.
-pub(super) fn read_engine(path: &Path) -> anyhow::Result<Option<SessionEngine>> {
+/// What the header of the session file at `path` says of its engine.
+pub(super) fn read_header_engine(path: &Path) -> anyhow::Result<HeaderEngine> {
     match read_header(path)? {
-        SessionEntry::Session { engine, .. } => Ok(engine),
+        SessionEntry::Session {
+            version, engine, ..
+        } => Ok(HeaderEngine { version, engine }),
         _ => anyhow::bail!("session file does not start with session metadata"),
     }
+}
+
+/// What a session file's header says of the engine that runs its turns.
+pub(super) struct HeaderEngine {
+    /// The file's format version.
+    pub(super) version: u32,
+    /// The engine it was created on: `None` for Rho's own loop.
+    pub(super) engine: Option<SessionEngine>,
 }
 
 /// The session that started this one through session control, by id, as

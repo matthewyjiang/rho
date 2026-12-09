@@ -22,7 +22,7 @@ use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 use super::{
     layout::{self, SessionUnit},
-    persistence::active_display_from_tree,
+    loaded_history::active_display_from_tree,
     search_evidence,
     tree::{ProjectedMessage, SessionTree},
     workspace_scope::Workspace,

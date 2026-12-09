@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use rho_providers::model::{Message, ModelIdentity};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
-use super::super::persistence::active_display_from_tree;
+use super::super::loaded_history::active_display_from_tree;
 use super::super::tree::{
     DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
     SessionTree, SessionTreeItemContent, StoredStateTransition, TurnEnd,

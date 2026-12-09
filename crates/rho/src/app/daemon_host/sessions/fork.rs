@@ -81,10 +81,13 @@ impl Sessions {
         let _source = self.reopening.lock(&source).await;
         let stored = saved_session(&source, SavedFor::Fork).await?;
         // A session an agent of another runtime runs keeps its conversation
-        // there, so no fork can start from it. Its root agent says which;
-        // one it cannot read is left to the open, which reads it too.
-        let root = stored.root_agent().ok().flatten();
-        let runtime = session_engine(root.as_ref().map(|root| root.agent().id.as_str()));
+        // there, so no fork can start from it. The runtime a handoff moved
+        // it to says which, else its root agent; one it cannot read is left
+        // to the open, which reads it too.
+        let runtime = stored.handed_off_agent().ok().flatten().unwrap_or_else(|| {
+            let root = stored.root_agent().ok().flatten();
+            session_engine(root.as_ref().map(|root| root.agent().id.as_str()))
+        });
         capabilities::require(runtime.into(), SessionCapability::SideChat)?;
         let opening = grant::opening(grant::asked(None, &environment)?, None);
         let with = OpenWith::under(opening, &environment, setup)?;

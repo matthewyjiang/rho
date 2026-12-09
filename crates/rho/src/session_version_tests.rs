@@ -70,8 +70,8 @@ fn every_supported_application_session_fixture_restores_as_a_snapshot() {
             )
             .unwrap();
         let tree = tree::SessionTree::load(session.path()).unwrap();
-        let history = persistence::history_from_tree(&tree).unwrap();
-        let display = persistence::active_display_from_tree(&tree).unwrap();
+        let history = loaded_history::history_from_tree(&tree).unwrap();
+        let display = loaded_history::active_display_from_tree(&tree).unwrap();
 
         assert_eq!(
             snapshot.schema_version(),
@@ -101,7 +101,7 @@ fn display_row_references_restore_the_same_transcript_as_full_rows() {
         let display = tree
             .projected_display(tree.active_leaf_id().unwrap())
             .unwrap();
-        let rows = persistence::active_display_from_tree(&tree).unwrap();
+        let rows = loaded_history::active_display_from_tree(&tree).unwrap();
         let locations = vec![None; rows.len()];
         let evidence = search_evidence::extract(&rows, locations)
             .into_iter()
@@ -334,7 +334,7 @@ fn consecutive_snapshot_saves_append_only_new_history() {
         .unwrap();
     assert_eq!(restored, second);
     let display: Vec<_> =
-        persistence::active_display_from_tree(&tree::SessionTree::load(session.path()).unwrap())
+        loaded_history::active_display_from_tree(&tree::SessionTree::load(session.path()).unwrap())
             .unwrap()
             .into_iter()
             .map(|row| row.message)

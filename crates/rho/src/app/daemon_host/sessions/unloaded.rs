@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     app::daemon_host::jobs::{JobId, JobRecord, SessionJob},
-    session::SessionEngine,
+    session::{HandedOff, SessionEngine, TurnEngine},
 };
 
 impl Sessions {
@@ -41,11 +41,13 @@ impl Sessions {
         };
         // Read from what its run left, with no worktree to restore.
         let workspace = saved_workspace(id).await?;
-        if let Some(engine) = saved_engine(workspace.clone(), id).await? {
+        let TurnEngine { engine, handed_off } = saved_engine(workspace.clone(), id).await?;
+        if let Some(engine) = engine {
             let run = self.jobs.last_writer(id).map(Box::new);
             return Ok(Unloaded::Engine {
                 workspace,
                 engine: Box::new(engine),
+                handed_off: handed_off.map(Box::new),
                 run,
             });
         }
@@ -107,6 +109,8 @@ pub(super) enum Unloaded {
     Engine {
         workspace: PathBuf,
         engine: Box<SessionEngine>,
+        /// How a handoff to that engine left it, if one did.
+        handed_off: Option<Box<HandedOff>>,
         /// The job that last wrote it.
         run: Option<Box<JobRecord>>,
     },

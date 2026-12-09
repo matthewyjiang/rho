@@ -319,8 +319,8 @@ pub struct AppToolSet {
 }
 
 impl AppToolSet {
-    /// No tools, for a session that reads this process's own credentials.
-    #[cfg(test)]
+    /// No tools, for a session that reads this process's own credentials,
+    /// or rows no tool of rho's ran.
     pub(crate) fn disabled() -> Self {
         Self::disabled_for(Arc::new(crate::credential_store::AppCredentialStore))
     }

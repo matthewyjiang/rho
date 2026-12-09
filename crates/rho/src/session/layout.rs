@@ -54,6 +54,16 @@ impl SessionUnit {
         }
     }
 
+    /// Where the agent that runs the session's turns keeps its artifacts
+    /// ([`SESSION_AGENT_DIR_NAME`]); `None` for a legacy flat transcript,
+    /// which has no folder of its own to keep them in.
+    pub(super) fn agent_dir(&self) -> Option<PathBuf> {
+        match self {
+            Self::Folder { dir } => Some(dir.join(SESSION_AGENT_DIR_NAME)),
+            Self::LegacyFile { .. } => None,
+        }
+    }
+
     pub(super) fn web_dir(&self) -> PathBuf {
         match self {
             Self::Folder { dir } => dir.join(SESSION_WEB_DIR_NAME),
