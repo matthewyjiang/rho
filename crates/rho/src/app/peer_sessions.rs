@@ -367,9 +367,7 @@ impl PeerInbox {
     /// this inbox and its run applied: the turn heard from each session the
     /// batch tells of, and the batch's receipts run.
     pub(crate) fn commit(&self, batch: &mut PeerBatch) {
-        self.state()
-            .heard
-            .extend(batch.notices.iter().map(|notice| notice.session.clone()));
+        self.offered(batch);
         batch.commit();
     }
 

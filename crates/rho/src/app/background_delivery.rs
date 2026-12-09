@@ -164,7 +164,10 @@ impl Batch {
     }
 
     /// It goes to a run that acts on it before its host commits it (see
-    /// [`Reserved::offered`]).
+    /// [`Reserved::offered`]): an SDK run, parked at its boundary until it
+    /// accepts the input. Not for a host whose run may go on without having
+    /// read it, as an ACP agent's held message does, which counts from its
+    /// commit alone.
     pub(crate) fn offered(&self) {
         let Self(reserved) = self;
         reserved.iter().for_each(Reserved::offered);
