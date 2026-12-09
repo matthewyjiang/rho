@@ -174,9 +174,7 @@ async fn offer(client: &Client, json: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     let until = Clock::local().moment(minted.expires_at);
-    eprintln!(
-        "paste this on the other machine with `rho machines link <string>`, or in Rho UI's Paste pairing string…"
-    );
+    eprintln!("paste this on the other machine with `rho machines link <string>`");
     eprintln!("it works once, until {until}");
     println!("{}", minted.pairing);
     eprintln!("waiting for a machine… (Ctrl+C stops waiting; the string stays good until {until})");

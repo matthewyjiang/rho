@@ -31,7 +31,7 @@ Without ssh between the two, print a link string on one and paste it on the othe
 
 ```console
 workstation$ rho machines link
-paste this on the other machine with `rho machines link <string>`, or in Rho UI's Paste pairing string…
+paste this on the other machine with `rho machines link <string>`
 it works once, until 01:43
 rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9fY29kZV9hOWYz…
 waiting for a machine… (Ctrl+C stops waiting; the string stays good until 01:43)
