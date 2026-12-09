@@ -31,6 +31,7 @@ mod daemon_config;
 mod daemon_context;
 mod daemon_detach;
 mod daemon_doctor;
+mod daemon_handoff;
 #[cfg(unix)]
 mod daemon_handoff_gate;
 #[cfg(unix)]
@@ -420,6 +421,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     // Custom multi-process scenario: see daemon_handoff_gate::run_handoff_gate.
     #[cfg(unix)]
     daemon_handoff_gate::SCENARIO,
+    daemon_handoff::SCENARIO,
     codemode_stream::CODEMODE_CARD_SCENARIO,
     codemode_stream::CODEMODE_LARGE_SCRIPT_SCENARIO,
     Scenario::new(

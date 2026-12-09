@@ -415,9 +415,11 @@ async fn run_text(
                 .run_prompt_turn(view, prompt, turn, process_config)
                 .await
         }
-        // `RUN_COMMANDS` runs neither `/compact` nor workflows, so the
-        // resolver rejects them first.
-        PromptCommand::Compact { .. } | PromptCommand::StartWorkflow(_) => Err(rejected(
+        // `RUN_COMMANDS` runs neither `/compact`, `/handoff` nor workflows,
+        // so the resolver rejects them first.
+        PromptCommand::Compact { .. }
+        | PromptCommand::Handoff { .. }
+        | PromptCommand::StartWorkflow(_) => Err(rejected(
             "could not run the command: not available in rho run".into(),
         )),
     }

@@ -14,6 +14,8 @@
 //!   handoffs, one reopened on another model, or one moved to a point
 //!   another model wrote. The model that wrote that history writes the
 //!   summary when the session can reach it.
+//! - **`/handoff [focus]`** ([`SessionRuntime::restart_handoff`]): a handoff
+//!   to the session's own model, which starts it over from a full summary.
 //!
 //! A handoff that fails or is cancelled leaves the session on its model
 //! with its history as it was.
@@ -52,6 +54,8 @@ pub(crate) struct PlannedHandoff {
     handoff: ContextHandoff,
     /// What the handoff's node records of the session's settings.
     settings: NodeSettings,
+    /// What the summary should focus on, as `/handoff <focus>` says.
+    instructions: Option<String>,
 }
 
 /// Who writes a handoff's summary first, on the session's history.
@@ -144,6 +148,7 @@ impl SessionRuntime {
                 incoming,
                 handoff: ContextHandoff::new(rho_side(&current.provider, &current.model), to),
                 settings,
+                instructions: None,
             }));
         };
         Ok(Some(
@@ -182,6 +187,44 @@ impl SessionRuntime {
             self.writer_handoff(writer, incoming, to, settings, process_config)
                 .await,
         ))
+    }
+
+    /// The handoff `/handoff` runs: the session's model starts over from a
+    /// full summary of the conversation, `instructions` saying what it
+    /// should focus on. The session's model writes it, unless another
+    /// model wrote history it cannot read, which that model hands off as a
+    /// turn would (see [`Self::unreadable_handoff`]). `None` when no model
+    /// reply follows what a handoff keeps, as right after one.
+    pub(crate) async fn restart_handoff(
+        &self,
+        instructions: Option<String>,
+        process_config: &Config,
+    ) -> Result<Option<PlannedHandoff>, UnsavedCompaction> {
+        if self.unsaved_compaction {
+            return Err(UnsavedCompaction);
+        }
+        let planned = match self.unreadable_handoff(process_config).await? {
+            Some(planned) => planned,
+            None if self.has_reply_to_hand_off() => {
+                let current = self.current_model();
+                let side = rho_side(&current.provider, &current.model);
+                PlannedHandoff {
+                    outgoing: OutgoingWriter::Session,
+                    incoming: IncomingModel {
+                        provider: Arc::clone(&self.built.provider),
+                        reasoning: self.built.session.reasoning_level(),
+                    },
+                    handoff: ContextHandoff::new(side.clone(), side),
+                    settings: NodeSettings::AsTheyStand,
+                    instructions: None,
+                }
+            }
+            None => return Ok(None),
+        };
+        Ok(Some(PlannedHandoff {
+            instructions,
+            ..planned
+        }))
     }
 
     /// A handoff from `writer`, which wrote history the session's model
@@ -224,6 +267,7 @@ impl SessionRuntime {
             incoming,
             handoff: ContextHandoff::new(rho_side(&writer.provider, &writer.model), to),
             settings,
+            instructions: None,
         }
     }
 
@@ -291,6 +335,7 @@ impl SessionRuntime {
             incoming,
             handoff,
             settings,
+            instructions,
         } = planned;
         let node = HandoffNode { handoff, settings };
         let config = model_scoped_config(&self.current_model(), process_config);
@@ -321,7 +366,7 @@ impl SessionRuntime {
             policy.clone(),
         )?;
         let result = self
-            .compact_and_save(prompt, /*instructions*/ None, Some(node))
+            .compact_and_save(prompt, instructions, Some(node))
             .await;
         self.note_credential_failure(&result);
         // The session's own compactor again; a switch replaces it with the

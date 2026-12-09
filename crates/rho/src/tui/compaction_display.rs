@@ -205,7 +205,7 @@ pub(super) fn unchanged_card(detail: impl Into<String>) -> ToolCard {
     }])
 }
 
-fn token_summary_line(facts: CompactionDisplayFacts) -> String {
+pub(super) fn token_summary_line(facts: CompactionDisplayFacts) -> String {
     let mut line = format!(
         "{} → {} tokens",
         format_token_count(facts.previous_tokens),
@@ -224,7 +224,7 @@ fn token_summary_line(facts: CompactionDisplayFacts) -> String {
     line
 }
 
-fn message_summary_line(facts: CompactionDisplayFacts) -> String {
+pub(super) fn message_summary_line(facts: CompactionDisplayFacts) -> String {
     let mut line = format!(
         "{} → {} messages",
         facts.previous_messages, facts.current_messages

@@ -64,6 +64,15 @@ fn daemon_handoff_gate() {
     assert_pass("daemon_handoff_gate");
 }
 
+// Covers: a model switch and `/handoff` show as the handoff card, running,
+// done with its summary behind Ctrl+O, and failed; a switch during a turn
+// says it hands off after the turn.
+// Owner: interactive TUI (PTY).
+#[test]
+fn daemon_handoff() {
+    assert_pass("daemon_handoff");
+}
+
 // Covers: review a long plan and preserve approval feedback in model history.
 // Owner: interactive UX (PTY).
 #[test]

@@ -131,6 +131,7 @@ async fn expired(limit: Option<TurnLimit>) -> u64 {
 pub(in crate::app) const DAEMON_COMMANDS: CommandSet = CommandSet {
     built_ins: &[
         BuiltInCommand::Compact,
+        BuiltInCommand::Handoff,
         BuiltInCommand::Init,
         BuiltInCommand::CreateAgent,
     ],
@@ -681,6 +682,10 @@ async fn run_turn(
         }
         PromptCommand::Compact { instructions } => {
             return compact(runtime, view, &scope, &input, instructions).await;
+        }
+        PromptCommand::Handoff { instructions } => {
+            return super::handoff::command(runtime, view, &scope, &input, instructions, config)
+                .await;
         }
         PromptCommand::StartWorkflow(start) => {
             return start_workflow(runtime, view, &scope, input, author, start, config).await;

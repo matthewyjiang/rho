@@ -355,6 +355,7 @@ impl App {
             | CommandId::Init
             | CommandId::Fast
             | CommandId::Compact
+            | CommandId::Handoff
             | CommandId::Login
             | CommandId::Logout
             | CommandId::RefreshModels

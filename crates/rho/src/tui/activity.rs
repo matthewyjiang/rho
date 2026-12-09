@@ -198,6 +198,7 @@ pub(super) enum ActivityPhase {
     RetryingProvider,
     LoadingToolSources,
     Compacting,
+    HandingOff,
     WaitingForApproval,
     WaitingForInput,
 }
@@ -214,6 +215,7 @@ impl ActivityPhase {
             Self::RetryingProvider => "retrying provider",
             Self::LoadingToolSources => "loading external tools",
             Self::Compacting => "compacting context",
+            Self::HandingOff => "handing off",
             Self::WaitingForApproval => "waiting for approval",
             Self::WaitingForInput => "waiting for input",
         }

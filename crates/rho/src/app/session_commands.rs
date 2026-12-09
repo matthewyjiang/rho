@@ -3,8 +3,8 @@
 //!
 //! A host passes a prompt here before running it, and runs the
 //! [`PromptCommand`] it gets with the runtime's cores. A leading command can
-//! be a built-in the host's [`CommandSet`] runs (`/compact`, `/init`), a
-//! prompt template (`/prompt:<name>`), an MCP prompt
+//! be a built-in the host's [`CommandSet`] runs (`/compact`, `/handoff`,
+//! `/init`), a prompt template (`/prompt:<name>`), an MCP prompt
 //! (`/mcp:<server>:<prompt>`), a workspace workflow
 //! (`/workflow:<name> [inputs JSON]`, which starts without a model turn), or
 //! fresh-session agent binding (`/agent:<name> <task>` or
@@ -45,6 +45,9 @@ use crate::{
 pub(crate) enum BuiltInCommand {
     /// `/compact [instructions]`: compacts the session's history.
     Compact,
+    /// `/handoff [focus]`: starts the session over from a full summary, on
+    /// its own model.
+    Handoff,
     /// `/init`: a model turn that sets up the workspace's agent instructions.
     Init,
     /// `/create-agent [request]` and `/agents create [request]`: a model
@@ -56,6 +59,7 @@ impl BuiltInCommand {
     fn id(self) -> CommandId {
         match self {
             Self::Compact => CommandId::Compact,
+            Self::Handoff => CommandId::Handoff,
             Self::Init => CommandId::Init,
             Self::CreateAgent => CommandId::CreateAgent,
         }
@@ -170,6 +174,8 @@ pub(crate) enum PromptCommand {
     },
     /// `/compact`, with optional guidance on what to keep.
     Compact { instructions: Option<String> },
+    /// `/handoff`, with optional guidance on what the summary focuses on.
+    Handoff { instructions: Option<String> },
     /// `/workflow:<name>`, `/workflow:plan/<id>`, `/workflow:run/<id>`:
     /// start a workflow run in the background.
     StartWorkflow(WorkflowLaunch),
@@ -238,6 +244,9 @@ fn built_in(
     let args = leading_text(&input).map_or("", command_args);
     match commands.built_in(invocation.id) {
         Some(BuiltInCommand::Compact) => Ok(PromptCommand::Compact {
+            instructions: (!args.is_empty()).then(|| args.to_owned()),
+        }),
+        Some(BuiltInCommand::Handoff) => Ok(PromptCommand::Handoff {
             instructions: (!args.is_empty()).then(|| args.to_owned()),
         }),
         Some(BuiltInCommand::Init) => {

@@ -23,7 +23,10 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
         | CommandId::Advisor
         | CommandId::Codemode => CommandRoute::Options,
         // These commands are implemented by the daemon's prompt pipeline.
-        CommandId::Init | CommandId::Compact | CommandId::CreateAgent => CommandRoute::Prompt,
+        CommandId::Init
+        | CommandId::Compact
+        | CommandId::Handoff
+        | CommandId::CreateAgent => CommandRoute::Prompt,
         CommandId::Exit
         | CommandId::Theme
         | CommandId::Help
