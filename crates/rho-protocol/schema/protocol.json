@@ -874,10 +874,24 @@
         },
         {
           "$ref": "#/$defs/SecretAsk",
-          "description": "A secret an MCP server reads, for the user to type. Answer\n[`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon\nstores the value in its credential store, as `rho/mcp/secret/set`\ndoes; it never reaches the agent, the transcript, or other clients.\nShow the input masked. Only a person answers it.",
+          "description": "A secret an MCP server reads, for the user to type. Answer\n[`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon\nstores the value in its credential store, as `rho/mcp/secret/set`\ndoes; it never reaches the agent, the transcript, or other clients.\nShow the input masked. Only a person answers it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.\n\nDaemons that ask with [`Ask::SessionSecret`] no longer send it; it\nstays so a client can still parse a daemon from before.",
           "properties": {
             "kind": {
               "const": "secret",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SessionSecretAsk",
+          "description": "A secret the session's commands get as an environment variable, for\nthe user to type. Answer [`InputAnswer::Secret`] or\n[`InputAnswer::Decline`]. The daemon hands the value to the commands\nthe session runs; it never reaches the agent, the transcript, or\nother clients. Show the input masked. Only a person answers it.",
+          "properties": {
+            "kind": {
+              "const": "session_secret",
               "type": "string"
             }
           },
@@ -8449,7 +8463,7 @@
           "type": "object"
         },
         {
-          "description": "The value the user typed for a [`Ask::Secret`]. Must not be empty.",
+          "description": "The value the user typed for an [`Ask::Secret`] or\n[`Ask::SessionSecret`]. Must not be empty.",
           "properties": {
             "kind": {
               "const": "secret",
@@ -15439,7 +15453,7 @@
       "description": "The replayed event that shows a message."
     },
     "SecretAsk": {
-      "description": "The agent asks the user for the secret `name` that MCP server `server`\nreads, as its `env_from_secret` or `headers_from_secret` names it.",
+      "description": "The agent asks the user for the secret `name` that MCP server `server`\nreads, as its `env_from_secret` or `headers_from_secret` names it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.",
       "properties": {
         "destination": {
           "$ref": "#/$defs/SecretDestination",
@@ -15469,7 +15483,7 @@
       "type": "object"
     },
     "SecretAsks": {
-      "description": "Whether a client shows secret asks ([`SessionSetup::secret_asks`]).\n\nA client asks for them, so one that has never heard of them gets a\nsession whose agent cannot ask, and a daemon that has never heard of\nthem ignores the field.",
+      "description": "Whether a client shows a kind of secret ask:\n[`SessionSetup::session_secret_asks`] for [`crate::Ask::SessionSecret`],\n[`SessionSetup::secret_asks`] for [`crate::Ask::Secret`].\n\nA client asks for them, so one that has never heard of them gets a\nsession whose agent cannot ask, and a daemon that has never heard of\nthem ignores the field.",
       "oneOf": [
         {
           "const": "unsupported",
@@ -15556,7 +15570,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "What receives a secret an MCP server reads."
+      "description": "What receives a secret an MCP server reads.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask."
     },
     "SecretItem": {
       "anyOf": [
@@ -19814,6 +19828,26 @@
       ],
       "type": "object"
     },
+    "SessionSecretAsk": {
+      "description": "The agent asks the user for a secret that the commands its session runs\nget as the environment variable `name`, until the turn that asked ends.\nThe agent refers to it by name and never sees the value. Built with\n[`SessionSecretAsk::new`], so a later minor can add an optional field.",
+      "properties": {
+        "name": {
+          "description": "The environment variable the session's commands read it as: ASCII\nletters, digits, and `_`, not starting with a digit.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the agent asks, in its words; absent when it gave none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "SessionSeenParams": {
       "description": "Params of [`SESSION_SEEN`].",
       "properties": {
@@ -19888,7 +19922,11 @@
         },
         "secret_asks": {
           "$ref": "#/$defs/SecretAsks",
-          "description": "Whether the client shows an [`crate::Ask::Secret`] with a masked\ninput: not, when absent, so the session has no `mcp_request_secret`\ntool. A session that leaves out [`SessionPart::Questions`] has none\neither. Like [`Self::child_threads`], it is the opening client's and\nnever saved."
+          "description": "Whether the client shows an [`crate::Ask::Secret`] with a masked\ninput: not, when absent, so the session has no `mcp_request_secret`\ntool. A session that leaves out [`SessionPart::Questions`] has none\neither. Like [`Self::child_threads`], it is the opening client's and\nnever saved.\n\nNEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability."
+        },
+        "session_secret_asks": {
+          "$ref": "#/$defs/SecretAsks",
+          "description": "Whether the client shows an [`crate::Ask::SessionSecret`] with a\nmasked input: not, when absent, so the session's agent has no\n`request_secret` tool. A session that leaves out\n[`SessionPart::Questions`] has none either. Like\n[`Self::child_threads`], it is the opening client's and never saved."
         },
         "sign_in": {
           "$ref": "#/$defs/SignIn",

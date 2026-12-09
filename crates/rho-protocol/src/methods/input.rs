@@ -260,7 +260,20 @@ pub enum Ask {
     /// stores the value in its credential store, as `rho/mcp/secret/set`
     /// does; it never reaches the agent, the transcript, or other clients.
     /// Show the input masked. Only a person answers it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
+    ///
+    /// Daemons that ask with [`Ask::SessionSecret`] no longer send it; it
+    /// stays so a client can still parse a daemon from before.
     Secret(SecretAsk),
+    /// A secret the session's commands get as an environment variable, for
+    /// the user to type. Answer [`InputAnswer::Secret`] or
+    /// [`InputAnswer::Decline`]. The daemon hands the value to the commands
+    /// the session runs; it never reaches the agent, the transcript, or
+    /// other clients. Show the input masked. Only a person answers it.
+    SessionSecret(SessionSecretAsk),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -417,6 +430,10 @@ pub enum PathScope {
 
 /// The agent asks the user for the secret `name` that MCP server `server`
 /// reads, as its `env_from_secret` or `headers_from_secret` names it.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SecretAsk {
     /// The server's identity in config.
@@ -432,7 +449,36 @@ pub struct SecretAsk {
     pub destination: SecretDestination,
 }
 
+/// The agent asks the user for a secret that the commands its session runs
+/// get as the environment variable `name`, until the turn that asked ends.
+/// The agent refers to it by name and never sees the value. Built with
+/// [`SessionSecretAsk::new`], so a later minor can add an optional field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionSecretAsk {
+    /// The environment variable the session's commands read it as: ASCII
+    /// letters, digits, and `_`, not starting with a digit.
+    pub name: String,
+    /// Why the agent asks, in its words; absent when it gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl SessionSecretAsk {
+    /// Builds it from each of its fields.
+    pub fn new(name: impl Into<String>, reason: Option<String>) -> Self {
+        Self {
+            name: name.into(),
+            reason,
+        }
+    }
+}
+
 /// What receives a secret an MCP server reads.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -652,7 +698,8 @@ pub enum InputAnswer {
     Answers {
         answers: BTreeMap<String, Vec<String>>,
     },
-    /// The value the user typed for a [`Ask::Secret`]. Must not be empty.
+    /// The value the user typed for an [`Ask::Secret`] or
+    /// [`Ask::SessionSecret`]. Must not be empty.
     Secret { value: SecretValue },
     /// The user declined to answer the questions, or to give the secret.
     Decline,

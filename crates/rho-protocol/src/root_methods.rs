@@ -627,6 +627,7 @@ pub use crate::methods::SessionRewindResponse;
 pub use crate::methods::SessionSearchHit;
 pub use crate::methods::SessionSearchParams;
 pub use crate::methods::SessionSearchResponse;
+pub use crate::methods::SessionSecretAsk;
 pub use crate::methods::SessionSeen;
 pub use crate::methods::SessionSeenParams;
 pub use crate::methods::SessionSeenResponse;

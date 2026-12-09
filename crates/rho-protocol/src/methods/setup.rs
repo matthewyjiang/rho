@@ -95,8 +95,17 @@ pub struct SessionSetup {
     /// tool. A session that leaves out [`SessionPart::Questions`] has none
     /// either. Like [`Self::child_threads`], it is the opening client's and
     /// never saved.
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.
     #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
     pub secret_asks: SecretAsks,
+    /// Whether the client shows an [`crate::Ask::SessionSecret`] with a
+    /// masked input: not, when absent, so the session's agent has no
+    /// `request_secret` tool. A session that leaves out
+    /// [`SessionPart::Questions`] has none either. Like
+    /// [`Self::child_threads`], it is the opening client's and never saved.
+    #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
+    pub session_secret_asks: SecretAsks,
     /// Instructions the client gives the session's model at system level,
     /// as an ACP host's `systemPrompt` does: Rho's own prompt alone, when
     /// absent. One without text, or in a mode the daemon does not know, is
@@ -270,7 +279,9 @@ impl Surfaces {
     }
 }
 
-/// Whether a client shows secret asks ([`SessionSetup::secret_asks`]).
+/// Whether a client shows a kind of secret ask:
+/// [`SessionSetup::session_secret_asks`] for [`crate::Ask::SessionSecret`],
+/// [`SessionSetup::secret_asks`] for [`crate::Ask::Secret`].
 ///
 /// A client asks for them, so one that has never heard of them gets a
 /// session whose agent cannot ask, and a daemon that has never heard of
