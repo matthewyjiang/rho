@@ -104,6 +104,8 @@ impl LoadedSession {
                     ask: ask.clone(),
                 },
             };
+            // Nothing else keeps a question: one the outbox refuses is
+            // dropped, which it logs.
             reach.outbox.append(&to.machine, owed, || {});
         }
     }

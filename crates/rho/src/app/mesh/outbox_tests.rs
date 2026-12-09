@@ -68,8 +68,7 @@ fn a_notice_handed_over_again_is_kept_once_in_order_across_a_restart() {
 // Covers: once the links are read, the notices of a machine no longer
 // linked are dropped, and one handed over for it later is dropped as it
 // comes, still letting go of what kept it, so it is never sent to a
-// machine linked again later; a linked machine's stay. Linked again, the
-// machine's numbers go on past those it may have taken, never from 1.
+// machine linked again later; a linked machine's stay.
 // Owner: mesh::outbox.
 #[test]
 fn notices_for_a_machine_no_longer_linked_are_dropped() {
@@ -81,25 +80,15 @@ fn notices_for_a_machine_no_longer_linked_are_dropped() {
     let mut handed = false;
     let kept = outbox.append(&mac(), owed("late"), || handed = true);
     let restarted = Outbox::load(dir.path());
-    let dropped = pending(&restarted, &mac());
-    restarted.keep_only(HashSet::from([mac(), lab()]));
-    restarted.append(&mac(), owed("relinked"), || {});
 
     assert_eq!(
         (
-            dropped,
             pending(&restarted, &mac()),
             pending(&restarted, &lab()),
             kept,
             handed
         ),
-        (
-            vec![],
-            vec![(2, "relinked".to_owned())],
-            vec![(1, "lab's".to_owned())],
-            false,
-            true
-        )
+        (vec![], vec![(1, "lab's".to_owned())], false, true)
     );
 }
 
@@ -162,5 +151,29 @@ fn notices_are_never_numbered_past_the_highest_number() {
                 (u64::MAX - 1, "last".to_owned())
             ]
         )
+    );
+}
+
+// Covers: unlinking a machine starts its numbers over, across a restart,
+// as its record of what it took does, so a machine that used up the
+// numbers, as by answering past them, can be linked again and told anew.
+// Owner: mesh::outbox.
+#[test]
+fn a_machine_linked_again_is_numbered_from_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::load(dir.path());
+    outbox.keep_only(HashSet::from([mac()]));
+    outbox.append(&mac(), owed("first"), || {});
+    outbox.renumber(&mac(), u64::MAX - 3);
+    outbox.append(&mac(), owed("last"), || {});
+    let used_up = !outbox.append(&mac(), owed("past"), || {});
+    outbox.keep_only(HashSet::new());
+    let relinked = Outbox::load(dir.path());
+    relinked.keep_only(HashSet::from([mac()]));
+    relinked.append(&mac(), owed("relinked"), || {});
+
+    assert_eq!(
+        (used_up, pending(&relinked, &mac())),
+        (true, vec![(1, "relinked".to_owned())])
     );
 }

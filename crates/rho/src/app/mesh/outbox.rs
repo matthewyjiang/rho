@@ -22,7 +22,9 @@
 //! The notices live in one file in the daemon's state directory, rewritten
 //! whole on each change. They are bounded by the link, not by a count:
 //! notices of a machine no longer linked are dropped, and logged, as the
-//! links are read ([`Outbox::keep_only`]), and none are kept for one.
+//! links are read ([`Outbox::keep_only`]), and none are kept for one; its
+//! numbers start over, as the far machine's record of them does
+//! (`mesh::received`).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -153,8 +155,9 @@ impl Outbox {
     /// dropped, and logged, and `handed` still runs: nothing could ever
     /// deliver it. Returns whether it was kept; one this machine could not
     /// save, or number, as a machine that took numbers up to the highest
-    /// leaves none, is not, and `handed` does not run, so what kept it
-    /// still does.
+    /// leaves none, is not, and `handed` does not run: a turn's end, which
+    /// its job keeps, is handed over again as the daemon next starts, but a
+    /// question, which nothing else keeps, is dropped.
     pub(crate) fn append(&self, machine: &DaemonId, owed: Owed, handed: impl FnOnce()) -> bool {
         let added = {
             let mut state = self.state();
@@ -174,7 +177,7 @@ impl Outbox {
             } else {
                 let seq = peer.next.max(1);
                 let Some(next) = seq.checked_add(1) else {
-                    tracing::warn!(daemon = %machine, seq, "could not number a notice owed to a linked machine, which took numbers up to the highest; it is handed over again as the daemon next starts");
+                    tracing::warn!(daemon = %machine, seq, "could not number a notice owed to a linked machine, which took numbers up to the highest: its numbers in mesh-outbox.json start over once the two are unlinked; a turn's end is handed over again as the daemon next starts, a question is dropped");
                     return false;
                 };
                 peer.next = next;
@@ -184,7 +187,7 @@ impl Outbox {
                     ready: false,
                 });
                 if let Err(error) = self.save(&state) {
-                    tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save a notice owed to a linked machine; it is handed over again as the daemon next starts");
+                    tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save a notice owed to a linked machine; a turn's end is handed over again as the daemon next starts, a question is dropped");
                     let peer = state.boxes.get_mut(machine).expect("kept above");
                     peer.pending.pop();
                     peer.next = seq;
@@ -211,24 +214,30 @@ impl Outbox {
     }
 
     /// Keeps notices only for `linked`, the machines linked now, dropping
-    /// and logging those of every other: from then on, a notice for a
-    /// machine not among them is dropped as it comes. Each machine's
-    /// numbers go on where they were, so a machine that still takes this
-    /// one's notices never takes a new one for one it took.
+    /// and logging those of every other, whose numbers start over should
+    /// the two link again, as the other's record of them does
+    /// (`Received::forget`): from then on, a notice for a machine not
+    /// among them is dropped as it comes.
     pub(crate) fn keep_only(&self, linked: HashSet<DaemonId>) {
         let mut state = self.state();
-        let mut dropped_any = false;
-        for (machine, peer) in &mut state.boxes {
-            if linked.contains(machine) || peer.pending.is_empty() {
-                continue;
-            }
-            let dropped = std::mem::take(&mut peer.pending).len();
-            tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
-            dropped_any = true;
-        }
+        let gone: Vec<DaemonId> = state
+            .boxes
+            .keys()
+            .filter(|machine| !linked.contains(*machine))
+            .cloned()
+            .collect();
         state.linked = Some(linked);
-        if !dropped_any {
+        if gone.is_empty() {
             return;
+        }
+        for machine in &gone {
+            let dropped = state
+                .boxes
+                .remove(machine)
+                .map_or(0, |peer| peer.pending.len());
+            if dropped > 0 {
+                tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
+            }
         }
         if let Err(error) = self.save(&state) {
             tracing::warn!(error = %format!("{error:#}"), "could not save the notices owed to linked machines");
