@@ -41,7 +41,7 @@ A daemon session picks Devin by `runtime: devin` in [`rho/session/new`](/protoco
 
 ## Models
 
-Devin names its models only in a cloud session's `devin_version` option, so Rho offers the values Devin's last new session offered, under the names Devin gives them, and keeps no list of its own. A session Rho opened on Devin CLI 3000.16.16 with a Pro login (2026-12-08) offered these, on `devin-2-5` until one was set:
+Devin names its models only in a cloud session's `devin_version` option, so Rho offers the values Devin's last new session offered, under the names Devin gives them, and keeps no list of its own. A cloud session opened by hand on Devin CLI 3000.16.16 with a Pro login (2026-12-08) offered these, on `devin-2-5` until one was set:
 
 | Values | What Devin said of them |
 | --- | --- |
@@ -64,7 +64,7 @@ Devin's Free models apply only to the Devin CLI's and Devin Desktop's local agen
 
 ## Quota
 
-Every Rho run on Devin is a billed cloud session on your plan's quota, whichever model it runs. In the sessions recorded for this release, Devin's relay reported no usage or cost, so a Devin run's result carries none unless Devin starts reporting it, and `/limits` has no Devin row. Check your usage in the Devin webapp, or with `/usage` in the Devin CLI.
+Every Rho run on Devin is a billed cloud session on your plan's quota, whichever model it runs. In the sessions recorded for this release, Devin's relay reported no usage or cost, so a Devin run's result carries none unless Devin starts reporting it, and `/limits` has no Devin row. Check your usage in the Devin webapp, or with the Devin CLI's own `/usage` command, in its interactive session (Rho's `/usage` is its `/limits`).
 
 Devin bills the session's work and the VM time it keeps (["Virtual machine time (typically a small fraction of total usage)"](https://docs.devin.ai/admin/billing/usage.md)). A 20-second macOS session that ran one command (2026-12-08, `devin-swe21-medium`, Pro) moved neither the daily nor the weekly bar, which `/usage` shows in whole percent. A turn can run quietly for many minutes while Devin waits on a long command on its VM, and that VM time counts.
 
