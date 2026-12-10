@@ -642,12 +642,15 @@ async fn two_chunks(
     second: &str,
 ) -> (tempfile::TempDir, Snapshot) {
     let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let command =
+        format!("printf '{first}'; while [ ! -e go ]; do sleep 0.01; done; printf '{second}'");
+    #[cfg(windows)]
+    let command = format!(
+        "[Console]::Out.Write('{first}'); while (-not (Test-Path go)) {{ Start-Sleep -Milliseconds 10 }}; [Console]::Out.Write('{second}')"
+    );
     let started = manager
-        .start(
-            format!("printf '{first}'; while [ ! -e go ]; do sleep 0.01; done; printf '{second}'"),
-            directory.path(),
-            None,
-        )
+        .start(command, directory.path(), None)
         .await
         .unwrap();
     tokio::time::timeout(PROCESS_TRIPWIRE, async {
