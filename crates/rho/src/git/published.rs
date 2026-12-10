@@ -1,5 +1,5 @@
-//! Whether a checkout's work is published: its tree clean, and every
-//! commit of its branch on the upstream the branch tracks, as git last
+//! Whether a checkout's work is published: its tree clean, and the commit
+//! it has checked out on a remote another machine can fetch, as git last
 //! fetched or pushed it, without asking the remote. An agent that works on
 //! a machine of its own (Devin Cloud, `devin_runtime::workspace`) sees only
 //! what is published.
@@ -19,16 +19,18 @@ pub(crate) enum Checkout {
     Unpublished(Unpublished),
 }
 
-/// A clean checkout whose branch's commits are all on its upstream.
+/// A clean checkout on a branch whose commit a remote has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Published {
     pub(crate) branch: String,
-    /// The branch it tracks, as `origin/main`.
-    pub(crate) upstream: String,
+    /// The remote branch that has the commit, as `origin/main`: the one
+    /// `branch` tracks when that has it, as after a push, else any, as for
+    /// a branch just made from it.
+    pub(crate) remote_branch: String,
     /// The commit checked out, in full.
     pub(crate) commit: String,
-    /// Where the upstream's remote is, as `github.com/owner/name`, with no
-    /// scheme or user.
+    /// Where that remote branch's repository is, as `github.com/owner/name`,
+    /// with no scheme, user or password.
     pub(crate) repository: String,
 }
 
@@ -65,70 +67,150 @@ pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<
     {
         return Ok(Checkout::NotARepository);
     }
-    let git = |args: &[&str]| {
-        let mut command = host_command(dir, environment);
-        command.args(args);
-        command
-    };
+    let git = Git { dir, environment };
     // One read for the branch, its upstream, how far apart they are, and
     // every change, untracked files included. With no optional locks, so
     // it never holds `index.lock` against a person's own git.
-    let status = output_within(
-        &mut git(&[
+    let status = git
+        .output(&[
             "--no-optional-locks",
             "status",
             "--porcelain=v2",
             "--branch",
             "--untracked-files=normal",
-        ]),
-        dir,
-    )
-    .await
-    .map_err(|missing| missing.message(dir))?;
-    if !status.status.success() {
-        return Err(super::git_failure(&status.stderr, status.status));
-    }
-    let tracked = match classify(&String::from_utf8_lossy(&status.stdout))? {
-        Ok(tracked) => tracked,
+        ])
+        .await?;
+    let clean = match classify(&status)? {
+        Ok(clean) => clean,
         Err(unpublished) => return Ok(Checkout::Unpublished(unpublished)),
     };
-    // The URL of the remote the branch tracks, as git would fetch it,
-    // without asking it.
-    let url = output_within(&mut git(&["ls-remote", "--get-url"]), dir)
-        .await
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
-    // A local branch's upstream (`.`) or a local path names none, and
-    // whoever reads the checkout elsewhere can fetch neither.
-    let Tracked {
+    let Clean {
         branch,
-        upstream,
         commit,
-    } = tracked;
-    Ok(match url.as_deref().and_then(repository) {
-        Some(repository) => Checkout::Published(Published {
-            branch,
-            upstream,
-            commit,
+        upstream,
+    } = clean;
+    let published = |remote_branch: String, repository: String| {
+        Ok(Checkout::Published(Published {
+            branch: branch.clone(),
+            remote_branch,
+            commit: commit.clone(),
             repository,
-        }),
-        None => Checkout::Unpublished(Unpublished::Unreachable { branch, upstream }),
-    })
+        }))
+    };
+    // Why not, should no remote branch have the commit.
+    let refusal = match upstream {
+        None => Unpublished::NoUpstream {
+            branch: branch.clone(),
+        },
+        Some(upstream) => {
+            // The URL of the remote the branch tracks, as git would fetch
+            // it; `.` for a local branch, which names no repository.
+            let url = git.output(&["ls-remote", "--get-url"]).await?;
+            match repository(&url) {
+                None => Unpublished::Unreachable {
+                    branch: branch.clone(),
+                    upstream: upstream.name,
+                },
+                // Behind alone is fine, as the commit is there.
+                Some(repository) if upstream.ahead == 0 => {
+                    return published(upstream.name, repository)
+                }
+                Some(_) => Unpublished::Ahead {
+                    branch: branch.clone(),
+                    upstream: upstream.name,
+                    commits: upstream.ahead,
+                    behind: upstream.behind,
+                },
+            }
+        }
+    };
+    // A branch tracking nothing, or what lacks its commit, may still be on
+    // a remote's branch, as a branch just made from it is.
+    match on_remote(&git, &commit).await? {
+        Some((remote_branch, repository)) => published(remote_branch, repository),
+        None => Ok(Checkout::Unpublished(refusal)),
+    }
 }
 
-/// A clean checkout whose branch's commits are all on its upstream, as
-/// git status says, before its remote is read.
-struct Tracked {
+/// The first remote branch, as `origin/main`, that has `commit`, with
+/// where its repository is, among the remotes that name one on a host.
+async fn on_remote(git: &Git<'_>, commit: &str) -> Result<Option<(String, String)>, String> {
+    let having = git
+        .output(&[
+            "for-each-ref",
+            "--contains",
+            commit,
+            "--format=%(refname:lstrip=2)",
+            "refs/remotes",
+        ])
+        .await?;
+    let remotes = git.output(&["remote"]).await?;
+    for remote_branch in having.lines().filter(|name| !name.ends_with("/HEAD")) {
+        // The longest remote name it starts with, as a remote's name may
+        // hold a `/`.
+        let Some(remote) = remotes
+            .lines()
+            .filter(|remote| {
+                remote_branch
+                    .strip_prefix(remote)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|remote| remote.len())
+        else {
+            continue;
+        };
+        let url = git.output(&["ls-remote", "--get-url", remote]).await?;
+        if let Some(repository) = repository(&url) {
+            return Ok(Some((remote_branch.to_owned(), repository)));
+        }
+    }
+    Ok(None)
+}
+
+/// git in the checkout, as its caller's environment runs it.
+struct Git<'a> {
+    dir: &'a Path,
+    environment: &'a ClientEnvironment,
+}
+
+impl Git<'_> {
+    /// What `git args` printed, trimmed, run within the git deadline; why
+    /// it did not run or failed, for people.
+    async fn output(&self, args: &[&str]) -> Result<String, String> {
+        let mut command = host_command(self.dir, self.environment);
+        command.args(args);
+        let output = output_within(&mut command, self.dir)
+            .await
+            .map_err(|missing| missing.message(self.dir))?;
+        if !output.status.success() {
+            return Err(super::git_failure(&output.stderr, output.status));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+}
+
+/// A clean checkout's branch, its commit, and the upstream it tracks, if
+/// git has a commit of one, as git status says.
+struct Clean {
     branch: String,
-    upstream: String,
     commit: String,
+    upstream: Option<Upstream>,
 }
 
-/// What `git status --porcelain=v2 --branch` says of a checkout: its
-/// branch all on its upstream, or why not; output it cannot read is an
-/// error, never taken as published.
-fn classify(status: &str) -> Result<Result<Tracked, Unpublished>, String> {
+/// The branch a checkout's branch tracks, and how far apart they are.
+struct Upstream {
+    /// Such as `origin/main`, or `main` for a local branch.
+    name: String,
+    /// Commits the branch has that it lacks.
+    ahead: u64,
+    /// Commits it has that the branch lacks.
+    behind: u64,
+}
+
+/// What `git status --porcelain=v2 --branch` says of a checkout: clean on
+/// a branch, or why not; output it cannot read is an error, never taken as
+/// published.
+fn classify(status: &str) -> Result<Result<Clean, Unpublished>, String> {
     let mut commit = None;
     let mut branch = None;
     let mut upstream = None;
@@ -155,44 +237,51 @@ fn classify(status: &str) -> Result<Result<Tracked, Unpublished>, String> {
     if changed {
         return Ok(Err(Unpublished::Changes { branch }));
     }
+    // A branch with no commit yet (`(initial)`) has none to publish.
+    let Some(commit) = commit
+        .filter(|commit| !commit.is_empty() && commit.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    else {
+        return match commit {
+            Some("(initial)") => Ok(Err(Unpublished::NoUpstream { branch })),
+            _ => Err(unreadable()),
+        };
+    };
     // Git shows no `branch.ab` for an upstream it has no commit of, as one
     // never pushed or since deleted.
-    let (Some(upstream), Some(apart)) = (upstream, apart) else {
-        return Ok(Err(Unpublished::NoUpstream { branch }));
+    let upstream = match (upstream, apart) {
+        (Some(name), Some(apart)) => {
+            // `+<ahead> -<behind>`.
+            let (ahead, behind) = apart
+                .split_once(' ')
+                .and_then(|(ahead, behind)| {
+                    let ahead = ahead.strip_prefix('+')?.parse::<u64>().ok()?;
+                    let behind = behind.strip_prefix('-')?.parse::<u64>().ok()?;
+                    Some((ahead, behind))
+                })
+                .ok_or_else(unreadable)?;
+            Some(Upstream {
+                name: name.to_owned(),
+                ahead,
+                behind,
+            })
+        }
+        _ => None,
     };
-    // `+<ahead> -<behind>`; behind alone is fine, as the commit is there.
-    let (ahead, behind) = apart
-        .split_once(' ')
-        .and_then(|(ahead, behind)| {
-            let ahead = ahead.strip_prefix('+')?.parse::<u64>().ok()?;
-            let behind = behind.strip_prefix('-')?.parse::<u64>().ok()?;
-            Some((ahead, behind))
-        })
-        .ok_or_else(unreadable)?;
-    if ahead > 0 {
-        return Ok(Err(Unpublished::Ahead {
-            branch,
-            upstream: upstream.to_owned(),
-            commits: ahead,
-            behind,
-        }));
-    }
-    let commit = commit
-        .filter(|commit| commit.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or_else(unreadable)?;
-    Ok(Ok(Tracked {
+    Ok(Ok(Clean {
         branch,
-        upstream: upstream.to_owned(),
         commit: commit.to_owned(),
+        upstream,
     }))
 }
 
 /// Where a remote `url` is, as `host/owner/name`; `None` for a local
-/// path, or a URL that names no repository on a host.
+/// path, a local branch's `.`, or a URL that names no repository on a
+/// host.
 fn repository(url: &str) -> Option<String> {
     let location = super::remote::location(url)?;
-    // A forge names a repository by owner and name at least, as a Windows
-    // path (`C:\repo`), which reads as host `c`, does not.
+    // Devin Cloud reaches repositories through its forges' integrations
+    // (GitHub, GitLab, Bitbucket, Azure DevOps), which name one by owner
+    // and name at least.
     location
         .path
         .contains('/')

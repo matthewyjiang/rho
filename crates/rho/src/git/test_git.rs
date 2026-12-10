@@ -2,10 +2,9 @@
 
 use std::{path::Path, process::Command};
 
-/// Runs `git args` in `dir` with an identity and no signing, none of the
-/// machine's config, and outside any repository the caller's environment
-/// names, and returns its trimmed
-/// stdout; a failure fails the test.
+/// Runs `git args` in `dir` with an identity and no signing, with none of
+/// the machine's config, outside any repository the caller's environment
+/// names, and returns its trimmed stdout; a failure fails the test.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let mut command = Command::new("git");
     for name in super::LOCATION_ENV {

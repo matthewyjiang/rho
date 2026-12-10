@@ -14,9 +14,13 @@ pub(crate) struct Location {
 
 /// Where remote `url` points: `https://host/owner/name`,
 /// `ssh://git@host:22/owner/name.git`, or scp's `git@host:owner/name.git`.
-/// `None` for a local path, or a URL that names no host.
+/// `None` for a local path, a Windows one (`C:/repo`) included, or a URL
+/// that names no host. A query or fragment, which may hold a token, is
+/// left out.
 pub(crate) fn location(url: &str) -> Option<Location> {
-    let url = url.trim().trim_end_matches('/');
+    let url = url.trim();
+    let url = url.split(['?', '#']).next().unwrap_or(url);
+    let url = url.trim_end_matches('/');
     let url = url.strip_suffix(".git").unwrap_or(url);
     // `scheme://[user@]host[:port]/path`, or scp's `[user@]host:path`.
     let (host, path) = if let Some((_, rest)) = url.split_once("://") {
@@ -25,7 +29,10 @@ pub(crate) fn location(url: &str) -> Option<Location> {
         (host.split_once(':').map_or(host, |(host, _)| host), path)
     } else {
         let (authority, path) = url.split_once(':')?;
-        if authority.contains('/') {
+        // A path (`./a:b`), or a Windows drive (`C:`), names no host.
+        let drive =
+            authority.len() == 1 && authority.bytes().all(|byte| byte.is_ascii_alphabetic());
+        if authority.contains('/') || drive {
             return None;
         }
         (without_user(authority), path)

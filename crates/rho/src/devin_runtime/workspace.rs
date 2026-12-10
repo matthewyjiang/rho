@@ -67,12 +67,12 @@ fn refusal(unpublished: &Unpublished) -> String {
 fn published_note(published: &Published) -> String {
     let Published {
         branch,
-        upstream,
+        remote_branch,
         commit,
         repository,
     } = published;
     tagged(&format!(
-        "The workspace rho runs you for is branch `{branch}` of {repository}, pushed to `{upstream}` at commit {commit}. \
+        "The workspace rho runs you for is branch `{branch}` of {repository}, at commit {commit}, which `{remote_branch}` has. \
 To work on its code, check out `{branch}` at that commit. Push commits only to `{branch}`, \
 and only when asked to."
     ))

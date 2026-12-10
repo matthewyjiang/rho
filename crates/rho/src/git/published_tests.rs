@@ -7,11 +7,12 @@ use super::{read, repository, Checkout, Published, Unpublished};
 use crate::git::test_git::git;
 
 // Covers: a checkout reads as published only while its tree is clean and
-// its branch's commits are all on an upstream another machine can fetch;
-// untracked files, a commit not pushed (and a branch that also lacks its
-// upstream's), a branch with no upstream, one that tracks a local branch,
-// and a detached HEAD each say why not, and a folder no repository holds
-// says so rather than fail.
+// its commit is on a remote branch another machine can fetch: its own
+// upstream or, for a branch just made from one, any. Untracked files, a
+// commit not pushed (and a branch that also lacks its upstream's), a
+// branch with no upstream, one that tracks a local branch (even ahead of
+// it), and a detached HEAD each say why not, and a folder no repository
+// holds says so rather than fail.
 // Owner: git published reads.
 #[tokio::test]
 async fn a_checkout_is_published_only_when_clean_and_pushed() {
@@ -72,6 +73,18 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
 
     let mut seen = vec![read(&elsewhere).await, read(&work).await];
     let pushed = git(&work, &["rev-parse", "HEAD"]);
+    let published = |branch: &str| {
+        Checkout::Published(Published {
+            branch: branch.into(),
+            remote_branch: "origin/main".into(),
+            commit: pushed.clone(),
+            repository: "example.com/owner/name".into(),
+        })
+    };
+    // A branch just made from a pushed commit, as a session's worktree is.
+    git(&work, &["switch", "--quiet", "-c", "fresh"]);
+    seen.push(read(&work).await);
+    git(&work, &["switch", "--quiet", "main"]);
     std::fs::write(work.join("new.txt"), "new").unwrap();
     seen.push(read(&work).await);
     std::fs::remove_file(work.join("new.txt")).unwrap();
@@ -91,6 +104,8 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
         &work,
         &["switch", "--quiet", "--track", "-c", "feature", "main"],
     );
+    // Ahead of the local branch it tracks, which pushing would not help.
+    git(&work, &["commit", "--quiet", "--allow-empty", "-m", "d"]);
     seen.push(read(&work).await);
     git(&work, &["switch", "--quiet", "--detach"]);
     seen.push(read(&work).await);
@@ -99,12 +114,8 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
         seen,
         vec![
             Checkout::NotARepository,
-            Checkout::Published(Published {
-                branch: "main".into(),
-                upstream: "origin/main".into(),
-                commit: pushed,
-                repository: "example.com/owner/name".into(),
-            }),
+            published("main"),
+            published("fresh"),
             Checkout::Unpublished(Unpublished::Changes {
                 branch: "main".into()
             }),
@@ -123,8 +134,8 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
 }
 
 // Covers: a remote's URL names where its repository is without the
-// scheme, port, user or password it may carry, and a local path, or a
-// local branch's `.`, names none.
+// scheme, port, user, password, query or fragment it may carry, and a
+// local path, a Windows one included, or a local branch's `.`, names none.
 // Owner: git published reads.
 #[test]
 fn a_remote_names_its_repository_without_credentials() {
@@ -148,6 +159,11 @@ fn a_remote_names_its_repository_without_credentials() {
         ("/home/me/remote.git", None),
         (".", None),
         ("C:\\repo", None),
+        ("C:/Users/me/repo.git", None),
+        (
+            "https://github.com/owner/name.git?token=abc#frag",
+            Some("github.com/owner/name"),
+        ),
         ("file:///home/me/remote.git", None),
     ] {
         assert_eq!(repository(url).as_deref(), expected, "{url}");
