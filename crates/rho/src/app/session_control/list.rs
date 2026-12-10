@@ -14,7 +14,7 @@ use rho_protocol::{JobId, JobKind, JobSummary, SessionId};
 use super::{
     canonical, catalog, jobs_of,
     params::{ListFailure, ListParams, ListResult, SessionEntry},
-    router::{permit_peer, qualified, MachineError, Reached, Target},
+    router::{permit_peer, qualified, token_refused, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
 use crate::app::mesh::reach::MeshReach;
@@ -43,7 +43,13 @@ impl SessionControl {
                 }));
             };
             let mut targets = vec![Target::Local];
-            for machine in reach.links.machines() {
+            // A token that reaches no other machine learns none of their
+            // names either.
+            let peers = match token_refused(caller, EVERY_MACHINE) {
+                Some(_) => Vec::new(),
+                None => reach.links.machines(),
+            };
+            for machine in peers {
                 let name = machine.name.clone();
                 match permit_peer(reach, caller, machine) {
                     Ok(target) => targets.push(target),
@@ -95,7 +101,7 @@ impl SessionControl {
         params: &ListParams,
         limit: usize,
     ) -> Result<(Vec<SessionEntry>, bool), ControlError> {
-        let reached = self.reached(caller, target)?;
+        let reached = self.reached(target)?;
         // Another machine records its own workspaces' canonical paths.
         let workspace = match (&params.workspace, target) {
             (None, _) => None,
@@ -148,7 +154,8 @@ impl SessionControl {
                     entry.parent = entry.parent.map(|parent| qualified(&machine.name, &parent));
                 }
                 if entry.parent.is_none() {
-                    entry.parent = parent_address.map(|address| self.shown_address(&address));
+                    entry.parent =
+                        parent_address.map(|address| self.shown_address(caller, &address));
                 }
                 Some(shown_on(&reached, entry))
             })

@@ -3,9 +3,7 @@
 //! run with, the host name the server goes by, the rho home an HTTP
 //! server's watches use, the executable and arguments it upgrades with,
 //! the socket a server it replaced handed it) and the credential store, then hands resolved
-//! values to `app::mcp_server` and `app::session_control`.
-
-use std::sync::Arc;
+//! values to `app::mcp_server`.
 
 use rho_protocol::ClientEnvironment;
 
@@ -16,9 +14,9 @@ use crate::{
         mcp_server::{
             self, token_store,
             tokens::{Rotation, TokenSet},
-            watch, HttpOptions,
+            watch, DaemonControl, HttpOptions,
         },
-        session_control::{Limits, Reach, SessionControl, DEFAULT_MAX_SESSIONS},
+        session_control::{Limits, DEFAULT_MAX_SESSIONS},
     },
     caller_context::{Access, CallerContext},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
@@ -32,10 +30,11 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
     let max_sessions = args.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS);
     let max_depth = args.max_depth.unwrap_or_else(|| configured_max_depth(cli));
-    let control = Arc::new(SessionControl::new(
-        Limits { max_sessions },
-        Reach::StartIfNeeded,
-    ));
+    let limits = Limits {
+        max_sessions,
+        max_depth,
+    };
+    let control = DaemonControl::new();
     let environment = ClientEnvironment::of_this_process();
     let name = match &args.name {
         Some(name) if name.trim().is_empty() => anyhow::bail!("--name must not be empty"),
@@ -51,7 +50,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             if let Err(error) = open_credential_store(cli) {
                 tracing::warn!(error = %format!("{error:#}"), "could not open the credential store; serving this machine only");
             }
-            mcp_server::serve_stdio(control, access, context, environment, max_depth, name).await
+            mcp_server::serve_stdio(control, access, context, environment, limits, name).await
         }
         Some(address) => {
             // The tokens, webhooks, and remotes live in the credential store.
@@ -63,7 +62,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                     allowed_hosts: args.allow_host.clone(),
                     allowed_origins: args.allow_origin.clone(),
                     name,
-                    max_depth,
+                    limits,
                     max_watches: args
                         .max_watches
                         .unwrap_or_else(|| watch::default_max_watches(max_sessions)),

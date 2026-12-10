@@ -39,8 +39,7 @@ use crate::{
     app::{
         peer_sessions::PeerInbox,
         session_control::{
-            ActedOn, Action, Caller, ControlError, Limits, Reach, SessionControl,
-            DAEMON_MAX_SESSIONS,
+            self, ActedOn, Action, Caller, ControlError, Limits, DAEMON_MAX_SESSIONS,
         },
     },
     caller_context::{Access, CallerContext},
@@ -81,30 +80,24 @@ impl Call {
 /// The operation acting calls report, beside reads.
 const CONTROL_OPERATION: &str = "session control";
 
-/// The core every session's tool in this process calls through, as one
-/// `rho mcp serve` process has one: its caps count each holder, here each
-/// calling session, across calls. The daemon, where sessions run, and an
-/// in-process rho each run one async runtime, which the core's daemon
-/// connection lives on.
-static CORE: OnceLock<SessionControl> = OnceLock::new();
+/// How many sessions each calling session may have running through the
+/// tool: [`DAEMON_MAX_SESSIONS`] in the daemon, else the first calling
+/// session's `agent_concurrency`.
+static SESSION_CAP: OnceLock<u32> = OnceLock::new();
 
-/// Makes the core leave the turns of each session's sessions to queue in
-/// the daemon's shared agent budget, capping them only at the tripwire
+/// Leaves the turns of each session's sessions to queue in the daemon's
+/// shared agent budget, capping them only at the tripwire
 /// [`DAEMON_MAX_SESSIONS`]. The daemon calls it as it starts, before any
-/// session's tool can make the core.
+/// session's tool calls.
 pub(crate) fn queue_in_agent_budget() {
-    // One daemon per process; a second one (in tests) finds the core made.
-    let _ = CORE.set(capped_at(DAEMON_MAX_SESSIONS));
+    // One daemon per process; a second one (in tests) finds the cap set.
+    let _ = SESSION_CAP.set(DAEMON_MAX_SESSIONS);
 }
 
-/// The core, which a process other than the daemon makes on first use,
-/// capped at the calling session's `agent_concurrency`.
-fn core(agent_concurrency: usize) -> &'static SessionControl {
-    CORE.get_or_init(|| capped_at(u32::try_from(agent_concurrency).unwrap_or(u32::MAX)))
-}
-
-fn capped_at(max_sessions: u32) -> SessionControl {
-    SessionControl::new(Limits { max_sessions }, Reach::Running)
+/// The cap each calling session is held to, which a process other than the
+/// daemon sets on first use to the calling session's `agent_concurrency`.
+fn session_cap(agent_concurrency: usize) -> u32 {
+    *SESSION_CAP.get_or_init(|| u32::try_from(agent_concurrency).unwrap_or(u32::MAX))
 }
 
 /// Checks `call` from `session`, whose children see `environment`, and
@@ -126,20 +119,24 @@ pub(super) async fn prepare<'a>(
     let ambient = environment.current();
     let context = CallerContext::from_env(|name| ambient.read_os(name))
         .map_err(|error| ToolError::new(ToolErrorKind::Execution, format!("{error:#}")))?;
+    let limits = Limits {
+        max_sessions: session_cap(agent_concurrency),
+        max_depth: max_session_depth,
+    };
     let caller = Caller {
         told: peers,
         ..Caller::session(
             SessionId::new(session),
             &context,
             ambient.to_client(),
-            max_session_depth,
+            limits,
         )
     };
     #[cfg(debug_assertions)]
     let caller = as_outside_agent(caller);
     let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let Call { action, arguments } = call;
-    let core = core(agent_concurrency);
+    let core = session_control::shared();
     let checked = core
         .check(&caller, action, arguments)
         .await
@@ -208,8 +205,10 @@ pub(super) async fn prepare<'a>(
 /// no other machine takes (`session_control::router`), until a token names
 /// the machines it reaches.
 //
-// Goes once `rho mcp serve` runs session control in the daemon: the mesh
-// tests then call as a token through it.
+// Goes once a token names the machines it reaches (`rho mcp token rotate
+// --machine`): the mesh tests then call as a token through `rho mcp serve`,
+// whose calls the daemon runs, but whose tokens all name folders, so reach
+// no other machine until then (`session_control::router::token_refused`).
 #[cfg(debug_assertions)]
 const OUTSIDE_AGENT_VARIABLE: &str = "RHO_TEST_SESSIONS_TOOL_TOKEN";
 

@@ -70,7 +70,7 @@ fn workspaces_reach_their_subtrees_only() {
         grant.reach(Path::new("/work/ab")).unwrap_err().to_string(),
         "token \"remote\" may not reach workspace /work/ab; it may reach: /work/a, /work/b"
     );
-    assert!(Grant::local(Access::Write)
+    assert!(Grant::local(Access::Write, "4242-1a2b3c4d".into())
         .reach(Path::new("/anywhere"))
         .is_ok());
 }
@@ -90,7 +90,7 @@ fn cap_refusals_name_budget_limit_and_asked_value() {
             }
             .to_string(),
             Refusal::Sessions {
-                holder: Holder::Local,
+                holder: Holder::Local("4242-1a2b3c4d".into()),
                 limit: 10,
                 asked: 11,
             }

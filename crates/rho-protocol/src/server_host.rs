@@ -15,6 +15,7 @@ use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
     server_codec::{decode_params, encode_result, unsupported},
+    server_control::ControlService,
     server_device::{DeviceCall, DeviceService},
     server_host_forge::{ForgeCall, ForgeService},
     server_host_fs::{FsCall, FsService},
@@ -363,6 +364,13 @@ pub trait HostService: Send + Sync {
     fn linked(&self) -> &impl LinkedService {
         &NoHost
     }
+
+    /// What answers `rho/session_control/act` for a front end on this
+    /// machine: see [`crate::ControlService`]. A host that keeps this
+    /// answers it with [`ErrorCode::MethodNotFound`].
+    fn control(&self) -> &impl ControlService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -384,6 +392,8 @@ impl DeviceService for NoHost {}
 impl MeshService for NoHost {}
 
 impl LinkedService for NoHost {}
+
+impl ControlService for NoHost {}
 
 /// A host call whose params decoded.
 pub(crate) enum HostCall {

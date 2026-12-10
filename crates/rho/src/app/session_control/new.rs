@@ -26,7 +26,7 @@ use rho_protocol::{
 use super::{
     params::{self, NewParams, NewResult},
     place_of, prompt_content,
-    router::{Reached, Routed, Sender, Target},
+    router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, SessionControl,
 };
 use crate::app::{
@@ -71,7 +71,7 @@ impl SessionControl {
             ));
         }
         let _admitted = self.admit(caller, None).await?;
-        let reached = self.reached(caller, &target)?;
+        let reached = self.reached(&target)?;
         let started_by = self.started_by(caller, &reached)?;
         let environment = reached.environment_for(caller);
         // A daemon that opens a session on its setup's model opens it on
@@ -161,7 +161,7 @@ impl SessionControl {
         };
         // Recorded before its first turn, which the calling session's
         // conversation hops count as one it started.
-        self.record_child(caller, &at, &workspace, started_by.as_ref())
+        self.record_child(&at, &workspace, started_by.as_ref())
             .await;
         self.start_turn(caller, &at, &reached, content).await?;
         Ok(NewResult {
@@ -197,10 +197,10 @@ impl SessionControl {
                 }))
             }
             (Sender::Here(_), _) => Ok(None),
-            (Sender::Nobody, Reached::Peer { machine, .. }) => Err(ControlError::Invalid(format!(
-                "only a session, or an MCP client with a token, starts sessions on {}",
-                machine.name
-            ))),
+            (Sender::Nobody, Reached::Peer { machine, .. }) => Err(MachineError::NoStarter {
+                machine: machine.name.clone(),
+            }
+            .into()),
             // `Machine` is only ever a peer's; the arm keeps the match whole.
             (Sender::Nobody | Sender::Machine { .. }, Reached::Local(_)) => Ok(None),
         }
@@ -213,7 +213,6 @@ impl SessionControl {
     /// not the call.
     async fn record_child(
         &self,
-        caller: &Caller,
         at: &Routed,
         cwd: &std::path::Path,
         started_by: Option<&PeerStarter>,
@@ -227,7 +226,7 @@ impl SessionControl {
             PeerStarter::Session(SessionAddress {
                 session: parent, ..
             }) => {
-                let local = Reached::Local(self.daemon_for(caller.daemon));
+                let local = Reached::Local(&self.daemon);
                 match place_of(&local, parent).await {
                     Ok(place) => ChildStarter::Session {
                         parent: parent.clone(),

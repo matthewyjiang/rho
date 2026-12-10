@@ -211,6 +211,12 @@ error_codes! {
         /// daemon than the string names. The message says which. This
         /// machine kept nothing; link again with a new string.
         LinkFailed = -32046,
+        /// The method is served on the daemon's own socket only, as
+        /// [`crate::SESSION_CONTROL_ACT`] is, and a connection the bridge
+        /// opened for a device asked for it. A linked machine's connection
+        /// gets [`ErrorCode::NotForLinkedMachines`] instead. Nothing was
+        /// done.
+        LocalOnly = -32098,
         /// The daemon is already signing in to that auth profile, for this
         /// client or another (#1662). Wait for that login to finish, then
         /// start again.
@@ -321,6 +327,12 @@ error_codes! {
         /// settings change waits or applies, or background work or a run the
         /// session started is still going. Try again once that ends.
         SessionBusy = -32004,
+        /// [`crate::SESSION_CONTROL_ACT`]'s action failed or was refused.
+        /// The message is what the caller sees, naming any budget with its
+        /// limit and the value asked for; `data` is a
+        /// [`crate::SessionControlFailure`] saying which kind of failure it
+        /// is, as whether it lasts.
+        SessionControlFailed = -32097 => crate::SessionControlFailure,
         /// Another rho process, such as the TUI, has the session open, or,
         /// for a delete, a session it started, so the daemon cannot reopen
         /// or delete it (#1661). Close it there first. Also a subagent's

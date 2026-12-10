@@ -10,13 +10,16 @@
 //! name another machine's sessions qualified the same way.
 //!
 //! Only a caller of the daemon that keeps the links reaches them
-//! ([`MeshReach`]); `rho mcp serve` reaches this machine alone. A caller
-//! with no session there reaches another machine as an outside agent of
-//! this one, by its holder's name ([`Sender::Machine`]). A caller
+//! ([`MeshReach`]): its sessions, and `rho mcp serve`, whose calls it runs;
+//! a core in another process reaches this machine alone. A caller with no
+//! session there reaches another machine as an outside agent of this one,
+//! by its holder's name ([`Sender::Machine`]). A caller
 //! whose line a linked machine started (its scope carries an origin) uses
 //! sessions on this machine only, so a link is never chained through a
-//! second; and a grant held to some folders, which name this machine's
-//! paths, reaches no other machine.
+//! second; a grant held to some folders, which name this machine's
+//! paths, reaches no other machine; and neither does an MCP server token,
+//! which names no machine it may reach, so a call a hub forwards with one
+//! never goes on over a link either.
 
 use std::{future::Future, time::Duration};
 
@@ -191,7 +194,8 @@ impl Reached<'_> {
     }
 
     /// Who `caller` is, as this daemon takes the sender of a `new`, prompt
-    /// or steer.
+    /// or steer. Another machine takes one with no session here as this
+    /// machine, via its holder, only from a token ([`starts_nothing_there`]).
     pub(super) fn sender(&self, caller: &Caller) -> Sender {
         match (self, &caller.session) {
             (Self::Local(_), session) => Sender::Here(session.clone()),
@@ -203,7 +207,7 @@ impl Reached<'_> {
                 Holder::Token(name) => Sender::Machine {
                     holder: name.clone(),
                 },
-                Holder::Local | Holder::Session(_) => Sender::Nobody,
+                Holder::Local(_) | Holder::Session(_) => Sender::Nobody,
             },
         }
     }
@@ -248,7 +252,7 @@ pub(super) async fn within_timeout<T>(
 /// Why a call cannot go to the machine it names.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MachineError {
-    #[error("{named} names machine {machine:?}, but only a session of the rho daemon reaches other machines")]
+    #[error("{named} names machine {machine:?}, but only the rho daemon reaches other machines")]
     NoLinks { named: String, machine: String },
     #[error("no machine linked with this one is called {machine:?}; linked: {}", linked_list(.linked))]
     Unknown {
@@ -259,6 +263,10 @@ pub(crate) enum MachineError {
     Origin { origin: String, machine: String },
     #[error("a grant limited to folders reaches this machine's sessions only, never {machine}'s")]
     Folders { machine: String },
+    #[error("an MCP server token reaches this machine's sessions only, never {machine}'s")]
+    Token { machine: String },
+    #[error("only a session starts sessions on {machine}; this caller has none here")]
+    NoStarter { machine: String },
     #[error(transparent)]
     Unavailable(#[from] LinkUnavailable),
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
@@ -307,15 +315,11 @@ impl SessionControl {
         })
     }
 
-    /// The daemon `target` is, for `caller`: a linked machine's only while
-    /// its link is up, else why not, at once.
-    pub(super) fn reached(
-        &self,
-        caller: &Caller,
-        target: &Target,
-    ) -> Result<Reached<'_>, ControlError> {
+    /// The daemon `target` is: a linked machine's only while its link is
+    /// up, else why not, at once.
+    pub(super) fn reached(&self, target: &Target) -> Result<Reached<'_>, ControlError> {
         match target {
-            Target::Local => Ok(Reached::Local(self.daemon_for(caller.daemon))),
+            Target::Local => Ok(Reached::Local(&self.daemon)),
             Target::Peer(machine) => {
                 let reach = MeshReach::get().ok_or_else(|| MachineError::NoLinks {
                     named: machine.name.clone(),
@@ -347,6 +351,14 @@ impl SessionControl {
         if machine == this.id.as_str() {
             return Ok(Target::Local);
         }
+        // A token that reaches no other machine learns none of their names
+        // either.
+        if let Some(refused) = token_refused(caller, machine) {
+            if machine == this.name {
+                return Ok(Target::Local);
+            }
+            return Err(refused.into());
+        }
         // A link first: a linked machine may share this one's name, and
         // results name its sessions by its link's.
         let Some(peer) = reach.links.find(machine) else {
@@ -369,15 +381,45 @@ impl SessionControl {
 
     /// How results name the session at `address`: bare when it is this
     /// machine's, else qualified by what this machine calls its machine,
-    /// or its daemon's id when it calls it nothing.
-    pub(super) fn shown_address(&self, address: &SessionAddress) -> SessionId {
+    /// or its daemon's id when it calls it nothing. To a token that
+    /// reaches no other machine, always by its daemon's id, so it learns no
+    /// machine's name.
+    pub(super) fn shown_address(&self, caller: &Caller, address: &SessionAddress) -> SessionId {
+        let named = token_refused(caller, "").is_none();
         let Some(reach) = MeshReach::get() else {
             return qualified(address.machine.as_str(), &address.session);
         };
         if address.machine == reach.this.identity().id {
             return address.session.clone();
         }
+        if !named {
+            return qualified(address.machine.as_str(), &address.session);
+        }
         qualified(&machine_called(reach, &address.machine), &address.session)
+    }
+}
+
+/// Whether `caller` can start no session on another machine: it has no
+/// session here, and holds no token another machine could take this one
+/// as the starter via, as a stdio server's caller.
+pub(super) fn starts_nothing_there(caller: &Caller) -> bool {
+    match (&caller.session, &caller.grant.holder) {
+        (Some(_), _) | (None, Holder::Token(_)) => false,
+        (None, Holder::Local(_) | Holder::Session(_)) => true,
+    }
+}
+
+/// Why `caller`, an MCP server token's holder, may not reach `machine`, or
+/// any other machine: its folders, which every token's grant names, are
+/// this machine's paths, so it reaches none until a token names the
+/// machines it reaches. A call a hub forwards, which a token makes, so
+/// never goes on over a link.
+pub(super) fn token_refused(caller: &Caller, machine: &str) -> Option<MachineError> {
+    match (&caller.grant.holder, &caller.grant.scope.workspaces) {
+        (Holder::Token(_), Workspaces::Only(_)) => Some(MachineError::Token {
+            machine: machine.to_owned(),
+        }),
+        (Holder::Token(_), Workspaces::Any) | (Holder::Local(_) | Holder::Session(_), _) => None,
     }
 }
 
@@ -395,6 +437,9 @@ pub(super) fn permit_peer(
             machine: peer.name,
         }
         .into());
+    }
+    if let Some(refused) = token_refused(caller, &peer.name) {
+        return Err(refused.into());
     }
     if let Workspaces::Only(_) = scope.workspaces {
         return Err(MachineError::Folders { machine: peer.name }.into());

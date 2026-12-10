@@ -17,7 +17,7 @@ use super::{
     canonical,
     dispatch::parse_arguments,
     prompt_content,
-    router::{Routed, Target},
+    router::{starts_nothing_there, MachineError, Routed, Target},
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
     ReadParams, Refusal, SessionControl, SteerParams, WaitParams,
 };
@@ -164,6 +164,16 @@ impl SessionControl {
             Action::New => {
                 let params: NewParams = parse_arguments(action.name(), arguments)?;
                 let target = self.machine(caller, params.machine.as_deref())?;
+                // Refused for good before the link or the cap is asked, so
+                // a caller never reads it as one that may pass.
+                if let Target::Peer(machine) = &target {
+                    if starts_nothing_there(caller) {
+                        return Err(MachineError::NoStarter {
+                            machine: machine.name.clone(),
+                        }
+                        .into());
+                    }
+                }
                 let workspace = match &target {
                     Target::Local => {
                         let workspace = canonical(&params.workspace)?;
@@ -177,7 +187,7 @@ impl SessionControl {
                 prompt_content(&params.prompt)?;
                 Self::check_depth(caller)?;
                 // A machine out of reach fails now, before anyone approves.
-                self.reached(caller, &target)?;
+                self.reached(&target)?;
                 let acted_on = Some(ActedOn {
                     action,
                     machine: target.machine_name().map(str::to_owned),
@@ -220,7 +230,7 @@ impl SessionControl {
                 let by = Answerer::of(caller)?;
                 let at = self.routed(caller, &params.session)?;
                 let workspace = self.reach_session(caller, &at).await?;
-                let question = self.open_question(caller, &at, params.request).await?;
+                let question = self.open_question(&at, params.request).await?;
                 let answer = by_choice_values(answer, &question);
                 let text = answer_text(&params, &question, &answer);
                 let acted_on = acted_on(&at, workspace, Some(text));
@@ -242,11 +252,10 @@ impl SessionControl {
     /// nobody is asked to approve an answer the daemon refuses.
     async fn open_question(
         &self,
-        caller: &Caller,
         at: &Routed,
         request: InputRequestId,
     ) -> Result<QuestionAsk, ControlError> {
-        let now = self.now_at(caller, at).await?;
+        let now = self.now_at(at).await?;
         let session = at.shown();
         find_question(now.inputs, request).map_err(|refused| match refused {
             Unanswerable::NotOpen => not_open(&session, request),
@@ -256,13 +265,14 @@ impl SessionControl {
         })
     }
 
-    /// Refuses a start deeper than [`Caller::max_depth`]. A prompt runs its
-    /// target at the target's own depth, so only a start is counted.
+    /// Refuses a start deeper than the caller's [`super::Limits::max_depth`].
+    /// A prompt runs its target at the target's own depth, so only a start
+    /// is counted.
     fn check_depth(caller: &Caller) -> Result<(), Refusal> {
         let asked = caller.depth.saturating_add(1);
-        if asked > caller.max_depth {
+        if asked > caller.limits.max_depth {
             return Err(Refusal::Depth {
-                limit: caller.max_depth,
+                limit: caller.limits.max_depth,
                 asked,
             });
         }

@@ -279,6 +279,12 @@ impl Link {
         self.closed.cancelled().await;
     }
 
+    /// The protocol client the connection speaks through, for a caller
+    /// that reads what the daemon's hello named itself.
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
     /// The daemon process this connection reached.
     pub(crate) fn daemon(&self) -> &DaemonInfo {
         &self.daemon

@@ -4167,6 +4167,133 @@
       ],
       "type": "object"
     },
+    "ControlAction": {
+      "description": "A session-control action, as the `sessions` tool and `rho mcp serve`\nname it.",
+      "enum": [
+        "list",
+        "read",
+        "new",
+        "prompt",
+        "steer",
+        "cancel",
+        "wait",
+        "answer"
+      ],
+      "type": "string"
+    },
+    "ControlFailureKind": {
+      "anyOf": [
+        {
+          "const": "refused",
+          "description": "The caller may not do it: its access, its workspaces, the depth or\nsession budget. The message names the budget, the limit and the\nvalue asked for.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_session",
+          "description": "No session of that id is known to its machine's daemon.",
+          "type": "string"
+        },
+        {
+          "const": "invalid",
+          "description": "The arguments are not ones the action takes, or the call is not\none it can make, such as an empty prompt.",
+          "type": "string"
+        },
+        {
+          "const": "not_steerable",
+          "description": "A steer reached a session with no turn taking input.",
+          "type": "string"
+        },
+        {
+          "const": "peer_conversation_limit",
+          "description": "The prompt would take a peer conversation past its budget.",
+          "type": "string"
+        },
+        {
+          "const": "machine_refused",
+          "description": "The call names a machine it may never reach: one not linked, or one\nits grant or its line of sessions keeps it from.",
+          "type": "string"
+        },
+        {
+          "const": "machine_unavailable",
+          "description": "The machine it names cannot be reached now: asleep, unreachable,\nslow to answer, or busy.",
+          "type": "string"
+        },
+        {
+          "const": "daemon",
+          "description": "The daemon could not do it, or failed under it.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a session-control action failed."
+    },
+    "ControlHolder": {
+      "description": "Who holds the grant a [`SESSION_CONTROL_ACT`] call names.",
+      "oneOf": [
+        {
+          "description": "A `rho mcp serve` over stdio, serving the person on this machine\nwho started it, by the id it made for itself at startup: each such\nserver is a holder of its own, with its own cap.",
+          "properties": {
+            "kind": {
+              "const": "local",
+              "type": "string"
+            },
+            "server": {
+              "description": "The id the server made for itself at startup, opaque to the\ndaemon.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "server"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The holder of an MCP server token, by the token's name.",
+          "properties": {
+            "kind": {
+              "const": "token",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ControlLimits": {
+      "additionalProperties": false,
+      "description": "The caps a [`SESSION_CONTROL_ACT`] call is held to, its front end's.\nUnknown fields are refused, as the params' are: a newer cap must not be\ndropped.",
+      "properties": {
+        "max_depth": {
+          "description": "The deepest a session the call starts may run.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_sessions": {
+          "description": "How many sessions the holder may have running or queued at once,\ncounting those it drives on every machine.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_sessions",
+        "max_depth"
+      ],
+      "type": "object"
+    },
     "CredentialStoreKind": {
       "anyOf": [
         {
@@ -4461,6 +4588,11 @@
         {
           "const": "machine_starter",
           "description": "It takes [`super::SessionNewQuery::started_by_machine`] from a\nlinked machine that starts a session with no session of its own, as\nan outside agent's call there does, and reports it as\n[`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]; it lists the\nsessions its own outside agents started on linked machines in\n[`super::SessionListDetailedResponse::remote_by_holder`]. An earlier\ndaemon ignores the field, so a machine sends it only to a daemon\nthat names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the MachineStarter feature gate with the Mesh one; every daemon takes a machine as a session's starter.\n\nA daemon of an earlier minor ignores the field, so a machine tells\none that takes it by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "control_act",
+          "description": "It serves [`super::SESSION_CONTROL_ACT`] on its own socket: it runs\na session-control call for a front end outside any session, as\n`rho mcp serve`, which sends it every call. An earlier daemon\nanswers the method with [`crate::ErrorCode::MethodNotFound`], so a\nfront end that needs it asks for the daemon to be restarted.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ControlAct feature gate; every daemon serves rho/session_control/act.\n\nA daemon of an earlier minor does not serve the method, so a front\nend tells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -16958,6 +17090,57 @@
       ],
       "type": "object"
     },
+    "SessionControlActParams": {
+      "additionalProperties": false,
+      "description": "Params of [`SESSION_CONTROL_ACT`]: who calls, what it may do, and the\naction it asks for, with the action's arguments as the `sessions` tool\nand `rho mcp serve` take them.\n\nUnknown fields are refused: a newer front end's narrowing field must\nfail at an older daemon rather than be dropped and widen the caller.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ControlAction"
+        },
+        "arguments": {
+          "additionalProperties": true,
+          "description": "The action's arguments. One it does not take is\n[`crate::ErrorCode::SessionControlFailed`] of kind\n[`ControlFailureKind::Invalid`].",
+          "type": "object"
+        },
+        "check_only": {
+          "description": "Only check the call, as the action would before it acts: the\naccess, the workspaces, the machine, and that the session is one\nits daemon knows. Nothing runs, and the answer holds no result.",
+          "type": "boolean"
+        },
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The environment the sessions it starts or prompts on this machine\nrun with, as [`super::SessionNewParams::environment`]; the daemon\nsets the grant's variables in it."
+        },
+        "grant": {
+          "$ref": "#/$defs/SessionGrant",
+          "description": "The most the caller may do and the depth it calls from: its\nholder's grant narrowed by the scope of the session it calls from,\nif any. A session it starts runs one level deeper, within it."
+        },
+        "holder": {
+          "$ref": "#/$defs/ControlHolder",
+          "description": "Whose call it is, as refusals name it and the session cap counts\nit: every call of one holder counts against one cap, whichever\nfront end or process made it."
+        },
+        "limits": {
+          "$ref": "#/$defs/ControlLimits"
+        }
+      },
+      "required": [
+        "holder",
+        "grant",
+        "limits",
+        "environment",
+        "action",
+        "arguments"
+      ],
+      "type": "object"
+    },
+    "SessionControlActResponse": {
+      "description": "Result of [`SESSION_CONTROL_ACT`].",
+      "properties": {
+        "result": {
+          "description": "What the action answered, as the `sessions` tool's result reads;\nabsent for a call that was only checked."
+        }
+      },
+      "type": "object"
+    },
     "SessionControlAction": {
       "anyOf": [
         {
@@ -16992,6 +17175,18 @@
         }
       ],
       "description": "What an [`Operation::ControlSession`] does to the session."
+    },
+    "SessionControlFailure": {
+      "description": "The `data` of [`crate::ErrorCode::SessionControlFailed`]: why the\naction failed, as a front end tells a failure that lasts from one that\nmay pass. Its message is what the caller sees.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ControlFailureKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
     },
     "SessionDeleteParams": {
       "description": "Params of [`SESSION_DELETE`].",
@@ -23466,6 +23661,9 @@
     "-32046": {
       "name": "LinkFailed"
     },
+    "-32098": {
+      "name": "LocalOnly"
+    },
     "-32017": {
       "name": "LoginBusy"
     },
@@ -23537,6 +23735,12 @@
     },
     "-32004": {
       "name": "SessionBusy"
+    },
+    "-32097": {
+      "data": {
+        "$ref": "#/$defs/SessionControlFailure"
+      },
+      "name": "SessionControlFailed"
     },
     "-32012": {
       "name": "SessionInUse"
@@ -24709,6 +24913,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionUnsteerResponse"
+      }
+    },
+    "rho/session_control/act": {
+      "params": {
+        "$ref": "#/$defs/SessionControlActParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionControlActResponse"
       }
     },
     "rho/sync/compare": {

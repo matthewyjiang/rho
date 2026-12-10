@@ -9,6 +9,7 @@ use rho_protocol::DaemonFeature;
 /// [`DaemonFeature::Browser`] only when built with the `browser` feature.
 fn always() -> BTreeSet<DaemonFeature> {
     let mut features = BTreeSet::from([
+        DaemonFeature::ControlAct,
         DaemonFeature::DaemonUpdate,
         DaemonFeature::DaemonUpdateCheck,
         DaemonFeature::DeferredToolOutput,

@@ -385,6 +385,11 @@ impl HostService for Machine {
     fn linked(&self) -> &impl rho_protocol::LinkedService {
         &self.mesh
     }
+
+    /// Answered by the session-control core, for `rho mcp serve`.
+    fn control(&self) -> &impl rho_protocol::ControlService {
+        &crate::app::session_control::FrontEnds
+    }
 }
 
 /// Logs a host call: which, who made it, and the `paths` it names, if

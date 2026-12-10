@@ -3,8 +3,6 @@
 //! calls the tool, dials `b`'s bridge. Each step is one turn of `a`'s agent,
 //! as in the rest of `native`.
 
-use std::time::{Duration, Instant};
-
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
@@ -23,11 +21,6 @@ use crate::{
     mcp::{bash, stdio_server, McpClient, Sandbox, BLOCKED},
     mesh::online,
 };
-
-/// How long a list of every machine may take with one of them stopped: the
-/// router's wait for a linked machine (`session_control::router`), which a
-/// link known to be down never reaches.
-const PROMPTLY: Duration = Duration::from_secs(10);
 
 /// Two linked machines, `a` and `b`, named so; `a`'s agent session drives
 /// `b`'s sessions within the grant `b` gives `a`.
@@ -201,6 +194,9 @@ mod machine;
 #[path = "daemon_mcp_native_mesh_notices.rs"]
 mod notices;
 
+#[path = "daemon_mcp_native_mesh_servers.rs"]
+mod servers;
+
 /// The id on `b` of the session `qualified` names there.
 fn on_b(qualified: &SessionId) -> SessionId {
     match qualified.as_str().strip_prefix("b:") {
@@ -350,10 +346,11 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
 
 // Covers: a list of every machine lists this machine's sessions and the
 // linked machine's, qualified; with the linked machine's daemon stopped it
-// lists this machine's at once, naming the other machine with why it can't
-// be reached, as its daemon said goodbye when it stopped, and an action on
-// that machine's session fails at once with the same reason, while this
-// machine's session list still holds the remote child.
+// lists this machine's, naming the other machine with why it can't be
+// reached, as its link knows it down (its daemon said goodbye when it
+// stopped) rather than as a call that went unanswered, and an action on
+// that machine's session fails with the same reason, while this machine's
+// session list still holds the remote child.
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_of_every_machine_names_one_it_cannot_reach() {
@@ -391,12 +388,10 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
     linked
         .wait_for_b("b not online", |machine| !online(machine))
         .await;
-    let asked = Instant::now();
     let one = linked
         .ask(json!({"action": "list", "machine": "*"}))
         .await
         .unwrap();
-    let took = asked.elapsed();
     let waited = linked
         .ask(json!({"action": "wait", "session": worker, "timeout_secs": 0}))
         .await;
@@ -413,8 +408,8 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
 
     let mut expected = vec![json!(linked.agent), json!(worker)];
     expected.sort_by_key(Value::to_string);
-    // Stopped, as it said, or dialed again and not up yet: either way, at
-    // once.
+    // Stopped, as it said, or dialed again and not up yet: either way
+    // known down, never a call left unanswered.
     let says_down = |reason: &str| {
         reason.starts_with("rho stopped on b") || reason.starts_with("b is not connected")
     };
@@ -426,7 +421,6 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
             sessions(&one),
             one["unreachable"][0]["machine"].clone(),
             down,
-            took < PROMPTLY,
             waited.map_err(|error| says_down(&error)),
             remote.len(),
         ),
@@ -435,7 +429,6 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
             None,
             vec![json!(linked.agent)],
             json!("b"),
-            true,
             true,
             Err(true),
             1,
