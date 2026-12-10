@@ -2,7 +2,7 @@
 
 #![cfg(unix)]
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
 
@@ -55,7 +55,9 @@ printf '%s\n' "$replacement" > "$3"
         .unwrap();
 
     harness.paste("alpha\nbeta").unwrap();
-    harness.settle_input();
+    harness
+        .wait_for_text("beta", WaitTimeout::secs(10, "draft pasted"))
+        .unwrap();
     let expected_screen_entries = harness.raw_sequence_occurrences(ALTERNATE_SCREEN_ENTER) + 1;
     harness.inject_key(&Key::Ctrl('g')).unwrap();
     harness
@@ -122,7 +124,6 @@ printf '%s\n' "$replacement" > "$3"
         "alternate screen was not re-entered after the editor"
     );
 
-    harness.settle_input();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -176,12 +177,14 @@ fn external_editor_errors_preserve_the_composer() {
             .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
             .unwrap();
         let draft = format!("preserved {name} draft");
-        harness.type_text(&draft).unwrap();
+        harness.paste(&draft).unwrap();
+        harness
+            .wait_for_text(&draft, WaitTimeout::secs(10, "draft pasted"))
+            .unwrap();
         harness.inject_key(&Key::Ctrl('g')).unwrap();
         harness
             .wait_for_text(expected_error, WaitTimeout::secs(10, "editor error status"))
             .unwrap();
-        harness.settle_input();
         harness.inject_key(&Key::Enter).unwrap();
         harness
             .wait_for_text(
@@ -228,8 +231,12 @@ while :; do sleep 0.05; done
     harness
         .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
         .unwrap();
+    harness.paste("draft survives editor interrupt").unwrap();
     harness
-        .type_text("draft survives editor interrupt")
+        .wait_for_text(
+            "draft survives editor interrupt",
+            WaitTimeout::secs(10, "draft pasted"),
+        )
         .unwrap();
     let expected_screen_entries = harness.raw_sequence_occurrences(ALTERNATE_SCREEN_ENTER) + 1;
     harness.inject_key(&Key::Ctrl('g')).unwrap();
@@ -273,7 +280,6 @@ while :; do sleep 0.05; done
             WaitTimeout::secs(10, "rho resumed after editor interrupt"),
         )
         .unwrap();
-    harness.settle_input();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -324,7 +330,10 @@ printf '%s\n' "$replacement" > "$1"
         )
         .unwrap();
 
-    harness.type_text("draft during turn").unwrap();
+    harness.paste("draft during turn").unwrap();
+    harness
+        .wait_for_text("draft during turn", WaitTimeout::secs(10, "draft pasted"))
+        .unwrap();
     let expected_screen_entries = harness.raw_sequence_occurrences(ALTERNATE_SCREEN_ENTER) + 1;
     harness.inject_key(&Key::Ctrl('g')).unwrap();
     harness
@@ -348,7 +357,6 @@ printf '%s\n' "$replacement" > "$1"
             WaitTimeout::secs(10, "running editor return"),
         )
         .unwrap();
-    harness.settle_input();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -359,7 +367,7 @@ printf '%s\n' "$replacement" > "$1"
 
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_quiet(Duration::from_millis(250), WaitTimeout::secs(10, "cancel"))
+        .wait_for_text("model interrupted", WaitTimeout::secs(10, "cancel"))
         .unwrap();
     harness.inject_key(&Key::Ctrl('c')).unwrap();
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);

@@ -332,6 +332,7 @@ async fn each_address_gets_its_turn() {
         let connected = race(&addresses, attempt)
             .await
             .map_err(|error| error.kind());
+        // timing-ok: start_paused clock; elapsed is the virtual attempt delay
         assert_eq!(
             (connected, started.elapsed()),
             (expected, waited),

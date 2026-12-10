@@ -13,8 +13,23 @@ use super::{AcpServer, Workspace};
 const PID_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What the process writes before it waits: a `€` (E2 82 AC) split across
-/// two writes, which the daemon reads apart.
-const SPLIT_OUTPUT: &str = r"printf 'a\342\202'; sleep 0.3; printf '\254b\n'";
+/// two writes, the second held until `part2` exists. `release_split` creates
+/// it once the daemon has sent the first, so the daemon reads them apart.
+fn split_output(part2: &Path) -> String {
+    format!(
+        r"printf 'a\342\202'; while [ ! -e '{}' ]; do sleep 0.02; done; printf '\254b\n'",
+        part2.display()
+    )
+}
+
+/// Reads until the first write of `split_output` reached the host, then lets
+/// the process write the rest.
+fn release_split(server: &AcpServer, log: &mut Vec<Value>, id: &str, part2: &Path) {
+    while terminal_bytes(log, id).is_empty() {
+        log.push(server.recv("the first half of the split output"));
+    }
+    std::fs::write(part2, "").unwrap();
+}
 
 /// `rho acp` on the fixture's tool-call mode in bypass mode, initialized for
 /// ACP v2, with one session open.
@@ -139,7 +154,9 @@ fn wait_for_pid(path: &Path) -> libc::pid_t {
         {
             return pid;
         }
+        // timing-ok: PID_TIMEOUT tripwire on the pid poll
         assert!(Instant::now() < deadline, "the process never wrote its pid");
+        // timing-ok: poll interval under the PID_TIMEOUT tripwire
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -169,8 +186,9 @@ impl Drop for Sleeper {
 fn v2_background_process_is_a_terminal_with_its_output() {
     let workspace = Workspace::new();
     let pid_file = workspace.project.join("terminal.pid");
+    let part2 = workspace.project.join("part2");
     let (mut server, session_id) = v2_session(&workspace);
-    let command = format!("{SPLIT_OUTPUT}; exec sleep 600");
+    let command = format!("{}; exec sleep 600", split_output(&part2));
     let (mut log, _sleeper) = start_process(&mut server, &session_id, &pid_file, &command);
     let announced = log
         .iter()
@@ -184,6 +202,7 @@ fn v2_background_process_is_a_terminal_with_its_output() {
         .iter()
         .position(|message| listed(message).is_some_and(|listed| listed.contains(&&*id)))
         .expect("a state lists the terminal");
+    release_split(&server, &mut log, &id, &part2);
     let written = "a€b\n".as_bytes();
     while terminal_bytes(&log, &id).len() < written.len() {
         log.push(server.recv("terminal output"));
@@ -274,9 +293,11 @@ fn v2_resume_replaces_a_terminals_output_with_a_snapshot() {
     let workspace = Workspace::new();
     let pid_file = workspace.project.join("terminal.pid");
     let go = workspace.project.join("go");
+    let part2 = workspace.project.join("part2");
     let (mut server, session_id) = v2_session(&workspace);
     let command = format!(
-        "{SPLIT_OUTPUT}; while [ ! -e '{}' ]; do sleep 0.05; done; printf 'c\\n'; exec sleep 600",
+        "{}; while [ ! -e '{}' ]; do sleep 0.05; done; printf 'c\\n'; exec sleep 600",
+        split_output(&part2),
         go.display()
     );
     let (mut log, _sleeper) = start_process(&mut server, &session_id, &pid_file, &command);
@@ -288,6 +309,7 @@ fn v2_resume_replaces_a_terminals_output_with_a_snapshot() {
         })
         .and_then(|id| id.as_str().map(str::to_owned))
         .expect("the terminal is announced");
+    release_split(&server, &mut log, &id, &part2);
     let written = "a€b\n".as_bytes();
     while terminal_bytes(&log, &id).len() < written.len() {
         log.push(server.recv("terminal output"));

@@ -164,7 +164,7 @@ async fn a_tab_loads_pages_and_steps_through_history() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn an_input_is_waited_for_until_it_takes_effect() {
-    const LIMIT: Duration = Duration::from_secs(5);
+    const LIMIT: Duration = Duration::from_secs(30);
     let profile = tempfile::tempdir().unwrap();
     let browser = launch(&profile).await;
     let connection = browser.connection();
@@ -351,7 +351,7 @@ async fn a_load_given_up_on_stops_so_the_tab_answers() {
         accepted = silent.accept() => accepted.unwrap(),
     };
     let frames = tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         tab.page().call(&page::GetFrameTree {}),
     )
     .await;

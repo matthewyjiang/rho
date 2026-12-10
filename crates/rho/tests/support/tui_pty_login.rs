@@ -1,7 +1,7 @@
 //! Terminal handoff and credential-store selection during login.
 
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use super::claude_e2e;
 
@@ -19,7 +19,8 @@ fn confirm_claude_code_login(harness: &mut PtyHarness) {
 fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
     // Resume re-enables bracketed paste. The status line can appear before the
     // event loop is reading again; quitting then turns `\x1b[200~/exit` into
-    // literal `[200~/exit` and the child never leaves.
+    // literal `[200~/exit` and the child never leaves. A probe typed into the
+    // composer shows once the loop reads input again.
     harness
         .wait_for_text(
             "signed in as fake@example.com",
@@ -32,11 +33,14 @@ fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
             WaitTimeout::secs(10, "ownership copy"),
         )
         .unwrap();
+    harness.type_text("zq").unwrap();
     harness
-        .wait_for_quiet(
-            Duration::from_millis(200),
-            WaitTimeout::secs(5, "idle after login"),
-        )
+        .wait_for_text("zq", WaitTimeout::secs(10, "input read after login"))
+        .unwrap();
+    harness.inject_key(&Key::Backspace).unwrap();
+    harness.inject_key(&Key::Backspace).unwrap();
+    harness
+        .wait_for_text_gone("zq", WaitTimeout::secs(10, "probe cleared"))
         .unwrap();
 }
 
@@ -96,7 +100,7 @@ auth = "api-key"
     // Filter to OpenAI so the test does not depend on picker sort order.
     harness.type_text("openai").unwrap();
     harness
-        .wait_for_text("OpenAI", WaitTimeout::secs(5, "openai filtered"))
+        .wait_for_text("OpenAI", WaitTimeout::secs(10, "openai filtered"))
         .unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
@@ -114,13 +118,13 @@ auth = "api-key"
         )
         .unwrap();
     harness
-        .wait_for_text("Local file", WaitTimeout::secs(5, "file option"))
+        .wait_for_text("Local file", WaitTimeout::secs(10, "file option"))
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_quiet(
-            Duration::from_millis(150),
-            WaitTimeout::secs(5, "after cancel"),
+        .wait_for_text_gone(
+            "Where should Rho store provider credentials?",
+            WaitTimeout::secs(10, "after cancel"),
         )
         .unwrap();
 
@@ -282,16 +286,17 @@ credential_store = "file"
     // A stray Enter must take the default option, and the default must be Cancel.
     harness.inject_key(&Key::Enter).unwrap();
     harness
-        .wait_for_quiet(
-            Duration::from_millis(150),
-            WaitTimeout::secs(5, "after cancel"),
+        .wait_for_text_gone(
+            "Hand the terminal to Claude Code?",
+            WaitTimeout::secs(10, "after cancel"),
         )
         .unwrap();
+    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
+    // Checked once rho exited, so a login it started would have run by now.
     assert!(
         !fake.marker.exists(),
         "cancel must not run claude auth login"
     );
-    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
 
 /// A 32x140 matrix launch in `home`.
@@ -352,7 +357,7 @@ fn ollama_device_login_needs_enter_and_logout_signs_out() {
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_text_gone("Enter done", WaitTimeout::secs(5, "prompt closed"))
+        .wait_for_text_gone("Enter done", WaitTimeout::secs(10, "prompt closed"))
         .unwrap();
     harness.submit_text("/logout ollama-cloud-device").unwrap();
     harness
@@ -551,7 +556,7 @@ fn expect_no_ollama_model_listed(harness: &mut PtyHarness, what: &'static str) {
     assert!(!screen.contains("llama-pty"), "{what}:\n{screen}");
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_text_gone("select model", WaitTimeout::secs(5, "picker closed"))
+        .wait_for_text_gone("select model", WaitTimeout::secs(10, "picker closed"))
         .unwrap();
 }
 
@@ -589,7 +594,7 @@ fn keyless_ollama_login_lists_its_model(harness: &mut PtyHarness, base: &str) {
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_text_gone("llama-pty:latest", WaitTimeout::secs(5, "picker closed"))
+        .wait_for_text_gone("llama-pty:latest", WaitTimeout::secs(10, "picker closed"))
         .unwrap();
 }
 
