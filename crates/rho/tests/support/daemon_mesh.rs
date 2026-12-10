@@ -48,7 +48,7 @@ enum AwayCheck {
     /// replaces it, so nothing a test reads after one races the check.
     Never,
     /// At once: a test that reads what the goodbye shows first holds the
-    /// answer back ([`Flow::Hold`]).
+    /// check's ping back ([`Flow::Hold`]).
     AtOnce,
 }
 
@@ -77,13 +77,23 @@ struct Machines {
 struct Machine {
     sandbox: Sandbox,
     client: Client,
+    away_check: AwayCheck,
 }
 
 impl Machine {
     async fn start(away_check: AwayCheck) -> Self {
         let sandbox = Sandbox::new();
         let client = Self::start_daemon(&sandbox, away_check).await;
-        Self { sandbox, client }
+        Self {
+            sandbox,
+            client,
+            away_check,
+        }
+    }
+
+    /// Starts its daemon again, once it stopped, as it started.
+    async fn restart(&mut self) {
+        self.client = Self::start_daemon(&self.sandbox, self.away_check).await;
     }
 
     /// Starts `sandbox`'s daemon, checking a goodbye as `away_check` says.
@@ -263,6 +273,7 @@ struct Relay {
 /// What a [`Relay`] does with what the bridge sends back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Flow {
+    /// Passes it on.
     Pass,
     /// Keeps it until it passes again, as a machine slow to read.
     Hold,
@@ -292,8 +303,8 @@ impl Relay {
                 connections.spawn(async move {
                     let mut buffer = vec![0; 64 * 1024];
                     while let Ok(read @ 1..) = upstream_read.read(&mut buffer).await {
-                        // Read once the bytes are, so bytes the bridge sent
-                        // after a hold wait for it to end.
+                        // Checked after each read, so bytes read once a hold
+                        // began wait for it to end.
                         let Ok(flow) = flowing
                             .wait_for(|flow| *flow != Flow::Hold)
                             .await
@@ -538,7 +549,7 @@ async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
     machines.here.stop().await;
     let unlinked_there = machines.there.unlink(&here.name).await;
     let listed = machines.there.list().await;
-    machines.here.client = Machine::start_daemon(&machines.here.sandbox, AwayCheck::Never).await;
+    machines.here.restart().await;
     let told = machines
         .here
         .wait_for("here refused by there", |machine| {
@@ -850,7 +861,7 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
             "[]".to_owned()
         ]
     );
-    machines.here.client = Machine::start_daemon(&machines.here.sandbox, AwayCheck::Never).await;
+    machines.here.restart().await;
     machines.here.wait_for("here online again", online).await;
     machines.there.wait_for("there online again", online).await;
 
@@ -876,9 +887,8 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
 // once, though their connection is still up, and online again once `here`
 // still answers on it, as after a goodbye that reached `there` late, over
 // another connection than theirs. `there` asks at once
-// ([`AwayCheck::AtOnce`]), and the relay holds `there`'s question back
-// until the test has read the goodbye's mark, so neither read races the
-// check.
+// ([`AwayCheck::AtOnce`]), and the relay holds its ping back until the
+// test has read the goodbye's mark, so that read can't race the check.
 // Owner: daemon mesh link supervisor, through two real daemons and a
 // bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
