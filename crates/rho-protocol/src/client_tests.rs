@@ -558,6 +558,7 @@ fn block_on_without_tokio<F: Future>(future: F) -> F::Output {
             return output;
         }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
+        // timing-ok: the 10 s tripwire of a helper that polls a future to its end.
         assert!(!left.is_zero(), "the future didn't finish within 10 s");
         std::thread::park_timeout(left);
     }
