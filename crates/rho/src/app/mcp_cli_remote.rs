@@ -4,6 +4,9 @@
 //! only, so `ssh` can pipe it straight from the remote's `rho mcp token
 //! rotate` without it reaching a terminal, argv, or shell history. `add`
 //! checks the remote answers before it saves it.
+//!
+//! Remotes are deprecated: linked machines (`docs/mesh.md`) replace them,
+//! and every subcommand says so on stderr ([`DEPRECATED`]).
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -22,7 +25,22 @@ use crate::{
     credential_store::UntrackedCredentialStore,
 };
 
+/// What `rho mcp remote` and a `rho mcp serve` that has remotes print on
+/// stderr, once: remotes are deprecated, and what replaces them.
+const DEPRECATED: &str = "`rho mcp remote` is deprecated and goes away in the next major release, with the `server` argument: link the machines instead (`rho machines link`) and give each token the machines it may reach (`rho mcp token rotate NAME --machine MACHINE`), and one `rho mcp serve` reaches them all. How to move: https://matthewyjiang.github.io/rho/mcp-server#from-remotes-to-linked-machines";
+
+/// Says [`DEPRECATED`] on stderr when this machine has remotes, for `rho
+/// mcp serve` as it starts. Remotes that cannot be read say nothing here:
+/// the server warns of that as it serves.
+pub(super) async fn note_if_configured() {
+    let remotes = token_store::load_fresh::<RemoteSet>().await;
+    if remotes.is_ok_and(|set| !set.remotes.is_empty()) {
+        eprintln!("{DEPRECATED}");
+    }
+}
+
 pub(in crate::app) async fn remote(command: &McpRemoteCommand, cli: &Cli) -> anyhow::Result<()> {
+    eprintln!("{DEPRECATED}");
     open_credential_store(cli)?;
     match command {
         McpRemoteCommand::Add { name, url } => {

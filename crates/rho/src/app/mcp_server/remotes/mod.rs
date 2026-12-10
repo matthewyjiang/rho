@@ -55,6 +55,7 @@ pub(crate) use client::{call, wait, Asked, RemoteError, CALL_TIMEOUT, FORWARDED,
 pub(crate) use store::{check_name, check_url, Remote, RemoteSet};
 
 /// The argument that names a call's server.
+// NEXT_MAJOR(cli): remove rho mcp remote and the server argument; the mesh replaces them.
 const SERVER: &str = "server";
 
 /// Why a call could not be routed or failed where it went. Its `Display`

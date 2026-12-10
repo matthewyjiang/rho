@@ -7,7 +7,7 @@ use rho_protocol::{AwayReason, DaemonId};
 
 use super::Down;
 
-/// Why [`Links::client`] has no connection to a machine now. Each names the
+/// Why [`Links::client`](super::Links::client) has no connection to a machine now. Each names the
 /// machine as this one calls it.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LinkUnavailable {
