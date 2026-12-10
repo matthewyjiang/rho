@@ -26,6 +26,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostStreamQueuedReads,
         DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
+        DaemonFeature::JoinOnce,
         DaemonFeature::MachineStarter,
         DaemonFeature::McpStatus,
         DaemonFeature::Mesh,

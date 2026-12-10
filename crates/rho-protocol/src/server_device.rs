@@ -100,6 +100,19 @@ pub trait DeviceService: Send + Sync {
         let _ = (caller, params);
         unsupported(DEVICE_PUSH_RELOAD)
     }
+
+    /// Answers `rho/device/vouch`: asks a linked machine for a one-time
+    /// code that pairs the client the params name, a device paired with
+    /// this machine directly, with it, refusing with
+    /// [`ErrorCode::VouchRefused`] where that cannot be.
+    fn vouch(
+        &self,
+        caller: Caller,
+        params: DeviceVouchParams,
+    ) -> impl Future<Output = Result<VouchedPairing, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_VOUCH)
+    }
 }
 
 /// A `rho/device/*` call whose params decoded.
@@ -110,6 +123,7 @@ pub(crate) enum DeviceCall {
     PushRegister(DevicePushRegisterParams),
     PushUnregister(DevicePushUnregisterParams),
     PushReload(DevicePushReloadParams),
+    Vouch(DeviceVouchParams),
 }
 
 impl DeviceCall {
@@ -130,6 +144,7 @@ impl DeviceCall {
                 decode_params::<DevicePushUnregister>(params).map(Self::PushUnregister)
             }
             DEVICE_PUSH_RELOAD => decode_params::<DevicePushReload>(params).map(Self::PushReload),
+            DEVICE_VOUCH => decode_params::<DeviceVouch>(params).map(Self::Vouch),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -159,6 +174,7 @@ impl DeviceCall {
             Self::PushReload(params) => {
                 call.answer::<DevicePushReload>(devices.push_reload(caller, params).await)
             }
+            Self::Vouch(params) => call.answer::<DeviceVouch>(devices.vouch(caller, params).await),
         }
     }
 }

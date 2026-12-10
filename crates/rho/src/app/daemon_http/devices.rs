@@ -1,8 +1,9 @@
 //! The devices paired with the bridge, as `rho/device/list`,
 //! `rho/device/revoke` and `rho/device/push/*` see them: one per daemon
 //! HTTP token ([`DaemonTokenSet`]), with its push registration
-//! ([`PushRegistrations`]), in the credential store the bridge reads its
-//! tokens from ([`super::bridge_store`]). The list shows each machine
+//! ([`PushRegistrations`]) and where it came from ([`DeviceOrigins`]), in
+//! the credential store the bridge reads its tokens from
+//! ([`super::bridge_store`]). The list shows each machine
 //! linked with this one too ([`LinkSet`]), whose token opens the bridge
 //! as a device's does; unlinking it, not revoking, removes it.
 
@@ -12,6 +13,7 @@ use rho_protocol::{check_push_key, DaemonId, Device, DeviceKind, PushEnvironment
 use rho_providers::credentials::CredentialStore;
 
 use super::{
+    device_origins::DeviceOrigins,
     push_registrations::{self, NewRegistration, NotPaired, PushRegistrations},
     tokens::{unix_now, DaemonTokenSet},
 };
@@ -34,23 +36,31 @@ pub(crate) fn list(
 ) -> anyhow::Result<Vec<Device>> {
     let tokens: DaemonTokenSet = token_store::load(store)?;
     let pushes: PushRegistrations = token_store::load(store)?;
-    // The devices still list when the links can't be read.
+    // The devices still list when their origins or the links can't be
+    // read, without them.
+    let origins: DeviceOrigins = token_store::load(store).unwrap_or_else(|error| {
+        tracing::warn!("listing the devices without where they came from: {error:#}");
+        DeviceOrigins::default()
+    });
     let links: LinkSet = token_store::load(store).unwrap_or_else(|error| {
         tracing::warn!("listing the devices without the linked machines: {error:#}");
         LinkSet::default()
     });
-    Ok(devices(&tokens, pushes, &links, connected))
+    Ok(devices(&tokens, pushes, origins, &links, connected))
 }
 
-/// The devices `tokens` pair, with their registrations in `pushes`, and
-/// the machines `links` links, sorted by name.
+/// The devices `tokens` pair, with their registrations in `pushes` and
+/// their origins in `origins`, and the machines `links` links, sorted by
+/// name.
 pub(super) fn devices(
     tokens: &DaemonTokenSet,
     pushes: PushRegistrations,
+    origins: DeviceOrigins,
     links: &LinkSet,
     connected: &Connected,
 ) -> Vec<Device> {
     let pushes = push_registrations::live(pushes, tokens);
+    let origins = origins.live(tokens);
     let mut devices: Vec<Device> = tokens
         .tokens
         .iter()
@@ -59,7 +69,10 @@ pub(super) fn devices(
                 .iter()
                 .find(|push| push.device == token.name)
                 .map(|push| push.environment);
+            let origin = origins.iter().find(|origin| origin.device == token.name);
             let device = Device::new(&token.name)
+                .with_client_id(origin.map(|origin| origin.client_id.clone()))
+                .with_vouched_by(origin.and_then(|origin| origin.vouched_by.clone()))
                 .with_kind(DeviceKind::App)
                 .with_platform(token.platform.clone())
                 .with_paired_at(token.paired_at)

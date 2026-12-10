@@ -142,7 +142,7 @@ The new device has no token yet, so it redeems the code with plain HTTP on the b
 POST /pair HTTP/1.1
 Content-Type: application/json
 
-{"code": "rho_code_…", "device_name": "Matthew's iPhone", "platform": "ios"}
+{"code": "rho_code_…", "device_name": "Matthew's iPhone", "platform": "ios", "client_id": "67e55044-10b1-426f-9247-bb680e5fe0c8"}
 ```
 
 A `200` answers `{"token": "rho_daemon_…", "name": "Matthews-iPhone"}`: the device's own token, sent as `Authorization: Bearer` on every upgrade from then on, and the name `rho daemon token list` shows it under. The answer is marked `Cache-Control: no-store`.
@@ -150,6 +150,7 @@ A `200` answers `{"token": "rho_daemon_…", "name": "Matthews-iPhone"}`: the de
 - **Once.** The code is spent on its first use, whatever the answer. A second try gets `403`, and an expired code `410`; either needs a new pairing string.
 - **The device's name.** Letters, digits, `-` and `_` are kept, and other runs of characters become one `-`, up to 64 characters. A name another device holds gets `-2`, `-3`, and so on. A name chosen when the code was minted wins over the device's, and replaces the device paired under it: its open connections close within 6 seconds.
 - **`platform`** is optional, up to 32 plain characters, and kept on the device's record.
+- **`client_id`** is optional: a stable id the client makes once, at random, and sends with every code it redeems, on any machine, 1 to 64 ASCII letters, digits, `-` or `_`. The machine keeps it with the device's token, in a credential-store account of its own, `device-origins`, and lists it, so it can tell the same client on each machine. A client that sends one can be vouched for to the machines linked with this one ([Machines](/mesh#vouching-for-a-device)). A code a linked machine vouched for pairs only the client it was vouched for, and only while this machine still takes that machine's vouches: redeemed with another `client_id`, or once this machine stopped taking them, it gets `403` and is spent.
 - **Other refusals.** A body that is not JSON gets `415`, and one over 4 KiB, missing `code` or `device_name`, or whose code is not `rho_code_` and 32 hex digits gets `400`. The bridge redeems at most 8 codes at once and answers `503` with `Retry-After: 1` past that. It logs refusals with the caller's address, never the code: the first 10 a minute, then one line saying the rest are left out, and the next minute's first line says how many were.
 
 ### Seeing and revoking devices
@@ -161,6 +162,7 @@ Any connected client can list the paired devices with `rho/device/list` and unpa
 - **When it was paired**: when its token got its current secret. A token saved by an earlier rho has no date until it is rotated.
 - **When it was last seen**: when it last opened a connection through the bridge, refreshed about once a minute while one stays open.
 - **Whether it is connected now**, through the bridge.
+- **Its client's id**, when its client sent one, and **the machine that vouched for it**, when a linked machine did ([Machines](/mesh#vouching-for-a-device)).
 
 **Any device can revoke any device, its own included.** Tokens have no scopes: every paired device has full control of rho on this machine, so any of them could also mint itself a new token. Revoking answers first. Within 5 seconds the bridge stops taking the device's requests, delivers what the daemon already has for it, and closes its connections, within 6 seconds in all.
 

@@ -524,6 +524,23 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the change, so a front end
     /// tells one that takes it by this name until then.
     StartedSessionReasoning,
+    /// It vouches for a device paired with it to the machines linked with
+    /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
+    /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],
+    /// keeps the client id a device sends when it redeems its code
+    /// ([`crate::PairRequest::client_id`]), and reports
+    /// [`super::LinkedMachine::vouch_accepted`]. A machine asks a linked
+    /// machine to mint only once that machine's link hello names this; an
+    /// earlier one would refuse the call with
+    /// [`crate::ErrorCode::NotForLinkedMachines`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// and a linked machine tell one that does by this name until then.
+    JoinOnce,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

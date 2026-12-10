@@ -41,7 +41,7 @@ pub(super) fn mint_code(minting: Minting) -> Result<Paired, RpcError> {
     // The setup's record first: its refusal says more than the store's.
     let url = device_pair::bridge_url().map_err(refused)?;
     let store = open_bridge_store(match minting {
-        Minting::Device(_) => "a device could not redeem a pairing code here",
+        Minting::Device(_) | Minting::Vouched(_) => "a device could not redeem a pairing code here",
         Minting::Link(_) => "another machine could not redeem a link code here",
     })?;
     let paired = device_pair::pair(store.as_ref(), url, minting, unix_now()).map_err(refused)?;

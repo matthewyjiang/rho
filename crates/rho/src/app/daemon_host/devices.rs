@@ -3,7 +3,8 @@
 //! one-time code, which the new device redeems on the bridge for a token
 //! of its own. Listing reads the tokens, and the machines linked with this
 //! one, and marks those connected now; revoking deletes a device's token,
-//! never a link.
+//! never a link. Vouching for a device to a linked machine asks that
+//! machine for a code over the link (`mesh::vouch`).
 //!
 //! Each acts on the credential store the bridge reads its tokens from, as
 //! the bridge recorded it ([`bridge_store`]), never the daemon's own, which
@@ -22,18 +23,22 @@ use super::{
     auth::off_workers,
     bridge_calls::{log_call, log_failure, mint_code, open_bridge_store},
     mcp_secrets::{open_store, store_error},
+    mesh::vouch,
 };
-use crate::app::daemon_http::{
-    device_pair::Minting,
-    devices::{self, Connected, PushRefused},
-    pairing_codes::DeviceName,
+use crate::app::{
+    daemon_http::{
+        device_pair::Minting,
+        devices::{self, Connected, PushRefused},
+        pairing_codes::DeviceName,
+    },
+    mesh::supervisor::Links,
 };
 use rho_protocol::{
     Caller, ConnectionId, DaemonId, DeviceListParams, DeviceListResponse, DevicePairParams,
     DevicePairResponse, DevicePushRegisterParams, DevicePushRegisterResponse,
     DevicePushReloadParams, DevicePushReloadResponse, DevicePushUnregisterParams,
     DevicePushUnregisterResponse, DeviceRevokeParams, DeviceRevokeResponse, DeviceService,
-    ErrorCode, RpcError,
+    DeviceVouchParams, ErrorCode, RpcError, VouchedPairing,
 };
 
 /// The daemon's answers to `rho/device/*`, which the machine hands out,
@@ -43,6 +48,9 @@ pub(super) struct Devices {
     bridged: Mutex<HashMap<ConnectionId, Bridged>>,
     /// Push notifications, which `rho/device/push/reload` turns on and off.
     push: std::sync::Arc<crate::app::push::Push>,
+    /// The links `rho/device/vouch` asks linked machines over; none for a
+    /// test's machine, which links nothing.
+    links: Option<Links>,
 }
 
 impl Devices {
@@ -53,7 +61,18 @@ impl Devices {
         Self {
             bridged: Mutex::default(),
             push,
+            links: None,
         }
+    }
+
+    /// Turns push on and off with `push` from now on.
+    pub(super) fn push_with(&mut self, push: std::sync::Arc<crate::app::push::Push>) {
+        self.push = push;
+    }
+
+    /// Vouches for devices over `links`, the links the daemon keeps up.
+    pub(super) fn vouch_over(&mut self, links: Option<Links>) {
+        self.links = links;
     }
 
     /// The devices and linked machines with a connection open now.
@@ -271,6 +290,14 @@ impl DeviceService for Devices {
             ),
         }
         answer
+    }
+
+    async fn vouch(
+        &self,
+        caller: Caller,
+        params: DeviceVouchParams,
+    ) -> Result<VouchedPairing, RpcError> {
+        vouch::vouch(self.links.as_ref(), &caller, params).await
     }
 }
 

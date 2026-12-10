@@ -191,6 +191,10 @@ mod devices;
 #[cfg(unix)]
 #[path = "support/daemon_mesh.rs"]
 mod mesh;
+// Unix: both its machines have the bridges `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_mesh_vouch.rs"]
+mod mesh_vouch;
 // Unix: its machines' bridges are the ones `devices` sets up, and its
 // stand-ins are shell scripts.
 #[cfg(unix)]

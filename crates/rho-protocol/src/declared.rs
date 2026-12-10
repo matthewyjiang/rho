@@ -226,6 +226,9 @@ const NEEDS_ANSWER: &[&str] = &[
     // secrets.
     MCP_CONFIG_SET,
     MCP_PROBE,
+    // Accepting vouched devices lets a linked machine hand out a device's
+    // full control of this one; only a person decides that.
+    MESH_ACCEPT_VOUCHED,
     // A link lets another machine start sessions here, with a credential
     // of its own, and a grant says how far; only a person decides either.
     // Listening opens this machine to the network, and a new name is what
@@ -248,17 +251,23 @@ const NEEDS_ANSWER: &[&str] = &[
 ];
 
 /// The methods a linked machine's connection may call, in name order: session
-/// control, as the `sessions` tool makes it, what it reads, and what keeps
-/// the link itself. No terminal,
-/// file, setting, secret, pairing or sync: a link lets another machine run
-/// and talk to sessions here, nothing more. The calls that start or drive a
+/// control, as the `sessions` tool makes it, what it reads, what keeps
+/// the link itself, and a vouched device's code. No terminal, file,
+/// setting, secret, pairing of its own choosing or sync: a link lets
+/// another machine run and talk to sessions here, and vouch for a device
+/// as this machine allows, nothing more. The calls that start or drive a
 /// session run through [`crate::LinkedService`], which holds each to the
-/// link's grant here; the rest read.
+/// link's grant here; the mint is held to this machine's vouch rules
+/// ([`crate::MeshService::device_mint`]); the rest read.
 const FOR_LINKED_MACHINES: &[&str] = &[
     JOB_LIST,
     // What two linked machines say to each other over their live link,
     // each about the link to the caller alone.
     MESH_AWAY,
+    // A device's code for a device the caller vouches for, which this
+    // machine mints only as its own rules allow, to that caller alone.
+    MESH_DEVICE_MINT,
+    // The rest of what two linked machines say over their live link.
     MESH_GRANT_REPORT,
     MESH_NOTICES,
     MESH_PING,

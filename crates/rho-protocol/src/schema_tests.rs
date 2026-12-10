@@ -515,6 +515,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("ValueSource", reads_as(unseen(), ValueSource::Unknown)),
         (
+            "VouchRefusal",
+            reads_as(unseen_kind(), VouchRefusal::Unknown),
+        ),
+        (
             "WorktreeVerdict",
             reads_as(unseen_kind(), WorktreeVerdict::Unknown),
         ),

@@ -182,6 +182,32 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_NOTICES)
     }
+
+    /// Answers `rho/mesh/device/mint`: mints a one-time code that pairs a
+    /// device the linked machine that opened the caller's connection
+    /// ([`Caller::bridge_peer`]) vouches for, as this machine's rules allow
+    /// (see [`crate::methods::MESH_DEVICE_MINT`]), refusing each other with
+    /// [`ErrorCode::VouchRefused`]. Mints only here, never on another
+    /// machine.
+    fn device_mint(
+        &self,
+        caller: Caller,
+        params: MeshDeviceMintParams,
+    ) -> impl Future<Output = Result<VouchedPairing, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_DEVICE_MINT)
+    }
+
+    /// Answers `rho/mesh/accept_vouched`: turns on or off whether this
+    /// machine accepts devices vouched for by the machines linked with it.
+    fn accept_vouched(
+        &self,
+        caller: Caller,
+        params: MeshAcceptVouchedParams,
+    ) -> impl Future<Output = Result<MeshAcceptVouchedResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_ACCEPT_VOUCHED)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -200,6 +226,8 @@ pub(crate) enum MeshCall {
     GrantReport(MeshGrantReportParams),
     Away(MeshAwayParams),
     Notices(MeshNoticesParams),
+    DeviceMint(MeshDeviceMintParams),
+    AcceptVouched(MeshAcceptVouchedParams),
 }
 
 impl MeshCall {
@@ -224,6 +252,10 @@ impl MeshCall {
             MESH_GRANT_REPORT => decode_params::<MeshGrantReport>(params).map(Self::GrantReport),
             MESH_AWAY => decode_params::<MeshAway>(params).map(Self::Away),
             MESH_NOTICES => decode_params::<MeshNotices>(params).map(Self::Notices),
+            MESH_DEVICE_MINT => decode_params::<MeshDeviceMint>(params).map(Self::DeviceMint),
+            MESH_ACCEPT_VOUCHED => {
+                decode_params::<MeshAcceptVouched>(params).map(Self::AcceptVouched)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -265,6 +297,12 @@ impl MeshCall {
             }
             Self::Away(params) => call.answer::<MeshAway>(mesh.away(caller, params).await),
             Self::Notices(params) => call.answer::<MeshNotices>(mesh.notices(caller, params).await),
+            Self::DeviceMint(params) => {
+                call.answer::<MeshDeviceMint>(mesh.device_mint(caller, params).await)
+            }
+            Self::AcceptVouched(params) => {
+                call.answer::<MeshAcceptVouched>(mesh.accept_vouched(caller, params).await)
+            }
         }
     }
 }

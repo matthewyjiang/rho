@@ -98,7 +98,7 @@ Allow it, then link again with a new string.
 
 Each machine decides what each linked machine may do **on it**, and enforces it. It reads as a sentence: "mac may start sessions here, up to Bypass, in any folder."
 
-- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings, secrets or pairing.
+- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, and pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
 - **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one.
 - **In** folders: any folder, or only the folders you name on this machine, each with everything under it.
 
@@ -225,6 +225,20 @@ unpaired iPad
 ```
 
 `--name` names the device's token instead of letting the device name itself, and `--json` prints the string and when it expires without waiting. The QR code shows only in a terminal. A device's pairing string isn't a link string: `rho machines link` refuses it and says where to get one.
+
+## Vouching for a device
+
+A device paired with one machine can join each machine linked with it without being paired again: the machine it paired with **vouches** for it, and each linked machine that accepts the vouch gives the device a pairing code of its own. A client asks for each machine in turn, then redeems that machine's code directly at that machine's bridge, so each machine makes its own token for the device, and no token passes through the machine that vouched. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
+
+Each machine decides for itself, with **Accept devices vouched for by linked machines**, which is on until you turn it off (`rho/mesh/accept_vouched`). Its device list shows which devices came vouched for, and by which machine.
+
+**What vouching trusts, honestly.** A device's token has no scopes: it controls the machine it's on fully. A device that controls workstation can already reach mac through workstation's agents, which start sessions on mac up to what mac lets workstation do, by default Bypass in any folder. So while mac gives workstation that whole default, a vouched device gets nothing on mac it couldn't already reach; vouching only skips pairing it a second time. Where that stops being true, mac says no:
+
+- **A lowered link.** If someone on mac lowered what workstation may do there, to fewer folders, a lower mode, or no sessions, a device workstation vouches for would get more on mac than workstation's agents. mac then refuses every vouch from workstation, even a code it minted before and the device hasn't redeemed yet, and says to pair directly on mac. So does turning **Accept devices vouched for by linked machines** off, or unlinking.
+- **No chains.** workstation vouches only for a device a person paired with it directly, never for one vouched for to it, and mac never passes a vouch on. Only workstation's own link to mac can ask mac for a code. This keeps the ordinary path one hop; it doesn't fence in a device that already controls workstation, which could pair itself again there, as any device could.
+- **One person, once.** Someone still pairs the device with one machine, as a person, and vouching is a person's call there: an agent's session can't ask for it.
+
+Revoking a device still acts on one machine: revoke it on each machine it joined.
 
 ## Renaming this machine
 

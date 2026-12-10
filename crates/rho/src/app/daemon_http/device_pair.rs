@@ -6,7 +6,10 @@
 use rho_protocol::{BridgeUrl, CodePairing, DaemonIdentity};
 use rho_providers::credentials::CredentialStore;
 
-use super::pairing_codes::{DeviceName, PairingCodeSet};
+use super::{
+    device_origins::{DeviceOrigins, Vouch},
+    pairing_codes::{DeviceName, PairingCodeSet},
+};
 use crate::app::{mcp_server::token_store, mesh::identity};
 
 /// What a code is minted for.
@@ -16,6 +19,8 @@ pub(crate) enum Minting {
     Device(DeviceName),
     /// Linking another machine with this daemon, which the string names.
     Link(DaemonIdentity),
+    /// Pairing a device a linked machine vouched for, which names itself.
+    Vouched(Vouch),
 }
 
 /// A pairing, minted.
@@ -50,11 +55,23 @@ pub(crate) fn pair(
 ) -> Result<Paired, PairRefused> {
     let minted = token_store::update_in(store, |codes: &mut PairingCodeSet| match &minting {
         Minting::Device(name) => codes.mint(name.clone(), now),
+        Minting::Vouched(_) => codes.mint(DeviceName::FromDevice, now),
         Minting::Link(_) => codes.mint_link(now),
     })
     .map_err(PairRefused::Failed)?;
+    if let Minting::Vouched(vouch) = &minting {
+        // After the code: one whose vouch could not be kept is never handed
+        // out, and dies unredeemed.
+        token_store::update_in(store, |origins: &mut DeviceOrigins| {
+            origins.vouched(&minted.code, vouch.clone(), minted.expires_at, now);
+            Ok(())
+        })
+        .map_err(PairRefused::Failed)?;
+    }
     let pairing = match minting {
-        Minting::Device(_) => CodePairing::new(url, minted.code, machine_name()),
+        Minting::Device(_) | Minting::Vouched(_) => {
+            CodePairing::new(url, minted.code, machine_name())
+        }
         Minting::Link(this) => CodePairing::new(url, minted.code, this.name).for_link(this.id),
     };
     Ok(Paired {

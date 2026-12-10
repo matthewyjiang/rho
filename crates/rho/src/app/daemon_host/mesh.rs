@@ -20,22 +20,25 @@
 //! carries an unlink and a changed grant to the other side, and brings
 //! the other side's word of its own, and the notices each owes the
 //! other's sessions (`rho/mesh/notices`, see `sessions::remote_notices`).
+//! Vouching for a device to a linked machine, and minting a code for one a
+//! linked machine vouches for, are in [`vouch`].
 //! An unlink on either side, or a token the other side refuses, tells the
 //! sessions here that nothing more will be heard of theirs there.
 
 mod linked;
+pub(super) mod vouch;
 
 use std::sync::{Arc, Weak};
 
 use rho_protocol::{
-    Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshAwayParams,
-    MeshAwayResponse, MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse,
-    MeshGrantResponse, MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams,
-    MeshLinkCodeResponse, MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse,
-    MeshListenParams, MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams,
-    MeshPingResponse, MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams,
-    MeshUnlinkResponse, MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress,
-    SessionId,
+    Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshAcceptVouchedParams,
+    MeshAcceptVouchedResponse, MeshAwayParams, MeshAwayResponse, MeshDeviceMintParams,
+    MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse, MeshGrantResponse,
+    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkCodeResponse,
+    MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
+    MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams, MeshPingResponse,
+    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
+    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress, SessionId, VouchedPairing,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -64,7 +67,8 @@ use crate::{
             reach::{HopCount, MeshReach, RemoteHops},
             received::Received,
             store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlinker},
-            supervisor::{Gone, Links},
+            supervisor::{Gone, Links, LoadLinks, Loaded},
+            vouch as vouch_setting,
         },
     },
     credential_store::UntrackedCredentialStore,
@@ -108,9 +112,20 @@ impl Mesh {
                 }
             })
         };
+        let load: LoadLinks = {
+            let state_dir = state_dir.to_path_buf();
+            Arc::new(move || {
+                Ok(Loaded {
+                    links: load_links_kept()?,
+                    // Read every few seconds: an unreadable setting is
+                    // logged where a vouch it refuses is asked for.
+                    vouches_accepted: vouch_setting::stored(&state_dir).unwrap_or(false),
+                })
+            })
+        };
         let links = Links::new(
             this_machine.clone(),
-            Arc::new(load_links_kept),
+            load,
             outbox.clone(),
             received.clone(),
             gone,
@@ -251,7 +266,8 @@ impl MeshService for Mesh {
 
     async fn list(&self, _: Caller, _: MeshListParams) -> Result<MeshListResponse, RpcError> {
         let this = self.identity()?;
-        let (links, url) = off_workers(|| {
+        let state_dir = self.this_machine()?.state_dir().to_path_buf();
+        let (links, url, vouches) = off_workers(move || {
             let url = match device_pair::bridge_url() {
                 Ok(url) => Some(url),
                 Err(PairRefused::NoBridge(_)) => None,
@@ -263,12 +279,15 @@ impl MeshService for Mesh {
                     None
                 }
             };
-            Ok::<_, RpcError>((load_links()?, url))
+            let vouches = vouch_setting::accepted(&state_dir);
+            Ok::<_, RpcError>((load_links()?, url, vouches))
         })
         .await??;
         let mut machines: Vec<LinkedMachine> = links.kept().map(|link| self.listed(link)).collect();
         machines.sort_by(|left, right| left.name.cmp(&right.name));
-        Ok(MeshListResponse::new(this, machines).with_url(url.map(|url| url.to_string())))
+        Ok(MeshListResponse::new(this, machines)
+            .with_url(url.map(|url| url.to_string()))
+            .with_vouch_accepted(vouches))
     }
 
     async fn unlink(
@@ -454,9 +473,11 @@ impl MeshService for Mesh {
         let peer =
             Self::calling_machine(&caller, rho_protocol::methods::MESH_GRANT_REPORT)?.clone();
         let reported = reported_grant(params.grant);
+        let vouch_accepted = params.vouch_accepted;
         let id = peer.id.clone();
         let kept = off_workers(move || {
-            update_links(|links| Ok(links.reported(&id, reported, unix_now())))?.map_err(not_linked)
+            update_links(|links| Ok(links.reported(&id, reported, vouch_accepted, unix_now())))?
+                .map_err(not_linked)
         })
         .await?;
         log_failure(&caller, "keep what a linked machine reported", kept)?;
@@ -492,6 +513,22 @@ impl MeshService for Mesh {
         })
         .await?;
         log_failure(&caller, "keep a linked machine's notices", taken).map(MeshNoticesResponse::new)
+    }
+
+    async fn device_mint(
+        &self,
+        caller: Caller,
+        params: MeshDeviceMintParams,
+    ) -> Result<VouchedPairing, RpcError> {
+        self.mint_vouched(caller, params).await
+    }
+
+    async fn accept_vouched(
+        &self,
+        caller: Caller,
+        params: MeshAcceptVouchedParams,
+    ) -> Result<MeshAcceptVouchedResponse, RpcError> {
+        self.set_accept_vouched(caller, params).await
     }
 }
 
