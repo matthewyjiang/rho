@@ -465,11 +465,6 @@ async fn linking_over_ssh_mints_there_and_redeems_here() {
 // Owner: the machines CLI's string link, through a real daemon and bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn linking_with_a_silent_machine_fails_within_the_budget_naming_the_step() {
-    // The dial budget's connect and answer, shortened from the release's
-    // 10 s and 30 s. Neither address ever answers, so each stops at the
-    // same step whatever the budget.
-    const BUDGET_MS: &str = "1000,2000";
-    let mac = Machine::listening_with("mac", &[("RHO_TEST_DIAL_BUDGET_MS", BUDGET_MS)]).await;
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let silent_address = silent.local_addr().unwrap().to_string();
     let held = tokio::spawn(async move {
@@ -488,21 +483,28 @@ async fn linking_with_a_silent_machine_fails_within_the_budget_naming_the_step()
         .to_string()
     };
     // TEST-NET-1 (RFC 5737), which nothing routes, then a port that takes
-    // every connection and answers nothing.
+    // every connection and answers nothing, each with the daemon's dial
+    // budget (connect, answer) shortened only where the case can stop: the
+    // address takes no connection, so its connect; the port takes it at
+    // once, so its answer, with the release's 10 s connect, which a
+    // loopback connect never comes near.
     let cases = [
         (
             "192.0.2.1:9".to_owned(),
+            "1000,2000",
             "it took no connection within CONNECT_TIMEOUT (1s; waited WAITEDs); check that the machine is on, awake and on this network",
             1.0,
         ),
         (
             silent_address,
+            "10000,2000",
             "it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (2s; waited WAITEDs); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add \"$(command -v rho)\"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp \"$(command -v rho)\"` allow the rho on its PATH",
             2.0,
         ),
     ];
     let waited = regex::Regex::new(r"waited (\d+\.\d)s").unwrap();
-    for (address, stopped, limit_secs) in cases {
+    for (address, budget_ms, stopped, limit_secs) in cases {
+        let mac = Machine::listening_with("mac", &[("RHO_TEST_DIAL_BUDGET_MS", budget_ms)]).await;
         let output = mac.rho(&["link", &string(&address)]).await;
         // The time waited, to the tenth: at least the limit.
         let stderr = String::from_utf8_lossy(&output.stderr);

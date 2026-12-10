@@ -5,8 +5,8 @@ use rho_protocol::{BridgeUrl, DaemonId};
 use tokio::{net::TcpListener, task::JoinSet};
 
 use super::{
-    check_machine, dial, handshake, websocket_beside, DialBudget, DialFailed, DialStop, Endpoint,
-    PEER_ENDPOINT,
+    super::dial_budget::CONNECT_TIMEOUT, check_machine, dial, handshake, websocket_beside,
+    DialBudget, DialFailed, DialStop, Endpoint, PEER_ENDPOINT,
 };
 
 // Covers: a linked machine's `/peer` is dialed beside its bridge's
@@ -33,8 +33,18 @@ const PEER: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
 
 /// Each step here waits on something that never answers, so it stops at
 /// that step whatever the budget; this one keeps the test short.
-const BUDGET: DialBudget = DialBudget {
+/// The budget for an address that takes no connection: only connecting
+/// can run out.
+const UNREACHED: DialBudget = DialBudget {
     connect: Duration::from_millis(500),
+    answer: Duration::from_millis(1_000),
+};
+
+/// The budget for a bridge that takes the connection and goes silent: the
+/// release's connect, which a loopback connect never comes near, so only
+/// the silent step can run out.
+const CONNECTED: DialBudget = DialBudget {
+    connect: CONNECT_TIMEOUT,
     answer: Duration::from_millis(1_000),
 };
 
@@ -81,15 +91,15 @@ async fn each_dial_step_stops_within_its_budget_on_a_silent_machine() {
         ),
         failed => panic!("{failed:?}"),
     };
-    let check = |address: &str| {
+    let check = |address: &str, budget: DialBudget| {
         let url = url(address);
         let peer = peer.clone();
-        async move { check_machine(&url, &peer, BUDGET).await.unwrap_err() }
+        async move { check_machine(&url, &peer, budget).await.unwrap_err() }
     };
-    let open = |address: &str| {
+    let open = |address: &str, budget: DialBudget| {
         let url = url(address);
         async move {
-            match dial(&url, Endpoint::Client, "token", BUDGET).await {
+            match dial(&url, Endpoint::Client, "token", budget).await {
                 Ok(_) => panic!("{url} opened"),
                 Err(failed) => failed,
             }
@@ -97,17 +107,17 @@ async fn each_dial_step_stops_within_its_budget_on_a_silent_machine() {
     };
     let (_held, never_answers) = tokio::io::duplex(64);
     let mut parts = JoinSet::new();
-    let hello = match handshake(never_answers, &peer, &mut parts, BUDGET).await {
+    let hello = match handshake(never_answers, &peer, &mut parts, CONNECTED).await {
         Ok(_) => panic!("a silent stream answered the hello"),
         Err(failed) => failed,
     };
-    let (connect, answer) = (BUDGET.connect, BUDGET.answer);
+    let (connect, answer) = (UNREACHED.connect, CONNECTED.answer);
     assert_eq!(
         [
-            stalled(check(BLACKHOLE).await),
-            stalled(check(&silent).await),
-            stalled(open(BLACKHOLE).await),
-            stalled(open(&silent).await),
+            stalled(check(BLACKHOLE, UNREACHED).await),
+            stalled(check(&silent, CONNECTED).await),
+            stalled(open(BLACKHOLE, UNREACHED).await),
+            stalled(open(&silent, CONNECTED).await),
             stalled(hello),
         ],
         [

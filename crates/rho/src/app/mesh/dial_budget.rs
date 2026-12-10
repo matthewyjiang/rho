@@ -48,7 +48,10 @@ const _: () = assert!(CONNECT_TIMEOUT.as_millis() < ANSWER_TIMEOUT.as_millis());
 
 /// What a debug build's daemon takes as its [`DialBudget`], as
 /// `CONNECT_MS,ANSWER_MS`, so a test of a bridge that never answers needn't
-/// wait the release's out.
+/// wait the release's out. A test of one that takes the connection keeps
+/// the release's connect and shortens only the answer: an HTTP request
+/// that runs out of its answer then counts as connected, whether or not
+/// it had ([`FarBridge::send`]), which only a loopback test can afford.
 #[cfg(debug_assertions)]
 const BUDGET_VARIABLE: &str = "RHO_TEST_DIAL_BUDGET_MS";
 
@@ -69,18 +72,16 @@ impl DialBudget {
     };
 
     /// [`Self::RELEASE`], or in a debug build what [`BUDGET_VARIABLE`]
-    /// says. Panics on a value that is not two increasing millisecond
-    /// counts, so a test's typo fails rather than waiting out the
-    /// release's.
+    /// says. Panics on a value that is not two millisecond counts, so a
+    /// test's typo fails rather than waiting out the release's.
     pub(crate) fn of_this_process() -> Self {
         #[cfg(debug_assertions)]
         if let Ok(value) = std::env::var(BUDGET_VARIABLE) {
-            let parsed = value
-                .split_once(',')
-                .and_then(|(connect, answer)| Some((connect.parse().ok()?, answer.parse().ok()?)))
-                .filter(|(connect, answer): &(u64, u64)| connect < answer);
+            let parsed = value.split_once(',').and_then(|(connect, answer)| {
+                Some((connect.parse::<u64>().ok()?, answer.parse::<u64>().ok()?))
+            });
             let Some((connect, answer)) = parsed else {
-                panic!("{BUDGET_VARIABLE}={value:?} is not CONNECT_MS,ANSWER_MS, CONNECT_MS the smaller");
+                panic!("{BUDGET_VARIABLE}={value:?} is not CONNECT_MS,ANSWER_MS");
             };
             return Self {
                 connect: Duration::from_millis(connect),
