@@ -20,6 +20,7 @@ class RuleTests(unittest.TestCase):
         cases = [
             ("timing/sleep", "tokio::time::sleep(Duration::from_millis(50)).await;"),
             ("timing/elapsed-assert", "assert!(started.elapsed() < Duration::from_secs(2));"),
+            ("timing/elapsed-assert", "assert!(Instant::now() < deadline);"),
             ("timing/short-deadline", "timeout(Duration::from_millis(200), rx).await;"),
             ("timing/short-deadline", "Step::WaitQuiet { quiet_for: SETTLE, timeout: T },"),
         ]
@@ -36,6 +37,9 @@ class RuleTests(unittest.TestCase):
     def test_an_elapsed_value_bound_earlier_is_still_caught(self) -> None:
         source = "fn t() {\n    let took = start.elapsed();\n    assert!(\n        took < PROMPTLY,\n    );\n}\n"
         self.assertEqual(rules(TEST_FILE, source), [("timing/elapsed-assert", 3)])
+
+    def test_now_matches_only_the_real_clock_types(self) -> None:
+        self.assertEqual(rules(TEST_FILE, "assert!(FakeInstant::now() < deadline);\n"), [])
 
     def test_a_deadline_of_a_second_or_more_passes(self) -> None:
         self.assertEqual(rules(TEST_FILE, "timeout(Duration::from_millis(10_000), rx)\n"), [])
@@ -127,6 +131,11 @@ class ScopeTests(unittest.TestCase):
                 sorted(cfg_test_module_files("src/thing.rs", source, Path(root))),
                 ["src/elsewhere.rs", "src/thing/a.rs", "src/thing/b/mod.rs"],
             )
+
+    def test_a_missing_path_fails(self) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            main(["no/such/dir"])
+        self.assertNotEqual(raised.exception.code, 0)
 
     def test_scanning_no_test_code_fails(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):

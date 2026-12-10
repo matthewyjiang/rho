@@ -271,6 +271,7 @@ async fn a_client_lives_while_its_bytes_arrive_and_goes_once_silent() {
 
     for (at, byte) in masked_text_frame(line).into_iter().enumerate() {
         if at > 0 {
+            // timing-ok: paused clock: virtual time paces the slow writer
             tokio::time::sleep(IDLE_TIMEOUT * 3 / 4).await;
         }
         client.write_all(&[byte]).await.unwrap();
@@ -283,6 +284,7 @@ async fn a_client_lives_while_its_bytes_arrive_and_goes_once_silent() {
     let mut after = Vec::new();
     daemon.read_to_end(&mut after).await.unwrap();
     assert_eq!(after, b"");
+    // timing-ok: paused clock: asserts the idle cut-off on tokio's virtual time
     assert_eq!(quiet.elapsed(), IDLE_TIMEOUT);
     relay.await.unwrap();
 }
@@ -311,6 +313,7 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
 
     let mut taken = 0;
     while taken < message.len() {
+        // timing-ok: paused clock: virtual time paces the slow reader
         tokio::time::sleep(IDLE_TIMEOUT * 3 / 4).await;
         let mut chunk = [0; 4 * 1024];
         taken += client.read(&mut chunk).await.unwrap();
@@ -551,6 +554,7 @@ async fn a_cut_off_websocket_gets_its_answers_then_the_close() {
         } else {
             CUT_OFF_DRAIN
         };
+        // timing-ok: paused clock: the drain hold is measured on tokio's virtual time
         assert_eq!(
             (texts, close, cut_at.elapsed()),
             (vec![answer.clone()], Some(CloseCode::Policy), held),
