@@ -17,8 +17,10 @@ use std::time::Duration;
 
 /// How long the run waits for the agent to take the prompt. Receipt
 /// (Devin CLI 3000.16.16): a new cloud session's first prompt returned in
-/// 1.7 s, claiming its VM. 3 s keeps the cancel's 200 ms grace and this
-/// wait inside the 4 s the daemon gives its turns to save as it stops.
+/// 1.7 s, claiming its VM. The daemon gives its turns 4 s to save as it
+/// stops (`DRAIN_TIMEOUT` in `app/daemon_host/sessions/stop.rs`): the
+/// cancel's 200 ms grace, this 3 s, and the agent's 200 ms termination
+/// grace leave 0.6 s for the save.
 pub(super) const TAKEN_BUDGET: Duration = Duration::from_secs(3);
 
 /// Sends `prompt` on `session` and waits for the agent to take it, after

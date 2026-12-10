@@ -445,84 +445,118 @@ async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
 // Covers: an agent whose cancel ends the turn but not what it started, as
 // Devin's does, is sent the prompt its policy asks for once the cancelled
 // turn ended, and the run stops once the agent took it, keeping the
-// cancelled turn's reply.
+// cancelled turn's reply; the answer to a steer still in flight when the
+// cancel lands, which arrives first, is not taken for the cleanup's.
 // Owner: ACP v2 run boundary (cancel cleanup).
 #[tokio::test(start_paused = true)]
 async fn v2_cancel_cleanup_prompt_goes_before_the_run_stops() {
-    let dir = tempfile::tempdir().unwrap();
-    let request = request(dir.path(), None);
-    let cancellation = request.cancellation.clone();
-    let mut policy = policy(dir.path(), None);
-    policy.after_cancel = Some("stop what you started");
-    let (client, agent) = Channel::duplex();
-    let (fake, record, mut signals) = ScriptedAgent::new(v2_script(
-        vec![],
-        vec![
-            vec![V2Step::Running, text("sleeping"), V2Step::Hang],
-            vec![V2Step::Done],
-        ],
-    ));
-    tokio::time::timeout(TEST_BUDGET, async {
-        let cancel = async {
-            while let Some(signal) = signals.recv().await {
-                if signal == super::scripted_agent::Signal::Waiting {
+    let asked = AttachmentEvent::Notice(
+        "acp: asked the agent to stop what the cancelled turn started".into(),
+    );
+    let prompt = json!(["session/prompt"]);
+    // (steer in flight, expected (notices, requests after `session/new`))
+    let cases = [
+        (
+            false,
+            (
+                vec![asked.clone()],
+                vec![prompt.clone(), json!(["session/cancel"]), prompt.clone()],
+            ),
+        ),
+        (
+            true,
+            (
+                vec![
+                    AttachmentEvent::Notice(
+                        "acp: a parent message was not delivered: the run ended before its next turn"
+                            .into(),
+                    ),
+                    asked.clone(),
+                ],
+                vec![
+                    prompt.clone(),
+                    prompt.clone(),
+                    json!(["session/cancel"]),
+                    prompt.clone(),
+                ],
+            ),
+        ),
+    ];
+    for (steer, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, inbox) = message_channel();
+        let request = request(dir.path(), Some(inbox));
+        let cancellation = request.cancellation.clone();
+        let mut policy = policy(dir.path(), None);
+        policy.after_cancel = Some("stop what you started");
+        let mut turn = vec![V2Step::Running, text("sleeping")];
+        if steer {
+            turn.push(V2Step::AwaitSteer);
+        }
+        turn.push(V2Step::Hang);
+        let mut script = v2_script(vec![], vec![turn, vec![V2Step::Done]]);
+        // The steer stays unanswered until the cancel drops it.
+        script.v2.as_mut().unwrap().hold_steers = true;
+        let (client, agent) = Channel::duplex();
+        let (fake, record, mut signals) = ScriptedAgent::new(script);
+        tokio::time::timeout(TEST_BUDGET, async {
+            let trigger = async {
+                let mut steered = !steer;
+                while let Some(signal) = signals.recv().await {
+                    if signal != super::scripted_agent::Signal::Waiting {
+                        continue;
+                    }
+                    if !steered {
+                        handle.send("course correction".into()).unwrap();
+                        steered = true;
+                        continue;
+                    }
                     cancellation.cancel();
                     break;
                 }
-            }
-        };
-        let (client, agent, ()) = tokio::join!(
-            run_on_channel(request, policy, client),
-            fake.run(agent),
-            cancel
+            };
+            let (client, agent, ()) = tokio::join!(
+                run_on_channel(request, policy, client),
+                fake.run(agent),
+                trigger
+            );
+            client.unwrap();
+            agent.unwrap();
+        })
+        .await
+        .expect("ACP runtime/agent finished");
+        let (status, events) = read_artifacts(dir.path());
+        let notices = events
+            .iter()
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .cloned()
+            .collect::<Vec<_>>();
+        let cleanup = record
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .rfind(|request| request["method"] == "session/prompt")
+            .map(|request| request["params"]["prompt"].clone());
+        let requests = methods(&record).split_off(2);
+        assert_eq!(
+            (
+                status.state,
+                status.result,
+                terminal_events(&events),
+                cleanup,
+                (notices, requests)
+            ),
+            (
+                RunState::Stopped,
+                Some("sleeping".to_owned()),
+                vec![AttachmentEvent::Cancelled],
+                Some(json!([{"type": "text", "text": "stop what you started"}])),
+                expected
+            ),
+            "steer: {steer}"
         );
-        client.unwrap();
-        agent.unwrap();
-    })
-    .await
-    .expect("ACP runtime/agent finished");
-    let (status, events) = read_artifacts(dir.path());
-    let notices = events
-        .iter()
-        .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
-        .cloned()
-        .collect::<Vec<_>>();
-    let cleanup = record
-        .lock()
-        .unwrap()
-        .requests
-        .iter()
-        .rfind(|request| request["method"] == "session/prompt")
-        .map(|request| request["params"]["prompt"].clone());
-    assert_eq!(
-        (
-            status.state,
-            status.result,
-            notices,
-            terminal_events(&events)
-        ),
-        (
-            RunState::Stopped,
-            Some("sleeping".to_owned()),
-            vec![AttachmentEvent::Notice(
-                "acp: asked the agent to stop what the cancelled turn started".into()
-            )],
-            vec![AttachmentEvent::Cancelled]
-        )
-    );
-    assert_eq!(
-        (methods(&record), cleanup),
-        (
-            vec![
-                json!(["initialize", 2]),
-                json!(["session/new"]),
-                json!(["session/prompt"]),
-                json!(["session/cancel"]),
-                json!(["session/prompt"]),
-            ],
-            Some(json!([{"type": "text", "text": "stop what you started"}]))
-        )
-    );
+    }
 }
 
 // Covers: an agent that answers v1 to rho's v2 `initialize` is started

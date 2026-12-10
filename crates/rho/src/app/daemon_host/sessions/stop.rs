@@ -13,7 +13,9 @@ use super::{errors::stopping, Sessions};
 /// asked to stop, before it records them interrupted and exits anyway.
 //
 // Tripwire, not measured: a cancelled turn saves in milliseconds, so this
-// fires only on a turn stuck in a tool that ignores the cancel. It runs from
+// fires only on a turn stuck in a tool that ignores the cancel. An ACP turn
+// whose agent is sent a cleanup prompt after its cancel takes up to 3.4 s
+// (`acp_runtime::v2::after_cancel::TAKEN_BUDGET` and its receipt). It runs from
 // the stop request and stays under `DAEMON_STOP_TIMEOUT` (5 s) with room for
 // the rest of the exit (44 ms max measured), so `rho daemon stop` still sees
 // the daemon go. `rho daemon restart` drains the same way; an upgrade waits
