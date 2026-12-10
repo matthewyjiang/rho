@@ -345,7 +345,9 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
         eprintln!("{note}");
     }
     #[cfg(target_os = "macos")]
-    if let Some(warning) = super::macos_firewall::bridge_warning().await {
+    if let Some(warning) =
+        super::macos_firewall::bridge_warning(&spec.program, plan.listen.ip()).await
+    {
         eprintln!("{warning}");
     }
     issue_pairing(

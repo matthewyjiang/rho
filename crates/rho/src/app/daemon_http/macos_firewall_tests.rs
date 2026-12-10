@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    net::IpAddr,
+    path::{Path, PathBuf},
+};
 
 use pretty_assertions::assert_eq;
 
@@ -51,25 +54,28 @@ fn global_states_read_as_printed() {
 // Owner: macOS firewall parser (pure).
 #[test]
 fn listed_programs_read_with_their_setting() {
-    let listed = parse_listed(LISTAPPS_BLOCKED).expect("the captured listing");
+    let allowed = |path: &str| (PathBuf::from(path), Listed::Allow);
     assert_eq!(
         (
-            listed.len(),
-            listed.first().cloned(),
-            listed.last().cloned(),
+            parse_listed(LISTAPPS_BLOCKED),
             parse_listed("Total number of apps = 0 \n"),
             parse_listed("1 : /usr/bin/rho \n             (Ask about incoming connections)\n"),
         ),
         (
-            9,
-            Some((
-                PathBuf::from("/usr/local/libexec/remotepairingdeviced"),
-                Listed::Allow
-            )),
-            Some((
-                PathBuf::from("/Users/runner/work/_temp/fw/fwlisten"),
-                Listed::Block
-            )),
+            Some(vec![
+                allowed("/usr/local/libexec/remotepairingdeviced"),
+                allowed("/usr/libexec/remoted"),
+                allowed("/usr/bin/python3"),
+                allowed("/usr/bin/ruby"),
+                allowed("/usr/sbin/cupsd"),
+                allowed("/usr/libexec/sharingd"),
+                allowed("/usr/libexec/sshd-keygen-wrapper"),
+                allowed("/usr/sbin/smbd"),
+                (
+                    PathBuf::from("/Users/runner/work/_temp/fw/fwlisten"),
+                    Listed::Block
+                ),
+            ]),
             Some(Vec::new()),
             None,
         )
@@ -78,25 +84,37 @@ fn listed_programs_read_with_their_setting() {
 
 // Covers: the verdict follows what the runner measured: off lets
 // connections in; on lets in only a program listed as allowed (a program
-// not listed got no answer); block-all drops even an allowed program's.
+// not listed got no answer); block-all drops even an allowed program's; and
+// a bridge on loopback, which the firewall never filtered, is let in.
 // Owner: macOS firewall verdict (pure).
 #[test]
 fn the_verdict_follows_what_was_measured() {
     let rho = Path::new("/opt/homebrew/bin/rho");
     let listing = |setting| vec![(rho.to_path_buf(), setting)];
     let is_rho = |path: &Path| path == rho;
+    let overlay = IpAddr::from([100, 101, 102, 103]);
+    let loopback = IpAddr::from([127, 0, 0, 1]);
     let cases = [
-        (GlobalState::Off, Vec::new(), Verdict::Allows),
-        (GlobalState::On, listing(Listed::Allow), Verdict::Allows),
+        (GlobalState::Off, Vec::new(), overlay, Verdict::Allows),
+        (
+            GlobalState::On,
+            listing(Listed::Allow),
+            overlay,
+            Verdict::Allows,
+        ),
         (
             GlobalState::On,
             listing(Listed::Block),
+            overlay,
             Verdict::BlocksProgram,
         ),
-        (GlobalState::On, Vec::new(), Verdict::BlocksProgram),
+        (GlobalState::On, Vec::new(), overlay, Verdict::BlocksProgram),
+        (GlobalState::On, Vec::new(), loopback, Verdict::Allows),
+        (GlobalState::BlockAll, Vec::new(), loopback, Verdict::Allows),
         (
             GlobalState::BlockAll,
             listing(Listed::Allow),
+            overlay,
             Verdict::BlocksAll {
                 program_allowed: true,
             },
@@ -104,39 +122,68 @@ fn the_verdict_follows_what_was_measured() {
         (
             GlobalState::BlockAll,
             Vec::new(),
+            overlay,
             Verdict::BlocksAll {
                 program_allowed: false,
             },
         ),
     ];
-    for (state, listed, expected) in cases {
+    for (state, listed, listen, expected) in cases {
         assert_eq!(
-            verdict(state, &listed, is_rho),
+            verdict(state, &listed, is_rho, listen),
             expected,
-            "{state:?} {listed:?}"
+            "{state:?} {listed:?} {listen}"
         );
     }
 }
 
-// Covers: a blocked program's warning names the two commands with its path
-// quoted for the shell, and a firewall that lets connections in says
-// nothing.
+// Covers: each blocking verdict's warning holds the commands that fix it,
+// in order, each one a person can paste as is, for a path a shell would
+// split; a firewall that lets connections in says nothing.
 // Owner: macOS firewall warning (pure).
 #[test]
-fn the_warning_names_the_commands_for_the_program() {
+fn each_warning_names_commands_a_shell_runs_as_written() {
     let program = Path::new("/Users/me/my bin/rho");
-    assert_eq!(
+    let socketfilterfw = |args: &[&str]| {
+        ["sudo", "/usr/libexec/ApplicationFirewall/socketfilterfw"]
+            .iter()
+            .chain(args)
+            .map(|arg| (*arg).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let add = socketfilterfw(&["--add", "/Users/me/my bin/rho"]);
+    let unblock = socketfilterfw(&["--unblockapp", "/Users/me/my bin/rho"]);
+    let block_all_off = socketfilterfw(&["--setblockall", "off"]);
+    let cases = [
+        (Verdict::Allows, None),
         (
-            warning(Verdict::BlocksProgram, program),
-            warning(Verdict::Allows, program)
+            Verdict::BlocksProgram,
+            Some(vec![add.clone(), unblock.clone()]),
         ),
         (
-            Some(
-                "the macOS firewall blocks incoming connections to /Users/me/my bin/rho, so other machines and devices reach this machine but get no answer; allow it with `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add '/Users/me/my bin/rho'` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp '/Users/me/my bin/rho'`. A rho update can make macOS block it again; linking or pairing checks again".to_owned()
-            ),
-            None
-        )
-    );
+            Verdict::BlocksAll {
+                program_allowed: true,
+            },
+            Some(vec![block_all_off.clone()]),
+        ),
+        (
+            Verdict::BlocksAll {
+                program_allowed: false,
+            },
+            Some(vec![block_all_off, add, unblock]),
+        ),
+    ];
+    for (verdict, expected) in cases {
+        let commands = warning(verdict, program).map(|warning| {
+            warning
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(|command| shell_words::split(command).expect("a shell command"))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(commands, expected, "{verdict:?}");
+    }
 }
 
 // Covers: this Mac's firewall prints what the parser reads, so the check

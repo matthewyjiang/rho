@@ -24,8 +24,13 @@
 //!   nothing for a program not listed. A listed symlink covered the file it
 //!   points to and the other way round, and a new file renamed over a listed
 //!   path stayed allowed.
+//! - Connections to `127.0.0.1` were answered whatever the firewall said,
+//!   so a bridge on loopback, behind a proxy, is never warned about.
 
-use std::path::{Path, PathBuf};
+use std::{
+    net::IpAddr,
+    path::{Path, PathBuf},
+};
 
 /// The firewall's own command line tool.
 const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
@@ -92,12 +97,16 @@ fn parse_listed(output: &str) -> Option<Vec<(PathBuf, Listed)>> {
 }
 
 /// What the firewall in `state`, listing `listed`, does with connections
-/// to the program for which `is_program` holds.
+/// to the program for which `is_program` holds, listening on `listen`.
 fn verdict(
     state: GlobalState,
     listed: &[(PathBuf, Listed)],
     is_program: impl Fn(&Path) -> bool,
+    listen: IpAddr,
 ) -> Verdict {
+    if listen.is_loopback() {
+        return Verdict::Allows;
+    }
     let program_allowed = listed
         .iter()
         .any(|(path, setting)| *setting == Listed::Allow && is_program(path));
@@ -112,26 +121,32 @@ fn verdict(
 /// What to tell a person whose firewall does `verdict` to `program`; none
 /// when it lets connections through.
 fn warning(verdict: Verdict, program: &Path) -> Option<String> {
-    let blocks_all = format!(
-        "the macOS firewall blocks all incoming connections, so other machines and devices reach this machine but get no answer; turn off \"Block all incoming connections\" with `sudo {SOCKETFILTERFW} --setblockall off`"
-    );
-    let program_commands = allow_commands(&program.to_string_lossy());
+    let allow = || allow_commands(&program.to_string_lossy());
     let warning = match verdict {
         Verdict::Allows => return None,
+        Verdict::BlocksProgram => format!(
+            "the macOS firewall blocks incoming connections to {}, so other machines and devices reach this machine but get no answer; allow it with {}",
+            program.display(),
+            allow()
+        ),
         Verdict::BlocksAll {
             program_allowed: true,
-        } => blocks_all,
+        } => blocks_all(),
         Verdict::BlocksAll {
             program_allowed: false,
-        } => format!("{blocks_all}, then allow rho with {program_commands}"),
-        Verdict::BlocksProgram => format!(
-            "the macOS firewall blocks incoming connections to {}, so other machines and devices reach this machine but get no answer; allow it with {program_commands}",
-            program.display()
-        ),
+        } => format!("{}, then allow rho with {}", blocks_all(), allow()),
     };
     Some(format!(
         "{warning}. A rho update can make macOS block it again; linking or pairing checks again"
     ))
+}
+
+/// Why nothing reaches this machine with "block all incoming connections"
+/// on, and the command that turns it off.
+fn blocks_all() -> String {
+    format!(
+        "the macOS firewall blocks all incoming connections, so other machines and devices reach this machine but get no answer; turn off \"Block all incoming connections\" with `sudo {SOCKETFILTERFW} --setblockall off`"
+    )
 }
 
 /// The two commands that allow `program` through the firewall: `--add`
@@ -149,15 +164,11 @@ pub(super) use probe::bridge_warning;
 
 #[cfg(target_os = "macos")]
 mod probe {
-    use std::{path::Path, time::Duration};
+    use std::{net::IpAddr, path::Path, time::Duration};
 
     use anyhow::Context as _;
 
     use super::{parse_global_state, parse_listed, verdict, warning, SOCKETFILTERFW};
-    use crate::app::daemon_http::{
-        setup::bridge_service,
-        setup_service::{launchd_program, Installed},
-    };
 
     /// How long one `socketfilterfw` read may take.
     //
@@ -165,10 +176,10 @@ mod probe {
     const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// What to tell a person whose firewall keeps other machines from the
-    /// installed bridge; none when it lets them through, and none, with a
-    /// debug log, when the firewall or the bridge's service cannot be read.
-    pub(crate) async fn bridge_warning() -> Option<String> {
-        match read().await {
+    /// bridge `program` runs, listening on `listen`; none when it lets them
+    /// through, and none, with a log line, when the firewall cannot be read.
+    pub(crate) async fn bridge_warning(program: &Path, listen: IpAddr) -> Option<String> {
+        match read(program, listen).await {
             Ok(warning) => warning,
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "could not read the macOS firewall's state");
@@ -177,36 +188,35 @@ mod probe {
         }
     }
 
-    async fn read() -> anyhow::Result<Option<String>> {
-        let (service, _) = bridge_service()?;
-        let Installed::BySetup(text) = Installed::of(&service)? else {
-            anyhow::bail!("no bridge set up by rho is installed");
-        };
-        let program = launchd_program(&text).context("the bridge's service names no program")?;
+    async fn read(program: &Path, listen: IpAddr) -> anyhow::Result<Option<String>> {
         let state = parse_global_state(&socketfilterfw("--getglobalstate").await?)
             .context("unrecognized --getglobalstate output")?;
         let listed = parse_listed(&socketfilterfw("--listapps").await?)
             .context("unrecognized --listapps output")?;
-        let verdict = verdict(state, &listed, |listed| {
-            listed == program || same_file::is_same_file(listed, &program).unwrap_or(false)
-        });
-        Ok(warning(verdict, &program))
+        let is_program = |listed: &Path| {
+            listed == program || same_file::is_same_file(listed, program).unwrap_or(false)
+        };
+        Ok(warning(
+            verdict(state, &listed, is_program, listen),
+            program,
+        ))
     }
 
     /// What `socketfilterfw <flag>` prints.
     pub(super) async fn socketfilterfw(flag: &str) -> anyhow::Result<String> {
-        let output = tokio::time::timeout(
-            READ_TIMEOUT,
-            tokio::process::Command::new(SOCKETFILTERFW)
-                .arg(flag)
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .with_context(|| {
-            format!("{SOCKETFILTERFW} {flag} took longer than READ_TIMEOUT ({READ_TIMEOUT:?})")
-        })?
-        .with_context(|| format!("could not run {SOCKETFILTERFW} {flag}"))?;
+        let running = tokio::process::Command::new(SOCKETFILTERFW)
+            .arg(flag)
+            .kill_on_drop(true)
+            .output();
+        let Ok(output) = tokio::time::timeout(READ_TIMEOUT, running).await else {
+            // The tripwire, unlike a format this does not know, says
+            // something is wrong on this Mac.
+            tracing::warn!(
+                "{SOCKETFILTERFW} {flag} took longer than READ_TIMEOUT ({READ_TIMEOUT:?})"
+            );
+            anyhow::bail!("{SOCKETFILTERFW} {flag} timed out");
+        };
+        let output = output.with_context(|| format!("could not run {SOCKETFILTERFW} {flag}"))?;
         anyhow::ensure!(
             output.status.success(),
             "{SOCKETFILTERFW} {flag} exited with {}",
