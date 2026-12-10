@@ -1,3 +1,4 @@
+use super::login_target::LoginPlacement;
 use super::{sort_items_by_ascii_label, PickerItem, UiPicker};
 use crate::config::ProviderConfigs;
 use rho_providers::{
@@ -22,6 +23,12 @@ pub(super) fn login_group_picker() -> UiPicker {
         })
         .collect::<Vec<_>>();
     items.extend(super::custom_provider_login::login_group_items());
+    items.extend(
+        super::login_target::external_login_methods()
+            .into_iter()
+            .filter(|method| method.placement == LoginPlacement::OwnRow)
+            .map(external_login_picker_item),
+    );
     sort_items_by_ascii_label(&mut items);
     UiPicker::login_group("Select provider to login", items).with_key_hints(super::PickerKeyHints {
         tab: super::TabKey::CompleteFilter,
@@ -118,7 +125,9 @@ fn runtime_methods(
 ) -> impl Iterator<Item = super::login_target::ExternalLoginMethod> + '_ {
     super::login_target::external_login_methods()
         .into_iter()
-        .filter(move |method| method.group_id == group_id)
+        .filter(
+            move |method| matches!(method.placement, LoginPlacement::InGroup(id) if id == group_id),
+        )
 }
 
 /// Logout targets: stored credentials, plus a host logged in through its
@@ -215,8 +224,8 @@ mod tests {
     }
 
     // Covers: typing a nested method's distinctive name or an agent runtime
-    // at the top level finds the group that owns it, while generic auth words
-    // and auth-id stems match no group
+    // at the top level finds the group that owns it, or the runtime's own
+    // row, while generic auth words and auth-id stems match no group
     // Owner: login group picker
     #[test]
     fn login_group_filter_finds_groups_by_nested_methods() {
@@ -243,7 +252,8 @@ mod tests {
             ("kimi", vec!["moonshot"]),
             ("muse", vec!["meta"]),
             ("zen", vec!["opencode"]),
-            ("runtime", vec!["anthropic", "google"]),
+            ("devin", vec!["devin"]),
+            ("runtime", vec!["anthropic", "devin", "google"]),
             ("api", custom_hosts.clone()),
             ("key", custom_hosts.clone()),
             ("oauth", vec![]),

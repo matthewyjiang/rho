@@ -279,10 +279,13 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         return Ok(EarlyDispatch::Handled(result));
     }
     if let Some(command) = login::command(&cli.command) {
-        // agy owns its sign-in; Rho config and the credential store are not
-        // involved.
+        // agy and the Devin CLI own their sign-ins; Rho config and the
+        // credential store are not involved.
         let antigravity = |provider: &str| {
             provider.eq_ignore_ascii_case(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME)
+        };
+        let devin = |provider: &str| {
+            provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Devin.as_str())
         };
         match command {
             login::LoginCommand::Cli {
@@ -300,6 +303,27 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             {
                 return Ok(EarlyDispatch::Handled(
                     crate::antigravity_runtime::auth::login().await,
+                ));
+            }
+            // A device code is how `rho login` signs in without a browser
+            // here; the Devin CLI's way is a pasted token.
+            login::LoginCommand::Cli {
+                provider,
+                device_auth,
+            } if devin(provider) => {
+                let flow = crate::devin_runtime::executable::LoginFlow::for_this_process(
+                    /*pasted_token*/ device_auth,
+                );
+                return Ok(EarlyDispatch::Handled(
+                    crate::devin_runtime::auth::login(flow).await,
+                ));
+            }
+            login::LoginCommand::AcpTerminal { auth } if devin(auth) => {
+                let flow = crate::devin_runtime::executable::LoginFlow::for_this_process(
+                    /*pasted_token*/ false,
+                );
+                return Ok(EarlyDispatch::Handled(
+                    crate::devin_runtime::auth::login(flow).await,
                 ));
             }
             login::LoginCommand::Cli { .. } | login::LoginCommand::AcpTerminal { .. } => {}

@@ -13,6 +13,39 @@ pub(crate) const DEVIN_PROGRAM: &str = "devin";
 /// later turns need.
 pub(crate) const SERVER_ARGS: &[&str] = &["acp", "--cloud"];
 
+/// How `devin auth login` signs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoginFlow {
+    /// The CLI opens a browser and takes the sign-in from a localhost
+    /// redirect.
+    Browser,
+    /// The person pastes a token the sign-in page shows: the CLI's flow for
+    /// a machine whose localhost the browser cannot reach, as over SSH.
+    PastedToken,
+}
+
+impl LoginFlow {
+    /// The flow for this process: a pasted token wherever no browser
+    /// window can appear here (see
+    /// [`rho_providers::auth::browser::BrowserAvailability`]), or when
+    /// `pasted_token` asks for it.
+    pub(crate) fn for_this_process(pasted_token: bool) -> Self {
+        use rho_providers::auth::browser::BrowserAvailability;
+        match (pasted_token, BrowserAvailability::from_process()) {
+            (false, BrowserAvailability::Graphical) => Self::Browser,
+            (true, _) | (false, BrowserAvailability::Headless) => Self::PastedToken,
+        }
+    }
+
+    /// `devin`'s arguments for this flow.
+    pub(crate) fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Browser => &["auth", "login"],
+            Self::PastedToken => &["auth", "login", "--force-manual-token-flow"],
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum DevinExecutableError {
     /// `devin` is not on the `PATH` `searched`.

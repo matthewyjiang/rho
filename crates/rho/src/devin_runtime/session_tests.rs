@@ -80,7 +80,7 @@ async fn only_an_unfrozen_run_asks_the_devin_on_its_path() {
             "unfrozen",
             None,
             (
-                Some("devin is not signed in: run `devin auth login`, then try again".to_owned()),
+                Some("devin is not signed in: run /login devin, or `rho login devin` in a shell, then try again".to_owned()),
                 true,
             ),
         ),

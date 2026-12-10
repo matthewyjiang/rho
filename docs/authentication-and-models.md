@@ -102,7 +102,7 @@ flowchart TD
 
 Interactive logins always show the authorize URL, including when a local browser opened. Headless or remote sessions (SSH, no display, nested harness) skip launching a browser and prefer a device-code flow when the provider has one. In the TUI the URL and any device code stay in the composer, including on first-run setup, so they are visible without the transcript. Press `c` to copy the URL (OSC-52 over SSH), or click **COPY** next to the link. Esc cancels, or goes back when a parent picker is open. `rho login` prints the same URL and code; it selects device-code automatically when no browser can appear, so you do not need `--device-auth` after the fact. `--device-auth` still forces device-code on a graphical session.
 
-Claude Code login is the exception: `/login claude-code` hands the terminal to `claude-agent-acp --cli auth login` and never sees an authorize URL. `/login antigravity` does the same for `rho login antigravity`.
+Claude Code login is the exception: `/login claude-code` hands the terminal to `claude-agent-acp --cli auth login` and never sees an authorize URL. `/login antigravity` and `/login devin` hand it to their CLIs' own sign-ins too, as `rho login antigravity` and `rho login devin` do.
 
 Successful login normally stores credentials only. It does not switch the active provider/model, because provider switching is model-driven through `/model`. If Rho started without usable auth and is running on an unauthenticated placeholder, a successful login selects that provider's default model so the session becomes usable.
 
@@ -131,6 +131,15 @@ Google Antigravity is a **runtime**, not a Rho provider. Delegated agents with `
 - `/doctor` and `/info` run `agy --version` and `agy models` to report the version and sign-in state.
 - `/logout antigravity` is not available from Rho. Sign out with `/logout` in agy.
 - Bare `/login` lists Antigravity under the Google group next to the Gemini API key method. Choosing it skips the Rho credential-store chooser.
+
+### Devin runtime sign-in
+
+Devin is a **runtime** ([a preview](/subagents/devin)), not a Rho provider. Delegated agents with `runtime: devin`, and [daemon sessions](/daemon#external-agent-sessions) on Devin, run `devin acp --cloud`, which needs the Devin CLI on `PATH`.
+
+- `/login devin` (or **Devin (agent runtime, preview)** in the picker, a row of its own) suspends the TUI and runs `devin auth login`, the Devin CLI's own sign-in. Where no browser can open, as over SSH, Rho adds `--force-manual-token-flow`, so you paste the token the sign-in page shows instead of relying on a localhost redirect. `rho login devin` runs the same command; `--device-auth` asks for the pasted token on a desktop too.
+- The sign-in is the Devin CLI's. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
+- `/doctor` and `/info` run `devin --version` and `devin auth status` to report the version and sign-in state. A Devin run checks the same status before it starts, and a signed-out one fails with the way to sign in.
+- `/logout devin` is not available from Rho. Sign out with `devin auth logout`.
 
 ## Selecting models
 

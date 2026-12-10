@@ -204,7 +204,7 @@ pub(super) fn devin_check(status: &Result<DevinStatus, DevinProbeError>) -> Doct
             id,
             devin_label(),
             DoctorStatus::Info,
-            "not signed in (run devin auth login)",
+            "not signed in (run /login devin)",
         )
         .with_hint(format!("devin {}", status.version)),
     }

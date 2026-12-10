@@ -139,6 +139,10 @@ impl App {
                     self.report_antigravity_logout_unsupported();
                     Ok(())
                 }
+                SignInTarget::Devin => {
+                    self.report_devin_logout_unsupported();
+                    Ok(())
+                }
                 // Nothing is stored for a host that was never created.
                 SignInTarget::NewCustomHost { .. } => Ok(()),
                 SignInTarget::Provider(provider) => self.logout_provider(&provider).await,
