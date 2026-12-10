@@ -78,7 +78,9 @@ fn scope_toggle_refuses_an_empty_pinned_view() {
 #[test]
 fn rebuilding_keeps_the_parent_picker() {
     let mut app = app_with_pins(&["xai/grok-4.6"]);
-    let parent = crate::tui::provider_picker::login_group_picker();
+    let parent = crate::tui::provider_picker::login_group_picker(
+        crate::tui::provider_picker::LoginPurpose::AnySignIn,
+    );
     let picker = app.conversation_model_picker().with_parent(parent);
     app.input_ui.set_composer(ComposerMode::Picker(picker));
 

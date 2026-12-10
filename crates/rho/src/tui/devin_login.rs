@@ -23,6 +23,14 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        // A missing CLI is said before the terminal is handed over, as
+        // `/login antigravity` does.
+        if let Err(error) = executable::resolve(&Ambient::ThisProcess) {
+            // The error already names devin (`devin: ...`).
+            self.insert_entry(&Entry::Error(format!("could not log in to {error}")));
+            self.set_status("devin login failed");
+            return Ok(());
+        }
         let flow = LoginFlow::where_browser_is(BrowserAvailability::from_process());
         self.start_external_login(terminal, devin_login_spec(flow))
             .await

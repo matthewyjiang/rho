@@ -118,7 +118,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if invocation.args.is_empty() {
-            self.open_login_picker();
+            self.open_login_picker(provider_picker::LoginPurpose::AnySignIn);
             return Ok(());
         }
         self.start_sign_in(
@@ -179,11 +179,13 @@ impl App {
         }
     }
 
-    pub(super) fn open_login_picker(&mut self) {
+    pub(super) fn open_login_picker(&mut self, purpose: provider_picker::LoginPurpose) {
         // Always show the login group picker first. Credential-store choice
         // happens only after a normal provider is selected, never for claude-code.
         self.input_ui
-            .set_composer(ComposerMode::Picker(provider_picker::login_group_picker()));
+            .set_composer(ComposerMode::Picker(provider_picker::login_group_picker(
+                purpose,
+            )));
         self.set_status("select provider to login");
     }
 
@@ -515,7 +517,7 @@ impl App {
             return false;
         }
         if matches!(self.setup_step(), Some(SetupStep::SignIn)) {
-            self.open_login_picker();
+            self.open_login_picker(provider_picker::LoginPurpose::RhoModels);
         }
         self.set_status(format!(
             "stored credentials for {}. It serves decision models, not chat; see the decision-model screen in the permissions docs.",

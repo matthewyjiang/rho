@@ -14,7 +14,18 @@ pub(super) enum LoginGroupNext {
     MethodPicker(Box<UiPicker>),
 }
 
-pub(super) fn login_group_picker() -> UiPicker {
+/// What a sign-in from the login picker is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LoginPurpose {
+    /// Any sign-in a person asks for with `/login`.
+    AnySignIn,
+    /// A model provider for Rho's own agent, which first-run setup and a
+    /// prompt held for want of one need. An agent runtime of its own row
+    /// cannot run that agent, so it is left out.
+    RhoModels,
+}
+
+pub(super) fn login_group_picker(purpose: LoginPurpose) -> UiPicker {
     let mut items = catalog::login_groups()
         .into_iter()
         .map(|group| PickerItem {
@@ -23,12 +34,14 @@ pub(super) fn login_group_picker() -> UiPicker {
         })
         .collect::<Vec<_>>();
     items.extend(super::custom_provider_login::login_group_items());
-    items.extend(
-        super::login_target::external_login_methods()
-            .into_iter()
-            .filter(|method| method.placement == LoginPlacement::OwnRow)
-            .map(external_login_picker_item),
-    );
+    if purpose == LoginPurpose::AnySignIn {
+        items.extend(
+            super::login_target::external_login_methods()
+                .into_iter()
+                .filter(|method| method.placement == LoginPlacement::OwnRow)
+                .map(external_login_picker_item),
+        );
+    }
     sort_items_by_ascii_label(&mut items);
     UiPicker::login_group("Select provider to login", items).with_key_hints(super::PickerKeyHints {
         tab: super::TabKey::CompleteFilter,
@@ -223,13 +236,43 @@ mod tests {
         pretty_assertions::assert_eq!(values, ["meta-api-key", "meta-muse"]);
     }
 
+    // Covers: a runtime's own row is offered to `/login` but not to a
+    // sign-in for Rho's own models (first-run setup, a held prompt), which
+    // it cannot serve; runtimes nested in a provider's group stay there
+    // Owner: login group picker
+    #[test]
+    fn a_runtimes_own_row_is_offered_only_to_any_sign_in() {
+        let values = |purpose| {
+            login_group_picker(purpose)
+                .items
+                .into_iter()
+                .map(|item| item.value)
+                .filter(|value| ["devin", "anthropic", "google"].contains(&value.as_str()))
+                .collect::<Vec<_>>()
+        };
+        pretty_assertions::assert_eq!(
+            (
+                values(LoginPurpose::AnySignIn),
+                values(LoginPurpose::RhoModels)
+            ),
+            (
+                vec![
+                    "anthropic".to_owned(),
+                    "devin".to_owned(),
+                    "google".to_owned()
+                ],
+                vec!["anthropic".to_owned(), "google".to_owned()],
+            )
+        );
+    }
+
     // Covers: typing a nested method's distinctive name or an agent runtime
     // at the top level finds the group that owns it, or the runtime's own
     // row, while generic auth words and auth-id stems match no group
     // Owner: login group picker
     #[test]
     fn login_group_filter_finds_groups_by_nested_methods() {
-        let mut picker = login_group_picker();
+        let mut picker = login_group_picker(LoginPurpose::AnySignIn);
         let mut groups_for = |filter: &str| {
             picker.filter = filter.into();
             picker
