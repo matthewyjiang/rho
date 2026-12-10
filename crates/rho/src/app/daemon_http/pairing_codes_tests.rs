@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{DaemonId, PairingCode};
 
-use super::{CodeRefused, DeviceName, PairingCodeSet};
+use super::{CodeRefused, DeviceName, PairingCodeSet, TakenCode};
 
 /// The time every test starts at, in Unix seconds.
 const MINTED_AT: u64 = 1_800_000_000;
@@ -43,8 +43,8 @@ fn a_code_redeems_once() {
             codes.take(&unknown_code(), later),
         ],
         [
-            Ok(DeviceName::Chosen("laptop".to_owned())),
-            Ok(DeviceName::FromDevice),
+            Ok(TakenCode::Direct(DeviceName::Chosen("laptop".to_owned()))),
+            Ok(TakenCode::Direct(DeviceName::FromDevice)),
             Err(CodeRefused::Unknown),
             Err(CodeRefused::Unknown),
         ]
@@ -66,7 +66,7 @@ fn a_code_expires_after_ten_minutes_and_expired_codes_are_pruned() {
     assert_eq!(last_second.expires_at, expiry);
     assert_eq!(
         codes.take(&last_second.code, expiry - 1),
-        Ok(DeviceName::FromDevice)
+        Ok(TakenCode::Direct(DeviceName::FromDevice))
     );
     assert_eq!(codes.take(&expired.code, expiry), Err(CodeRefused::Expired));
     // Presenting the expired code pruned the third one, expired as well.
@@ -80,7 +80,10 @@ fn a_code_expires_after_ten_minutes_and_expired_codes_are_pruned() {
             codes.take(&stale.code, expiry),
             codes.take(&fresh.code, expiry),
         ],
-        [Err(CodeRefused::Unknown), Ok(DeviceName::FromDevice)]
+        [
+            Err(CodeRefused::Unknown),
+            Ok(TakenCode::Direct(DeviceName::FromDevice))
+        ]
     );
 }
 
@@ -135,5 +138,29 @@ fn a_code_redeems_only_for_what_it_was_minted_for() {
             codes.take_link(&good_for_nas.code, &nas, later),
         ),
         (Ok(()), Ok(()))
+    );
+}
+
+// Covers: a code minted for a device a linked machine vouched for says so
+// as it is taken, after the set was saved and read again, so it never
+// pairs as a device a person paired here; a device's own code does not.
+// Owner: daemon_http::pairing_codes.
+#[test]
+fn a_vouched_code_is_taken_as_vouched_across_a_save() {
+    let mut codes = PairingCodeSet::default();
+    let vouched = codes.mint_vouched(MINTED_AT).unwrap();
+    let direct = codes.mint(DeviceName::FromDevice, MINTED_AT).unwrap();
+    let mut saved: PairingCodeSet =
+        serde_json::from_str(&serde_json::to_string(&codes).unwrap()).unwrap();
+
+    assert_eq!(
+        [
+            saved.take(&vouched.code, MINTED_AT + 1),
+            saved.take(&direct.code, MINTED_AT + 1),
+        ],
+        [
+            Ok(TakenCode::Vouched),
+            Ok(TakenCode::Direct(DeviceName::FromDevice)),
+        ]
     );
 }

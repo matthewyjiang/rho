@@ -7,6 +7,8 @@
 //! must be connected and take vouches ([`DaemonFeature::JoinOnce`]). It is
 //! then asked over the live link for a code, which is handed to the client
 //! as that machine's pairing string; its token never passes through here.
+//! The device's origin keeps that this machine vouched for it there, so its
+//! row says so ([`DeviceOrigins::vouched_to`]).
 //!
 //! On the machine vouched to, `rho/mesh/device/mint`
 //! ([`Mesh::mint_vouched`]): only a linked machine's own connection asks,
@@ -19,13 +21,13 @@
 //! here for the person the client shows it to.
 
 use rho_protocol::{
-    methods::MeshDeviceMint, Caller, ClientError, DeviceVouchParams, ErrorCode, LinkState,
-    MeshAcceptVouchedParams, MeshAcceptVouchedResponse, MeshDeviceMintParams, RpcError,
-    VouchRefusal, VouchedPairing,
+    methods::MeshDeviceMint, Caller, ClientError, DaemonId, DeviceClientId, DeviceVouchParams,
+    ErrorCode, LinkState, MeshAcceptVouchedParams, MeshAcceptVouchedResponse, MeshDeviceMintParams,
+    RpcError, VouchRefusal, VouchedPairing,
 };
 
 use super::{
-    load_links, not_linked,
+    load_links, not_linked, revoke,
     vouching::{far_reason, no_answer, vouch_peer, vouch_refused, Unasked},
     Mesh,
 };
@@ -141,11 +143,20 @@ pub(in crate::app::daemon_host) async fn vouch(
             "this daemon keeps no links to vouch over",
         )
     })?;
-    let vouched = log_failure(
-        caller,
-        "vouch for a device",
-        vouch_over(links, params).await,
-    )?;
+    let client_id = params.client_id.clone();
+    let vouching = async {
+        let vouched = vouch_over(links, params).await?;
+        match keep_vouched_to(client_id, vouched.pairing.machine.id.clone()).await {
+            Kept::Kept => Ok(vouched),
+            // Revoked here while the other machine minted: its code is
+            // never handed out, and dies unredeemed.
+            Kept::Revoked => Err(refused(
+                VouchRefusal::UnknownClient,
+                &vouched.pairing.machine.name,
+            )),
+        }
+    };
+    let vouched = log_failure(caller, "vouch for a device", vouching.await)?;
     tracing::info!(
         connection = ?caller.connection,
         client = ?caller.client.name,
@@ -156,6 +167,40 @@ pub(in crate::app::daemon_host) async fn vouch(
         "vouched for a device to a linked machine"
     );
     Ok(vouched.pairing)
+}
+
+/// Whether a vouch stands once this machine kept where it vouched to.
+enum Kept {
+    /// The client still has a device paired here directly, or it could
+    /// not be told, which is only logged.
+    Kept,
+    /// The client has no device paired here directly now: it was revoked
+    /// meanwhile.
+    Revoked,
+}
+
+/// Keeps that this machine vouched for client `client_id` to `machine`,
+/// for the device list. Best effort: a failure to keep it is only logged,
+/// and the vouch stands.
+async fn keep_vouched_to(client_id: DeviceClientId, machine: DaemonId) -> Kept {
+    let kept = off_workers(move || {
+        let _no_revoke_meanwhile = revoke::revoking_here();
+        let store = open_bridge_store("the daemon cannot tell which devices paired with it")?;
+        token_store::update_in(store.as_ref(), |origins: &mut DeviceOrigins| {
+            let tokens = token_store::load(store.as_ref())?;
+            Ok(origins.vouched_to(&tokens, &client_id, &machine))
+        })
+        .map_err(store_error)
+    })
+    .await;
+    match kept.and_then(|kept| kept) {
+        Ok(true) => Kept::Kept,
+        Ok(false) => Kept::Revoked,
+        Err(error) => {
+            tracing::warn!(why = %error.message, "could not keep where this machine vouched for a device; its row leaves that machine out");
+            Kept::Kept
+        }
+    }
 }
 
 /// What a vouch handed out: the far machine's pairing, for the device

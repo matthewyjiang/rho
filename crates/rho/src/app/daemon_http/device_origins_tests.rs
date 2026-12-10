@@ -101,3 +101,76 @@ fn a_vouched_code_is_taken_once_before_it_expires() {
     );
     assert_eq!(origins, DeviceOrigins::default());
 }
+
+// Covers: this machine keeps where it vouched for a client only on the
+// client's live devices paired here directly: not on one vouched for to
+// it, nor once the device's token was rotated, so a name a later pairing
+// takes inherits nothing. Forgetting a client's vouched codes leaves
+// another client's to pair.
+// Owner: daemon_http::device_origins.
+#[test]
+fn a_client_is_vouched_to_through_its_direct_devices_and_its_codes_forgotten() {
+    let machine_b = DaemonId::new("0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d").unwrap();
+    let mut tokens = DaemonTokenSet::default();
+    let mut origins = DeviceOrigins::default();
+    for (device, origin) in [
+        ("laptop", Origin::direct(client("laptop-ui"))),
+        (
+            "phone",
+            Origin::from(Vouch {
+                client_id: client("phone-app"),
+                vouched_by: machine_a(),
+            }),
+        ),
+        ("old", Origin::direct(client("old-ui"))),
+    ] {
+        let token = tokens.rotate(device).unwrap();
+        origins.record(&tokens, device, sha256_hex(token.secret()), origin, NOW);
+    }
+    tokens.rotate("old").unwrap();
+    let vouched_to = [
+        origins.vouched_to(&tokens, &client("laptop-ui"), &machine_b),
+        origins.vouched_to(&tokens, &client("phone-app"), &machine_b),
+        origins.vouched_to(&tokens, &client("old-ui"), &machine_b),
+    ];
+    let also_on: Vec<(String, Vec<DaemonId>)> = origins
+        .clone()
+        .live(&tokens)
+        .into_iter()
+        .map(|origin| (origin.device.clone(), origin.also_on(|_| true)))
+        .collect();
+
+    let (laptops, other) = (code(), code());
+    let laptop_vouch = Vouch {
+        client_id: client("laptop-ui"),
+        vouched_by: machine_a(),
+    };
+    let other_vouch = Vouch {
+        client_id: client("other-ui"),
+        vouched_by: machine_a(),
+    };
+    origins.vouched(&laptops, laptop_vouch, NOW + 600, NOW);
+    origins.vouched(&other, other_vouch.clone(), NOW + 600, NOW);
+    let vouched_codes = origins.vouched_codes(&client("laptop-ui"));
+    origins.forget_vouched(&client("laptop-ui"));
+
+    assert_eq!(
+        (
+            vouched_to,
+            also_on,
+            vouched_codes,
+            origins.take_vouch(&laptops, NOW + 1),
+            origins.take_vouch(&other, NOW + 1),
+        ),
+        (
+            [true, false, false],
+            vec![
+                ("laptop".to_owned(), vec![machine_b]),
+                ("phone".to_owned(), vec![machine_a()]),
+            ],
+            vec![sha256_hex(laptops.secret())],
+            None,
+            Some(other_vouch),
+        )
+    );
+}

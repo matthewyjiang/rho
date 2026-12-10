@@ -315,6 +315,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
         ("PathStyle", reads_as(unseen(), PathStyle::Unknown)),
         (
+            "PendingRevokeState",
+            reads_as(unseen_kind(), PendingRevokeState::Unknown),
+        ),
+        (
             "PermissionMode",
             reads_as(unseen(), PermissionMode::Unknown),
         ),

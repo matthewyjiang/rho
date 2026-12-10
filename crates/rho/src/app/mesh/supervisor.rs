@@ -606,7 +606,7 @@ impl Links {
         }
         let linked = owed_notices(&peers);
         self.0.received.keep_only(&linked);
-        self.0.outbox.keep_only(linked);
+        self.0.outbox.keep_only(linked, unix_now());
         let link_ids = links
             .kept()
             .map(|link| (link.peer.id.clone(), link.link_id()))
@@ -801,7 +801,7 @@ impl Links {
         if !refused {
             return;
         }
-        self.0.outbox.keep_only(owed_notices(&peers));
+        self.0.outbox.keep_only(owed_notices(&peers), now);
         drop(peers);
         (self.0.gone)(identity, Unlinker::Peer);
     }

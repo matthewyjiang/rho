@@ -1,5 +1,6 @@
 //! The devices paired with the bridge, as `rho/device/list`,
-//! `rho/device/revoke` and `rho/device/push/*` see them: one per daemon
+//! `rho/device/revoke`, revoking a client everywhere
+//! ([`revoke_client`]) and `rho/device/push/*` see them: one per daemon
 //! HTTP token ([`DaemonTokenSet`]), with its push registration
 //! ([`PushRegistrations`]) and where it came from ([`DeviceOrigins`]), in
 //! the credential store the bridge reads its tokens from
@@ -7,13 +8,14 @@
 //! linked with this one too ([`LinkSet`]), whose token opens the bridge
 //! as a device's does; unlinking it, not revoking, removes it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use rho_protocol::{check_push_key, DaemonId, Device, DeviceKind, PushEnvironment};
+use rho_protocol::{check_push_key, DaemonId, Device, DeviceClientId, DeviceKind, PushEnvironment};
 use rho_providers::credentials::CredentialStore;
 
 use super::{
     device_origins::DeviceOrigins,
+    pairing_codes::PairingCodeSet,
     push_registrations::{self, NewRegistration, NotPaired, PushRegistrations},
     tokens::{unix_now, DaemonTokenSet},
 };
@@ -61,6 +63,7 @@ pub(super) fn devices(
 ) -> Vec<Device> {
     let pushes = push_registrations::live(pushes, tokens);
     let origins = origins.live(tokens);
+    let linked: HashSet<&DaemonId> = links.kept().map(|link| &link.peer.id).collect();
     let mut devices: Vec<Device> = tokens
         .tokens
         .iter()
@@ -73,6 +76,9 @@ pub(super) fn devices(
             let device = Device::new(&token.name)
                 .with_client_id(origin.map(|origin| origin.client_id.clone()))
                 .with_vouched_by(origin.and_then(|origin| origin.vouched_by.clone()))
+                .with_also_on(origin.map_or_else(Vec::new, |origin| {
+                    origin.also_on(|machine| linked.contains(machine))
+                }))
                 .with_kind(DeviceKind::App)
                 .with_platform(token.platform.clone())
                 .with_paired_at(token.paired_at)
@@ -103,6 +109,65 @@ pub(super) fn devices(
 /// there. Its connections close once the bridge reads the tokens again.
 pub(crate) fn revoke(store: &dyn CredentialStore, name: &str) -> anyhow::Result<bool> {
     token_store::update_in(store, |tokens: &mut DaemonTokenSet| Ok(tokens.revoke(name)))
+}
+
+/// The names of the live devices client `client_id` paired as in `store`.
+pub(crate) fn devices_of(
+    store: &dyn CredentialStore,
+    client_id: &DeviceClientId,
+) -> anyhow::Result<Vec<String>> {
+    let tokens: DaemonTokenSet = token_store::load(store)?;
+    let origins: DeviceOrigins = token_store::load(store)?;
+    Ok(named(origins, &tokens, client_id))
+}
+
+/// The names of the live devices of `origins` in `tokens` that client
+/// `client_id` paired as.
+fn named(
+    origins: DeviceOrigins,
+    tokens: &DaemonTokenSet,
+    client_id: &DeviceClientId,
+) -> Vec<String> {
+    origins
+        .live(tokens)
+        .into_iter()
+        .filter(|origin| origin.client_id == *client_id)
+        .map(|origin| origin.device)
+        .collect()
+}
+
+/// Deletes the token of every device client `client_id` paired as in
+/// `store`, after taking each code vouched for it not yet redeemed, then
+/// forgetting their vouches, so none pairs it again: the names of the
+/// devices revoked. Their connections close once the bridge reads the
+/// tokens again.
+///
+/// The codes go before their vouches, so a failure between leaves the
+/// vouches for the next try to find; a code whose vouch is forgotten
+/// first pairs nothing at a bridge of this rho, but would pair as a
+/// device paired directly at an earlier one.
+pub(crate) fn revoke_client(
+    store: &dyn CredentialStore,
+    client_id: &DeviceClientId,
+) -> anyhow::Result<Vec<String>> {
+    let vouched = token_store::load::<DeviceOrigins>(store)?.vouched_codes(client_id);
+    if !vouched.is_empty() {
+        token_store::update_in(store, |codes: &mut PairingCodeSet| {
+            codes.forget(&vouched);
+            Ok(())
+        })?;
+    }
+    token_store::update_in(store, |origins: &mut DeviceOrigins| {
+        origins.forget_vouched(client_id);
+        Ok(())
+    })?;
+    token_store::update_in(store, |tokens: &mut DaemonTokenSet| {
+        let revoked = named(token_store::load(store)?, tokens, client_id);
+        for device in &revoked {
+            tokens.revoke(device);
+        }
+        Ok(revoked)
+    })
 }
 
 /// The longest push token a device may register.

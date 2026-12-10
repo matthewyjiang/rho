@@ -22,19 +22,24 @@
 //!
 //! It also keeps the commands this machine owes each linked machine
 //! ([`PeerCommand`]), such as unlinking a machine this one removed from
-//! every machine ([`Outbox::command`]): each is sent once that machine is
-//! connected and its rho takes it, again after a refusal or no answer, and
-//! dropped once it answers. A command changes nothing sent twice, so it
-//! needs no number. Commands go beside the notices, each at its own pace,
-//! so a command refused holds up no notice, nor a notice a command.
+//! every machine, or revoking a device ([`Outbox::command`]): each is sent
+//! once that machine is connected and its rho takes it, again after a
+//! refusal or no answer, and dropped once it answers. A command changes
+//! nothing sent twice, so it needs no number. Commands go beside the
+//! notices, each at its own pace, so a command refused holds up no notice,
+//! nor a notice a command; and one refused is sent again only after the
+//! others owed, so it holds up no other command either.
 //!
 //! Notices and commands live in one file in the daemon's state directory,
 //! rewritten whole on each change. They are bounded by the link, not by a
 //! count: those of a machine no longer linked are dropped, and logged, as
-//! the links are read ([`Outbox::keep_only`]), and none are kept for one. Its
-//! numbers go on rising should the two link again, so a far machine that
-//! missed the unlink, and kept the last number it took, still takes the
-//! next; only numbers used up to the highest start over.
+//! the links are read ([`Outbox::keep_only`]), and none are kept for one,
+//! but a command a person must hear was never done
+//! ([`OnceUnlinked::Kept`]): it is marked unlinked, never sent, and kept
+//! until a person dismisses it ([`Outbox::dismiss`]). Its numbers go on
+//! rising should the two link again, so a far machine that missed the
+//! unlink, and kept the last number it took, still takes the next; only
+//! numbers used up to the highest start over.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -44,14 +49,14 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::MeshNotices, Client, ClientError, DaemonFeature, DaemonId, ErrorCode, MeshNotice,
-    MeshNoticeEvent, MeshNoticesParams, SessionId,
+    methods::MeshNotices, Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode,
+    MeshNotice, MeshNoticeEvent, MeshNoticesParams, SessionId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
 use super::{
-    peer_command::{PeerCommand, COMMAND_TIMEOUT},
+    peer_command::{OnceUnlinked, PeerCommand, COMMAND_TIMEOUT},
     state_file,
     store::LinkId,
 };
@@ -98,6 +103,62 @@ struct State {
     /// for any other are dropped. `None` until then, as at a start, when
     /// each notice is kept until the links are read.
     linked: Option<HashSet<DaemonId>>,
+    /// Why the commands owed each connected machine aren't getting there,
+    /// as its latest connection answered; forgotten as a new one drains.
+    stalls: HashMap<DaemonId, Stalls>,
+    /// The number the next connection to drain takes, so one replaced
+    /// tells nothing of the connection that replaced it.
+    next_drain: u64,
+}
+
+/// How a connection's machine answered the commands it is owed.
+struct Stalls {
+    /// The connection's number ([`State::next_drain`]).
+    drain: u64,
+    /// Those its rho refused as calls it doesn't know: not sent again on
+    /// this connection.
+    unknown_there: Vec<PeerCommand>,
+    /// Those it refused, or didn't answer, and why, until done, the one
+    /// refused longest ago first: each is sent again only after every
+    /// other command owed.
+    refused: Vec<(PeerCommand, String)>,
+}
+
+impl State {
+    /// How machine `machine` answered its commands over connection
+    /// `drain`, unless a later connection replaced it.
+    fn stalls_of(&self, machine: &DaemonId, drain: u64) -> Option<&Stalls> {
+        self.stalls
+            .get(machine)
+            .filter(|stalls| stalls.drain == drain)
+    }
+
+    /// [`Self::stalls_of`], to change.
+    fn stalls_of_mut(&mut self, machine: &DaemonId, drain: u64) -> Option<&mut Stalls> {
+        self.stalls
+            .get_mut(machine)
+            .filter(|stalls| stalls.drain == drain)
+    }
+}
+
+impl Stalls {
+    /// `command` was refused, or not answered, last, as `why` says.
+    fn note_refused(&mut self, command: PeerCommand, why: String) {
+        self.refused.retain(|(refused, _)| *refused != command);
+        self.refused.push((command, why));
+    }
+}
+
+/// Why a command owed to a connected machine, whose hello says it takes
+/// it, isn't getting there, as its connection answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CommandStall {
+    /// It refused the call as one it doesn't know: sent again on the next
+    /// connection.
+    NotTaken,
+    /// It refused the last try, or didn't answer it, as the message says;
+    /// sent again after a wait.
+    Refused(String),
 }
 
 /// One machine's notices and commands, as the file keeps them.
@@ -119,17 +180,33 @@ struct PeerBox {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 enum StoredCommand {
-    Known(PeerCommand),
+    Known(OwedCommand),
     Other(serde_json::Value),
 }
 
 impl StoredCommand {
-    fn known(&self) -> Option<&PeerCommand> {
+    fn known(&self) -> Option<&OwedCommand> {
         match self {
-            Self::Known(command) => Some(command),
+            Self::Known(owed) => Some(owed),
             Self::Other(_) => None,
         }
     }
+}
+
+/// A command owed to one machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OwedCommand {
+    #[serde(flatten)]
+    pub(crate) command: PeerCommand,
+    /// What this machine called the machine it is owed to when it was
+    /// owed, for once it is no longer linked.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) owed_to: String,
+    /// Unix seconds when the machine was found unlinked before it
+    /// answered, for one kept so ([`OnceUnlinked::Kept`]): it is never
+    /// sent, and stays until a person dismisses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unlinked: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -182,6 +259,8 @@ impl Outbox {
             state: Mutex::new(State {
                 boxes,
                 linked: None,
+                stalls: HashMap::new(),
+                next_drain: 0,
             }),
             ready: Notify::new(),
         }))
@@ -252,20 +331,27 @@ impl Outbox {
     }
 
     /// Keeps `command` for each of `machines`, in place of the same command
-    /// ([`PeerCommand::same_as`]) waiting for one already, to send once
-    /// each is connected. Nothing is kept unless all of it was saved.
+    /// ([`PeerCommand::same_as`]) kept for one already, to send once each
+    /// is connected. Nothing is kept unless all of it was saved.
     pub(crate) fn command(
         &self,
-        machines: &[DaemonId],
+        machines: &[DaemonIdentity],
         command: &PeerCommand,
     ) -> anyhow::Result<()> {
         let mut state = self.state();
         let before = state.boxes.clone();
         for machine in machines {
-            let peer = state.boxes.entry(machine.clone()).or_default();
-            peer.commands
-                .retain(|kept| !kept.known().is_some_and(|kept| kept.same_as(command)));
-            peer.commands.push(StoredCommand::Known(command.clone()));
+            let peer = state.boxes.entry(machine.id.clone()).or_default();
+            peer.commands.retain(|kept| {
+                !kept
+                    .known()
+                    .is_some_and(|kept| kept.command.same_as(command))
+            });
+            peer.commands.push(StoredCommand::Known(OwedCommand {
+                command: command.clone(),
+                owed_to: machine.name.clone(),
+                unlinked: None,
+            }));
         }
         if let Err(error) = self.save(&state) {
             state.boxes = before;
@@ -276,9 +362,9 @@ impl Outbox {
         Ok(())
     }
 
-    /// Every command this rho knows that a linked machine has yet to
-    /// answer, by machine.
-    pub(crate) fn commands(&self) -> Vec<(DaemonId, PeerCommand)> {
+    /// Every command this rho knows that a machine has yet to answer, by
+    /// machine, with those kept once their machine was unlinked.
+    pub(crate) fn commands(&self) -> Vec<(DaemonId, OwedCommand)> {
         self.state()
             .boxes
             .iter()
@@ -286,9 +372,53 @@ impl Outbox {
                 peer.commands
                     .iter()
                     .filter_map(StoredCommand::known)
-                    .map(|command| (machine.clone(), command.clone()))
+                    .map(|owed| (machine.clone(), owed.clone()))
             })
             .collect()
+    }
+
+    /// Forgets each command `dismissed` picks that machine `machine` was
+    /// unlinked before answering, as a person dismissed it: whether one
+    /// was kept. One still owed stays.
+    pub(crate) fn dismiss(
+        &self,
+        machine: &DaemonId,
+        dismissed: impl Fn(&PeerCommand) -> bool,
+    ) -> anyhow::Result<bool> {
+        let mut state = self.state();
+        let before = state.boxes.clone();
+        let Some(peer) = state.boxes.get_mut(machine) else {
+            return Ok(false);
+        };
+        let count = peer.commands.len();
+        peer.commands.retain(|kept| {
+            !kept
+                .known()
+                .is_some_and(|owed| owed.unlinked.is_some() && dismissed(&owed.command))
+        });
+        if peer.commands.len() == count {
+            return Ok(false);
+        }
+        if let Err(error) = self.save(&state) {
+            state.boxes = before;
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// Why `command`, owed to connected machine `machine`, isn't getting
+    /// there, if its connection said.
+    pub(crate) fn stall(&self, machine: &DaemonId, command: &PeerCommand) -> Option<CommandStall> {
+        let state = self.state();
+        let stalls = state.stalls.get(machine)?;
+        if stalls.unknown_there.contains(command) {
+            return Some(CommandStall::NotTaken);
+        }
+        stalls
+            .refused
+            .iter()
+            .find(|(refused, _)| refused == command)
+            .map(|(_, why)| CommandStall::Refused(why.clone()))
     }
 
     /// Drops each command this machine took back by linking again since
@@ -299,7 +429,7 @@ impl Outbox {
         let mut changed = false;
         for (machine, peer) in &mut state.boxes {
             peer.commands.retain(|kept| {
-                let Some(command) = kept.known() else {
+                let Some(command) = kept.known().map(|owed| &owed.command) else {
                     return true;
                 };
                 let taken_back = command.taken_back(links);
@@ -323,8 +453,10 @@ impl Outbox {
     /// machine not among them is dropped as it comes. Each machine's
     /// numbers go on where they were, so one that missed the unlink never
     /// takes a new notice for one it took; numbers used up to the highest,
-    /// which [`Self::append`] refuses to go past, start over.
-    pub(crate) fn keep_only(&self, linked: HashSet<DaemonId>) {
+    /// which [`Self::append`] refuses to go past, start over. Their
+    /// commands are dropped too, but those a person must hear of
+    /// ([`OnceUnlinked::Kept`]), which are marked unlinked at `now`.
+    pub(crate) fn keep_only(&self, linked: HashSet<DaemonId>, now: u64) {
         let mut state = self.state();
         let mut changed = false;
         state.boxes.retain(|machine, peer| {
@@ -336,14 +468,30 @@ impl Outbox {
                 tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
                 changed = true;
             }
-            if !peer.commands.is_empty() {
-                let dropped = std::mem::take(&mut peer.commands);
-                tracing::info!(daemon = %machine, ?dropped, "dropped the commands owed to a machine no longer linked");
+            peer.commands.retain_mut(|kept| match kept {
+                StoredCommand::Known(owed)
+                    if owed.command.once_unlinked() == OnceUnlinked::Kept =>
+                {
+                    if owed.unlinked.is_none() {
+                        tracing::warn!(machine = %owed.owed_to, daemon = %machine, command = ?owed.command, "a machine was unlinked before it did a command it was owed; kept until a person dismisses it");
+                        owed.unlinked = Some(now);
+                        changed = true;
+                    }
+                    true
+                }
+                dropped => {
+                    tracing::info!(daemon = %machine, ?dropped, "dropped a command owed to a machine no longer linked");
+                    changed = true;
+                    false
+                }
+            });
+            if peer.next == u64::MAX {
                 changed = true;
+                // Kept for its commands alone, its notices start over.
+                peer.next = 0;
+                return !peer.commands.is_empty();
             }
-            let used_up = peer.next == u64::MAX;
-            changed |= used_up;
-            !used_up
+            true
         });
         state.linked = Some(linked);
         if !changed {
@@ -421,15 +569,13 @@ impl Outbox {
     /// again after a wait; one its rho turns out not to know waits for the
     /// next connection, as rho there may be updated by then.
     async fn drain_commands(&self, machine: &DaemonId, client: &Client) {
+        let drain = self.start_drain(machine);
         let mut retry = MIN_RETRY;
-        let mut unknown_there: Vec<PeerCommand> = Vec::new();
         loop {
             let ready = self.0.ready.notified();
             tokio::pin!(ready);
             ready.as_mut().enable();
-            let Some(command) =
-                self.next_command(machine, client.daemon_features(), &unknown_there)
-            else {
+            let Some(command) = self.next_command(machine, drain, client.daemon_features()) else {
                 ready.await;
                 continue;
             };
@@ -439,7 +585,7 @@ impl Outbox {
                 // form this one can't read.
                 Ok(Ok(()) | Err(ClientError::DecodeResult { .. })) => {
                     retry = MIN_RETRY;
-                    self.command_done(machine, &command);
+                    self.command_done(machine, drain, &command);
                     continue;
                 }
                 Ok(Err(ClientError::Rpc { error, .. }))
@@ -449,16 +595,23 @@ impl Outbox {
                     ) =>
                 {
                     tracing::info!(daemon = %machine, %error, ?command, "a linked machine's rho does not take a command it named; sending it on the next connection");
-                    unknown_there.push(command);
+                    self.record_stall(machine, drain, |stalls| {
+                        stalls.unknown_there.push(command);
+                    });
                     continue;
                 }
-                Ok(Err(error @ ClientError::Rpc { .. })) => {
+                Ok(Err(ClientError::Rpc { error, .. })) => {
                     tracing::info!(daemon = %machine, %error, ?command, "a linked machine refused a command; sending it again after a wait");
+                    self.record_stall(machine, drain, |stalls| {
+                        stalls.note_refused(command, error.message);
+                    });
                 }
                 // The connection ended, or will: the next one sends it.
                 Ok(Err(_)) => return,
                 Err(_) => {
                     tracing::info!(daemon = %machine, ?command, "a linked machine did not answer a command within COMMAND_TIMEOUT ({COMMAND_TIMEOUT:?}); sending it again after a wait");
+                    let why = format!("no answer within {} seconds", COMMAND_TIMEOUT.as_secs());
+                    self.record_stall(machine, drain, |stalls| stalls.note_refused(command, why));
                 }
             }
             tokio::time::sleep(retry).await;
@@ -473,33 +626,78 @@ impl Outbox {
         first.ready.then(|| first.notice.clone())
     }
 
-    /// Machine `machine`'s first command its rho, which names `features`,
-    /// takes, but those in `skipped`.
+    /// Numbers a new connection to machine `machine` draining its
+    /// commands, forgetting how the one before answered.
+    fn start_drain(&self, machine: &DaemonId) -> u64 {
+        let mut state = self.state();
+        let drain = state.next_drain;
+        state.next_drain += 1;
+        let stalls = Stalls {
+            drain,
+            unknown_there: Vec::new(),
+            refused: Vec::new(),
+        };
+        state.stalls.insert(machine.clone(), stalls);
+        drain
+    }
+
+    /// The command to send machine `machine` next over connection
+    /// `drain`, whose rho names `features`: the first still owed that it
+    /// takes, but those it refused as unknown on this connection, and
+    /// those it refused or didn't answer only once there is no other, the
+    /// one refused longest ago first.
     fn next_command(
         &self,
         machine: &DaemonId,
+        drain: u64,
         features: &BTreeSet<DaemonFeature>,
-        skipped: &[PeerCommand],
     ) -> Option<PeerCommand> {
         let state = self.state();
+        let stalls = state.stalls_of(machine, drain);
+        let unknown_there = stalls.map_or(&[][..], |stalls| &stalls.unknown_there);
+        let refused = stalls.map_or(&[][..], |stalls| &stalls.refused);
+        // Not refused first, as kept, then by how long ago each was: the
+        // first of the least is the one sent.
+        let turn = |command: &PeerCommand| {
+            refused
+                .iter()
+                .position(|(refused, _)| refused == command)
+                .map_or(0, |at| at + 1)
+        };
         state
             .boxes
             .get(machine)?
             .commands
             .iter()
             .filter_map(StoredCommand::known)
-            .find(|command| command.taken_by(features) && !skipped.contains(command))
+            .filter(|owed| owed.unlinked.is_none())
+            .map(|owed| &owed.command)
+            .filter(|command| command.taken_by(features) && !unknown_there.contains(command))
+            .min_by_key(|command| turn(command))
             .cloned()
     }
 
-    /// Machine `machine` answered `command`.
-    fn command_done(&self, machine: &DaemonId, command: &PeerCommand) {
+    /// Records how machine `machine` answered a command over connection
+    /// `drain`, as `change` says, unless a later connection replaced it.
+    fn record_stall(&self, machine: &DaemonId, drain: u64, change: impl FnOnce(&mut Stalls)) {
+        if let Some(stalls) = self.state().stalls_of_mut(machine, drain) {
+            change(stalls);
+        }
+    }
+
+    /// Machine `machine` answered `command` over connection `drain`: it is
+    /// owed no more, though it was found unlinked meanwhile.
+    fn command_done(&self, machine: &DaemonId, drain: u64, command: &PeerCommand) {
         let mut state = self.state();
+        if let Some(stalls) = state.stalls_of_mut(machine, drain) {
+            stalls.refused.retain(|(refused, _)| refused != command);
+        }
         let Some(peer) = state.boxes.get_mut(machine) else {
             return;
         };
         let before = peer.commands.len();
-        peer.commands.retain(|kept| kept.known() != Some(command));
+        peer.commands
+            .retain(|kept| kept.known().map(|owed| &owed.command) != Some(command));
         if peer.commands.len() == before {
             return;
         }

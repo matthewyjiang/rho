@@ -212,7 +212,9 @@ pub struct Device {
     /// The id the client sent when it redeemed its code
     /// ([`crate::PairRequest::client_id`]), which is the same on each
     /// machine it paired with. Absent for a device whose client sends none,
-    /// or paired before this daemon kept it.
+    /// or paired before this daemon kept it: such a device is revoked on
+    /// each machine by itself, never everywhere at once
+    /// ([`super::DEVICE_REVOKE_EVERYWHERE`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<super::DeviceClientId>,
     /// The linked machine that vouched for the device here
@@ -220,6 +222,16 @@ pub struct Device {
     /// person paired here directly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vouched_by: Option<super::DaemonId>,
+    /// The machines linked with this one that this one knows the same
+    /// client paired with too, by their daemons' ids: the one that vouched
+    /// for it here ([`Self::vouched_by`]), and each this one vouched for it
+    /// to ([`super::DEVICE_VOUCH`]), which then minted it a code. A machine
+    /// a person paired the client with directly is known only there, so
+    /// this may leave some out; [`super::DEVICE_REVOKE_EVERYWHERE`] reaches
+    /// every linked machine whatever it says. Empty for a device whose
+    /// client sends no [`Self::client_id`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_on: Vec<super::DaemonId>,
 }
 
 /// What kind of device a [`Device`] is. Protocol minors may add kinds.
@@ -253,7 +265,14 @@ impl Device {
             kind: None,
             client_id: None,
             vouched_by: None,
+            also_on: Vec::new(),
         }
+    }
+
+    /// The device, whose client this machine knows paired with the linked
+    /// machines `also_on` too.
+    pub fn with_also_on(self, also_on: Vec<super::DaemonId>) -> Self {
+        Self { also_on, ..self }
     }
 
     /// The device, whose client sent `client_id`, if it sent one.

@@ -1,7 +1,8 @@
 //! The commands this machine owes a linked machine, which the outbox keeps
 //! until that machine answers ([`super::outbox::Outbox::command`]): what
-//! each is, which rho takes it, how it is sent, and when a later link
-//! makes it moot.
+//! each is, which rho takes it, how it is sent, when a later link makes it
+//! moot, and whether a person must hear of one whose machine was unlinked
+//! before it answered.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -9,8 +10,9 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::MeshUnlinkPeer, Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity,
-    MeshUnlinkPeerParams,
+    methods::{MeshDeviceRevoke, MeshUnlinkPeer},
+    Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity, DeviceClientId,
+    MeshDeviceRevokeParams, MeshUnlinkPeerParams,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +44,27 @@ pub(crate) enum PeerCommand {
         removed_at: u64,
         link: LinkId,
     },
+    /// Revoke every device of client `client_id` there, which this machine
+    /// revoked everywhere at `revoked_at`, Unix seconds by its clock,
+    /// calling the client's device `device`, if it was paired here
+    /// (`rho/mesh/device/revoke`).
+    RevokeDevice {
+        client_id: DeviceClientId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+        revoked_at: u64,
+    },
+}
+
+/// What becomes of a command whose machine is unlinked before it answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OnceUnlinked {
+    /// Dropped: nothing there needs it any more.
+    Dropped,
+    /// Kept, never to be sent, until a person dismisses it: that machine
+    /// may still do what it was asked not to, so a person must hear it was
+    /// never told.
+    Kept,
 }
 
 impl PeerCommand {
@@ -56,17 +79,28 @@ impl PeerCommand {
     }
 
     /// Whether a machine whose rho names `features` takes it.
-    pub(super) fn taken_by(&self, features: &BTreeSet<DaemonFeature>) -> bool {
+    pub(crate) fn taken_by(&self, features: &BTreeSet<DaemonFeature>) -> bool {
         match self {
-            Self::UnlinkPeer { .. } => features.contains(&DaemonFeature::JoinOnce),
+            Self::UnlinkPeer { .. } | Self::RevokeDevice { .. } => {
+                features.contains(&DaemonFeature::JoinOnce)
+            }
+        }
+    }
+
+    /// What becomes of it once its machine is unlinked before it answered.
+    pub(super) fn once_unlinked(&self) -> OnceUnlinked {
+        match self {
+            // The machine unlinked is linked no more either.
+            Self::UnlinkPeer { .. } => OnceUnlinked::Dropped,
+            Self::RevokeDevice { .. } => OnceUnlinked::Kept,
         }
     }
 
     /// Whether it stands for the same command as `other`, so a machine is
     /// owed only the later of the two.
     pub(super) fn same_as(&self, other: &Self) -> bool {
-        // A new variant adds its own arm, and `_ => false` for a pair of
-        // two kinds.
+        // A new variant adds its own arm, and one for each pair of two
+        // kinds, which never stand for the same.
         match (self, other) {
             (
                 Self::UnlinkPeer { machine, .. },
@@ -75,6 +109,15 @@ impl PeerCommand {
                     ..
                 },
             ) => machine.id == other_machine.id,
+            (
+                Self::RevokeDevice { client_id, .. },
+                Self::RevokeDevice {
+                    client_id: other_client,
+                    ..
+                },
+            ) => client_id == other_client,
+            (Self::UnlinkPeer { .. }, Self::RevokeDevice { .. })
+            | (Self::RevokeDevice { .. }, Self::UnlinkPeer { .. }) => false,
         }
     }
 
@@ -87,6 +130,8 @@ impl PeerCommand {
             Self::UnlinkPeer { machine, link, .. } => {
                 links.get(&machine.id).is_some_and(|linked| linked != link)
             }
+            // Taking access away again is never moot.
+            Self::RevokeDevice { .. } => false,
         }
     }
 
@@ -106,6 +151,10 @@ impl PeerCommand {
                 );
                 client.request::<MeshUnlinkPeer>(&asked).await.map(drop)
             }
+            Self::RevokeDevice { client_id, .. } => client
+                .request::<MeshDeviceRevoke>(&MeshDeviceRevokeParams::new(client_id.clone()))
+                .await
+                .map(drop),
         }
     }
 }

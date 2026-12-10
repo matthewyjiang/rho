@@ -16,6 +16,8 @@ use crate::app::{
 
 const MAC: &str = "6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d";
 const STUDIO: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
+/// A machine this one is no longer linked with.
+const GONE: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
 
 fn token(digit: char) -> BridgeToken {
     format!("rho_daemon_{}", digit.to_string().repeat(64))
@@ -43,7 +45,9 @@ fn link(links: &mut LinkSet, id: &str, name: &str, its_token: char, at: u64) {
 // them as a peer, by the name this machine calls it, paired when it
 // linked and connected exactly when a bridged connection names its id.
 // A device whose client sent its id shows it, with the machine that
-// vouched for it, if one did.
+// vouched for it, if one did, and the linked machines this one knows the
+// client is on too: the one that vouched for it, and those this one
+// vouched for it to, but not one no longer linked.
 // Owner: daemon_http::devices.
 #[test]
 fn the_list_shows_each_tokens_record() {
@@ -64,6 +68,10 @@ fn the_list_shows_each_tokens_record() {
         Origin::direct(client("desk-ui")),
         1_700_000_000,
     );
+    for machine in [STUDIO, GONE] {
+        let machine = DaemonId::new(machine).unwrap();
+        origins.vouched_to(&tokens, &client("desk-ui"), &machine);
+    }
     origins.record(
         &tokens,
         "phone",
@@ -93,7 +101,8 @@ fn the_list_shows_each_tokens_record() {
             Device::new("desk")
                 .with_kind(DeviceKind::App)
                 .with_paired_at(Some(1_700_000_000))
-                .with_client_id(Some(client("desk-ui"))),
+                .with_client_id(Some(client("desk-ui")))
+                .with_also_on(vec![DaemonId::new(STUDIO).unwrap()]),
             Device::new("mac")
                 .with_kind(DeviceKind::Peer)
                 .with_paired_at(Some(1_750_000_000))
@@ -106,6 +115,7 @@ fn the_list_shows_each_tokens_record() {
                 .with_last_seen(Some(1_800_000_090))
                 .with_client_id(Some(client("phone-app")))
                 .with_vouched_by(Some(DaemonId::new(MAC).unwrap()))
+                .with_also_on(vec![DaemonId::new(MAC).unwrap()])
                 .connected_now(),
             Device::new("studio")
                 .with_kind(DeviceKind::Peer)

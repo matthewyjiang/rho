@@ -14,7 +14,8 @@
 //! as each acts on the link to the caller alone, and so do
 //! `rho/mesh/device/mint`, `rho/mesh/vouch_link` and `rho/mesh/link/mint`,
 //! which the mesh service holds to this machine's rules for vouches, and
-//! `rho/mesh/unlink_peer`, which only takes access away.
+//! `rho/mesh/unlink_peer` and `rho/mesh/device/revoke`, which only take
+//! access away.
 
 use std::{future::Future, ops::ControlFlow};
 
@@ -142,7 +143,8 @@ impl ServiceCall {
             // caller alone, which the mesh service reads off the caller,
             // and a vouched device's or machine's code, which the mesh
             // service mints only for the caller, as this machine's rules for
-            // it allow, and the removal of a machine, which only narrows.
+            // it allow, and the removal of a machine or a device's revoke,
+            // which only narrow.
             link @ Self::Mesh(
                 MeshCall::Ping(_)
                 | MeshCall::Unlinked(_)
@@ -152,7 +154,8 @@ impl ServiceCall {
                 | MeshCall::DeviceMint(_)
                 | MeshCall::VouchLink(_)
                 | MeshCall::LinkMint(_)
-                | MeshCall::UnlinkPeer(_),
+                | MeshCall::UnlinkPeer(_)
+                | MeshCall::DeviceRevoke(_),
             ) => {
                 return ControlFlow::Continue(link)
             }

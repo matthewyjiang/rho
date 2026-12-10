@@ -23,9 +23,9 @@
 //! already sent finds the new link there, and leaves it.
 
 use rho_protocol::{
-    methods::MESH_UNLINK_PEER, Caller, DaemonId, DaemonIdentity, ErrorCode,
-    MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, MeshUnlinkPeerParams,
-    MeshUnlinkedResponse, PendingRemoval, RpcError,
+    methods::MESH_UNLINK_PEER, Caller, DaemonIdentity, ErrorCode, MeshRemoveEverywhereParams,
+    MeshRemoveEverywhereResponse, MeshUnlinkPeerParams, MeshUnlinkedResponse, PendingRemoval,
+    RpcError,
 };
 
 use super::{load_links, not_linked, Mesh, UnlinkedHere};
@@ -76,7 +76,7 @@ impl Mesh {
             .map(|link| DaemonIdentity::new(link.peer.id.clone(), link.name.clone()))
             .collect();
         told.sort_by(|left, right| left.name.cmp(&right.name));
-        let telling: Vec<DaemonId> = told.iter().map(|machine| machine.id.clone()).collect();
+        let telling = told.clone();
         let command = PeerCommand::removal(removed_link);
         let removing = removed_link.link_id();
         off_workers(move || outbox.command(&telling, &command))
@@ -194,8 +194,11 @@ impl Mesh {
             return Vec::new();
         };
         let mut removals: Vec<PendingRemoval> = Vec::new();
-        for (on, command) in this.outbox.commands() {
-            let PeerCommand::UnlinkPeer { machine, .. } = command;
+        for (on, owed) in this.outbox.commands() {
+            let machine = match owed.command {
+                PeerCommand::UnlinkPeer { machine, .. } => machine,
+                PeerCommand::RevokeDevice { .. } => continue,
+            };
             match removals
                 .iter_mut()
                 .find(|removal| removal.machine.id == machine.id)

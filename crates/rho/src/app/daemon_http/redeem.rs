@@ -25,7 +25,7 @@ use tokio::sync::Semaphore;
 
 use super::{
     device_origins::{DeviceOrigins, Origin},
-    pairing_codes::{CodeRefused, DeviceName, PairingCodeSet},
+    pairing_codes::{CodeRefused, DeviceName, PairingCodeSet, TakenCode},
     refusals::RefusalLog,
     server::{refusal, Body},
     tokens::{unix_now, DaemonTokenSet},
@@ -88,6 +88,10 @@ enum VouchNotTaken {
     /// lowered, or the two unlinked.
     #[error("this machine no longer takes devices that linked machine vouches for; pair the device directly here")]
     Withdrawn,
+    /// Its vouch was forgotten since, as when the client was revoked
+    /// everywhere.
+    #[error("the linked machine's vouch for this code was taken back, as when the device was revoked everywhere; pair the device again")]
+    Forgotten,
 }
 
 /// What the requests served without a device's token share (`POST /pair`,
@@ -132,13 +136,23 @@ fn redeem(
     pairing: Pairing,
     now: u64,
 ) -> Result<PairResponse, RedeemRefused> {
-    let name = accounts
+    let taken = accounts
         .update(|codes: &mut PairingCodeSet| Ok(codes.take(code, now)))
         .map_err(RedeemRefused::Failed)?
         .map_err(RedeemRefused::Code)?;
     let vouch = accounts
         .update(|origins: &mut DeviceOrigins| Ok(origins.take_vouch(code, now)))
         .map_err(RedeemRefused::Failed)?;
+    // A code minted vouched pairs nothing once its vouch is gone, never a
+    // device paired directly. One an earlier rho saved again lost that it
+    // was, but its vouch still says so.
+    let name = match (taken, &vouch) {
+        (TakenCode::Vouched, None) => {
+            return Err(RedeemRefused::Vouch(VouchNotTaken::Forgotten));
+        }
+        (TakenCode::Vouched, Some(_)) => DeviceName::FromDevice,
+        (TakenCode::Direct(name), _) => name,
+    };
     let origin = match (vouch, pairing.client_id) {
         (Some(vouch), sent) if sent.as_ref() != Some(&vouch.client_id) => {
             return Err(RedeemRefused::Vouch(VouchNotTaken::ForAnotherClient));

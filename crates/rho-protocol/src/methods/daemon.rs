@@ -533,9 +533,13 @@ pub enum DaemonFeature {
     /// [`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),
     /// keeps the client id a device sends when it redeems its code
     /// ([`crate::PairRequest::client_id`]), and reports
-    /// [`super::LinkedMachine::vouch_accepted`]. A machine asks a linked
-    /// machine to mint only once that machine's link hello names this; an
-    /// earlier one would refuse the call with
+    /// [`super::LinkedMachine::vouch_accepted`]. It revokes a client's
+    /// devices everywhere, and takes such a revoke: it serves
+    /// [`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],
+    /// [`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],
+    /// and lists [`super::Device::also_on`]. A machine asks a linked
+    /// machine to mint or revoke only once that machine's link hello names
+    /// this; an earlier one would refuse the call with
     /// [`crate::ErrorCode::NotForLinkedMachines`].
     ///
     /// # Next major

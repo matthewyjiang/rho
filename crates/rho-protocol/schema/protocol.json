@@ -4643,7 +4643,7 @@
         },
         {
           "const": "join_once",
-          "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. A machine asks a linked\nmachine to mint only once that machine's link hello names this; an\nearlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
+          "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
           "type": "string"
         },
         {
@@ -5178,6 +5178,13 @@
     "Device": {
       "description": "One device paired with the bridge, which its token stands for, or a\nmachine linked with this one ([`DeviceKind::Peer`]). Every app controls\nthe daemon fully, so any may revoke any other; a linked machine controls\nonly sessions, and unlinking it ([`super::MESH_UNLINK`]) removes it.\nProtocol minors may add optional fields.",
       "properties": {
+        "also_on": {
+          "description": "The machines linked with this one that this one knows the same\nclient paired with too, by their daemons' ids: the one that vouched\nfor it here ([`Self::vouched_by`]), and each this one vouched for it\nto ([`super::DEVICE_VOUCH`]), which then minted it a code. A machine\na person paired the client with directly is known only there, so\nthis may leave some out; [`super::DEVICE_REVOKE_EVERYWHERE`] reaches\nevery linked machine whatever it says. Empty for a device whose\nclient sends no [`Self::client_id`].",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": "array"
+        },
         "client_id": {
           "anyOf": [
             {
@@ -5187,7 +5194,7 @@
               "type": "null"
             }
           ],
-          "description": "The id the client sent when it redeemed its code\n([`crate::PairRequest::client_id`]), which is the same on each\nmachine it paired with. Absent for a device whose client sends none,\nor paired before this daemon kept it."
+          "description": "The id the client sent when it redeemed its code\n([`crate::PairRequest::client_id`]), which is the same on each\nmachine it paired with. Absent for a device whose client sends none,\nor paired before this daemon kept it: such a device is revoked on\neach machine by itself, never everywhere at once\n([`super::DEVICE_REVOKE_EVERYWHERE`])."
         },
         "connected": {
           "description": "The device has a connection to the daemon open through the bridge\nright now.",
@@ -5423,6 +5430,43 @@
       ],
       "type": "object"
     },
+    "DeviceRevokeEverywhereParams": {
+      "description": "Params of [`DEVICE_REVOKE_EVERYWHERE`].",
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/DeviceClientId",
+          "description": "The client whose devices to revoke, as [`super::Device::client_id`]\nlists it. It need not be paired with this machine."
+        }
+      },
+      "required": [
+        "client_id"
+      ],
+      "type": "object"
+    },
+    "DeviceRevokeEverywhereResponse": {
+      "description": "Result of [`DEVICE_REVOKE_EVERYWHERE`]. Protocol minors may add\noptional fields.",
+      "properties": {
+        "machines": {
+          "description": "Each linked machine owed the revoke, which revokes the client once\nit gets it; [`DEVICE_REVOKES`] lists those yet to.",
+          "items": {
+            "$ref": "#/$defs/DaemonIdentity"
+          },
+          "type": "array"
+        },
+        "revoked": {
+          "description": "The devices revoked on this machine, by name: none when the client\npaired with it under none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "revoked",
+        "machines"
+      ],
+      "type": "object"
+    },
     "DeviceRevokeParams": {
       "description": "Params of [`DEVICE_REVOKE`].",
       "properties": {
@@ -5446,6 +5490,57 @@
       },
       "required": [
         "revoked"
+      ],
+      "type": "object"
+    },
+    "DeviceRevokesDismissParams": {
+      "description": "Params of [`DEVICE_REVOKES_DISMISS`].",
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/DeviceClientId",
+          "description": "The client of the revoke, as [`PendingRevoke::client_id`]."
+        },
+        "machine": {
+          "$ref": "#/$defs/DaemonId",
+          "description": "The machine unlinked before it answered, by its daemon's id, as\n[`RevokePendingOn::machine`]."
+        }
+      },
+      "required": [
+        "client_id",
+        "machine"
+      ],
+      "type": "object"
+    },
+    "DeviceRevokesDismissResponse": {
+      "description": "Result of [`DEVICE_REVOKES_DISMISS`]. Protocol minors may add optional\nfields.",
+      "properties": {
+        "dismissed": {
+          "description": "Such a revoke was listed and is no longer. `false` when none was,\nor the revoke is still owed: only one listed\n[`PendingRevokeState::Unlinked`] is dismissed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dismissed"
+      ],
+      "type": "object"
+    },
+    "DeviceRevokesParams": {
+      "description": "Params of [`DEVICE_REVOKES`].",
+      "type": "object"
+    },
+    "DeviceRevokesResponse": {
+      "description": "Result of [`DEVICE_REVOKES`]. Protocol minors may add optional fields.",
+      "properties": {
+        "revokes": {
+          "description": "Each client revoked everywhere that some machines have yet to\nrevoke, oldest first.",
+          "items": {
+            "$ref": "#/$defs/PendingRevoke"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "revokes"
       ],
       "type": "object"
     },
@@ -11556,6 +11651,34 @@
       ],
       "type": "object"
     },
+    "MeshDeviceRevokeParams": {
+      "description": "Params of [`MESH_DEVICE_REVOKE`].",
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/DeviceClientId",
+          "description": "The client whose devices to revoke."
+        }
+      },
+      "required": [
+        "client_id"
+      ],
+      "type": "object"
+    },
+    "MeshDeviceRevokeResponse": {
+      "description": "Result of [`MESH_DEVICE_REVOKE`]. Protocol minors may add optional\nfields.",
+      "properties": {
+        "revoked": {
+          "description": "How many of the client's devices it revoked: none when it had none,\nas when a revoke is sent again, which is no error.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revoked"
+      ],
+      "type": "object"
+    },
     "MeshGrantGetParams": {
       "description": "Params of [`MESH_GRANT_GET`].",
       "properties": {
@@ -13613,6 +13736,125 @@
         "pending_on"
       ],
       "type": "object"
+    },
+    "PendingRevoke": {
+      "description": "A client revoked everywhere that some machines have yet to revoke, as\n[`super::MeshListResponse::removals`] lists a machine removed. Protocol\nminors may add optional fields.",
+      "properties": {
+        "at": {
+          "description": "Unix time, in seconds, when it was last revoked here.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "client_id": {
+          "$ref": "#/$defs/DeviceClientId",
+          "description": "The client revoked."
+        },
+        "device": {
+          "description": "What this machine called the client's device when it was revoked,\nabsent when the client was not paired with it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pending_on": {
+          "description": "Each machine that has yet to revoke it, and why.",
+          "items": {
+            "$ref": "#/$defs/RevokePendingOn"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "client_id",
+        "at",
+        "pending_on"
+      ],
+      "type": "object"
+    },
+    "PendingRevokeState": {
+      "anyOf": [
+        {
+          "description": "It is sent once the two are connected, as `link` says they are\nnow: asleep or unreachable since a time, connecting, or online,\nwhen it is being sent.",
+          "properties": {
+            "kind": {
+              "const": "waiting",
+              "type": "string"
+            },
+            "link": {
+              "$ref": "#/$defs/LinkState"
+            }
+          },
+          "required": [
+            "kind",
+            "link"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its rho does not take a revoke from another machine, as it names no\n[`super::DaemonFeature::JoinOnce`] or refused the call as one it\ndoesn't know; it is sent once it does. Update rho there.",
+          "properties": {
+            "kind": {
+              "const": "needs_update",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is connected, but refused the last try, as `message` says, as\nwhen its credential store fails, or didn't answer it; it is sent\nagain after a wait.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was unlinked at `since`, in Unix seconds, before it answered, so\nit is never sent: revoke the device on that machine directly, then\ndismiss this ([`DEVICE_REVOKES_DISMISS`]).",
+          "properties": {
+            "kind": {
+              "const": "unlinked",
+              "type": "string"
+            },
+            "since": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "since"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a linked machine has yet to answer a revoke. Protocol minors may\nadd states."
     },
     "PendingUpgrade": {
       "description": "A replaced executable the daemon re-executes once it is idle.",
@@ -15964,6 +16206,24 @@
       "required": [
         "item",
         "outcome"
+      ],
+      "type": "object"
+    },
+    "RevokePendingOn": {
+      "description": "One machine that has yet to revoke a client. Protocol minors may add\noptional fields.",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The machine: its daemon's id, and what this machine calls it, or\ncalled it when it was unlinked."
+        },
+        "state": {
+          "$ref": "#/$defs/PendingRevokeState",
+          "description": "Why it has yet to revoke the client."
+        }
+      },
+      "required": [
+        "machine",
+        "state"
       ],
       "type": "object"
     },
@@ -25369,6 +25629,30 @@
         "$ref": "#/$defs/DeviceRevokeResponse"
       }
     },
+    "rho/device/revoke_everywhere": {
+      "params": {
+        "$ref": "#/$defs/DeviceRevokeEverywhereParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceRevokeEverywhereResponse"
+      }
+    },
+    "rho/device/revokes": {
+      "params": {
+        "$ref": "#/$defs/DeviceRevokesParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceRevokesResponse"
+      }
+    },
+    "rho/device/revokes/dismiss": {
+      "params": {
+        "$ref": "#/$defs/DeviceRevokesDismissParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceRevokesDismissResponse"
+      }
+    },
     "rho/device/vouch": {
       "params": {
         "$ref": "#/$defs/DeviceVouchParams"
@@ -25663,6 +25947,14 @@
       },
       "result": {
         "$ref": "#/$defs/VouchedPairing"
+      }
+    },
+    "rho/mesh/device/revoke": {
+      "params": {
+        "$ref": "#/$defs/MeshDeviceRevokeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshDeviceRevokeResponse"
       }
     },
     "rho/mesh/grant/get": {

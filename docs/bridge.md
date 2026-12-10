@@ -163,10 +163,13 @@ Any connected client can list the paired devices with `rho/device/list` and unpa
 - **When it was last seen**: when it last opened a connection through the bridge, refreshed about once a minute while one stays open.
 - **Whether it is connected now**, through the bridge.
 - **Its client's id**, when its client sent one, and **the machine that vouched for it**, when a linked machine did ([Machines](/mesh#vouching-for-a-device)).
+- **The linked machines it's also on**, as far as this machine can tell: the one that vouched for it here, and those this one vouched for it to ([Machines](/mesh#revoking-a-device-everywhere)).
 
 **Any device can revoke any device, its own included.** Tokens have no scopes: every paired device has full control of rho on this machine, so any of them could also mint itself a new token. Revoking answers first. Within 5 seconds the bridge stops taking the device's requests, delivers what the daemon already has for it, and closes its connections, within 6 seconds in all.
 
-**Pairing, listing and revoking use the bridge's credential store**, the one its service picks with `RHO_CREDENTIAL_STORE` or `--config`, even when the daemon's own is another. The bridge records which store it reads as it starts, and while no bridge that recorded one runs, these calls refuse and change nothing. A second bridge on the same rho home must read the same store, or it refuses to start.
+A device whose client sent its id can also be **revoked everywhere** with `rho/device/revoke_everywhere`: on this machine at once, and on each linked machine as soon as it's connected, with what's still pending listed by `rho/device/revokes` ([Machines](/mesh#revoking-a-device-everywhere)). A linked machine's revoke closes the device's connections here as a revoke here does.
+
+**Pairing, listing and revoking use the bridge's credential store**, the one its service picks with `RHO_CREDENTIAL_STORE` or `--config`, even when the daemon's own is another. The bridge records which store it reads as it starts, and while no bridge that recorded one runs, these calls refuse and change nothing. Revoking everywhere, and a linked machine's revoke, are the exception: they act on the store the last bridge to start read, so a device revoked while the bridge is stopped stays revoked once it's back. A second bridge on the same rho home must read the same store, or it refuses to start.
 
 #### Which device is "this device"
 

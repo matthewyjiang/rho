@@ -113,6 +113,40 @@ pub trait DeviceService: Send + Sync {
         let _ = (caller, params);
         unsupported(DEVICE_VOUCH)
     }
+
+    /// Answers `rho/device/revoke_everywhere`: revokes every device of the
+    /// client the params name here, and owes each linked machine the
+    /// revoke, which it sends as each is connected.
+    fn revoke_everywhere(
+        &self,
+        caller: Caller,
+        params: DeviceRevokeEverywhereParams,
+    ) -> impl Future<Output = Result<DeviceRevokeEverywhereResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_REVOKE_EVERYWHERE)
+    }
+
+    /// Answers `rho/device/revokes`: each client revoked everywhere that
+    /// some machines have yet to revoke, and why each has yet to.
+    fn revokes(
+        &self,
+        caller: Caller,
+        params: DeviceRevokesParams,
+    ) -> impl Future<Output = Result<DeviceRevokesResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_REVOKES)
+    }
+
+    /// Answers `rho/device/revokes/dismiss`: forgets a revoke owed to a
+    /// machine unlinked before it answered, once a person saw it.
+    fn dismiss_revoke(
+        &self,
+        caller: Caller,
+        params: DeviceRevokesDismissParams,
+    ) -> impl Future<Output = Result<DeviceRevokesDismissResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DEVICE_REVOKES_DISMISS)
+    }
 }
 
 /// A `rho/device/*` call whose params decoded.
@@ -124,6 +158,9 @@ pub(crate) enum DeviceCall {
     PushUnregister(DevicePushUnregisterParams),
     PushReload(DevicePushReloadParams),
     Vouch(DeviceVouchParams),
+    RevokeEverywhere(DeviceRevokeEverywhereParams),
+    Revokes(DeviceRevokesParams),
+    RevokesDismiss(DeviceRevokesDismissParams),
 }
 
 impl DeviceCall {
@@ -145,6 +182,13 @@ impl DeviceCall {
             }
             DEVICE_PUSH_RELOAD => decode_params::<DevicePushReload>(params).map(Self::PushReload),
             DEVICE_VOUCH => decode_params::<DeviceVouch>(params).map(Self::Vouch),
+            DEVICE_REVOKE_EVERYWHERE => {
+                decode_params::<DeviceRevokeEverywhere>(params).map(Self::RevokeEverywhere)
+            }
+            DEVICE_REVOKES => decode_params::<DeviceRevokes>(params).map(Self::Revokes),
+            DEVICE_REVOKES_DISMISS => {
+                decode_params::<DeviceRevokesDismiss>(params).map(Self::RevokesDismiss)
+            }
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -175,6 +219,14 @@ impl DeviceCall {
                 call.answer::<DevicePushReload>(devices.push_reload(caller, params).await)
             }
             Self::Vouch(params) => call.answer::<DeviceVouch>(devices.vouch(caller, params).await),
+            Self::RevokeEverywhere(params) => call
+                .answer::<DeviceRevokeEverywhere>(devices.revoke_everywhere(caller, params).await),
+            Self::Revokes(params) => {
+                call.answer::<DeviceRevokes>(devices.revokes(caller, params).await)
+            }
+            Self::RevokesDismiss(params) => {
+                call.answer::<DeviceRevokesDismiss>(devices.dismiss_revoke(caller, params).await)
+            }
         }
     }
 }

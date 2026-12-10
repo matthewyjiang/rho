@@ -15,7 +15,16 @@
 //! A code minted for a vouched device ([`DeviceOrigins::vouched`]) is kept
 //! here too, as its SHA-256, until it is redeemed or expires, so the bridge
 //! records the device it pairs as vouched for, and by whom, whatever rho
-//! rewrites the codes meanwhile.
+//! rewrites the codes meanwhile. A client revoked everywhere has its codes
+//! not yet redeemed taken (`devices::revoke_client`), then their vouches
+//! forgotten ([`DeviceOrigins::forget_vouched`]); a code minted vouched
+//! whose vouch is gone pairs nothing (`pairing_codes::TakenCode::Vouched`),
+//! so none pairs it again, whatever step a failure stopped at.
+//!
+//! A device paired here directly keeps the linked machines this one
+//! vouched for it to ([`DeviceOrigins::vouched_to`]), so its row says
+//! where else it is, as far as this machine can tell
+//! ([`DeviceOrigin::also_on`]).
 
 use rho_protocol::{DaemonId, DeviceClientId, PairingCode};
 use serde::{Deserialize, Serialize};
@@ -63,8 +72,27 @@ pub(crate) struct DeviceOrigin {
     /// it here directly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) vouched_by: Option<DaemonId>,
+    /// The linked machines this one vouched for it to, each of which
+    /// minted it a code, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    vouched_to: Vec<DaemonId>,
     /// Unix seconds when it paired.
     at: u64,
+}
+
+impl DeviceOrigin {
+    /// The machines for which `linked` holds that this one knows the
+    /// device's client paired with too: the one that vouched for it here,
+    /// and each this one vouched for it to.
+    pub(crate) fn also_on(&self, linked: impl Fn(&DaemonId) -> bool) -> Vec<DaemonId> {
+        let mut also_on: Vec<DaemonId> = Vec::new();
+        for machine in self.vouched_by.iter().chain(&self.vouched_to) {
+            if linked(machine) && !also_on.contains(machine) {
+                also_on.push(machine.clone());
+            }
+        }
+        also_on
+    }
 }
 
 /// A code minted for a device a linked machine vouched for, not yet
@@ -155,6 +183,47 @@ impl DeviceOrigins {
         }
     }
 
+    /// Keeps that this machine vouched for client `client_id` to linked
+    /// machine `machine`, which minted it a code, on each live device the
+    /// client paired here directly: whether one was.
+    pub(crate) fn vouched_to(
+        &mut self,
+        tokens: &DaemonTokenSet,
+        client_id: &DeviceClientId,
+        machine: &DaemonId,
+    ) -> bool {
+        let mut kept = false;
+        for origin in &mut self.origins {
+            if origin.client_id == *client_id
+                && origin.vouched_by.is_none()
+                && holds(origin, tokens)
+            {
+                if !origin.vouched_to.contains(machine) {
+                    origin.vouched_to.push(machine.clone());
+                }
+                kept = true;
+            }
+        }
+        kept
+    }
+
+    /// The hex SHA-256 of each code vouched for client `client_id` not yet
+    /// redeemed, as the codes keep them.
+    pub(crate) fn vouched_codes(&self, client_id: &DeviceClientId) -> Vec<String> {
+        self.vouched
+            .iter()
+            .filter(|vouched| vouched.vouch.client_id == *client_id)
+            .map(|vouched| vouched.code_sha256.clone())
+            .collect()
+    }
+
+    /// Forgets the vouch of each code vouched for client `client_id` not
+    /// yet redeemed, so none pairs it from now on.
+    pub(crate) fn forget_vouched(&mut self, client_id: &DeviceClientId) {
+        self.vouched
+            .retain(|vouched| vouched.vouch.client_id != *client_id);
+    }
+
     /// Keeps that `code`, good until `expires_at`, pairs a device `vouch`
     /// says, pruning the vouched codes expired at `now`.
     pub(crate) fn vouched(&mut self, code: &PairingCode, vouch: Vouch, expires_at: u64, now: u64) {
@@ -202,6 +271,7 @@ impl DeviceOrigins {
             token_sha256,
             client_id,
             vouched_by,
+            vouched_to: Vec::new(),
             at: now,
         });
     }
