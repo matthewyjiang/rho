@@ -29,7 +29,7 @@ use rmcp::{
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::sessions::{Follower, Sandbox, DEADLINE};
+use super::sessions::{Follower, Sandbox, DEADLINE, UNLOAD_SOON};
 
 #[path = "daemon_mcp_act.rs"]
 mod act;
@@ -134,7 +134,11 @@ async fn stopped(host: &McpClient, session: &SessionId) -> Value {
         if waited["done"] == json!(true) {
             return waited;
         }
-        assert!(started.elapsed() < DEADLINE, "{session} still runs");
+        // timing-ok: the DEADLINE tripwire of a loop of 50 s `wait` calls.
+        assert!(
+            started.elapsed() < DEADLINE,
+            "{session} still runs after {DEADLINE:?}"
+        );
         cursor = waited["cursor"].clone();
     }
 }
@@ -312,9 +316,7 @@ async fn reading_an_unloaded_session_starts_nothing_of_it() {
         ),
     )
     .unwrap();
-    let _daemon = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let _daemon = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let workspace = elsewhere(&sandbox);
     let nested = stdio_server(&sandbox, "tool-call", &[], &[("RHO_SESSION_DEPTH", "2")]).await;
     let outer = stdio_server(&sandbox, "tool-call", &[], &[]).await;

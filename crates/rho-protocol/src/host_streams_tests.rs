@@ -202,8 +202,10 @@ async fn an_interactive_read_lingers_for_the_rest_of_a_burst() {
         let stream = writer.id().clone();
         let writing = tokio::spawn(async move {
             writer.write(b"a".to_vec()).await.unwrap();
+            // timing-ok: paused clock; the burst's gap is data, inside the linger.
             tokio::time::sleep(within).await;
             writer.write(b"b".to_vec()).await.unwrap();
+            // timing-ok: paused clock; this gap is data, past the linger.
             tokio::time::sleep(INTERACTIVE_LINGER * 2).await;
             writer.write(b"c".to_vec()).await.unwrap();
             writer

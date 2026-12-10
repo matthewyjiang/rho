@@ -3370,6 +3370,7 @@ async fn a_takeover_sent_before_closing_is_heard_before_the_leaving() {
     peer.close_input().await;
     // Paused time moves only once every task waits: the reader has seen
     // the input end, and the takeover waits on its release.
+    // timing-ok: paused clock; elapses only once the reader and the takeover both wait.
     tokio::time::sleep(Duration::from_secs(1)).await;
     service.release.notify_one();
     peer.remaining().await;

@@ -54,7 +54,11 @@ async fn answer(host: &McpClient, session: &SessionId) -> String {
                 .unwrap_or_else(|| panic!("{session} ended without an answer: {waited}"))
                 .to_owned();
         }
-        assert!(started.elapsed() < DEADLINE, "{session} still runs");
+        // timing-ok: the DEADLINE tripwire of a loop of 50 s `wait` calls.
+        assert!(
+            started.elapsed() < DEADLINE,
+            "{session} still runs after {DEADLINE:?}"
+        );
         cursor = waited["cursor"].clone();
     }
 }
