@@ -32,6 +32,31 @@ pub(super) fn error(message: impl Into<String>) -> Error {
     error
 }
 
+/// The `data` key that marks an error for people, whose message a run
+/// reports as it is ([`refusal`]).
+const REFUSAL: &str = "rho/refusal";
+
+/// An error that tells people why the run can't start and what to do, as a
+/// policy's [`super::policy::SessionDefault`] gives it: the run reports its
+/// message without the `acp:` prefix of the driver's own errors.
+pub(super) fn refusal(message: String) -> Error {
+    error(message).data(serde_json::json!({ REFUSAL: true }))
+}
+
+/// Whether `source` is a [`refusal`].
+pub(super) fn is_refusal(source: &Error) -> bool {
+    source
+        .data
+        .as_ref()
+        .and_then(|data| data.get(REFUSAL))
+        .is_some_and(|marked| marked == true)
+}
+
+/// The most values an error lists before saying how many more. Receipt:
+/// Devin's paged `repos` reached 122 values on a personal login
+/// (2026-12-10), a refusal of thousands once paged; 20 keep it readable.
+const NAMED_IN_ERROR: usize = 20;
+
 pub(super) async fn bounded<T>(
     step: &str,
     future: impl Future<Output = Result<T, Error>>,
@@ -326,17 +351,33 @@ pub(super) fn needs_setting(
         return Ok(false);
     }
     if !values.contains(&&choice.value) {
-        let available = values
+        let mut available = values
             .iter()
+            .take(NAMED_IN_ERROR)
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
+        if values.len() > NAMED_IN_ERROR {
+            available += &format!(", and {} more", values.len() - NAMED_IN_ERROR);
+        }
         return Err(error(format!(
             "acp: {step}: value `{}` is not advertised (available: {available})",
             choice.value
         )));
     }
     Ok(true)
+}
+
+/// Whether `options` show `choice`'s value among its option's values, or
+/// as its current value.
+pub(super) fn offers(options: &[SessionConfigOption], choice: &SessionConfigChoice) -> bool {
+    options
+        .iter()
+        .find(|option| option.id == choice.id)
+        .and_then(select_state)
+        .is_some_and(|(current, values)| {
+            *current == choice.value || values.contains(&&choice.value)
+        })
 }
 
 /// Current value and every offered value of a select option; `None` for

@@ -35,7 +35,7 @@ pub(crate) struct V2Script {
     /// Later pages of options that show their values a page at a time: a
     /// `session/set_config_option` whose `_meta` is a page's `after`
     /// answers with that page in place of its option, moving nothing, as
-    /// Devin Cloud pages `repos` (`ui-devin/dv8-probe.md`).
+    /// Devin Cloud pages `repos` (Devin CLI 3000.17.16, 2026-12-10).
     #[serde(default)]
     pub(crate) config_pages: Vec<V2ConfigPage>,
     /// Right after answering `session/set_config_option`, move the mode

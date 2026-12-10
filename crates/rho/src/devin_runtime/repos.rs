@@ -9,10 +9,10 @@
 //! that can't reach it, unless the run sets `repos` itself (`""` runs it
 //! with none).
 
-use agent_client_protocol::v1::schema::{
-    Meta, SessionConfigKind, SessionConfigOption, SessionConfigSelectOptions, SessionConfigValueId,
-};
+use agent_client_protocol::v1::schema::{Meta, SessionConfigOption, SessionConfigValueId};
 use serde_json::Value;
+
+use crate::acp_runtime::seen_options::SelectOption;
 
 /// Devin's repositories select option id.
 pub(super) const CONFIG_ID: &str = "repos";
@@ -41,7 +41,9 @@ pub(super) fn next_page(option: &SessionConfigOption) -> Option<Meta> {
 
 /// The value of `repos` among `options` that names `repository`
 /// (`host/owner/name`): equal to its `owner/name`, or to it whole, ignoring
-/// case and a trailing `.git`. Otherwise why the run can't reach it.
+/// case and a trailing `.git`. Devin's values name no host, so a repository
+/// of the same `owner/name` on another forge the org connects matches too.
+/// Otherwise why the run can't reach it.
 pub(super) fn pick(
     repository: &str,
     options: &[SessionConfigOption],
@@ -50,33 +52,32 @@ pub(super) fn pick(
     let path = wanted
         .split_once('/')
         .map_or(wanted.as_str(), |(_, path)| path);
-    let listed = values(options, CONFIG_ID);
+    let listed: Vec<String> = select(options, CONFIG_ID)
+        .map(|repos| repos.values.into_iter().map(|value| value.value).collect())
+        .unwrap_or_default();
     if let Some(value) = listed
         .iter()
         .find(|value| [wanted.as_str(), path].contains(&normalized(value).as_str()))
     {
         return Ok(Some(value.clone().into()));
     }
-    let named: Vec<_> = listed.iter().filter(|value| !value.is_empty()).collect();
+    let named: Vec<&str> = listed
+        .iter()
+        .map(String::as_str)
+        .filter(|value| !value.is_empty())
+        .collect();
     let lists = match named.len() {
         0 => "it lists none".to_owned(),
-        count if count <= NAMED_IN_REFUSAL => format!(
-            "it lists: {}",
-            named
-                .iter()
-                .map(|value| value.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        count => format!(
-            "it lists: {}, and {} more",
-            named[..NAMED_IN_REFUSAL]
-                .iter()
-                .map(|value| value.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            count - NAMED_IN_REFUSAL
-        ),
+        count => {
+            let more = match count.saturating_sub(NAMED_IN_REFUSAL) {
+                0 => String::new(),
+                more => format!(", and {more} more"),
+            };
+            format!(
+                "it lists: {}{more}",
+                named[..count.min(NAMED_IN_REFUSAL)].join(", ")
+            )
+        }
     };
     Err(format!(
         "devin can't reach {repository}: organization \"{}\" doesn't list it ({lists}); connect it in Devin, or set the repos option to \"\" to run without one",
@@ -89,53 +90,24 @@ fn normalized(repository: &str) -> String {
     lower.strip_suffix(".git").unwrap_or(&lower).to_owned()
 }
 
-/// The values select `id` offers among `options`, grouped or not; none when
-/// it offers no such select.
-fn values(options: &[SessionConfigOption], id: &str) -> Vec<String> {
-    let Some(SessionConfigKind::Select(select)) = options
+/// Select `id` among `options`, read.
+fn select(options: &[SessionConfigOption], id: &str) -> Option<SelectOption> {
+    options
         .iter()
         .find(|option| option.id.to_string() == id)
-        .map(|option| &option.kind)
-    else {
-        return Vec::new();
-    };
-    match &select.options {
-        SessionConfigSelectOptions::Ungrouped(values) => {
-            values.iter().map(|value| value.value.to_string()).collect()
-        }
-        SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .map(|value| value.value.to_string())
-            .collect(),
-        _ => Vec::new(),
-    }
+        .and_then(SelectOption::read)
 }
 
 /// The name of the organization the session is in, as Devin's `org_id`
 /// option names its current value; the value itself when it names none.
 fn organization(options: &[SessionConfigOption]) -> String {
-    let Some(SessionConfigKind::Select(select)) = options
-        .iter()
-        .find(|option| option.id.to_string() == ORG_CONFIG_ID)
-        .map(|option| &option.kind)
-    else {
+    let Some(org) = select(options, ORG_CONFIG_ID) else {
         return "unknown".to_owned();
     };
-    let current = &select.current_value;
-    let named = match &select.options {
-        SessionConfigSelectOptions::Ungrouped(values) => values
-            .iter()
-            .find(|value| value.value == *current)
-            .map(|value| value.name.clone()),
-        SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .find(|value| value.value == *current)
-            .map(|value| value.name.clone()),
-        _ => None,
-    };
-    named.unwrap_or_else(|| current.to_string())
+    org.values
+        .into_iter()
+        .find(|value| value.value == org.current)
+        .map_or(org.current, |value| value.name)
 }
 
 #[cfg(test)]

@@ -161,9 +161,13 @@ pub(super) fn ended<T>(
 }
 
 /// How a run reports the error `source` its connection ended on, prefixed
-/// `acp:` once.
+/// `acp:` once; a refusal for people as it is
+/// ([`super::handshake::refusal`]).
 pub(super) fn failure(source: &Error) -> String {
-    format!("acp: {}", detail(source))
+    match super::handshake::is_refusal(source) {
+        true => source.message.clone(),
+        false => format!("acp: {}", detail(source)),
+    }
 }
 
 /// `source`'s message without the `acp:` prefix the driver's own errors

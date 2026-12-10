@@ -736,8 +736,9 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
 // Devin lists only on a later page of its `repos` values, read by cursor;
 // one the org doesn't list fails the turn before its prompt, naming the
 // org and every repository it lists, until `repos: ""` runs it without
-// one; and a `repos` the session names wins, also one only a later page
-// lists (rho 3.18 refused that as not advertised).
+// one; the session's own options are set first, as an `org_id` would
+// change what Devin lists; and a `repos` the session names wins, also one
+// only a later page lists (rho 3.18 refused that as not advertised).
 // Owner: Devin runs (devin_runtime repos) and the ACP v2 setup's paging
 // (acp_runtime v2 pages, setup).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -764,7 +765,7 @@ async fn a_devin_session_opens_on_the_workspace_repository_devin_lists() {
     let without = settled_job(&sandbox, &client, &unlisted).await.state;
 
     origin("name");
-    let listed = open_on_devin(&sandbox, &client, &environment, &[])
+    let listed = open_on_devin(&sandbox, &client, &environment, &[("persona_slug", "dana")])
         .await
         .expect("the session opens");
     prompt(&client, &listed, "Listed.", &environment).await;
@@ -793,14 +794,15 @@ async fn a_devin_session_opens_on_the_workspace_repository_devin_lists() {
             prompt_texts(&journal).len(),
         ),
         (
-            Some("acp: devin can't reach example.com/owner/missing: organization \"Personal\" doesn't list it (it lists: rho-fixture/repo, rho-fixture/Docs, owner/name, rho-fixture/tools); connect it in Devin, or set the repos option to \"\" to run without one".to_owned()),
+            Some("devin can't reach example.com/owner/missing: organization \"Personal\" doesn't list it (it lists: rho-fixture/repo, rho-fixture/Docs, owner/name, rho-fixture/tools); connect it in Devin, or set the repos option to \"\" to run without one".to_owned()),
             Ok(()),
             [JobState::Completed; 3],
-            ["", "", "owner/name", "", "rho-fixture/tools"]
+            ["", "dana", "", "owner/name", "", "rho-fixture/tools"]
                 .map(serde_json::Value::from)
                 .to_vec(),
             vec![
                 next_page.clone(),
+                serde_json::Value::Null,
                 next_page.clone(),
                 serde_json::Value::Null,
                 next_page,

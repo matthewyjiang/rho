@@ -208,14 +208,16 @@ pub(crate) struct SessionConfigChoice {
 /// ([`AcpAgentPolicy::session_defaults`]).
 pub(crate) struct SessionDefault {
     pub(crate) id: SessionConfigId,
-    /// The value to set, picked from the session's options with every value
-    /// of this one; `Ok(None)` leaves it. An `Err` fails the run before its
-    /// prompt, its message for people as it is.
-    #[allow(clippy::type_complexity)]
-    pub(crate) pick: Box<
-        dyn FnOnce(&[SessionConfigOption]) -> Result<Option<SessionConfigValueId>, String> + Send,
-    >,
+    pub(crate) pick: PickDefault,
 }
+
+/// Picks a [`SessionDefault`]'s value from the session's options, this
+/// one's values read so far among them: `Ok(None)` leaves it. An `Err`,
+/// once every page is read, fails the run before its prompt, its message
+/// for people reported as it is.
+pub(crate) type PickDefault = Box<
+    dyn Fn(&[SessionConfigOption]) -> Result<Option<SessionConfigValueId>, String> + Send + Sync,
+>;
 
 pub(crate) struct ExtensionAnswer {
     pub(crate) reply: Value,

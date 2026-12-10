@@ -108,15 +108,16 @@ pub(super) fn mcp_server(server: v1::McpServer) -> Result<v2::McpServer, Error> 
     }
 }
 
-/// Sets the `defaults` of a new session the run's `runtime_options` do not
-/// name ([`AcpAgentPolicy::session_defaults`]), then those options
-/// ([`handshake::runtime_choices`]), then the policy's required mode and
-/// its select options, on the agent's options `offered` as the session set
-/// up with, and checks the agent ends in the required mode. A value off the
-/// page of values an option shows is looked for on its later pages
-/// ([`pages::all_values`]), as is every value a default picks from. Each answer carries the whole option set, and
-/// answers and config updates apply in the order the agent sent them, so
-/// each choice and the mode are checked against the latest
+/// Sets the run's `runtime_options` ([`handshake::runtime_choices`]), then
+/// the `defaults` of a new session they do not name
+/// ([`AcpAgentPolicy::session_defaults`]), then the policy's required mode
+/// and its select options, on the agent's options `offered` as the session
+/// set up with, and checks the agent ends in the required mode. A value off
+/// the page of values an option shows is looked for on its later pages
+/// ([`pages::read_until`]), as is the value a default picks. Each answer
+/// carries the whole option set, and answers and config updates apply in
+/// the order the agent sent them, so each choice and the mode are checked
+/// against the latest
 /// ([`Updates::ask`], [`Updates::latest_options`]).
 pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     session: &agent_client_protocol::v2::ActiveSession<Agent>,
@@ -136,41 +137,31 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
         None => None,
     };
     let own: Vec<_> = mode.into_iter().chain(config).collect();
-    let chosen = handshake::runtime_choices(&own, &options, runtime_options)?;
-    let mut defaulted = Vec::new();
+    for choice in handshake::runtime_choices(&own, &options, runtime_options)? {
+        options = set(session, options, choice, policy, updates).await?;
+    }
+    // Picked from the options the run's own left, as the organization it
+    // names lists its repositories.
     for default in defaults {
         let id = default.id.to_string();
         if runtime_options.iter().any(|(named, _)| named == id) {
             continue;
         }
-        options = pages::all_values(session, options, &default.id, policy, updates).await?;
-        if let Some(value) = (default.pick)(&options).map_err(error)? {
-            defaulted.push(SessionConfigChoice {
+        let picks =
+            |options: &[v1::SessionConfigOption]| matches!((default.pick)(options), Ok(Some(_)));
+        options = pages::read_until(session, options, &default.id, picks, policy, updates).await?;
+        if let Some(value) = (default.pick)(&options).map_err(handshake::refusal)? {
+            let choice = SessionConfigChoice {
                 id: default.id,
                 value,
-            });
+            };
+            options = set(session, options, choice, policy, updates).await?;
         }
     }
-    // The policy's land last, so a runtime option cannot move them.
-    for choice in defaulted.into_iter().chain(chosen).chain(own) {
-        if !listed(&options, &choice) {
-            options = pages::all_values(session, options, &choice.id, policy, updates).await?;
-        }
-        if !needs_setting(&options, &choice)? {
-            continue;
-        }
-        let step = handshake::config_step(&choice);
-        let answered = bounded(
-            &step,
-            updates.ask(session.set_config_option(
-                choice.id.to_string(),
-                v2::SessionConfigOptionValue::Id {
-                    value: choice.value.to_string().into(),
-                },
-            )),
-        )
-        .await?;
-        options = v1_options(&answered.config_options);
+    // The policy's land last, so neither a runtime option nor a default
+    // can move them.
+    for choice in own {
+        options = set(session, options, choice, policy, updates).await?;
     }
     // An update the agent sent after the last answer moves the options on.
     if let Some(latest) = updates.latest_options(&session.session_id().to_string()) {
@@ -179,16 +170,31 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     check_mode(&options, required.as_ref())
 }
 
-/// Whether `options` show `choice`'s value among its option's, or as its
-/// current value.
-fn listed(options: &[v1::SessionConfigOption], choice: &SessionConfigChoice) -> bool {
-    options
-        .iter()
-        .find(|option| option.id == choice.id)
-        .and_then(select_state)
-        .is_some_and(|(current, values)| {
-            *current == choice.value || values.contains(&&choice.value)
-        })
+/// Sets `choice` unless it is current, looking for its value on the
+/// option's later pages when `options` don't show it; the options after.
+async fn set<P: AcpAgentPolicy>(
+    session: &agent_client_protocol::v2::ActiveSession<Agent>,
+    options: Vec<v1::SessionConfigOption>,
+    choice: SessionConfigChoice,
+    policy: &Mutex<P>,
+    updates: &mut Updates,
+) -> Result<Vec<v1::SessionConfigOption>, Error> {
+    let shown = |options: &[v1::SessionConfigOption]| handshake::offers(options, &choice);
+    let options = pages::read_until(session, options, &choice.id, shown, policy, updates).await?;
+    if !needs_setting(&options, &choice)? {
+        return Ok(options);
+    }
+    let answered = bounded(
+        &handshake::config_step(&choice),
+        updates.ask(session.set_config_option(
+            choice.id.to_string(),
+            v2::SessionConfigOptionValue::Id {
+                value: choice.value.to_string().into(),
+            },
+        )),
+    )
+    .await?;
+    Ok(v1_options(&answered.config_options))
 }
 
 /// The choice that puts the agent's mode option at `mode`. Fails closed when
