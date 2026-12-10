@@ -169,7 +169,16 @@ fn live_card_cache_invalidates_on_expand_and_patches_elapsed() {
     entry.rendered_lines(60, 8, 4);
     assert_eq!(entry.render_cache_paints(), 3);
 
-    let started = Instant::now() - Duration::from_millis(1_200);
+    // Elapsed reads the live clock, so the two paints sit 20 s apart and the
+    // test compares them rather than pinning a rounded value.
+    let elapsed_line = |lines: &[String]| {
+        lines
+            .iter()
+            .find(|line| line.contains("timeout 30s · "))
+            .cloned()
+            .unwrap_or_else(|| panic!("paint must include elapsed: {lines:?}"))
+    };
+    let started = Instant::now() - Duration::from_secs(1);
     let mut shell = running_shell(started);
     reset_highlight_line_calls();
     let first = shell
@@ -177,13 +186,10 @@ fn live_card_cache_invalidates_on_expand_and_patches_elapsed() {
         .iter()
         .map(line_text)
         .collect::<Vec<_>>();
-    assert!(
-        first.iter().any(|line| line.contains("timeout 30s · 1.2s")),
-        "first paint must include elapsed: {first:?}"
-    );
+    let first_elapsed = elapsed_line(&first);
     assert!(take_highlight_line_calls() > 0);
     let paints = shell.render_cache_paints();
-    shell.started_at = Some(Instant::now() - Duration::from_millis(1_300));
+    shell.started_at = Some(Instant::now() - Duration::from_secs(21));
     reset_highlight_line_calls();
     let second = shell
         .rendered_lines(60, 8, 4)
@@ -192,10 +198,9 @@ fn live_card_cache_invalidates_on_expand_and_patches_elapsed() {
         .collect::<Vec<_>>();
     assert_eq!(shell.render_cache_paints(), paints);
     assert_eq!(take_highlight_line_calls(), 0);
-    assert!(
-        second
-            .iter()
-            .any(|line| line.contains("timeout 30s · 1.3s")),
-        "elapsed tick must rebuild prefix without a full paint: {second:?}"
+    assert_ne!(
+        elapsed_line(&second),
+        first_elapsed,
+        "elapsed tick must rebuild prefix without a full paint"
     );
 }

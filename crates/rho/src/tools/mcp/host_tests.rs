@@ -156,6 +156,7 @@ async fn a_reload_its_caller_stops_waiting_for_still_puts_the_servers_back() {
         _ = host.reload(&added) => panic!("the slow server answered before its gate opened"),
         () = async {
             while !std::fs::read_to_string(&log).unwrap_or_default().contains("slow_tool") {
+                // timing-ok: poll interval; reload is bounded by MCP_SERVER_STARTUP_BUDGET
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         } => {}

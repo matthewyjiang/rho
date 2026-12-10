@@ -211,7 +211,9 @@ async fn a_person_drives_the_tabs_the_agent_uses_while_it_waits() {
 
 /// Takes `browser` over for the person at `connection`, opens a tab and
 /// loads `page` in it, then hands the browser back, answering the state
-/// right after the take-over.
+/// right after the take-over. It holds a context while it drives, so a short
+/// `unload_idle_after` cannot unload the browser mid-load; `take_over` itself
+/// releases its own context at once.
 async fn take_over_and_load(
     browser: &SessionBrowser,
     view: &mut tokio::sync::watch::Receiver<BrowserView>,
@@ -220,6 +222,7 @@ async fn take_over_and_load(
 ) -> BrowserState {
     browser.take_over(connection, None).await.unwrap();
     let taken = view.borrow().state;
+    let held = browser.context().await.unwrap();
     let opened = browser
         .person_tab(BrowserTabAction::New)
         .await
@@ -235,6 +238,7 @@ async fn take_over_and_load(
             .any(|tab| tab.id == opened && tab.url == page && !tab.loading)
     })
     .await;
+    drop(held);
     browser.control(Driver::Agent, connection);
     taken
 }

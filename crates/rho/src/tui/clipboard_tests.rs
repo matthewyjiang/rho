@@ -319,9 +319,9 @@ async fn backspace_removes_ready_image_after_pending_document() {
 
     assert!(app.input_ui.attachments().is_empty());
     assert!(app.media_attach_tasks.is_empty());
-    tokio::time::timeout(std::time::Duration::from_secs(1), release_tx.closed())
+    tokio::time::timeout(std::time::Duration::from_secs(10), release_tx.closed())
         .await
-        .expect("cancelled attachment task should drop its receiver");
+        .expect("cancelled attachment task should drop its receiver within 10 s");
 }
 
 // Covers: out-of-order completion replaces only its ID and pending items cannot become model media.

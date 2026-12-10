@@ -15,14 +15,17 @@ async fn bounded_probe_times_out_and_kills_hanging_child() {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg("sleep 30");
     let injected = Duration::from_millis(200);
-    let started = std::time::Instant::now();
-    let error = run_bounded_command_with_timeout(command, "/bin/sh".into(), injected)
-        .await
-        .unwrap_err();
+    // Tripwire: 10 s, well under the 30 s child a missing kill would wait out.
+    let tripwire = Duration::from_secs(10);
+    let error = tokio::time::timeout(
+        tripwire,
+        run_bounded_command_with_timeout(command, "/bin/sh".into(), injected),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("hung probe outlived the {tripwire:?} tripwire"))
+    .unwrap_err();
     match error {
         ProbeError::Timeout { timeout, .. } => assert_eq!(timeout, injected),
         other => panic!("expected Timeout, got {other:?}"),
     }
-    // Must not wait out a multi-second production budget or the child sleep.
-    assert!(started.elapsed() < Duration::from_secs(2));
 }

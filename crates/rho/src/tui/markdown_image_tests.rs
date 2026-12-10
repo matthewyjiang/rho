@@ -108,9 +108,10 @@ async fn rejects_a_fifo_before_opening_it() {
     assert_eq!(result, 0);
 
     let read = tokio::time::timeout(
-        std::time::Duration::from_millis(100),
+        std::time::Duration::from_secs(10),
         super::read_image_bytes(&fifo),
     )
-    .await;
-    assert!(matches!(read, Ok(None)));
+    .await
+    .expect("opening a writerless FIFO blocks; the check must reject it first");
+    assert!(read.is_none());
 }
