@@ -329,6 +329,38 @@ impl AgentRuntime {
             .unwrap_or(Self::Rho)
     }
 
+    /// Whether the runtime ships as a preview: offered like any other, but
+    /// not yet proven against its live service in this release. Where rho
+    /// offers or names the runtime on its own, it says so beside the name
+    /// ([`Self::label`], [`Self::display_label`]).
+    pub fn is_preview(self) -> bool {
+        match self {
+            Self::Devin => true,
+            Self::Rho | Self::ClaudeCli | Self::Antigravity => false,
+        }
+    }
+
+    /// [`Self::as_str`], marked `(preview)` while the runtime is one: how
+    /// rows that name the runtime by its id, such as `/doctor`'s, show it.
+    pub fn label(self) -> Cow<'static, str> {
+        if self.is_preview() {
+            format!("{} (preview)", self.as_str()).into()
+        } else {
+            self.as_str().into()
+        }
+    }
+
+    /// [`Self::display_name`], followed by `preview` while the runtime is
+    /// one: how a person is shown the runtime, or its own agent, where rho
+    /// names it beside what it runs.
+    pub fn display_label(self) -> Cow<'static, str> {
+        if self.is_preview() {
+            format!("{} preview", self.display_name()).into()
+        } else {
+            self.display_name().into()
+        }
+    }
+
     /// The runtime's name for people.
     pub fn display_name(self) -> &'static str {
         match self {

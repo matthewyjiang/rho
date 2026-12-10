@@ -30,7 +30,7 @@ pub(crate) use log_tail::read_log_tail;
 pub(crate) use overrides::{BackgroundWork, BeforeSpawn, CliSessionOverrides};
 #[cfg(all(test, unix))]
 pub(crate) use probe::{run_bounded_command_with_timeout, PROBE_OUTPUT_CAP_BYTES};
-pub(crate) use probe::{run_bounded_probe, BoundedOutput, ProbeError};
+pub(crate) use probe::{run_bounded_probe, run_bounded_probe_in, BoundedOutput, ProbeError};
 pub(crate) use prompt::{CliPrompt, PromptBlock};
 pub(crate) use stderr_tail::StderrTail;
 #[cfg(all(test, unix))]

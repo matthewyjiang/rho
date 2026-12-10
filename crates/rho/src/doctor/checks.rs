@@ -35,7 +35,10 @@ use crate::{
 pub(super) const CLAUDE_AUTH_LABEL: &str = "Claude Code authentication";
 pub(super) const CLAUDE_BINARY_LABEL: &str = "Claude Code binary";
 pub(super) const ANTIGRAVITY_LABEL: &str = "agy";
-pub(super) const DEVIN_LABEL: &str = "devin";
+/// The `/doctor` row's name for Devin, marked while it is a preview.
+pub(super) fn devin_label() -> String {
+    crate::agent::AgentRuntime::Devin.label().into_owned()
+}
 pub(super) const RTK_LABEL: &str = "rtk";
 
 /// One row per signed-in auth mode, plus the active mode so a missing key
@@ -190,16 +193,16 @@ pub(super) fn devin_check(status: &Result<DevinStatus, DevinProbeError>) -> Doct
     let id = DoctorCheckId::Devin;
     match status {
         Err(DevinProbeError::Missing(_)) => {
-            DoctorCheck::new(id, DEVIN_LABEL, DoctorStatus::Info, "not installed")
+            DoctorCheck::new(id, devin_label(), DoctorStatus::Info, "not installed")
         }
-        Err(error) => DoctorCheck::new(id, DEVIN_LABEL, DoctorStatus::Warn, "unavailable")
+        Err(error) => DoctorCheck::new(id, devin_label(), DoctorStatus::Warn, "unavailable")
             .with_hint(error.to_string()),
         Ok(status) if status.signed_in => {
-            DoctorCheck::new(id, DEVIN_LABEL, DoctorStatus::Ok, status.description())
+            DoctorCheck::new(id, devin_label(), DoctorStatus::Ok, status.description())
         }
         Ok(status) => DoctorCheck::new(
             id,
-            DEVIN_LABEL,
+            devin_label(),
             DoctorStatus::Info,
             "not signed in (run devin auth login)",
         )

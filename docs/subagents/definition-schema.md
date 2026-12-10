@@ -41,7 +41,7 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | `id` | string | no | file stem (`name` in `name.md`) | 1-64 chars; lowercase ASCII letters, digits, single hyphens only; no leading/trailing/double hyphen |
 | `description` | string | yes | - | 1-1024 Unicode characters after trim; empty rejected |
-| `runtime` | enum | no | `rho` | `rho` \| `claude-cli` \| `antigravity` \| `devin`. `cursor` was removed in rho 3.10 and is a parse error that names `claude-cli` and `antigravity` |
+| `runtime` | enum | no | `rho` | `rho` \| `claude-cli` \| `antigravity` \| `devin` ([a preview](/subagents/devin)). `cursor` was removed in rho 3.10 and is a parse error that names `claude-cli` and `antigravity` |
 | `prompt` | enum | no | `extend` | `extend` \| `replace`. `replace` requires a non-empty Markdown body. `replace` is rejected on `antigravity` (agy only appends to its system prompt; use `extend`) and on `devin` (Devin takes no system prompt; Rho sends the instructions ahead of the first prompt) |
 | `model-policy` | enum | no | see model rules | Depends on `runtime` (below) |
 | `model` | string | policy-dependent | unset | Non-empty; no whitespace. Rho may use `@alias`. Claude, Antigravity, and Devin reject `@alias`; Claude passes the value as the session `model` option, Antigravity sets it as the session `model` option, Devin sets it as the session `devin_version` option (unset runs Devin's own default) |
