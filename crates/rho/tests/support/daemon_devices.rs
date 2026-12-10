@@ -179,9 +179,10 @@ async fn bridge_pair_prints_the_string_when_this_machine_cannot_reach_its_bridge
 // Owner: CLI process (bridge pair) and the bridge self-check.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bridge_pair_rotates_nothing_for_a_bridge_that_would_refuse_the_token() {
-    // Held bound, so it refuses connections and no one else takes it.
-    let refusing = tokio::net::TcpSocket::new_v4().unwrap();
-    refusing.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    // Port 1 (tcpmux), which nothing serves, so a connection there is
+    // refused. A port held bound without listening is no stand-in: macOS
+    // leaves a connection to it unanswered.
+    let refusing = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
     // Answers anything, as a bridge does.
     let answering = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let answering_at = answering.local_addr().unwrap();
@@ -194,10 +195,7 @@ async fn bridge_pair_rotates_nothing_for_a_bridge_that_would_refuse_the_token() 
             .await;
         }
     });
-    let cases = [
-        ("file", refusing.local_addr().unwrap()),
-        ("os", answering_at),
-    ];
+    let cases = [("file", refusing), ("os", answering_at)];
     for (credential_store, address) in cases {
         let sandbox = Sandbox::new();
         let address = address.to_string();
