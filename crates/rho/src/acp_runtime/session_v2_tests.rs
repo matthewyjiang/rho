@@ -442,6 +442,96 @@ async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
         .any(|request| request["method"] == "session/cancel"));
 }
 
+// Covers: an agent whose cancel ends the turn but not what it started, as
+// Devin's does, gets the turn its policy asks for once the cancelled turn
+// ended: the `idle` the agent reports after its `cancelled` one ends
+// nothing, the run ends with that turn, stopped, and what that turn says
+// is not the run's answer.
+// Owner: ACP v2 run boundary (cancel cleanup).
+#[tokio::test]
+async fn v2_cancel_cleanup_turn_runs_before_the_run_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = request(dir.path(), None);
+    let cancellation = request.cancellation.clone();
+    let mut policy = policy(dir.path(), None);
+    policy.after_cancel = Some("stop what you started");
+    let (client, agent) = Channel::duplex();
+    let (fake, record, mut signals) = ScriptedAgent::new(v2_script(
+        vec![],
+        vec![
+            vec![
+                V2Step::Running,
+                text("sleeping"),
+                V2Step::Hang,
+                state(false, Some(v2::StopReason::EndTurn), &[]),
+                V2Step::Done,
+            ],
+            vec![V2Step::Running, text("stopped"), idle()],
+        ],
+    ));
+    tokio::time::timeout(TEST_BUDGET, async {
+        let cancel = async {
+            while let Some(signal) = signals.recv().await {
+                if signal == super::scripted_agent::Signal::Waiting {
+                    cancellation.cancel();
+                    break;
+                }
+            }
+        };
+        let (client, agent, ()) = tokio::join!(
+            run_on_channel(request, policy, client),
+            fake.run(agent),
+            cancel
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP runtime/agent finished");
+    let (status, events) = read_artifacts(dir.path());
+    let notices = events
+        .iter()
+        .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+        .cloned()
+        .collect::<Vec<_>>();
+    let cleanup = record
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .rfind(|request| request["method"] == "session/prompt")
+        .map(|request| request["params"]["prompt"].clone());
+    assert_eq!(
+        (
+            status.state,
+            status.result,
+            notices,
+            terminal_events(&events)
+        ),
+        (
+            RunState::Stopped,
+            Some("sleeping".to_owned()),
+            vec![AttachmentEvent::Notice(
+                "acp: asked the agent to stop what the cancelled turn started".into()
+            )],
+            vec![AttachmentEvent::Cancelled]
+        )
+    );
+    assert_eq!(
+        (methods(&record), cleanup),
+        (
+            vec![
+                json!(["initialize", 2]),
+                json!(["session/new"]),
+                json!(["session/prompt"]),
+                json!(["session/cancel"]),
+                json!(["session/prompt"]),
+            ],
+            Some(json!([{"type": "text", "text": "stop what you started"}]))
+        )
+    );
+}
+
 // Covers: an agent that answers v1 to rho's v2 `initialize` is started
 // again and runs on v1, so an older agent still works; the process's
 // adapter cache remembers it, so the next run of the same adapter starts on
