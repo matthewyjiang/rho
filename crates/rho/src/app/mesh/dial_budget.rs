@@ -150,21 +150,18 @@ impl fmt::Display for Stalled {
             limit,
             waited,
         } = self;
+        let silent = |unanswered: &str| {
+            format!(
+                "it accepted the connection, then didn't answer {unanswered} within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?}); a firewall on that machine may be dropping what reaches its bridge, as macOS's application firewall does"
+            )
+        };
         match stop {
             DialStop::Connect => write!(
                 formatter,
                 "it took no connection within CONNECT_TIMEOUT ({limit:?}; waited {waited:.1?}); check that the machine is on, awake and on this network"
             ),
-            DialStop::Handshake | DialStop::FirstAnswer => {
-                let unanswered = match stop {
-                    DialStop::Handshake => "the WebSocket handshake",
-                    _ => "the first request",
-                };
-                write!(
-                    formatter,
-                    "it accepted the connection, then didn't answer {unanswered} within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?}); a firewall on that machine may be dropping what reaches its bridge, as macOS's application firewall does"
-                )
-            }
+            DialStop::Handshake => formatter.write_str(&silent("the WebSocket handshake")),
+            DialStop::FirstAnswer => formatter.write_str(&silent("the first request")),
             DialStop::NextAnswer => write!(
                 formatter,
                 "it answered a request, then didn't answer the next within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?})"
@@ -183,6 +180,16 @@ impl fmt::Display for Stalled {
 pub(crate) struct FarBridge {
     client: reqwest::Client,
     budget: DialBudget,
+}
+
+/// Which answer from a bridge a request waits for ([`FarBridge::send`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// The first, as [`DialStop::FirstAnswer`] stops.
+    First,
+    /// One after the bridge answered another, as [`DialStop::NextAnswer`]
+    /// stops.
+    Next,
 }
 
 /// Why [`FarBridge::send`] has no answer.
@@ -219,26 +226,25 @@ impl FarBridge {
         self.client.post(url)
     }
 
-    /// Sends `request`, one of this client's, whose answer is `answer`,
-    /// [`DialStop::FirstAnswer`] or [`DialStop::NextAnswer`]: its answer's
-    /// head. A request that ran out of time without connecting ran out of
+    /// Sends `request`, one of this client's, whose answer is `answer`: its
+    /// answer's head. A request that ran out of time without connecting ran out of
     /// the budget's connect, as the request's own timeout, its answer, is
     /// longer; TLS, for a bridge behind an HTTPS proxy, counts as
     /// connecting.
     pub(crate) async fn send(
         &self,
         request: reqwest::RequestBuilder,
-        answer: DialStop,
+        answer: Answer,
     ) -> Result<reqwest::Response, Unsent> {
         let started = Instant::now();
         request.send().await.map_err(|error| {
             if !error.is_timeout() {
                 return Unsent::Failed(error);
             }
-            let stop = if error.is_connect() {
-                DialStop::Connect
-            } else {
-                answer
+            let stop = match (error.is_connect(), answer) {
+                (true, _) => DialStop::Connect,
+                (false, Answer::First) => DialStop::FirstAnswer,
+                (false, Answer::Next) => DialStop::NextAnswer,
             };
             Unsent::Stalled(Stalled {
                 stop,

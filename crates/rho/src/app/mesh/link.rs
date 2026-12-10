@@ -33,7 +33,6 @@
 use std::fmt;
 
 use anyhow::Context as _;
-
 use reqwest::StatusCode;
 use rho_protocol::{
     BridgeToken, BridgeUrl, CodePairing, DaemonFeature, DaemonId, DaemonIdentity, LinkGrant,
@@ -43,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    dial_budget::{DialBudget, DialStop, FarBridge, Stalled, Unsent},
+    dial_budget::{Answer, DialBudget, FarBridge, Stalled, Unsent},
     store::{DialToken, Linked},
 };
 use crate::app::http_guard::new_secret;
@@ -233,7 +232,7 @@ pub(crate) async fn redeem(
     let name = &pairing.name;
     let answered = post(
         &bridge,
-        DialStop::FirstAnswer,
+        Answer::First,
         &pairing.url.beside(LINK_ENDPOINT),
         /*bearer*/ None,
         &LinkRequest {
@@ -274,7 +273,7 @@ pub(crate) async fn redeem(
     let its_token = mint_token().map_err(LinkFailed::Here)?;
     post(
         &bridge,
-        DialStop::NextAnswer,
+        Answer::Next,
         &pairing.url.beside(LINK_FINISH_ENDPOINT),
         Some(&dial_token),
         &LinkFinishRequest {
@@ -318,7 +317,7 @@ enum PostFailed {
 /// `200`, else why not.
 async fn post(
     bridge: &FarBridge,
-    answer: DialStop,
+    answer: Answer,
     url: &str,
     bearer: Option<&BridgeToken>,
     body: &impl Serialize,

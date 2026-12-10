@@ -37,7 +37,7 @@ use tokio_tungstenite::tungstenite::{
 };
 
 use super::{
-    dial_budget::{DialBudget, DialStop, FarBridge, Stalled, Unsent},
+    dial_budget::{Answer, DialBudget, DialStop, FarBridge, Stalled, Unsent},
     store::DialToken,
 };
 use crate::{
@@ -121,18 +121,19 @@ async fn check_machine(
     let bridge = FarBridge::new(budget)
         .map_err(|error| unreachable(format!("could not make an HTTP client: {error:#}")))?;
     let request = bridge.get(&url.beside(MACHINE_ENDPOINT));
-    let mut response = bridge
-        .send(request, DialStop::FirstAnswer)
-        .await
-        .map_err(|unsent| match unsent {
-            Unsent::Stalled(stalled) => DialFailed::Stalled {
-                at: format!("its bridge at {url}"),
-                stalled,
-            },
-            Unsent::Failed(error) => {
-                unreachable(format!("could not reach its bridge at {url}: {error}"))
-            }
-        })?;
+    let mut response =
+        bridge
+            .send(request, Answer::First)
+            .await
+            .map_err(|unsent| match unsent {
+                Unsent::Stalled(stalled) => DialFailed::Stalled {
+                    at: format!("its bridge at {url}"),
+                    stalled,
+                },
+                Unsent::Failed(error) => {
+                    unreachable(format!("could not reach its bridge at {url}: {error}"))
+                }
+            })?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Err(DialFailed::Outdated { version: None }),
