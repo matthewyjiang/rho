@@ -6,10 +6,15 @@
 //! a link brings its own token.
 //!
 //! It converges, so a client asks every time it links: a bridge setup
-//! installed that answers is left as it is, and one that is stopped is
+//! installed that serves is left as it is, and one that is stopped is
 //! started. What it cannot do alone, as with no overlay address, the port
 //! taken, or a bridge it cannot read, it refuses as a [`ListenRefusal`] a
 //! person can act on; it never replaces a bridge it cannot read.
+//!
+//! Whether the bridge serves it learns from the bridge's record, which a
+//! refused connection overrules (`self_check`): a machine may not reach
+//! its own overlay address at all. When it can't, the answer carries a
+//! note saying so, and the bridge still listens for the machines that can.
 
 use rho_protocol::ListenRefusal;
 
@@ -77,11 +82,10 @@ mod with_service_manager {
     use super::ListenFailed;
     use crate::{
         app::daemon_http::{
-            bridge_store,
+            self_check::{self, Serving, PROBE_TIMEOUT},
             setup::{
                 bridge_service, install, keep_running_after_logout, keyring_warning, plan,
-                service_spec, InstallFailed, Linger, Listen, LISTENING_TIMEOUT, PROBE_INTERVAL,
-                PROBE_TIMEOUT,
+                service_spec, InstallFailed, Linger, Listen,
             },
             setup_overlay::find_overlay,
             setup_service::{self, Installed, NoPairWith, PairWith, Unpairable},
@@ -98,33 +102,47 @@ mod with_service_manager {
         static LISTENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = LISTENING.lock().await;
         let (service, home) = bridge_service()?;
+        // The rho home this daemon serves, whose bridges record themselves
+        // there.
+        let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
         let refused_at = |refusal: fn(String) -> ListenRefusal| {
             ListenFailed::Refused(refusal(service.definition.display().to_string()))
         };
         match Installed::of(&service)?.pair_with() {
             Ok(PairWith { url, listen }) => {
-                // Its overlay's address went, as when Tailscale is down:
-                // nothing here answers there, and starting it would only wait
-                // out PROBE_TIMEOUT.
-                if let Err(error) = std::net::TcpListener::bind(SocketAddr::new(listen.ip(), 0)) {
-                    if error.kind() == std::io::ErrorKind::AddrNotAvailable {
-                        return Err(ListenFailed::Refused(ListenRefusal::AddressGone {
-                            address: listen.ip().to_string(),
-                        }));
-                    }
+                // Its overlay's address went, as when Tailscale is down: no
+                // bridge serves there, and starting it would only wait out
+                // PROBE_TIMEOUT.
+                if self_check::address_gone(listen) {
+                    return Err(ListenFailed::Refused(ListenRefusal::AddressGone {
+                        address: listen.ip().to_string(),
+                    }));
                 }
-                if answers(listen).await {
-                    return bridge_answers(listen)
-                        .map(|()| MeshListenResponse::already(url.to_string()));
+                if let Some(serving) = self_check::serving(&rho_home, listen).await? {
+                    return Ok(already(url, serving));
+                }
+                // Another program took its port, as surely as starting the
+                // bridge would find, but at once.
+                if std::net::TcpListener::bind(listen)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+                {
+                    // A bridge binds before it records itself, so one that
+                    // bound just now may serve by now.
+                    if let Some(serving) = self_check::serving(&rho_home, listen).await? {
+                        return Ok(already(url, serving));
+                    }
+                    return Err(ListenFailed::Refused(ListenRefusal::PortTaken {
+                        address: listen.to_string(),
+                    }));
                 }
                 let starting = service.clone();
                 run_blocking(move || starting.start().map_err(anyhow::Error::from))
                     .await
                     .map_err(not_started)?;
-                once_started(&service, &home, listen, url).await
+                once_started(&service, &home, &rho_home, listen, url).await
             }
             Err(NoPairWith::Unpairable(Unpairable::NotInstalled)) => {
-                install_on_overlay(&service, &home).await
+                install_on_overlay(&service, &home, &rho_home).await
             }
             Err(NoPairWith::Unpairable(Unpairable::ByHand)) => {
                 Err(refused_at(|path| ListenRefusal::SavedByHand { path }))
@@ -147,6 +165,7 @@ mod with_service_manager {
     async fn install_on_overlay(
         service: &ServiceFiles,
         home: &Path,
+        rho_home: &Path,
     ) -> Result<MeshListenResponse, ListenFailed> {
         let overlay = find_overlay()
             .await
@@ -170,20 +189,29 @@ mod with_service_manager {
             })
         })
         .await?;
-        once_started(service, home, plan.listen, plan.url).await
+        once_started(service, home, rho_home, plan.listen, plan.url).await
+    }
+
+    /// The answer for the bridge that is `serving`, reached at `url`, as it
+    /// did before the call: whether this machine reaches it.
+    fn already(url: BridgeUrl, serving: Serving) -> MeshListenResponse {
+        let notes = serving.unreached.map(|unreached| unreached.to_string());
+        MeshListenResponse::already(url.to_string()).with_notes(notes.into_iter().collect())
     }
 
     /// The answer once the service manager started the bridge `service`,
-    /// reached at `url`: when it takes connections on `listen`, with what
-    /// keeps it running.
+    /// reached at `url`: when it serves on `listen`, with what keeps it
+    /// running and whether this machine reaches it.
     async fn once_started(
         service: &ServiceFiles,
         home: &Path,
+        rho_home: &Path,
         listen: SocketAddr,
         url: BridgeUrl,
     ) -> Result<MeshListenResponse, ListenFailed> {
-        started(service, home, listen).await?;
-        let notes = keep_running(service).await?;
+        let serving = started(service, home, rho_home, listen).await?;
+        let mut notes = keep_running(service).await?;
+        notes.extend(serving.unreached.map(|unreached| unreached.to_string()));
         Ok(MeshListenResponse::started(url.to_string()).with_notes(notes))
     }
 
@@ -207,48 +235,23 @@ mod with_service_manager {
         .await
     }
 
-    /// Whether something takes a connection on `listen` now.
-    async fn answers(listen: SocketAddr) -> bool {
-        matches!(
-            tokio::time::timeout(LISTENING_TIMEOUT, tokio::net::TcpStream::connect(listen)).await,
-            Ok(Ok(_))
-        )
-    }
-
-    /// Waits until the bridge `service` started takes connections on
-    /// `listen`, at most [`PROBE_TIMEOUT`].
+    /// Waits until the bridge `service` started serves on `listen`, at
+    /// most [`PROBE_TIMEOUT`].
     async fn started(
         service: &ServiceFiles,
         home: &Path,
+        rho_home: &Path,
         listen: SocketAddr,
-    ) -> Result<(), ListenFailed> {
-        let started = std::time::Instant::now();
-        while started.elapsed() < PROBE_TIMEOUT {
-            if answers(listen).await {
-                return bridge_answers(listen);
-            }
-            tokio::time::sleep(PROBE_INTERVAL).await;
+    ) -> Result<Serving, ListenFailed> {
+        if let Some(serving) = self_check::wait_serving(rho_home, listen).await? {
+            return Ok(serving);
         }
         Err(ListenFailed::Refused(ListenRefusal::NotStarted {
             why: format!(
-                "it took no connection on {listen} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see {}",
+                "it did not serve on {listen} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see {}",
                 setup_service::log_location(service, home)
             ),
         }))
-    }
-
-    /// Whether what took a connection on `listen` is this rho home's
-    /// bridge, which records its store before it listens, and not another
-    /// program on its port.
-    fn bridge_answers(listen: SocketAddr) -> Result<(), ListenFailed> {
-        let paths = crate::daemon::DaemonPaths::of_this_process()?;
-        if bridge_store::runs(&paths.home)? {
-            Ok(())
-        } else {
-            Err(ListenFailed::Refused(ListenRefusal::PortTaken {
-                address: listen.to_string(),
-            }))
-        }
     }
 
     fn not_started(error: impl Into<anyhow::Error>) -> ListenFailed {

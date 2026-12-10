@@ -55,6 +55,8 @@ Error: could not link workstation: no Tailscale or NetBird address found on mac 
 
 The other reasons are another program on the bridge's port, a bridge service file you saved by hand, a bridge set up by a rho before 3.12, which did not record where it listens (run `rho daemon bridge setup` again, with the flags you set it up with), a bridge set up on an address the machine no longer has, as when Tailscale is down or gave it another address, and an OS rho can't run a service on. Rho never replaces a bridge it can't read. A bridge you set up yourself with `rho daemon bridge setup`, on any address, counts as listening.
 
+Whether the bridge listens, rho learns on the machine from the bridge's own record, and from one connection to it, for at most 5 seconds, which only a refusal overrules. Some overlays, such as NetBird on macOS, don't route a machine's own address back to it, so that connection never completes. Then linking and pairing go on, and say on stderr that this machine could not reach its bridge, which other machines may still reach ([This machine can't reach its own bridge](/bridge#own-address)).
+
 ### What linking does
 
 A person's app does the same over the protocol:

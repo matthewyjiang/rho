@@ -34,11 +34,14 @@ use super::{
 /// The credential-store account the daemon keeps pairing codes in.
 const CODES_ACCOUNT: &str = "daemon-pairing-codes";
 
+/// The credential-store account the bridge's tokens are in.
+const TOKENS_ACCOUNT: &str = "daemon-http-tokens";
+
 /// Saves, in the sandbox's home, the bridge's service file as `rho daemon
 /// bridge setup` writes it on this OS, recording that clients reach the
 /// bridge at `url`, listening on `listen`. Neither holds a `-`, which the
 /// record would escape.
-fn install_bridge_record(sandbox: &Sandbox, url: &str, listen: &str) {
+pub(super) fn install_bridge_record(sandbox: &Sandbox, url: &str, listen: &str) {
     let record = format!("rho-bridge-pair {{\"url\":\"{url}\",\"listen\":\"{listen}\"}}");
     let written = "Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.";
     let home = &sandbox.isolated.home;
@@ -57,15 +60,17 @@ fn install_bridge_record(sandbox: &Sandbox, url: &str, listen: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-/// Records, as `rho daemon serve` does as it starts, that the bridge reads
-/// its tokens from the sandbox's file store, with this test standing for
-/// the running bridge.
-fn record_file_bridge(sandbox: &Sandbox) {
+/// Records, as `rho daemon serve` does once it listens on `listening`,
+/// that the bridge reads its tokens from the sandbox's `credential_store`
+/// (`file` or `os`), with this test standing for the running bridge.
+pub(super) fn record_bridge(sandbox: &Sandbox, credential_store: &str, listening: &str) {
+    let state_dir = sandbox.isolated.rho_home().join("daemon");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let pid = std::process::id();
     std::fs::write(
-        sandbox.isolated.rho_home().join("daemon/bridge-store.json"),
+        state_dir.join("bridge-store.json"),
         format!(
-            r#"{{"credential_store":"file","pid":{}}}"#,
-            std::process::id()
+            r#"{{"credential_store":"{credential_store}","pid":{pid},"listening":[{{"pid":{pid},"address":"{listening}"}}]}}"#
         ),
     )
     .unwrap();
@@ -133,6 +138,81 @@ async fn deprecated_bridge_pair_keeps_stdout_to_the_pairing_string() {
     client.request::<Status>(&StatusParams {}).await.unwrap();
 }
 
+// Covers: a bridge that serves, as it recorded, where this machine cannot
+// connect, as NetBird on macOS leaves a machine's own address: `rho daemon
+// bridge pair` still prints the pairing string on stdout, and says on
+// stderr that this machine could not reach the bridge there. A loopback
+// port this test listens on but never answers stands for that address.
+// Owner: CLI process (bridge pair) and the bridge self-check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridge_pair_prints_the_string_when_this_machine_cannot_reach_its_bridge() {
+    let sandbox = Sandbox::new();
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = &silent.local_addr().unwrap().to_string();
+    install_bridge_record(&sandbox, &format!("ws://{address}/ws"), address);
+    record_bridge(&sandbox, "file", address);
+    let mut pair = tokio::process::Command::from(sandbox.rho("fixed"));
+    pair.args(["daemon", "bridge", "pair", "laptop"])
+        .kill_on_drop(true);
+    let paired = tokio::time::timeout(DEADLINE, pair.output())
+        .await
+        .expect("rho daemon bridge pair ends")
+        .unwrap();
+    assert!(paired.status.success(), "{paired:?}");
+    let stdout = String::from_utf8(paired.stdout).unwrap();
+    let Ok(AnyPairing::Token(pairing)) = stdout.trim_end().parse::<AnyPairing>() else {
+        panic!("only a v1 pairing string on stdout, not {stdout:?}");
+    };
+    assert_eq!(pairing.url.as_str(), format!("ws://{address}/ws"));
+    let stderr = String::from_utf8(paired.stderr).unwrap();
+    assert!(
+        stderr.lines().any(|line| line.starts_with(&format!(
+            "this machine could not reach its bridge on {address}: "
+        ))),
+        "{stderr}"
+    );
+}
+
+// Covers: `rho daemon bridge pair` rotates nothing for a bridge that
+// would refuse the new token: one whose record is stale, as a refused
+// connection shows, or one that reads another credential store.
+// Owner: CLI process (bridge pair) and the bridge self-check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridge_pair_rotates_nothing_for_a_bridge_that_would_refuse_the_token() {
+    // Held bound, so it refuses connections and no one else takes it.
+    let refusing = tokio::net::TcpSocket::new_v4().unwrap();
+    refusing.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listening = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let cases = [
+        ("file", refusing.local_addr().unwrap()),
+        ("os", listening.local_addr().unwrap()),
+    ];
+    for (credential_store, address) in cases {
+        let sandbox = Sandbox::new();
+        let address = address.to_string();
+        install_bridge_record(&sandbox, &format!("ws://{address}/ws"), &address);
+        record_bridge(&sandbox, credential_store, &address);
+        let mut pair = tokio::process::Command::from(sandbox.rho("fixed"));
+        pair.args(["daemon", "bridge", "pair", "laptop"])
+            .kill_on_drop(true);
+        let refused = tokio::time::timeout(DEADLINE, pair.output())
+            .await
+            .expect("rho daemon bridge pair ends")
+            .unwrap();
+        let store = FileCredentialStore::with_rho_home(sandbox.isolated.rho_home()).unwrap();
+        assert_eq!(
+            (
+                refused.status.success(),
+                refused.stdout,
+                store.get_secret_fresh(TOKENS_ACCOUNT).unwrap()
+            ),
+            (false, Vec::new(), None),
+            "{credential_store} at {address}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
+}
+
 // Covers: once setup recorded where devices reach the bridge, and the
 // bridge its credential store, a connected frontend, whose hello names
 // `devices`, pairs a device: each pairing answers a v2 string for that
@@ -147,7 +227,7 @@ async fn a_connected_client_pairs_a_device_with_a_one_time_code() {
     assert!(client.daemon_features().contains(&DaemonFeature::Devices));
     let bridge_url = "wss://devbox.example.com/rho/ws";
     install_bridge_record(&sandbox, bridge_url, "127.0.0.1:8766");
-    record_file_bridge(&sandbox);
+    record_bridge(&sandbox, "file", "127.0.0.1:8766");
     let before = unix_now();
     let mut codes = Vec::new();
     for params in [
@@ -190,7 +270,7 @@ async fn a_bad_name_or_an_agent_cannot_pair() {
         "wss://devbox.example.com/rho/ws",
         "127.0.0.1:8766",
     );
-    record_file_bridge(&sandbox);
+    record_bridge(&sandbox, "file", "127.0.0.1:8766");
     let bad_name = client
         .request::<DevicePair>(&DevicePairParams::named("has space"))
         .await
@@ -226,7 +306,7 @@ async fn a_revoke_that_revokes_nothing_writes_nothing() {
         "wss://devbox.example.com/rho/ws",
         "127.0.0.1:8766",
     );
-    record_file_bridge(&sandbox);
+    record_bridge(&sandbox, "file", "127.0.0.1:8766");
     // A pairing, so the store's file exists.
     client
         .request::<DevicePair>(&DevicePairParams::unnamed())
