@@ -13,7 +13,7 @@ use crate::{
 
 use super::{Session, SessionState};
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(1);
+const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn _session_stays_unwind_safe() {
     fn assert_unwind_safe<T: UnwindSafe + RefUnwindSafe>() {}

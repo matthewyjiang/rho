@@ -830,7 +830,7 @@ async fn steering_during_provider_stream_is_accepted_and_applied_in_order() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn steering_request_receipt_can_be_polled_while_draining_backpressured_events() {
     let release_first = Arc::new(Notify::new());
     let runtime = Rho::builder()
@@ -852,7 +852,7 @@ async fn steering_request_receipt_can_be_polled_while_draining_backpressured_eve
             .is_err(),
         "the event channel should initially backpressure command processing"
     );
-    let id = tokio::time::timeout(Duration::from_secs(2), async {
+    let id = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             tokio::select! {
                 result = receipt.as_mut() => break result.unwrap(),

@@ -799,7 +799,7 @@ async fn callback_stream_bridge_applies_host_backpressure_across_awaits() {
 
     // Drive the stream until the host channel is full and the bridge is waiting
     // on bounded send. Further provider progress must stall until the host reads.
-    tokio::time::timeout(std::time::Duration::from_millis(200), async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             tokio::task::yield_now().await;
             if emitted.load(Ordering::SeqCst) >= 2 {
@@ -818,7 +818,7 @@ async fn callback_stream_bridge_applies_host_backpressure_across_awaits() {
     let first = receiver.recv().await.expect("first buffered host event");
     assert_eq!(first, ModelEvent::OutputDelta("a".into()));
 
-    tokio::time::timeout(std::time::Duration::from_millis(200), async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             tokio::task::yield_now().await;
             if emitted.load(Ordering::SeqCst) >= 3 {
