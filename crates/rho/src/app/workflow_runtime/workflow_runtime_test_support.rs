@@ -407,11 +407,11 @@ pub(super) async fn join_within_budget<T: 'static>(
     handle: tokio::task::JoinHandle<T>,
 ) -> T {
     tokio::pin!(handle);
-    tokio::select! {
-        result = &mut handle => result.unwrap_or_else(|error| panic!("{label} task failed: {error}")),
-        // timing-ok: tripwire: fails the test after WORKER_COMPLETION_BUDGET
-        () = tokio::time::sleep(WORKER_COMPLETION_BUDGET) => {
-            handle.abort(); let _ = handle.await;
+    match tokio::time::timeout(WORKER_COMPLETION_BUDGET, &mut handle).await {
+        Ok(result) => result.unwrap_or_else(|error| panic!("{label} task failed: {error}")),
+        Err(_) => {
+            handle.abort();
+            let _ = handle.await;
             panic!("{label} exceeded WORKER_COMPLETION_BUDGET ({WORKER_COMPLETION_BUDGET:?})");
         }
     }

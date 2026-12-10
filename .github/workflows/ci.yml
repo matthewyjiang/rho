@@ -51,8 +51,6 @@ jobs:
         run: python3 scripts/audit_sdk_redaction_tests.py
       - name: Test shell installer release parsing
         run: sh scripts/install_tests.sh
-      - name: Check test timing (check-test-timing)
-        run: python3 scripts/check_test_timing.py
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -85,6 +83,10 @@ jobs:
           cargo check -p rho-agent-tools --no-default-features --features document-pdf --locked
       - name: Check rho without the browser feature
         run: cargo clippy -p rho-coding-agent --no-default-features --features bundled-sqlite --locked -- -D warnings
+      # Last, so a timing hit doesn't hide the steps above; runs even if one failed.
+      - name: Check test timing (check-test-timing)
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check_test_timing.py
 
   # rho-sdk's feature modes, downstream-only fixtures and MSRV tests share
   # one job: each is under a minute, and a job of its own cost a slot under

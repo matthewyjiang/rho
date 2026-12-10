@@ -110,6 +110,7 @@ pub(super) fn wait_for_tail_caret(harness: &mut PtyHarness, tail: &str) -> Resul
         }
         if Instant::now() >= deadline {
             // Report through the harness so failure artifacts are written.
+            // timing-ok: runs after the deadline only to write failure artifacts.
             harness.wait_for_cursor(position, WaitTimeout::millis(0, "settled tail caret"))?;
             return Ok(position);
         }

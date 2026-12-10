@@ -6,7 +6,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.check_test_timing import cfg_test_module_files, check_text, main
+from scripts.check_test_timing import (
+    cfg_test_module_files,
+    check_source,
+    check_text,
+    load_sources,
+    main,
+    own_scope,
+    parse_source,
+    unscanned_tests,
+)
 
 TEST_FILE = "crates/x/src/thing_tests.rs"
 
@@ -23,12 +32,39 @@ class RuleTests(unittest.TestCase):
             ("timing/elapsed-assert", "assert!(Instant::now() < deadline);"),
             ("timing/short-deadline", "timeout(Duration::from_millis(200), rx).await;"),
             ("timing/short-deadline", "Step::WaitQuiet { quiet_for: SETTLE, timeout: T },"),
+            ("timing/short-deadline", "h.wait_for_text(t, WaitTimeout::millis(200, \"x\"));"),
+            ("timing/short-deadline", "WaitTimeout::new(Duration::from_millis(100), \"x\")"),
         ]
         for rule, line in cases:
             with self.subTest(line=line):
                 self.assertEqual(rules(TEST_FILE, f"fn t() {{\n    {line}\n}}\n"), [(rule, 2)])
                 exempt = f"fn t() {{\n    // timing-ok: poll interval of a tripwire helper\n    {line}\n}}\n"
                 self.assertEqual(rules(TEST_FILE, exempt), [])
+
+    def test_a_long_wait_timeout_passes(self) -> None:
+        self.assertEqual(rules(TEST_FILE, "WaitTimeout::millis(5_000, \"x\")\n"), [])
+
+    def test_only_an_assertions_condition_is_read(self) -> None:
+        cases = [
+            ('assert!(done, "took {:?}", t.elapsed());\n', []),
+            ('assert_eq!(a, b, "took {:?}", t.elapsed());\n', []),
+            ('assert_eq!(t.elapsed(), IDLE, "idle");\n', [("timing/elapsed-assert", 1)]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(rules(TEST_FILE, source), expected)
+
+    def test_method_sleeps_and_timer_imports_are_not_real_sleeps(self) -> None:
+        source = "use async_io::Timer;\nfn t() {\n    clock.sleep(D);\n}\n"
+        self.assertEqual(rules(TEST_FILE, source), [])
+
+    def test_a_paused_clock_test_may_sleep_and_assert_elapsed(self) -> None:
+        body = "async fn t() {\n    tokio::time::sleep(D).await;\n    assert_eq!(s.elapsed(), D);\n}\n"
+        self.assertEqual(rules(TEST_FILE, "#[tokio::test(start_paused = true)]\n" + body), [])
+        self.assertEqual(
+            rules(TEST_FILE, "#[tokio::test]\n" + body),
+            [("timing/sleep", 3), ("timing/elapsed-assert", 4)],
+        )
 
     def test_a_marker_without_a_reason_is_an_error_and_exempts_nothing(self) -> None:
         source = "fn t() {\n    thread::sleep(D); // timing-ok:\n}\n"
@@ -79,6 +115,10 @@ class RuleTests(unittest.TestCase):
 
 
 class MarkerPlacementTests(unittest.TestCase):
+    def test_a_marker_needs_its_colon(self) -> None:
+        source = "fn t() {\n    // timing-ok markers are explained elsewhere\n    thread::sleep(D);\n}\n"
+        self.assertEqual(rules(TEST_FILE, source), [("timing/sleep", 3)])
+
     def test_a_marker_above_exempts_only_from_a_comment_only_line(self) -> None:
         source = "fn t() {\n    a(); // timing-ok: a reason\n    thread::sleep(D);\n}\n"
         self.assertEqual(rules(TEST_FILE, source), [("timing/sleep", 3)])
@@ -169,6 +209,52 @@ class ScopeTests(unittest.TestCase):
             "impl C {\n    fn run(&self) { std::thread::sleep(BACKOFF); }\n}\n"
         )
         self.assertEqual(rules("crates/x/src/thing.rs", source), [])
+
+    def test_a_bodiless_gated_declaration_leaves_the_next_item_out_of_scope(self) -> None:
+        product = "fn product() {\n    thread::sleep(BACKOFF);\n}\n"
+        cases = [
+            "trait T {\n    #[cfg(test)]\n    fn applies(&self) -> u8;\n}\n",
+            "extern \"C\" {\n    #[cfg(test)]\n    fn f();\n}\n",
+            "struct S(\n    #[cfg(test)] fn(u8) -> u8,\n);\n",
+        ]
+        for prefix in cases:
+            with self.subTest(prefix=prefix):
+                self.assertEqual(rules("crates/x/src/thing.rs", prefix + product), [])
+
+    def test_a_gated_macro_body_is_scanned(self) -> None:
+        source = "#[cfg(test)]\nmacro_rules! wait {\n    () => { thread::sleep(D) };\n}\n"
+        self.assertEqual(rules("crates/x/src/thing.rs", source), [("timing/sleep", 3)])
+
+    def test_an_inner_cfg_test_makes_the_whole_file_test_code(self) -> None:
+        source = "//! Helpers.\n#![cfg(test)]\nfn t() { thread::sleep(D); }\n"
+        self.assertEqual(rules("crates/x/src/thing.rs", source), [("timing/sleep", 3)])
+
+    def test_a_test_attribute_outside_the_scope_fails(self) -> None:
+        source = parse_source("crates/x/src/a.rs", "fn p() {}\n#[test]\nfn t() {}\n")
+        source.scope = own_scope(source)
+        self.assertEqual(unscanned_tests({source.path: source}), ["crates/x/src/a.rs:2"])
+
+    def test_module_files_follow_test_scope_within_the_crate(self) -> None:
+        sleep = "fn f() { thread::sleep(D); }\n"
+        files = {
+            "crates/a/src/lib.rs": (
+                "#[cfg(test)]\nmod t;\n#[path = \"both.rs\"]\nmod both;\n"
+                "#[cfg(test)]\n#[path = \"both.rs\"]\nmod both_again;\n"
+            ),
+            "crates/a/src/t.rs": "mod inner;\n#[path = \"../../b/src/other.rs\"]\nmod other;\n" + sleep,
+            "crates/a/src/t/inner.rs": sleep,
+            "crates/a/src/both.rs": sleep,
+            "crates/b/src/other.rs": sleep,
+        }
+        with tempfile.TemporaryDirectory(prefix="rho-td-") as root:
+            for name, text in files.items():
+                (Path(root) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(root) / name).write_text(text)
+            sources = load_sources(list(files), Path(root))
+        flagged = sorted(
+            path for path, source in sources.items() if check_source(source, source.scope)
+        )
+        self.assertEqual(flagged, ["crates/a/src/t.rs", "crates/a/src/t/inner.rs"])
 
     def test_a_gated_fn_is_scanned_and_the_module_after_it_too(self) -> None:
         source = (
