@@ -3,7 +3,7 @@ use agent_client_protocol::v1::schema::{
 };
 use pretty_assertions::assert_eq;
 
-use super::{check, chosen_by_people, RuntimeOptionError, RuntimeOptions};
+use super::{check, person_options, RuntimeOptionError, RuntimeOptions};
 use crate::agent::AgentRuntime;
 
 fn select(id: &str, current: &str, values: &[&str]) -> SessionConfigOption {
@@ -139,11 +139,19 @@ fn a_person_chooses_every_option_but_devins_hidden_ones() {
         select("devin_version", "d", &["d"]),
     ];
     let listed = |runtime| {
-        chosen_by_people(runtime, &offered)
+        person_options(runtime, &offered)
             .map(|option| option.id)
             .collect::<Vec<_>>()
     };
     let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    // Every settable option: all but the runtime's model.
+    let every = ids(&[
+        "org_id",
+        "repos",
+        "platform",
+        "added_later",
+        "devin_version",
+    ]);
 
     assert_eq!(
         [
@@ -153,23 +161,6 @@ fn a_person_chooses_every_option_but_devins_hidden_ones() {
             AgentRuntime::Devin,
         ]
         .map(listed),
-        [
-            Vec::new(),
-            ids(&[
-                "org_id",
-                "repos",
-                "platform",
-                "added_later",
-                "devin_version"
-            ]),
-            ids(&[
-                "org_id",
-                "repos",
-                "platform",
-                "added_later",
-                "devin_version"
-            ]),
-            ids(&["platform"]),
-        ]
+        [Vec::new(), every.clone(), every, ids(&["platform"]),]
     );
 }

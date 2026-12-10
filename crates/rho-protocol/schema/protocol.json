@@ -4633,7 +4633,7 @@
         },
         {
           "const": "runtime_options",
-          "description": "It opens a session of another runtime than rho's with the options\n[`super::SessionNewQuery::runtime_options`] names, takes\n[`super::SessionChange::RuntimeOptions`], sends\n[`super::SessionEvent::RuntimeOptions`], and lists the options each\nruntime offers in [`super::RuntimeInfo::options`]. An earlier daemon\nignores the field, opening the session on the agent's defaults, so a\nclient sends it only to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.\n\nA daemon of an earlier minor ignores the field, so a client tells\none that takes it by this name until then.",
+          "description": "It opens a session of another runtime than rho's with the options\n[`super::SessionNewQuery::runtime_options`] names, takes\n[`super::SessionChange::RuntimeOptions`], sends\n[`super::SessionEvent::RuntimeOptions`], and lists each runtime's\noptions in [`super::RuntimeInfo::options`]. An earlier daemon\nignores the field, opening the session on the agent's defaults, so a\nclient sends it only to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.\n\nA daemon of an earlier minor ignores the field, so a client tells\none that takes it by this name until then.",
           "type": "string"
         },
         {
@@ -4644,6 +4644,11 @@
         {
           "const": "join_once",
           "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. A machine asks a linked\nmachine to mint only once that machine's link hello names this; an\nearlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "person_runtime_options",
+          "description": "Its [`super::RuntimeInfo::options`] list only the options a person\nchooses, such as Devin's `platform`; a session may still name the\nagent's others in its runtime options. An\nearlier daemon lists every option the agent offers, so a client\nshows the options as choices only from a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PersonRuntimeOptions feature gate; every daemon lists only the options a person chooses.\n\nA daemon of an earlier minor lists every option, so a client tells\none that lists only a person's by this name until then.",
           "type": "string"
         },
         {
@@ -15991,7 +15996,7 @@
               "type": "null"
             }
           ],
-          "description": "The options a session on it may open with\n([`super::SessionNewQuery::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
+          "description": "The options a person chooses for a session on it\n([`super::SessionNewQuery::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still\nname the agent's others. A daemon that\ndoes not name [`super::DaemonFeature::PersonRuntimeOptions`] lists\nevery option its agent offered. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
         },
         "runtime": {
           "$ref": "#/$defs/AgentRuntime"
@@ -17502,7 +17507,7 @@
           "type": "object"
         },
         {
-          "description": "Replace the options the session's runtime's agent opens it with, as\n[`super::SessionNewQuery::runtime_options`] sets them: `options`\nbecomes the whole set, so an empty one leaves every option at the\nagent's default. It is refused, as\n[`crate::ErrorCode::InvalidParams`], as that field's options are. A\nsession takes it only until a turn's prompt first reaches its agent,\nwhich opens the agent's session on them (a turn that fails before,\nas on a value the agent does not take, leaves them to change):\nafter that, and on rho's own loop, it is\n[`crate::ErrorCode::EngineUnsupported`] for\n[`super::SessionCapability::RuntimeOptions`], whose reason names the\noptions. Clients see the session's options as\n[`super::SessionEvent::RuntimeOptions`].",
+          "description": "Replace the options the session's runtime's agent opens it with, as\n[`super::SessionNewQuery::runtime_options`] sets them: `options`\nbecomes the whole set, so an empty one leaves every option at the\nagent's default, and a client that changes one option sends the\nothers the session has ([`super::SessionEvent::RuntimeOptions`]),\nalso those [`super::RuntimeInfo::options`] does not list. It is\nrefused, as\n[`crate::ErrorCode::InvalidParams`], as that field's options are. A\nsession takes it only until a turn's prompt first reaches its agent,\nwhich opens the agent's session on them (a turn that fails before,\nas on a value the agent does not take, leaves them to change):\nafter that, and on rho's own loop, it is\n[`crate::ErrorCode::EngineUnsupported`] for\n[`super::SessionCapability::RuntimeOptions`], whose reason names the\noptions. Clients see the session's options as\n[`super::SessionEvent::RuntimeOptions`].",
           "properties": {
             "kind": {
               "const": "runtime_options",

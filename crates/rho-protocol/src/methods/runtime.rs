@@ -89,8 +89,8 @@ pub struct RuntimeInfo {
     pub models: RuntimeModels,
     /// The options a person chooses for a session on it
     /// ([`super::SessionNewQuery::runtime_options`]), as its agent offered
-    /// them to the last new session rho opened on it; rho sets or leaves
-    /// the agent's others, which a session may still name. A daemon that
+    /// them to the last new session rho opened on it; a session may still
+    /// name the agent's others. A daemon that
     /// does not name [`super::DaemonFeature::PersonRuntimeOptions`] lists
     /// every option its agent offered. Absent for rho's own
     /// loop, which takes none, and for a runtime no session has shown them

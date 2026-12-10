@@ -543,8 +543,8 @@ async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn()
             )),
             JobState::Completed,
             vec![runtime_options(&[("persona_slug", "dana"), ("platform", "macos")])],
-            ["persona_slug", "platform"].repeat(2).into_iter().map(serde_json::Value::from).collect::<Vec<_>>(),
-            ["dana", "macos"].repeat(2).into_iter().map(serde_json::Value::from).collect::<Vec<_>>(),
+            ["persona_slug", "platform", "persona_slug", "platform"].map(serde_json::Value::from).to_vec(),
+            ["dana", "macos", "dana", "macos"].map(serde_json::Value::from).to_vec(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

@@ -500,8 +500,8 @@ pub enum DaemonFeature {
     /// It opens a session of another runtime than rho's with the options
     /// [`super::SessionNewQuery::runtime_options`] names, takes
     /// [`super::SessionChange::RuntimeOptions`], sends
-    /// [`super::SessionEvent::RuntimeOptions`], and lists the options each
-    /// runtime offers in [`super::RuntimeInfo::options`]. An earlier daemon
+    /// [`super::SessionEvent::RuntimeOptions`], and lists each runtime's
+    /// options in [`super::RuntimeInfo::options`]. An earlier daemon
     /// ignores the field, opening the session on the agent's defaults, so a
     /// client sends it only to a daemon that names this.
     ///
@@ -542,8 +542,8 @@ pub enum DaemonFeature {
     /// and a linked machine tell one that does by this name until then.
     JoinOnce,
     /// Its [`super::RuntimeInfo::options`] list only the options a person
-    /// chooses, such as Devin's `platform`; rho sets or leaves the agent's
-    /// others, which a session may still name in its runtime options. An
+    /// chooses, such as Devin's `platform`; a session may still name the
+    /// agent's others in its runtime options. An
     /// earlier daemon lists every option the agent offers, so a client
     /// shows the options as choices only from a daemon that names this.
     ///

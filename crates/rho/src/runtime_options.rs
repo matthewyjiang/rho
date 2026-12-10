@@ -103,7 +103,7 @@ pub(crate) fn settable(
 /// chooses, which `rho/runtime/list` lists: all of them for Claude Code and
 /// Antigravity, and Devin's [`crate::devin_runtime::models::PERSON_OPTIONS`].
 /// A session may still name any settable one ([`check`]).
-pub(crate) fn chosen_by_people(
+pub(crate) fn person_options(
     runtime: AgentRuntime,
     offered: &[SessionConfigOption],
 ) -> impl Iterator<Item = SelectOption> + '_ {

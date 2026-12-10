@@ -282,7 +282,10 @@ pub enum SessionChange {
     /// Replace the options the session's runtime's agent opens it with, as
     /// [`super::SessionNewQuery::runtime_options`] sets them: `options`
     /// becomes the whole set, so an empty one leaves every option at the
-    /// agent's default. It is refused, as
+    /// agent's default, and a client that changes one option sends the
+    /// others the session has ([`super::SessionEvent::RuntimeOptions`]),
+    /// also those [`super::RuntimeInfo::options`] does not list. It is
+    /// refused, as
     /// [`crate::ErrorCode::InvalidParams`], as that field's options are. A
     /// session takes it only until a turn's prompt first reaches its agent,
     /// which opens the agent's session on them (a turn that fails before,

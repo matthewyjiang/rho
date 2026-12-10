@@ -11,9 +11,9 @@
 //! ones its last new session offered, by a run alone
 //! ([`crate::devin_runtime::models`]).
 //!
-//! The options a session on each opens with ([`crate::runtime_options`])
-//! are likewise the ones its agent offered its last new session, by any
-//! run, unlisted before one.
+//! The options it lists for each ([`crate::runtime_options`]) are the ones
+//! a person chooses among those its agent offered its last new session, by
+//! any run, unlisted before one; a session may name any its agent offers.
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
@@ -149,7 +149,7 @@ fn last_seen_models(
 /// before any session showed them.
 fn options(runtime: AgentRuntime) -> Option<wire::SeenRuntimeOptions> {
     let seen = last_seen_options(runtime)?;
-    let options = crate::runtime_options::chosen_by_people(runtime, &seen.options)
+    let options = crate::runtime_options::person_options(runtime, &seen.options)
         .map(|option| {
             let values = option
                 .values
