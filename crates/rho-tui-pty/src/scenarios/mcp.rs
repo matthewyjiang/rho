@@ -125,13 +125,16 @@ const MCP_RELOAD_STEPS: &[Step] = &[
     },
     Step::Phase("reload"),
     Step::SubmitText("/mcp reload"),
+    // The inventory reopens on where the servers ended up, over the
+    // transcript row that says what the reload did.
+    Step::WaitText {
+        text: "1 problem",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
     // The failed server restarts; the disabled one stays off.
     Step::WaitText {
         text: "reloaded MCP servers: started broken",
-        timeout: SETTLE,
-    },
-    Step::WaitText {
-        text: "1 problem",
         timeout: SETTLE,
     },
     Step::ExitCommand,

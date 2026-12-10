@@ -419,6 +419,14 @@ fn mcp_hold_take_back_returns_the_prompt() {
     assert_pass("mcp_hold_take_back");
 }
 
+// Covers: `/mcp reload` restarts the failed server, leaves the disabled one
+// off, reopens the inventory, and says what it started.
+// Owner: interactive TUI as a daemon client (#2105)
+#[test]
+fn mcp_reload_restarts_a_failed_server() {
+    assert_pass("mcp_reload");
+}
+
 // Covers: a resource picked from `@` reaches the model as an attachment,
 // and an MCP prompt command's argument completes from its server. Both come
 // from the daemon session's servers: a TUI that reads only servers of its

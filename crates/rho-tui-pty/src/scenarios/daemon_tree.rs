@@ -20,10 +20,11 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-// Covers: `/tree` lists the daemon session's turns from its file; restoring
-// the first one makes the daemon continue from it, so the screen replays
-// the conversation without the second turn, the next prompt is answered on
-// that branch, and a TUI that reopens the session shows the branch too.
+// Covers: `/tree` lists the daemon session's turns from its file in a
+// list-only popup; restoring the first one makes the daemon continue from
+// it, so the screen replays the conversation without the second turn, the
+// next prompt is answered on that branch, the tree still lists the turn left
+// behind, and a TUI that reopens the session shows the branch too.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
@@ -51,6 +52,8 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("restore_the_first_turn");
         harness.submit_text("/tree")?;
         harness.wait_for_text("Conversation tree", SETTLE)?;
+        harness.wait_for_text("hello first", SETTLE)?;
+        assert_list_only_popup(&harness)?;
         // The picker opens on the active turn, the second.
         harness.inject_key(&Key::Up)?;
         harness.inject_key(&Key::Enter)?;
@@ -67,6 +70,14 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             "the restored conversation still shows the turn left behind:\n{}",
             harness.screen().debug_dump()
         );
+
+        harness.set_phase("tree_keeps_the_turn_left_behind");
+        harness.submit_text("/tree")?;
+        harness.wait_for_text("hello second", SETTLE)?;
+        harness.wait_for_text("hello third", SETTLE)?;
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text_gone("Conversation tree", SETTLE)?;
+
         let (session_id, _) = config::find_latest_session(&home)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the session exited with code {code}");
@@ -99,4 +110,21 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         timing: harness.timing().clone(),
         artifact_dir: runner.artifact_root.clone(),
     })
+}
+
+/// The tree opens as a navigation list alone: no details pane beside it, and
+/// a footer naming its keys.
+fn assert_list_only_popup(harness: &PtyHarness) -> Result<()> {
+    let screen = harness.screen();
+    ensure!(
+        screen.contains_text(" TREE")
+            && !screen.contains_text(" DETAILS")
+            // A side-by-side layout joins its divider to the frame with `┬`.
+            && !screen.contains_text("┬")
+            && screen.contains_text("Enter restore")
+            && screen.contains_text("PgUp/PgDn"),
+        "the tree popup is not a list with its keys:\n{}",
+        screen.debug_dump()
+    );
+    Ok(())
 }
