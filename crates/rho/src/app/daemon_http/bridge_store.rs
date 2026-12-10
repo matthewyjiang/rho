@@ -97,7 +97,7 @@ impl Recorded {
             .iter()
             .find(|listener| listener.address == address && process_runs(listener.pid))
             .map(|listener| listener.pid)
-            .or(self.earlier.filter(|pid| process_runs(*pid)))
+            .or_else(|| self.earlier.filter(|pid| process_runs(*pid)))
     }
 }
 

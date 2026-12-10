@@ -11,10 +11,11 @@
 //! taken, or a bridge it cannot read, it refuses as a [`ListenRefusal`] a
 //! person can act on; it never replaces a bridge it cannot read.
 //!
-//! Whether the bridge serves it learns from the bridge's record, which only
-//! a stale one's refused connection or free port overrules (`self_check`):
-//! a machine may not reach its own overlay address at all. When it can't, the answer carries a
-//! note saying so, and the bridge still listens for the machines that can.
+//! Whether the bridge serves it learns from the bridge's record, which a
+//! refused connection or a free port overrules as stale (`self_check`): a
+//! machine may not reach its own overlay address at all. When it can't,
+//! the answer carries a note saying so, and the bridge still listens for
+//! the machines that can.
 
 use rho_protocol::ListenRefusal;
 

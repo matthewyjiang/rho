@@ -633,7 +633,7 @@ async fn a_paired_device_is_listed_until_unpaired() {
 // Owner: the machines CLI and daemon mesh listen, through a real daemon.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pairing_prints_the_string_when_this_machine_cannot_reach_its_bridge() {
-    let mac = Machine::start("mac").await;
+    let mac = Machine::start("mac", &[]).await;
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = &silent.local_addr().unwrap().to_string();
     install_bridge_record(&mac.sandbox, &format!("ws://{address}/ws"), address);

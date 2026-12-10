@@ -18,7 +18,7 @@ use std::{net::SocketAddr, path::Path, time::Duration};
 
 use rho_providers::credentials::CredentialStoreBackend;
 
-use super::bridge_store;
+use super::{bridge_store, peer::MACHINE_ENDPOINT};
 
 /// How long setup waits for the bridge it started to serve.
 //
@@ -78,7 +78,7 @@ pub(super) async fn check(rho_home: &Path, listen: SocketAddr) -> anyhow::Result
         return Ok(Check::AddressGone);
     }
     let Some((pid, backend)) = bridge_store::running_on(rho_home)?
-        .and_then(|bridges| Some((bridges.serving(listen)?, bridges.backend)))
+        .and_then(|bridges| bridges.serving(listen).map(|pid| (pid, bridges.backend)))
     else {
         return Ok(Check::NotServing);
     };
@@ -112,8 +112,10 @@ async fn ask(listen: SocketAddr) -> std::io::Result<()> {
     let mut stream = tokio::net::TcpStream::connect(listen).await?;
     stream
         .write_all(
-            format!("GET /machine HTTP/1.1\r\nHost: {listen}\r\nConnection: close\r\n\r\n")
-                .as_bytes(),
+            format!(
+                "GET {MACHINE_ENDPOINT} HTTP/1.1\r\nHost: {listen}\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
         )
         .await?;
     match stream.read(&mut [0; 1]).await? {
