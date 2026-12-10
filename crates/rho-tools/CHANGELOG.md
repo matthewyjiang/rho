@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.17.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.16.0...rho-agent-tools-v2.17.0) (2026-12-10)
+
+
+### Features
+
+* **daemon:** let a linked machine start sessions without a session ([#2433](https://github.com/matthewyjiang/rho/issues/2433)) ([259e0d7](https://github.com/matthewyjiang/rho/commit/259e0d71426cf758525cf98eda9d7bab890190c0))
+
 ## [2.16.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.15.0...rho-agent-tools-v2.16.0) (2026-12-09)
 
 

@@ -1,5 +1,41 @@
 # Changelog
 
+## [3.18.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.17.0...rho-coding-agent-v3.18.0) (2026-12-10)
+
+
+### Features
+
+* **daemon:** count every MCP server's sessions in one daemon table ([#2434](https://github.com/matthewyjiang/rho/issues/2434)) ([c73ae07](https://github.com/matthewyjiang/rho/commit/c73ae07423fc227e7517e3d9123656c87f365185))
+* **daemon:** let a linked machine start sessions without a session ([#2433](https://github.com/matthewyjiang/rho/issues/2433)) ([259e0d7](https://github.com/matthewyjiang/rho/commit/259e0d71426cf758525cf98eda9d7bab890190c0))
+* **daemon:** say when the macOS firewall blocks the bridge ([#2438](https://github.com/matthewyjiang/rho/issues/2438)) ([4caf002](https://github.com/matthewyjiang/rho/commit/4caf0020eaecf69439acfb69a386347ad3abd5a2))
+* **devin:** cancel cleanup and between-turn questions ([#2451](https://github.com/matthewyjiang/rho/issues/2451)) ([7614ac8](https://github.com/matthewyjiang/rho/commit/7614ac87b3ee8dc9ad94a66b7215cf98b9e89a63))
+* **devin:** hand a Rho session off to Devin ([#2464](https://github.com/matthewyjiang/rho/issues/2464)) ([ef957a5](https://github.com/matthewyjiang/rho/commit/ef957a5a02652e6ce70f2eb6c46f82e87346f283))
+* **devin:** mark the Devin runtime as a preview ([#2461](https://github.com/matthewyjiang/rho/issues/2461)) ([696ceb7](https://github.com/matthewyjiang/rho/commit/696ceb7f531b73ffab64f73031446b3a7f02f977))
+* **devin:** refuse turns on an unpushed worktree ([#2446](https://github.com/matthewyjiang/rho/issues/2446)) ([26978ad](https://github.com/matthewyjiang/rho/commit/26978ad51eee61e25c80383fa46147703358c677))
+* **devin:** run sessions on Devin Cloud over ACP v2 ([#2439](https://github.com/matthewyjiang/rho/issues/2439)) ([e6619d2](https://github.com/matthewyjiang/rho/commit/e6619d28e0b2b4f35bee7be61e168f62f5cd467f))
+* **devin:** sign in with /login devin and rho login devin ([#2462](https://github.com/matthewyjiang/rho/issues/2462)) ([17d4a9b](https://github.com/matthewyjiang/rho/commit/17d4a9b24cafd61951aaa5f32215086638e0eff7))
+* **mcp:** reach linked machines ([#2460](https://github.com/matthewyjiang/rho/issues/2460)) ([4217110](https://github.com/matthewyjiang/rho/commit/42171104c4680826e06fe3055dd3634439f6411e))
+* **mcp:** report the server to its daemon ([#2473](https://github.com/matthewyjiang/rho/issues/2473)) ([958fc2f](https://github.com/matthewyjiang/rho/commit/958fc2f12155d01d23ee97744d615d9a1f6c5bdf))
+* **protocol:** let a person choose the reasoning level of the sessions a session starts ([#2457](https://github.com/matthewyjiang/rho/issues/2457)) ([b27c8b3](https://github.com/matthewyjiang/rho/commit/b27c8b3acae5c747de1af08bedfdb29beeb1ef7f))
+* **protocol:** list each model's reasoning levels ([#2454](https://github.com/matthewyjiang/rho/issues/2454)) ([a5481f2](https://github.com/matthewyjiang/rho/commit/a5481f27ab7f30848a648c5ccf7d6af4647d1ed7))
+* **runtime:** set an external agent's session options from definitions, sessions and the protocol ([#2452](https://github.com/matthewyjiang/rho/issues/2452)) ([9608fae](https://github.com/matthewyjiang/rho/commit/9608faeb77b648c2f420d7051ce78f54776f2483))
+* **tui:** confirm before a model switch hands off ([#2443](https://github.com/matthewyjiang/rho/issues/2443)) ([d75a4c8](https://github.com/matthewyjiang/rho/commit/d75a4c866974c55749272cc337954ac098f1cd2f))
+
+
+### Bug Fixes
+
+* **daemon:** bound every dial on the link path and name what timed out ([#2441](https://github.com/matthewyjiang/rho/issues/2441)) ([f85e952](https://github.com/matthewyjiang/rho/commit/f85e952e44f848ea2a97f533159a020af44ffcfd))
+* **daemon:** check the bridge without reaching this machine's own overlay address ([#2440](https://github.com/matthewyjiang/rho/issues/2440)) ([5b0739f](https://github.com/matthewyjiang/rho/commit/5b0739fcbcff82d731a753e2c08f324d3c5666d6))
+* **mesh:** close a link's session routes when its teardown aborts them ([#2472](https://github.com/matthewyjiang/rho/issues/2472)) ([9ab7b00](https://github.com/matthewyjiang/rho/commit/9ab7b001b64f93955e52721580a1eb04e9381a79))
+* **runtime:** let an option value the cache hasn't seen reach the turn's check ([#2455](https://github.com/matthewyjiang/rho/issues/2455)) ([d52b41a](https://github.com/matthewyjiang/rho/commit/d52b41ac0d0d5fff961d6b7b491da9a9cf15225c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.11.0 to 3.12.0
+
 ## [3.17.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.16.0...rho-coding-agent-v3.17.0) (2026-12-09)
 
 

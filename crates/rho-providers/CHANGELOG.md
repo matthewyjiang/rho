@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.12.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.11.0...rho-providers-v3.12.0) (2026-12-10)
+
+
+### Features
+
+* **devin:** run sessions on Devin Cloud over ACP v2 ([#2439](https://github.com/matthewyjiang/rho/issues/2439)) ([e6619d2](https://github.com/matthewyjiang/rho/commit/e6619d28e0b2b4f35bee7be61e168f62f5cd467f))
+
 ## [3.11.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.10.0...rho-providers-v3.11.0) (2026-12-09)
 
 
