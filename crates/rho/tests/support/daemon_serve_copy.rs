@@ -86,6 +86,7 @@ impl Drop for Serving {
         super::kill(self.pid);
         let started = std::time::Instant::now();
         while fs::remove_dir_all(&self.copies).is_err() && started.elapsed() < DEADLINE {
+            // timing-ok: poll interval of a DEADLINE tripwire loop in Drop cleanup
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }

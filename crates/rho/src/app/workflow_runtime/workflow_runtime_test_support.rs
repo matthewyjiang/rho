@@ -404,13 +404,13 @@ pub(super) async fn within_budget<T>(
 /// Abort on timeout so detached tasks cannot retain run/checkout locks after failure.
 pub(super) async fn join_within_budget<T: 'static>(
     label: &str,
-    handle: tokio::task::JoinHandle<T>,
+    mut handle: tokio::task::JoinHandle<T>,
 ) -> T {
-    tokio::pin!(handle);
-    tokio::select! {
-        result = &mut handle => result.unwrap_or_else(|error| panic!("{label} task failed: {error}")),
-        () = tokio::time::sleep(WORKER_COMPLETION_BUDGET) => {
-            handle.abort(); let _ = handle.await;
+    match tokio::time::timeout(WORKER_COMPLETION_BUDGET, &mut handle).await {
+        Ok(result) => result.unwrap_or_else(|error| panic!("{label} task failed: {error}")),
+        Err(_) => {
+            handle.abort();
+            let _ = handle.await;
             panic!("{label} exceeded WORKER_COMPLETION_BUDGET ({WORKER_COMPLETION_BUDGET:?})");
         }
     }

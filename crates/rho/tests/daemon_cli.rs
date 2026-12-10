@@ -672,6 +672,7 @@ fn a_killed_test_leaves_no_daemon_running() {
     while !free() && started.elapsed() < sessions::DEADLINE {
         // The interval the harness polls the same lock at
         // (`DAEMON_POLL_INTERVAL` in `rho-tui-pty`).
+        // timing-ok: poll interval of a DEADLINE tripwire loop
         std::thread::sleep(Duration::from_millis(10));
     }
 
