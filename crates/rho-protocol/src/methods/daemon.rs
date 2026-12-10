@@ -472,6 +472,19 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the field, so a machine tells
     /// one that takes it by this name until then.
     MachineStarter,
+    /// It serves [`super::SESSION_CONTROL_ACT`] on its own socket: it runs
+    /// a session-control call for a front end outside any session, as
+    /// `rho mcp serve`, which sends it every call. An earlier daemon
+    /// answers the method with [`crate::ErrorCode::MethodNotFound`], so a
+    /// front end that needs it asks for the daemon to be restarted.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the ControlAct feature gate; every daemon serves rho/session_control/act.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a front
+    /// end tells one that does by this name until then.
+    ControlAct,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

@@ -63,11 +63,11 @@ pub(super) enum Via {
 }
 
 impl Via {
-    /// The observation of a session of `reached`, as this core reaches its
-    /// own daemon with `reach`.
-    pub(super) fn of(reached: &Reached<'_>, reach: Reach) -> Self {
+    /// The observation of a session of `reached`; this machine's daemon
+    /// only while it runs, as the core reaches it.
+    pub(super) fn of(reached: &Reached<'_>) -> Self {
         match reached {
-            Reached::Local(_) => Self::Own(Connect::Reach(reach)),
+            Reached::Local(_) => Self::Own(Connect::Reach(Reach::Running)),
             Reached::Peer { machine, link, .. } => Self::Link {
                 machine: machine.name.clone(),
                 link: link.clone(),
@@ -283,6 +283,14 @@ impl NewsKey {
 }
 
 impl Follow {
+    /// Follows this machine's `session` from its start, on a connection of
+    /// its own reaching the daemon as `connect` says, as a front end that
+    /// follows a session beyond one `wait` does once it checked its caller
+    /// may `wait` for it.
+    pub(crate) async fn start(session: &SessionId, connect: Connect) -> Result<Self, ControlError> {
+        Self::open(Via::Own(connect), session.clone(), None).await
+    }
+
     /// Observes `session` from `after` and reads the replay, so
     /// [`Self::now`] says where the session is.
     pub(super) async fn open(

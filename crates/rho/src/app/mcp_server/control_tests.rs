@@ -1,0 +1,49 @@
+use std::collections::BTreeSet;
+
+use rho_protocol::{BuildId, Client, ClientEnvironment, ClientHello, ClientInfo, DaemonInfo};
+use serde_json::Map;
+
+use super::{act_on, ActError};
+use crate::{
+    app::session_control::{params_of, Action, Caller, Grant, Limits},
+    caller_context::{Access, CallerContext},
+    daemon::{test_support::StubHost, Shutdown},
+};
+
+// Covers: a server whose daemon predates `rho/session_control/act`, as one
+// left running across an upgrade of rho, tells the caller to restart it,
+// naming the feature, and sends it nothing.
+// Owner: rho mcp serve's daemon reach.
+#[tokio::test]
+async fn a_daemon_that_predates_the_server_is_refused_with_what_to_do() {
+    let shutdown = Shutdown::default();
+    let host = StubHost::naming(&shutdown, BTreeSet::new());
+    let (stream, served) = tokio::io::duplex(64 * 1024);
+    let info = DaemonInfo {
+        version: "test".into(),
+        pid: 0,
+        build: BuildId::of_this_crate(),
+    };
+    tokio::spawn(async move {
+        rho_protocol::serve_connection(served, &info, host, std::future::pending()).await
+    });
+    let hello = ClientHello::command(ClientInfo {
+        name: "mcp-control-test".into(),
+        version: "0".into(),
+    });
+    let (client, _, _) = Client::handshake(stream, hello).await.unwrap();
+    let caller = Caller::new(
+        Grant::local(Access::Write),
+        &CallerContext::ROOT,
+        ClientEnvironment::default(),
+        Limits {
+            max_sessions: 1,
+            max_depth: 1,
+        },
+    );
+    let params = params_of(&caller, Action::List, Map::new()).unwrap();
+
+    let refused = act_on(&client, &params).await;
+
+    assert!(matches!(refused, Err(ActError::Outdated)), "{refused:?}");
+}

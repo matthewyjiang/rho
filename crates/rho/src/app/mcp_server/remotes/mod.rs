@@ -27,11 +27,9 @@ use futures_util::future::join_all;
 use rho_protocol::SessionId;
 use serde_json::{Map, Value};
 
-use super::{token_store, tool::ServedTool};
+use super::{control::ActError, token_store, tool::ServedTool, Call};
 use crate::{
-    app::session_control::{
-        Action, Caller, ControlError, DaemonUse, MachineError, SessionControl, WaitResult,
-    },
+    app::session_control::{Action, Caller, ControlError, MachineError, WaitResult},
     caller_context::{CallerContext, Scope, Workspaces},
 };
 
@@ -51,8 +49,12 @@ pub(crate) enum RouteError {
     /// The call named no server, or one there is not.
     #[error("{0}")]
     Server(String),
+    /// The server refused the call before it went anywhere.
     #[error(transparent)]
     Control(#[from] ControlError),
+    /// This machine's daemon refused or failed it.
+    #[error(transparent)]
+    Act(#[from] ActError),
     #[error(transparent)]
     Remote(#[from] RemoteError),
 }
@@ -65,6 +67,7 @@ impl RouteError {
         match self {
             Self::Server(_) => Lasts::ForGood,
             Self::Control(error) => control_lasts(error),
+            Self::Act(error) => error.lasts(),
             Self::Remote(RemoteError::Failed { lasts, .. }) => *lasts,
             Self::Remote(RemoteError::Unreachable { .. } | RemoteError::Refused { .. }) => {
                 Lasts::ForNow
@@ -84,7 +87,8 @@ pub(crate) fn control_lasts(error: &ControlError) -> Lasts {
             MachineError::NoLinks { .. }
             | MachineError::Unknown { .. }
             | MachineError::Origin { .. }
-            | MachineError::Folders { .. },
+            | MachineError::Folders { .. }
+            | MachineError::Token { .. },
         ) => Lasts::ForGood,
         // A link comes back up.
         ControlError::Machine(
@@ -116,37 +120,41 @@ pub(crate) enum Route {
 }
 
 impl Target {
-    /// Runs `action` with `arguments` for `caller` on this server.
+    /// Runs `action` with `arguments` for `call`'s caller on this server.
     pub(crate) async fn call(
         &self,
-        control: &SessionControl,
-        caller: &Caller,
+        call: Call<'_>,
         action: Action,
         arguments: Map<String, Value>,
     ) -> Result<Value, RouteError> {
+        let caller = call.caller;
         match self {
-            Self::Local => Ok(control.call(caller, action, arguments).await?),
+            Self::Local => Ok(call.control.call(caller, action, arguments).await?),
             Self::Remote(remote) => {
                 caller.grant.permit(action).map_err(ControlError::from)?;
                 let arguments = for_any_release(action, arguments)?;
-                Ok(call(remote, action, arguments, &forwarded(caller), Asked::ByCall).await?)
+                Ok(
+                    client::call(remote, action, arguments, &forwarded(caller), Asked::ByCall)
+                        .await?,
+                )
             }
         }
     }
 
-    /// Refuses `caller` a follow of `session` it may not `wait` for. A
-    /// remote checks as its `wait` does, on [`Self::now`].
+    /// Refuses `call`'s caller a follow of `session` it may not `wait` for.
+    /// A remote checks as its `wait` does, on [`Self::now`].
     pub(crate) async fn check_follow(
         &self,
-        control: &SessionControl,
-        caller: &Caller,
+        call: Call<'_>,
         session: &SessionId,
     ) -> Result<(), RouteError> {
         match self {
-            Self::Local => Ok(control
-                .check_follow(caller, session, DaemonUse::Call)
+            Self::Local => Ok(call
+                .control
+                .check(call.caller, Action::Wait, session_arguments(session, 0))
                 .await?),
-            Self::Remote(_) => Ok(caller
+            Self::Remote(_) => Ok(call
+                .caller
                 .grant
                 .permit(Action::Wait)
                 .map_err(ControlError::from)?),
@@ -156,19 +164,29 @@ impl Target {
     /// Where `session` is now, as a `wait` that does not wait reports it.
     pub(crate) async fn now(
         &self,
-        control: &SessionControl,
-        caller: &Caller,
+        call: Call<'_>,
         session: &SessionId,
     ) -> Result<WaitResult, RouteError> {
         match self {
-            Self::Local => Ok(control.now(session).await?),
+            Self::Local => {
+                let arguments = session_arguments(session, /*timeout_secs*/ 0);
+                let waited = call
+                    .control
+                    .call(call.caller, Action::Wait, arguments)
+                    .await?;
+                Ok(serde_json::from_value(waited).map_err(|error| {
+                    ControlError::Invalid(format!(
+                        "the daemon's `wait` answered something else: {error}"
+                    ))
+                })?)
+            }
             Self::Remote(remote) => {
                 Ok(wait(
                     remote,
                     session,
                     /*timeout_secs*/ 0,
                     /*cursor*/ None,
-                    &forwarded(caller),
+                    &forwarded(call.caller),
                     Asked::ByCall,
                 )
                 .await?)
@@ -183,6 +201,14 @@ impl Target {
             Self::Remote(remote) => Some(&remote.name),
         }
     }
+}
+
+/// The arguments of a `wait` on `session` up to `timeout_secs`.
+fn session_arguments(session: &SessionId, timeout_secs: u64) -> Map<String, Value> {
+    Map::from_iter([
+        ("session".to_owned(), Value::from(session.as_str())),
+        ("timeout_secs".to_owned(), Value::from(timeout_secs)),
+    ])
 }
 
 /// `action`'s `arguments` as a remote of any release takes them: the
@@ -447,12 +473,7 @@ impl Machines {
 
     /// `list` on this server and on every remote at once: each one's
     /// sessions, or why it could not list them, by server.
-    pub(crate) async fn list_every(
-        &self,
-        control: &SessionControl,
-        caller: &Caller,
-        arguments: Map<String, Value>,
-    ) -> Value {
+    pub(crate) async fn list_every(&self, call: Call<'_>, arguments: Map<String, Value>) -> Value {
         let targets: Vec<(&str, Target)> = std::iter::once((self.local.as_str(), Target::Local))
             .chain(
                 self.remotes()
@@ -463,7 +484,7 @@ impl Machines {
         let lists = join_all(
             targets
                 .iter()
-                .map(|(_, target)| target.call(control, caller, Action::List, arguments.clone())),
+                .map(|(_, target)| target.call(call, Action::List, arguments.clone())),
         )
         .await;
         let servers = targets

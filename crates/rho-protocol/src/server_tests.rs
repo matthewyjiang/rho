@@ -256,6 +256,19 @@ fn linked_hello(role: &str, capabilities: &[&str], peer: serde_json::Value) -> S
     hello.to_string()
 }
 
+/// The params of a `list` a front end on this machine asks
+/// [`SESSION_CONTROL_ACT`] for, as the person.
+fn a_local_act() -> serde_json::Value {
+    serde_json::json!({
+        "holder": {"kind": "local"},
+        "grant": {"depth": 0, "access": "write", "workspaces": "any"},
+        "limits": {"max_sessions": 10, "max_depth": 3},
+        "environment": {},
+        "action": "list",
+        "arguments": {},
+    })
+}
+
 fn request_line(id: i64, method: &str) -> String {
     serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method}).to_string()
 }
@@ -350,8 +363,9 @@ const PEER: &str = "6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d";
 // declares (#1780: answer and hold need `answer`, which an agent's role may
 // not declare, and so does asking for surfaces), a linked machine's
 // connection (an agent's, calling session control alone, its session calls
-// reaching the host's `LinkedService`), unknown methods, and recoverable
-// parse errors that keep the connection open.
+// reaching the host's `LinkedService`), session control for a front end on
+// the daemon's own socket only, unknown methods, and recoverable parse
+// errors that keep the connection open.
 // Owner: protocol server dispatch.
 #[tokio::test]
 async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
@@ -751,8 +765,9 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_line(2, DAEMON_STATUS),
                 request_with_params(3, DEVICE_PAIR, serde_json::json!({})),
                 request_with_params(4, SESSION_DETACH, serde_json::json!({"session": "s"})),
+                request_with_params(5, SESSION_CONTROL_ACT, a_local_act()),
                 request_with_params(
-                    5,
+                    6,
                     SESSION_NEW,
                     serde_json::json!({"cwd": "/", "environment": {}}),
                 ),
@@ -763,7 +778,28 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(3), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(4), Ok(())),
                 (id(5), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(6), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
+        ),
+        (
+            "session control for a front end reaches the service from a connection on the daemon's own socket",
+            vec![
+                hello_as(1, PROTOCOL_VERSION, "agent", &[]),
+                request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "a device's connection through the bridge may not ask for session control as a front end",
+            vec![
+                {
+                    let mut hello: serde_json::Value = serde_json::from_str(&hello_line(1, PROTOCOL_VERSION)).unwrap();
+                    hello["params"]["bridge_device"] = serde_json::json!("phone");
+                    hello.to_string()
+                },
+                request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
         ),
         (
             "a linked machine's hello is an agent's with no capability, or is not accepted",

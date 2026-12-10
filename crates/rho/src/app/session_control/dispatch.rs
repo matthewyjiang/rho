@@ -1,15 +1,14 @@
 //! Actions by name, with JSON in and out, for front ends that expose them
-//! as tools: each action's description and input schema, and one call
-//! path that parses the arguments, runs the action for its caller, and
-//! returns its result as JSON.
+//! as tools: each action's description and input schema, and how their
+//! arguments parse.
 
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Value};
 
 use super::{
-    Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
-    ReadParams, SessionControl, SteerParams, WaitParams,
+    Action, AnswerParams, CancelParams, ControlError, ListParams, NewParams, PromptParams,
+    ReadParams, SteerParams, WaitParams,
 };
 
 impl Action {
@@ -94,20 +93,6 @@ impl Action {
             Self::Wait => parse::<WaitParams>(self, arguments),
             Self::Answer => parse::<AnswerParams>(self, arguments),
         }
-    }
-}
-
-impl SessionControl {
-    /// Checks and runs `action` with `arguments` for `caller` and returns
-    /// its result as JSON.
-    pub(crate) async fn call(
-        &self,
-        caller: &Caller,
-        action: Action,
-        arguments: Map<String, Value>,
-    ) -> Result<Value, ControlError> {
-        let checked = self.check(caller, action, arguments).await?;
-        self.run(caller, checked).await
     }
 }
 

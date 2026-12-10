@@ -154,6 +154,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), ContextMessageKind::Unknown),
         ),
         (
+            "ControlFailureKind",
+            reads_as(unseen(), ControlFailureKind::Unknown),
+        ),
+        (
             "CredentialStoreKind",
             reads_as(unseen(), CredentialStoreKind::Unknown),
         ),

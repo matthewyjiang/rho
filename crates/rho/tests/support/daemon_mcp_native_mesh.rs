@@ -201,6 +201,9 @@ mod machine;
 #[path = "daemon_mcp_native_mesh_notices.rs"]
 mod notices;
 
+#[path = "daemon_mcp_native_mesh_servers.rs"]
+mod servers;
+
 /// The id on `b` of the session `qualified` names there.
 fn on_b(qualified: &SessionId) -> SessionId {
     match qualified.as_str().strip_prefix("b:") {

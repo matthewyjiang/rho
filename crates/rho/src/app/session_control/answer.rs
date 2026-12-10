@@ -91,13 +91,12 @@ impl SessionControl {
     /// request the turn withdrew, says the question is not open.
     pub(super) async fn answer(
         &self,
-        caller: &Caller,
         at: &Routed,
         request: InputRequestId,
         answer: QuestionAnswer,
         by: Answerer,
     ) -> Result<AnswerResult, ControlError> {
-        let reached = self.reached(caller, &at.target)?;
+        let reached = self.reached(&at.target)?;
         let asking = at.session.clone();
         let answered = match by {
             Answerer::Session(by) => reached

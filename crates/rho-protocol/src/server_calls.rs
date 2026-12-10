@@ -12,6 +12,7 @@ use crate::{
     server::Service,
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
+    server_control,
     server_host::{Caller, HostCall, HostService as _},
     server_mesh::MeshCall,
     server_sync::SyncCall,
@@ -34,6 +35,7 @@ pub(crate) enum ServiceCall {
     AnswerSession(SessionAnswerParams),
     AnswerQuestion(SessionAnswerQuestionParams),
     AnswerQuestionByAgent(SessionAnswerQuestionByAgentParams),
+    ControlAct(SessionControlActParams),
     HoldSession(SessionHoldParams),
     SurfaceAction(SessionSurfaceActionParams),
     ConfigureSession(SessionConfigureParams),
@@ -162,6 +164,7 @@ impl ServiceCall {
                 decode_params::<SessionAnswerQuestionByAgent>(params)
                     .map(Self::AnswerQuestionByAgent)
             }
+            SESSION_CONTROL_ACT => decode_params::<SessionControlAct>(params).map(Self::ControlAct),
             SESSION_HOLD => decode_params::<SessionHold>(params).map(Self::HoldSession),
             SESSION_SURFACE_ACTION => {
                 decode_params::<SessionSurfaceAction>(params).map(Self::SurfaceAction)
@@ -324,7 +327,8 @@ impl ServiceCall {
             | Self::RenameSession(SessionRenameParams { session, .. })
             | Self::MarkSession(SessionMarkParams { session, .. }) => Some(session),
             Self::Browser(call) => call.session(),
-            Self::Mesh(_) | Self::Host(_) => None,
+            // Its session, if it names one, may be another machine's.
+            Self::Mesh(_) | Self::Host(_) | Self::ControlAct(_) => None,
             Self::Status
             | Self::Stop
             | Self::Restart
@@ -415,6 +419,8 @@ impl ServiceCall {
             | Self::AnswerSession(_)
             | Self::AnswerQuestion(_)
             | Self::AnswerQuestionByAgent(_)
+            // Runs a whole action, which may wait on a session's turn.
+            | Self::ControlAct(_)
             // Holds input timeouts; queues nothing on the runtime.
             | Self::HoldSession(_)
             | Self::SurfaceAction(_)
@@ -550,6 +556,9 @@ impl ServiceCall {
             }
             Self::AnswerQuestionByAgent(params) => encode_result::<SessionAnswerQuestionByAgent>(
                 &service.answer_question_by_agent(params).await?,
+            ),
+            Self::ControlAct(params) => encode_result::<SessionControlAct>(
+                &server_control::act(service.host().control(), &caller, params).await?,
             ),
             Self::SurfaceAction(params) => {
                 encode_result::<SessionSurfaceAction>(&service.surface_action(params).await?)

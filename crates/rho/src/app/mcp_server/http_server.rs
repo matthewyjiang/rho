@@ -46,12 +46,12 @@ use super::{
     token_store,
     tokens::TokenSet,
     watch::Watches,
-    SessionTools, Transport,
+    DaemonControl, SessionTools, Transport,
 };
 use crate::app::{
     http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
     http_upgrade::{adopted_listener, Call, Drain, InFlight, Upgrade},
-    session_control::SessionControl,
+    session_control::Limits,
 };
 
 /// The longest the MCP HTTP server waits for calls under way before
@@ -78,9 +78,9 @@ pub(crate) struct HttpOptions {
     pub(crate) allowed_origins: Vec<String>,
     /// The name webhook news says it is from (`--name`).
     pub(crate) name: String,
-    /// The deepest a session a call starts may run: `--max-depth`, else
-    /// `behavior.max_session_depth`.
-    pub(crate) max_depth: u32,
+    /// What every call is held to: `--max-sessions`, and `--max-depth`,
+    /// else `behavior.max_session_depth`.
+    pub(crate) limits: Limits,
     /// How many sessions each token may watch at once (`--max-watches`).
     pub(crate) max_watches: u32,
     /// Where the watches are kept: `<rho home>/mcp-serve`.
@@ -104,7 +104,7 @@ struct HttpServer {
 /// Serves the tools on `options.address` until the process is stopped,
 /// the sessions they start running with `environment`.
 pub(crate) async fn serve_http(
-    control: Arc<SessionControl>,
+    control: DaemonControl,
     options: HttpOptions,
     environment: rho_protocol::ClientEnvironment,
 ) -> anyhow::Result<()> {
@@ -124,9 +124,9 @@ pub(crate) async fn serve_http(
     };
     let local = listener.local_addr()?;
     let servers = Servers::new(options.name.clone());
-    let max_depth = options.max_depth;
+    let limits = options.limits;
     let watches = Watches::open(
-        Arc::clone(&control),
+        control.clone(),
         options.name,
         options.max_watches,
         options.watches_dir,
@@ -145,13 +145,13 @@ pub(crate) async fn serve_http(
     let service: Service = StreamableHttpService::new(
         move || {
             Ok(SessionTools {
-                control: Arc::clone(&control),
+                control: control.clone(),
                 transport: Transport::Http {
                     watches: watches.clone(),
                 },
                 servers: servers.clone(),
                 environment: environment.clone(),
-                max_depth,
+                limits,
             })
         },
         Arc::clone(&sessions),

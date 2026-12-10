@@ -3,9 +3,12 @@
 //!
 //! The server is a thin adapter: each MCP tool is one core action, its
 //! input schema the action's params, its result the action's JSON. It adds
-//! no policy. Over stdio the caller is whoever started the process, with a
-//! [`Grant::local`] of the access `--scope` gives; over HTTP each request's
-//! bearer token names its grant (`tokens.rs`). The core enforces both.
+//! no policy, and runs no core of its own: it sends every call to the
+//! daemon, which runs it through its core (`control.rs`). Over stdio the
+//! caller is whoever started the process, with a [`Grant::local`] of the
+//! access `--scope` gives; over HTTP each request's bearer token names its
+//! grant (`tokens.rs`). The daemon's core enforces both, with the server's
+//! limits.
 //!
 //! Each call's caller context (`crate::caller_context`) is the one a rho
 //! session's MCP client sends in the request's `_meta`, which the server
@@ -43,9 +46,10 @@ use rmcp::{
 
 use rho_protocol::ClientEnvironment;
 
-use super::session_control::{Action, Caller, Grant, SessionControl};
+use super::session_control::{Action, Caller, Grant, Limits};
 use crate::caller_context::{Access, CallerContext};
 
+mod control;
 mod http_server;
 pub(crate) mod remotes;
 pub(crate) mod token_store;
@@ -54,6 +58,7 @@ mod tool;
 pub(crate) mod watch;
 pub(crate) mod webhooks;
 
+pub(super) use control::DaemonControl;
 pub(super) use http_server::{serve_http, HttpOptions};
 use remotes::{Arrival, Asked, Lasts, Machines, Route, Servers, LASTING};
 use tool::ServedTool;
@@ -70,16 +75,16 @@ const INSTRUCTIONS: &str = "Start, drive, and follow rho agent sessions through 
 /// The MCP handler: every tool call goes to the core for its caller.
 #[derive(Clone)]
 pub(super) struct SessionTools {
-    control: Arc<SessionControl>,
+    control: DaemonControl,
     transport: Transport,
     /// This server, by name, and the remotes it reaches.
     servers: Servers,
     /// The environment the sessions a call starts or prompts run with, the
     /// call's context set in it: this process's.
     environment: ClientEnvironment,
-    /// The deepest a session a call starts may run: `--max-depth`, else
-    /// `behavior.max_session_depth`.
-    max_depth: u32,
+    /// What every call is held to: `--max-sessions`, and `--max-depth`,
+    /// else `behavior.max_session_depth`.
+    limits: Limits,
 }
 
 /// Where a call's grant, and its caller context when the request sends
@@ -137,7 +142,7 @@ impl SessionTools {
             grant,
             &sent.unwrap_or(default),
             self.environment.clone(),
-            self.max_depth,
+            self.limits,
         ))
     }
 }
@@ -203,14 +208,19 @@ impl ServerHandler for SessionTools {
             ErrorData::invalid_params(format!("no tool named {:?}", request.name), None)
         })?;
         let arrival = Arrival::of(&context.meta);
-        let caller = match (self.caller(&context)?, arrival) {
+        let caller = self.caller(&context)?;
+        let control = match arrival {
             // A hub's watch asks on nobody's call.
-            (caller, Arrival::Forwarded(Asked::ByWatch)) => caller.running_only(),
-            (caller, Arrival::Direct | Arrival::Forwarded(Asked::ByCall)) => caller,
+            Arrival::Forwarded(Asked::ByWatch) => self.control.running_only(),
+            Arrival::Direct | Arrival::Forwarded(Asked::ByCall) => self.control.clone(),
         };
         let machines = self.servers.load(arrival).await;
         let arguments = request.arguments.unwrap_or_default();
-        let result = match self.dispatch(&caller, &machines, tool, arguments).await {
+        let call = Call {
+            control: &control,
+            caller: &caller,
+        };
+        let result = match self.dispatch(call, &machines, tool, arguments).await {
             Ok(value) => {
                 let text = serde_json::to_string_pretty(&value)
                     .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
@@ -236,11 +246,11 @@ impl ServerHandler for SessionTools {
 }
 
 impl SessionTools {
-    /// Runs `tool` for `caller` on the one of `machines` its `arguments`
-    /// name.
+    /// Runs `tool` for `call`'s caller on the one of `machines` its
+    /// `arguments` name.
     async fn dispatch(
         &self,
-        caller: &Caller,
+        call: Call<'_>,
         machines: &Machines,
         tool: ServedTool,
         mut arguments: serde_json::Map<String, serde_json::Value>,
@@ -249,16 +259,16 @@ impl SessionTools {
             .route(tool, &mut arguments)
             .map_err(|error| (error.to_string(), error.lasts()))?
         {
-            Route::Every => return Ok(machines.list_every(&self.control, caller, arguments).await),
+            Route::Every => return Ok(machines.list_every(call, arguments).await),
             Route::One(target) => target,
         };
         let mut result = match (&self.transport, tool) {
             (Transport::Http { watches }, tool) => watches
-                .call(&self.control, caller, tool, arguments, &target)
+                .call(call, tool, arguments, &target)
                 .await
                 .map_err(|error| (error.to_string(), error.lasts()))?,
             (Transport::Stdio { .. }, ServedTool::Core(action)) => target
-                .call(&self.control, caller, action, arguments)
+                .call(call, action, arguments)
                 .await
                 .map_err(|error| (error.to_string(), error.lasts()))?,
             // `call_tool` refused these already.
@@ -278,16 +288,24 @@ fn tool(action: Action, schema: serde_json::Map<String, serde_json::Value>) -> T
     Tool::new(action.name(), action.description(), schema).with_annotations(annotations)
 }
 
+/// One call, as the server makes it of the daemon: by whom, and how it
+/// reaches the daemon's session control.
+#[derive(Clone, Copy)]
+pub(crate) struct Call<'a> {
+    pub(crate) control: &'a DaemonControl,
+    pub(crate) caller: &'a Caller,
+}
+
 /// Serves the tools over stdio until the host closes stdin, for the
 /// process's caller with `access`, in `context` unless a call sends its
-/// own, the sessions they start running with `environment` and no deeper
-/// than `max_depth`, as the server called `name`.
+/// own, the sessions they start running with `environment`, held to
+/// `limits`, as the server called `name`.
 pub(super) async fn serve_stdio(
-    control: Arc<SessionControl>,
+    control: DaemonControl,
     access: Access,
     context: CallerContext,
     environment: ClientEnvironment,
-    max_depth: u32,
+    limits: Limits,
     name: String,
 ) -> anyhow::Result<()> {
     let tools = SessionTools {
@@ -298,7 +316,7 @@ pub(super) async fn serve_stdio(
         },
         servers: Servers::new(name),
         environment,
-        max_depth,
+        limits,
     };
     let running = tools.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;

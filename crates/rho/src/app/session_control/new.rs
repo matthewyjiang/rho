@@ -71,7 +71,7 @@ impl SessionControl {
             ));
         }
         let _admitted = self.admit(caller, None).await?;
-        let reached = self.reached(caller, &target)?;
+        let reached = self.reached(&target)?;
         let started_by = self.started_by(caller, &reached)?;
         let environment = reached.environment_for(caller);
         // A daemon that opens a session on its setup's model opens it on
@@ -227,7 +227,7 @@ impl SessionControl {
             PeerStarter::Session(SessionAddress {
                 session: parent, ..
             }) => {
-                let local = Reached::Local(self.daemon_for(caller.daemon));
+                let local = Reached::Local(&self.daemon);
                 match place_of(&local, parent).await {
                     Ok(place) => ChildStarter::Session {
                         parent: parent.clone(),

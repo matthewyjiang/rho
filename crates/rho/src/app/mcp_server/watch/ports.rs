@@ -5,7 +5,7 @@
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::ClientEnvironment;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{
     book::Key,
@@ -22,7 +22,7 @@ use crate::{
             tokens::TokenSet,
             webhooks::{WebhookSet, WebhookTarget},
         },
-        session_control::{Caller, Connect, ControlError, DaemonUse, Follow, Followed, Reach},
+        session_control::{Action, Caller, Connect, Follow, Followed, Limits, Reach},
     },
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
@@ -112,7 +112,6 @@ impl Ports for ServerPorts {
                 REACH_RETRY,
             ))));
         }
-        let control = &self.watches.control;
         let connect = match connect {
             // As the server reaches the daemon: a watch's first follow
             // comes of a call, or of the server starting, which are its
@@ -120,11 +119,11 @@ impl Ports for ServerPorts {
             // while the machine was down, such as a turn `interrupted` by a
             // reboot, still reaches the webhook. Every reconnect after, and
             // every check before a POST, reaches only a daemon running.
-            Reconnect::First => Connect::Reach(control.reach()),
+            Reconnect::First => Connect::Reach(self.watches.control.reach()),
             Reconnect::Running => Connect::Reach(Reach::Running),
             Reconnect::Restarted => Connect::Restarted,
         };
-        match control.follow(&self.key.1, connect).await {
+        match Follow::start(&self.key.1, connect).await {
             Ok(follow) => Ok(ServerFollow::Local(Box::new(follow))),
             Err(error) if error.is_unknown_session() => Err(Unfollowed::UnknownSession),
             Err(error) => Err(Unfollowed::Failed(error.to_string())),
@@ -164,27 +163,24 @@ impl Ports for ServerPorts {
             token.grant(),
             &CallerContext::ROOT,
             ClientEnvironment::default(),
-            /*max_depth*/ 0,
+            Limits {
+                max_sessions: 0,
+                max_depth: 0,
+            },
         );
+        let arguments = Map::from_iter([("session".to_owned(), Value::from(session.as_str()))]);
         // Never starts the daemon: a stopped one stalls the watch until
         // the server restarts or the session is watched again.
         match self
             .watches
             .control
-            .check_follow(&caller, session, DaemonUse::RunningOnly)
+            .running_only()
+            .check(&caller, Action::Wait, arguments)
             .await
         {
             Ok(()) => Ok(target),
-            Err(error @ (ControlError::Refused(_) | ControlError::UnknownSession(_))) => {
-                Err(Denied::Drop(error.to_string()))
-            }
-            Err(
-                error @ (ControlError::Invalid(_)
-                | ControlError::NotSteerable(_)
-                | ControlError::PeerConversationLimit { .. }
-                | ControlError::Machine(_)
-                | ControlError::Daemon(_)),
-            ) => Err(Denied::Stall(format!(
+            Err(error) if error.denies() => Err(Denied::Drop(error.to_string())),
+            Err(error) => Err(Denied::Stall(format!(
                 "could not check the session's reach: {error}"
             ))),
         }

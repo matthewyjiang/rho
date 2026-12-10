@@ -10,10 +10,9 @@ use std::{
 
 use rho_protocol::ClientEnvironment;
 
-use super::DaemonUse;
 use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
 
-/// How many sessions one caller of `rho mcp serve` may have running unless
+/// How many sessions one holder of `rho mcp serve` may have running unless
 /// `--max-sessions` says otherwise.
 //
 // Matches `behavior.agent_concurrency`'s default, the agent runs the daemon
@@ -172,28 +171,22 @@ pub(crate) struct Caller {
     /// sessions it starts or prompts run with; the daemon sets the grant
     /// the core names for them in it.
     pub(crate) environment: ClientEnvironment,
-    /// Which daemon the call asks: as the core reaches it, or, for a call
-    /// on nobody's behalf, as a hub's watch makes, only one running.
-    pub(crate) daemon: DaemonUse,
     /// Where the daemon tells the calling session of the turns its `new`
     /// and `prompt` start, when it has an inbox (see `app::peer_sessions`):
     /// only a daemon session's native tool does.
     pub(crate) told: Option<crate::app::peer_sessions::PeerInbox>,
-    /// The deepest a session this caller starts may run: the calling
-    /// session's `behavior.max_session_depth`, or the server's for a caller
-    /// of `rho mcp serve`.
-    pub(crate) max_depth: u32,
+    pub(crate) limits: Limits,
 }
 
 impl Caller {
     /// The caller `grant`'s holder is from `context`, in `environment`,
-    /// starting sessions no deeper than `max_depth`: a scope the calling
-    /// session carries can only narrow the grant, never widen it.
+    /// held to `limits`: a scope the calling session carries can only
+    /// narrow the grant, never widen it.
     pub(crate) fn new(
         grant: Grant,
         context: &CallerContext,
         environment: ClientEnvironment,
-        max_depth: u32,
+        limits: Limits,
     ) -> Self {
         Self {
             grant: Grant {
@@ -203,30 +196,19 @@ impl Caller {
             depth: context.depth,
             session: None,
             environment,
-            daemon: DaemonUse::Call,
             told: None,
-            max_depth,
-        }
-    }
-
-    /// This caller, asking only a daemon already running: a hub's watch,
-    /// whose checks are on nobody's call.
-    pub(crate) fn running_only(self) -> Self {
-        Self {
-            daemon: DaemonUse::RunningOnly,
-            ..self
+            limits,
         }
     }
 
     /// The agent of `session`, at the depth and scope of its `context`,
-    /// in the session's `environment`, starting sessions no deeper than
-    /// `max_depth`: it holds a full grant of its own, which only its
-    /// context narrows.
+    /// in the session's `environment`, held to `limits`: it holds a full
+    /// grant of its own, which only its context narrows.
     pub(crate) fn session(
         session: rho_protocol::SessionId,
         context: &CallerContext,
         environment: ClientEnvironment,
-        max_depth: u32,
+        limits: Limits,
     ) -> Self {
         let grant = Grant {
             holder: Holder::Session(session.clone()),
@@ -234,7 +216,7 @@ impl Caller {
         };
         Self {
             session: Some(session),
-            ..Self::new(grant, context, environment, max_depth)
+            ..Self::new(grant, context, environment, limits)
         }
     }
 
@@ -250,15 +232,19 @@ impl Caller {
     }
 }
 
-/// The caps the core enforces for one process. The depth cap is each
-/// caller's ([`Caller::max_depth`]).
-#[derive(Clone)]
+/// The caps a caller is held to, as its front end sets them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
-    /// How many sessions each holder may have running or queued at once:
-    /// `rho mcp serve --max-sessions`, [`DAEMON_MAX_SESSIONS`] for the
-    /// `sessions` tool in the daemon, or, outside it, the first calling
-    /// session's `agent_concurrency`.
+    /// How many sessions the caller's holder may have running or queued at
+    /// once, counting every call of the holder's the core admits:
+    /// `rho mcp serve --max-sessions`, or for the `sessions` tool
+    /// [`DAEMON_MAX_SESSIONS`] in the daemon and, outside it, the first
+    /// calling session's `agent_concurrency`.
     pub(crate) max_sessions: u32,
+    /// The deepest a session the caller starts may run: the calling
+    /// session's `behavior.max_session_depth`, or `rho mcp serve
+    /// --max-depth`, which defaults to it.
+    pub(crate) max_depth: u32,
 }
 
 /// Why the core refused an action. Its `Display` is what the caller sees.

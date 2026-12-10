@@ -6,8 +6,10 @@
 //! read-only server refuses the tools that write, and the HTTP transport
 //! refuses requests its tokens and origin rules do not allow. How a
 //! session's caller context carries depth and scope through the server
-//! into the sessions it starts is in [`caller`]; a token driving a session
-//! a person opened is in [`reach`]; webhook watches are in
+//! into the sessions it starts is in [`caller`]; how every call goes
+//! through the daemon, which counts each holder's sessions in one table, is
+//! in [`act`]; a token driving a session a person opened is in [`reach`];
+//! webhook watches are in
 //! [`webhooks`]; a hub driving another machine's server is in [`remotes`];
 //! an HTTP server upgrading in place is in [`upgrade`].
 
@@ -28,6 +30,9 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::sessions::{Follower, Sandbox, DEADLINE};
+
+#[path = "daemon_mcp_act.rs"]
+mod act;
 
 #[path = "daemon_mcp_answer.rs"]
 mod answer;

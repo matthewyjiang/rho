@@ -2,7 +2,7 @@
 title: MCP server
 ---
 
-`rho mcp serve` turns Rho into a [Model Context Protocol](https://modelcontextprotocol.io/) server. Another agent, such as Claude Code, Codex, or a Rho session, can then start Rho sessions in any workspace, follow their turns, and read their answers. The sessions run in the [daemon](/daemon), which the server starts if needed.
+`rho mcp serve` turns Rho into a [Model Context Protocol](https://modelcontextprotocol.io/) server. Another agent, such as Claude Code, Codex, or a Rho session, can then start Rho sessions in any workspace, follow their turns, and read their answers. The sessions run in the [daemon](/daemon), which the server starts if needed. The server is a thin front: every call it takes, the daemon runs, through the same session control its sessions' `sessions` tool uses. A daemon too old for that refuses the server's calls, saying to restart it with `rho daemon restart`.
 
 The server speaks stdio by default. For hosts that connect by URL, use [`--http`](#over-http). A Rho agent gets the same tools through its [`sessions` tool](/sessions#starting-and-driving-other-sessions).
 
@@ -27,7 +27,7 @@ Over HTTP, `new` and `prompt` also take `notify`, a [webhook](#webhooks) name, t
 
 A server with [remotes](#several-machines) also takes `server` on every tool: the machine to act on.
 
-`new` and `list` take `machine`, and the other tools a `<machine>:<id>` session, only from a Rho agent's [`sessions` tool](/sessions#sessions-on-another-machine), which reaches [linked machines](/mesh) through its daemon. This server refuses them, saying so; reach another machine with `server` instead.
+`new` and `list` take `machine`, and the other tools a `<machine>:<id>` session, to reach a machine [linked](/mesh) with this one through the daemon, as a Rho agent's [`sessions` tool](/sessions#sessions-on-another-machine) does. Over stdio the server reaches them as the person on this machine, within what each linked machine grants this one; only a session starts a session on another machine, so its `new` there is refused. An HTTP token reaches this machine's sessions only and is refused another machine's, saying so; a [watch](#webhooks) follows this machine's sessions only. Reach a machine that is not linked with `server` instead.
 
 Over stdio the host has write access unless you start the server [read-only](#read-only-over-stdio). Over HTTP each [token](#tokens) has read or write access.
 
@@ -122,7 +122,7 @@ To let a session work unattended, give it a [permission mode](/configuration/per
 Sessions can start sessions, so the server checks two budgets: the depth on every `new`, and concurrent sessions on every `new` and `prompt`:
 
 - Session depth. A session started by a person or an outside agent is depth 1, a session it starts is depth 2, and so on. A session keeps its depth when another session prompts it, so a prompt is never refused for depth. `--max-depth` sets the limit; without it, [`behavior.max_session_depth`](/configuration#behavior) does, 10 by default.
-- Concurrent sessions. Each caller may run `--max-sessions` sessions at once, 10 by default. Each HTTP token is a separate caller. A session counts until its turn ends, including time waiting for a person. A daemon session's own `sessions` tool instead lets the turns of the sessions it starts wait `queued` for a slot of [`agent_concurrency`](/configuration#behavior), and refuses only past 64.
+- Concurrent sessions. Each caller may run `--max-sessions` sessions at once, 10 by default. The daemon counts them, whichever server process made the calls: each HTTP token is a separate caller, and every stdio server on the machine is one caller, the person, so two stdio servers share one count. A session on a linked machine counts too. A session counts until its turn ends, including time waiting for a person. A daemon session's own `sessions` tool instead lets the turns of the sessions it starts wait `queued` for a slot of [`agent_concurrency`](/configuration#behavior), and refuses only past 64.
 
 Over HTTP, each token may also [watch](#webhooks) `--max-watches` sessions at once: unless set, 5 × `--max-sessions` (50 by default). A watch counts until its news is delivered or it is removed, including while it is stopped on an error. `rho mcp webhook list` shows each token's count against the limit.
 

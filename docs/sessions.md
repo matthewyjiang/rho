@@ -377,7 +377,7 @@ What the other machine lets this one do there decides what the agent may do, as 
 - `answer` answers the questions of a session the agent started there, which the agent is told of as they open.
 - This machine's session list keeps each session an agent started elsewhere under the session that started it, as last heard of, even while that machine is asleep.
 - The agent is told how a turn it started or prompted there ended, what such a session reports, and the questions it asks, as for a session on this machine, once each, even across dropped links and restarts ([Hearing from the other machine](/mesh#hearing-from-the-other-machine)). One call at a time reads such a session: a `read`, `wait` or `answer` behind another call's `wait` on it fails after 10 seconds, saying the session is busy.
-- Only a session of the rho daemon reaches other machines; [`rho mcp serve`](/mcp-server) drives this machine's sessions only.
+- Only a session of the rho daemon starts sessions on other machines. [`rho mcp serve`](/mcp-server) over stdio reaches the sessions there as well, and its HTTP tokens reach this machine's sessions only.
 
 ## Resuming a session
 

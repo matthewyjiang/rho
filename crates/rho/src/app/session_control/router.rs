@@ -10,13 +10,16 @@
 //! name another machine's sessions qualified the same way.
 //!
 //! Only a caller of the daemon that keeps the links reaches them
-//! ([`MeshReach`]); `rho mcp serve` reaches this machine alone. A caller
-//! with no session there reaches another machine as an outside agent of
-//! this one, by its holder's name ([`Sender::Machine`]). A caller
+//! ([`MeshReach`]): its sessions, and `rho mcp serve`, whose calls it runs;
+//! a core in another process reaches this machine alone. A caller with no
+//! session there reaches another machine as an outside agent of this one,
+//! by its holder's name ([`Sender::Machine`]). A caller
 //! whose line a linked machine started (its scope carries an origin) uses
 //! sessions on this machine only, so a link is never chained through a
-//! second; and a grant held to some folders, which name this machine's
-//! paths, reaches no other machine.
+//! second; a grant held to some folders, which name this machine's
+//! paths, reaches no other machine; and neither does an MCP server token,
+//! which names no machine it may reach, so a call a hub forwards with one
+//! never goes on over a link either.
 
 use std::{future::Future, time::Duration};
 
@@ -248,7 +251,7 @@ pub(super) async fn within_timeout<T>(
 /// Why a call cannot go to the machine it names.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MachineError {
-    #[error("{named} names machine {machine:?}, but only a session of the rho daemon reaches other machines")]
+    #[error("{named} names machine {machine:?}, but only the rho daemon reaches other machines")]
     NoLinks { named: String, machine: String },
     #[error("no machine linked with this one is called {machine:?}; linked: {}", linked_list(.linked))]
     Unknown {
@@ -259,6 +262,8 @@ pub(crate) enum MachineError {
     Origin { origin: String, machine: String },
     #[error("a grant limited to folders reaches this machine's sessions only, never {machine}'s")]
     Folders { machine: String },
+    #[error("an MCP server token reaches this machine's sessions only, never {machine}'s")]
+    Token { machine: String },
     #[error(transparent)]
     Unavailable(#[from] LinkUnavailable),
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
@@ -307,15 +312,11 @@ impl SessionControl {
         })
     }
 
-    /// The daemon `target` is, for `caller`: a linked machine's only while
-    /// its link is up, else why not, at once.
-    pub(super) fn reached(
-        &self,
-        caller: &Caller,
-        target: &Target,
-    ) -> Result<Reached<'_>, ControlError> {
+    /// The daemon `target` is: a linked machine's only while its link is
+    /// up, else why not, at once.
+    pub(super) fn reached(&self, target: &Target) -> Result<Reached<'_>, ControlError> {
         match target {
-            Target::Local => Ok(Reached::Local(self.daemon_for(caller.daemon))),
+            Target::Local => Ok(Reached::Local(&self.daemon)),
             Target::Peer(machine) => {
                 let reach = MeshReach::get().ok_or_else(|| MachineError::NoLinks {
                     named: machine.name.clone(),
@@ -382,7 +383,8 @@ impl SessionControl {
 }
 
 /// Linked machine `peer`, for `caller`: refused to a caller a linked
-/// machine's line stamped, or whose grant is limited to folders.
+/// machine's line stamped, whose grant is limited to folders, or who holds
+/// an MCP server token.
 pub(super) fn permit_peer(
     reach: &MeshReach,
     caller: &Caller,
@@ -395,6 +397,10 @@ pub(super) fn permit_peer(
             machine: peer.name,
         }
         .into());
+    }
+    // Every token's grant names folders, so its own reason comes first.
+    if let Holder::Token(_) = caller.grant.holder {
+        return Err(MachineError::Token { machine: peer.name }.into());
     }
     if let Workspaces::Only(_) = scope.workspaces {
         return Err(MachineError::Folders { machine: peer.name }.into());

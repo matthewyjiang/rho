@@ -10,7 +10,8 @@
 //! The core enforces it: the access the action needs, the workspaces the
 //! grant reaches, the nesting depth a start reaches ([`Caller::max_depth`]),
 //! and how many sessions each holder may have running
-//! ([`Limits::max_sessions`]). Every refusal names its budget, its limit,
+//! ([`Limits::max_sessions`]), each call held to the limits its front end
+//! sets. Every refusal names its budget, its limit,
 //! and the value asked for ([`Refusal`]). A session the core starts runs
 //! with the caller's context one level deeper, so the limits follow it
 //! down: the core names that context as the request's grant, and the daemon
@@ -42,20 +43,20 @@
 //! elicitation is, and the first takes them only from the session whose
 //! job started the asker's.
 //!
-//! The daemon is reached as [`Reach`] allows: `rho mcp serve` starts it
-//! when none runs, as any client does, and the native tool reaches only one
-//! already running. Requests share one connection; `read` and `wait` observe on a
+//! A process runs one core ([`shared`]), which reaches only a daemon
+//! already running: a call never starts one. In the daemon, it serves both
+//! its sessions' `sessions` tool and `rho mcp serve`, which sends every
+//! call to the daemon (`rho/session_control/act`, [`FrontEnds`]), so one table
+//! counts each holder's sessions, whichever front end made its calls.
+//! Requests share one connection; `read` and `wait` observe on a
 //! connection of their own, so calls on the same session never replace each
 //! other's attachment. Observing never loads a session, so reading one
 //! never starts its MCP servers at the reader's nesting depth.
 //!
 //! Front ends that follow a session beyond one `wait`, as `rho mcp serve`'s
-//! webhook watches do, check the caller as `wait` does
-//! ([`SessionControl::check_follow`]) and keep a [`Follow`], which reports
-//! each new reason the session is done and why the daemon ended it. Their
-//! checks on nobody's call, as before a webhook POST, reach only a daemon
-//! already running ([`DaemonUse::RunningOnly`]), so they never start one a
-//! person stopped.
+//! webhook watches do, check the caller as `wait` does, then keep a
+//! [`Follow`] of their own, which reports each new reason the session is
+//! done and why the daemon ended it.
 //!
 //! A call may go to a linked machine instead (`docs/mesh.md`): `new` and
 //! `list` name it by `machine`, and the other actions by a qualified
@@ -80,9 +81,9 @@ use std::{
 use futures_util::future::join_all;
 use rho_protocol::{
     methods::{JobList, SessionCancel, SessionPromptQueried, SessionSteerQueried},
-    ClientEnvironment, ClientError, ContentBlock, DaemonId, ErrorCode, JobKind, JobListParams,
-    JobState, JobSummary, SessionAddress, SessionCancelParams, SessionId, SessionPromptParams,
-    SessionPromptQuery, SessionSteerParams, SessionSteerQuery,
+    ClientEnvironment, ClientError, ContentBlock, ControlFailureKind, DaemonId, ErrorCode, JobKind,
+    JobListParams, JobState, JobSummary, SessionAddress, SessionCancelParams, SessionId,
+    SessionPromptParams, SessionPromptQuery, SessionSteerParams, SessionSteerQuery,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -102,6 +103,7 @@ use crate::{
     daemon::ConnectAs,
 };
 
+mod act;
 mod answer;
 mod catalog;
 mod check;
@@ -115,6 +117,7 @@ mod router;
 mod transcript;
 
 pub(crate) use super::daemon_cli::Reach;
+pub(crate) use act::{params_of, FrontEnds};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
 use dispatch::json;
@@ -182,6 +185,36 @@ impl ControlError {
     }
 }
 
+impl ControlError {
+    /// What kind of failure it is, as `rho/session_control/act` tells a
+    /// front end: whether it lasts, and whether it is a refusal.
+    pub(crate) fn kind(&self) -> ControlFailureKind {
+        if self.is_unknown_session() {
+            return ControlFailureKind::UnknownSession;
+        }
+        match self {
+            Self::Refused(_) => ControlFailureKind::Refused,
+            Self::UnknownSession(_) => ControlFailureKind::UnknownSession,
+            Self::Invalid(_) => ControlFailureKind::Invalid,
+            Self::NotSteerable(_) => ControlFailureKind::NotSteerable,
+            Self::PeerConversationLimit { .. } => ControlFailureKind::PeerConversationLimit,
+            Self::Machine(
+                MachineError::NoLinks { .. }
+                | MachineError::Unknown { .. }
+                | MachineError::Origin { .. }
+                | MachineError::Folders { .. }
+                | MachineError::Token { .. },
+            ) => ControlFailureKind::MachineRefused,
+            Self::Machine(
+                MachineError::Unavailable(_)
+                | MachineError::TimedOut { .. }
+                | MachineError::Busy { .. },
+            ) => ControlFailureKind::MachineUnavailable,
+            Self::Daemon(_) => ControlFailureKind::Daemon,
+        }
+    }
+}
+
 /// The protocol error code of a request `error` reports, when the daemon
 /// refused it.
 fn error_code(error: &ControlError) -> Option<ErrorCode> {
@@ -203,27 +236,10 @@ impl From<Unreachable> for ControlError {
     }
 }
 
-/// Which daemon a check outside the actions asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DaemonUse {
-    /// The daemon as this core reaches it, which may start one: for a
-    /// caller's call.
-    Call,
-    /// Only a daemon already running: for a check nobody's call asked for,
-    /// as before a webhook POST, which must not start one a person stopped.
-    RunningOnly,
-}
-
-/// The core. One per process; every caller shares it.
+/// The core. One per process ([`shared`]); every caller shares it.
 pub(crate) struct SessionControl {
+    /// The daemon, only while it runs.
     daemon: Daemon,
-    /// How `daemon`, and the connections `read` and `wait` open, reach it.
-    reach: Reach,
-    /// The daemon only while it runs, for checks no call asked for
-    /// ([`DaemonUse::RunningOnly`]) by a core that may start one. Made on
-    /// first use; a core that reaches only a running daemon uses `daemon`.
-    running: OnceLock<Daemon>,
-    limits: Limits,
     /// The sessions each holder started or prompted, on any machine, which
     /// its session cap counts while their turns run.
     driven: Mutex<HashMap<Holder, HashSet<Addressed>>>,
@@ -233,19 +249,21 @@ pub(crate) struct SessionControl {
     admission: Mutex<HashMap<Holder, Arc<tokio::sync::Mutex<()>>>>,
 }
 
-impl SessionControl {
-    /// A core that reaches the daemon as `reach` allows.
-    pub(crate) fn new(limits: Limits, reach: Reach) -> Self {
-        Self {
-            daemon: Daemon::reaching(reach, ConnectAs::Agent),
-            reach,
-            running: OnceLock::new(),
-            limits,
-            driven: Mutex::default(),
-            admission: Mutex::default(),
-        }
-    }
+/// The core every caller in this process calls through, so each holder's
+/// cap counts its calls whichever front end made them: the daemon's
+/// sessions' `sessions` tool and `rho mcp serve` there, or an in-process
+/// rho's own sessions' tool. The daemon and an in-process rho each run one
+/// async runtime, which the core's daemon connection lives on.
+pub(crate) fn shared() -> &'static SessionControl {
+    static CORE: OnceLock<SessionControl> = OnceLock::new();
+    CORE.get_or_init(|| SessionControl {
+        daemon: Daemon::reaching(Reach::Running, ConnectAs::Agent),
+        driven: Mutex::default(),
+        admission: Mutex::default(),
+    })
+}
 
+impl SessionControl {
     /// Runs a checked call: admits a start or prompt under the per-holder
     /// session cap, then acts, and returns its result as JSON.
     pub(crate) async fn run(
@@ -256,8 +274,8 @@ impl SessionControl {
         match checked.call {
             CheckedCall::List(params) => json(self.list(caller, params).await?),
             CheckedCall::Read { params, at } => {
-                let read = self.read(caller, &at, params).await?;
-                self.titled(caller, &at, read).await
+                let read = self.read(&at, params).await?;
+                self.titled(&at, read).await
             }
             CheckedCall::New {
                 params,
@@ -266,19 +284,19 @@ impl SessionControl {
             } => json(self.new_session(caller, params, target, workspace).await?),
             CheckedCall::Prompt { params, at } => {
                 let prompted = self.prompt(caller, &at, params).await?;
-                self.titled(caller, &at, prompted).await
+                self.titled(&at, prompted).await
             }
             CheckedCall::Steer { params, at } => {
                 let steered = self.steer(caller, &at, params).await?;
-                self.titled(caller, &at, steered).await
+                self.titled(&at, steered).await
             }
             CheckedCall::Cancel { at } => {
-                let cancelled = self.cancel(caller, &at).await?;
-                self.titled(caller, &at, cancelled).await
+                let cancelled = self.cancel(&at).await?;
+                self.titled(&at, cancelled).await
             }
             CheckedCall::Wait { params, at } => {
-                let waited = self.wait(caller, &at, params).await?;
-                self.titled(caller, &at, waited).await
+                let waited = self.wait(&at, params).await?;
+                self.titled(&at, waited).await
             }
             CheckedCall::Answer {
                 at,
@@ -286,21 +304,16 @@ impl SessionControl {
                 answer,
                 by,
             } => {
-                let answered = self.answer(caller, &at, request, answer, by).await?;
-                self.titled(caller, &at, answered).await
+                let answered = self.answer(&at, request, answer, by).await?;
+                self.titled(&at, answered).await
             }
         }
     }
 
     /// `result` of an action on the session `at` names, as JSON, with the
     /// session's title as it is now.
-    async fn titled(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-        result: impl Serialize,
-    ) -> Result<Value, ControlError> {
-        let title = self.title_now(caller, at).await;
+    async fn titled(&self, at: &Routed, result: impl Serialize) -> Result<Value, ControlError> {
+        let title = self.title_now(at).await;
         json(Titled { result, title })
     }
 
@@ -309,10 +322,10 @@ impl SessionControl {
     /// it; `None` before its first title. A lookup that fails costs the
     /// title, not the call. What it hears of a remote child of this
     /// machine's sessions, it records.
-    async fn title_now(&self, caller: &Caller, at: &Routed) -> Option<String> {
+    async fn title_now(&self, at: &Routed) -> Option<String> {
         let session = &at.session;
         let looked_up = async {
-            let reached = self.reached(caller, &at.target)?;
+            let reached = self.reached(&at.target)?;
             let jobs = jobs_of(&reached).await?;
             let job = jobs
                 .into_iter()
@@ -345,15 +358,10 @@ impl SessionControl {
 
     /// A window of the session's transcript as text, its turn in progress
     /// included.
-    async fn read(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-        params: ReadParams,
-    ) -> Result<ReadResult, ControlError> {
+    async fn read(&self, at: &Routed, params: ReadParams) -> Result<ReadResult, ControlError> {
         let window = params.window()?;
-        let reached = self.reached(caller, &at.target)?;
-        let text = follow::transcript(Via::of(&reached, self.reach), &at.session).await?;
+        let reached = self.reached(&at.target)?;
+        let text = follow::transcript(Via::of(&reached), &at.session).await?;
         Ok(ReadResult::window(at.shown(), &text, window))
     }
 
@@ -366,7 +374,7 @@ impl SessionControl {
     ) -> Result<PromptResult, ControlError> {
         let content = prompt_content(&params.prompt)?;
         let _admitted = self.admit(caller, Some(at)).await?;
-        let reached = self.reached(caller, &at.target)?;
+        let reached = self.reached(&at.target)?;
         self.start_turn(caller, at, &reached, content).await?;
         Ok(PromptResult {
             session: at.shown(),
@@ -382,7 +390,7 @@ impl SessionControl {
         at: &Routed,
         params: SteerParams,
     ) -> Result<SteerResult, ControlError> {
-        let reached = self.reached(caller, &at.target)?;
+        let reached = self.reached(&at.target)?;
         let mut query = SessionSteerQuery::from(SessionSteerParams {
             session: at.session.clone(),
             text: params.prompt,
@@ -408,8 +416,8 @@ impl SessionControl {
     }
 
     /// Cancels the session's turn in progress, if any.
-    async fn cancel(&self, caller: &Caller, at: &Routed) -> Result<CancelResult, ControlError> {
-        self.reached(caller, &at.target)?
+    async fn cancel(&self, at: &Routed) -> Result<CancelResult, ControlError> {
+        self.reached(&at.target)?
             .request::<SessionCancel>(&SessionCancelParams {
                 session: at.session.clone(),
             })
@@ -422,83 +430,23 @@ impl SessionControl {
     /// Waits up to the call's timeout for the session to settle or ask for
     /// input, then reports where it is, with a cursor the next `wait`
     /// resumes from.
-    async fn wait(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-        params: WaitParams,
-    ) -> Result<WaitResult, ControlError> {
+    async fn wait(&self, at: &Routed, params: WaitParams) -> Result<WaitResult, ControlError> {
         let timeout = params.timeout()?;
         let after = params.cursor()?;
-        let reached = self.reached(caller, &at.target)?;
-        let via = Via::of(&reached, self.reach_for(caller.daemon));
-        let waited = follow::wait(via, at.session.clone(), after, timeout).await?;
+        let reached = self.reached(&at.target)?;
+        let waited = follow::wait(Via::of(&reached), at.session.clone(), after, timeout).await?;
         let mut waited = placed(&reached, waited).await;
         waited.session = at.shown();
         Ok(waited)
     }
 
-    /// Checks that `caller` may follow `session` as `wait` does: read
-    /// access, a session the daemon knows, in a workspace the grant reaches,
-    /// asking the daemon as `used` says.
-    pub(crate) async fn check_follow(
-        &self,
-        caller: &Caller,
-        session: &SessionId,
-        used: DaemonUse,
-    ) -> Result<(), ControlError> {
-        caller.grant.permit(Action::Wait)?;
-        reach_session_on(&Reached::Local(self.daemon_for(used)), caller, session)
-            .await
-            .map(drop)
-    }
-
-    /// How this core reaches its daemon for a check `used` so asks.
-    fn reach_for(&self, used: DaemonUse) -> Reach {
-        match used {
-            DaemonUse::Call => self.reach,
-            DaemonUse::RunningOnly => Reach::Running,
-        }
-    }
-
-    /// The daemon a check `used` so asks.
-    fn daemon_for(&self, used: DaemonUse) -> &Daemon {
-        match (used, self.reach) {
-            (DaemonUse::Call, Reach::StartIfNeeded | Reach::Running)
-            | (DaemonUse::RunningOnly, Reach::Running) => &self.daemon,
-            (DaemonUse::RunningOnly, Reach::StartIfNeeded) => self
-                .running
-                .get_or_init(|| Daemon::reaching(Reach::Running, ConnectAs::Agent)),
-        }
-    }
-
-    /// Where `session` is now, as a `wait` with no timeout reports it.
-    /// Check the caller with [`Self::check_follow`] first.
-    pub(crate) async fn now(&self, session: &SessionId) -> Result<WaitResult, ControlError> {
-        let local = Reached::Local(&self.daemon);
-        now_on(&local, self.reach, session).await
-    }
-
-    /// Where the session `at` names is now, as [`Self::now`] says.
-    async fn now_at(&self, caller: &Caller, at: &Routed) -> Result<WaitResult, ControlError> {
-        let reached = self.reached(caller, &at.target)?;
-        now_on(&reached, self.reach_for(caller.daemon), &at.session).await
-    }
-
-    /// Follows `session` from its start, reaching the daemon as `connect`
-    /// says; [`Connect::Reach`] with this core's own reach may start one.
-    /// Check the caller with [`Self::check_follow`] first.
-    pub(crate) async fn follow(
-        &self,
-        session: &SessionId,
-        connect: Connect,
-    ) -> Result<Follow, ControlError> {
-        Follow::open(Via::Own(connect), session.clone(), None).await
-    }
-
-    /// How this core reaches the daemon.
-    pub(crate) fn reach(&self) -> Reach {
-        self.reach
+    /// Where the session `at` names is now, as a `wait` with no timeout
+    /// reports it.
+    async fn now_at(&self, at: &Routed) -> Result<WaitResult, ControlError> {
+        let reached = self.reached(&at.target)?;
+        let via = Via::of(&reached);
+        let waited = follow::wait(via, at.session.clone(), None, std::time::Duration::ZERO).await?;
+        Ok(placed(&reached, waited).await)
     }
 
     /// Prompts the session `at` names on `reached`, as sent by the calling
@@ -625,7 +573,7 @@ impl SessionControl {
             .get(holder)
             .cloned()
             .unwrap_or_default();
-        let running = self.running_of(caller, &mine).await?;
+        let running = self.running_of(&mine).await?;
         let mut driven = self.driven.lock().unwrap_or_else(PoisonError::into_inner);
         // Only the holder's own sessions: its admission lock keeps its own
         // starts out of `running`'s blind spot, but another holder may have
@@ -645,7 +593,7 @@ impl SessionControl {
         let asked = u32::try_from(mine.map_or(0, HashSet::len))
             .unwrap_or(u32::MAX)
             .saturating_add(u32::from(adds));
-        let limit = self.limits.max_sessions;
+        let limit = caller.limits.max_sessions;
         if adds && asked > limit {
             return Err(Refusal::Sessions {
                 holder: holder.clone(),
@@ -663,7 +611,6 @@ impl SessionControl {
     /// longer linked runs none of them, as none can be driven again.
     async fn running_of(
         &self,
-        caller: &Caller,
         driven: &HashSet<Addressed>,
     ) -> Result<HashSet<Addressed>, ControlError> {
         let in_progress = |jobs: Vec<JobSummary>| -> HashSet<SessionId> {
@@ -684,7 +631,7 @@ impl SessionControl {
         // `PEER_TIMEOUT` at most.
         let there: HashMap<&DaemonId, Option<HashSet<SessionId>>> =
             join_all(machines.into_iter().map(async |machine| {
-                let running = self.running_on(caller, machine).await.map(in_progress);
+                let running = self.running_on(machine).await.map(in_progress);
                 (machine, running)
             }))
             .await
@@ -705,11 +652,11 @@ impl SessionControl {
 
     /// Linked machine `machine`'s jobs, none once it is no longer linked,
     /// or `None` while it cannot be asked.
-    async fn running_on(&self, caller: &Caller, machine: &DaemonId) -> Option<Vec<JobSummary>> {
+    async fn running_on(&self, machine: &DaemonId) -> Option<Vec<JobSummary>> {
         let Some(peer) = MeshReach::get()?.links.find(machine.as_str()) else {
             return Some(Vec::new());
         };
-        let reached = self.reached(caller, &Target::Peer(peer)).ok()?;
+        let reached = self.reached(&Target::Peer(peer)).ok()?;
         jobs_of(&reached).await.ok()
     }
 
@@ -717,7 +664,7 @@ impl SessionControl {
     /// daemon knows, in the caller's grant's workspaces. A session in a
     /// worktree is in them when its project is.
     async fn reach_session(&self, caller: &Caller, at: &Routed) -> Result<PathBuf, ControlError> {
-        let reached = self.reached(caller, &at.target)?;
+        let reached = self.reached(&at.target)?;
         reach_session_on(&reached, caller, &at.session).await
     }
 
@@ -855,18 +802,6 @@ async fn place_of(daemon: &Reached<'_>, session: &SessionId) -> Result<Place, Co
         };
         ControlError::UnknownSession(shown.shown())
     })
-}
-
-/// Where `session` of `daemon` is now, as a `wait` with no timeout reports
-/// it, observing this machine's as `reach` reaches it.
-async fn now_on(
-    daemon: &Reached<'_>,
-    reach: Reach,
-    session: &SessionId,
-) -> Result<WaitResult, ControlError> {
-    let via = Via::of(daemon, reach);
-    let waited = follow::wait(via, session.clone(), None, std::time::Duration::ZERO).await?;
-    Ok(placed(daemon, waited).await)
 }
 
 /// `waited`, with its turn's place in line while it is `queued`, which the

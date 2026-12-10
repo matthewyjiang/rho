@@ -95,7 +95,7 @@ impl SessionControl {
         params: &ListParams,
         limit: usize,
     ) -> Result<(Vec<SessionEntry>, bool), ControlError> {
-        let reached = self.reached(caller, target)?;
+        let reached = self.reached(target)?;
         // Another machine records its own workspaces' canonical paths.
         let workspace = match (&params.workspace, target) {
             (None, _) => None,
