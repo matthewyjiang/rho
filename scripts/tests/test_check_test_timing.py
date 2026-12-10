@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import contextlib
+import io
+import tempfile
 import unittest
+from pathlib import Path
 
-from scripts.check_test_timing import check_text
+from scripts.check_test_timing import cfg_test_module_files, check_text, main
 
 TEST_FILE = "crates/x/src/thing_tests.rs"
 
@@ -36,6 +40,27 @@ class RuleTests(unittest.TestCase):
     def test_a_deadline_of_a_second_or_more_passes(self) -> None:
         self.assertEqual(rules(TEST_FILE, "timeout(Duration::from_millis(10_000), rx)\n"), [])
 
+    def test_short_deadline_reads_only_the_first_argument_of_a_call(self) -> None:
+        cases = [
+            ("timeout(\n    Duration::from_millis(200u64),\n    rx,\n)\n", [("timing/short-deadline", 1)]),
+            ("timeout(TRIPWIRE, wait(Duration::from_millis(5)))\n", []),
+            ("let d = client.timeout();\n", []),
+            ("fn timeout(d: Duration) { run(Duration::from_millis(5)) }\n", []),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(rules(TEST_FILE, source), expected)
+
+    def test_a_bare_sleep_after_a_use_is_caught(self) -> None:
+        source = "use tokio::time::sleep;\nfn t() {\n    sleep(D);\n}\n"
+        self.assertEqual(rules(TEST_FILE, source), [("timing/sleep", 3)])
+
+
+class MarkerPlacementTests(unittest.TestCase):
+    def test_a_marker_above_exempts_only_from_a_comment_only_line(self) -> None:
+        source = "fn t() {\n    a(); // timing-ok: a reason\n    thread::sleep(D);\n}\n"
+        self.assertEqual(rules(TEST_FILE, source), [("timing/sleep", 3)])
+
 
 class ScopeTests(unittest.TestCase):
     def test_product_code_is_scanned_only_inside_cfg_test_modules(self) -> None:
@@ -47,6 +72,47 @@ class ScopeTests(unittest.TestCase):
             "}\n"
         )
         self.assertEqual(rules("crates/x/src/thing.rs", source), [("timing/sleep", 4)])
+
+    def test_braces_in_literals_do_not_end_a_test_module_early(self) -> None:
+        source = (
+            "#[cfg(test)]\n"
+            "mod tests {\n"
+            "    const A: &str = \"}\"; const B: char = '}'; const C: &str = r#\"}\"#;\n"
+            "    fn t() { std::thread::sleep(D); }\n"
+            "}\n"
+        )
+        self.assertEqual(rules("crates/x/src/thing.rs", source), [("timing/sleep", 4)])
+
+    def test_only_cfgs_that_require_test_count_as_test_code(self) -> None:
+        cases = [
+            ("#[cfg(all(unix, test))]", [("timing/sleep", 3)]),
+            ("#[cfg(any(test, feature = \"x\"))]", []),
+            ("#[cfg(not(test))]", []),
+        ]
+        for attr, expected in cases:
+            with self.subTest(attr=attr):
+                source = f"{attr}\nmod m {{\n    fn t() {{ thread::sleep(D); }}\n}}\n"
+                self.assertEqual(rules("crates/x/src/thing.rs", source), expected)
+
+    def test_a_cfg_test_module_declaration_is_followed_to_its_file(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rho-td-") as root:
+            for file in ["src/thing/a.rs", "src/thing/b/mod.rs", "src/elsewhere.rs"]:
+                (Path(root) / file).parent.mkdir(parents=True, exist_ok=True)
+                (Path(root) / file).touch()
+            source = (
+                "#[cfg(test)]\nmod a;\n"
+                "#[cfg(test)]\nmod b;\n"
+                "#[cfg(test)]\n#[path = \"elsewhere.rs\"]\nmod c;\n"
+                "mod product;\n"
+            )
+            self.assertEqual(
+                sorted(cfg_test_module_files("src/thing.rs", source, Path(root))),
+                ["src/elsewhere.rs", "src/thing/a.rs", "src/thing/b/mod.rs"],
+            )
+
+    def test_scanning_no_test_code_fails(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main([str(Path(__file__).parent)]), 1)
 
     def test_strings_and_comments_are_not_code(self) -> None:
         source = 'fn t() {\n    let s = "thread::sleep(x)"; // sleep(y)\n    run(r#"sleep(1)"#);\n}\n'

@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,17 +49,23 @@ NOW_OR_ELAPSED = re.compile(
 )
 ELAPSED = re.compile(r"\.(?:elapsed|duration_since|saturating_duration_since)\(")
 LET_BINDING = re.compile(r"\blet\s+(?:mut\s+)?([a-z_][a-z0-9_]*)\b[^=;]*=([^;]*)")
-DEADLINE_CALL = re.compile(r"\b(?:timeout|recv_timeout|WaitTimeout)\s*\(")
+DEADLINE_CALL = re.compile(r"(?<!\w)(?<!fn )(?:timeout|recv_timeout|WaitTimeout)\s*\(")
+INT_SUFFIX = r"(?:_?(?:u|i)(?:8|16|32|64|128|size))?"
 SHORT_LITERAL = re.compile(
-    r"Duration::from_(?:millis\((\d[\d_]*)\)|micros\(\d|nanos\(\d"
-    r"|secs_f(?:32|64)\((0?\.\d+|0)\)|secs\((0)\))"
+    rf"Duration::from_(?:millis\(\s*(\d[\d_]*){INT_SUFFIX}\s*\)"
+    rf"|micros\(\s*\d|nanos\(\s*\d"
+    rf"|secs_f(?:32|64)\(\s*(?:0?\.\d+|0)(?:_?f(?:32|64))?\s*\)|secs\(\s*0{INT_SUFFIX}\s*\))"
 )
 RAW_STRING = re.compile(r'b?r(#*)"')
 CHAR_LITERAL = re.compile(r"'(?:\\[^']{1,10}|[^'\\\n])'")
 NEGATIVE_WAIT = re.compile(r"(?<!fn )\b(?:WaitQuiet|wait_for_quiet)\s*[({]")
 MARKER = re.compile(r"//\s*timing-ok\b:?(.*)$")
-CFG_TEST = re.compile(r"#\[cfg\((?:all\([^\]]*)?\btest\b[^\]]*\]")
-MOD_OPEN = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+CFG_TEST = re.compile(r"#\[cfg\((?:test|all\((?:[^\]]*[\s,(])?test\s*[,)][^\]]*)\)\]")
+MOD_ITEM = re.compile(
+    r"\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([{;])"
+)
+PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+COMMENT_ONLY = re.compile(r"^\s*//")
 
 
 @dataclass(frozen=True)
@@ -135,16 +141,22 @@ def strip_code(text: str) -> str:
     return "".join(out)
 
 
+def cfg_test_attrs(code: str):
+    """`#[cfg(test)]`-like attributes followed by a module item: (attr, item) matches."""
+    for attr in CFG_TEST.finditer(code):
+        if "not(test" in attr.group(0).replace(" ", ""):
+            continue
+        if item := MOD_ITEM.match(code, attr.end()):
+            yield attr, item
+
+
 def cfg_test_lines(code: str) -> set[int]:
     """1-based lines inside `#[cfg(test)] mod … { … }` blocks."""
     lines: set[int] = set()
-    for attr in CFG_TEST.finditer(code):
-        if "not(" in attr.group(0):
+    for attr, item in cfg_test_attrs(code):
+        if item.group(3) != "{":
             continue
-        opened = MOD_OPEN.match(code, attr.end())
-        if not opened:
-            continue
-        depth, j = 1, opened.end()
+        depth, j = 1, item.end()
         while j < len(code) and depth:
             depth += {"{": 1, "}": -1}.get(code[j], 0)
             j += 1
@@ -152,6 +164,26 @@ def cfg_test_lines(code: str) -> set[int]:
         last = code.count("\n", 0, j) + 1
         lines.update(range(first, last + 1))
     return lines
+
+
+def cfg_test_module_files(path: str, text: str, root: Path = ROOT) -> list[str]:
+    """Repo-relative files of `#[cfg(test)] mod x;` declarations in `path`."""
+    code = strip_code(text)
+    here = PurePosixPath(path)
+    owns_dir = here.name in ("mod.rs", "lib.rs", "main.rs")
+    files: list[str] = []
+    for _, item in cfg_test_attrs(code):
+        if item.group(3) != ";":
+            continue
+        name = item.group(2)
+        attrs = text[item.start(1) : item.end(1)]
+        if explicit := PATH_ATTR.search(attrs):
+            candidates = [here.parent / explicit.group(1)]
+        else:
+            base = here.parent if owns_dir else here.parent / here.stem
+            candidates = [base / f"{name}.rs", base / name / "mod.rs"]
+        files.extend(str(c) for c in candidates if (root / c).is_file())
+    return files
 
 
 def macro_span(code_lines: list[str], start: int, col: int) -> tuple[str, int]:
@@ -171,27 +203,50 @@ def macro_span(code_lines: list[str], start: int, col: int) -> tuple[str, int]:
     return "".join(text), len(code_lines) - 1
 
 
-def short_deadline(line: str) -> str | None:
+def first_argument(code_lines: list[str], index: int, open_col: int) -> str:
+    """The first argument of the call whose `(` is at code_lines[index][open_col]."""
+    span, _ = macro_span(code_lines, index, open_col)
+    depth = 0
+    for k, ch in enumerate(span):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                return span[1:k]
+        elif ch == "," and depth == 1:
+            return span[1:k]
+    return span[1:]
+
+
+def short_deadline(code_lines: list[str], index: int) -> str | None:
+    line = code_lines[index]
     if NEGATIVE_WAIT.search(line):
         return "negative wait (waits for nothing to happen)"
-    call = DEADLINE_CALL.search(line)
-    if not call:
-        return None
-    for literal in SHORT_LITERAL.finditer(line, call.end()):
+    for call in DEADLINE_CALL.finditer(line):
+        argument = first_argument(code_lines, index, call.end() - 1)
+        literal = SHORT_LITERAL.search(argument)
+        if not literal:
+            continue
         millis = literal.group(1)
         if millis is not None and int(millis.replace("_", "")) >= 1000:
             continue
-        return f"deadline `{literal.group(0)}` is under 1 s"
+        return f"deadline `{' '.join(literal.group(0).split())}` is under 1 s"
     return None
 
 
-def check_text(path: str, text: str) -> list[Finding]:
+def test_scope(path: str, code: str, whole: bool) -> set[int]:
+    """1-based lines of `path` that are test code."""
+    if whole or is_test_path(path):
+        return set(range(1, code.count("\n") + 2))
+    return cfg_test_lines(code)
+
+
+def check_text(path: str, text: str, whole: bool = False) -> list[Finding]:
     raw_lines = text.split("\n")
     code = strip_code(text)
     code_lines = code.split("\n")
-    in_scope = (
-        set(range(1, len(raw_lines) + 1)) if is_test_path(path) else cfg_test_lines(code)
-    )
+    in_scope = test_scope(path, code, whole)
     if not in_scope:
         return []
 
@@ -199,7 +254,9 @@ def check_text(path: str, text: str) -> list[Finding]:
         return MARKER.search(raw_lines[index]) if 0 <= index < len(raw_lines) else None
 
     def exempt(index: int) -> bool:
-        return any(m and m.group(1).strip() for m in (marker(index), marker(index - 1)))
+        own = marker(index)
+        above = marker(index - 1) if index > 0 and COMMENT_ONLY.match(raw_lines[index - 1]) else None
+        return any(m and m.group(1).strip() for m in (own, above))
 
     timed_names: set[str] = set()
     findings: list[Finding] = []
@@ -226,7 +283,7 @@ def check_text(path: str, text: str) -> list[Finding]:
                 re.search(rf"\b{t}\b", span) for t in timed_names
             ):
                 hits.append(("timing/elapsed-assert", "assertion reads elapsed or current time"))
-        if what := short_deadline(line):
+        if what := short_deadline(code_lines, index):
             hits.append(("timing/short-deadline", what))
         if hits and not exempt(index):
             findings.extend(Finding(rule, path, number, what) for rule, what in hits)
@@ -253,10 +310,30 @@ def named_rust_files(arguments: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    paths = named_rust_files(argv) if argv else tracked_rust_files()
+    texts: dict[str, str] = {}
+    whole: set[str] = set()
+    queue = [(path, False) for path in (named_rust_files(argv) if argv else tracked_rust_files())]
+    while queue:
+        path, is_module = queue.pop()
+        if is_module:
+            if path in whole:
+                continue
+            whole.add(path)
+        if path not in texts:
+            texts[path] = (ROOT / path).read_text(encoding="utf-8")
+            queue.extend((child, True) for child in cfg_test_module_files(path, texts[path]))
     findings: list[Finding] = []
-    for path in paths:
-        findings.extend(check_text(path, (ROOT / path).read_text(encoding="utf-8")))
+    test_files = test_lines = 0
+    for path, text in sorted(texts.items()):
+        scope = test_scope(path, strip_code(text), path in whole)
+        if scope:
+            test_files += 1
+            test_lines += len(scope)
+            findings.extend(check_text(path, text, path in whole))
+    print(f"check_test_timing: scanned {test_lines} test lines in {test_files} files", file=sys.stderr)
+    if not test_files or not test_lines:
+        print("check_test_timing: scanned no test code; check the paths", file=sys.stderr)
+        return 1
     for finding in findings:
         print(finding.render())
     if findings:
