@@ -58,6 +58,17 @@ impl Installed {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl Installed {
+    /// The program the launchd agent setup installed runs.
+    pub(super) fn program(&self) -> Option<PathBuf> {
+        match self {
+            Self::BySetup(text) => launchd_program(text),
+            Self::Absent | Self::ByHand => None,
+        }
+    }
+}
+
 /// Why [`Installed::pair_with`] found nowhere to pair with.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum NoPairWith {
@@ -177,6 +188,16 @@ pub(super) fn start_command(service: &ServiceFiles) -> String {
         ServiceManager::Systemd => format!("`systemctl --user start {}`", service.unit),
         ServiceManager::Launchd => format!("`launchctl kickstart gui/$UID/{}`", service.unit),
     }
+}
+
+/// The program the launchd agent `text`, as [`render`] writes it, runs:
+/// its first `ProgramArguments` string.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn launchd_program(text: &str) -> Option<PathBuf> {
+    let (_, arguments) = text.split_once("<key>ProgramArguments</key>")?;
+    let (_, first) = arguments.split_once("<string>")?;
+    let (escaped, _) = first.split_once("</string>")?;
+    Some(PathBuf::from(crate::daemon::xml_unescape(escaped)))
 }
 
 fn launchd_log(home: &Path) -> PathBuf {

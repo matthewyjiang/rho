@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
+use super::{launchd_program, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
 use crate::daemon::{ServiceFiles, ServiceManager};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
@@ -86,22 +86,23 @@ WantedBy=default.target
 
 // Covers: the launchd agent runs the bridge as `docs/daemon.md` documents
 // it, logging under the home's `Library/Logs`, with XML's special
-// characters escaped.
+// characters escaped, and the program it runs reads back unescaped, as the
+// firewall check needs it.
 // Owner: bridge service file (pure).
 #[test]
 fn the_launchd_agent_escapes_xml() {
-    let spec = spec(
-        "/Applications/R&D <rho>/rho",
-        &[("PATH", "/opt/homebrew/bin:/usr/bin")],
-    );
+    let program = "/Applications/R&D <\"rho's\">/rho";
+    let spec = spec(program, &[("PATH", "/opt/homebrew/bin:/usr/bin")]);
+    let text = render(
+        &service(ServiceManager::Launchd),
+        &spec,
+        Path::new("/Users/me"),
+    )
+    .expect("a plist");
     assert_eq!(
-        render(
-            &service(ServiceManager::Launchd),
-            &spec,
-            Path::new("/Users/me")
-        )
-        .expect("a plist"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
+        (text.as_str(), launchd_program(&text)),
+        (
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it. -->
 <!-- rho-bridge-pair {"url":"ws://100.101.102.103:8766/ws","listen":"100.101.102.103:8766"} -->
@@ -111,7 +112,7 @@ fn the_launchd_agent_escapes_xml() {
   <string>dev.rho.daemon-http</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Applications/R&amp;D &lt;rho&gt;/rho</string>
+    <string>/Applications/R&amp;D &lt;&quot;rho&apos;s&quot;&gt;/rho</string>
     <string>daemon</string>
     <string>serve</string>
     <string>--http</string>
@@ -135,7 +136,9 @@ fn the_launchd_agent_escapes_xml() {
   <string>/Users/me/Library/Logs/rho-daemon-http.log</string>
 </dict>
 </plist>
-"#
+"#,
+            Some(PathBuf::from(program))
+        )
     );
 }
 
