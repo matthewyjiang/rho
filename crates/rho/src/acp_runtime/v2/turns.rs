@@ -319,10 +319,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 match &notification.update {
                     v2::SessionUpdate::StateUpdate(state) => background.observe(state),
                     v2::SessionUpdate::ToolCallUpdate(call) => background.tool_call(call),
-                    v2::SessionUpdate::AgentMessageChunk(chunk) if working => {
-                        if chunk.meta.as_ref().is_some_and(|meta| policy.lock().expect("ACP policy").asks_after_turn(meta)) {
-                            question.asked();
-                        }
+                    v2::SessionUpdate::AgentMessageChunk(chunk) if working && chunk.meta.as_ref().is_some_and(|meta| policy.lock().expect("ACP policy").asks_after_turn(meta)) => {
+                        question.asked();
                     }
                     _ => {}
                 }
