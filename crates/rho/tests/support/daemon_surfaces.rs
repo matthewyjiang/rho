@@ -11,7 +11,7 @@ use rho_protocol::{
 };
 use serde_json::{json, Value};
 
-use super::sessions::{is_state, Follower, Sandbox};
+use super::sessions::{is_state, Follower, Sandbox, UNLOAD_SOON};
 
 /// The provider id of the `ui` call every test here prompts.
 const CALL: &str = "show";
@@ -207,9 +207,7 @@ async fn a_notation_call_returns_the_notation_and_shows_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_surface_reaches_clients_live_after_a_reset_and_after_a_reload() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut live, _) = follow(&sandbox, &session).await;
 
@@ -392,9 +390,7 @@ async fn a_waiting_call_is_refused_while_no_follower_draws_surfaces() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_that_showed_nothing_shows_nothing_after_a_reload() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     sandbox
@@ -418,9 +414,7 @@ async fn a_call_that_showed_nothing_shows_nothing_after_a_reload() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancelled_wait_keeps_its_surface_after_a_reload() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut live, _) = follow(&sandbox, &session).await;
     sandbox

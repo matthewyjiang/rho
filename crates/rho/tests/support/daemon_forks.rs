@@ -14,7 +14,7 @@ use rho_protocol::{
 use serde_json::{json, Value};
 
 use super::{
-    sessions::{settled_job, Sandbox, DEADLINE},
+    sessions::{settled_job, Sandbox, DEADLINE, UNLOAD_SOON},
     setup::{asked_operation, inspected_turn, turn},
 };
 
@@ -244,9 +244,7 @@ async fn deleting_a_session_deletes_its_forks_only_when_it_deletes() {
 #[tokio::test]
 async fn a_reopened_fork_stays_supervised_and_goes_with_its_session() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     sandbox.prompt(&client, &session).await.unwrap();
     settled_job(&sandbox, &client, &session).await;

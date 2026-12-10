@@ -15,7 +15,7 @@ use rho_protocol::{
 };
 use serde_json::{json, Value};
 
-use super::sessions::{settled_job, Sandbox};
+use super::sessions::{settled_job, Sandbox, UNLOAD_SOON};
 
 /// The job of `session`'s turns.
 async fn job_of(client: &Client, session: &SessionId) -> JobSummary {
@@ -184,9 +184,7 @@ async fn the_daemon_holds_each_sessions_grant_and_parent_on_its_job() {
 async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let limited = limited_to_the_workspace(&sandbox, 1);
     let session = open(&sandbox, &client, sandbox.client_environment(), None, None).await;
     seen_in_a_turn(&sandbox, &client, &session, Some(limited.clone())).await;
@@ -325,9 +323,7 @@ async fn a_reopened_child_session_keeps_its_limit() {
             format!("echo \"${{RHO_SESSION_DEPTH-unset}}\" >> {}", opened.display())
         ),
     );
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let held = limited_to_the_workspace(&sandbox, 1);
     let parent = open(&sandbox, &client, sandbox.client_environment(), None, None).await;
     let child = open(

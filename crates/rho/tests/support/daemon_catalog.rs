@@ -28,7 +28,7 @@ use rho_protocol::{
 };
 
 use super::sessions::{
-    blue, first_request, settled_job, Follower, Sandbox, ARCHIVIST_AGENT, DEADLINE,
+    blue, first_request, settled_job, Follower, Sandbox, ARCHIVIST_AGENT, DEADLINE, UNLOAD_SOON,
 };
 
 /// Sends `M` with `params`; its result, or the error the daemon answered.
@@ -594,9 +594,7 @@ async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_delete_removes_a_session_the_daemon_has_not_loaded() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
     sandbox.wait_unloaded(&session, /*times*/ 1).await;
     let delete = || {

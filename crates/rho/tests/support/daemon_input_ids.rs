@@ -5,13 +5,13 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{Client, ErrorCode, InputAnswer, InputRequestId, SessionEvent, SessionId};
 
-use super::sessions::{answer, first_request, settled_job, Follower, Sandbox};
+use super::sessions::{answer, first_request, settled_job, Follower, Sandbox, UNLOAD_SOON};
 
 /// The fixture that makes the tool call a prompt spells out as JSON.
 const MODE: &str = "tool-call";
 
 /// The daemon's flags: it unloads a session idle this long.
-const DAEMON_ARGS: &[&str] = &["--unload-idle-after", "200ms"];
+const DAEMON_ARGS: &[&str] = &UNLOAD_SOON;
 
 /// How the daemon lets go of the session between its two questions.
 #[derive(Clone, Copy, Debug)]

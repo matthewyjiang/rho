@@ -21,12 +21,8 @@ use rho_protocol::{
 use super::{
     detach::{attach, detach, session_of},
     git_repo::{git, init_repo},
-    sessions::{settled, settled_job, Sandbox},
+    sessions::{settled, settled_job, Sandbox, UNLOAD_SOON},
 };
-
-/// What a daemon these tests start unloads its idle sessions after, so a
-/// finished session's worktree is not in use for long.
-const UNLOAD_SOON: [&str; 2] = ["--unload-idle-after", "100ms"];
 
 /// `rho worktrees prune` with `args` against the fixture in `mode`.
 fn prune(sandbox: &Sandbox, mode: &str, args: &[&str]) -> Output {

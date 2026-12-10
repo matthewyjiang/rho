@@ -11,14 +11,16 @@ use rho_protocol::{
     SessionSeenParams,
 };
 
-use super::sessions::{answer, first_request, settled_job, Follower, Sandbox, DEADLINE};
+use super::sessions::{
+    answer, first_request, settled_job, Follower, Sandbox, DEADLINE, UNLOAD_SOON,
+};
 
 /// The fixture that makes the tool call a prompt spells out as JSON.
 const MODE: &str = "tool-call";
 
 /// The daemon's flags: it unloads a session idle this long, so the job
 /// list's followers hear of a change only through the job registry.
-const DAEMON_ARGS: &[&str] = &["--unload-idle-after", "200ms"];
+const DAEMON_ARGS: &[&str] = &UNLOAD_SOON;
 
 /// Says that a person saw `session`; what the daemon answers it keeps.
 async fn see(client: &Client, session: &SessionId) -> SessionSeen {
