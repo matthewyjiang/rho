@@ -8,6 +8,7 @@ use rho_providers::model::favorites::{CycleDirection, FavoriteModel};
 
 use super::{
     config_row::{permission_mode_picker, ConfigRow},
+    model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},
     settings_screen::ConfigPage,
     App, CommandId, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
@@ -233,28 +234,7 @@ impl App {
                                 Err(_) => QUEUED_CHANGE.to_owned(),
                             }
                         }
-                        SessionChange::Model { model, .. } => {
-                            let to = rho_providers::provider::model_reference(
-                                &model.provider,
-                                &model.model,
-                            );
-                            // Another model usually takes the conversation
-                            // over from a summary once the turn ends; the
-                            // daemon skips it when there is nothing to
-                            // summarize, which the TUI cannot tell yet.
-                            // A `/compact` or `/handoff` turn leaves only a
-                            // summary, which a switch keeps.
-                            let hands_off = self.daemon_compact_turn.is_none()
-                                && self
-                                    .daemon_options
-                                    .as_ref()
-                                    .is_some_and(|options| options.model.current != *model);
-                            if hands_off {
-                                format!("handoff to {to} after this turn")
-                            } else {
-                                format!("model change to {to} queued for after this run")
-                            }
-                        }
+                        SessionChange::Model { model, .. } => self.queued_switch_status(model),
                         _ => QUEUED_CHANGE.to_owned(),
                     });
                 }
@@ -314,9 +294,16 @@ impl App {
         Some(picker.with_config_page(ConfigPage::SessionModel))
     }
 
-    pub(super) fn select_daemon_model(&mut self, reference: &str) -> anyhow::Result<()> {
+    /// Switches the session to the offered model `reference` names, as
+    /// `trigger` asked (see [`Self::request_model_switch`]). `None` when
+    /// none was asked for, as the reference names no offered model.
+    pub(super) fn select_daemon_model(
+        &mut self,
+        reference: &str,
+        trigger: SwitchTrigger,
+    ) -> anyhow::Result<Option<SwitchOutcome>> {
         let Some(options) = &self.daemon_options else {
-            return Ok(());
+            return Ok(None);
         };
         match model_choice(&options.model, reference) {
             Ok(model) => {
@@ -348,65 +335,47 @@ impl App {
                         rho_providers::provider::model_reference(&model.provider, &model.model)
                     )));
                     self.set_status("model switch rejected");
-                    return Ok(());
+                    return Ok(None);
                 }
-                let asked = self.daemon_option_requests.len();
-                let chosen = model.clone();
-                self.configure_daemon(SessionChange::Model {
-                    model,
-                    auth: None,
-                    setup: false,
-                })?;
-                // First-run setup ends with its model, once the daemon was
-                // asked for it: a change that could not be sent leaves the
-                // step open under its error. One the daemon then refuses
-                // shows as an error row in the session.
-                if self.daemon_option_requests.len() > asked {
-                    if self.setup_step() == Some(super::setup_screen::SetupStep::ChooseModel) {
-                        self.save_setup_model(&chosen);
-                    }
-                    self.finish_setup_screen();
-                }
-                Ok(())
+                self.request_model_switch(SwitchRequest::to(model), trigger)
+                    .map(Some)
             }
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!("could not switch model: {error}")));
-                Ok(())
+                Ok(None)
             }
         }
     }
 
+    /// Moves the session to the next pin after the one it is headed to,
+    /// or after the one an open cycle question offers. A question cycled
+    /// back to where the session is headed closes.
     pub(super) fn cycle_daemon_model(&mut self, direction: CycleDirection) -> anyhow::Result<()> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+        let asking = self.cycle_switch_target().cloned();
+        if asking.is_none() && !matches!(self.input_ui.composer(), ComposerMode::Input) {
             return Ok(());
         }
-        let Some(options) = &self.daemon_options else {
+        let (Some(options), Some(settled)) = (&self.daemon_options, self.settled_model()) else {
             return Ok(());
         };
         let favorites = rho_providers::model::favorites::normalized_favorite_models(
             &self.info.runtime.favorite_models,
         );
-        let current = self
-            .daemon_option_requests
-            .iter()
-            .rev()
-            .find_map(|change| match change {
-                SessionChange::Model { model, .. } => Some(model),
-                _ => None,
-            })
-            .unwrap_or(&options.model.current);
-        let Some(model) =
-            next_pinned_model(&options.model.available, &favorites, current, direction)
+        let from = asking.as_ref().unwrap_or(settled);
+        let Some(next) = next_pinned_model(&options.model.available, &favorites, from, direction)
         else {
             self.notify_status("no pinned models offered by the daemon session");
             return Ok(());
         };
-        let model = model.clone();
-        self.configure_daemon(SessionChange::Model {
-            model,
-            auth: None,
-            setup: false,
-        })
+        let back = asking.is_some() && next == settled;
+        let next = next.clone();
+        if back {
+            self.close_model_switch();
+            return Ok(());
+        }
+        self.input_ui.set_composer(ComposerMode::Input);
+        self.request_model_switch(SwitchRequest::to(next), SwitchTrigger::Cycle)?;
+        Ok(())
     }
 
     pub(super) fn cycle_daemon_reasoning(&mut self) -> anyhow::Result<()> {
@@ -483,7 +452,8 @@ impl App {
                     }
                     Ok(())
                 } else {
-                    self.select_daemon_model(invocation.args.trim())
+                    self.select_daemon_model(invocation.args.trim(), SwitchTrigger::Command)?;
+                    Ok(())
                 }
             }
             CommandId::Permissions => {

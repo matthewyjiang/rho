@@ -43,6 +43,8 @@ use super::{
     daemon_compaction::DaemonCompactions,
     daemon_inputs::{AnswerRefusal, OpenInputs},
     handoff_display::HandoffUiEnd,
+    handoff_need::HandoffNeed,
+    model_switch::LaunchSwitch,
     sent_message::user_view,
     StreamKind,
 };
@@ -162,6 +164,9 @@ pub(super) enum DaemonView {
     /// The turn a `/compact` prompt started is over, live or replayed:
     /// what follows shows as any turn's does.
     CompactTurnOver,
+    /// The launch asked for another model than a saved session runs, which
+    /// the TUI switches to, asking first when that hands conversation off.
+    LaunchSwitch(LaunchSwitch),
     /// The session's checklist, replacing the last; `None` while it has none.
     Plan(Option<TodoList>),
     /// How full the model's context is.
@@ -354,6 +359,10 @@ pub(super) struct DaemonEvents {
     /// notice amid the turn's rows, so it follows the turn's rest.
     held_title: Option<String>,
     inputs: OpenInputs,
+    handoff_need: HandoffNeed,
+    /// The model the launch asked for, which waits for the replay to say
+    /// whether switching to it hands conversation off.
+    launch_switch: Option<LaunchSwitch>,
 }
 
 /// Where a turn that a `/compact` prompt started stands, from its
@@ -376,8 +385,11 @@ impl DaemonEvents {
     pub(super) fn replay(&mut self, replay: Replay) -> DaemonView {
         match replay {
             Replay::Reset => {
+                // The launch's switch outlives a reset before the first
+                // replay ended, which a reattach brings.
                 *self = Self {
                     reset: true,
+                    launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };
                 DaemonView::Clear
@@ -393,15 +405,19 @@ impl DaemonEvents {
     /// open now and says its replay ends with the job in `state`, of turn
     /// `turn`, under way since `turn_since` if it is. The replay follows,
     /// until [`Self::end_replay`]: none of its input requests shows before
-    /// then.
+    /// then, nor `launch`, the switch the launch asked for.
     pub(super) fn attached(
         &mut self,
         inputs: Vec<InputRequest>,
         state: JobState,
         turn: Option<TurnId>,
         turn_since: Option<Instant>,
+        launch: Option<LaunchSwitch>,
     ) {
         self.inputs.attached(inputs);
+        if launch.is_some() {
+            self.launch_switch = launch;
+        }
         self.replay_end = Some((state, turn));
         self.turn_since = turn_since;
     }
@@ -430,7 +446,18 @@ impl DaemonEvents {
             .flatten()
             .collect();
         views.extend(self.inputs.end_replay());
+        views.extend(self.launch_switch.take().map(DaemonView::LaunchSwitch));
         views
+    }
+
+    /// Whether the launch's switch waits for the replay's end.
+    pub(super) fn holds_launch_switch(&self) -> bool {
+        self.launch_switch.is_some()
+    }
+
+    /// Whether a switch to another model would hand conversation off.
+    pub(super) fn has_conversation(&self) -> bool {
+        self.handoff_need.has_conversation()
     }
 
     /// The TUI sent an answer to request `id`.
@@ -467,6 +494,7 @@ impl DaemonEvents {
 
     fn map_event(&mut self, event: SessionEvent, origin: Option<MessageOrigin>) -> Vec<DaemonView> {
         let missing_reply = self.reply.observe(&event);
+        self.handoff_need.observe(&event);
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
                 self.end_messages();

@@ -31,6 +31,11 @@ pub(super) const MODEL_PROMPTS_SCENARIO: Scenario = Scenario::new(
         Step::Phase("replacement_prompt"),
         Step::SubmitText("/model xai/grok-4.6"),
         Step::WaitText {
+            text: "Switch to xai/grok-4.6?",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
             text: "replacement.md",
             timeout: SETTLE,
         },
@@ -42,12 +47,18 @@ pub(super) const MODEL_PROMPTS_SCENARIO: Scenario = Scenario::new(
         Step::Phase("append_prompt"),
         Step::SubmitText("/model openai/gpt-5.5"),
         Step::WaitText {
+            text: "Switch to openai/gpt-5.5?",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
             text: "appended.md",
             timeout: SETTLE,
         },
         Step::Phase("invalid_prompt_keeps_current_model"),
         Step::Custom(invalidate_replacement),
         Step::SubmitText("/model xai/grok-4.6"),
+        // The handoff just before left nothing to hand off: no question.
         Step::WaitText {
             text: "could not switch to xai/grok-4.6",
             timeout: SETTLE,

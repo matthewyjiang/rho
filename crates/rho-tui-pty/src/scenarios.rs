@@ -32,6 +32,7 @@ mod daemon_context;
 mod daemon_detach;
 mod daemon_doctor;
 mod daemon_handoff;
+mod daemon_handoff_confirm;
 #[cfg(unix)]
 mod daemon_handoff_gate;
 #[cfg(unix)]
@@ -422,6 +423,9 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     daemon_handoff_gate::SCENARIO,
     daemon_handoff::SCENARIO,
+    daemon_handoff_confirm::SCENARIO,
+    #[cfg(unix)]
+    daemon_handoff_confirm::LAUNCH_SCENARIO,
     codemode_stream::CODEMODE_CARD_SCENARIO,
     codemode_stream::CODEMODE_LARGE_SCRIPT_SCENARIO,
     Scenario::new(

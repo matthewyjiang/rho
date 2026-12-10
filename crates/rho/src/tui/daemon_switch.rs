@@ -78,6 +78,7 @@ impl App {
         self.sessions_hub_state.clear();
         self.daemon_option_requests.clear();
         self.daemon_login_selected = None;
+        self.launch_switch = None;
         self.daemon_unshown_switch = None;
         self.daemon_title = None;
         self.awaited_daemon_report = None;

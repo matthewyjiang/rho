@@ -339,6 +339,29 @@ pub struct KeyBinding {
 }
 
 impl KeyBinding {
+    /// The binding as a key hint names it: `Ctrl+P`, `PgUp`, `Enter`. A
+    /// bare letter stays lowercase, as `q`.
+    pub(crate) fn hint(&self) -> String {
+        let binding = self.to_string();
+        let modified = binding.contains('+');
+        binding
+            .split('+')
+            .map(|part| match part {
+                "pageup" => "PgUp".to_owned(),
+                "pagedown" => "PgDn".to_owned(),
+                _ if !modified && part.chars().count() == 1 => part.to_owned(),
+                _ => {
+                    let mut chars = part.chars();
+                    chars
+                        .next()
+                        .map(|first| first.to_uppercase().chain(chars).collect())
+                        .unwrap_or_default()
+                }
+            })
+            .collect::<Vec<String>>()
+            .join("+")
+    }
+
     const fn control(ch: char) -> Self {
         Self {
             modifiers: KeyModifiers::CONTROL,
@@ -515,6 +538,22 @@ mod tests {
         }
         for invalid in ["ctrl", "ctrl+r+g"] {
             assert!(invalid.parse::<KeyBinding>().is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn key_binding_hint_follows_key_hint_copy() {
+        for (binding, hint) in [
+            ("ctrl+p", "Ctrl+P"),
+            ("ctrl+shift+g", "Ctrl+Shift+G"),
+            ("alt+enter", "Alt+Enter"),
+            ("pageup", "PgUp"),
+            ("ctrl+pagedown", "Ctrl+PgDn"),
+            ("q", "q"),
+            ("esc", "Esc"),
+        ] {
+            let parsed: KeyBinding = binding.parse().unwrap();
+            assert_eq!(parsed.hint(), hint, "{binding}");
         }
     }
 

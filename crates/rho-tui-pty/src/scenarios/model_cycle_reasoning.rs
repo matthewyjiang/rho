@@ -10,13 +10,15 @@ use crate::{
     PtyHarness,
 };
 
-const AUTH_ENV: &[(&str, &str)] = &[
+/// Keys for the three providers [`pin_three_models`] pins.
+pub(super) const THREE_PROVIDERS_ENV: &[(&str, &str)] = &[
     ("OPENAI_API_KEY", "fixture-openai-key"),
     ("XAI_API_KEY", "fixture-xai-key"),
     ("POOLSIDE_API_KEY", "fixture-poolside-key"),
 ];
 
-fn setup(home: &IsolatedHome) -> Result<()> {
+/// Pins OpenAI's, xAI's and Poolside's models, OpenAI's the session's.
+pub(super) fn pin_three_models(home: &IsolatedHome) -> Result<()> {
     std::fs::write(
         &home.config_path,
         r#"web_search.mode = "off"
@@ -72,8 +74,8 @@ pub(super) const IDLE: Scenario = Scenario::new(
     ],
     /*smoke*/ true,
 )
-.with_setup(setup)
-.with_env(AUTH_ENV)
+.with_setup(pin_three_models)
+.with_env(THREE_PROVIDERS_ENV)
 .with_args(&["--reasoning", "medium"]);
 
 // Covers: reasoning policy must survive queueing a cycle until a live run ends.
@@ -96,6 +98,11 @@ pub(super) const QUEUED: Scenario = Scenario::new(
         // Ctrl+Shift+P, which legacy Ctrl byte encoding cannot distinguish.
         Step::Custom(cycle_reverse),
         Step::WaitText {
+            text: "Switch to poolside/laguna-m.1?",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
             text: "handoff to poolside/laguna-m.1 after this turn",
             timeout: SETTLE,
         },
@@ -108,6 +115,6 @@ pub(super) const QUEUED: Scenario = Scenario::new(
     ],
     /*smoke*/ true,
 )
-.with_setup(setup)
-.with_env(AUTH_ENV)
+.with_setup(pin_three_models)
+.with_env(THREE_PROVIDERS_ENV)
 .with_args(&["--reasoning", "medium"]);

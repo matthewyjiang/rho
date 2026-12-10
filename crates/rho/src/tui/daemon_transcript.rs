@@ -184,6 +184,7 @@ impl App {
                     }
                 }
                 DaemonView::CompactTurnOver => self.daemon_compact_turn = None,
+                DaemonView::LaunchSwitch(launch) => self.launch_switch = Some(launch),
                 DaemonView::CompactionEnded { outcome, replayed } => {
                     let status = outcome.status_label();
                     self.handle_agent_event(compact_finished_event(outcome), terminal)?;
@@ -325,7 +326,7 @@ impl App {
                 }
             }
         }
-        Ok(())
+        self.show_launch_switch()
     }
 
     /// Writes `text`, replayed, as more of the message the running turn's

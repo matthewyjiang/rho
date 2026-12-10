@@ -184,6 +184,7 @@ fn map(steps: Vec<Step>) -> Vec<DaemonView> {
                     state,
                     Some(TurnId::new(TURN)),
                     /*turn_since*/ None,
+                    /*launch*/ None,
                 );
             }
             Step::ReplayEnded => views.extend(events.end_replay()),
@@ -221,6 +222,7 @@ fn replayed_text_is_marked_until_the_replay_ends() {
         JobState::Running,
         Some(TurnId::new(TURN)),
         /*turn_since*/ None,
+        /*launch*/ None,
     );
     let during = replayed(events.map(chunk("m1"), /*origin*/ None));
     events.end_replay();
@@ -340,6 +342,7 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         JobState::Running,
         Some(TurnId::new(TURN)),
         /*turn_since*/ None,
+        /*launch*/ None,
     );
     let replayed = events.map(retry(RetryReason::RateLimit, None), /*origin*/ None);
     events.end_replay();

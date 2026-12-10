@@ -10,6 +10,7 @@ use super::{
     config_row::ConfigRow,
     login_target::SignInTarget,
     model_picker,
+    model_switch::{SwitchOutcome, SwitchTrigger},
     picker::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn},
     provider_picker,
     session_attach::AttachPhase,
@@ -54,6 +55,15 @@ impl App {
             });
             return Ok(());
         };
+
+        // A model pick that hands off asks over the picker, which stays
+        // open under the question, its `/config` page with it.
+        if let PickerAction::SelectModel = action {
+            return match self.select_daemon_model(&value, SwitchTrigger::Picker)? {
+                Some(SwitchOutcome::Asked) => Ok(()),
+                Some(SwitchOutcome::Sent | SwitchOutcome::Busy) | None => self.close_model_picker(),
+            };
+        }
 
         let restore_parent = self.take_picker_parent_after_selection(&action);
 
@@ -100,7 +110,8 @@ impl App {
         commit: &mut PickerCommit<'_>,
     ) -> anyhow::Result<()> {
         match action {
-            PickerAction::SelectModel => self.select_daemon_model(value),
+            // Taken by `commit_picker`, as it may ask over the picker.
+            PickerAction::SelectModel => Ok(()),
             PickerAction::SelectInternalAgentModel => self.commit_internal_agent_model(value).await,
             PickerAction::LoginGroup => {
                 let PickerCommit::Idle { terminal } = commit else {
@@ -288,6 +299,15 @@ impl App {
             }
             _ => None,
         }
+    }
+
+    /// Closes the model picker once its pick is made, back to the
+    /// `/config` page it was opened from, if any.
+    pub(super) fn close_model_picker(&mut self) -> anyhow::Result<()> {
+        let restore_parent = self.take_picker_parent_after_selection(&PickerAction::SelectModel);
+        self.input_ui.set_composer(ComposerMode::Input);
+        let preserve_status = !self.is_provider_turn_ui();
+        self.restore_config_parent(restore_parent, preserve_status)
     }
 
     fn restore_config_parent(

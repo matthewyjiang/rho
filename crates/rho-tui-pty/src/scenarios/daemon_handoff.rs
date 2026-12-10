@@ -14,12 +14,12 @@ use crate::{
     PtyHarness,
 };
 
-// Covers: a `/model` switch hands off as a card that runs while the
-// summary is written, then shows what it did, and Ctrl+O opens the summary;
-// the next turn runs on the new model. `/handoff` starts the session over on
-// its own model as the same card, without its command row or reply. A
-// handoff that fails says why and which model the session is still on. A
-// switch sent during a turn says it hands off once the turn ends.
+// Covers: a `/model` switch, once agreed to, hands off as a card that runs
+// while the summary is written, then shows what it did, and Ctrl+O opens the
+// summary; the next turn runs on the new model. `/handoff` starts the
+// session over on its own model as the same card, without its command row or
+// reply. A handoff that fails says why and which model the session is still
+// on. A switch sent during a turn says it hands off once the turn ends.
 // Owner: interactive TUI as a daemon client
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "daemon_handoff",
@@ -41,6 +41,11 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Phase("switch_runs"),
         Step::SubmitText("/model xai/grok-4.6"),
+        Step::WaitText {
+            text: "Switch to xai/grok-4.6?",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
         Step::WaitText {
             text: "handing off to xai/grok-4.6",
             timeout: SETTLE,
@@ -90,6 +95,11 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::SubmitText("/model openai/gpt-5.5"),
         Step::WaitText {
+            text: "Switch to openai/gpt-5.5?",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
             text: "handoff to openai/gpt-5.5 after this turn",
             timeout: SETTLE,
         },
@@ -106,6 +116,11 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: STREAM,
         },
         Step::SubmitText("/model xai/grok-4.6"),
+        Step::WaitText {
+            text: "Switch to xai/grok-4.6?",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
         Step::WaitText {
             text: "✗ handoff openai/gpt-5.5 → xai/grok-4.6",
             timeout: STREAM,
