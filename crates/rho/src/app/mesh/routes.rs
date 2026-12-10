@@ -16,6 +16,7 @@
 
 use std::{
     collections::HashMap,
+    future::Future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -39,7 +40,7 @@ struct Routes {
     /// Each session's turn to be observed, which one observer holds at a
     /// time.
     turns: HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>,
-    /// Whether the connection ended: a route opened after it hears
+    /// Whether the connection's routing ended: a route opened after it hears
     /// nothing, so it reads as closed at once.
     ended: bool,
 }
@@ -99,22 +100,28 @@ impl SessionRoutes {
     }
 
     /// Routes `notifications` until the connection ends, then closes every
-    /// route.
-    pub(crate) async fn serve(self: Arc<Self>, mut notifications: Notifications) {
-        while let Some(notification) = notifications.recv().await {
-            let session = match &notification {
-                DaemonNotification::SessionEvent(params) => &params.session,
-                DaemonNotification::SessionDetached(params) => &params.session,
-                // Nothing here asks for any other.
-                _ => continue,
-            };
-            if let Some(sender) = self.lock().senders.get(session) {
-                let _ = sender.send(notification);
+    /// route. Dropping the future closes them too, polled or not: a link's
+    /// teardown aborts it with the link's other tasks, often before it read
+    /// the connection's end, and a route left open then waited forever.
+    pub(crate) fn serve(
+        self: Arc<Self>,
+        mut notifications: Notifications,
+    ) -> impl Future<Output = ()> + Send {
+        let closing = CloseOnDrop(self);
+        async move {
+            let routes = &closing.0;
+            while let Some(notification) = notifications.recv().await {
+                let session = match &notification {
+                    DaemonNotification::SessionEvent(params) => &params.session,
+                    DaemonNotification::SessionDetached(params) => &params.session,
+                    // Nothing here asks for any other.
+                    _ => continue,
+                };
+                if let Some(sender) = routes.lock().senders.get(session) {
+                    let _ = sender.send(notification);
+                }
             }
         }
-        let mut routes = self.lock();
-        routes.ended = true;
-        routes.senders.clear();
     }
 
     fn lock(&self) -> MutexGuard<'_, Routes> {
@@ -122,8 +129,21 @@ impl SessionRoutes {
     }
 }
 
+/// Closes every route of a connection when its routing ends, however it
+/// ends: a route opened after reads as closed at once.
+struct CloseOnDrop(Arc<SessionRoutes>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        let mut routes = self.0.lock();
+        routes.ended = true;
+        routes.senders.clear();
+    }
+}
+
 impl Route {
-    /// The session's next notification; `None` once the connection ended.
+    /// The session's next notification; `None` once the connection's
+    /// routing ended.
     pub(crate) async fn recv(&mut self) -> Option<DaemonNotification> {
         self.receiver.recv().await
     }
@@ -148,3 +168,7 @@ impl Drop for Route {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "routes_tests.rs"]
+mod tests;
