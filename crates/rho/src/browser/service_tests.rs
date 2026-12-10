@@ -1,5 +1,7 @@
 use super::*;
+use futures_util::future::BoxFuture;
 use pretty_assertions::assert_eq;
+use rho_protocol::{BrowserCursor, BrowserInput};
 use std::time::Duration;
 
 // Covers: once the daemon closes the browser, a browser call still running,
@@ -176,4 +178,133 @@ async fn the_agent_waits_while_a_person_drives() {
         (waiting, after_other_left, session.driver()),
         (true, true, Driver::Agent)
     );
+}
+
+/// Far longer than any test runs in real time, so the browser unloads only
+/// once tokio's paused clock passes it.
+const IDLE: Duration = Duration::from_secs(60 * 60);
+
+/// A browser that answers each call on its pipe with every field the calls
+/// of a start and a take-over read, and exits once told to close or once
+/// its pipe closes. It reads a call's id from its first `"id":`, the key
+/// rho writes first.
+const FAKE_BROWSER: &str = r##"#!/bin/bash
+while IFS= read -r -d '' call <&3; do
+  id=${call#*\"id\":}
+  id=${id%%[,\}]*}
+  printf '{"id":%s,"result":{"protocolVersion":"1.3","product":"fake","userAgent":"fake","browserContextId":"context"}}\0' "$id" >&4
+  case $call in *'"Browser.close"'*) exit 0 ;; esac
+done
+"##;
+
+/// Tabs a person never acts on.
+struct Untouched;
+
+impl PersonTabs for Untouched {
+    fn input(
+        &self,
+        tab: String,
+        _: BrowserInput,
+    ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
+        Box::pin(async move { Err(Refused::NoTab(tab)) })
+    }
+
+    fn navigate(&self, tab: String, _: BrowserDestination) -> BoxFuture<'_, Result<(), Refused>> {
+        Box::pin(async move { Err(Refused::NoTab(tab)) })
+    }
+
+    fn tab(&self, _: BrowserTabAction) -> BoxFuture<'_, Result<Option<String>, Refused>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn fit(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn follow(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// Where the browser stands as a person takes it over.
+#[derive(Clone, Copy, Debug)]
+enum AtTakeOver {
+    Stopped,
+    /// Started by an agent's call, which no longer holds it.
+    Running,
+}
+
+/// How the person lets go of the browser.
+#[derive(Clone, Copy, Debug)]
+enum LetGo {
+    HandBack,
+    ConnectionLeaves,
+}
+
+// Covers: a person who takes the browser over holds it open, as a watch
+// does, whether the take-over started it or found it running: idle unload
+// cannot stop it under them, and it unloads once idle again after they hand
+// it back or their connection leaves. Otherwise the unload races a person's
+// first tab (#2466), or a browser no one uses stays up.
+// Owner: daemon browser service
+#[cfg(unix)]
+#[tokio::test]
+async fn a_person_holds_the_browser_until_they_let_go() {
+    use std::os::unix::fs::PermissionsExt;
+    let cases = [
+        (AtTakeOver::Stopped, LetGo::HandBack),
+        (AtTakeOver::Stopped, LetGo::ConnectionLeaves),
+        (AtTakeOver::Running, LetGo::HandBack),
+        (AtTakeOver::Running, LetGo::ConnectionLeaves),
+    ];
+    for (at_take_over, let_go) in cases {
+        let home = tempfile::tempdir().unwrap();
+        let executable = home.path().join("fake-browser");
+        std::fs::write(&executable, FAKE_BROWSER).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let browsers = Browsers::for_tests(
+            home.path(),
+            BrowserConfig {
+                executable: Some(executable),
+                unload_idle_after: Some(IDLE),
+                ..BrowserConfig::default()
+            },
+        );
+        let session = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+        let tabs: Arc<dyn PersonTabs> = Arc::new(Untouched);
+        session.drive_with(Arc::downgrade(&tabs));
+        let person = ConnectionId::new(1);
+        let runs = || async { session.running_context().await.is_some() };
+
+        match at_take_over {
+            AtTakeOver::Stopped => {}
+            AtTakeOver::Running => drop(session.context().await.unwrap()),
+        }
+        session.take_over(person, None).await.unwrap();
+        // The browser started on the real clock, which its pipe needs; from
+        // here only the idle unload's timers run.
+        tokio::time::pause();
+        // timing-ok: runs on tokio's paused clock, past the idle unload's check
+        tokio::time::sleep(IDLE * 2).await;
+        let while_driven = runs().await;
+        match let_go {
+            LetGo::HandBack => session.control(Driver::Agent, person),
+            LetGo::ConnectionLeaves => session.connection_left(person),
+        }
+        // timing-ok: runs on tokio's paused clock, past the idle unload's check
+        tokio::time::sleep(IDLE * 2).await;
+        let once_let_go = runs().await;
+        tokio::time::resume();
+        browsers.close().await;
+
+        assert_eq!(
+            (while_driven, once_let_go),
+            (true, false),
+            "{at_take_over:?}, {let_go:?}"
+        );
+    }
 }
