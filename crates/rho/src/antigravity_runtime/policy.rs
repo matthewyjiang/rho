@@ -195,7 +195,8 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .collect()
     }
 
-    /// Keeps the models agy offered, for `rho/runtime/list`.
+    /// Keeps the options agy offered, its models among them, for
+    /// `rho/runtime/list`.
     fn config_seen(&self, options: &[SessionConfigOption]) {
         models::CACHE.record(options);
     }

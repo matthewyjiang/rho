@@ -49,5 +49,6 @@ set a Claude model name or alias (for example opus), not '{model}'",
             .try_into()
             .expect("run step limit fits in u64"),
         reasoning,
+        options: config.options.clone(),
     })
 }

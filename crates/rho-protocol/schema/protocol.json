@@ -4596,6 +4596,11 @@
           "type": "string"
         },
         {
+          "const": "runtime_options",
+          "description": "It opens a session of another runtime than rho's with the options\n[`super::SessionNewQuery::runtime_options`] names, takes\n[`super::SessionChange::RuntimeOptions`], sends\n[`super::SessionEvent::RuntimeOptions`], and lists the options each\nruntime offers in [`super::RuntimeInfo::options`]. An earlier daemon\nignores the field, opening the session on the agent's defaults, so a\nclient sends it only to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.\n\nA daemon of an earlier minor ignores the field, so a client tells\none that takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -15481,6 +15486,17 @@
           "$ref": "#/$defs/RuntimeModels",
           "description": "The models a session on it may run."
         },
+        "options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeenRuntimeOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The options a session on it may open with\n([`super::SessionNewQuery::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
+        },
         "runtime": {
           "$ref": "#/$defs/AgentRuntime"
         },
@@ -15626,6 +15642,67 @@
         }
       ],
       "description": "The models a session on one runtime may run, as far as the daemon knows\nthem before such a session runs, tagged by `source`. A session opens on\nits runtime's default; a client that chose another sends it as a setup\n[`super::SessionChange::Model`] once the session opened, which a session\non another runtime than rho's takes only while its\n[`SessionCapability::SwitchModel`] is available. Protocol minors may add\nsources."
+    },
+    "RuntimeOption": {
+      "description": "One option a runtime's agent offers a session, such as Devin's\n`platform`: an ACP select config option.",
+      "properties": {
+        "default": {
+          "description": "The value a session opens on when no one sets it.",
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "What a session names it by, in\n[`super::SessionNewQuery::runtime_options`].",
+          "type": "string"
+        },
+        "name": {
+          "description": "The agent's name for it.",
+          "type": "string"
+        },
+        "values": {
+          "description": "The values it takes, in the agent's order.",
+          "items": {
+            "$ref": "#/$defs/RuntimeOptionValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "values",
+        "default"
+      ],
+      "type": "object"
+    },
+    "RuntimeOptionValue": {
+      "description": "One value a [`RuntimeOption`] takes.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The agent's name for it.",
+          "type": "string"
+        },
+        "value": {
+          "description": "What a session sets the option to.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "name"
+      ],
+      "type": "object"
     },
     "SealRecipient": {
       "description": "A one-time public key that secrets can be sealed to.",
@@ -16020,6 +16097,28 @@
     "SecretValue": {
       "description": "A secret's value in an answer. `Debug` shows `[redacted]` in its place,\nso logging an answer never logs a secret.",
       "type": "string"
+    },
+    "SeenRuntimeOptions": {
+      "description": "The options a runtime's agent offered the last new session rho opened\non it, which may have changed since ([`RuntimeInfo::options`]). They\nleave out the options the session's model and permission mode set.",
+      "properties": {
+        "options": {
+          "items": {
+            "$ref": "#/$defs/RuntimeOption"
+          },
+          "type": "array"
+        },
+        "seen_at": {
+          "description": "When they were seen, in Unix seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "options",
+        "seen_at"
+      ],
+      "type": "object"
     },
     "Selection": {
       "anyOf": [
@@ -16575,6 +16674,11 @@
           "type": "string"
         },
         {
+          "const": "runtime_options",
+          "description": "Change the options its runtime's agent opens the session with\n([`super::SessionChange::RuntimeOptions`]): a session of another\nruntime than rho's can until a turn's prompt first reaches its agent.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -16875,6 +16979,26 @@
           "required": [
             "kind",
             "checkpoint"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Replace the options the session's runtime's agent opens it with, as\n[`super::SessionNewQuery::runtime_options`] sets them: `options`\nbecomes the whole set, so an empty one leaves every option at the\nagent's default. It is refused, as\n[`crate::ErrorCode::InvalidParams`], as that field's options are. A\nsession takes it only until a turn's prompt first reaches its agent,\nwhich opens the agent's session on them (a turn that fails before,\nas on an option the agent does not offer, leaves them to change):\nafter that, and on rho's own loop, it is\n[`crate::ErrorCode::EngineUnsupported`] for\n[`super::SessionCapability::RuntimeOptions`], whose reason names the\noptions. Clients see the session's options as\n[`super::SessionEvent::RuntimeOptions`].",
+          "properties": {
+            "kind": {
+              "const": "runtime_options",
+              "type": "string"
+            },
+            "options": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "kind",
+            "options"
           ],
           "type": "object"
         }
@@ -17873,6 +17997,26 @@
             "type",
             "engine",
             "capabilities"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The options the session's runtime's agent opens it with\n([`super::SessionNewQuery::runtime_options`]), by option id: every\none, an option left out keeping the agent's default. Every reset\nreplay of a session of another runtime than rho's sends it right\nafter [`Self::Engine`], and a\n[`super::SessionChange::RuntimeOptions`] sends it again. A session on\nrho's own loop, or of a daemon that does not name\n[`super::DaemonFeature::RuntimeOptions`], sends none.",
+          "properties": {
+            "options": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": {
+              "const": "runtime_options",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "options"
           ],
           "type": "object"
         },
@@ -19140,6 +19284,13 @@
             }
           ],
           "description": "What runs the session's turns ([`super::RUNTIME_LIST`] lists them).\n`rho` runs the agent `params` names on rho's own loop. Another\nruntime runs the session as its built-in agent, whose id is the\nruntime's name: `params.agent` must then be absent or name that\nagent, as it must not for `rho`, else\n[`crate::ErrorCode::InvalidParams`]. Absent, the agent `params`\nnames runs on its own runtime. An agent of the user's whose runtime\nis not rho never runs a session:\n[`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does\nnot know is [`crate::ErrorCode::InvalidParams`]."
+        },
+        "runtime_options": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Options the runtime's agent opens the session with, by the id of\none of its ACP select config options, such as Devin's `platform`:\none of [`super::RuntimeInfo::options`]. An option left out keeps the\nagent's own default. The session keeps them and sets them as each\nturn starts its agent; [`super::SessionChange::RuntimeOptions`]\nreplaces them until a turn's prompt first reaches its agent.\n\nOptions on rho's own loop, the option the runtime's model is (choose\nit with [`super::SessionChange::Model`]), or, once the daemon has seen\nthe runtime's options, one of the agent's model or mode category\n(set the mode with [`super::SessionChange::PermissionMode`]) or an\noption or a value its agent does not offer, are\n[`crate::ErrorCode::InvalidParams`], naming the option and the values\nit takes. Before then a turn whose agent does not take one fails\nbefore its prompt, saying the same, and leaves them to change. A daemon that\ndoes not name [`super::DaemonFeature::RuntimeOptions`] ignores them.",
+          "type": "object"
         },
         "setup": {
           "$ref": "#/$defs/SessionSetup",

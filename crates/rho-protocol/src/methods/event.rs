@@ -429,6 +429,17 @@ pub enum SessionEvent {
         engine: super::AgentRuntime,
         capabilities: Vec<super::SessionCapabilityStatus>,
     },
+    /// The options the session's runtime's agent opens it with
+    /// ([`super::SessionNewQuery::runtime_options`]), by option id: every
+    /// one, an option left out keeping the agent's default. Every reset
+    /// replay of a session of another runtime than rho's sends it right
+    /// after [`Self::Engine`], and a
+    /// [`super::SessionChange::RuntimeOptions`] sends it again. A session on
+    /// rho's own loop, or of a daemon that does not name
+    /// [`super::DaemonFeature::RuntimeOptions`], sends none.
+    RuntimeOptions {
+        options: std::collections::BTreeMap<String, String>,
+    },
     /// The session's pull requests changed: one was linked, unlinked,
     /// watched, or read with a change. All of them, replacing what
     /// [`super::SESSION_PULL_REQUEST_LIST`] or the last of these gave. Sent

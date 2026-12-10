@@ -188,8 +188,10 @@ impl Sessions {
                     worktree,
                 },
             runtime,
+            runtime_options,
             ..
         } = query;
+        let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
         self.refuse_when_stopping()?;
         let workspace = Workspace::parse("cwd", &cwd)?;
         // Resolved before the session opens, so a malformed parent, or
@@ -249,6 +251,8 @@ impl Sessions {
             };
             return Err(RpcError::new(ErrorCode::SessionOpenFailed, message));
         }
+        runtimes::check_runtime_options(engine, &runtime_options)
+            .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
         // What the agent it names takes from its starter, for a session
         // another starts on rho's loop, refused when its starter's choice of
         // runtime may not run it: read before a worktree is added, so a
@@ -372,8 +376,9 @@ impl Sessions {
             }
             (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
                 set_up_started_agent_session(turns, engine, choosing, chosen)
+                    .and_then(|()| open_with(turns, runtime_options))
             }
-            (Ok(None), Engine::Acp(_)) => Ok(()),
+            (Ok(None), Engine::Acp(turns)) => open_with(turns, runtime_options),
         };
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
@@ -547,6 +552,23 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
         );
         session = owner;
     }
+}
+
+/// Opens the new session `turns` runs with `options`, checked already,
+/// kept with it; none keeps the agent's defaults and writes nothing.
+fn open_with(
+    turns: &mut super::acp_turns::AcpTurns,
+    options: crate::runtime_options::RuntimeOptions,
+) -> Result<(), RpcError> {
+    if options.is_empty() {
+        return Ok(());
+    }
+    turns.set_runtime_options(options).map_err(|error| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!("could not keep the session's runtime options: {error:#}"),
+        )
+    })
 }
 
 #[cfg(test)]

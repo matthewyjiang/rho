@@ -173,6 +173,10 @@ pub(super) struct AcpTurns {
     model: ModelIdentity,
     /// The agent's own session, once a turn started one.
     agent_session: Option<String>,
+    /// Whether a prompt of the session reached its agent, whose session
+    /// then holds the runtime options it opened with: a run records the
+    /// agent's session only once its first prompt is out.
+    prompted: bool,
     allowed: AllowedForSession,
     /// The tools of rho's the session serves the agent, if any.
     tools: Option<ServedTools>,
@@ -220,6 +224,7 @@ impl AcpTurns {
             artifacts,
             history: Vec::new(),
             agent_session: None,
+            prompted: false,
             allowed: AllowedForSession::default(),
             tools: None,
             children: None,
@@ -289,6 +294,7 @@ impl AcpTurns {
             file,
             artifacts,
             history,
+            prompted: agent_session.is_some(),
             agent_session,
             allowed: AllowedForSession::default(),
             tools: None,
@@ -367,13 +373,13 @@ impl AcpTurns {
         options
     }
 
-    /// Runs later turns in `mode`, kept with the session; one the agent's
-    /// runtime refuses, or one the session could not keep, is refused, and
-    /// the mode stays as it was.
-    pub(super) fn set_permission_mode(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
-        let mut next = self.agent.clone();
-        next.set_permission_mode(mode)?;
-        self.keep(next)
+    /// Whether a turn of the session started its agent's work, which
+    /// opened the agent's session on its runtime options: its prompt
+    /// reached the agent. A turn that failed before then, as on an option
+    /// the agent does not offer, leaves them to change; so does a handoff,
+    /// whose agent opens its own session at its first turn.
+    pub(super) fn turn_started(&self) -> bool {
+        self.prompted
     }
 
     /// Rewires the tools the session serves its agent for its mode, with
@@ -385,15 +391,6 @@ impl AcpTurns {
         }
     }
 
-    /// Runs later turns on `model`, kept with the session; one the session
-    /// could not keep is refused. The agent refuses a model it does not
-    /// offer as the next turn starts.
-    pub(super) fn set_model(&mut self, model: String) -> anyhow::Result<()> {
-        let mut next = self.agent.clone();
-        next.set_model(model);
-        self.keep(next)
-    }
-
     /// Opens the sessions this session starts with `chosen`, a copy of the
     /// choice that applied to it as it opened, saved in its folder first.
     pub(super) fn keep_started_sessions(
@@ -402,15 +399,6 @@ impl AcpTurns {
     ) -> anyhow::Result<()> {
         started::write(&self.artifacts, &chosen)?;
         self.started_sessions = StartedSessions::Chosen(chosen);
-        Ok(())
-    }
-
-    /// Saves `agent`'s mode and model in the session's folder, then runs
-    /// later turns as it: a setting the folder did not take never runs.
-    fn keep(&mut self, agent: ExternalAgent) -> anyhow::Result<()> {
-        settings::write(&self.artifacts, &agent)?;
-        self.model = model_of(&agent);
-        self.agent = agent;
         Ok(())
     }
 
@@ -433,6 +421,7 @@ impl AcpTurns {
         feed.seed_started_session_defaults(super::options::started_session_defaults(
             &self.started_sessions,
         ));
+        feed.seed_runtime_options(self.runtime_options().clone().into());
         let earlier = std::mem::take(&mut self.earlier);
         handed_off::publish_earlier(&feed, &earlier, &self.workspace);
         let journal = self.artifacts.join(ATTACHMENT_FILE_NAME);
@@ -527,6 +516,11 @@ impl AcpTurns {
         let RunEnd { prompted, ended } = self
             .run(view, sent, record, background, environment, cancel)
             .await;
+        // The agent's session holds the runtime options it opened with.
+        if prompted {
+            self.prompted = true;
+            view.session.mark_turn_started();
+        }
         // What the adapter said as the turn started it reaches clients.
         view.session.engine();
         // The daemon's own prompt, once the agent got it, as its results.

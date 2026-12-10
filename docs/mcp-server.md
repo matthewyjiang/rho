@@ -12,7 +12,7 @@ The server speaks stdio by default. For hosts that connect by URL, use [`--http`
 | --- | --- | --- |
 | `list` | Lists sessions with their id, workspace, state, who opened them, title, and parent session. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. See [Sessions you opened yourself](#sessions-you-opened-yourself). | read |
 | `read` | Returns a session's transcript as text, a page at a time. | read |
-| `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, or `devin`) to run it on that runtime's own agent and model. `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). | write |
+| `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, or `devin`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). | write |
 | `prompt` | Starts the session's next turn with `prompt`. | write |
 | `steer` | Sends `prompt` to the running turn. | write |
 | `cancel` | Stops the turn in progress. | write |

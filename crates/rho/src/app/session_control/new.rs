@@ -70,8 +70,21 @@ impl SessionControl {
                     .to_owned(),
             ));
         }
+        if !params.options.is_empty()
+            && params
+                .runtime
+                .is_none_or(|runtime| runtime == params::Runtime::Rho)
+        {
+            return Err(ControlError::Invalid(
+                "options are for a session on another runtime than rho's: name its runtime"
+                    .to_owned(),
+            ));
+        }
         let _admitted = self.admit(caller, None).await?;
         let reached = self.reached(&target)?;
+        if !params.options.is_empty() {
+            takes_runtime_options(&reached).await?;
+        }
         let started_by = self.started_by(caller, &reached)?;
         let environment = reached.environment_for(caller);
         // A daemon that opens a session on its setup's model opens it on
@@ -126,7 +139,8 @@ impl SessionControl {
                 worktree: params.worktree,
             },
             params.runtime.map(Into::into),
-        );
+        )
+        .runtime_options(params.options);
         match &started_by {
             Some(PeerStarter::Session(session)) => query = query.started_by(session.clone()),
             Some(PeerStarter::Machine { this, holder }) => {
@@ -253,6 +267,29 @@ impl SessionControl {
             detached_since: None,
         });
     }
+}
+
+/// Refuses runtime options for a session on `reached`'s daemon unless it
+/// takes them: an earlier one would open the session on its agent's
+/// defaults.
+async fn takes_runtime_options(reached: &Reached<'_>) -> Result<(), ControlError> {
+    let takes = match reached {
+        Reached::Local(daemon) => daemon.link().await?.names(DaemonFeature::RuntimeOptions),
+        Reached::Peer { link, .. } => link
+            .client
+            .daemon_features()
+            .contains(&DaemonFeature::RuntimeOptions),
+    };
+    if takes {
+        return Ok(());
+    }
+    let machine = match reached {
+        Reached::Local(_) => "this machine".to_owned(),
+        Reached::Peer { machine, .. } => machine.name.clone(),
+    };
+    Err(ControlError::Invalid(format!(
+        "update rho on {machine} to open a session with runtime options"
+    )))
 }
 
 /// Refuses a session this machine itself starts on `machine`, whose daemon

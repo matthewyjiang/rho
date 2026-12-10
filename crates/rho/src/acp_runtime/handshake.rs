@@ -4,14 +4,16 @@ use super::{
     person::Attendance,
     policy::{AcpAgentPolicy, AcpProtocol, SessionConfigChoice},
 };
+use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AuthenticateRequest, ClientCapabilities, ElicitationCapabilities,
         ElicitationFormCapabilities, Implementation, InitializeRequest, NewSessionRequest,
         NewSessionResponse, ResumeSessionResponse, SessionConfigKind, SessionConfigOption,
-        SessionConfigSelectOptions, SessionConfigValueId, SessionModeId, SessionModeState,
-        SessionUpdate, SetSessionConfigOptionRequest, SetSessionModeRequest,
+        SessionConfigOptionCategory, SessionConfigSelectOptions, SessionConfigValueId,
+        SessionModeId, SessionModeState, SessionUpdate, SetSessionConfigOptionRequest,
+        SetSessionModeRequest,
     },
     v1::{ActiveSession, ConnectionTo, SessionSetup},
     Agent, Error,
@@ -227,22 +229,26 @@ pub(super) async fn require_mode<P: AcpAgentPolicy>(
     Ok(())
 }
 
-/// Set each policy-required select option, after checking the agent
-/// advertised it with that value. Already-current values are not re-sent.
-/// Each response carries the full option set (one change can move others),
-/// so later choices are checked against the latest one.
+/// Set each of the run's `options`, then each policy-required select
+/// option, after checking the agent advertised it with that value: the
+/// policy's land last, so an option that moves another cannot move the
+/// model it chose. Already-current values are not re-sent. Each response
+/// carries the full option set (one change can move others), so later
+/// choices are checked against the latest one.
 pub(super) async fn require_config<P: AcpAgentPolicy>(
     session: &ActiveSession<'_, Agent>,
     created: SetUp<'_>,
     policy: &Mutex<P>,
+    options: &RuntimeOptions,
 ) -> Result<(), Error> {
-    let choices = policy.lock().expect("ACP policy").session_config();
-    let mut options = created.config_options.cloned().unwrap_or_default();
-    for choice in choices {
-        if !needs_setting(&options, &choice)? {
+    let own = policy.lock().expect("ACP policy").session_config();
+    let mut offered = created.config_options.cloned().unwrap_or_default();
+    let chosen = runtime_choices(&own, &offered, options)?;
+    for choice in chosen.into_iter().chain(own) {
+        if !needs_setting(&offered, &choice)? {
             continue;
         }
-        options = bounded(
+        offered = bounded(
             &config_step(&choice),
             session
                 .connection()
@@ -257,6 +263,40 @@ pub(super) async fn require_config<P: AcpAgentPolicy>(
         .config_options;
     }
     Ok(())
+}
+
+/// The choices that set a run's runtime `options`, set before the policy's
+/// `own`, among `offered`, the agent's select options. One the policy sets
+/// itself, or of category `model` or `mode`, is the run's model or
+/// permission mode, which fences it, and fails the run before its prompt.
+pub(super) fn runtime_choices(
+    own: &[SessionConfigChoice],
+    offered: &[SessionConfigOption],
+    options: &RuntimeOptions,
+) -> Result<Vec<SessionConfigChoice>, Error> {
+    options
+        .iter()
+        .map(|(id, value)| {
+            let category = offered
+                .iter()
+                .find(|option| option.id.to_string() == id)
+                .and_then(|option| option.category.as_ref());
+            let owned = own.iter().any(|choice| choice.id.to_string() == id)
+                || matches!(
+                    category,
+                    Some(SessionConfigOptionCategory::Model | SessionConfigOptionCategory::Mode)
+                );
+            if owned {
+                return Err(error(format!(
+                    "acp: runtime option `{id}`: the run's model or permission mode sets it; choose that instead"
+                )));
+            }
+            Ok(SessionConfigChoice {
+                id: id.to_owned().into(),
+                value: value.to_owned().into(),
+            })
+        })
+        .collect()
 }
 
 /// The setup step that sets `choice`, as errors name it.
@@ -316,3 +356,7 @@ pub(super) fn select_state(
     };
     Some((&select.current_value, values))
 }
+
+#[cfg(test)]
+#[path = "handshake_tests.rs"]
+mod tests;

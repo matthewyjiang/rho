@@ -20,6 +20,7 @@ use super::{
 };
 use crate::{
     cli_runtime::{agent_event::render::usd_cost, StderrTail},
+    runtime_options::RuntimeOptions,
     session_environment::Ambient,
 };
 use agent_client_protocol::{
@@ -140,7 +141,8 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
                 () = cancellation.cancelled() => return Ok(None),
                 result = async {
                     handshake::require_mode(&session, (&response).into(), &policy).await?;
-                    handshake::require_config(&session, (&response).into(), &policy).await
+                    // A one-shot run sets only its policy's choices.
+                    handshake::require_config(&session, (&response).into(), &policy, &RuntimeOptions::default()).await
                 } => result?,
             }
                     session.send_prompt(prompt)?;

@@ -9,6 +9,7 @@ use crate::{
         ToolCapability, ToolPolicy,
     },
     config::{AuthOrigin, Config, ConversationModel},
+    runtime_options::RuntimeOptions,
 };
 
 #[path = "agent_binding_acp.rs"]
@@ -131,6 +132,9 @@ pub(crate) enum BoundRuntime {
         max_turns: u64,
         /// Definition `reasoning:`. `None` inherits Claude's default effort.
         reasoning: Option<crate::agent::ReasoningLevel>,
+        /// Select config options the agent opens its sessions with
+        /// ([`crate::runtime_options`]).
+        options: RuntimeOptions,
     },
     Antigravity {
         /// Session `model` config option. `None` keeps the server default.
@@ -139,6 +143,8 @@ pub(crate) enum BoundRuntime {
         /// Snapshot of the parent permission mode at bind time; Auto / Allow
         /// edits / Supervised already failed at bind.
         permission_mode: crate::permission::PermissionMode,
+        /// Select config options the agent opens its sessions with.
+        options: RuntimeOptions,
     },
     Devin {
         /// Session `devin_version` config option. `None` keeps Devin's
@@ -147,6 +153,8 @@ pub(crate) enum BoundRuntime {
         /// Snapshot of the parent permission mode at bind time; every mode
         /// but Bypass already failed at bind.
         permission_mode: crate::permission::PermissionMode,
+        /// Select config options the agent opens its sessions with.
+        options: RuntimeOptions,
     },
 }
 
@@ -206,6 +214,18 @@ impl BoundAgent {
 
     pub(crate) fn runtime(&self) -> &BoundRuntime {
         &self.runtime
+    }
+
+    /// The options its runtime's agent opens its sessions with: the
+    /// definition's, or a frozen plan's, until a daemon session sets its
+    /// own. `None` on rho's loop, which takes none.
+    pub(crate) fn runtime_options(&self) -> Option<&RuntimeOptions> {
+        match &self.runtime {
+            BoundRuntime::Rho { .. } => None,
+            BoundRuntime::ClaudeCli { options, .. }
+            | BoundRuntime::Antigravity { options, .. }
+            | BoundRuntime::Devin { options, .. } => Some(options),
+        }
     }
 
     /// Rho-bound config. Claude-cli agents have no Rho provider/model config.
@@ -522,6 +542,7 @@ impl AgentBinder {
                     max_turns: frozen.step_limit,
                     reasoning: crate::claude_runtime::fence::require_claude_reasoning(reasoning)
                         .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?,
+                    options: frozen.options.clone(),
                 }
             }
         };
@@ -965,3 +986,7 @@ pub(crate) fn retired_runtime_refusal(frozen: &crate::workflow::ResolvedAgent) -
 #[cfg(test)]
 #[path = "agent_binding_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "agent_binding_runtime_options_tests.rs"]
+mod runtime_options_tests;

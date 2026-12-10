@@ -7,6 +7,19 @@
 //! launches. A full model id remains valid everywhere Rho accepts a model, it
 //! is simply not offered as a row.
 
+/// The adapter's model select option id, which a run's model sets through
+/// `_meta` and `ANTHROPIC_MODEL` instead ([`super::policy`]).
+pub(crate) const MODEL_CONFIG_ID: &str = "model";
+
+/// Where the select options the adapter last offered a new session are
+/// kept, for the options a session opens with ([`crate::runtime_options`]).
+/// Its models are the list above, not these.
+pub(crate) const OPTIONS_CACHE: crate::acp_runtime::seen_options::SeenOptionsCache =
+    crate::acp_runtime::seen_options::SeenOptionsCache {
+        file: "claude-cli-options.json",
+        runtime: crate::config::CLAUDE_CLI_RUNTIME_KEY,
+    };
+
 /// One offered Claude model alias.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClaudeModelAlias {

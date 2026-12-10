@@ -657,6 +657,8 @@ fn build_runtime_spec(
                 inherit_claude_config: false,
                 model,
                 reasoning,
+                // An agent's options are its runtime's own.
+                options: Default::default(),
             })
         }
         AgentRuntime::Antigravity => {
@@ -666,12 +668,14 @@ fn build_runtime_spec(
             AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
                 tools: Vec::new(),
                 model,
+                options: Default::default(),
             })
         }
         AgentRuntime::Devin => AgentRuntimeSpec::Devin(DevinAgentConfig {
             model: model_policy
                 .selection()
                 .map(|selection| selection.model.clone()),
+            options: Default::default(),
         }),
     }
 }

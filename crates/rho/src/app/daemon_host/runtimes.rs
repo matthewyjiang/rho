@@ -10,6 +10,10 @@
 //! one ([`crate::antigravity_runtime::models`]). Devin's are likewise the
 //! ones its last new session offered, by a run alone
 //! ([`crate::devin_runtime::models`]).
+//!
+//! The options a session on each opens with ([`crate::runtime_options`])
+//! are likewise the ones its agent offered its last new session, by any
+//! run, unlisted before one.
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
@@ -17,12 +21,13 @@ use super::sessions::session_environment;
 use crate::{
     acp_runtime::{
         adapters::{AdapterFacts, ADAPTERS},
-        seen_models::SeenModelsCache,
+        seen_options::{SeenOptions, SeenOptionsCache},
     },
     agent::AgentRuntime,
     app::session_events::runtime_model,
     claude_runtime::models::offered_models,
     cli_runtime::CliExecutable,
+    runtime_options::RuntimeOptions,
     session_environment::Ambient,
 };
 
@@ -33,11 +38,15 @@ pub(super) fn list(params: RuntimeListParams) -> Result<wire::RuntimeListRespons
     let runtimes = AgentRuntime::ALL
         .into_iter()
         .map(|runtime| {
-            wire::RuntimeInfo::new(
+            let info = wire::RuntimeInfo::new(
                 runtime.into(),
                 unavailable(runtime, &ambient),
                 models(runtime),
-            )
+            );
+            match options(runtime) {
+                Some(options) => info.with_options(options),
+                None => info,
+            }
         })
         .collect();
     Ok(wire::RuntimeListResponse::new(runtimes))
@@ -96,17 +105,27 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
                 default: runtime_ref(runtime, runtime_model(None)),
             }
         }
-        AgentRuntime::Antigravity => {
-            last_seen_models(runtime, &crate::antigravity_runtime::models::CACHE)
-        }
-        AgentRuntime::Devin => last_seen_models(runtime, &crate::devin_runtime::models::CACHE),
+        AgentRuntime::Antigravity => last_seen_models(
+            runtime,
+            &crate::antigravity_runtime::models::CACHE,
+            crate::antigravity_runtime::models::MODEL_CONFIG_ID,
+        ),
+        AgentRuntime::Devin => last_seen_models(
+            runtime,
+            &crate::devin_runtime::models::CACHE,
+            crate::devin_runtime::models::MODEL_CONFIG_ID,
+        ),
     }
 }
 
-/// The models `runtime`'s agent offered the last new session, kept in
-/// `cache`, or unlisted before one did.
-fn last_seen_models(runtime: AgentRuntime, cache: &SeenModelsCache) -> wire::RuntimeModels {
-    match cache.last_seen() {
+/// The models `runtime`'s agent offered the last new session in its select
+/// `option`, kept in `cache`, or unlisted before one did.
+fn last_seen_models(
+    runtime: AgentRuntime,
+    cache: &SeenOptionsCache,
+    option: &str,
+) -> wire::RuntimeModels {
+    match cache.last_seen().and_then(|seen| seen.models(option)) {
         Some(seen) => wire::RuntimeModels::LastSeen {
             models: seen
                 .models
@@ -121,6 +140,57 @@ fn last_seen_models(runtime: AgentRuntime, cache: &SeenModelsCache) -> wire::Run
         },
         None => wire::RuntimeModels::Unlisted,
     }
+}
+
+/// The options a session on `runtime` may open with, as its agent offered
+/// them the last new session; `None` for rho's own loop, and before any
+/// session showed them.
+fn options(runtime: AgentRuntime) -> Option<wire::SeenRuntimeOptions> {
+    let seen = last_seen_options(runtime)?;
+    let options = crate::runtime_options::settable(runtime, &seen.options)
+        .map(|option| {
+            let values = option
+                .values
+                .into_iter()
+                .map(|value| {
+                    let wire = wire::RuntimeOptionValue::new(value.value, value.name);
+                    match value.description {
+                        Some(description) => wire.with_description(description),
+                        None => wire,
+                    }
+                })
+                .collect();
+            let wire = wire::RuntimeOption::new(option.id, option.name, values, option.current);
+            match option.description {
+                Some(description) => wire.with_description(description),
+                None => wire,
+            }
+        })
+        .collect();
+    Some(wire::SeenRuntimeOptions::new(options, seen.seen_at))
+}
+
+fn last_seen_options(runtime: AgentRuntime) -> Option<SeenOptions> {
+    crate::runtime_options::seen(runtime)?.last_seen()
+}
+
+/// Checks `options` for a session on `runtime`, against the options its
+/// agent offered the last new session once one did
+/// ([`crate::runtime_options::check`]).
+pub(super) fn check_runtime_options(
+    runtime: AgentRuntime,
+    options: &RuntimeOptions,
+) -> Result<(), String> {
+    if options.is_empty() {
+        return Ok(());
+    }
+    let seen = last_seen_options(runtime);
+    crate::runtime_options::check(
+        runtime,
+        options,
+        seen.as_ref().map(|seen| seen.options.as_slice()),
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Reads again the models of each runtime that lists them as last seen,

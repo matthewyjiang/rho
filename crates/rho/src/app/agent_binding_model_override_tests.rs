@@ -207,12 +207,14 @@ fn model_override_rejects_unavailable_selections_and_external_runtimes() {
     }
     for runtime in [
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into()]),
             inherit_claude_config: false,
             model: None,
             reasoning: None,
         }),
         AgentRuntimeSpec::Antigravity(crate::agent::AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![crate::agent::AntigravityTool::ReadFile],
             model: None,
         }),

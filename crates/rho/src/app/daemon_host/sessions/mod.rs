@@ -42,7 +42,10 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+    },
     time::Duration,
 };
 
@@ -356,6 +359,11 @@ struct LoadedSession {
     /// turn, which takes the session's results (see
     /// [`LoadedSession::hold_wake_for_prompt`]).
     wake_held_for_prompt: AtomicBool,
+    /// Whether a turn of a session an agent runs started its agent's work,
+    /// which opened the agent's session on its runtime options
+    /// (`AcpTurns::turn_started`), as its clients are told
+    /// ([`capabilities::SessionEngine`]).
+    turn_started: AtomicBool,
     /// The session's side of the watcher that takes its subagents'
     /// questions, when a person can be asked (see [`child_questions`]).
     child_questions: Option<ChildQuestions>,
@@ -488,9 +496,14 @@ impl LoadedSession {
             engine,
         } = parts;
         let runtime = engine.runtime();
+        let turn_started = match &engine {
+            Engine::Rho(_) => false,
+            Engine::Acp(turns) => turns.turn_started(),
+        };
         feed.seed_engine(capabilities::SessionEngine {
             runtime,
             adapter: super::runtimes::adapter(runtime, &environment.current()),
+            turn_started,
         });
         Self {
             id: engine.session_id().clone(),
@@ -501,6 +514,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
+            turn_started: AtomicBool::new(turn_started),
             cache_warm,
             push: std::sync::OnceLock::new(),
             held_context: Mutex::new(held_context),
@@ -551,9 +565,17 @@ impl LoadedSession {
         let engine = capabilities::SessionEngine {
             runtime: self.runtime,
             adapter,
+            turn_started: self.turn_started.load(Ordering::Acquire),
         };
         self.feed.update_engine(engine);
         engine
+    }
+
+    /// Notes that a turn of the session an agent runs started its agent's
+    /// work, so its runtime options no longer change. Its clients hear of
+    /// it as the turn's run reports its adapter ([`Self::engine`]).
+    fn mark_turn_started(&self) {
+        self.turn_started.store(true, Ordering::Release);
     }
 
     /// Records that the turn, queued for capacity, has its slot: `running`

@@ -34,13 +34,17 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+#[path = "configure_agent.rs"]
+mod agent;
+use agent::{agent_change, naming};
+
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, SessionConfigureParams, SessionConfigureResponse,
 };
 use rho_providers::model::catalog::ModelSelection;
 use rho_sdk::{model::Message, ReasoningLevel};
 
-use super::{acp_turns::AcpTurns, capabilities, engine::Engine, LoadedSession};
+use super::{acp_turns::AcpTurns, engine::Engine};
 use super::{options::available_auths, queued::Queued, stopping, Held, Sessions, TurnSlot};
 use crate::{
     agent::AgentRuntime,
@@ -55,6 +59,7 @@ use crate::{
     },
     config::Config,
     permission::PermissionMode,
+    runtime_options::RuntimeOptions,
     session::tree::NodeId,
 };
 
@@ -94,6 +99,8 @@ enum Change {
         // NEXT_MAJOR(rho-protocol): make tip required once SessionChange::RewindWorkspace is removed.
         tip: Option<NodeId>,
     },
+    /// The options the runtime's agent opens the session with, every one.
+    RuntimeOptions(RuntimeOptions),
 }
 
 impl Sessions {
@@ -190,7 +197,10 @@ impl Sessions {
             session.require(wire::SessionCapability::Compact)?;
         }
         let needs = change.capability(session.runtime);
-        session.require(needs)?;
+        session.require(needs).map_err(|refused| match &change {
+            Change::RuntimeOptions(options) => naming(options, refused),
+            _ => refused,
+        })?;
         // A model of another runtime moves the session to that runtime's
         // agent, which reopens it.
         let switch = match (&change, needs) {
@@ -402,47 +412,6 @@ impl CountedAt {
     }
 }
 
-/// Applies `change` to `turns`, an agent's session, for its next turn on:
-/// its permission mode, or its model, of its agent's provider. Anything
-/// else is the agent's own. Answers with the session's options, which its
-/// clients are told.
-fn agent_change(
-    session: &LoadedSession,
-    turns: &mut AcpTurns,
-    change: Change,
-) -> Result<wire::SessionOptions, RpcError> {
-    // What the capability table refuses was refused before the change
-    // queued (see `Sessions::apply_change`); these arms back it up.
-    let needs = change.capability(session.runtime);
-    let changed = match change {
-        Change::PermissionMode(mode) => turns.set_permission_mode(mode),
-        Change::Model { model, .. } if needs == wire::SessionCapability::SwitchModel => {
-            turns.set_model(model.model)
-        }
-        Change::Model { .. }
-        | Change::Reasoning(_)
-        | Change::FastMode { .. }
-        | Change::StartedSessionPermissionMode(_)
-        | Change::StartedSessionRuntime { .. }
-        | Change::Context { .. }
-        | Change::AgentCatalog
-        | Change::AddDirectory(_)
-        | Change::ModelCatalog
-        | Change::SelectNode(_)
-        | Change::RewindWorkspace { .. } => {
-            return Err(capabilities::rho_only(session.runtime, needs))
-        }
-    };
-    changed.map_err(|error| {
-        RpcError::new(
-            ErrorCode::InvalidParams,
-            format!("could not change the session: {error:#}"),
-        )
-    })?;
-    session.feed.update_options(turns.options());
-    Ok(session.feed.options())
-}
-
 /// What applying a change left to do.
 enum Applied {
     /// A setting changed, which the session now keeps, with a notice to
@@ -492,6 +461,7 @@ impl Change {
             Self::AddDirectory(_) => Needs::AddDirectory,
             Self::SelectNode(_) => Needs::Fork,
             Self::RewindWorkspace { .. } => Needs::Rewind,
+            Self::RuntimeOptions(_) => Needs::RuntimeOptions,
         }
     }
 
@@ -545,6 +515,9 @@ impl Change {
                     tip: None,
                 })
                 .map_err(|error| invalid(format!("{error:#}"))),
+            wire::SessionChange::RuntimeOptions { options } => {
+                Ok(Self::RuntimeOptions(options.into()))
+            }
             // A change of a later protocol minor fails to decode before it
             // gets here; the arm keeps the match open to new variants.
             _ => Err(invalid("unknown change")),
@@ -639,6 +612,10 @@ impl Change {
                     notice,
                     response: Box::new(super::tree::rewind_to_wire(rewind)),
                 });
+            }
+            // The capability table refuses it on rho's loop before it queues.
+            Self::RuntimeOptions(_) => {
+                return Err(invalid("rho's own loop takes no runtime options"));
             }
             // A new session's setup switch, before its first turn, so it has
             // no history to hand off; `apply_change` hands a loaded

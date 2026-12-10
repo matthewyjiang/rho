@@ -51,6 +51,10 @@ pub(crate) struct CliSessionOverrides {
     /// its host shows them ([`crate::acp_runtime::runtime_children`]).
     pub(crate) runtime_children:
         Option<std::sync::Arc<dyn crate::acp_runtime::runtime_children::RuntimeChildren>>,
+    /// The options an ACP run sets on its agent's session after its
+    /// policy's own, as its agent or session names them
+    /// ([`crate::runtime_options`]).
+    pub(crate) runtime_options: crate::runtime_options::RuntimeOptions,
 }
 
 impl CliSessionOverrides {

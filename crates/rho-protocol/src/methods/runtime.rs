@@ -87,15 +87,128 @@ pub struct RuntimeInfo {
     pub unavailable: Option<String>,
     /// The models a session on it may run.
     pub models: RuntimeModels,
+    /// The options a session on it may open with
+    /// ([`super::SessionNewQuery::runtime_options`]), as its agent offered
+    /// them to the last new session rho opened on it. Absent for rho's own
+    /// loop, which takes none, and for a runtime no session has shown them
+    /// yet, whose sessions then take any option, which their first turn
+    /// checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<SeenRuntimeOptions>,
 }
 
 impl RuntimeInfo {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields, with no options seen.
     pub fn new(runtime: AgentRuntime, unavailable: Option<String>, models: RuntimeModels) -> Self {
         Self {
             runtime,
             unavailable,
             models,
+            options: None,
+        }
+    }
+
+    /// It with the options its agent last offered.
+    #[must_use]
+    pub fn with_options(self, options: SeenRuntimeOptions) -> Self {
+        Self {
+            options: Some(options),
+            ..self
+        }
+    }
+}
+
+/// The options a runtime's agent offered the last new session rho opened
+/// on it, which may have changed since ([`RuntimeInfo::options`]). They
+/// leave out the options the session's model and permission mode set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SeenRuntimeOptions {
+    pub options: Vec<RuntimeOption>,
+    /// When they were seen, in Unix seconds.
+    pub seen_at: u64,
+}
+
+impl SeenRuntimeOptions {
+    /// Builds it from each of its fields.
+    pub fn new(options: Vec<RuntimeOption>, seen_at: u64) -> Self {
+        Self { options, seen_at }
+    }
+}
+
+/// One option a runtime's agent offers a session, such as Devin's
+/// `platform`: an ACP select config option.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeOption {
+    /// What a session names it by, in
+    /// [`super::SessionNewQuery::runtime_options`].
+    pub id: String,
+    /// The agent's name for it.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The values it takes, in the agent's order.
+    pub values: Vec<RuntimeOptionValue>,
+    /// The value a session opens on when no one sets it.
+    pub default: String,
+}
+
+impl RuntimeOption {
+    /// Builds it from each of its fields, without a description.
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        values: Vec<RuntimeOptionValue>,
+        default: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            description: None,
+            values,
+            default: default.into(),
+        }
+    }
+
+    /// It with `description`.
+    #[must_use]
+    pub fn with_description(self, description: impl Into<String>) -> Self {
+        Self {
+            description: Some(description.into()),
+            ..self
+        }
+    }
+}
+
+/// One value a [`RuntimeOption`] takes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeOptionValue {
+    /// What a session sets the option to.
+    pub value: String,
+    /// The agent's name for it.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl RuntimeOptionValue {
+    /// Builds it from each of its fields, without a description.
+    pub fn new(value: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            name: name.into(),
+            description: None,
+        }
+    }
+
+    /// It with `description`.
+    #[must_use]
+    pub fn with_description(self, description: impl Into<String>) -> Self {
+        Self {
+            description: Some(description.into()),
+            ..self
         }
     }
 }
@@ -198,6 +311,10 @@ pub enum SessionCapability {
     /// place: same id, file and clients. A session Rho's own loop runs can;
     /// one an agent of another runtime runs cannot yet.
     SwitchRuntime,
+    /// Change the options its runtime's agent opens the session with
+    /// ([`super::SessionChange::RuntimeOptions`]): a session of another
+    /// runtime than rho's can until a turn's prompt first reaches its agent.
+    RuntimeOptions,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

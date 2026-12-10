@@ -39,6 +39,7 @@ fn parses_claude_cli_runtime_and_tools_independent_of_key_order() {
     assert_eq!(
         tools_first.runtime,
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec![
                 "Read".into(),
                 "Edit".into(),
@@ -113,6 +114,7 @@ fn allows_nested_parentheses_inside_claude_tool_specifier() {
     assert_eq!(
         definition.runtime,
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec![
                 "Bash(git log --format=%(refname))".into(),
                 "Bash(git *)".into(),
@@ -130,6 +132,7 @@ fn omits_claude_tools_as_empty_allowlist() {
     assert_eq!(
         definition.runtime,
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::None,
             inherit_claude_config: false,
             model: None,
@@ -385,6 +388,7 @@ fn closed_tool_runtime_frontmatter_rules() {
         "read_file",
         "invoke_subagent",
         AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![AntigravityTool::ReadFile],
             model: Some("gpt-5.3-codex[effort=high,fast=false]".into()),
         }),
@@ -439,20 +443,34 @@ fn closed_tool_runtime_frontmatter_rules() {
 
 // Covers: a Devin definition lists no tools (`all` is the only value, as
 // Devin runs its own on its VM), passes its model through byte-for-byte as
-// the `devin_version` it runs, and takes no reasoning, replace prompt,
-// Claude-only field, or role only a Rho agent takes.
+// the `devin_version` it runs, takes runtime options as an indented block
+// but not its model's option, and takes no reasoning, replace prompt,
+// Claude-only field, or role only a Rho agent takes; a Rho agent takes no
+// runtime options.
 // Owner: agent parser
 #[test]
 fn devin_runtime_frontmatter_rules() {
-    let devin = |model: Option<&str>| {
+    let devin = |model: Option<&str>, options: &[(&str, &str)]| {
         AgentRuntimeSpec::Devin(crate::agent::DevinAgentConfig {
+            options: options
+                .iter()
+                .map(|(id, value)| (id.to_string(), value.to_string()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into(),
             model: model.map(str::to_owned),
         })
     };
     for (extra, expected) in [
-        ("", devin(None)),
-        ("tools: all", devin(None)),
-        ("model: devin-swe21-low", devin(Some("devin-swe21-low"))),
+        ("", devin(None, &[])),
+        ("tools: all", devin(None, &[])),
+        (
+            "model: devin-swe21-low",
+            devin(Some("devin-swe21-low"), &[]),
+        ),
+        (
+            "options:\n  platform: macos",
+            devin(None, &[("platform", "macos")]),
+        ),
     ] {
         let definition = parse(&format!(
             "---\ndescription: demo\nruntime: devin\n{extra}\n---\nbody\n"
@@ -468,6 +486,8 @@ fn devin_runtime_frontmatter_rules() {
         ("fast: true\nmodel: devin-swe21-low", "fast"),
         ("starter_hears: reports", "starter_hears"),
         ("session_model: starter", "session_model"),
+        ("options: macos", "options"),
+        ("options:\n  devin_version: devin-2-5", "options"),
     ] {
         let error = parse(&format!(
             "---\ndescription: demo\nruntime: devin\n{extra}\n---\nReplacement\n"
@@ -475,6 +495,9 @@ fn devin_runtime_frontmatter_rules() {
         .expect_err(extra);
         assert_eq!(error.field.as_deref(), Some(field), "{extra:?}: {error}");
     }
+    let error = parse("---\ndescription: demo\noptions:\n  platform: macos\n---\nbody\n")
+        .expect_err("rho with options");
+    assert_eq!(error.field.as_deref(), Some("options"), "rho: {error}");
 }
 
 // Covers: a definition that still names the removed cursor runtime is told

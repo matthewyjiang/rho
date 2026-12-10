@@ -316,6 +316,12 @@ pub(crate) struct NewParams {
     /// workspace's default.
     #[serde(default)]
     pub(crate) model: Option<String>,
+    /// Options the agent of a session on another runtime than rho's opens
+    /// it with, by the id of a select option it offers, such as Devin's
+    /// `{"platform": "macos"}`; one left out keeps the agent's default.
+    /// `rho/runtime/list` lists them once a session showed them.
+    #[serde(default)]
+    pub(crate) options: BTreeMap<String, String>,
     /// Work in a new git worktree of the workspace's repository, on a new
     /// branch, so the session's edits cannot collide with other sessions' in
     /// that repository. The branch starts from `origin`'s default branch,

@@ -231,6 +231,12 @@ async fn ask(
             }))
             .await
             .map(drop),
+        SessionCapability::RuntimeOptions => client
+            .request::<SessionConfigure>(&change(SessionChange::RuntimeOptions {
+                options: [("platform".to_owned(), "macos".to_owned())].into(),
+            }))
+            .await
+            .map(drop),
         other => panic!("no request here needs {other:?}; add one"),
     };
     asked.map_err(|error| match error {
@@ -466,9 +472,11 @@ async fn a_cancel_ends_an_agents_turn_and_the_session_goes_on() {
 // Covers: every capability a session's engine event advertises off is
 // refused, typed, naming it, and what it advertises on is taken, so what
 // clients grey out and what the daemon refuses cannot disagree: on
-// Antigravity everything rho's loop alone does is off, and a model of its
-// own and a permission mode are on, a mode its runtime cannot enforce
-// still refused; on rho's loop nothing is off.
+// Antigravity everything rho's loop alone does is off, as are its runtime
+// options once its first turn started, and a model of its own and a
+// permission mode are on, a mode its runtime cannot enforce still
+// refused; on rho's loop only runtime options, which it takes none of, are
+// off.
 // Owner: daemon session capabilities (capabilities.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_a_session_advertises_off_is_refused_typed() {
@@ -542,8 +550,9 @@ async fn what_a_session_advertises_off_is_refused_typed() {
                     Can::ContextReports,
                     Can::Steer,
                     Can::SwitchRuntime,
+                    Can::RuntimeOptions,
                 ],
-                vec![],
+                vec![Can::RuntimeOptions],
             ],
             expected,
             vec![

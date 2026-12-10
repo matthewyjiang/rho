@@ -65,6 +65,7 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         description: "claude".into(),
         prompt: PromptPolicy::Replace("plan".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into()]),
             inherit_claude_config: false,
             model: Some("opus".into()),

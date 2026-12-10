@@ -86,6 +86,7 @@ flowchart TD
    - Omitting `tools` means no tools. There is no `tools: all`
    - `model:` is a Claude model alias such as `opus`, or a full Claude model name. It is not a Rho `@alias`. In `/agents`, the Model row offers the aliases Rho knows (`fable`, `opus`, `sonnet`, `haiku`) plus a Claude Code default row; a definition that pins a full model name keeps its own row
    - optional `reasoning:` maps to Claude `effort` (`low`/`medium`/`high`/`xhigh`/`max`); omit to inherit Claude's default; `off` and `minimal` are rejected
+   - optional `options:` sets other select config options the adapter offers, one indented `id: value` per line, before the prompt. Its `model` option is refused at parse and its `mode` option fails the run before the prompt: use `model:` and the permission mode ([runtime options](/subagents/definition-schema#runtime-options))
    - Auto and Allow edits run only when every `tools:` entry is a proven no-prompt Claude built-in for that Rho approval class and `inherit_claude_config` is false. Claude runs read-only tools and `allowedTools` entries without asking, so specifiers such as `Bash(git *)`, write/process tools, unknown Claude/plugin/MCP names, or inherited Claude settings refuse spawn. See [Permission modes](#permission-modes). Supervised refuses, because a delegated run cannot ask a human to approve a Claude tool call; a daemon session you open yourself can (see [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions))
 
 4. **Confirm setup** in the TUI:

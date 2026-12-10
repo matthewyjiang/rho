@@ -124,7 +124,8 @@ impl AcpAgentPolicy for DevinAcpPolicy {
             .collect()
     }
 
-    /// Keeps the models Devin offered, for `rho/runtime/list`.
+    /// Keeps the options Devin offered, its models among them, for
+    /// `rho/runtime/list`.
     fn config_seen(&self, options: &[SessionConfigOption]) {
         models::CACHE.record(options);
     }

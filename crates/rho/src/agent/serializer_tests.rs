@@ -32,6 +32,7 @@ fn supported_definitions_round_trip() {
         "---\ndescription: demo\n---\nFirst line.\n\nSecond paragraph.\n- bullet\n- bullet\n",
         "---\ndescription: demo\nmodel-policy: prefer\nmodel: grok-4.5\nprovider: xai\nauth: xai-oauth\n---\nbody\n",
         "---\nid: demo\ndescription: demo\nruntime: antigravity\nmodel: gemini-3.8-flash\ntools: [read_file, run_command]\n---\nbody\n",
+        "---\ndescription: demo\nruntime: devin\nmodel: devin-swe21-low\noptions:\n  platform: macos\n  repos: \"\"\n---\nbody\n",
     ];
 
     for contents in cases {

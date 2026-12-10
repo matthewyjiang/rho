@@ -7,6 +7,7 @@ use thiserror::Error;
 use rho_providers::reasoning::ReasoningLevel;
 
 use super::AntigravityTool;
+use crate::runtime_options::RuntimeOptions;
 
 macro_rules! define_tool_capabilities {
     ($($variant:ident => $name:literal : $detail:literal),+ $(,)?) => {
@@ -441,6 +442,8 @@ pub struct ClaudeAgentConfig {
     /// Bound reasoning for fingerprint stability and spawn. `None` inherits
     /// Claude's default effort.
     pub reasoning: Option<ReasoningLevel>,
+    /// Front matter `options:`.
+    pub options: RuntimeOptions,
 }
 
 /// Settings that only the Antigravity runtime understands.
@@ -454,6 +457,8 @@ pub struct AntigravityAgentConfig {
     pub tools: Vec<AntigravityTool>,
     /// Session `model` config option value. `None` keeps the server default.
     pub model: Option<String>,
+    /// Front matter `options:`.
+    pub options: RuntimeOptions,
 }
 
 /// Settings that only the Devin runtime understands.
@@ -465,6 +470,8 @@ pub struct DevinAgentConfig {
     /// Session `devin_version` config option value. `None` keeps Devin's
     /// default.
     pub model: Option<String>,
+    /// Front matter `options:`, such as `platform: macos`.
+    pub options: RuntimeOptions,
 }
 
 /// The runtime together with the settings only that runtime understands.
@@ -513,6 +520,18 @@ impl AgentRuntimeSpec {
             Self::ClaudeCli(config) => Some(&config.model),
             Self::Antigravity(config) => Some(&config.model),
             Self::Devin(config) => Some(&config.model),
+            Self::Rho { .. } => None,
+        }
+    }
+
+    /// The options an external runtime's agent opens its session with
+    /// (front matter `options:`, [`crate::runtime_options`]); `None` for
+    /// Rho, which takes none.
+    pub fn runtime_options(&self) -> Option<&RuntimeOptions> {
+        match self {
+            Self::ClaudeCli(config) => Some(&config.options),
+            Self::Antigravity(config) => Some(&config.options),
+            Self::Devin(config) => Some(&config.options),
             Self::Rho { .. } => None,
         }
     }
@@ -787,6 +806,16 @@ impl AgentDefinition {
             match self.session_model {
                 SessionModel::StartedSessions => {}
                 SessionModel::Starter => hash_field(&mut hash, b"session_model:starter"),
+            }
+            for (id, value) in self
+                .runtime
+                .runtime_options()
+                .into_iter()
+                .flat_map(RuntimeOptions::iter)
+            {
+                hash_field(&mut hash, b"option");
+                hash_field(&mut hash, id.as_bytes());
+                hash_field(&mut hash, value.as_bytes());
             }
         }
         AgentFingerprint(hash.finalize().into())

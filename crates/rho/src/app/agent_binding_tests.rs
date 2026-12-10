@@ -166,6 +166,7 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
 fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
     let source = definition(ToolPolicy::All);
     let frozen = crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
         runtime: crate::workflow::AgentRuntime::Rho,
@@ -230,6 +231,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
 fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
     let source = claude_definition(ModelPolicy::Inherit);
     let frozen = crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
         runtime: crate::workflow::AgentRuntime::ClaudeCli,
@@ -288,6 +290,7 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
 #[test]
 fn frozen_antigravity_requires_an_agy_acp_plan() {
     let frozen = |arguments: &[&str]| crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: "agy".into(),
         fingerprint: "0".repeat(64),
         runtime: crate::workflow::AgentRuntime::Antigravity,
@@ -547,6 +550,7 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
         description: "claude".into(),
         prompt: PromptPolicy::Replace("plan".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into(), "Bash(git *)".into()]),
             inherit_claude_config: true,
             model: claude_model,
@@ -587,6 +591,7 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
             permission_mode,
             max_turns,
             reasoning,
+            ..
         } => {
             assert_eq!(model.as_deref(), Some("opus"));
             assert_eq!(
@@ -1030,6 +1035,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
     for model in [Some("opus".to_string()), None] {
         let definition = Arc::new(AgentDefinition {
             runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+                options: Default::default(),
                 tools: crate::agent::ClaudeToolPolicy::None,
                 inherit_claude_config: false,
                 model: model.clone(),

@@ -325,6 +325,7 @@ fn resolve_agent(
         executable: None,
         executable_identity: None,
         arguments: Vec::new(),
+        options: Default::default(),
     };
     Ok(match bound.runtime() {
         BoundRuntime::Rho {
@@ -349,6 +350,7 @@ fn resolve_agent(
             permission_mode,
             max_turns,
             reasoning,
+            options,
         } => {
             let (executable, executable_identity) =
                 host.resolve_executable(crate::claude_runtime::executable::ADAPTER_PROGRAM)?;
@@ -367,6 +369,7 @@ fn resolve_agent(
                 executable_identity: Some(executable_identity),
                 // The adapter takes no arguments; the session carries identity.
                 arguments: Vec::new(),
+                options: options.clone(),
                 ..common
             }
         }
@@ -374,6 +377,7 @@ fn resolve_agent(
             model,
             tools,
             permission_mode,
+            options,
         } => {
             let (executable, executable_identity) =
                 host.resolve_executable(crate::antigravity_runtime::executable::AGY_PROGRAM)?;
@@ -395,12 +399,14 @@ fn resolve_agent(
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
+                options: options.clone(),
                 ..common
             }
         }
         BoundRuntime::Devin {
             model,
             permission_mode,
+            options,
         } => {
             let (executable, executable_identity) =
                 host.resolve_executable(crate::devin_runtime::executable::DEVIN_PROGRAM)?;
@@ -415,6 +421,7 @@ fn resolve_agent(
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
+                options: options.clone(),
                 ..common
             }
         }

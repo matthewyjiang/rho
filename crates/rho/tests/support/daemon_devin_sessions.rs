@@ -3,7 +3,10 @@
 //! (`tests/fixtures/devin_acp`): one agent process per turn, each turn after
 //! the first resuming the agent's own session.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -63,12 +66,13 @@ fn journal(sandbox: &Sandbox) -> PathBuf {
         .join("fake-devin-bin/journal.jsonl")
 }
 
-/// Opens a daemon session on Devin from `environment`, or how the daemon
-/// refused it.
+/// Opens a daemon session on Devin from `environment`, with the runtime
+/// `options` set, or how the daemon refused it.
 async fn open_on_devin(
     sandbox: &Sandbox,
     client: &Client,
     environment: &ClientEnvironment,
+    options: &[(&str, &str)],
 ) -> Result<SessionId, (Option<ErrorCode>, String)> {
     let query = SessionNewQuery::new(
         SessionNewParams {
@@ -81,7 +85,8 @@ async fn open_on_devin(
             worktree: false,
         },
         Some(AgentRuntime::Devin),
-    );
+    )
+    .runtime_options(runtime_options(options));
     client
         .request::<SessionNewQueried>(&query)
         .await
@@ -89,6 +94,34 @@ async fn open_on_devin(
         .map_err(|error| match error {
             ClientError::Rpc { error, .. } => (error.error_code(), error.message),
             error => panic!("the open failed outside the protocol: {error}"),
+        })
+}
+
+fn runtime_options(options: &[(&str, &str)]) -> BTreeMap<String, String> {
+    options
+        .iter()
+        .map(|(id, value)| (id.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Sets `session`'s runtime options to `options`, or how the daemon refused.
+async fn set_options(
+    client: &Client,
+    session: &SessionId,
+    options: &[(&str, &str)],
+) -> Result<(), (Option<ErrorCode>, String)> {
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::RuntimeOptions {
+                options: runtime_options(options),
+            },
+        })
+        .await
+        .map(|_| ())
+        .map_err(|error| match error {
+            ClientError::Rpc { error, .. } => (error.error_code(), error.message),
+            error => panic!("the change failed outside the protocol: {error}"),
         })
 }
 
@@ -137,7 +170,7 @@ async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lac
     let environment = fake_devin(&sandbox);
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
-    let session = open_on_devin(&sandbox, &client, &environment)
+    let session = open_on_devin(&sandbox, &client, &environment, &[])
         .await
         .expect("the session opens");
 
@@ -236,7 +269,7 @@ async fn a_devin_session_opens_only_in_bypass() {
     sandbox.set_permission_mode("auto");
     let client = sandbox.start_daemon("tool-call").await;
 
-    let opened = open_on_devin(&sandbox, &client, &environment).await;
+    let opened = open_on_devin(&sandbox, &client, &environment, &[]).await;
 
     assert_eq!(
         (opened, journal(&sandbox).exists()),
@@ -331,7 +364,7 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
     std::fs::write(workspace.join("shared.txt"), "b").unwrap();
     git(workspace, &["commit", "--quiet", "-am", "b"]);
     let client = sandbox.start_daemon("tool-call").await;
-    let session = open_on_devin(&sandbox, &client, &environment)
+    let session = open_on_devin(&sandbox, &client, &environment, &[])
         .await
         .expect("the session opens");
 
@@ -383,6 +416,168 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
             ),
             false,
             JobState::Completed,
+            vec![true],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Devin session opens with the runtime options a person sets and
+// takes a change to them until its first turn starts; each turn starts
+// Devin on them, also after a daemon restart reopens the session, whose
+// clients see them on attach. Once its first turn started a change is
+// refused, typed, naming the option. The runtime list shows the options
+// Devin offered, without its model's; a value it does not offer is then
+// refused at open, naming the values it takes.
+// Owner: daemon sessions' runtime options (sessions/new.rs, configure.rs,
+// acp_turns, the shared advertised-value check in acp_runtime).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let session = open_on_devin(&sandbox, &client, &environment, &[("platform", "windows")])
+        .await
+        .expect("the session opens");
+    let before = set_options(&client, &session, &[("platform", "macos")]).await;
+    prompt(&client, &session, "First.", &environment).await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    let after = set_options(&client, &session, &[("platform", "linux")]).await;
+    let listed = client
+        .request::<RuntimeList>(&RuntimeListParams::new(environment.clone()))
+        .await
+        .unwrap()
+        .runtimes
+        .into_iter()
+        .find(|runtime| runtime.runtime == AgentRuntime::Devin)
+        .and_then(|runtime| runtime.options)
+        .map(|seen| {
+            seen.options
+                .into_iter()
+                .map(|option| option.id)
+                .collect::<Vec<_>>()
+        });
+    let refused_value =
+        open_on_devin(&sandbox, &client, &environment, &[("platform", "solaris")]).await;
+
+    // Killed, as a crash would: the next daemon reopens it from its file.
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    prompt(&client, &session, "Second.", &environment).await;
+    let second = settled_job(&sandbox, &client, &session).await.state;
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    let replayed = follower
+        .leave()
+        .await
+        .into_iter()
+        .filter_map(|(_, event)| match event {
+            SessionEvent::RuntimeOptions { options } => Some(options),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let journal = journal(&sandbox);
+
+    assert_eq!(
+        (
+            before,
+            first,
+            after,
+            listed,
+            refused_value,
+            second,
+            replayed,
+            journaled(&journal, "session/set_config_option", Part::Param("configId")),
+            journaled(&journal, "session/set_config_option", Part::Param("value")),
+        ),
+        (
+            Ok(()),
+            JobState::Completed,
+            Err((
+                Some(ErrorCode::EngineUnsupported),
+                "could not set `platform`: the session has already started, and Devin opened it with its options at its first turn".to_owned(),
+            )),
+            Some(
+                ["org_id", "repos", "persona_slug", "platform"]
+                    .map(str::to_owned)
+                    .to_vec()
+            ),
+            Err((
+                Some(ErrorCode::InvalidParams),
+                "Devin's option `platform` takes `linux`, `macos`, `windows`, not `solaris`".to_owned(),
+            )),
+            JobState::Completed,
+            vec![runtime_options(&[("platform", "macos")])],
+            vec![serde_json::json!("platform"); 2],
+            vec![serde_json::json!("macos"); 2],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a value Devin does not offer, set before the daemon saw Devin's
+// options, fails the session's first turn before its prompt, naming the
+// values Devin takes, and leaves the options to change, since Devin never
+// took the prompt; the next turn runs on the value set then.
+// Owner: daemon sessions' runtime options (acp_turns, which marks the
+// options taken only once a prompt reached the agent).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_turn_devin_refuses_leaves_the_options_to_change() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = open_on_devin(&sandbox, &client, &environment, &[("platform", "solaris")])
+        .await
+        .expect("an unseen runtime takes any value");
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    prompt(&client, &session, "First.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let failed = follower
+        .leave()
+        .await
+        .into_iter()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { error },
+                ..
+            } => Some(error.message),
+            _ => None,
+        });
+    let changed = set_options(&client, &session, &[("platform", "macos")]).await;
+    prompt(&client, &session, "Second.", &environment).await;
+    let second = settled_job(&sandbox, &client, &session).await.state;
+    let journal = journal(&sandbox);
+
+    assert_eq!(
+        (
+            failed,
+            changed,
+            second,
+            journaled(&journal, "session/set_config_option", Part::Param("value")),
+            prompt_texts(&journal)
+                .iter()
+                .map(|text| text.ends_with("Second."))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            Some("acp: session/set_config_option `platform`: value `solaris` is not advertised (available: linux, macos, windows)".to_owned()),
+            Ok(()),
+            JobState::Completed,
+            vec![serde_json::json!("macos")],
+            // Only the second turn's prompt reached Devin.
             vec![true],
         ),
         "log:\n{}",

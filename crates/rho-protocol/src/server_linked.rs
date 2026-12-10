@@ -109,7 +109,7 @@ impl ServiceCall {
     ) -> ControlFlow<Result<Value, RpcError>, Self> {
         ControlFlow::Break(match self {
             Self::NewSession(query) => linked
-                .new_session(peer, query)
+                .new_session(peer, *query)
                 .await
                 .and_then(|opened| encode_result::<SessionNew>(&opened)),
             Self::PromptSession(query) => linked
