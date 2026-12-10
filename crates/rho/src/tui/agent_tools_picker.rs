@@ -22,6 +22,8 @@ pub(super) fn agent_tools_picker(draft: &AgentDefinition) -> UiPicker {
         AgentRuntimeSpec::Rho { tools, .. } => rho_items(tools),
         AgentRuntimeSpec::ClaudeCli(config) => claude_items(config.tools.as_slice()),
         AgentRuntimeSpec::Antigravity(config) => antigravity_items(&config.tools),
+        // Devin's definitions list no tools.
+        AgentRuntimeSpec::Devin(_) => Vec::new(),
     };
     UiPicker::edit_agent("tools", items)
         .with_confirm_verb("toggle")

@@ -24,6 +24,7 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
         vec![
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
+            DoctorProbeId::Devin,
             DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,
         ]
@@ -37,6 +38,7 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
         vec![
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
+            DoctorProbeId::Devin,
             DoctorProbeId::Daemon,
         ]
     );
@@ -83,6 +85,7 @@ fn assert_endpoint_then_binaries(config: &Config, active_provider: &str, provide
         &[
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
+            DoctorProbeId::Devin,
             DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,
         ]

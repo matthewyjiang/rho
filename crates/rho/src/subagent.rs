@@ -89,7 +89,8 @@ pub struct RunStatus {
     /// runs that inherit Claude's default effort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningLevel>,
-    /// Backend that executes this run (`rho`, `claude-cli` or `antigravity`).
+    /// Backend that executes this run (`rho`, `claude-cli`, `antigravity` or
+    /// `devin`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<RecordedRuntime>,
     /// Unix seconds when the Starting boundary was first written.

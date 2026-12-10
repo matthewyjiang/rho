@@ -10,9 +10,9 @@ use crate::config_writer::edit_lock::{acquire_edit_lock, EditFileLock};
 
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
-    AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
-    ModelSelection, PromptPolicy, ReasoningLevel, SessionModel, StarterHears, ToolCapability,
-    ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+    AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy,
+    DevinAgentConfig, ModelPolicy, ModelSelection, PromptPolicy, ReasoningLevel, SessionModel,
+    StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 
 /// Outcome of [`AgentDefinition::toggle_tools_all`].
@@ -67,7 +67,7 @@ impl AgentDefinition {
         // Only a Rho agent reports to its starter or opens on its starter's
         // model (see the parser).
         match next {
-            AgentRuntime::Antigravity => {
+            AgentRuntime::Antigravity | AgentRuntime::Devin => {
                 let _ = self.set_prompt_policy_kind("extend");
                 self.starter_hears = StarterHears::TurnEnds;
                 self.session_model = SessionModel::StartedSessions;
@@ -133,7 +133,9 @@ impl AgentDefinition {
                 config.inherit_claude_config = inherit;
                 true
             }
-            AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::Antigravity(_) => false,
+            AgentRuntimeSpec::Rho { .. }
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_) => false,
         }
     }
 
@@ -152,7 +154,9 @@ impl AgentDefinition {
                 }
                 None => !enabled,
             },
-            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => !enabled,
+            AgentRuntimeSpec::ClaudeCli(_)
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_) => !enabled,
         }
     }
 
@@ -316,7 +320,9 @@ impl AgentDefinition {
         }
         match &mut self.runtime {
             AgentRuntimeSpec::Rho { model, .. } => *model = policy,
-            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+            AgentRuntimeSpec::ClaudeCli(_)
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_) => {
                 unreachable!("external CLI runtimes expose a pass-through model")
             }
         }
@@ -335,7 +341,7 @@ impl AgentDefinition {
                     !matches!(level, ReasoningLevel::Off | ReasoningLevel::Minimal)
                 });
             }
-            AgentRuntimeSpec::Antigravity(_) => {}
+            AgentRuntimeSpec::Antigravity(_) | AgentRuntimeSpec::Devin(_) => {}
         }
     }
 
@@ -369,6 +375,8 @@ impl AgentDefinition {
                 config.tools = parse_closed_tools_text(AgentRuntime::Antigravity, trimmed)?;
                 Ok(())
             }
+            AgentRuntimeSpec::Devin(_) if trimmed == "all" => Ok(()),
+            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -412,6 +420,7 @@ impl AgentDefinition {
                 Ok(())
             }
             AgentRuntimeSpec::Antigravity(config) => toggle_closed_tool(&mut config.tools, name),
+            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -431,9 +440,9 @@ impl AgentDefinition {
                     ToolPolicy::Allow(replaced) => ToolsAllToggle::TurnedOn { replaced },
                 }
             }
-            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
-                ToolsAllToggle::Unsupported
-            }
+            AgentRuntimeSpec::ClaudeCli(_)
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_) => ToolsAllToggle::Unsupported,
         }
     }
 
@@ -442,7 +451,8 @@ impl AgentDefinition {
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::All,
                 ..
-            } => "all".into(),
+            }
+            | AgentRuntimeSpec::Devin(_) => "all".into(),
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(tools),
                 ..
@@ -507,11 +517,7 @@ impl AgentDefinition {
         /// Longest name list the badge shows before collapsing to a count.
         /// Three snake_case names fit the picker nav column at default width.
         const BADGE_NAME_LIMIT: usize = 3;
-        if let AgentRuntimeSpec::Rho {
-            tools: ToolPolicy::All,
-            ..
-        } = &self.runtime
-        {
+        if self.runs_every_tool() {
             return "all".into();
         }
         let names = self.tool_names();
@@ -524,11 +530,7 @@ impl AgentDefinition {
 
     /// Full tool list for detail text: `all`, `none`, or every name.
     pub(crate) fn tools_summary(&self) -> String {
-        if let AgentRuntimeSpec::Rho {
-            tools: ToolPolicy::All,
-            ..
-        } = &self.runtime
-        {
+        if self.runs_every_tool() {
             return "all".into();
         }
         let names = self.tool_names();
@@ -539,13 +541,26 @@ impl AgentDefinition {
         }
     }
 
-    /// The tools the definition names; none for Rho's `all`.
+    /// Whether the agent runs every tool of its runtime: Rho's `all`, and
+    /// Devin's, whose definitions list none.
+    pub(crate) fn runs_every_tool(&self) -> bool {
+        matches!(
+            self.runtime,
+            AgentRuntimeSpec::Rho {
+                tools: ToolPolicy::All,
+                ..
+            } | AgentRuntimeSpec::Devin(_)
+        )
+    }
+
+    /// The tools the definition names; none for Rho's `all` or Devin's.
     pub(crate) fn tool_names(&self) -> Vec<String> {
         match &self.runtime {
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::All,
                 ..
-            } => Vec::new(),
+            }
+            | AgentRuntimeSpec::Devin(_) => Vec::new(),
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(tools),
                 ..
@@ -598,6 +613,7 @@ impl AgentDefinition {
         }
         let closed_tools_empty = match &self.runtime {
             AgentRuntimeSpec::Antigravity(config) => config.tools.is_empty(),
+            AgentRuntimeSpec::Devin(_) => false,
             AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::ClaudeCli(_) => return None,
         };
         let runtime = self.runtime.runtime();
@@ -652,6 +668,11 @@ fn build_runtime_spec(
                 model,
             })
         }
+        AgentRuntime::Devin => AgentRuntimeSpec::Devin(DevinAgentConfig {
+            model: model_policy
+                .selection()
+                .map(|selection| selection.model.clone()),
+        }),
     }
 }
 

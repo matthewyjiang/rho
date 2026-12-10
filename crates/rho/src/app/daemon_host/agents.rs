@@ -28,7 +28,6 @@ use crate::{
         configured_model::{self, OverrideChange, OverrideRefusal, OverrideState},
         internal_agent_accepts_claude_runtime, internal_agent_requires_model, AgentAccess,
         AgentCatalog, AgentCatalogEntry, AgentOrigin, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
-        ToolPolicy,
     },
     app::session_options::{reasoning_from_wire, reasoning_to_wire},
     config::Config,
@@ -219,23 +218,17 @@ impl Found {
                 problem,
             ))
         });
-        let tools = match &definition.runtime {
-            AgentRuntimeSpec::Rho {
-                tools: ToolPolicy::All,
-                ..
-            } => AgentTools::All,
-            AgentRuntimeSpec::Rho {
-                tools: ToolPolicy::Allow(_),
-                ..
-            }
-            | AgentRuntimeSpec::ClaudeCli(_)
-            | AgentRuntimeSpec::Antigravity(_) => AgentTools::Only {
+        let tools = match definition.runs_every_tool() {
+            true => AgentTools::All,
+            false => AgentTools::Only {
                 names: definition.tool_names(),
             },
         };
         let inherits_claude_config = match &definition.runtime {
             AgentRuntimeSpec::ClaudeCli(config) => config.inherit_claude_config,
-            AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::Antigravity(_) => false,
+            AgentRuntimeSpec::Rho { .. }
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_) => false,
         };
         let path = entry.metadata.path.clone();
         AgentInfo::new(

@@ -6,8 +6,8 @@ use super::{
     catalog::AgentCatalogError,
     definition::{
         AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, AntigravityAgentConfig,
-        ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, PromptPolicy,
-        SessionModel, StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy,
+        ClaudeAgentConfig, ClaudeToolPolicy, DevinAgentConfig, ModelPolicy, ModelSelection,
+        PromptPolicy, SessionModel, StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy,
         BUILTIN_TOOL_CAPABILITIES,
     },
 };
@@ -93,8 +93,8 @@ pub(crate) fn parse_definition(
     };
 
     match runtime {
-        // agy only appends to its system prompt.
-        AgentRuntime::Antigravity => {
+        // agy only appends to its system prompt, and Devin keeps its own.
+        AgentRuntime::Antigravity | AgentRuntime::Devin => {
             if let PromptPolicy::Replace(_) = &prompt {
                 return Err(AgentCatalogError::at_field(
                     path.to_path_buf(),
@@ -110,12 +110,18 @@ pub(crate) fn parse_definition(
     // for delegation either, would run nowhere.
     let starter_hears = raw.starter_hears.unwrap_or_default();
     match (runtime, starter_hears) {
-        (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity, StarterHears::Reports) => {
+        (
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin,
+            StarterHears::Reports,
+        ) => {
+            let message = format!(
+                "reports needs runtime: rho; another session never starts an agent of {runtime}"
+            );
             return Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
                 "starter_hears",
-                format!("reports needs runtime: rho; another session never starts an agent of {runtime}"),
-            ))
+                message,
+            ));
         }
         (AgentRuntime::Rho, _) | (_, StarterHears::TurnEnds) => {}
     }
@@ -136,7 +142,11 @@ pub(crate) fn parse_definition(
     match (session_model, runtime, &model, reasoning) {
         (SessionModel::StartedSessions, ..)
         | (SessionModel::Starter, AgentRuntime::Rho, ModelPolicy::Inherit, None) => {}
-        (SessionModel::Starter, AgentRuntime::ClaudeCli | AgentRuntime::Antigravity, ..) => {
+        (
+            SessionModel::Starter,
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin,
+            ..,
+        ) => {
             return Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
                 "session_model",
@@ -177,6 +187,7 @@ fn parse_reasoning(
         AgentRuntime::Antigravity => {
             Some("antigravity has no reasoning setting; it uses agy's default thinking level")
         }
+        AgentRuntime::Devin => Some("devin has no reasoning setting; its model sets its own"),
         AgentRuntime::Rho | AgentRuntime::ClaudeCli => None,
     };
     if let Some(message) = unsupported {
@@ -482,6 +493,17 @@ fn parse_runtime_spec(
             tools: parse_closed_tools(path, runtime, tools, ANTIGRAVITY_TOOLS_EXAMPLE)?,
             model: pass_through_model(model),
         })),
+        // Devin runs its own tools on its VM, which Rho cannot narrow.
+        AgentRuntime::Devin => match tools {
+            None | Some(RawTools::All) => Ok(AgentRuntimeSpec::Devin(DevinAgentConfig {
+                model: pass_through_model(model),
+            })),
+            Some(RawTools::Names(_)) => Err(AgentCatalogError::at_field(
+                path.to_path_buf(),
+                "tools",
+                format!("{}; leave tools out", crate::devin_runtime::NO_TOOLS_LIST),
+            )),
+        },
     }
 }
 

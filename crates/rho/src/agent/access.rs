@@ -26,9 +26,9 @@ impl AgentAccess {
             AgentOrigin::UserPlugin | AgentOrigin::ProjectPlugin => {
                 match entry.definition.runtime {
                     AgentRuntimeSpec::Rho { .. } => Self::ModelOnly,
-                    AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
-                        Self::ReadOnly
-                    }
+                    AgentRuntimeSpec::ClaudeCli(_)
+                    | AgentRuntimeSpec::Antigravity(_)
+                    | AgentRuntimeSpec::Devin(_) => Self::ReadOnly,
                 }
             }
             AgentOrigin::BuiltIn | AgentOrigin::AgentsHome | AgentOrigin::Workflow => {

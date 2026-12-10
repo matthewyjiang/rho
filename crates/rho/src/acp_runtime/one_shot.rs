@@ -181,7 +181,7 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
         Ok(Some(answer)) => Ok(answer),
         Ok(None) => Err(OneShotError::Cancelled),
         Err(_) if cancellation.is_cancelled() => Err(OneShotError::Cancelled),
-        Err(source) => Err(OneShotError::Failed(format!("acp: {source}"))),
+        Err(source) => Err(OneShotError::Failed(super::connection::failure(&source))),
     }
 }
 

@@ -1,0 +1,178 @@
+{
+  "turns": [],
+  "v2": {
+    "config_options": [
+      {
+        "configId": "org_id",
+        "name": "Organization",
+        "type": "select",
+        "currentValue": "org-rho-fixture",
+        "options": [
+          {
+            "value": "org-rho-fixture",
+            "name": "Personal"
+          }
+        ]
+      },
+      {
+        "configId": "repos",
+        "name": "Repositories",
+        "type": "select",
+        "currentValue": "",
+        "options": [
+          {
+            "value": "",
+            "name": "None"
+          },
+          {
+            "value": "rho-fixture/repo",
+            "name": "rho-fixture/repo"
+          }
+        ]
+      },
+      {
+        "configId": "persona_slug",
+        "name": "Persona",
+        "type": "select",
+        "currentValue": "",
+        "options": [
+          {
+            "value": "",
+            "name": "Agent"
+          },
+          {
+            "value": "dana",
+            "name": "Data Analyst"
+          }
+        ]
+      },
+      {
+        "configId": "devin_version",
+        "name": "Model",
+        "type": "select",
+        "currentValue": "devin-2-5",
+        "options": [
+          {
+            "value": "devin-auto",
+            "name": "devin-auto"
+          },
+          {
+            "value": "devin-ultra",
+            "name": "devin-ultra"
+          },
+          {
+            "value": "devin-fast-ultra",
+            "name": "devin-fast-ultra"
+          },
+          {
+            "value": "devin-2-5",
+            "name": "devin-2-5"
+          },
+          {
+            "value": "devin-fast-opus",
+            "name": "devin-fast-opus"
+          },
+          {
+            "value": "devin_lite",
+            "name": "Lite",
+            "description": "Lite: Tuned for smaller, well-defined tasks. 30-40% cheaper"
+          },
+          {
+            "value": "devin-swe21-low",
+            "name": "SWE-2.1 Low (Preview)",
+            "description": "Cognition's latest model. Preview available until Jan 4"
+          },
+          {
+            "value": "devin-swe21-medium",
+            "name": "SWE-2.1 Medium (Preview)",
+            "description": "Cognition's latest model. Preview available until Jan 4"
+          },
+          {
+            "value": "devin-swe21-high",
+            "name": "SWE-2.1 High (Preview)",
+            "description": "Cognition's latest model. Preview available until Jan 4"
+          },
+          {
+            "value": "devin-swe21-xhigh",
+            "name": "SWE-2.1 XHigh (Preview)",
+            "description": "Cognition's latest model. Preview available until Jan 4"
+          },
+          {
+            "value": "devin-swe21-max",
+            "name": "SWE-2.1 Max (Preview)",
+            "description": "Cognition's latest model. Preview available until Jan 4"
+          },
+          {
+            "value": "devin-swe21-lightning-low",
+            "name": "devin-swe21-lightning-low"
+          },
+          {
+            "value": "devin-swe21-lightning-medium",
+            "name": "devin-swe21-lightning-medium"
+          },
+          {
+            "value": "devin-swe21-lightning-high",
+            "name": "devin-swe21-lightning-high"
+          },
+          {
+            "value": "devin-swe21-lightning-xhigh",
+            "name": "devin-swe21-lightning-xhigh"
+          },
+          {
+            "value": "devin-swe21-lightning-max",
+            "name": "devin-swe21-lightning-max"
+          },
+          {
+            "value": "devin-gemini-4-neon",
+            "name": "devin-gemini-4-neon"
+          }
+        ]
+      },
+      {
+        "configId": "platform",
+        "name": "Platform",
+        "type": "select",
+        "currentValue": "linux",
+        "options": [
+          {
+            "value": "linux",
+            "name": "linux"
+          },
+          {
+            "value": "macos",
+            "name": "macos"
+          },
+          {
+            "value": "windows",
+            "name": "windows"
+          }
+        ]
+      }
+    ],
+    "image_prompts": true,
+    "turns": [
+      [
+        {
+          "step": "running"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "message",
+            "content": {
+              "type": "text",
+              "text": "rho-devin-session-reply"
+            }
+          }
+        },
+        {
+          "step": "idle",
+          "stop_reason": {
+            "stopReason": "end_turn"
+          }
+        }
+      ]
+    ]
+  }
+}

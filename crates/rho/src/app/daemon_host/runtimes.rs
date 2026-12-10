@@ -7,13 +7,18 @@
 //! offers them for a model setting. Antigravity lists its models only in a
 //! session's config options, so they are the ones its last new session
 //! offered, by a run or a `rho/model/refresh` probe, and unlisted before
-//! one ([`crate::antigravity_runtime::models`]).
+//! one ([`crate::antigravity_runtime::models`]). Devin's are likewise the
+//! ones its last new session offered, by a run alone
+//! ([`crate::devin_runtime::models`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
 use super::sessions::session_environment;
 use crate::{
-    acp_runtime::adapters::{AdapterFacts, ADAPTERS},
+    acp_runtime::{
+        adapters::{AdapterFacts, ADAPTERS},
+        seen_models::SeenModelsCache,
+    },
     agent::AgentRuntime,
     app::session_events::runtime_model,
     claude_runtime::models::offered_models,
@@ -63,6 +68,8 @@ fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExec
             .map_err(|missing| missing.to_string()),
         AgentRuntime::Antigravity => crate::antigravity_runtime::executable::resolve(ambient)
             .map_err(|missing| missing.to_string()),
+        AgentRuntime::Devin => crate::devin_runtime::executable::resolve(ambient)
+            .map_err(|missing| missing.to_string()),
     };
     Some(found)
 }
@@ -89,21 +96,30 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
                 default: runtime_ref(runtime, runtime_model(None)),
             }
         }
-        AgentRuntime::Antigravity => match crate::antigravity_runtime::models::last_seen() {
-            Some(seen) => wire::RuntimeModels::LastSeen {
-                models: seen
-                    .models
-                    .into_iter()
-                    .map(|model| ModelChoice {
-                        model: runtime_ref(runtime, &model.model),
-                        label: model.name,
-                    })
-                    .collect(),
-                default: runtime_ref(runtime, &seen.default),
-                seen_at: seen.seen_at,
-            },
-            None => wire::RuntimeModels::Unlisted,
+        AgentRuntime::Antigravity => {
+            last_seen_models(runtime, &crate::antigravity_runtime::models::CACHE)
+        }
+        AgentRuntime::Devin => last_seen_models(runtime, &crate::devin_runtime::models::CACHE),
+    }
+}
+
+/// The models `runtime`'s agent offered the last new session, kept in
+/// `cache`, or unlisted before one did.
+fn last_seen_models(runtime: AgentRuntime, cache: &SeenModelsCache) -> wire::RuntimeModels {
+    match cache.last_seen() {
+        Some(seen) => wire::RuntimeModels::LastSeen {
+            models: seen
+                .models
+                .into_iter()
+                .map(|model| ModelChoice {
+                    model: runtime_ref(runtime, &model.model),
+                    label: model.name,
+                })
+                .collect(),
+            default: runtime_ref(runtime, &seen.default),
+            seen_at: seen.seen_at,
         },
+        None => wire::RuntimeModels::Unlisted,
     }
 }
 
@@ -115,8 +131,9 @@ pub(super) async fn refresh_models(ambient: &Ambient) {
     let refreshes = AgentRuntime::ALL.into_iter().map(|runtime| async move {
         match runtime {
             // Rho's are the provider lists the refresh fetches; Claude
-            // Code's ship with rho.
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli => {}
+            // Code's ship with rho. Devin's come from its runs alone: each
+            // session it opens is a cloud session of its own.
+            AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Devin => {}
             AgentRuntime::Antigravity => {
                 if unavailable(runtime, ambient).is_some() {
                     return;
@@ -133,7 +150,7 @@ pub(super) async fn refresh_models(ambient: &Ambient) {
 /// Checks that `model` is one a person may choose for sessions on
 /// `runtime`, another than rho's: one its list carries, as
 /// `rho/runtime/list` shows it. A runtime whose models the daemon does not
-/// know yet takes none, so its sessions open on its own default.
+/// know yet takes any of its own, which its turn checks.
 pub(super) fn check_listed_model(runtime: AgentRuntime, model: &ModelRef) -> Result<(), String> {
     if model_runtime(model) != runtime {
         return Err(format!(
@@ -146,7 +163,10 @@ pub(super) fn check_listed_model(runtime: AgentRuntime, model: &ModelRef) -> Res
     let listed = match models(runtime) {
         wire::RuntimeModels::Static { models, .. }
         | wire::RuntimeModels::LastSeen { models, .. } => models,
-        wire::RuntimeModels::ModelList | wire::RuntimeModels::Unlisted => Vec::new(),
+        // Nothing to check against before a run lists them: the turn that
+        // runs the model refuses one the agent does not offer.
+        wire::RuntimeModels::Unlisted => return Ok(()),
+        wire::RuntimeModels::ModelList => Vec::new(),
         // `RuntimeModels` is non-exhaustive; a source this rho does not
         // build lists nothing.
         _ => Vec::new(),

@@ -399,3 +399,21 @@ fn plugin_agents_rank_below_user_files_and_cannot_replace_builtins() {
     );
     assert!(catalog.find("permission-classifier-screen").is_err());
 }
+
+// Covers: no custom provider may take the provider a runtime names its
+// models under, since a model's provider says which runtime runs it
+// (`model_runtime`). The reserved list lives in rho-providers, apart from
+// the runtimes, so a new runtime must be added there too.
+// Owner: agent runtime model providers
+#[test]
+fn every_runtime_model_provider_is_reserved_from_custom_providers() {
+    for runtime in AgentRuntime::ALL {
+        let Some(provider) = runtime.model_provider() else {
+            continue;
+        };
+        assert!(
+            rho_providers::provider::validate_custom_provider_name(provider).is_err(),
+            "{runtime}: custom providers may take `{provider}`"
+        );
+    }
+}

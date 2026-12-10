@@ -393,7 +393,10 @@ fn refuse_retired_runtimes(graph: &FrozenWorkflow) -> anyhow::Result<()> {
             AgentRuntime::RetiredCursor => {
                 return Err(crate::app::agent_binding::retired_runtime_refusal(agent))
             }
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {}
+            AgentRuntime::Rho
+            | AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin => {}
         }
     }
     Ok(())

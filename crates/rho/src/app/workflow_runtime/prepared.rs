@@ -114,6 +114,7 @@ impl PreparedInvocation {
                     AgentRuntime::Rho => Some(session),
                     AgentRuntime::ClaudeCli
                     | AgentRuntime::Antigravity
+                    | AgentRuntime::Devin
                     | AgentRuntime::RetiredCursor => None,
                 };
                 PreparedExecution::Agent(AgentInvocation {

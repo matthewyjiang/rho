@@ -170,7 +170,7 @@ impl Session {
 pub(super) fn agent_runtime(runtime: AgentRuntime) -> Option<crate::agent::AgentRuntime> {
     use crate::agent::AgentRuntime as Runtime;
     match Runtime::try_from(runtime) {
-        Ok(agent @ (Runtime::ClaudeCli | Runtime::Antigravity)) => Some(agent),
+        Ok(agent @ (Runtime::ClaudeCli | Runtime::Antigravity | Runtime::Devin)) => Some(agent),
         Ok(Runtime::Rho) | Err(_) => None,
     }
 }

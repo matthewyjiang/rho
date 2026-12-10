@@ -437,6 +437,46 @@ fn closed_tool_runtime_frontmatter_rules() {
     }
 }
 
+// Covers: a Devin definition lists no tools (`all` is the only value, as
+// Devin runs its own on its VM), passes its model through byte-for-byte as
+// the `devin_version` it runs, and takes no reasoning, replace prompt,
+// Claude-only field, or role only a Rho agent takes.
+// Owner: agent parser
+#[test]
+fn devin_runtime_frontmatter_rules() {
+    let devin = |model: Option<&str>| {
+        AgentRuntimeSpec::Devin(crate::agent::DevinAgentConfig {
+            model: model.map(str::to_owned),
+        })
+    };
+    for (extra, expected) in [
+        ("", devin(None)),
+        ("tools: all", devin(None)),
+        ("model: devin-swe21-low", devin(Some("devin-swe21-low"))),
+    ] {
+        let definition = parse(&format!(
+            "---\ndescription: demo\nruntime: devin\n{extra}\n---\nbody\n"
+        ))
+        .unwrap_or_else(|error| panic!("{extra:?}: {error}"));
+        assert_eq!(definition.runtime, expected, "{extra:?}");
+    }
+    for (extra, field) in [
+        ("tools: [shell]", "tools"),
+        ("reasoning: high", "reasoning"),
+        ("prompt: replace", "prompt"),
+        ("inherit_claude_config: true", "inherit_claude_config"),
+        ("fast: true\nmodel: devin-swe21-low", "fast"),
+        ("starter_hears: reports", "starter_hears"),
+        ("session_model: starter", "session_model"),
+    ] {
+        let error = parse(&format!(
+            "---\ndescription: demo\nruntime: devin\n{extra}\n---\nReplacement\n"
+        ))
+        .expect_err(extra);
+        assert_eq!(error.field.as_deref(), Some(field), "{extra:?}: {error}");
+    }
+}
+
 // Covers: a definition that still names the removed cursor runtime is told
 // it was removed, not that the runtime is unknown.
 // Owner: agent parser

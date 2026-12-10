@@ -1,0 +1,129 @@
+//! Devin's answers to the generic ACP runtime (`devin acp --cloud`).
+//!
+//! A run asks for ACP v2, the only version the cloud relay takes. The
+//! model is the session's `devin_version` select option, set only when a
+//! person chose one: otherwise the session runs on Devin's own default.
+//! Devin's other options (`platform`, `repos`, `org_id`, `persona_slug`)
+//! are left at the session's values.
+//!
+//! Devin serves itself every tool on its VM, so a run serves it none of
+//! rho's, and fences nothing beyond its mode ([`super::fence`]).
+
+use std::path::{Path, PathBuf};
+
+use agent_client_protocol::v1::schema::{
+    AuthMethod, AuthMethodId, RequestPermissionRequest, SessionConfigOption, SessionModeId,
+};
+use serde_json::Value;
+
+use crate::{
+    acp_runtime::{
+        permission::PermissionDecision, AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, ExtensionAnswer,
+        SessionConfigChoice,
+    },
+    cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
+    permission::PermissionMode,
+};
+
+use super::{
+    executable, fence,
+    models::{self, MODEL_CONFIG_ID},
+    DEVIN_LABEL,
+};
+
+/// Bound Devin run policy. `prepare` admits the run's mode before the
+/// session starts.
+pub(crate) struct DevinAcpPolicy {
+    model: Option<String>,
+    permission_mode: PermissionMode,
+    cwd: PathBuf,
+}
+
+impl DevinAcpPolicy {
+    pub(crate) fn new(
+        model: Option<String>,
+        permission_mode: PermissionMode,
+        cwd: PathBuf,
+    ) -> Self {
+        Self {
+            model,
+            permission_mode,
+            cwd,
+        }
+    }
+}
+
+impl AcpAgentPolicy for DevinAcpPolicy {
+    fn label(&self) -> RuntimeLabel {
+        DEVIN_LABEL
+    }
+
+    fn resolve_executable(
+        &self,
+        environment: &crate::session_environment::Ambient,
+    ) -> Result<CliExecutable, String> {
+        executable::resolve(environment).map_err(|error| error.to_string())
+    }
+
+    fn spawn_plan(&self) -> Result<AcpSpawnPlan, String> {
+        Ok(AcpSpawnPlan {
+            argv: executable::SERVER_ARGS.iter().map(Into::into).collect(),
+            cwd: self.cwd.clone(),
+            env: Vec::new(),
+        })
+    }
+
+    /// Binding refuses other modes first; checking again keeps a run that
+    /// skipped binding closed, and fails through the terminal artifact.
+    fn prepare(&mut self, _run_dir: &Path) -> Result<(), String> {
+        fence::admit(self.permission_mode).map_err(|error| error.to_string())
+    }
+
+    fn log_path(&self, output_file: &Path) -> PathBuf {
+        output_file.with_file_name(crate::subagent::LOG_FILE_NAME)
+    }
+
+    fn protocol(&self) -> AcpProtocol {
+        AcpProtocol::V2
+    }
+
+    /// Asked on v1 only, which the relay never speaks: it signs in with
+    /// the CLI's own login (`devin auth login`).
+    fn auth_method(&self, _advertised: &[AuthMethod]) -> Option<AuthMethodId> {
+        None
+    }
+
+    /// A cloud session advertises no modes.
+    fn session_mode(&self) -> Option<SessionModeId> {
+        None
+    }
+
+    fn session_config(&self) -> Vec<SessionConfigChoice> {
+        self.model
+            .iter()
+            .map(|model| SessionConfigChoice {
+                id: MODEL_CONFIG_ID.into(),
+                value: model.clone().into(),
+            })
+            .collect()
+    }
+
+    /// Keeps the models Devin offered, for `rho/runtime/list`.
+    fn config_seen(&self, options: &[SessionConfigOption]) {
+        models::CACHE.record(options);
+    }
+
+    /// Devin asks no permission (Devin CLI 3000.16.16); one that arrives
+    /// anyway is refused, as nothing fences it.
+    fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
+        PermissionDecision::Reject
+    }
+
+    fn answer_extension(&self, _method: &str, _params: &Value) -> Option<ExtensionAnswer> {
+        None
+    }
+}
+
+#[cfg(test)]
+#[path = "policy_tests.rs"]
+mod tests;

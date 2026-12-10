@@ -403,6 +403,15 @@ pub(super) fn agent_field_picker(draft: &AgentDefinition) -> UiPicker {
                 AGENT_FIELD_TOOLS,
             ));
         }
+        // Devin runs its own tools, which a definition does not list.
+        AgentRuntime::Devin => {
+            items.push(field_item(
+                "Model",
+                "Devin model (for example devin-2-5), set as the session's devin_version option. Empty lets Devin choose.",
+                Some(draft.model_badge()),
+                AGENT_FIELD_MODEL,
+            ));
+        }
     }
 
     items.push(field_item(
@@ -500,7 +509,9 @@ fn agent_choice_picker(
                 PromptPolicy::Replace(_) => "replace",
             };
             let options: &[(&str, &str)] = match draft.runtime.runtime() {
-                AgentRuntime::Antigravity => &[("extend", "Add the body to the system prompt.")],
+                AgentRuntime::Antigravity | AgentRuntime::Devin => {
+                    &[("extend", "Add the body to the system prompt.")]
+                }
                 AgentRuntime::Rho | AgentRuntime::ClaudeCli => &[
                     ("extend", "Add the body to the system prompt."),
                     (
@@ -529,6 +540,10 @@ fn agent_choice_picker(
                             AgentRuntime::Antigravity.as_str(),
                             "Delegate the loop to agy acp with a closed tool allow list.",
                         ),
+                        (
+                            AgentRuntime::Devin.as_str(),
+                            "Delegate the loop to Devin Cloud, which runs its own tools on its VM.",
+                        ),
                     ],
                     current,
                     prefix,
@@ -545,6 +560,13 @@ fn agent_choice_picker(
                 AgentRuntime::Antigravity => &[
                     ("inherit", "Inherit the runtime's default model."),
                     ("select", "Pin a model id as the session's model option."),
+                ],
+                AgentRuntime::Devin => &[
+                    ("inherit", "Inherit the runtime's default model."),
+                    (
+                        "select",
+                        "Pin a model id as the session's devin_version option.",
+                    ),
                 ],
                 AgentRuntime::Rho => &[
                     ("inherit", "Use the conversation model."),
@@ -571,7 +593,7 @@ fn agent_choice_picker(
                     detail: Some(
                         match draft.runtime.runtime() {
                             AgentRuntime::ClaudeCli => "Claude effort level.",
-                            AgentRuntime::Rho | AgentRuntime::Antigravity => {
+                            AgentRuntime::Rho | AgentRuntime::Antigravity | AgentRuntime::Devin => {
                                 "Reasoning level for this agent."
                             }
                         }
@@ -588,6 +610,7 @@ fn agent_choice_picker(
                 AgentRuntimeSpec::ClaudeCli(config) if config.inherit_claude_config => "yes",
                 AgentRuntimeSpec::ClaudeCli(_)
                 | AgentRuntimeSpec::Antigravity(_)
+                | AgentRuntimeSpec::Devin(_)
                 | AgentRuntimeSpec::Rho { .. } => "no",
             };
             (
@@ -683,14 +706,16 @@ fn selectable_agent_reasoning_levels(
     conversation: ConversationModelView<'_>,
 ) -> Vec<ReasoningLevel> {
     // Claude Code efforts are fixed; Claude model ids are not resolved through
-    // models.dev provider rows in this editor. Antigravity takes no
-    // reasoning setting.
+    // models.dev provider rows in this editor. Antigravity and Devin take
+    // no reasoning setting.
     let (capabilities, fallback) = match draft.runtime.runtime() {
         AgentRuntime::ClaudeCli => (
             ReasoningCapabilities::Unknown,
             crate::claude_runtime::fence::CLAUDE_EFFORT_LEVELS.levels(),
         ),
-        AgentRuntime::Antigravity => (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel]),
+        AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel])
+        }
         AgentRuntime::Rho => (
             draft_model_reasoning_capabilities(draft, conversation),
             ReasoningLevel::ALL.as_slice(),

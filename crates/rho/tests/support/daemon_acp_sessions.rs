@@ -1466,6 +1466,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 }),
             ),
             (AgentRuntime::Antigravity, true, "unlisted".into(), None),
+            (AgentRuntime::Devin, false, "unlisted".into(), None),
         ]
     );
 }
@@ -1502,6 +1503,7 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
     for (runtime, program) in [
         (AgentRuntime::ClaudeCli, "claude-agent-acp"),
         (AgentRuntime::Antigravity, "agy"),
+        (AgentRuntime::Devin, "devin"),
     ] {
         assert!(
             reasons.get(&runtime).is_some_and(|reason| {

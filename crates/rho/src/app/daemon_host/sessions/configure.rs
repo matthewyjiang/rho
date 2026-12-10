@@ -674,7 +674,12 @@ impl Change {
                             model: selection.model,
                         })
                     }
-                    (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity), Some(model)) => {
+                    (
+                        on @ (AgentRuntime::ClaudeCli
+                        | AgentRuntime::Antigravity
+                        | AgentRuntime::Devin),
+                        Some(model),
+                    ) => {
                         runtimes::check_listed_model(on, &model).map_err(invalid)?;
                         Some(model.into())
                     }
@@ -851,7 +856,7 @@ pub(super) async fn set_up_new_session(
     let on_model =
         |model: &wire::ModelRef| format!("on the model {}/{}", model.provider, model.model);
     let kept = match (chosen_runtime, &model, new_model) {
-        (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity), ..) => {
+        (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin), ..) => {
             Some(format!("on {}", on.display_name()))
         }
         (AgentRuntime::Rho, Some(model), NewModel::Starters) => Some(on_model(model)),

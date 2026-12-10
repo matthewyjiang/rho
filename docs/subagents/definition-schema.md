@@ -14,6 +14,7 @@ flowchart TD
     runtime -->|rho| rhoRules[Rho model and tool rules]
     runtime -->|claude-cli| claudeRules[Claude model and tool rules]
     runtime -->|antigravity| agyRules[Antigravity model and tool rules]
+    runtime -->|devin| devinRules[Devin model rules, no tool list]
     body --> prompt{prompt}
     prompt -->|extend| base[Base coding prompt plus body]
     prompt -->|replace| full[Body is full system prompt]
@@ -40,15 +41,15 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | `id` | string | no | file stem (`name` in `name.md`) | 1-64 chars; lowercase ASCII letters, digits, single hyphens only; no leading/trailing/double hyphen |
 | `description` | string | yes | - | 1-1024 Unicode characters after trim; empty rejected |
-| `runtime` | enum | no | `rho` | `rho` \| `claude-cli` \| `antigravity`. `cursor` was removed in rho 3.10 and is a parse error that names `claude-cli` and `antigravity` |
-| `prompt` | enum | no | `extend` | `extend` \| `replace`. `replace` requires a non-empty Markdown body. `replace` is rejected on `antigravity` (agy only appends to its system prompt; use `extend`) |
+| `runtime` | enum | no | `rho` | `rho` \| `claude-cli` \| `antigravity` \| `devin`. `cursor` was removed in rho 3.10 and is a parse error that names `claude-cli` and `antigravity` |
+| `prompt` | enum | no | `extend` | `extend` \| `replace`. `replace` requires a non-empty Markdown body. `replace` is rejected on `antigravity` (agy only appends to its system prompt; use `extend`) and on `devin` (Devin takes no system prompt; Rho sends the instructions ahead of the first prompt) |
 | `model-policy` | enum | no | see model rules | Depends on `runtime` (below) |
-| `model` | string | policy-dependent | unset | Non-empty; no whitespace. Rho may use `@alias`. Claude and Antigravity reject `@alias`; Claude passes the value as the session `model` option, Antigravity sets it as the session `model` option |
-| `provider` | string | no | unset | Non-empty; no whitespace. **Rho only**. Rejected on `claude-cli` and `antigravity` |
-| `auth` | string | no | unset | Auth profile id (for example `xai-oauth`, `xai-api-key`). **Rho only**. Rejected on `claude-cli`, `antigravity`, and with `model-policy: inherit`. Must be a known profile; when set with `provider`, must be valid for that provider |
-| `reasoning` | enum | no | unset (inherit) | Rho: `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`. Claude: `low` \| `medium` \| `high` \| `xhigh` \| `max` only (maps to Claude `effort`). `off` / `minimal` rejected on Claude. Rejected on `antigravity` (runs use agy's default thinking level) |
+| `model` | string | policy-dependent | unset | Non-empty; no whitespace. Rho may use `@alias`. Claude, Antigravity, and Devin reject `@alias`; Claude passes the value as the session `model` option, Antigravity sets it as the session `model` option, Devin sets it as the session `devin_version` option (unset runs Devin's own default) |
+| `provider` | string | no | unset | Non-empty; no whitespace. **Rho only**. Rejected on `claude-cli`, `antigravity`, and `devin` |
+| `auth` | string | no | unset | Auth profile id (for example `xai-oauth`, `xai-api-key`). **Rho only**. Rejected on `claude-cli`, `antigravity`, `devin`, and with `model-policy: inherit`. Must be a known profile; when set with `provider`, must be valid for that provider |
+| `reasoning` | enum | no | unset (inherit) | Rho: `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`. Claude: `low` \| `medium` \| `high` \| `xhigh` \| `max` only (maps to Claude `effort`). `off` / `minimal` rejected on Claude. Rejected on `antigravity` (runs use agy's default thinking level) and `devin` |
 | `fast` | bool | no | `false` | `true` \| `false`. **Rho only**, and requires a pinned model (not `model-policy: inherit`). Turns on fast serving for this agent, independent of the parent's `/fast`. Bind fails when the resolved provider, model, and auth do not support fast mode (Codex GPT-5.5+/GPT-6, SpaceXSI OAuth `grok-4.7`). For SpaceXSI, pin `auth: xai-oauth`; with `auth` unset bind may select the API-key login |
-| `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity` |
+| `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity`. On `devin` only `all` or absent: Devin runs its own tools on its cloud VM |
 | `inherit_claude_config` | bool | no | `false` | `true` \| `false`. `true` only with `runtime: claude-cli` |
 | `starter_hears` | enum | no | `turn_ends` | `turn_ends` \| `reports`. `reports` only with `runtime: rho`. A session another session starts as an agent with `reports` runs on the daemon's turns and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent is not offered to the `agent` tool |
 | `session_model` | enum | no | `started_sessions` | `started_sessions` \| `starter`. `starter` only with `runtime: rho` and no `model` or `reasoning` of its own. A session another session starts as an agent with `starter` opens on its starter's own model, auth and reasoning, rather than the model chosen for the sessions its starter starts, and keeps it when it reopens. The sessions it starts still open on the chosen model. A `model` the `new` call names replaces it; a starter that is not loaded or runs on another runtime leaves it on the chosen model |
@@ -57,7 +58,7 @@ Scalars are plain or single/double quoted. Booleans are only `true` / `false`. L
 
 ## Model rules by runtime
 
-Model selection depends on `runtime`. Rho can inherit or pin host models. Claude-cli and Antigravity pass model names through and reject Rho-only fields.
+Model selection depends on `runtime`. Rho can inherit or pin host models. Claude-cli, Antigravity, and Devin pass model names through and reject Rho-only fields.
 
 **`runtime: rho` (default)**
 
@@ -91,6 +92,18 @@ The editor's `host` auth choice leaves `auth` unset. For example, a SpaceXSI age
 | any | any | set | rejected |
 
 Antigravity has no reasoning setting; runs use agy's default thinking level. `model` is an agy model such as `gemini-3.8-flash` or `gemini-4-argon`. A model the server does not offer fails the run before the prompt and lists the offered values.
+
+**`runtime: devin`**
+
+| `model-policy` | `model` | `provider` / `auth` | Result |
+| --- | --- | --- | --- |
+| omitted / `inherit`, no `model` | omitted | must omit | Devin's default model |
+| omitted / `select`, with `model` | required | must omit | session `devin_version` option set before the prompt |
+| `prefer` \| `require` | - | - | rejected |
+| any | `@...` | - | rejected (no Rho alias resolution) |
+| any | any | set | rejected |
+
+Devin has no reasoning setting. `model` is a Devin `devin_version` such as `devin-2-5`. A value Devin does not offer fails the run before the prompt and lists the offered values.
 
 ## Tool vocabulary by runtime
 
@@ -188,16 +201,23 @@ Deliberately absent: `invoke_subagent`, `define_subagent`, `manage_subagents`, a
 
 Names from the earlier `agy_acp_server` runtime (`view_file`, `create_file`, `read_url_content`) fail to parse; use `read_file` and `write_file`.
 
+**`runtime: devin`**
+
+| Form | Meaning |
+| --- | --- |
+| omitted or `tools: all` | every tool Devin runs on its own cloud VM |
+| `tools: [name, ...]` | rejected. Rho cannot narrow the tools Devin runs on its VM |
+
 ## Body / prompt semantics
 
 | `prompt` | Body empty | Body non-empty |
 | --- | --- | --- |
 | `extend` (default) | keep base coding prompt only | append body to base coding prompt |
-| `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity` |
+| `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity` and `runtime: devin` |
 
 ## JSON Schema (frontmatter)
 
-Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude and Antigravity, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
+Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude, Antigravity, and Devin, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity and Devin, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity and Devin, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
 
 ```json
 {
@@ -221,7 +241,7 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
     },
     "runtime": {
       "type": "string",
-      "enum": ["rho", "claude-cli", "antigravity"],
+      "enum": ["rho", "claude-cli", "antigravity", "devin"],
       "default": "rho"
     },
     "prompt": {
@@ -339,6 +359,33 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
               ]
             }
           }
+        },
+        "not": {
+          "required": ["model-policy", "model"],
+          "properties": {
+            "model-policy": { "const": "inherit" },
+            "model": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "runtime": { "const": "devin" } },
+        "required": ["runtime"]
+      },
+      "then": {
+        "properties": {
+          "provider": false,
+          "auth": false,
+          "prompt": { "const": "extend" },
+          "model-policy": { "enum": ["inherit", "select"] },
+          "reasoning": false,
+          "fast": false,
+          "inherit_claude_config": false,
+          "starter_hears": { "const": "turn_ends" },
+          "session_model": { "const": "started_sessions" },
+          "tools": { "const": "all" }
         },
         "not": {
           "required": ["model-policy", "model"],

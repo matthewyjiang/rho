@@ -304,9 +304,9 @@ pub(crate) fn interned_custom_provider_for_auth(auth: &str) -> Option<&'static P
 
 /// Names no custom provider takes: `all`, which selects every provider,
 /// and the providers rho's agent runtimes name their models under (Claude
-/// Code's and Antigravity's), so a model's provider says which runtime runs
-/// it.
-const RESERVED_CUSTOM_PROVIDER_NAMES: [&str; 3] = ["all", "claude-code", "antigravity"];
+/// Code's, Antigravity's and Devin's), so a model's provider says which
+/// runtime runs it.
+const RESERVED_CUSTOM_PROVIDER_NAMES: [&str; 4] = ["all", "claude-code", "antigravity", "devin"];
 
 pub fn validate_custom_provider_name(name: &str) -> anyhow::Result<()> {
     if RESERVED_CUSTOM_PROVIDER_NAMES.contains(&name) {

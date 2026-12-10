@@ -219,6 +219,10 @@ impl AppWorkflowToolService {
                                 crate::antigravity_runtime::executable::AGY_PROGRAM.to_owned(),
                             );
                         }
+                        crate::agent::AgentRuntimeSpec::Devin(_) => {
+                            executables
+                                .insert(crate::devin_runtime::executable::DEVIN_PROGRAM.to_owned());
+                        }
                         crate::agent::AgentRuntimeSpec::Rho { .. } => {}
                     }
                 }

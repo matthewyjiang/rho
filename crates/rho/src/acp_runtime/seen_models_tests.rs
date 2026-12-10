@@ -11,8 +11,9 @@ fn model_option(
     SessionConfigOption::select("model", "Model", "gemini-4-argon", options)
 }
 
-// Covers: the models come from agy's `model` select whether it groups them
-// or not, its current value the default, and no other option reads as one.
+// Covers: the models come from the agent's model select (agy's `model`)
+// whether it groups them or not, its current value the default, and no
+// other option reads as one.
 // Owner: reading a session's options; recording runs in the daemon tests.
 #[test]
 fn seen_models_read_the_model_select() {
@@ -58,6 +59,10 @@ fn seen_models_read_the_model_select() {
         ),
     ];
     for (case, options, expected) in cases {
-        assert_eq!(SeenModels::from_options(&options, 7), expected, "{case}");
+        assert_eq!(
+            SeenModels::from_options(&options, "model", 7),
+            expected,
+            "{case}"
+        );
     }
 }

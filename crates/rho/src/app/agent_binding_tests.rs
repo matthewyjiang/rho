@@ -273,7 +273,9 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Auto);
             assert_eq!(*max_turns, 9);
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -599,7 +601,9 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
             );
             assert!(reasoning.is_none());
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -684,7 +688,9 @@ fn claude_runtime_maps_supported_reasoning_and_rejects_unmapped() {
         BoundRuntime::ClaudeCli { reasoning, .. } => {
             assert_eq!(*reasoning, Some(rho_sdk::ReasoningLevel::High));
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. } => {
             panic!("expected Claude bound runtime")
         }
     }

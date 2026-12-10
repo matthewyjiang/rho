@@ -100,6 +100,8 @@ pub(crate) enum Runtime {
     ClaudeCli,
     /// Antigravity.
     Antigravity,
+    /// Devin, on its own Devin Cloud VM.
+    Devin,
 }
 
 impl From<Runtime> for rho_protocol::AgentRuntime {
@@ -108,6 +110,7 @@ impl From<Runtime> for rho_protocol::AgentRuntime {
             Runtime::Rho => Self::Rho,
             Runtime::ClaudeCli => Self::ClaudeCli,
             Runtime::Antigravity => Self::Antigravity,
+            Runtime::Devin => Self::Devin,
         }
     }
 }
@@ -300,9 +303,10 @@ pub(crate) struct NewParams {
     /// on another runs as that runtime's own agent (see `runtime`).
     #[serde(default)]
     pub(crate) agent: Option<String>,
-    /// What runs the session: `rho`, the default, or `claude-cli` or
-    /// `antigravity`, which run it as that runtime's own agent, with its own
-    /// tools, model and conversation; `agent` and `model` are then left out.
+    /// What runs the session: `rho`, the default, or `claude-cli`,
+    /// `antigravity` or `devin`, which run it as that runtime's own agent,
+    /// with its own tools, model and conversation; `agent` and `model` are
+    /// then left out.
     #[serde(default)]
     pub(crate) runtime: Option<Runtime>,
     /// The model, as `provider/model` or a model id one provider alone

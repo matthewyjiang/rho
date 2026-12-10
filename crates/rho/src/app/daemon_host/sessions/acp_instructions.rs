@@ -10,7 +10,8 @@
 //! session's folder keeps what it got ([`INSTRUCTIONS_FILE`]): a later turn
 //! whose instructions differ, because an AGENTS.md file or rho changed,
 //! sends them ahead of its prompt, which clients show as the person wrote
-//! it.
+//! it. One that takes no system prompt (Devin) gets them ahead of its first
+//! run's prompt instead, and later turns as Claude Code's do.
 
 use std::path::Path;
 
@@ -80,7 +81,7 @@ impl Unkept {
 /// with, ahead of the turn's prompt, which clients show without it.
 fn updated(instructions: &str) -> String {
     format!(
-        "rho updated your instructions for this session. They replace the ones it started with:\n\n<rho_instructions>\n{}\n</rho_instructions>",
-        instructions.trim_end()
+        "rho updated your instructions for this session. They replace the ones it started with:\n\n{}",
+        crate::prompt::agent_session::in_prompt(instructions)
     )
 }

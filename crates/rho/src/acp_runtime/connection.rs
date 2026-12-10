@@ -152,10 +152,27 @@ pub(super) fn ended<T>(
             render(
                 renderer,
                 sink,
-                AgentEvent::Notice(format!("acp: after cancellation: {source}")),
+                AgentEvent::Notice(format!("acp: after cancellation: {}", detail(&source))),
             );
             Ok(stopped(DriverOutcome::stopped(renderer, None)))
         }
-        Err(source) => Err(format!("acp: {source}")),
+        Err(source) => Err(failure(&source)),
+    }
+}
+
+/// How a run reports the error `source` its connection ended on, prefixed
+/// `acp:` once.
+pub(super) fn failure(source: &Error) -> String {
+    format!("acp: {}", detail(source))
+}
+
+/// `source`'s message without the `acp:` prefix the driver's own errors
+/// carry (`handshake::error`) and the agent's don't, for a caller that adds
+/// it.
+fn detail(source: &Error) -> String {
+    let message = source.to_string();
+    match message.strip_prefix("acp: ") {
+        Some(detail) => detail.to_owned(),
+        None => message,
     }
 }

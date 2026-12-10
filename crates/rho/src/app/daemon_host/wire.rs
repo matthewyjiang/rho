@@ -31,6 +31,7 @@ impl From<crate::agent::AgentRuntime> for wire::AgentRuntime {
             crate::agent::AgentRuntime::Rho => Self::Rho,
             crate::agent::AgentRuntime::ClaudeCli => Self::ClaudeCli,
             crate::agent::AgentRuntime::Antigravity => Self::Antigravity,
+            crate::agent::AgentRuntime::Devin => Self::Devin,
         }
     }
 }
@@ -51,6 +52,7 @@ impl TryFrom<wire::AgentRuntime> for crate::agent::AgentRuntime {
             wire::AgentRuntime::Rho => Ok(Self::Rho),
             wire::AgentRuntime::ClaudeCli => Ok(Self::ClaudeCli),
             wire::AgentRuntime::Antigravity => Ok(Self::Antigravity),
+            wire::AgentRuntime::Devin => Ok(Self::Devin),
             unknown => Err(unknown),
         }
     }

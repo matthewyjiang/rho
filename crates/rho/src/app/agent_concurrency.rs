@@ -429,7 +429,9 @@ impl AgentConcurrency {
                 claude: self.claude.join(),
                 global: Arc::clone(&self.total),
             },
-            CapacityClass::Rho | CapacityClass::Antigravity => Line::Global(self.total.join()),
+            CapacityClass::Rho | CapacityClass::Antigravity | CapacityClass::Devin => {
+                Line::Global(self.total.join())
+            }
         };
         let watch = QueueWatch::default();
         let (Line::Global(first) | Line::ClaudeThenGlobal { claude: first, .. }) = &line;

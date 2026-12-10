@@ -90,7 +90,9 @@ impl PromptModel {
     pub(crate) fn from_run_status(status: &RunStatus) -> Option<Self> {
         match status.runtime {
             Some(RecordedRuntime::Known(
-                runtime @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity),
+                runtime @ (AgentRuntime::ClaudeCli
+                | AgentRuntime::Antigravity
+                | AgentRuntime::Devin),
             )) => Some(Self::ExternalCli {
                 runtime,
                 requested: non_empty(status.model.as_deref()),
@@ -126,7 +128,9 @@ impl PromptModel {
                 AgentRuntime::ClaudeCli => {
                     describe_claude_cli(requested.as_deref(), resolved.as_deref())
                 }
-                AgentRuntime::Antigravity => describe_antigravity(requested.as_deref()),
+                AgentRuntime::Antigravity | AgentRuntime::Devin => {
+                    describe_pass_through(*runtime, requested.as_deref())
+                }
                 AgentRuntime::Rho => {
                     unreachable!("PromptModel::ExternalCli is only for external runtimes")
                 }
@@ -171,12 +175,18 @@ fn one_line(text: String) -> String {
 /// shows as the source.
 const CLAUDE_CATALOG_PROVIDER: &str = "anthropic";
 
-/// Antigravity reports no resolved model id; the pin is what runs.
-fn describe_antigravity(requested: Option<&str>) -> String {
-    use crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME;
+/// A runtime whose run reports no resolved model id (Antigravity, Devin):
+/// the pin is what runs.
+fn describe_pass_through(runtime: AgentRuntime, requested: Option<&str>) -> String {
+    let provider = runtime
+        .model_provider()
+        .expect("an external runtime names its models");
     match requested {
-        Some(model) => rho_providers::provider::model_reference(ANTIGRAVITY_LABEL_NAME, model),
-        None => format!("{ANTIGRAVITY_LABEL_NAME} (no model pinned; Antigravity chooses)"),
+        Some(model) => rho_providers::provider::model_reference(provider, model),
+        None => format!(
+            "{provider} (no model pinned; {} chooses)",
+            runtime.display_name()
+        ),
     }
 }
 

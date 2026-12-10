@@ -233,8 +233,9 @@ impl ToolsSetup<'_> {
             BoundRuntime::Antigravity { tools, .. } => {
                 (antigravity_reach(tools), McpClient::Antigravity)
             }
-            // Rho's loop serves its own tools.
-            BoundRuntime::Rho { .. } => return None,
+            // Rho's loop serves its own tools, and Devin's agent works on
+            // its own cloud VM, which has no way back to them.
+            BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return None,
         };
         let identity = agent.agent().artifact_identity();
         let Self {
