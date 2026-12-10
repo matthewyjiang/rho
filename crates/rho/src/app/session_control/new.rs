@@ -161,7 +161,7 @@ impl SessionControl {
         };
         // Recorded before its first turn, which the calling session's
         // conversation hops count as one it started.
-        self.record_child(caller, &at, &workspace, started_by.as_ref())
+        self.record_child(&at, &workspace, started_by.as_ref())
             .await;
         self.start_turn(caller, &at, &reached, content).await?;
         Ok(NewResult {
@@ -213,7 +213,6 @@ impl SessionControl {
     /// not the call.
     async fn record_child(
         &self,
-        caller: &Caller,
         at: &Routed,
         cwd: &std::path::Path,
         started_by: Option<&PeerStarter>,

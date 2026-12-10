@@ -503,7 +503,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 fn followed_here(target: &Target, session: &SessionId) -> Result<(), WatchError> {
     match (target, addressed::split_qualified(session.as_str())) {
         (Target::Local, Some((machine, _))) => Err(WatchError::Failed(format!(
-            "webhook watches follow this machine's sessions only, not {machine}'s; `wait` on {session} instead"
+            "webhook watches follow this machine's sessions only, not {machine}'s ({session})"
         ))),
         (Target::Local, None) | (Target::Remote(_), _) => Ok(()),
     }

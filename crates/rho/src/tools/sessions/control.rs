@@ -205,8 +205,10 @@ pub(super) async fn prepare<'a>(
 /// no other machine takes (`session_control::router`), until a token names
 /// the machines it reaches.
 //
-// Goes once `rho mcp serve` runs session control in the daemon: the mesh
-// tests then call as a token through it.
+// Goes once a token names the machines it reaches (`rho mcp token rotate
+// --machine`): the mesh tests then call as a token through `rho mcp serve`,
+// whose calls the daemon runs, but whose tokens all name folders, so reach
+// no other machine until then (`session_control::router::token_refused`).
 #[cfg(debug_assertions)]
 const OUTSIDE_AGENT_VARIABLE: &str = "RHO_TEST_SESSIONS_TOOL_TOKEN";
 

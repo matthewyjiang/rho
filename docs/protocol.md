@@ -635,7 +635,7 @@ A later protocol major may fold this method into `rho/session/answer_question` w
 - `action` is `list`, `read`, `new`, `prompt`, `steer`, `cancel`, `wait` or `answer`, and `arguments` its arguments, as [`rho mcp serve`'s tools](/mcp-server#tools) take them.
 - `check_only: true` checks the call as the action would before it acts, its access, workspaces, machine and that its session is one its daemon knows, and runs nothing.
 
-The result is `{"result": ...}`, what the tool answers. A failed action is `SessionControlFailed`, whose message is what the caller sees and whose `data` is `{"kind": ...}`: `refused`, `unknown_session`, `invalid`, `not_steerable`, `peer_conversation_limit`, `machine_refused`, `machine_unavailable` or `daemon`; a kind the client does not know may be newer. A front end reads `machine_unavailable` and `daemon` as failures that may pass.
+The result is `{"result": ...}`, what the tool answers. A failed action is `SessionControlFailed`, whose message is what the caller sees and whose `data` is `{"kind": ...}`: `refused`, `unknown_session`, `invalid`, `not_steerable`, `peer_conversation_limit`, `machine_refused`, `machine_unavailable` or `daemon`; a kind the client does not know may be newer. `refused`, `unknown_session` and `machine_refused` last; a front end may try any other kind again.
 
 The daemon trusts the holder and grant a call names, as it trusts any client of its socket, which is the same user's process. A connection the bridge opened, for a device or a linked machine, gets `LocalOnly`.
 

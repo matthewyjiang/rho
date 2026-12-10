@@ -131,8 +131,10 @@ impl DaemonControl {
         arguments: Map<String, Value>,
     ) -> Result<Value, ActError> {
         let params = params_of(caller, action, arguments)?;
-        let answered = self.act(&params).await?;
-        Ok(answered.unwrap_or_default())
+        self.act(&params).await?.ok_or_else(|| ActError::Failed {
+            kind: ControlFailureKind::Daemon,
+            message: "the rho daemon answered the call without its result".to_owned(),
+        })
     }
 
     /// Checks `action` with `arguments` for `caller` as the core would

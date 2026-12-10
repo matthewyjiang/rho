@@ -348,16 +348,13 @@ impl SessionControl {
         if machine == this.id.as_str() {
             return Ok(Target::Local);
         }
-        // A token reaches no other machine, so it learns none of their
-        // names either.
-        if let Holder::Token(_) = caller.grant.holder {
+        // A token that reaches no other machine learns none of their names
+        // either.
+        if let Some(refused) = token_refused(caller, machine) {
             if machine == this.name {
                 return Ok(Target::Local);
             }
-            return Err(MachineError::Token {
-                machine: machine.to_owned(),
-            }
-            .into());
+            return Err(refused.into());
         }
         // A link first: a linked machine may share this one's name, and
         // results name its sessions by its link's.
@@ -381,21 +378,40 @@ impl SessionControl {
 
     /// How results name the session at `address`: bare when it is this
     /// machine's, else qualified by what this machine calls its machine,
-    /// or its daemon's id when it calls it nothing.
-    pub(super) fn shown_address(&self, address: &SessionAddress) -> SessionId {
+    /// or its daemon's id when it calls it nothing. To a token that
+    /// reaches no other machine, always by its daemon's id, so it learns no
+    /// machine's name.
+    pub(super) fn shown_address(&self, caller: &Caller, address: &SessionAddress) -> SessionId {
+        let named = token_refused(caller, "").is_none();
         let Some(reach) = MeshReach::get() else {
             return qualified(address.machine.as_str(), &address.session);
         };
         if address.machine == reach.this.identity().id {
             return address.session.clone();
         }
+        if !named {
+            return qualified(address.machine.as_str(), &address.session);
+        }
         qualified(&machine_called(reach, &address.machine), &address.session)
     }
 }
 
+/// Why `caller`, an MCP server token's holder, may not reach `machine`, or
+/// any other machine: its folders, which every token's grant names, are
+/// this machine's paths, so it reaches none until a token names the
+/// machines it reaches. A call a hub forwards, which a token makes, so
+/// never goes on over a link.
+pub(super) fn token_refused(caller: &Caller, machine: &str) -> Option<MachineError> {
+    match (&caller.grant.holder, &caller.grant.scope.workspaces) {
+        (Holder::Token(_), Workspaces::Only(_)) => Some(MachineError::Token {
+            machine: machine.to_owned(),
+        }),
+        (Holder::Token(_), Workspaces::Any) | (Holder::Local | Holder::Session(_), _) => None,
+    }
+}
+
 /// Linked machine `peer`, for `caller`: refused to a caller a linked
-/// machine's line stamped, whose grant is limited to folders, or who holds
-/// an MCP server token.
+/// machine's line stamped, or whose grant is limited to folders.
 pub(super) fn permit_peer(
     reach: &MeshReach,
     caller: &Caller,
@@ -409,9 +425,8 @@ pub(super) fn permit_peer(
         }
         .into());
     }
-    // Every token's grant names folders, so its own reason comes first.
-    if let Holder::Token(_) = caller.grant.holder {
-        return Err(MachineError::Token { machine: peer.name }.into());
+    if let Some(refused) = token_refused(caller, &peer.name) {
+        return Err(refused.into());
     }
     if let Workspaces::Only(_) = scope.workspaces {
         return Err(MachineError::Folders { machine: peer.name }.into());
