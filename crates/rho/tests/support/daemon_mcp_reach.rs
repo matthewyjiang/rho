@@ -19,7 +19,7 @@ use super::{
 async fn list_titles_a_session_the_daemon_unloaded() {
     let sandbox = Sandbox::new();
     let person = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
+        .start_daemon_with("tool-call", &crate::sessions::UNLOAD_SOON)
         .await;
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     let session = sandbox.new_session(&person).await;

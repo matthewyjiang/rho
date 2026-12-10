@@ -16,7 +16,7 @@ use rho_protocol::{
 };
 use serde_json::Value;
 
-use super::sessions::{settled_job, Sandbox, ARCHIVIST_AGENT, DEADLINE};
+use super::sessions::{settled_job, Sandbox, ARCHIVIST_AGENT, DEADLINE, UNLOAD_SOON};
 
 /// A directory outside the sandbox's workspace, canonicalized as the
 /// daemon resolves it: `../extra` from the workspace.
@@ -312,9 +312,7 @@ async fn a_session_keeps_its_setup_when_a_reopen_brings_none() {
     let sandbox = Sandbox::new();
     let extra = extra_dir(&sandbox);
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let setup = SessionSetup {
         additional_directories: vec![extra.clone()],
         without: BTreeSet::from([SessionPart::Tools]),
@@ -353,9 +351,7 @@ async fn a_session_keeps_its_setup_when_a_reopen_brings_none() {
 async fn a_reopen_that_narrows_a_session_saves_it_narrowed() {
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let session = new_session(&sandbox, &client, None, SessionSetup::default())
         .await
         .unwrap();
@@ -401,9 +397,7 @@ async fn a_reopen_that_narrows_a_session_saves_it_narrowed() {
 async fn a_session_keeps_its_system_prompt_when_a_reopen_brings_none() {
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let system = |request: &Value| request["messages"][0]["System"].as_str().map(str::to_owned);
     let setup = SessionSetup {
         system_prompt: Some(SystemPrompt::new(
@@ -484,9 +478,7 @@ async fn an_edited_agents_sessions_reopen_with_their_own_instructions() {
     std::fs::create_dir_all(archivist.parent().unwrap()).unwrap();
     std::fs::write(&archivist, ARCHIVIST_AGENT).unwrap();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let instructed = |system: String| (system.contains("Archive."), system.contains("Catalog."));
     let saved = new_session(
         &sandbox,
@@ -551,9 +543,7 @@ async fn a_lead_saved_under_an_earlier_text_reopens_with_it() {
     let earlier: String = current.chars().rev().collect();
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let instructed = |system: String| (system.contains(&earlier), system.contains(current));
     let saved = new_session(&sandbox, &client, Some("lead"), SessionSetup::default())
         .await
@@ -668,9 +658,7 @@ async fn an_agent_command_runs_its_task_as_that_agent() {
 async fn a_rebound_session_keeps_its_root_agents_tools_after_a_reopen() {
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let explorer = Some("explorer");
     let baseline = new_session(&sandbox, &client, explorer, SessionSetup::default())
         .await
@@ -774,9 +762,7 @@ async fn child_threads_follow_the_client_that_opened_the_session() {
     // No approval stands between the call and its result.
     sandbox.set_permission_mode("bypass");
     // The fixture makes the call the prompt spells out as JSON.
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let setup = SessionSetup {
         child_threads: ChildThreads::Host,
         ..SessionSetup::default()
@@ -884,9 +870,7 @@ async fn only_a_session_the_daemon_wakes_offers_pull_request_tools() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_opened_without_saving_leaves_no_file() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let unsaved = SessionSetup {
         without: BTreeSet::from([SessionPart::Saving]),
         ..SessionSetup::default()

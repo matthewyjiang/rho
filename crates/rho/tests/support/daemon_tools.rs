@@ -19,7 +19,7 @@ use rho_protocol::{
 use serde_json::json;
 
 use super::{
-    sessions::{settled_job, through_codemode, Sandbox},
+    sessions::{settled_job, through_codemode, Sandbox, UNLOAD_SOON},
     upgrade::{fifo, open_gate},
 };
 
@@ -238,9 +238,7 @@ async fn a_delete_that_stops_the_sessions_work_cancels_its_turn_and_ends_its_pro
 async fn a_held_session_starts_no_turn_for_its_stopped_work_and_unloads() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let setup = SessionSetup {
         idle_wake: IdleWake::Turn,
         ..SessionSetup::default()

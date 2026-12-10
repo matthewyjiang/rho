@@ -10,13 +10,13 @@ use rho_protocol::{
 };
 use serde_json::{json, Value};
 
-use super::sessions::{through_codemode, Sandbox, WORKFLOW, WORKFLOW_AGENT};
+use super::sessions::{through_codemode, Sandbox, UNLOAD_SOON, WORKFLOW, WORKFLOW_AGENT};
 
 /// The fixture that makes the tool calls a prompt spells out as JSON.
 const MODE: &str = "tool-call";
 
 /// The daemon's flags: it unloads a session idle this long.
-const DAEMON_ARGS: &[&str] = &["--unload-idle-after", "200ms"];
+const DAEMON_ARGS: &[&str] = &UNLOAD_SOON;
 
 /// How many ended pieces the daemon keeps per session, as its answer says.
 const LIMIT: usize = 1000;

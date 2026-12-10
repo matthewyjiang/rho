@@ -16,7 +16,7 @@ use rho_protocol::{
 };
 use serde_json::Value;
 
-use super::sessions::{settled_job, Sandbox, DEADLINE};
+use super::sessions::{settled_job, Sandbox, DEADLINE, UNLOAD_SOON};
 
 /// Asks the daemon to apply `change` to `session`; the session's options
 /// then, or the error that refused the change.
@@ -387,9 +387,7 @@ async fn a_change_sent_during_a_turn_applies_at_its_end_before_the_next_turn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_outlasts_the_idle_unload() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("inspect", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     // Followed, so the unload keeps the session until the changes applied.
     let (watcher, _) = sandbox.connect_following().await;

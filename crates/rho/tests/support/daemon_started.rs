@@ -14,7 +14,7 @@ use rho_protocol::{
     SessionOptions, SessionSetup, StartedSessionDefaults,
 };
 
-use super::sessions::{answer, blue, settled, settled_job, Follower, Sandbox};
+use super::sessions::{answer, blue, settled, settled_job, Follower, Sandbox, UNLOAD_SOON};
 
 /// A `tool-call` fixture prompt that runs bash until `go` exists in its
 /// workspace.
@@ -561,9 +561,7 @@ auth = "xai-oauth"
 async fn a_cleared_choice_stays_cleared_once_the_session_reopens() {
     let sandbox = Sandbox::new();
     sandbox.set_config("bypass", "");
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let parent = sandbox.new_session(&client).await;
     let mode = |mode| SessionChange::StartedSessionPermissionMode { mode };
     // Kept attached, so the session stays loaded until the change applied.
@@ -602,9 +600,7 @@ async fn a_cleared_choice_stays_cleared_once_the_session_reopens() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rebound_child_lists_its_new_agent_once_it_unloads() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let parent = sandbox.new_session(&client).await;
     let child = start_child(&sandbox, &client, &parent).await;
     sandbox

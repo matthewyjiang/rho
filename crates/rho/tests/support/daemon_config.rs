@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use super::{
     scripted_host::{Reply, ScriptedHost},
-    sessions::{Sandbox, DEADLINE},
+    sessions::{Sandbox, DEADLINE, UNLOAD_SOON},
 };
 
 async fn get(client: &Client, namespace: ConfigNamespace) -> ConfigGetResponse {
@@ -692,9 +692,7 @@ async fn a_broken_config_fails_the_new_session_not_the_daemon() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_config_still_reopens_an_unloaded_session() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     // Saved, so the unload has a file to reopen.
     sandbox.prompt(&client, &session).await.unwrap();
@@ -730,9 +728,7 @@ async fn until_a_model_is_set_up_only_a_session_that_names_one_opens() {
         "[web_search]\nmode = \"off\"\n",
     )
     .unwrap();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let state = get(&client, ConfigNamespace::Agent).await;
     let try_new = async || {
         sandbox

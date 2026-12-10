@@ -40,6 +40,20 @@ pub(super) const DEADLINE: Duration = Duration::from_secs(60);
 /// to see it change.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+/// `rho daemon run` flags for a test that waits on an idle unload: a session
+/// sits idle one to two graces before the daemon unloads it, or discards it
+/// when it saved nothing. Nothing holds a session between `rho/session/new`
+/// returning and its first attach or prompt (#2447), so the grace must
+/// outlast that gap, and a test holds a [`Follower`] across any later step
+/// an unload must not split.
+//
+// Measured 12-10 with the daemon logging each new session's load-to-first-use
+// gap, over the 34 tests that use it at `--test-threads 8`: 1,399 gaps across Linux
+// (local), macOS and Windows (CI runners), max 298.5 ms (Windows; p99
+// 47.6 ms there, 78.9 ms on macOS). 3 s is ten times the max. At 200 ms the
+// Windows run lost a session to the discard (the gap CI flaked on).
+pub(super) const UNLOAD_SOON: [&str; 2] = ["--unload-idle-after", "3s"];
+
 /// The reply the fixture provider gives, which the test finds in the
 /// session file.
 pub(super) const REPLY: &str = "reply saved by the daemon session";
@@ -239,6 +253,7 @@ impl Sandbox {
                 Err(error)
                     if error.raw_os_error() == Some(BUSY) && started.elapsed() < DEADLINE =>
                 {
+                    // timing-ok: retry interval while the pipe is busy, behind the DEADLINE tripwire.
                     tokio::time::sleep(POLL_INTERVAL).await;
                 }
                 Err(_) => return None,
@@ -294,12 +309,14 @@ impl Sandbox {
             if let Some(value) = attempt().await {
                 return value;
             }
+            // timing-ok: the tripwire deadline of the poll helper, failing loud with the daemon log.
             assert!(
                 started.elapsed() < DEADLINE,
                 "timed out after {DEADLINE:?} waiting for {what}{}; daemon log:\n{}",
                 seen(),
                 self.isolated.daemon_log()
             );
+            // timing-ok: the poll interval inside the tripwire helper.
             tokio::time::sleep(POLL_INTERVAL).await;
         }
     }
@@ -1595,9 +1612,7 @@ async fn a_person_prompts_a_finished_subagents_session() {
 async fn a_follow_up_is_refused_while_a_person_has_the_session_open() {
     const ANSWER: &str = "the follow-up's answer";
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     // Followed, the parent stays loaded, and keeps its runs.
     let (_parent, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
@@ -2712,9 +2727,7 @@ async fn a_session_another_process_saved_reopens_once_it_lets_go() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_session_is_unloaded_and_its_file_let_go() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     // Saved, so another process finds it.
     let saved_session = async || {
         let session = sandbox.new_session(&client).await;

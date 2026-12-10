@@ -16,7 +16,7 @@ use rho_providers::{
     provider::XAI_API_KEY_ACCOUNT,
 };
 
-use super::sessions::{settled_job, Sandbox};
+use super::sessions::{settled_job, Sandbox, UNLOAD_SOON};
 
 /// SpaceXSI's two auth profiles.
 const KEY: &str = "xai-api-key";
@@ -159,9 +159,7 @@ async fn a_model_picked_in_settings_starts_sessions_on_the_auth_with_credentials
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_session_starts_on_the_auth_with_credentials() {
     let sandbox = sandbox(&config("xai", None), &[OAUTH]);
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     // Saved, so the unload has a file to reopen.
     sandbox.prompt(&client, &session).await.unwrap();
