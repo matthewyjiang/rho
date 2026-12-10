@@ -52,7 +52,7 @@ pub(crate) enum ActError {
     },
     /// The daemon predates `rho/session_control/act`.
     #[error(
-        "the rho daemon predates this server: it does not name the `control_act` feature, which `rho mcp serve` sends every call through; restart rho's daemon (`rho daemon restart`)"
+        "the rho daemon predates this server: it does not name the `control_act` feature, which `rho mcp serve` sends every call through; if the update replaced the daemon's executable, the daemon switches to it by itself once nothing runs on it (`rho daemon status` shows `upgrade pending` until then), and calls work again; otherwise, or to switch now, run `rho daemon restart` from the new rho, which interrupts running turns"
     )]
     Outdated,
     /// The call could not go to the daemon: none could be reached, or the
