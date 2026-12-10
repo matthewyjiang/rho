@@ -84,6 +84,12 @@ enum Change {
         runtime: AgentRuntime,
         model: Option<wire::ModelRef>,
     },
+    /// The level the sessions this one starts reason at; `None` clears it.
+    StartedSessionReasoning(Option<ReasoningLevel>),
+    /// A new session's level its starter chose, at the nearest its model
+    /// takes, which [`set_up_new_session`] applies; no wire change parses
+    /// to it.
+    ChosenReasoning(ReasoningLevel),
     Context {
         text: String,
         display: String,
@@ -452,10 +458,14 @@ impl Change {
                 Needs::SwitchRuntime
             }
             Self::Model { .. } => Needs::SwitchModel,
-            Self::Reasoning(_) | Self::FastMode { .. } | Self::ModelCatalog => Needs::ModelSettings,
+            Self::Reasoning(_)
+            | Self::ChosenReasoning(_)
+            | Self::FastMode { .. }
+            | Self::ModelCatalog => Needs::ModelSettings,
             Self::PermissionMode(_) => Needs::PermissionMode,
             Self::StartedSessionPermissionMode(_)
             | Self::StartedSessionRuntime { .. }
+            | Self::StartedSessionReasoning(_)
             | Self::AgentCatalog => Needs::Delegation,
             Self::Context { .. } => Needs::AddContext,
             Self::AddDirectory(_) => Needs::AddDirectory,
@@ -496,6 +506,12 @@ impl Change {
                     .map(|runtime| Self::StartedSessionRuntime { runtime, model })
                     .map_err(|_| invalid("unknown runtime"))
             }
+            wire::SessionChange::StartedSessionReasoning { level } => level
+                .map(|level| {
+                    reasoning_from_wire(level).ok_or_else(|| invalid("unknown reasoning level"))
+                })
+                .transpose()
+                .map(Self::StartedSessionReasoning),
             wire::SessionChange::Context { text, .. } if text.trim().is_empty() => {
                 Err(invalid("context to add must not be empty"))
             }
@@ -629,6 +645,13 @@ impl Change {
                 return handoff::install(runtime, switch, setup);
             }
             Self::Reasoning(level) => runtime.set_reasoning_level(level, config),
+            Self::ChosenReasoning(level) => runtime.take_chosen_reasoning(level, config),
+            Self::StartedSessionReasoning(level) => {
+                return runtime
+                    .set_started_session_reasoning(level)
+                    .map(|()| Applied::StartedSessionDefaults)
+                    .map_err(setting_error);
+            }
             Self::FastMode { enabled } => runtime.set_fast_mode(enabled),
             Self::PermissionMode(mode) => runtime.reapply_permission_mode(mode, config).await,
             Self::StartedSessionPermissionMode(mode) => {

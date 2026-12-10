@@ -28,6 +28,7 @@ fn a_folder_reads_back_its_choice_and_fails_closed() {
         permission_mode: Some(StartedMode::Known(PermissionMode::Plan)),
         runtime: AgentRuntime::ClaudeCli,
         model: None,
+        reasoning: Some(rho_sdk::ReasoningLevel::High),
     };
     let newer = r#"{"permission_mode":"plan","x":1}"#;
     let cases = [

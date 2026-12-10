@@ -1,15 +1,20 @@
 //! Setting up a session as it opens for `rho/session/new` with what the
-//! session that starts it chose for the sessions it starts: its model and
-//! permission mode, through the changes a person's client would send, and
-//! the choice itself, which it keeps for the sessions it starts in turn.
+//! session that starts it chose for the sessions it starts: its model,
+//! permission mode and reasoning level, through the changes a person's
+//! client would send, and the choice itself, which it keeps for the
+//! sessions it starts in turn.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
+use rho_sdk::ReasoningLevel;
 
 use super::super::{acp_turns::AcpTurns, options::available_auths};
 use super::{setting_error, Change};
 use crate::{
     agent::AgentRuntime,
-    app::session_runtime::{SessionRuntime, StartedMode, StartedSessionDefaults},
+    app::{
+        session_options::reasoning_from_wire,
+        session_runtime::{SessionRuntime, StartedMode, StartedSessionDefaults},
+    },
     config::Config,
     permission::PermissionMode,
 };
@@ -19,7 +24,8 @@ use crate::{
 /// person's changes would: its model, when chosen for `engine` (a model of
 /// another runtime is not the agent's), then its permission mode, and the
 /// choice itself, which the session keeps, so the sessions its agent starts
-/// open with it too. A part the agent's runtime refuses, as Supervised in a
+/// open with it too. Its reasoning level is the agent's own: a chosen one
+/// is kept only for the sessions it starts. A part the agent's runtime refuses, as Supervised in a
 /// session nobody attends, or one this rho cannot read, fails the open
 /// rather than run looser or on another model. The agent checks the model
 /// as its first turn starts.
@@ -37,7 +43,7 @@ pub(in super::super) fn set_up_started_agent_session(
             ),
         )
     };
-    let (mode, chosen_runtime) =
+    let (mode, chosen_runtime, reasoning) =
         decode_choice(&chosen).map_err(|part| refused(part, UNREADABLE_CHOICE.to_owned()))?;
     if let Some(model) = chosen.model.as_ref().filter(|_| chosen_runtime == engine) {
         let part = format!("on the model {}/{}", model.provider, model.model);
@@ -55,6 +61,7 @@ pub(in super::super) fn set_up_started_agent_session(
             permission_mode: mode.map(StartedMode::Known),
             runtime: chosen_runtime,
             model: chosen.model.map(Into::into),
+            reasoning,
         })
         .map_err(|error| refused("with the copy of the choice", format!("{error:#}")))
 }
@@ -63,12 +70,15 @@ pub(in super::super) fn set_up_started_agent_session(
 const UNREADABLE_CHOICE: &str =
     "this rho could not read the saved choice, as when a newer rho saved it";
 
-/// The permission mode and runtime of `chosen`, a choice for the sessions
-/// a session starts; for one this rho cannot read, the part of the session
-/// it would open, for the refusal to name.
+/// The permission mode, runtime and reasoning level of `chosen`, a choice
+/// for the sessions a session starts; for one this rho cannot read, the
+/// part of the session it would open, for the refusal to name.
 fn decode_choice(
     chosen: &wire::StartedSessionDefaults,
-) -> Result<(Option<PermissionMode>, AgentRuntime), &'static str /*part*/> {
+) -> Result<
+    (Option<PermissionMode>, AgentRuntime, Option<ReasoningLevel>),
+    &'static str, /*part*/
+> {
     let mode = chosen
         .permission_mode
         .map(PermissionMode::try_from)
@@ -80,7 +90,11 @@ fn decode_choice(
         .transpose()
         .map_err(|_| "on the runtime")?
         .unwrap_or_default();
-    Ok((mode, runtime))
+    let reasoning = chosen
+        .reasoning
+        .map(|level| reasoning_from_wire(level).ok_or("at the reasoning level"))
+        .transpose()?;
+    Ok((mode, runtime, reasoning))
 }
 
 /// Who chose a change a new session opens with, which its refusal names.
@@ -111,7 +125,9 @@ pub(in super::super) enum NewModel<'a> {
 /// first turn, through the changes a person's client would send. `started`
 /// is the session whose choice applies to it (see `new.rs`), with that
 /// choice: its model, as a setup [`Change::Model`], unless its agent names
-/// its own, then its permission mode, and the choice itself, which the
+/// its own, then its permission mode, its reasoning level, at the nearest
+/// the model takes unless its agent names its own or it runs on its
+/// starter's model, and the choice itself, which the
 /// session keeps, so the sessions it starts in turn open with it too. A
 /// model its agent replaces, or a choice of another runtime, which its
 /// `new` replaced with rho's loop, is kept for those sessions without
@@ -156,7 +172,7 @@ pub(in super::super) async fn set_up_new_session(
             ..error
         },
     };
-    let (mode, chosen_runtime) = decode_choice(&chosen).map_err(|part| {
+    let (mode, chosen_runtime, reasoning) = decode_choice(&chosen).map_err(|part| {
         refused(
             part,
             ChosenBy::Starter,
@@ -224,6 +240,33 @@ pub(in super::super) async fn set_up_new_session(
             ChosenBy::Starter,
             Change::StartedSessionPermissionMode(Some(mode)),
         ));
+    }
+    if let Some(level) = reasoning {
+        let part = format!("at the reasoning level {level}");
+        // A choice for rho's loop, at the nearest level the model it opens
+        // on takes. An agent that names its own level, a session on its
+        // starter's model, which reasons as its starter does, and a choice
+        // for another runtime keep it only for the sessions this one
+        // starts, as a kept model is.
+        let applies = chosen_runtime == AgentRuntime::Rho
+            && !runtime.agent_pins_reasoning()
+            && !matches!(new_model, NewModel::Starters);
+        if applies {
+            changes.push((
+                part.clone(),
+                ChosenBy::Starter,
+                Change::ChosenReasoning(level),
+            ));
+            changes.push((
+                part,
+                ChosenBy::Starter,
+                Change::StartedSessionReasoning(Some(level)),
+            ));
+        } else {
+            runtime
+                .set_started_session_reasoning(Some(level))
+                .map_err(|error| refused(&part, ChosenBy::Starter, setting_error(error)))?;
+        }
     }
     if let NewModel::Asked(asked) = new_model {
         // As the client would switch it, so an agent that names its own

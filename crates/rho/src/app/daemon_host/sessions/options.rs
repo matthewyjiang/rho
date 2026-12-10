@@ -129,6 +129,7 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
         permission_mode,
         runtime,
         model,
+        reasoning,
     } = match started {
         StartedSessions::Chosen(defaults) => defaults,
         StartedSessions::Unreadable(_) => {
@@ -136,6 +137,7 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
                 permission_mode: Some(wire::PermissionMode::Unknown),
                 runtime: None,
                 model: None,
+                reasoning: None,
             }
         }
     };
@@ -152,5 +154,6 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
                 provider: provider.clone(),
                 model: model.clone(),
             }),
+        reasoning: reasoning.map(session_options::reasoning_to_wire),
     }
 }

@@ -183,6 +183,30 @@ pub enum SessionChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<ModelRef>,
     },
+    /// Open the sessions this session starts through session control at
+    /// reasoning `level`, as [`Self::StartedSessionPermissionMode`] sets
+    /// their mode, and carried down and kept as that one is; absent, they
+    /// take the config's. Each started session on rho's loop runs at the
+    /// level its model takes nearest to `level`, as a model switch keeps
+    /// the session's level, and one whose model has no reasoning to set
+    /// ignores it. A session whose agent names its own reasoning level, or
+    /// that runs on another runtime, keeps the choice only for the sessions
+    /// it starts. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so
+    /// is any level while the session keeps a saved choice this daemon
+    /// cannot read: a [`Self::StartedSessionPermissionMode`] replaces that
+    /// choice first. Sent while the session's turn runs, it waits for that
+    /// turn's end, as [`Self::StartedSessionPermissionMode`] does. A daemon
+    /// that does not name [`super::DaemonFeature::StartedSessionReasoning`]
+    /// refuses it as an unknown change.
+    ///
+    /// The choice is saved with the session. A rho that predates the level
+    /// cannot read a saved choice that holds one, and refuses to start
+    /// sessions under it until a person sets their permission mode again,
+    /// as with a chosen runtime; a choice with no level reads as before.
+    StartedSessionReasoning {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<ReasoningLevel>,
+    },
     /// Add `text` to what the model reads from its next turn on, without a
     /// turn of its own, and save it with the session as a user row that
     /// reads `display`. Clients attached now see no event for it: the one
@@ -307,21 +331,22 @@ pub struct ModelRef {
 
 /// What a person chose for the sessions a session starts through session
 /// control ([`SessionChange::StartedSessionPermissionMode`],
-/// [`SessionChange::StartedSessionModel`] and
-/// [`SessionChange::StartedSessionRuntime`]): the permission mode, runtime
-/// and model they open with. A part left `None` is not chosen: those
-/// sessions take the config's mode, run on rho's own loop, and open on the
-/// runtime's default model. [`super::SessionEvent::StartedSessionDefaults`]
-/// carries it.
+/// [`SessionChange::StartedSessionModel`],
+/// [`SessionChange::StartedSessionRuntime`] and
+/// [`SessionChange::StartedSessionReasoning`]): the permission mode,
+/// runtime, model and reasoning level they open with. A part left `None` is
+/// not chosen: those sessions take the config's mode, run on rho's own
+/// loop, open on the runtime's default model, and reason at the config's
+/// level. [`super::SessionEvent::StartedSessionDefaults`] carries it.
 ///
 /// # Next major
 ///
 /// NEXT_MAJOR(rho-protocol): mark StartedSessionDefaults #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.
 ///
-/// Its fields are public and it is not `#[non_exhaustive]`, so `runtime`,
-/// added in a minor as `SessionCommand::audience` was, breaks Rust clients
-/// that build it with a struct literal or destructure it without `..`; the
-/// wire only gained an optional field.
+/// Its fields are public and it is not `#[non_exhaustive]`, so `runtime`
+/// and `reasoning`, added in minors as `SessionCommand::audience` was,
+/// break Rust clients that build it with a struct literal or destructure it
+/// without `..`; the wire only gained optional fields.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StartedSessionDefaults {
     /// `Unknown` for a mode a newer rho saved, or a saved choice this daemon
@@ -343,6 +368,11 @@ pub struct StartedSessionDefaults {
     /// rho's loop is the config's model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
+    /// The reasoning level they run at, each at the nearest its model
+    /// takes; absent for the config's, as from a daemon that does not name
+    /// [`super::DaemonFeature::StartedSessionReasoning`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningLevel>,
 }
 
 /// The session's model and the models it may switch to.

@@ -34,6 +34,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::RuntimeOptions,
         DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
+        DaemonFeature::StartedSessionReasoning,
         DaemonFeature::StartedSessionRuntimes,
         DaemonFeature::SteerAttachments,
         DaemonFeature::StoppingNotice,

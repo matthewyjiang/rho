@@ -80,6 +80,7 @@ async fn a_session_a_subagent_starts_takes_its_leads_choice() {
             permission_mode: Some(wire::PermissionMode::Plan),
             runtime: None,
             model: None,
+            reasoning: None,
         },
     );
     assert_eq!(chosen, vec![leads.clone(), leads]);

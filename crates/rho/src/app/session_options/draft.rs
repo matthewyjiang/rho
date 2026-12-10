@@ -126,7 +126,8 @@ impl Setting {
             // The started sessions' settings, not this session's.
             | wire::SessionChange::StartedSessionPermissionMode { .. }
             | wire::SessionChange::StartedSessionModel { .. }
-            | wire::SessionChange::StartedSessionRuntime { .. } => None,
+            | wire::SessionChange::StartedSessionRuntime { .. }
+            | wire::SessionChange::StartedSessionReasoning { .. } => None,
             // `SessionChange` is non-exhaustive; nothing else is a setting.
             _ => None,
         }

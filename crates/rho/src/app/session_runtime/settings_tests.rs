@@ -118,6 +118,43 @@ async fn unsupported_reasoning_level_names_the_supported_ones() {
     );
 }
 
+// Covers: a level chosen for the sessions a session starts runs at the
+// nearest level the started session's model takes, as a switch keeps the
+// session's level, where an explicit change would be refused; a model whose
+// levels the catalog does not know takes it as chosen.
+// Owner: session runtime settings
+#[tokio::test]
+async fn a_chosen_level_runs_at_the_nearest_the_model_takes() {
+    let cases = [
+        // Takes off and max alone.
+        ("poolside", ReasoningLevel::High, ReasoningLevel::Max),
+        // Not in the catalog.
+        ("test", ReasoningLevel::High, ReasoningLevel::High),
+    ];
+    let mut ran = Vec::new();
+    let mut expected = Vec::new();
+    for (provider, chosen, runs_at) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let config = Config::with_model(provider, "model", "api-key");
+        let mut runtime = runtime_on(
+            root.path(),
+            &config,
+            Arc::new(answers_once(provider, "model")),
+        )
+        .await;
+        runtime
+            .built
+            .session
+            .set_reasoning_level(ReasoningLevel::Off)
+            .unwrap();
+
+        runtime.take_chosen_reasoning(chosen, &config).unwrap();
+        ran.push((provider, runtime.reasoning_level()));
+        expected.push((provider, runs_at));
+    }
+    assert_eq!(ran, expected);
+}
+
 // Covers: a fast mode toggle must reach the next model request's service
 // tier; enabling it on a model without fast mode is refused (even when a
 // tier carried across a model switch already matches), while disabling that

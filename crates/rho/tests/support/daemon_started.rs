@@ -1,17 +1,17 @@
 //! Sessions another session starts (#1714): the daemon records the job
 //! writing the starting session as the new session's parent, and the new
 //! session's turns wait for capacity in the daemon-wide agent budget, as
-//! subagent runs do. A new session opens in the permission mode and on the
-//! model a person chose for the sessions its parent starts, and keeps that
-//! choice for the sessions it starts.
+//! subagent runs do. A new session opens in the permission mode, on the
+//! model and at the reasoning level a person chose for the sessions its
+//! parent starts, and keeps that choice for the sessions it starts.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, SessionCancel, SessionConfigure, SessionList, SessionNew},
     AgentRuntime, Budget, ChildInfo, ChildRole, Client, JobListParams, JobState, JobSummary,
-    PermissionMode, QueuePlace, SessionCancelParams, SessionChange, SessionConfigureParams,
-    SessionEvent, SessionId, SessionListParams, SessionNewParams, SessionNewResponse,
-    SessionOptions, SessionSetup, StartedSessionDefaults,
+    PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams, SessionChange,
+    SessionConfigureParams, SessionEvent, SessionId, SessionListParams, SessionNewParams,
+    SessionNewResponse, SessionOptions, SessionSetup, StartedSessionDefaults,
 };
 
 use super::sessions::{answer, blue, settled, settled_job, Follower, Sandbox, UNLOAD_SOON};
@@ -453,11 +453,11 @@ async fn a_started_session_waiting_for_a_person_lends_its_slot() {
     );
 }
 
-// Covers: the permission mode and model a person chose for the sessions a
-// session starts outlast a daemon restart, and a reset replay of that
-// session reports them; a session it starts then opens in that mode on
-// that model, and keeps them as its own choice, so a session that one
-// starts does too. The choosing session itself, and a session it started
+// Covers: the permission mode, model and reasoning level a person chose for
+// the sessions a session starts outlast a daemon restart, and a reset
+// replay of that session reports them; a session it starts then opens in
+// that mode on that model at that level, and keeps them as its own choice,
+// so a session that one starts does too. The choosing session itself, and a session it started
 // before it chose, keep no settings of their own: after the restart both
 // follow the config's new mode.
 // Owner: daemon sessions other sessions start.
@@ -501,6 +501,14 @@ auth = "xai-oauth"
         },
     )
     .await;
+    configure(
+        &client,
+        &parent,
+        SessionChange::StartedSessionReasoning {
+            level: Some(ReasoningLevel::High),
+        },
+    )
+    .await;
     drop(client);
     let stop = sandbox
         .rho("fixed")
@@ -523,9 +531,17 @@ auth = "xai-oauth"
         (
             options.permission_mode.current,
             options.model.current.clone(),
+            options
+                .reasoning
+                .as_ref()
+                .map(|reasoning| reasoning.current),
         )
     };
-    let chosen = (PermissionMode::Auto, configured.clone());
+    let chosen = (
+        PermissionMode::Auto,
+        configured.clone(),
+        Some(ReasoningLevel::High),
+    );
     assert_eq!(
         (
             parent_options.permission_mode.current,
@@ -542,6 +558,7 @@ auth = "xai-oauth"
                     permission_mode: Some(PermissionMode::Auto),
                     runtime: None,
                     model: Some(configured),
+                    reasoning: Some(ReasoningLevel::High),
                 }
             )),
             chosen.clone(),

@@ -53,6 +53,27 @@ impl SessionRuntime {
         self.built.session.service_tier() == Some(ServiceTier::Priority)
     }
 
+    /// Applies `chosen`, the level the session that started this one chose
+    /// for the sessions it starts, at the nearest level the current model
+    /// takes, as a model switch keeps a session's level. A model whose
+    /// reasoning is not configurable stays as it is.
+    pub(crate) fn take_chosen_reasoning(
+        &mut self,
+        chosen: ReasoningLevel,
+        process_config: &Config,
+    ) -> Result<(), SettingChangeError> {
+        let CurrentModel {
+            provider, model, ..
+        } = self.current_model();
+        let resolved = cached_reasoning_capabilities(&provider, &model)
+            .resolve(chosen, ReasoningRequestSource::PersistedOrDefault)
+            .effective();
+        match resolved {
+            Some(level) => self.set_reasoning_level(level, process_config),
+            None => Ok(()),
+        }
+    }
+
     /// Applies `requested` to later turns when the current model supports
     /// it, never normalizing it to another level, and rebuilds the
     /// compactor to match.

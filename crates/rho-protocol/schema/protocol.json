@@ -4601,6 +4601,11 @@
           "type": "string"
         },
         {
+          "const": "started_session_reasoning",
+          "description": "It takes [`super::SessionChange::StartedSessionReasoning`] and\nreports [`super::StartedSessionDefaults::reasoning`]. An earlier\ndaemon refuses the change, so a client offers the choice only to a\ndaemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the StartedSessionReasoning feature gate; every daemon takes a reasoning level for the sessions a session starts.\n\nA daemon of an earlier minor refuses the change, so a front end\ntells one that takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -16895,6 +16900,29 @@
           "type": "object"
         },
         {
+          "description": "Open the sessions this session starts through session control at\nreasoning `level`, as [`Self::StartedSessionPermissionMode`] sets\ntheir mode, and carried down and kept as that one is; absent, they\ntake the config's. Each started session on rho's loop runs at the\nlevel its model takes nearest to `level`, as a model switch keeps\nthe session's level, and one whose model has no reasoning to set\nignores it. A session whose agent names its own reasoning level, or\nthat runs on another runtime, keeps the choice only for the sessions\nit starts. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so\nis any level while the session keeps a saved choice this daemon\ncannot read: a [`Self::StartedSessionPermissionMode`] replaces that\nchoice first. Sent while the session's turn runs, it waits for that\nturn's end, as [`Self::StartedSessionPermissionMode`] does. A daemon\nthat does not name [`super::DaemonFeature::StartedSessionReasoning`]\nrefuses it as an unknown change.\n\nThe choice is saved with the session. A rho that predates the level\ncannot read a saved choice that holds one, and refuses to start\nsessions under it until a person sets their permission mode again,\nas with a chosen runtime; a choice with no level reads as before.",
+          "properties": {
+            "kind": {
+              "const": "started_session_reasoning",
+              "type": "string"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ReasoningLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Add `text` to what the model reads from its next turn on, without a\nturn of its own, and save it with the session as a user row that\nreads `display`. Clients attached now see no event for it: the one\nthat sent it shows its own notice, and a later reset replays the\nrow. An empty `text` is [`crate::ErrorCode::InvalidParams`].",
           "properties": {
             "display": {
@@ -21291,7 +21319,7 @@
       "type": "object"
     },
     "StartedSessionDefaults": {
-      "description": "What a person chose for the sessions a session starts through session\ncontrol ([`SessionChange::StartedSessionPermissionMode`],\n[`SessionChange::StartedSessionModel`] and\n[`SessionChange::StartedSessionRuntime`]): the permission mode, runtime\nand model they open with. A part left `None` is not chosen: those\nsessions take the config's mode, run on rho's own loop, and open on the\nruntime's default model. [`super::SessionEvent::StartedSessionDefaults`]\ncarries it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark StartedSessionDefaults #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `runtime`,\nadded in a minor as `SessionCommand::audience` was, breaks Rust clients\nthat build it with a struct literal or destructure it without `..`; the\nwire only gained an optional field.",
+      "description": "What a person chose for the sessions a session starts through session\ncontrol ([`SessionChange::StartedSessionPermissionMode`],\n[`SessionChange::StartedSessionModel`],\n[`SessionChange::StartedSessionRuntime`] and\n[`SessionChange::StartedSessionReasoning`]): the permission mode,\nruntime, model and reasoning level they open with. A part left `None` is\nnot chosen: those sessions take the config's mode, run on rho's own\nloop, open on the runtime's default model, and reason at the config's\nlevel. [`super::SessionEvent::StartedSessionDefaults`] carries it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark StartedSessionDefaults #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `runtime`\nand `reasoning`, added in minors as `SessionCommand::audience` was,\nbreak Rust clients that build it with a struct literal or destructure it\nwithout `..`; the wire only gained optional fields.",
       "properties": {
         "model": {
           "anyOf": [
@@ -21314,6 +21342,17 @@
             }
           ],
           "description": "`Unknown` for a mode a newer rho saved, or a saved choice this daemon\ncannot read, under which it refuses to open a session. A client that\nsees it should offer to set the mode again, which replaces the saved\nchoice. While the choice does not read, `runtime` and `model` are\nabsent even when the saved choice names them, which the daemon keeps\nas saved."
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reasoning level they run at, each at the nearest its model\ntakes; absent for the config's, as from a daemon that does not name\n[`super::DaemonFeature::StartedSessionReasoning`]."
         },
         "runtime": {
           "anyOf": [

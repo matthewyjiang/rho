@@ -432,8 +432,8 @@ async fn a_model_change_after_compaction_waits_for_the_last_turn_to_compact() {
 // fail to open with, are refused and leave the choice as it was. Another
 // runtime is chosen with one of the models it lists, a model it does not
 // list or of another runtime is refused, and rho's runtime is reported as
-// no runtime. None of it changes the session's own settings, which go on
-// following the config.
+// no runtime; an unknown reasoning level is refused. None of it changes the
+// session's own settings, which go on following the config.
 // Owner: daemon session settings.
 #[tokio::test]
 async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
@@ -455,6 +455,8 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
     };
     let mode = |mode| configure(SessionChange::StartedSessionPermissionMode { mode });
     let on = |runtime, model| configure(SessionChange::StartedSessionRuntime { runtime, model });
+    let reason = |level| configure(SessionChange::StartedSessionReasoning { level });
+    let high = Some(wire::ReasoningLevel::High);
     let claude = |model: &str| wire::ModelRef {
         provider: "claude-code".to_owned(),
         model: model.to_owned(),
@@ -486,9 +488,12 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
         ),
         (on(wire::AgentRuntime::Unknown, None), invalid),
         (on(wire::AgentRuntime::Rho, Some(model.clone())), Ok(())),
+        (reason(high), Ok(())),
+        (reason(Some(wire::ReasoningLevel::Unknown)), invalid),
         (mode(Some(wire::PermissionMode::Unknown)), invalid),
         (mode(Some(wire::PermissionMode::Auto)), invalid),
         (mode(None), Ok(())),
+        (reason(None), Ok(())),
         (mode(None), Ok(())),
     ];
     let expected: Vec<_> = changes.iter().map(|(_, answer)| *answer).collect();
@@ -516,10 +521,11 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
         .as_rho()
         .unwrap()
         .keeps_settings_for_tests();
-    let chosen = |permission_mode, runtime, model| wire::StartedSessionDefaults {
+    let chosen = |permission_mode, runtime, model, reasoning| wire::StartedSessionDefaults {
         permission_mode,
         runtime,
         model,
+        reasoning,
     };
     let plan = Some(wire::PermissionMode::Plan);
     let claude_code = Some(wire::AgentRuntime::ClaudeCli);
@@ -528,11 +534,13 @@ async fn each_part_of_the_started_sessions_choice_changes_on_its_own() {
         (
             expected,
             vec![
-                chosen(plan, None, None),
-                chosen(plan, None, Some(model.clone())),
-                chosen(plan, claude_code, Some(claude("opus"))),
-                chosen(plan, None, Some(model.clone())),
-                chosen(None, None, Some(model)),
+                chosen(plan, None, None, None),
+                chosen(plan, None, Some(model.clone()), None),
+                chosen(plan, claude_code, Some(claude("opus")), None),
+                chosen(plan, None, Some(model.clone()), None),
+                chosen(plan, None, Some(model.clone()), high),
+                chosen(None, None, Some(model.clone()), high),
+                chosen(None, None, Some(model), None),
             ],
             true,
         )
