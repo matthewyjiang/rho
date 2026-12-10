@@ -231,7 +231,7 @@ mod tests {
                     "command": command,
                     // Tripwire for Python to fork on loaded runners; the
                     // timeout cleanup is what this test exercises.
-                    "timeout_seconds": 10
+                    "timeout_seconds": 5
                 }),
                 ToolContext {
                     cwd: dir.path().to_path_buf(),
@@ -250,7 +250,7 @@ mod tests {
         let _kill_escaped = KillOnDrop(pid);
 
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("timed out after 10s"));
+        assert!(err.to_string().contains("timed out after 5s"));
     }
 
     #[tokio::test]

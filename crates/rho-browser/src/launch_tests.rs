@@ -28,17 +28,27 @@ async fn a_browser_that_never_answers_is_gone_when_the_launch_fails() {
     // SAFETY: `fifo` is a valid NUL-terminated path.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let options = LaunchOptions::new(&executable, &profile);
-    let launch = tokio::spawn(async move { Browser::launch(&options).await });
+    let mut launch = tokio::spawn(async move { Browser::launch(&options).await });
 
-    // Opening the FIFO blocks until the script has recorded its pid.
-    tokio::time::timeout(
-        Duration::from_secs(60),
-        tokio::task::spawn_blocking(move || std::fs::read(ready)),
-    )
-    .await
-    .expect("the browser recorded its pid")
-    .unwrap()
-    .unwrap();
+    // Opening the FIFO blocks until the script has recorded its pid. A launch
+    // that ends first fails the test with its result, after a write end
+    // unblocks the reader so the runtime can shut down.
+    let read_ready = {
+        let ready = ready.clone();
+        tokio::task::spawn_blocking(move || std::fs::read(ready))
+    };
+    tokio::select! {
+        read = read_ready => {
+            read.unwrap().unwrap();
+        }
+        ended = &mut launch => {
+            drop(std::fs::OpenOptions::new().write(true).open(&ready));
+            panic!(
+                "the launch ended before the browser recorded its pid: {:?}",
+                ended.map(Result::err)
+            );
+        }
+    }
     // The handshake limit passes on the paused clock instead of waiting it out.
     tokio::time::pause();
     let error = launch.await.unwrap().unwrap_err();
