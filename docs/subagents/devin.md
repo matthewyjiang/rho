@@ -33,7 +33,7 @@ flowchart TD
 
 3. **Check** with `/doctor` (or `rho doctor`): the `devin (preview)` row under Runtimes shows the CLI's version and whether it is signed in. `/info` shows the same under External runtimes. Both run `devin --version` and `devin auth status`, which start no cloud session.
 
-A run whose `devin` is signed out fails before Devin starts, with `devin is not signed in: run `devin auth login`, then try again`.
+A run whose `devin` is signed out fails before Devin starts, with ``devin is not signed in: run `devin auth login`, then try again``. A workflow node, which runs only the `devin` its plan recorded, skips that check and meets the Devin CLI's own error instead.
 
 ## What a run needs
 

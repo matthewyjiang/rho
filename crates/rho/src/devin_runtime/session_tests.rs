@@ -59,20 +59,16 @@ fn only_a_new_session_carries_the_instructions() {
 #[cfg(unix)]
 #[tokio::test]
 async fn only_an_unfrozen_run_asks_the_devin_on_its_path() {
-    use std::os::unix::fs::PermissionsExt;
-
     let bin = tempfile::tempdir().unwrap();
     let asked = bin.path().join("asked");
     let devin = bin.path().join("devin");
-    std::fs::write(
+    crate::executable::write_program(
         &devin,
-        format!(
+        &format!(
             "#!/bin/sh\n: > '{}'\nprintf 'Not logged in.\\n'\n",
             asked.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&devin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let environment = Ambient::Client(std::sync::Arc::new(
         [("PATH".to_owned(), bin.path().display().to_string())]
             .into_iter()

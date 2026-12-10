@@ -239,8 +239,12 @@ pub(super) async fn load_external_runtimes() -> Vec<String> {
         },
         match devin {
             Ok(status) => format!("{}: {}", AgentRuntime::Devin.label(), status.description()),
-            // The error names `devin` itself; the row names the preview.
-            Err(error) => format!("{} - {error}", AgentRuntime::Devin.label()),
+            Err(error) => {
+                let detail = error.to_string();
+                // The error names `devin` itself; the row says it is a preview.
+                let detail = detail.strip_prefix("devin: ").unwrap_or(&detail);
+                format!("{}: {detail}", AgentRuntime::Devin.label())
+            }
         },
     ]
 }

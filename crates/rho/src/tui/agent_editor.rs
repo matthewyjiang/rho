@@ -524,6 +524,14 @@ fn agent_choice_picker(
         }
         AgentChoiceField::Runtime => {
             let current = draft.runtime.runtime().as_str();
+            let mut devin = String::from(
+                "Delegate the loop to Devin Cloud, which runs its own tools on its VM.",
+            );
+            if AgentRuntime::Devin.is_preview() {
+                devin.push_str(
+                    " A preview, not yet proven against live Devin Cloud in this release.",
+                );
+            }
             (
                 "runtime",
                 choice_items(
@@ -540,10 +548,7 @@ fn agent_choice_picker(
                             AgentRuntime::Antigravity.as_str(),
                             "Delegate the loop to agy acp with a closed tool allow list.",
                         ),
-                        (
-                            AgentRuntime::Devin.as_str(),
-                            "Delegate the loop to Devin Cloud, which runs its own tools on its VM. A preview, not yet proven against live Devin Cloud in this release.",
-                        ),
+                        (AgentRuntime::Devin.as_str(), devin.as_str()),
                     ],
                     current,
                     prefix,

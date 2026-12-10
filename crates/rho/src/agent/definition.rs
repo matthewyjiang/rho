@@ -342,7 +342,7 @@ impl AgentRuntime {
 
     /// [`Self::as_str`], marked `(preview)` while the runtime is one: how
     /// rows that name the runtime by its id, such as `/doctor`'s, show it.
-    pub fn label(self) -> std::borrow::Cow<'static, str> {
+    pub fn label(self) -> Cow<'static, str> {
         if self.is_preview() {
             format!("{} (preview)", self.as_str()).into()
         } else {
@@ -353,7 +353,7 @@ impl AgentRuntime {
     /// [`Self::display_name`], followed by `preview` while the runtime is
     /// one: how a person is shown the runtime, or its own agent, where rho
     /// names it beside what it runs.
-    pub fn display_label(self) -> std::borrow::Cow<'static, str> {
+    pub fn display_label(self) -> Cow<'static, str> {
         if self.is_preview() {
             format!("{} preview", self.display_name()).into()
         } else {

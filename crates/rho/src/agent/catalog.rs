@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -32,17 +33,14 @@ pub(crate) fn session_agent_runtime(id: &str) -> Option<AgentRuntime> {
 
 /// How a person is shown the agent `id` a session or subagent runs as: not
 /// at all for the default agent, which a session runs as unless told
-/// otherwise; by the runtime's name for a runtime's own agent; else by its
-/// id.
-pub(crate) fn agent_display_name(id: &str) -> Option<std::borrow::Cow<'_, str>> {
+/// otherwise; by the runtime's name, marked while it is a preview
+/// ([`AgentRuntime::display_label`]), for a runtime's own agent; else by
+/// its id.
+pub(crate) fn agent_display_name(id: &str) -> Option<Cow<'_, str>> {
     if id == DEFAULT_AGENT_ID {
         return None;
     }
-    Some(
-        session_agent_runtime(id).map_or(std::borrow::Cow::Borrowed(id), |runtime| {
-            runtime.display_label()
-        }),
-    )
+    Some(session_agent_runtime(id).map_or(Cow::Borrowed(id), |runtime| runtime.display_label()))
 }
 
 /// What runs a session saved as `agent`: the runtime whose session agent it
