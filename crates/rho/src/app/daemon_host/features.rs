@@ -27,6 +27,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
         DaemonFeature::MachineStarter,
+        DaemonFeature::McpStatus,
         DaemonFeature::Mesh,
         DaemonFeature::MessageOrigins,
         DaemonFeature::PromptRetries,

@@ -390,6 +390,11 @@ impl HostService for Machine {
     fn control(&self) -> &impl rho_protocol::ControlService {
         &crate::app::session_control::FrontEnds
     }
+
+    /// Answered from what this machine's `rho mcp serve` records.
+    fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
+        &crate::app::mcp_server::McpStatus
+    }
 }
 
 /// Logs a host call: which, who made it, and the `paths` it names, if

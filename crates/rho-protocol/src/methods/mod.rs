@@ -99,6 +99,7 @@
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
 //! | [`MODEL_REFRESH`] | [`ModelRefreshParams`] | [`ModelRefreshResponse`] |
 //! | [`MCP_LIST`] | [`McpListParams`] | [`McpListResponse`] |
+//! | [`MCP_GET`] | [`McpGetParams`] | [`McpGetResponse`] |
 //! | [`HOOKS_LIST`] | [`HooksListParams`] | [`HooksListResponse`] |
 //! | [`HOOKS_FILE_GET`] | [`HooksFileGetParams`] | [`HooksFileGetResponse`] |
 //! | [`HOOKS_FILE_SET`] | [`HooksFileSetParams`] | [`HooksFileSetResponse`] |
@@ -198,6 +199,7 @@ mod mcp_config;
 mod mcp_list;
 mod mcp_probe;
 mod mcp_secret;
+mod mcp_status;
 mod mesh;
 mod mesh_grant_update;
 mod mesh_live;
@@ -262,6 +264,7 @@ pub use mcp_config::*;
 pub use mcp_list::*;
 pub use mcp_probe::*;
 pub use mcp_secret::*;
+pub use mcp_status::*;
 pub use mesh::*;
 pub use mesh_grant_update::*;
 pub use mesh_live::*;
@@ -685,6 +688,7 @@ protocol! {
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
         ModelRefresh = MODEL_REFRESH: ModelRefreshParams => ModelRefreshResponse,
         McpList = MCP_LIST: McpListParams => McpListResponse,
+        McpGet = MCP_GET: McpGetParams => McpGetResponse,
         McpConfigGet = MCP_CONFIG_GET: McpConfigGetParams => McpConfigGetResponse,
         McpConfigSet = MCP_CONFIG_SET: McpConfigSetParams => McpConfigSetResponse,
         McpSecretSet = MCP_SECRET_SET: McpSecretSetParams => McpSecretSetResponse,

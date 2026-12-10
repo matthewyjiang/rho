@@ -22,6 +22,7 @@ use crate::{
     server_host_git::{GitCall, GitService},
     server_host_shell::{ShellCall, ShellService},
     server_linked::LinkedService,
+    server_mcp_status::McpStatusService,
     server_mesh::MeshService,
     ConnectionId, DaemonIdentity, ErrorCode, RpcError,
 };
@@ -371,6 +372,12 @@ pub trait HostService: Send + Sync {
     fn control(&self) -> &impl ControlService {
         &NoHost
     }
+
+    /// What answers `rho/mcp/get`: see [`crate::McpStatusService`]. A host
+    /// that keeps this answers it with [`ErrorCode::MethodNotFound`].
+    fn mcp_status(&self) -> &impl McpStatusService {
+        &NoHost
+    }
 }
 
 /// What [`crate::Service::host`] hands out unless overridden: a service
@@ -394,6 +401,8 @@ impl MeshService for NoHost {}
 impl LinkedService for NoHost {}
 
 impl ControlService for NoHost {}
+
+impl McpStatusService for NoHost {}
 
 /// A host call whose params decoded.
 pub(crate) enum HostCall {

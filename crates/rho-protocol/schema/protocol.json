@@ -4627,6 +4627,11 @@
           "type": "string"
         },
         {
+          "const": "mcp_status",
+          "description": "It serves [`super::MCP_GET`]: what it knows about this machine's\n`rho mcp serve`, read-only. An earlier daemon answers the method\nwith [`crate::ErrorCode::MethodNotFound`], so a client shows no MCP\nserver for it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the McpStatus feature gate; every daemon serves rho/mcp/get.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "runtime_options",
           "description": "It opens a session of another runtime than rho's with the options\n[`super::SessionNewQuery::runtime_options`] names, takes\n[`super::SessionChange::RuntimeOptions`], sends\n[`super::SessionEvent::RuntimeOptions`], and lists the options each\nruntime offers in [`super::RuntimeInfo::options`]. An earlier daemon\nignores the field, opening the session on the agent's defaults, so a\nclient sends it only to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.\n\nA daemon of an earlier minor ignores the field, so a client tells\none that takes it by this name until then.",
           "type": "string"
@@ -10189,6 +10194,42 @@
       ],
       "type": "object"
     },
+    "McpGetParams": {
+      "description": "Params of [`MCP_GET`]: none yet.",
+      "type": "object"
+    },
+    "McpGetResponse": {
+      "description": "Result of [`MCP_GET`].",
+      "properties": {
+        "servers": {
+          "description": "Every `rho mcp serve` process running now for this daemon's rho\nhome, oldest first. A server that stopped, or was killed, is not\nlisted.",
+          "items": {
+            "$ref": "#/$defs/McpServeServer"
+          },
+          "type": "array"
+        },
+        "tokens": {
+          "description": "Every token `rho mcp serve --http` accepts, in the order `rho mcp\ntoken list` shows them.",
+          "items": {
+            "$ref": "#/$defs/McpServeToken"
+          },
+          "type": "array"
+        },
+        "webhooks": {
+          "description": "Every webhook target, in the order `rho mcp webhook list` shows\nthem.",
+          "items": {
+            "$ref": "#/$defs/McpServeWebhook"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "servers",
+        "tokens",
+        "webhooks"
+      ],
+      "type": "object"
+    },
     "McpListParams": {
       "description": "Params of [`MCP_LIST`].",
       "properties": {
@@ -10731,6 +10772,284 @@
         }
       ],
       "description": "How a server's start in a session ended."
+    },
+    "McpServeClient": {
+      "description": "An MCP client, as it named itself in its `initialize` request's\n`clientInfo`, such as `Claude Desktop` at `1.2.0`. The client chooses\nboth, so they label it and prove nothing.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "McpServeDelivery": {
+      "description": "A webhook's last delivery.",
+      "properties": {
+        "at": {
+          "description": "Unix time, in seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "result": {
+          "$ref": "#/$defs/McpServeDeliveryResult"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session whose news it carried."
+        }
+      },
+      "required": [
+        "at",
+        "session",
+        "result"
+      ],
+      "type": "object"
+    },
+    "McpServeDeliveryResult": {
+      "anyOf": [
+        {
+          "description": "The receiver took it, answering this HTTP status.",
+          "properties": {
+            "kind": {
+              "const": "delivered",
+              "type": "string"
+            },
+            "status": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The server gave up on it: why, which names no URL.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a delivery went. Protocol minors may add results."
+    },
+    "McpServeServer": {
+      "description": "One running `rho mcp serve` process.",
+      "properties": {
+        "pid": {
+          "description": "Its process id.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "started_at": {
+          "description": "Unix time, in seconds, when it started serving. A server that\nupgraded in place started again then.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transport": {
+          "$ref": "#/$defs/McpServeTransport"
+        }
+      },
+      "required": [
+        "transport",
+        "pid",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "McpServeToken": {
+      "description": "One token of `rho mcp serve --http`: what it reaches, and the MCP\nclient that last called with it.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/GrantAccess"
+        },
+        "client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpServeClient"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The MCP client that last called with it, as the client named itself\nwhen it connected; absent until one has."
+        },
+        "last_used": {
+          "description": "Unix time, in seconds, when a client last called with it, as a\nserver recorded it; absent until one has since this record began.\nServers write it at most about once a minute, so it may be up to a\nminute old.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "machines": {
+          "description": "The machines linked with this one it reaches (`--machine`), by the\nname this machine calls each, in name order.",
+          "items": {
+            "$ref": "#/$defs/McpServeTokenMachine"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Its name, which `rho mcp token` takes.",
+          "type": "string"
+        },
+        "workspaces": {
+          "description": "The directories on this machine whose sessions it reaches, with\neverything under them, as canonical paths.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "access",
+        "workspaces",
+        "machines"
+      ],
+      "type": "object"
+    },
+    "McpServeTokenMachine": {
+      "description": "A linked machine a token reaches, and where.",
+      "properties": {
+        "machine": {
+          "description": "The machine, by the name this machine calls it.",
+          "type": "string"
+        },
+        "workspaces": {
+          "$ref": "#/$defs/GrantWorkspaces",
+          "description": "The folders it reaches there, which are that machine's paths."
+        }
+      },
+      "required": [
+        "machine",
+        "workspaces"
+      ],
+      "type": "object"
+    },
+    "McpServeTransport": {
+      "anyOf": [
+        {
+          "description": "Over its standard input and output, for the one host that started\nit.",
+          "properties": {
+            "kind": {
+              "const": "stdio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Over streamable HTTP, with a token.",
+          "properties": {
+            "kind": {
+              "const": "http",
+              "type": "string"
+            },
+            "url": {
+              "description": "The URL it serves on, as it printed it, such as\n`http://127.0.0.1:8765/mcp`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a server's clients reach it. Protocol minors may add transports."
+    },
+    "McpServeWebhook": {
+      "description": "One webhook target, without its URL or secret.",
+      "properties": {
+        "host": {
+          "description": "Its URL's host, such as `hooks.example.com`. The rest of the URL may\nbe a secret, so it is never returned.",
+          "type": "string"
+        },
+        "last_delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpServeDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its last delivery; absent until the server delivered to it."
+        },
+        "name": {
+          "description": "Its name, which `rho mcp webhook` and a `watch` call take.",
+          "type": "string"
+        },
+        "tokens": {
+          "description": "The tokens whose watches may post to it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "host",
+        "tokens"
+      ],
+      "type": "object"
     },
     "McpServer": {
       "description": "An MCP server a client provides, by how the daemon reaches it.",
@@ -24560,6 +24879,14 @@
       },
       "result": {
         "$ref": "#/$defs/McpConfigSetResponse"
+      }
+    },
+    "rho/mcp/get": {
+      "params": {
+        "$ref": "#/$defs/McpGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/McpGetResponse"
       }
     },
     "rho/mcp/list": {

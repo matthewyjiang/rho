@@ -771,6 +771,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                     SESSION_NEW,
                     serde_json::json!({"cwd": "/", "environment": {}}),
                 ),
+                request_line(7, MCP_GET),
             ],
             vec![
                 (id(1), Ok(())),
@@ -779,6 +780,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(4), Ok(())),
                 (id(5), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(6), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
         ),
         (
@@ -800,6 +802,18 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
             ],
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
+        ),
+        (
+            "a device's connection through the bridge reads the MCP server's status, which a host that keeps none answers as unknown",
+            vec![
+                {
+                    let mut hello: serde_json::Value = serde_json::from_str(&hello_line(1, PROTOCOL_VERSION)).unwrap();
+                    hello["params"]["bridge_device"] = serde_json::json!("phone");
+                    hello.to_string()
+                },
+                request_line(2, MCP_GET),
+            ],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
         ),
         (
             "a linked machine's hello is an agent's with no capability, or is not accepted",

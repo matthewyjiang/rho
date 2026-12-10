@@ -16,9 +16,9 @@
 //!   `--allow-host`) and refuses any `Origin` that is not an
 //!   `--allow-origin`, so a web page cannot drive it from a browser.
 //!
-//! Once bound, it takes the rho home's webhook watches (`watch/`) and
-//! resumes them. Once `rho update` replaced its executable, it upgrades in
-//! place (`app::http_upgrade`).
+//! Once bound, it records itself for its daemon (`status/`), takes the rho
+//! home's webhook watches (`watch/`) and resumes them. Once `rho update`
+//! replaced its executable, it upgrades in place (`app::http_upgrade`).
 //!
 //! The watches carry over an upgrade: they are on disk, and the new binary
 //! resumes them, delivering any news that came meanwhile. A delivery under
@@ -42,7 +42,10 @@ use rmcp::transport::{
 };
 
 use super::{
+    register,
     remotes::{Servers, CALL_TIMEOUT},
+    server_id,
+    status::{RecordedTransport, ServerRecord, UseRecorder},
     token_store,
     tokens::TokenSet,
     watch::Watches,
@@ -83,8 +86,9 @@ pub(crate) struct HttpOptions {
     pub(crate) limits: Limits,
     /// How many sessions each token may watch at once (`--max-watches`).
     pub(crate) max_watches: u32,
-    /// Where the watches are kept: `<rho home>/mcp-serve`.
-    pub(crate) watches_dir: PathBuf,
+    /// Where the watches and the server's record for its daemon are kept:
+    /// `<rho home>/mcp-serve`.
+    pub(crate) dir: PathBuf,
     /// The listening socket a re-executing server handed this one
     /// (`app::http_upgrade`), on `address`, to serve on in place of binding it.
     pub(crate) inherited_listener: Option<std::net::TcpListener>,
@@ -123,13 +127,20 @@ pub(crate) async fn serve_http(
             .with_context(|| format!("could not listen on {}", options.address))?,
     };
     let local = listener.local_addr()?;
+    let url = format!("http://{local}{ENDPOINT}");
+    let _registration = register(
+        &options.dir,
+        &server_id(),
+        &ServerRecord::of_this_process(RecordedTransport::Http { url: url.clone() }),
+    );
+    let uses = UseRecorder::start(options.dir.clone());
     let servers = Servers::new(options.name.clone());
     let limits = options.limits;
     let watches = Watches::open(
         control.clone(),
         options.name,
         options.max_watches,
-        options.watches_dir,
+        options.dir,
     )?;
     let config = StreamableHttpServerConfig::default()
         .with_allowed_hosts(
@@ -148,6 +159,7 @@ pub(crate) async fn serve_http(
                 control: control.clone(),
                 transport: Transport::Http {
                     watches: watches.clone(),
+                    uses: uses.clone(),
                 },
                 servers: servers.clone(),
                 environment: environment.clone(),
@@ -158,7 +170,7 @@ pub(crate) async fn serve_http(
         config,
     );
     let server = Arc::new(HttpServer { service, sessions });
-    eprintln!("rho mcp serve listening on http://{local}{ENDPOINT}");
+    eprintln!("rho mcp serve listening on {url}");
     if !own_hosts.is_empty() {
         eprintln!(
             "rho mcp serve: plain HTTP on a network address: anyone who can read traffic on that network can read requests, bearer tokens included"

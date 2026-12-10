@@ -251,6 +251,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), McpSeenOutcome::Unknown),
         ),
         (
+            "McpServeDeliveryResult",
+            reads_as(unseen_kind(), McpServeDeliveryResult::Unknown),
+        ),
+        (
+            "McpServeTransport",
+            reads_as(unseen_kind(), McpServeTransport::Unknown),
+        ),
+        (
             "McpServerSource",
             reads_as(unseen_tag(), McpServerSource::Unknown),
         ),
