@@ -310,8 +310,9 @@ async fn a_waiting_spell_sends_one_sealed_push() {
 // push off nothing is scheduled; push turned off during the grace period
 // sends nothing; and push turned off and on again sends the next spell's
 // push, as nothing about earlier spells is kept to go stale.
-// Owner: push (fake HTTP/2 APNs). Each grace ends when the test opens its
-// gate, after the change it makes within the grace.
+// Owner: push (fake HTTP/2 APNs)
+// Each grace ends when the test opens its gate, after the change it makes
+// within the grace.
 #[tokio::test]
 async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     // A grace that lasts until the returned sender fires or drops.

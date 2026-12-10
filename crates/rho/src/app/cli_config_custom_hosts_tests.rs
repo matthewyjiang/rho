@@ -23,6 +23,9 @@ use super::{
     tests::unique_cache_dir,
 };
 
+/// Tripwire for a refresh that hangs.
+const TEST_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Clears the process-wide custom provider registry when a test ends.
 struct RestoreCustomProviders;
 
@@ -135,16 +138,19 @@ async fn custom_hosts_refresh_models_concurrently() {
     let refresh = tokio::spawn(async move {
         refresh_custom_provider_models(&cfg.providers, &store).await;
     });
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    // The limit that decides concurrency is the provider client's 5 s
+    // request timeout (`provider_models.rs`): a serialized refresh asks the
+    // second host only once the first host's request has timed out. This
+    // budget is only a tripwire for a refresh that hangs.
+    tokio::time::timeout(TEST_BUDGET, async {
         wait_a.await.unwrap();
         wait_b.await.unwrap();
     })
     .await
-    .expect("both custom hosts should accept before either responds");
+    .expect("both custom hosts should be asked within TEST_BUDGET (10 s)");
     release_tx.send(true).unwrap();
     refresh.await.unwrap();
-    // A serialized refresh reaches the second host only once the first one's
-    // request times out, so the first host's list would be missing.
+    // After a serialized refresh the first host's list would be missing.
     let models = [cached_model_ids("composer"), cached_model_ids("vllm")];
     set_provider_models_cache_dir_for_tests(None);
     let _ = std::fs::remove_dir_all(cache_dir);

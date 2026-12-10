@@ -128,7 +128,9 @@ async fn claude_queue_does_not_starve_rho_and_progresses_after_release() {
     drop(active_claude);
     let queued = tokio::time::timeout(TEST_BUDGET, queued_claude)
         .await
-        .expect("queued Claude should acquire after active Claude releases")
+        .expect(
+            "queued Claude should acquire after active Claude releases within TEST_BUDGET (10 s)",
+        )
         .unwrap()
         .expect("queued Claude should not cancel");
     assert_eq!(pool.available_total(), 0);
@@ -169,7 +171,7 @@ async fn claude_waits_on_global_after_taking_claude_capacity() {
     drop(rho_a);
     let permits = tokio::time::timeout(TEST_BUDGET, queued)
         .await
-        .expect("Claude should finish once a global slot frees")
+        .expect("Claude should finish once a global slot frees within TEST_BUDGET (10 s)")
         .unwrap()
         .expect("Claude acquired");
     assert_eq!(pool.available_total(), 0);
@@ -201,7 +203,7 @@ async fn cancellation_during_claude_wait_releases_nothing() {
 
     let result = tokio::time::timeout(TEST_BUDGET, queued)
         .await
-        .expect("cancel during Claude wait")
+        .expect("cancel during Claude wait within TEST_BUDGET (10 s)")
         .unwrap();
     assert!(result.is_none());
     assert_eq!(pool.available_total(), 1);
@@ -233,7 +235,7 @@ async fn cancellation_during_global_wait_releases_claude_permit() {
 
     let result = tokio::time::timeout(TEST_BUDGET, queued)
         .await
-        .expect("cancel during global wait")
+        .expect("cancel during global wait within TEST_BUDGET (10 s)")
         .unwrap();
     assert!(result.is_none());
     assert_eq!(pool.available_total(), 0);
@@ -261,7 +263,7 @@ async fn cancellation_during_rho_global_wait_holds_nothing() {
 
     let result = tokio::time::timeout(TEST_BUDGET, queued)
         .await
-        .expect("cancel during Rho global wait")
+        .expect("cancel during Rho global wait within TEST_BUDGET (10 s)")
         .unwrap();
     assert!(result.is_none());
     assert_eq!(pool.available_total(), 0);
@@ -306,7 +308,7 @@ async fn raising_total_unblocks_queued_run() {
     pool.set_total(2);
     let extra = tokio::time::timeout(TEST_BUDGET, queued)
         .await
-        .expect("raise should unblock")
+        .expect("raise should unblock within TEST_BUDGET (10 s)")
         .unwrap()
         .expect("queued run acquired");
     drop(held);
@@ -356,7 +358,7 @@ async fn lowering_total_does_not_preempt_active_runs() {
     drop(second);
     let extra = tokio::time::timeout(TEST_BUDGET, queued)
         .await
-        .expect("slot after both releases")
+        .expect("slot after both releases within TEST_BUDGET (10 s)")
         .unwrap()
         .expect("queued run acquired");
     drop(extra);
@@ -416,7 +418,7 @@ async fn runs_take_capacity_in_the_order_they_joined() {
     drop(second);
     let third = tokio::time::timeout(TEST_BUDGET, third)
         .await
-        .expect("third takes the next slot")
+        .expect("third takes the next slot within TEST_BUDGET (10 s)")
         .unwrap()
         .expect("third acquired");
     assert_eq!(third_watch.place(), None);
@@ -465,7 +467,7 @@ async fn a_claude_run_reports_the_budget_it_waits_on() {
     drop(rho);
     let queued = tokio::time::timeout(TEST_BUDGET, queued)
         .await
-        .expect("Claude run takes the global slot")
+        .expect("Claude run takes the global slot within TEST_BUDGET (10 s)")
         .unwrap()
         .expect("acquired");
     assert_eq!(watch.place(), None);

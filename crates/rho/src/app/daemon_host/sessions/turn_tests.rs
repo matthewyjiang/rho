@@ -644,11 +644,14 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             tokio::time::resume();
         }
         // Released once the turn recorded its end.
-        let messages = tokio::time::timeout(TEST_BUDGET, session.engine.lock())
-            .await
-            .expect("the limit ends the turn")
-            .as_ref()
-            .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
+        let messages = tokio::time::timeout(
+            super::super::test_sessions::TEST_BUDGET,
+            session.engine.lock(),
+        )
+        .await
+        .expect("the limit ends the turn within test_sessions::TEST_BUDGET (10 s)")
+        .as_ref()
+        .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
 
         assert_eq!(
             (start, jobs.get(&job).map(|record| record.state), messages),
