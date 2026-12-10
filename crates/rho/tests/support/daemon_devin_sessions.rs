@@ -32,7 +32,7 @@ const OFFERED: &str = "devin-auto, devin-ultra, devin-fast-ultra, devin-2-5, dev
 /// does, signed in unless [`signed_out`] marks it. Its `devin auth login`
 /// signs it in, saving its arguments beside the mark; any other command
 /// fails.
-fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
+pub(super) fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
 
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/devin_acp");
@@ -82,9 +82,44 @@ fn signed_out(sandbox: &Sandbox) -> PathBuf {
         .join("fake-devin-bin/signed-out")
 }
 
+/// Makes the sandbox's workspace a repository on `main`, fetched from a
+/// forge Devin can reach and pushed to a bare repository beside it, with
+/// one commit `origin/main` lacks: the workspace Devin refuses until
+/// `git push`.
+pub(super) fn one_commit_unpushed(sandbox: &Sandbox) {
+    let parent = sandbox.workspace.parent().unwrap();
+    git(
+        parent,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            "remote.git",
+        ],
+    );
+    let workspace = &sandbox.workspace;
+    init_repo(workspace);
+    let origin = "https://example.com/owner/name.git";
+    git(workspace, &["remote", "add", "origin", origin]);
+    let pushed_to = parent.join("remote.git").display().to_string();
+    git(
+        workspace,
+        &["remote", "set-url", "--push", "origin", &pushed_to],
+    );
+    git(workspace, &["push", "--quiet", "-u", "origin", "main"]);
+    std::fs::write(workspace.join("shared.txt"), "b").unwrap();
+    git(workspace, &["commit", "--quiet", "-am", "b"]);
+}
+
+/// Why a Devin turn fails on the workspace [`one_commit_unpushed`] makes.
+pub(super) fn unpushed_main() -> String {
+    "devin works on its own cloud VM, which sees only what is pushed: `main` has 1 commit `origin/main` lacks; push `main` first".to_owned()
+}
+
 /// Prompts `session` with `text` and follows its turn to the end: why it
 /// failed, or `None` when it did not.
-async fn failed_turn(
+pub(super) async fn failed_turn(
     sandbox: &Sandbox,
     client: &Client,
     session: &SessionId,
@@ -115,7 +150,7 @@ async fn failed_turn(
 
 /// Where the scripted Devin of [`fake_devin`] appends each ACP request it
 /// heard and each reply it gave, as JSON lines.
-fn journal(sandbox: &Sandbox) -> PathBuf {
+pub(super) fn journal(sandbox: &Sandbox) -> PathBuf {
     sandbox
         .workspace
         .parent()
@@ -205,7 +240,7 @@ async fn pick_model(client: &Client, session: &SessionId, model: &str) {
 }
 
 /// The first text block of each prompt the scripted Devin heard.
-fn prompt_texts(journal: &Path) -> Vec<String> {
+pub(super) fn prompt_texts(journal: &Path) -> Vec<String> {
     journaled(journal, "session/prompt", Part::Param("prompt"))
         .into_iter()
         .map(|prompt| prompt[0]["text"].as_str().unwrap_or_default().to_owned())
@@ -376,31 +411,8 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
     let sandbox = Sandbox::new();
     let environment = fake_devin(&sandbox);
     sandbox.set_permission_mode("bypass");
-    let parent = sandbox.workspace.parent().unwrap();
-    git(
-        parent,
-        &[
-            "init",
-            "--quiet",
-            "--bare",
-            "--initial-branch=main",
-            "remote.git",
-        ],
-    );
+    one_commit_unpushed(&sandbox);
     let workspace = &sandbox.workspace;
-    init_repo(workspace);
-    // Fetched from a forge Devin can reach, pushed to the bare repository
-    // beside the workspace.
-    let origin = "https://example.com/owner/name.git";
-    git(workspace, &["remote", "add", "origin", origin]);
-    let pushed_to = parent.join("remote.git").display().to_string();
-    git(
-        workspace,
-        &["remote", "set-url", "--push", "origin", &pushed_to],
-    );
-    git(workspace, &["push", "--quiet", "-u", "origin", "main"]);
-    std::fs::write(workspace.join("shared.txt"), "b").unwrap();
-    git(workspace, &["commit", "--quiet", "-am", "b"]);
     let client = sandbox.start_daemon("tool-call").await;
     let session = open_on_devin(&sandbox, &client, &environment, &[])
         .await
@@ -429,10 +441,7 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
                 .collect::<Vec<_>>(),
         ),
         (
-            Some(
-                "devin works on its own cloud VM, which sees only what is pushed: `main` has 1 commit `origin/main` lacks; push `main` first"
-                    .to_owned()
-            ),
+            Some(unpushed_main()),
             false,
             JobState::Completed,
             vec![true],

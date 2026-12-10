@@ -37,7 +37,7 @@ A run whose `devin` is signed out fails before Devin starts, with ``devin is not
 - **A pushed branch.** Devin's VM sees only what your workspace has pushed, so a run starts only on a clean checkout of a branch whose commit is on a remote branch Devin can fetch. Otherwise it fails before Devin starts and says what to push.
 - **Models.** `model:` sets the session's `devin_version` option. Omit it to run Devin's own default. Optional `options:` sets Devin's other session options, such as `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)). See [Models](#models).
 
-A daemon session picks Devin by `runtime: devin` in [`rho/session/new`](/protocol#session-runtimes) or the `sessions` tool's `new`; see [daemon sessions](/daemon#external-agent-sessions) for how its turns run.
+A daemon session picks Devin by `runtime: devin` in [`rho/session/new`](/protocol#session-runtimes) or the `sessions` tool's `new`; see [daemon sessions](/daemon#external-agent-sessions) for how its turns run. A session on Rho's own loop can also hand its conversation off to Devin in place, by a `model` change to one of Devin's models, as it can to Claude Code or Antigravity ([context handoffs](/protocol#context-handoffs)). Only a session in Bypass can, since Devin runs in no stricter mode, and a switch from any other mode is refused with `PermissionModeUnsupported`. Its first Devin turn, which carries the summary Rho's model wrote, still starts only once its branch is pushed.
 
 ## Models
 

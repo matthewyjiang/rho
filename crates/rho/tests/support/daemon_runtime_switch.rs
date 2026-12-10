@@ -1,18 +1,22 @@
 //! A daemon session handed off from Rho's loop to an agent of another
 //! runtime in place, through the real binary, the fixture provider, which
-//! writes the summary, and a scripted `agy`.
+//! writes the summary, and a scripted `agy` or `devin`.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionConfigure, SessionListDetailed, SessionPrompt},
     AgentRuntime, ClientEnvironment, ClientError, ContentBlock, ContextHandoff, ErrorCode,
-    HandoffSide, IdleWake, ModelRef, PermissionMode, PermissionModeChange, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionId, SessionListParams, SessionPromptParams,
-    SessionSetup,
+    HandoffSide, IdleWake, ModelRef, PermissionMode, PermissionModeChange,
+    PermissionModeUnsupported, SessionChange, SessionConfigureParams, SessionEvent, SessionId,
+    SessionListParams, SessionPromptParams, SessionSetup,
 };
 
-use super::sessions::{
-    fake_antigravity_journal, fake_antigravity_playing, settled_job, Follower, Sandbox, REPLY,
+use super::{
+    devin_sessions::{self, failed_turn, fake_devin, one_commit_unpushed, prompt_texts},
+    git_repo::git,
+    sessions::{
+        fake_antigravity_journal, fake_antigravity_playing, settled_job, Follower, Sandbox, REPLY,
+    },
 };
 
 /// An Antigravity model, as a session's options name it.
@@ -23,16 +27,17 @@ fn antigravity_model() -> ModelRef {
     }
 }
 
-/// Asks `session` to switch to Antigravity's model.
-async fn switch_to_antigravity(
+/// Asks `session` to switch to `model`.
+async fn switch_to(
     client: &rho_protocol::Client,
     session: &SessionId,
+    model: ModelRef,
 ) -> Result<rho_protocol::SessionConfigureResponse, ClientError> {
     client
         .request::<SessionConfigure>(&SessionConfigureParams {
             session: session.clone(),
             change: SessionChange::Model {
-                model: antigravity_model(),
+                model,
                 auth: None,
                 setup: false,
             },
@@ -156,7 +161,7 @@ async fn a_rho_session_hands_off_to_antigravity_in_place() {
     prompt(&client, &session, "Remember ZEBRA.", &environment).await;
     settled_job(&sandbox, &client, &session).await;
 
-    let switched = switch_to_antigravity(&client, &session)
+    let switched = switch_to(&client, &session, antigravity_model())
         .await
         .expect("the session switches");
     let listed = listed_engine(&client, &session).await;
@@ -221,6 +226,99 @@ async fn a_rho_session_hands_off_to_antigravity_in_place() {
     );
 }
 
+// Covers: a Rho session hands off to Devin as to any agent runtime: from
+// a stricter mode than Bypass, the only one Devin runs, it is refused,
+// typed with the modes Devin takes, and stays on Rho's loop; in Bypass it
+// moves in place and lists on Devin; the first Devin turn still starts
+// only once the workspace's branch is pushed, failing with what to push
+// before any Devin process starts, and once pushed it starts Devin's own
+// session with the summary Rho's model wrote ahead of the person's prompt.
+// Owner: daemon runtime switch (runtime_switch.rs) with Devin runs
+// (devin_runtime workspace).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("auto");
+    one_commit_unpushed(&sandbox);
+    let client = sandbox.start_daemon("fixed").await;
+    let session = sandbox
+        .new_session_with_environment(&client, environment.clone())
+        .await;
+    prompt(&client, &session, "Remember ZEBRA.", &environment).await;
+    settled_job(&sandbox, &client, &session).await;
+    let model = ModelRef {
+        provider: "devin".to_owned(),
+        model: "devin-swe21-low".to_owned(),
+    };
+
+    let strict = match switch_to(&client, &session, model.clone()).await {
+        Err(ClientError::Rpc { error, .. }) => (error.error_code(), error.data),
+        other => panic!("the switch from auto was not refused: {other:?}"),
+    };
+    let stayed = listed_engine(&client, &session).await;
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::PermissionMode {
+                mode: PermissionMode::Bypass,
+            },
+        })
+        .await
+        .expect("the session takes bypass");
+    let switched = switch_to(&client, &session, model.clone())
+        .await
+        .expect("the session switches");
+    let listed = listed_engine(&client, &session).await;
+    let refused = failed_turn(&sandbox, &client, &session, &environment, "Unpushed.").await;
+    let devin_started = devin_sessions::journal(&sandbox).exists();
+    git(&sandbox.workspace, &["push", "--quiet"]);
+    prompt(&client, &session, "Pushed.", &environment).await;
+    settled_job(&sandbox, &client, &session).await;
+    let summary =
+        format!("<handoff_summary from=\"Rho · grok-fixture\">\n{REPLY}\n</handoff_summary>");
+
+    assert_eq!(
+        (
+            strict,
+            stayed,
+            switched.options.permission_mode.current,
+            listed,
+            refused,
+            devin_started,
+            prompt_texts(&devin_sessions::journal(&sandbox))
+                .iter()
+                .map(|text| (
+                    text.contains(&summary),
+                    text.contains("<rho_run>\n"),
+                    text.ends_with("Pushed.")
+                ))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            (
+                Some(ErrorCode::PermissionModeUnsupported),
+                Some(
+                    serde_json::to_value(PermissionModeUnsupported::new(
+                        AgentRuntime::Devin,
+                        PermissionMode::Auto,
+                        vec![PermissionMode::Bypass],
+                    ))
+                    .unwrap()
+                ),
+            ),
+            Some(AgentRuntime::Rho),
+            PermissionMode::Bypass,
+            Some(AgentRuntime::Devin),
+            Some(devin_sessions::unpushed_main()),
+            false,
+            vec![(true, true, true)],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: a switch the agent could not run is refused before anything is
 // handed off, as an open on such an agent is: one of a session that holds
 // what only Rho's loop takes, here an added directory, and one whose
@@ -264,7 +362,7 @@ async fn a_switch_the_agent_could_not_run_is_refused() {
         prompt(&client, &session, "Remember ZEBRA.", &environment).await;
         settled_job(&sandbox, &client, &session).await;
 
-        let refused = match switch_to_antigravity(&client, &session).await {
+        let refused = match switch_to(&client, &session, antigravity_model()).await {
             Err(ClientError::Rpc { error, .. }) => error.error_code(),
             other => panic!("{name}: the switch was not refused: {other:?}"),
         };
@@ -321,7 +419,7 @@ async fn a_switch_while_background_work_runs_is_refused() {
     prompt(&client, &session, &start.to_string(), &environment).await;
     settled_job(&sandbox, &client, &session).await;
 
-    let refused = match switch_to_antigravity(&client, &session).await {
+    let refused = match switch_to(&client, &session, antigravity_model()).await {
         Err(ClientError::Rpc { error, .. }) => error.error_code(),
         other => panic!("the switch was not refused: {other:?}"),
     };
