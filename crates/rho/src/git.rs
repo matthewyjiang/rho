@@ -1,6 +1,7 @@
 //! What rho's own `git` commands share: how they run (`process`), how a
-//! git nobody watches is kept from prompting (`prompts`), and the reading
-//! of a checkout's `.git` files without running git (`pointers`).
+//! git nobody watches is kept from prompting (`prompts`), the reading
+//! of a checkout's `.git` files without running git (`pointers`), and
+//! whether a checkout's work is published (`published`).
 
 use std::{path::Path, process::Stdio, time::Duration};
 
@@ -9,6 +10,7 @@ use rho_protocol::ClientEnvironment;
 mod pointers;
 mod process;
 mod prompts;
+pub(crate) mod published;
 
 pub(crate) use pointers::{git_dir_at, is_missing, open_regular, read_small};
 pub(crate) use process::{

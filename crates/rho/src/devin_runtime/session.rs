@@ -57,8 +57,14 @@ pub(crate) async fn run_session(request: DevinSessionRequest) -> anyhow::Result<
         mut overrides,
         environment,
     } = request;
+    // Before anything starts: work Devin could not see refuses the run.
+    let workspace = super::workspace::note(&cwd, &environment).await?;
     let policy = DevinAcpPolicy::new(identity.model.clone(), permission_mode, cwd.clone());
     instruct_new_session(&system_prompt, &mut overrides);
+    overrides.preamble = Some(match overrides.preamble.take() {
+        Some(preamble) => format!("{preamble}\n\n{workspace}"),
+        None => workspace,
+    });
     let request = AcpSessionRequest {
         identity,
         prompt,
