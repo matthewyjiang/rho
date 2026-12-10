@@ -381,6 +381,13 @@ async fn ambiguous_shell_input_reaches_approval_as_structured_process_facts() {
 #[tokio::test]
 async fn sdk_shell_tools_stream_live_output_as_progress_events() {
     let root = tempfile::tempdir().unwrap();
+    // The command holds until the test saw its output live, so the progress
+    // event cannot be the final flush.
+    let gate = root.path().join("go");
+    let command = format!(
+        "printf 'live-marker\\n'; while [ ! -e '{}' ]; do sleep 0.01; done",
+        gate.display()
+    );
     let provider = ScriptedProvider::new(
         ModelIdentity::new("scripted", "test", "model"),
         [
@@ -388,7 +395,7 @@ async fn sdk_shell_tools_stream_live_output_as_progress_events() {
                 ToolCall::new(
                     "shell-1".into(),
                     "bash".into(),
-                    json!({"command": "printf 'live-marker\\n'; sleep 0.3"}),
+                    json!({ "command": command }),
                 ),
             )])),
             ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
@@ -407,11 +414,21 @@ async fn sdk_shell_tools_stream_live_output_as_progress_events() {
     let session = runtime.session(SessionOptions::default()).await.unwrap();
     let mut run = session.start(UserInput::text("run it")).await.unwrap();
     let mut progress_messages = Vec::new();
-    while let Some(event) = run.next_event().await {
-        if let RunEvent::ToolUpdated { progress, .. } = event {
-            progress_messages.push(progress.message().to_string());
+    let tripwire = std::time::Duration::from_secs(30);
+    tokio::time::timeout(tripwire, async {
+        while let Some(event) = run.next_event().await {
+            if let RunEvent::ToolUpdated { progress, .. } = event {
+                if progress.message().contains("live-marker") {
+                    std::fs::write(&gate, "").unwrap();
+                }
+                progress_messages.push(progress.message().to_string());
+            }
         }
-    }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!("the run did not finish within {tripwire:?}: {progress_messages:?}")
+    });
     run.outcome().await.unwrap();
 
     assert!(

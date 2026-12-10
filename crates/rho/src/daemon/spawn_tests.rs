@@ -180,11 +180,11 @@ async fn a_client_on_another_socket_is_told_where_the_daemon_listens() {
     .unwrap();
 
     let error = tokio::time::timeout(
-        DRAIN_WAIT_TIMEOUT / 2,
+        RACE_DEADLINE,
         connect_or_spawn(&paths, ConnectAs::Command.hello(), &spawner),
     )
     .await
-    .expect("the client is refused before the drain budget")
+    .expect("the client is refused within RACE_DEADLINE")
     .err()
     .expect("the client does not connect");
 

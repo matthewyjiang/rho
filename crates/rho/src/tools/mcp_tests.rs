@@ -665,14 +665,7 @@ open(sys.argv[1], "w").close()
     assert_eq!(error.kind(), ToolErrorKind::Cancelled);
 
     bundle.close().await;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while !closed.exists() {
-        if std::time::Instant::now() >= deadline {
-            panic!("MCP server did not create shutdown marker in time");
-        }
-        tokio::task::yield_now().await;
-    }
-    assert!(closed.exists());
+    await_condition("MCP server shutdown marker", || closed.exists()).await;
 }
 
 // Covers: server-initiated protocol traffic must reach the session. Server
@@ -1019,12 +1012,12 @@ fn discarding_context(cancellation: CancellationToken) -> ToolContext {
 /// what it was waiting for instead of hanging the suite.
 #[cfg(unix)]
 async fn await_condition(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !ready() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for {what}"
-        );
-        tokio::task::yield_now().await;
-    }
+    let tripwire = std::time::Duration::from_secs(10);
+    tokio::time::timeout(tripwire, async {
+        while !ready() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out after {tripwire:?} waiting for {what}"));
 }

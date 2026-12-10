@@ -248,15 +248,17 @@ async fn authorized_http_target_executes_the_authorized_url() {
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let (mut stream, _) = loop {
             match listener.accept() {
                 Ok(connection) => break connection,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    // timing-ok: 10 s tripwire deadline on the accept poll
                     assert!(
                         std::time::Instant::now() < deadline,
-                        "authorized HTTP fetch did not connect"
+                        "authorized HTTP fetch did not connect within the 10 s tripwire"
                     );
+                    // timing-ok: poll interval inside the tripwire loop
                     thread::sleep(std::time::Duration::from_millis(10));
                 }
                 Err(error) => panic!("test HTTP server failed: {error}"),

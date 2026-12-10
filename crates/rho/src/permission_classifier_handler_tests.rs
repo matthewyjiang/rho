@@ -439,7 +439,7 @@ async fn concurrent_escalations_prompt_the_human_once() {
         ));
     }
 
-    let decisions = tokio::time::timeout(Duration::from_secs(5), async {
+    let decisions = tokio::time::timeout(Duration::from_secs(10), async {
         let (first, second, ()) = tokio::join!(
             handler.request(request()),
             handler.request(request()),
@@ -504,7 +504,7 @@ async fn late_allow_after_concurrent_denials_spend_the_budget_escalates() {
         tasks.spawn(async move { handler.request(request).await });
     }
 
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while !pending.lock().unwrap().is_empty() {
             tokio::task::yield_now().await;
         }

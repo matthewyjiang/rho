@@ -97,46 +97,62 @@ async fn a_timed_out_handler_takes_its_descendants_with_it() {
     // `$!` is the background sleep itself. `$$` would name the hook's own
     // shell, which dies with the direct child even when the group survives.
     let hook = hook_running(
-        &format!("sleep 60 & echo $! > {}; wait", marker.display()),
-        "1s",
+        &format!("sleep 300 & echo $! > {}; wait", marker.display()),
+        "60s",
         &[],
         &home,
     );
 
-    let error = run(&hook, "{}").await.unwrap_err();
+    let running = run(&hook, "{}");
+    tokio::pin!(running);
+    // Once the descendant exists, pause the clock so the 60 s hook timeout
+    // fires as soon as the runtime idles, without a real wait.
+    let pid = tokio::select! {
+        biased;
+        pid = wait_for_pid(&marker) => pid,
+        result = &mut running => panic!("the hook ended before its descendant started: {result:?}"),
+    };
+    tokio::time::pause();
+    let error = running.await.unwrap_err();
+    tokio::time::resume();
     assert_eq!(
         error,
         HookRunError::TimedOut {
-            timeout: Duration::from_secs(1)
+            timeout: Duration::from_secs(60)
         }
     );
 
-    let pid = wait_for_pid(&marker).await;
-    // The group kill is asynchronous; bound the wait instead of guessing it.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while crate::process_tree::process_is_running(pid) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "descendant {pid} outlived its hook timeout"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    // The group kill is asynchronous; bound the wait with the tripwire.
+    tokio::time::timeout(TRIPWIRE, async {
+        while crate::process_tree::process_is_running(pid) {
+            // timing-ok: poll interval inside the tripwire timeout
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("descendant {pid} outlived its hook by the {TRIPWIRE:?} tripwire"));
 }
 
 #[tokio::test]
 async fn cancellation_stops_a_running_handler() {
     let home = TempDir::new().unwrap();
-    let hook = hook_running("sleep 30", "60s", &[], &home);
+    let marker = home.path().join("handler.pid");
+    let hook = hook_running(
+        &format!("echo $$ > {}; sleep 30", marker.display()),
+        "60s",
+        &[],
+        &home,
+    );
     let cancellation = rho_sdk::CancellationToken::new();
-    let canceller = cancellation.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        canceller.cancel();
-    });
-
-    let error = run_hook(&hook, "{}", &Ambient::ThisProcess, cancellation)
-        .await
-        .unwrap_err();
+    let running = run_hook(&hook, "{}", &Ambient::ThisProcess, cancellation.clone());
+    tokio::pin!(running);
+    tokio::select! {
+        biased;
+        _ = wait_for_pid(&marker) => {}
+        result = &mut running => panic!("the hook ended before it was cancelled: {result:?}"),
+    }
+    cancellation.cancel();
+    let error = running.await.unwrap_err();
 
     assert_eq!(error, HookRunError::Cancelled);
 }
@@ -273,18 +289,23 @@ async fn a_handler_runs_in_its_configured_working_directory() {
     );
 }
 
+/// How long a test waits for a hook's child to report in or die before failing.
+const TRIPWIRE: Duration = Duration::from_secs(10);
+
 async fn wait_for_pid(path: &Path) -> i32 {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Ok(contents) = std::fs::read_to_string(path) {
-            if let Ok(pid) = contents.trim().parse::<i32>() {
-                return pid;
+    tokio::time::timeout(TRIPWIRE, async {
+        loop {
+            if let Ok(contents) = std::fs::read_to_string(path) {
+                if let Ok(pid) = contents.trim().parse::<i32>() {
+                    return pid;
+                }
             }
+            // timing-ok: poll interval inside the tripwire timeout
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the descendant never reported its PID"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!("the hook's child never reported its PID within the {TRIPWIRE:?} tripwire")
+    })
 }

@@ -21,9 +21,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WAIT_SOURCE = ROOT / "crates/rho/src/workflow/fixtures/cancellation_wait.rs"
-ACKNOWLEDGEMENT_MILLIS = 2_000
-FINAL_PROCESS_CLEANUP_MILLIS = 2_000
-HOST_CANCELLATION_COMPLETION_MILLIS = 2_500
+# Hang tripwires, not latency checks: rho promises no cancellation latency, so
+# each sits far above a healthy run and fails loud instead of hanging CI.
+ACKNOWLEDGEMENT_MILLIS = 10_000
+FINAL_PROCESS_CLEANUP_MILLIS = 10_000
+HOST_CANCELLATION_COMPLETION_MILLIS = 15_000
 
 
 def wait_for_pid_exit(descriptor: int, pid: int, deadline: float) -> None:
@@ -171,7 +173,10 @@ def check_cancellation(rho: Path, root: Path) -> None:
                 )
             )
         except subprocess.TimeoutExpired as error:
-            raise SystemExit("active workflow owner did not finish after cancellation") from error
+            raise SystemExit(
+                "active workflow owner did not finish within the "
+                f"{HOST_CANCELLATION_COMPLETION_MILLIS} ms completion limit after cancellation"
+            ) from error
         if owner.returncode != 0:
             raise SystemExit(
                 "active workflow owner failed after cancellation:\n"
@@ -182,7 +187,7 @@ def check_cancellation(rho: Path, root: Path) -> None:
         if owner.poll() is None:
             owner.terminate()
             try:
-                owner.wait(timeout=2)
+                owner.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 owner.kill()
                 owner.wait()

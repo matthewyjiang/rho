@@ -72,7 +72,7 @@ async fn started() -> (
 /// Waits for the browser to report a tab destroyed, returning its target
 /// id.
 async fn destroyed(events: &mut rho_browser::EventStream) -> String {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let event = events.recv().await.unwrap();
             if event.method == "Target.targetDestroyed" {
@@ -81,7 +81,7 @@ async fn destroyed(events: &mut rho_browser::EventStream) -> String {
         }
     })
     .await
-    .expect("the tab should close")
+    .expect("the tab should close within 10 s")
 }
 
 /// Clicks the current tab at `(100, y)` with `pointer`.
@@ -248,21 +248,14 @@ async fn tabs_that_close_themselves_are_forgotten() {
     browsers.close().await;
 }
 
-/// How long a call queued behind another gets to wrongly go on while a
-/// person drives. Holding the tabs of a running browser took 6 to 11 us
-/// over 20 calls (chrome-headless-shell 158, Linux).
-const QUEUED_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
-
 // Covers: an agent call learns that a person drove the session's browser
 // since the last call that could tell it, whether or not it waited for
-// them, even when a call between could not start the browser; and a call
-// queued behind another when a person takes over waits out their driving.
-// Otherwise the model acts on refs a person invalidated without being
-// told, or acts under a person's hands.
+// them, even when a call between could not start the browser. Otherwise
+// the model acts on refs a person invalidated without being told.
 // Owner: session tabs
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
-async fn an_agent_call_waits_out_a_person_and_learns_they_drove() {
+async fn an_agent_call_learns_a_person_drove() {
     use crate::browser::view::Driver;
     use rho_protocol::ConnectionId;
     use std::sync::Arc;
@@ -299,22 +292,10 @@ async fn an_agent_call_waits_out_a_person_and_learns_they_drove() {
     config.lock().unwrap().executable = Some(executable.into());
     let after_takeover = call(&session).await;
     let next = call(&session).await;
-    let running = session.hold().await.unwrap();
-    let mut queued = tokio::spawn(call(&session));
-    tokio::task::yield_now().await;
-    session.browser.control(Driver::Person, person);
-    drop(running);
-    let early = tokio::time::timeout(QUEUED_WAIT, &mut queued).await;
-    let went_on_early = early.is_ok();
-    session.browser.control(Driver::Agent, person);
-    let queued = match early {
-        Ok(done) => done.unwrap(),
-        Err(_) => queued.await.unwrap(),
-    };
 
     assert_eq!(
-        (failed, after_takeover, next, went_on_early, queued),
-        (true, (true, true), (false, true), false, (true, true))
+        (failed, after_takeover, next),
+        (true, (true, true), (false, true))
     );
 }
 

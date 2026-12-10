@@ -286,6 +286,7 @@ async fn a_call_past_one_mcp_calls_wait_is_awaited_to_its_end() {
         }
     }
 
+    // timing-ok: elapsed is tokio's paused clock (start_paused)
     assert_eq!(
         (
             waited,
@@ -403,6 +404,7 @@ async fn an_answer_goes_back_unreadied_before_agys_cut_off() {
     let started = tokio::time::Instant::now();
     let releasing = Arc::clone(&release);
     tokio::spawn(async move {
+        // timing-ok: tokio's paused clock (start_paused); no real wait
         tokio::time::sleep(Duration::from_secs(10)).await;
         releasing.notify_one();
     });

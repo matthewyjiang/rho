@@ -944,6 +944,7 @@ async fn v2_keeps_the_agent_while_its_background_work_may_report() {
             .iter()
             .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
             .count();
+        // timing-ok: `kept` is tokio's paused clock (start_paused)
         assert_eq!(
             (
                 status.state,

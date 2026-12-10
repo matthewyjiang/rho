@@ -35,6 +35,9 @@ const OUTPUT_THEN_SLEEP_COMMAND: &str = "printf hello; sleep 300";
 #[cfg(windows)]
 const OUTPUT_THEN_SLEEP_COMMAND: &str = "[Console]::Out.Write('hello'); Start-Sleep -Seconds 300";
 
+/// How long a test waits on a real process event before failing.
+const PROCESS_TRIPWIRE: Duration = Duration::from_secs(15);
+
 async fn eventually(manager: &ProcessManager, id: &str) -> Snapshot {
     let mut cursor = 0;
     loop {
@@ -369,12 +372,9 @@ async fn concurrent_poll_and_stop_do_not_deadlock() {
         })
         .collect::<Vec<_>>();
     manager.stop(&id, Duration::ZERO).await.unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        futures_util::future::join_all(operations),
-    )
-    .await
-    .unwrap();
+    tokio::time::timeout(PROCESS_TRIPWIRE, futures_util::future::join_all(operations))
+        .await
+        .expect("poll and stop deadlocked past the tripwire");
     eventually(&manager, &id).await;
 }
 
@@ -388,13 +388,13 @@ async fn descendant_case(action: &str) {
         .start(
             command,
             std::path::Path::new("."),
-            // Pid poll must finish while the process is still alive. macos-latest
-            // failed when 500ms killed the shell before `echo $!`.
-            (action == "timeout").then_some(Duration::from_secs(5)),
+            // Far past any real start; the timeout case pauses the clock to
+            // fire it once the descendant exists.
+            (action == "timeout").then_some(Duration::from_secs(60)),
         )
         .await
         .unwrap();
-    let pid = tokio::time::timeout(Duration::from_secs(2), async {
+    let pid = tokio::time::timeout(PROCESS_TRIPWIRE, async {
         loop {
             if let Some(pid) = std::fs::read_to_string(&pid_file)
                 .ok()
@@ -402,11 +402,12 @@ async fn descendant_case(action: &str) {
             {
                 break pid;
             }
+            // timing-ok: poll interval inside the tripwire timeout
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .expect("descendant pid was not written");
+    .expect("descendant pid was not written within the tripwire");
     match action {
         "stop" => manager
             .stop(&started.process_id, Duration::ZERO)
@@ -415,12 +416,16 @@ async fn descendant_case(action: &str) {
         "shutdown" => manager.shutdown().await,
         "drop" => drop(manager),
         "timeout" => {
+            // The paused clock jumps to the 60 s timeout once the runtime idles.
+            tokio::time::pause();
             eventually(&manager, &started.process_id).await;
+            tokio::time::resume();
         }
         _ => unreachable!(),
     }
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(PROCESS_TRIPWIRE, async {
         while process_is_running(pid) {
+            // timing-ok: poll interval inside the tripwire timeout
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -523,6 +528,7 @@ async fn local_server_e2e_start_poll_access_no_duplicate_and_stop() {
             if let Ok(response) = crate::reqwest_client().get(&url).send().await {
                 break response.text().await.unwrap();
             }
+            // timing-ok: poll interval inside the tripwire timeout
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -551,8 +557,9 @@ async fn local_server_e2e_start_poll_access_no_duplicate_and_stop() {
         .await
         .unwrap();
     eventually(&manager, &started.process_id).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(PROCESS_TRIPWIRE, async {
         while process_is_running(pid) || TcpListener::bind(("127.0.0.1", port)).is_err() {
+            // timing-ok: poll interval inside the tripwire timeout
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -626,18 +633,50 @@ async fn invalid_utf8_retention_uses_raw_byte_cost() {
     assert!(snapshot.truncated);
 }
 
+/// Runs a process that prints `first`, waits until the test has read it, then
+/// prints `second` and exits, so the two land in separate chunks. Returns
+/// once the process finished, with the directory holding its gate file.
+async fn two_chunks(
+    manager: &ProcessManager,
+    first: &str,
+    second: &str,
+) -> (tempfile::TempDir, Snapshot) {
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let command =
+        format!("printf '{first}'; while [ ! -e go ]; do sleep 0.01; done; printf '{second}'");
+    #[cfg(windows)]
+    let command = format!(
+        "[Console]::Out.Write('{first}'); while (-not (Test-Path go)) {{ Start-Sleep -Milliseconds 10 }}; [Console]::Out.Write('{second}')"
+    );
+    let started = manager
+        .start(command, directory.path(), None)
+        .await
+        .unwrap();
+    tokio::time::timeout(PROCESS_TRIPWIRE, async {
+        let mut cursor = 0;
+        let mut seen = String::new();
+        while seen != first {
+            let snapshot = manager
+                .poll(&started.process_id, Some(cursor), PROCESS_TRIPWIRE)
+                .await
+                .unwrap();
+            assert!(!terminal(snapshot.state), "exited early: {snapshot:?}");
+            cursor = snapshot.next_cursor;
+            seen.extend(snapshot.chunks.iter().map(|chunk| chunk.text.as_str()));
+        }
+    })
+    .await
+    .expect("the first chunk did not arrive within the tripwire");
+    std::fs::write(directory.path().join("go"), "").unwrap();
+    eventually(manager, &started.process_id).await;
+    (directory, started)
+}
+
 #[tokio::test]
 async fn bounded_poll_advances_only_over_delivered_chunks() {
     let manager = ProcessManager::new(ProcessLimits::default());
-    let started = manager
-        .start(
-            "printf first; sleep .05; printf second".into(),
-            std::path::Path::new("."),
-            None,
-        )
-        .await
-        .unwrap();
-    eventually(&manager, &started.process_id).await;
+    let (_directory, started) = two_chunks(&manager, "first", "second").await;
     let all = manager
         .poll(&started.process_id, Some(0), Duration::ZERO)
         .await
@@ -684,15 +723,7 @@ async fn bounded_poll_advances_only_over_delivered_chunks() {
 #[tokio::test]
 async fn bounded_poll_skips_a_chunk_larger_than_the_budget() {
     let manager = ProcessManager::new(ProcessLimits::default());
-    let started = manager
-        .start(
-            "printf 'a very large first chunk'; sleep .05; printf later".into(),
-            std::path::Path::new("."),
-            None,
-        )
-        .await
-        .unwrap();
-    eventually(&manager, &started.process_id).await;
+    let (_directory, started) = two_chunks(&manager, "a very large first chunk", "later").await;
     let skipped = manager
         .poll_bounded(&started.process_id, Some(0), Duration::ZERO, 2)
         .await
@@ -827,12 +858,10 @@ async fn leader_exit_terminates_surviving_descendants() {
 
     // Bounded so a regression fails fast: without tree cleanup the record
     // stays running until the descendant's own 300s sleep expires.
-    let snapshot = tokio::time::timeout(
-        Duration::from_secs(15),
-        eventually(&manager, &started.process_id),
-    )
-    .await
-    .expect("record must reach a terminal state once the leader exits");
+    let snapshot =
+        tokio::time::timeout(PROCESS_TRIPWIRE, eventually(&manager, &started.process_id))
+            .await
+            .expect("record must reach a terminal state once the leader exits");
     assert_eq!(snapshot.state, State::Exited);
     assert_eq!(snapshot.exit_code, Some(0));
 
@@ -843,28 +872,28 @@ async fn leader_exit_terminates_surviving_descendants() {
         .unwrap();
     // A reparented descendant can linger as an unreaped zombie whose parent is
     // a non-reaping init, so also accept a Linux Z state as gone.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
-        #[cfg(target_os = "linux")]
-        let alive = alive
-            && std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .and_then(|stat| {
-                    // Field 3 of /proc/<pid>/stat; safe here because the comm
-                    // field of `sleep` contains no spaces.
-                    stat.split_whitespace().nth(2).map(|state| state != "Z")
-                })
-                .unwrap_or(false);
-        if !alive {
-            break;
+    let gone = tokio::time::timeout(PROCESS_TRIPWIRE, async {
+        loop {
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            #[cfg(target_os = "linux")]
+            let alive = alive
+                && std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .ok()
+                    .and_then(|stat| {
+                        // Field 3 of /proc/<pid>/stat; safe here because the comm
+                        // field of `sleep` contains no spaces.
+                        stat.split_whitespace().nth(2).map(|state| state != "Z")
+                    })
+                    .unwrap_or(false);
+            if !alive {
+                break;
+            }
+            // timing-ok: poll interval inside the tripwire timeout
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "descendant {pid} survived leader exit"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    });
+    gone.await
+        .unwrap_or_else(|_| panic!("descendant {pid} survived leader exit past the tripwire"));
 
     // Shutdown must not hang on the finalized record.
     manager.shutdown().await;
@@ -1011,9 +1040,9 @@ async fn process_kind_decides_what_counts_as_a_task() {
                 let live = (manager.has_live(), manager.has_live_task());
                 let exited = manager.notified_owned();
                 manager.stop(&process_id, Duration::ZERO).await.unwrap();
-                tokio::time::timeout(Duration::from_secs(5), exited)
+                tokio::time::timeout(PROCESS_TRIPWIRE, exited)
                     .await
-                    .expect("stopped process should become terminal");
+                    .expect("stopped process should become terminal within the tripwire");
                 let finished = (
                     manager.has_pending_notification(),
                     manager.has_task_result(),
