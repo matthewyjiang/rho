@@ -26,9 +26,11 @@
 //! Each answer that is not `200` is a short reason as text, as `POST /pair`
 //! answers. A grant one side reports that the other's rho cannot read is
 //! kept as not reported, never as a wider one. The redeemer follows no
-//! redirect and reads at most [`MAX_ANSWER_BYTES`] of an answer.
+//! redirect, reads at most [`MAX_ANSWER_BYTES`] of an answer, and waits for
+//! each within a [`DialBudget`], so a bridge that took the connection and
+//! went silent fails the link, saying so ([`Stalled`]).
 
-use std::{fmt, time::Duration};
+use std::{fmt, time::Instant};
 
 use anyhow::Context as _;
 use reqwest::StatusCode;
@@ -39,7 +41,10 @@ use rho_protocol::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::store::{DialToken, Linked};
+use super::{
+    dial_budget::{DialBudget, Stalled},
+    store::{DialToken, Linked},
+};
 use crate::app::http_guard::new_secret;
 
 /// The path of the first request, beside the bridge's WebSocket.
@@ -47,14 +52,6 @@ pub(crate) const LINK_ENDPOINT: &str = "/link";
 
 /// The path of the second request.
 pub(crate) const LINK_FINISH_ENDPOINT: &str = "/link/finish";
-
-/// The longest the redeemer waits for either request's answer.
-//
-// A tripwire for a bridge that took the connection and hung: a person
-// waits on the link. A redeem takes about a millisecond at the bridge
-// (`POST /pair`'s, measured in `daemon_http::redeem`), and a relayed
-// NetBird round trip a few hundred.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most of an answer the redeemer reads.
 //
@@ -231,10 +228,12 @@ pub(crate) async fn redeem(
     redeeming: Redeeming,
 ) -> Result<Linked, LinkFailed> {
     let far = |why: String| LinkFailed::FarSide(why);
-    let client = far_bridge_client(REQUEST_TIMEOUT).map_err(LinkFailed::Here)?;
+    let budget = DialBudget::of_this_process();
+    let client = far_bridge_client(budget).map_err(LinkFailed::Here)?;
     let name = &pairing.name;
     let answered = post(
         &client,
+        budget,
         &pairing.url.beside(LINK_ENDPOINT),
         /*bearer*/ None,
         &LinkRequest {
@@ -246,7 +245,7 @@ pub(crate) async fn redeem(
     .await
     .map_err(|refused| match refused {
         Refused::NotFound => LinkFailed::Outdated(plain(name)),
-        Refused::Why(why) => far(format!("{name}'s bridge at {}: {why}", pairing.url)),
+        refused => far(format!("{name}'s bridge at {}: {refused}", pairing.url)),
     })?;
     let answer: LinkResponse = serde_json::from_slice(&answered).map_err(|_| {
         far(format!(
@@ -273,6 +272,7 @@ pub(crate) async fn redeem(
     let its_token = mint_token().map_err(LinkFailed::Here)?;
     post(
         &client,
+        budget,
         &pairing.url.beside(LINK_FINISH_ENDPOINT),
         Some(&dial_token),
         &LinkFinishRequest {
@@ -303,14 +303,18 @@ enum Refused {
     /// It has no such endpoint: its rho is from before linking.
     #[error("it does not link machines (404)")]
     NotFound,
+    /// It took the connection, or not, and went silent.
+    #[error(transparent)]
+    Stalled(Stalled),
     #[error("{0}")]
     Why(String),
 }
 
-/// Posts `body` as JSON to `url`, with `bearer` if any: the answer's body
-/// on `200`, else why not.
+/// Posts `body` as JSON to `url` with `client`, built with `budget`, and
+/// `bearer` if any: the answer's body on `200`, else why not.
 async fn post(
     client: &reqwest::Client,
+    budget: DialBudget,
     url: &str,
     bearer: Option<&BridgeToken>,
     body: &impl Serialize,
@@ -320,10 +324,13 @@ async fn post(
     if let Some(bearer) = bearer {
         request = request.bearer_auth(bearer.secret());
     }
-    let mut response = request
-        .send()
-        .await
-        .map_err(|error| why(format!("could not reach it: {error}")))?;
+    let started = Instant::now();
+    let mut response = request.send().await.map_err(|error| {
+        Stalled::of_request(&error, budget, started.elapsed()).map_or_else(
+            || why(format!("could not reach it: {error}")),
+            Refused::Stalled,
+        )
+    })?;
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
         return Err(Refused::NotFound);
@@ -339,9 +346,10 @@ async fn post(
     }
 }
 
-/// An HTTP client for a far machine's bridge, waiting at most `timeout`
-/// for an answer.
-pub(super) fn far_bridge_client(timeout: Duration) -> anyhow::Result<reqwest::Client> {
+/// An HTTP client for a far machine's bridge, waiting at most `budget`'s
+/// connect to connect and its answer for an answer, connecting included,
+/// which [`Stalled::of_request`] reads a timeout by.
+pub(super) fn far_bridge_client(budget: DialBudget) -> anyhow::Result<reqwest::Client> {
     crate::reqwest_client_builder()
         // A bridge listens on a private or overlay address, which a proxy
         // for the internet cannot reach.
@@ -349,7 +357,8 @@ pub(super) fn far_bridge_client(timeout: Duration) -> anyhow::Result<reqwest::Cl
         // What goes to a bridge, a code or a token, goes only to the
         // address this machine was given, never where it redirects.
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
+        .connect_timeout(budget.connect)
+        .timeout(budget.answer)
         .build()
         .context("could not make an HTTP client")
 }

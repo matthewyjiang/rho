@@ -6,7 +6,10 @@
 //! machine it runs on listen first (`rho/mesh/listen`), so that once linked
 //! either can reach the other.
 
-use std::process::{Output, Stdio};
+use std::{
+    process::{Output, Stdio},
+    time::{Duration, Instant},
+};
 
 use rho_protocol::{
     methods::{MeshLink, MeshLinkCode},
@@ -15,9 +18,18 @@ use rho_protocol::{
 };
 
 use super::{could_not, could_not_say, listen, machines, text, wait_for, Clock, Reader};
+use crate::app::mesh::dial_budget::CONNECT_TIMEOUT;
 
 /// What every pairing string starts with, a link string's included.
 const PAIRING_PREFIX: &str = "rho_pair_";
+
+/// The longest `ssh HOST rho machines link --json` runs.
+//
+// Tripwire. sshd gives a login at most its LoginGraceTime, 120 s by
+// default, within which a password or host key prompt waits; rho there
+// then listens, waiting at most setup's PROBE_TIMEOUT (30 s) for its
+// bridge, and mints a string in milliseconds. 180 s is that and a fifth.
+const SSH_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// `rho machines link [HOST|STRING]`, as the module says, printing the
 /// machine linked, or, with `json` and neither, the link string.
@@ -84,17 +96,27 @@ fn device_string(machine: &str) -> String {
 }
 
 /// Runs `rho machines link --json` on `host` over the person's own ssh, as
-/// `rho`: the link string rho there minted once it listened.
+/// `rho`: the link string rho there minted once it listened. ssh connects
+/// within [`CONNECT_TIMEOUT`], and is killed past [`SSH_TIMEOUT`].
 async fn mint_over_ssh(host: &str, rho: &str) -> Result<MeshLinkCodeResponse, String> {
-    let output = tokio::process::Command::new("ssh")
+    let mut ssh = tokio::process::Command::new("ssh");
+    ssh.arg("-o")
+        .arg(format!("ConnectTimeout={}", CONNECT_TIMEOUT.as_secs()))
         .arg("--")
         .arg(host)
         .arg(format!("{} machines link --json", remote_program(rho)))
         // A password or host key prompt reads the terminal, not stdin.
         .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
+        .kill_on_drop(true);
+    let started = Instant::now();
+    let output = tokio::time::timeout(SSH_TIMEOUT, ssh.output())
         .await
+        .map_err(|_| {
+            format!(
+                "ssh to {host} did not finish within SSH_TIMEOUT ({SSH_TIMEOUT:?}; waited {:.1?}); check that `ssh {host}` logs in and that `rho machines link --json` ends there",
+                started.elapsed()
+            )
+        })?
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => "no `ssh` on this machine's PATH".to_owned(),
             _ => format!("could not run ssh: {error}"),
@@ -141,6 +163,11 @@ fn ssh_failure(host: &str, rho: &str, output: &Output) -> String {
     match output.status.code() {
         Some(127) => format!(
             "no `{rho}` on {host}'s PATH over ssh; pass its full path there, such as --rho ~/.local/bin/rho"
+        ),
+        // As ssh says once its ConnectTimeout passed, connecting or in the
+        // banner exchange.
+        Some(255) if said.contains("timed out") => format!(
+            "ssh to {host} failed: {said} (CONNECT_TIMEOUT {CONNECT_TIMEOUT:?}, as ssh's ConnectTimeout)"
         ),
         Some(255) => format!("ssh to {host} failed: {said}"),
         _ if stderr.contains("unrecognized subcommand 'machines'") => {

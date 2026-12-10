@@ -39,7 +39,10 @@ use super::{
     redeem::json_answer,
     server::{refusal, Body},
 };
-use crate::app::mesh::identity;
+use crate::app::mesh::{
+    dial_budget::{DialBudget, DialStop, Stalled},
+    identity,
+};
 
 /// The bridge's own WebSocket, where a linked machine is this daemon's
 /// client.
@@ -105,8 +108,18 @@ pub(super) async fn serve_machine(state_dir: PathBuf, method: &Method) -> Respon
 /// (`crate::app::mesh::dial`).
 pub(crate) struct Dialed(WebSocketStream<MaybeTlsStream<ClientSocket<TcpStream>>>);
 
-/// Opens the WebSocket `request` asks for, configured as the bridge's own.
-pub(crate) async fn open(request: Request) -> Result<Dialed, WsError> {
+/// Why [`open`] opened no WebSocket.
+#[derive(Debug)]
+pub(crate) enum OpenFailed {
+    /// Connecting or the handshake ran out of its part of the budget.
+    Stalled(Stalled),
+    /// Connecting or the handshake failed, as this says.
+    Ws(WsError),
+}
+
+/// Opens the WebSocket `request` asks for, configured as the bridge's own,
+/// connecting and then handshaking each within its part of `budget`.
+pub(crate) async fn open(request: Request, budget: DialBudget) -> Result<Dialed, OpenFailed> {
     let uri = request.uri();
     let host = uri
         .host()
@@ -120,20 +133,26 @@ pub(crate) async fn open(request: Request) -> Result<Dialed, WsError> {
         } else {
             80
         });
-    let tcp = TcpStream::connect((host, port))
+    let tcp = budget
+        .bound(DialStop::Connect, TcpStream::connect((host, port)))
         .await
-        .map_err(WsError::Io)?;
+        .map_err(OpenFailed::Stalled)?
+        .map_err(|error| OpenFailed::Ws(WsError::Io(error)))?;
     // Each message is its own small frame; Nagle would hold each one for a
     // round trip.
     let _ = tcp.set_nodelay(true);
     rho_providers::ensure_rustls_ring_provider();
-    let (ws, _) = tokio_tungstenite::client_async_tls_with_config(
+    let handshake = tokio_tungstenite::client_async_tls_with_config(
         request,
         ClientSocket::new(tcp),
         Some(websocket_config()),
         None,
-    )
-    .await?;
+    );
+    let (ws, _) = budget
+        .bound(DialStop::Handshake, handshake)
+        .await
+        .map_err(OpenFailed::Stalled)?
+        .map_err(OpenFailed::Ws)?;
     Ok(Dialed(ws))
 }
 

@@ -14,8 +14,8 @@ fn exited(code: i32, stderr: &str) -> Output {
 
 // Covers: a failed `ssh HOST rho machines link --json` says which of its
 // failures it was, so a person knows what to do: no rho on the far PATH,
-// ssh itself failing, a rho there too old to link machines, or rho there
-// refusing, in its own words.
+// ssh itself failing, naming its connect budget when it ran out, a rho
+// there too old to link machines, or rho there refusing, in its own words.
 // Owner: the machines CLI's ssh link.
 #[test]
 fn a_failed_ssh_link_says_which_side_failed_and_what_to_do() {
@@ -26,7 +26,11 @@ fn a_failed_ssh_link_says_which_side_failed_and_what_to_do() {
         ),
         (
             exited(255, "ssh: connect to host lab port 22: Connection timed out\n"),
-            "ssh to lab failed: ssh: connect to host lab port 22: Connection timed out",
+            "ssh to lab failed: ssh: connect to host lab port 22: Connection timed out (CONNECT_TIMEOUT 10s, as ssh's ConnectTimeout)",
+        ),
+        (
+            exited(255, "ssh: connect to host lab port 22: Connection refused\n"),
+            "ssh to lab failed: ssh: connect to host lab port 22: Connection refused",
         ),
         (
             exited(

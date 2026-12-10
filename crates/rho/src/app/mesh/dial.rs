@@ -13,10 +13,13 @@
 //!   bridge hands the WebSocket to its daemon as a reverse channel, on which
 //!   that daemon asks this one.
 //!
+//! Each step waits at most its part of a [`DialBudget`], so a bridge that
+//! took the connection and went silent fails the dial as
+//! [`DialFailed::Stalled`], and the supervisor dials again after it.
 //! Carrying each once open is the bridge's relay
 //! (`crate::app::daemon_http::peer`).
 
-use std::{fmt, time::Duration};
+use std::{fmt, time::Instant};
 
 use reqwest::StatusCode;
 use rho_protocol::{
@@ -34,35 +37,22 @@ use tokio_tungstenite::tungstenite::{
 };
 
 use super::{
+    dial_budget::{DialBudget, DialStop, Stalled},
     link::{far_bridge_client, read_capped},
     store::DialToken,
 };
 use crate::{
     app::daemon_http::peer::{
-        self, Dialed, MachineAnswer, CLIENT_ENDPOINT, MACHINE_ENDPOINT, PEER_ENDPOINT,
+        self, Dialed, MachineAnswer, OpenFailed, CLIENT_ENDPOINT, MACHINE_ENDPOINT, PEER_ENDPOINT,
     },
     daemon::{reverse::ReverseStream, DaemonPaths},
 };
-
-/// The longest a dial waits for each of its steps: the address check, and
-/// each WebSocket's connection and handshake.
-//
-// A tripwire for a bridge that took the connection and hung, as for a
-// link's requests (`super::link`): a relayed NetBird round trip is a few
-// hundred milliseconds, and the supervisor dials again after it.
-const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most of `GET /machine`'s answer read.
 //
 // A tripwire for a far side that answers without end: the answer is a
 // UUID and a version, under 100 bytes.
 const MAX_MACHINE_ANSWER_BYTES: usize = 4 * 1024;
-
-/// The longest a new connection's handshake waits for the far daemon.
-//
-// As long as a dial's step waits (`DIAL_TIMEOUT`): a
-// daemon answers a hello within milliseconds, plus a relayed round trip.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The buffer between a link's `/ws` relay and the client that reads it.
 //
@@ -93,6 +83,9 @@ impl Endpoint {
 pub(super) enum DialFailed {
     /// The bridge could not be reached, or answered wrongly: why.
     Unreachable(String),
+    /// A step of reaching the bridge `at` waited out its part of the
+    /// budget, as `stalled` says.
+    Stalled { at: String, stalled: Stalled },
     /// The bridge refused the link's token, as once its machine unlinked
     /// this one.
     Refused,
@@ -105,6 +98,7 @@ impl fmt::Display for DialFailed {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreachable(why) => formatter.write_str(why),
+            Self::Stalled { at, stalled } => write!(formatter, "{at}: {stalled}"),
             Self::Refused => formatter.write_str("its bridge refused this machine's token"),
             Self::Outdated { version } => write!(
                 formatter,
@@ -117,17 +111,30 @@ impl fmt::Display for DialFailed {
     }
 }
 
-/// Asks the bridge at `url` which daemon it serves, sending nothing of the
-/// link's: its rho's version when it is `expected`.
-async fn check_machine(url: &BridgeUrl, expected: &DaemonId) -> Result<String, DialFailed> {
+/// Asks the bridge at `url` which daemon it serves, within `budget`,
+/// sending nothing of the link's: its rho's version when it is `expected`.
+async fn check_machine(
+    url: &BridgeUrl,
+    expected: &DaemonId,
+    budget: DialBudget,
+) -> Result<String, DialFailed> {
     let unreachable = DialFailed::Unreachable;
-    let client = far_bridge_client(DIAL_TIMEOUT)
+    let client = far_bridge_client(budget)
         .map_err(|error| unreachable(format!("could not make an HTTP client: {error:#}")))?;
+    let started = Instant::now();
     let mut response = client
         .get(url.beside(MACHINE_ENDPOINT))
         .send()
         .await
-        .map_err(|error| unreachable(format!("could not reach its bridge at {url}: {error}")))?;
+        .map_err(
+            |error| match Stalled::of_request(&error, budget, started.elapsed()) {
+                Some(stalled) => DialFailed::Stalled {
+                    at: format!("its bridge at {url}"),
+                    stalled,
+                },
+                None => unreachable(format!("could not reach its bridge at {url}: {error}")),
+            },
+        )?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Err(DialFailed::Outdated { version: None }),
@@ -157,8 +164,14 @@ async fn check_machine(url: &BridgeUrl, expected: &DaemonId) -> Result<String, D
     Ok(answer.version)
 }
 
-/// Opens `endpoint` of the bridge at `url` with the link's `token`.
-async fn dial(url: &BridgeUrl, endpoint: Endpoint, token: &str) -> Result<Dialed, DialFailed> {
+/// Opens `endpoint` of the bridge at `url` with the link's `token`, within
+/// `budget`.
+async fn dial(
+    url: &BridgeUrl,
+    endpoint: Endpoint,
+    token: &str,
+    budget: DialBudget,
+) -> Result<Dialed, DialFailed> {
     let unreachable = DialFailed::Unreachable;
     let address = websocket_beside(url, endpoint.path());
     let mut request = address
@@ -168,23 +181,22 @@ async fn dial(url: &BridgeUrl, endpoint: Endpoint, token: &str) -> Result<Dialed
     let bearer = HeaderValue::from_str(&format!("Bearer {token}"))
         .map_err(|_| unreachable("the link's token is no header value".to_owned()))?;
     request.headers_mut().insert("authorization", bearer);
-    tokio::time::timeout(DIAL_TIMEOUT, peer::open(request))
+    peer::open(request, budget)
         .await
-        .map_err(|_| {
-            unreachable(format!(
-                "{address} did not open within DIAL_TIMEOUT ({DIAL_TIMEOUT:?})"
-            ))
-        })?
         .map_err(|error| match error {
-            WsError::Http(response) => match response.status() {
-                // What the bridge answers a token it no longer keeps. Its
-                // 403 refuses only a device's token, which no link sends, so
-                // a 403 is from something in front of it, as a proxy.
+            OpenFailed::Stalled(stalled) => DialFailed::Stalled {
+                at: address.clone(),
+                stalled,
+            },
+            OpenFailed::Ws(WsError::Http(response)) => match response.status() {
+                // What the bridge answers a token it no longer keeps. Its 403
+                // refuses only a device's token, which no link sends, so a 403
+                // is from something in front of it, as a proxy.
                 StatusCode::UNAUTHORIZED => DialFailed::Refused,
                 StatusCode::NOT_FOUND => DialFailed::Outdated { version: None },
                 status => unreachable(format!("{address} answered {status}")),
             },
-            error => unreachable(format!("could not open {address}: {error}")),
+            OpenFailed::Ws(error) => unreachable(format!("could not open {address}: {error}")),
         })
 }
 
@@ -192,15 +204,17 @@ async fn dial(url: &BridgeUrl, endpoint: Endpoint, token: &str) -> Result<Dialed
 /// `token`, as the daemon `this`: checks the bridge serves `peer`, opens
 /// its `/ws`, on which this daemon is the far one's client, and its
 /// `/peer`, whose requests it relays into its own socket stamped as `peer`,
-/// with `host_env` as their environment.
+/// with `host_env` as their environment. Each step waits at most its part
+/// of `budget`.
 pub(super) async fn connect(
     url: &BridgeUrl,
     peer: &DaemonIdentity,
     token: &DialToken,
     this: &DaemonId,
     host_env: &Map<String, Value>,
+    budget: DialBudget,
 ) -> Result<Opened, DialFailed> {
-    let version = check_machine(url, &peer.id).await?;
+    let version = check_machine(url, &peer.id, budget).await?;
     let outdated = |failed: DialFailed| match failed {
         DialFailed::Outdated { version: None } => DialFailed::Outdated {
             version: Some(version.clone()),
@@ -209,7 +223,7 @@ pub(super) async fn connect(
     };
     let close = CancellationToken::new();
     let mut parts = JoinSet::new();
-    let ws = dial(url, Endpoint::Client, token.secret())
+    let ws = dial(url, Endpoint::Client, token.secret(), budget)
         .await
         .map_err(outdated)?;
     let (local, remote) = tokio::io::duplex(DUPLEX_BYTES);
@@ -217,10 +231,10 @@ pub(super) async fn connect(
         let (peer, close) = (peer.clone(), close.clone());
         async move { peer::carry_client(ws, remote, &peer, close.cancelled()).await }
     });
-    let (client, notifications) = handshake(local, &peer.id, &mut parts)
+    let (client, notifications) = handshake(local, &peer.id, &mut parts, budget)
         .await
         .map_err(outdated)?;
-    let reverse = dial(url, Endpoint::Reverse, token.secret())
+    let reverse = dial(url, Endpoint::Reverse, token.secret(), budget)
         .await
         .map_err(outdated)?;
     let paths = DaemonPaths::of_this_process()
@@ -246,13 +260,14 @@ pub(super) async fn connect(
 
 /// Takes `stream`, a reverse channel this machine's bridge opened for
 /// linked machine `peer`, which dialed it, once `peer`'s daemon answers on
-/// it as `peer`.
+/// it as `peer` within `budget`.
 pub(super) async fn accept(
     stream: ReverseStream,
     peer: &DaemonIdentity,
+    budget: DialBudget,
 ) -> Result<Opened, DialFailed> {
     let mut parts = JoinSet::new();
-    let (client, notifications) = handshake(stream, &peer.id, &mut parts).await?;
+    let (client, notifications) = handshake(stream, &peer.id, &mut parts, budget).await?;
     Ok(Opened {
         client,
         notifications,
@@ -278,18 +293,19 @@ pub(super) struct Opened {
 
 /// Handshakes on `stream` with linked machine `expected`'s daemon, running
 /// its I/O in `parts`: the client and its notifications once the daemon
-/// answered as `expected`.
+/// answered as `expected`, within `budget`'s first answer.
 async fn handshake<S>(
     stream: S,
     expected: &DaemonId,
     parts: &mut JoinSet<()>,
+    budget: DialBudget,
 ) -> Result<(Client, Notifications), DialFailed>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
     let (handshake, io) = Client::handshake_with_io(stream, hello());
     parts.spawn(io);
-    let handshaken = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await;
+    let handshaken = budget.bound(DialStop::FirstAnswer, handshake).await;
     let (client, notifications, answered) = match handshaken {
         Ok(Ok(handshaken)) => handshaken,
         Ok(Err(ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_))) => {
@@ -300,10 +316,11 @@ where
                 "its daemon refused the connection: {error}"
             )))
         }
-        Err(_) => {
-            return Err(DialFailed::Unreachable(format!(
-                "its daemon did not answer within HANDSHAKE_TIMEOUT ({HANDSHAKE_TIMEOUT:?})"
-            )))
+        Err(stalled) => {
+            return Err(DialFailed::Stalled {
+                at: "its daemon".to_owned(),
+                stalled,
+            })
         }
     };
     match client.daemon_identity() {
