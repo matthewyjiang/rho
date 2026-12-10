@@ -885,6 +885,12 @@ impl Config {
         self.take_internal_agent(from, crate::agent::ADVISOR_AGENT_ID);
     }
 
+    /// Gives this config `from`'s permission classifier and screen models,
+    /// which a permission-mode change reads as they are now.
+    pub(crate) fn take_permission_classifier_models(&mut self, from: &Config) {
+        take_permission_classifier_models(&mut self.internal_agents, from);
+    }
+
     /// Gives this config `from`'s automatic compaction settings and
     /// compaction model.
     pub(crate) fn take_compaction_settings(&mut self, from: &Config) {
@@ -903,6 +909,27 @@ impl Config {
             }
             None => {
                 self.internal_agents.remove(id);
+            }
+        }
+    }
+}
+
+/// Gives `agents`, a config's `[internal_agents]`, `from`'s permission
+/// classifier and screen models, or none where `from` has none.
+pub(crate) fn take_permission_classifier_models(
+    agents: &mut BTreeMap<String, InternalAgentModelConfig>,
+    from: &Config,
+) {
+    for id in [
+        crate::agent::PERMISSION_CLASSIFIER_AGENT_ID,
+        crate::permission_classifier::DECISION_SCREEN_ID,
+    ] {
+        match from.internal_agents.get(id) {
+            Some(selection) => {
+                agents.insert(id.into(), selection.clone());
+            }
+            None => {
+                agents.remove(id);
             }
         }
     }

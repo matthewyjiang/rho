@@ -12,9 +12,78 @@ pub(super) const PERMISSIONS_COMMAND_SCENARIO: Scenario = Scenario::new(
 )
 .with_env(OPENAI_KEY_ENV);
 
-// Covers: slash mode changes preserve the Auto classifier gate and reject
-// invalid input without replacing the active policy. Auto setup then offers
-// the screen model, and Esc keeps the classifier model on the screen.
+pub(super) const PERMISSIONS_AUTO_SAVED_CLASSIFIER_SCENARIO: Scenario = Scenario::new(
+    "permissions_auto_saved_classifier",
+    "Turn Auto on with a classifier model saved after the session opened",
+    PtySize {
+        rows: 14,
+        cols: 100,
+    },
+    PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS,
+    /*smoke*/ false,
+)
+.with_env(OPENAI_KEY_ENV);
+
+/// Saves a classifier model to the isolated home's config, as `/config`, an
+/// editor or another client would, behind this screen's back.
+fn save_classifier_model(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
+    use std::io::Write;
+
+    let config = harness
+        .working_directory()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| anyhow::anyhow!("matrix workspace has no isolated home parent"))?
+        .join("home/.rho/config.toml");
+    let mut file = std::fs::OpenOptions::new().append(true).open(config)?;
+    file.write_all(
+        b"\n[internal_agents.permission-classifier]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n",
+    )?;
+    Ok(())
+}
+
+// Covers: a classifier model saved after the session opened, which neither
+// this screen's pickers nor the session's options know of, lets
+// `/permissions auto` turn Auto on rather than refuse it as not offered, and
+// a later picker dismissal does not ask for a classifier model again.
+// Owner: interactive TUI as a daemon client
+const PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS: &[Step] = &[
+    Step::WaitText {
+        text: "Bypass ·",
+        timeout: STARTUP,
+    },
+    Step::SubmitText("open the session"),
+    Step::WaitText {
+        text: "fixture response: open the session",
+        timeout: STREAM,
+    },
+    Step::Custom(save_classifier_model),
+    Step::SubmitText("/permissions auto"),
+    Step::WaitText {
+        text: "Auto ·",
+        timeout: SETTLE,
+    },
+    // A picker dismissed back to the composer checks Auto's classifier
+    // again, in the same key press: it must find the saved one, not ask
+    // for a model, whose Esc would save Supervised.
+    Step::SubmitText("/permissions"),
+    Step::WaitText {
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::AssertTextGone("select model for permission-classifier"),
+    Step::AssertText("Auto ·"),
+    Step::ExitCommand,
+];
+
+// Covers: `/permissions auto` with no classifier model asks for one first;
+// Esc keeps the mode, and a pick turns Auto on and offers the screen model,
+// whose Esc keeps the classifier model on the screen. Slash mode changes
+// reject invalid input without replacing the active policy.
 // Owner: interactive TUI
 const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
     Step::WaitText {
@@ -76,9 +145,17 @@ const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
         text: "Bypass ·",
         timeout: SETTLE,
     },
+    // Bare `/permissions` picks among the modes the session offers, Auto
+    // among them now that it has a classifier model.
     Step::SubmitText("/permissions"),
     Step::WaitText {
-        text: "permission mode: bypass. usage:",
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::AssertText("Auto"),
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Permission mode · Type to search",
         timeout: SETTLE,
     },
     Step::ExitCommand,

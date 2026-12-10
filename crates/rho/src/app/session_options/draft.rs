@@ -367,7 +367,7 @@ impl DraftOptions {
                 .set_fast_mode(options.fast_mode.as_ref().is_some_and(|fast| fast.enabled))
                 .is_ok(),
             Setting::PermissionMode => self
-                .set_permission_mode(options.permission_mode.current)
+                .take_permission_mode(options.permission_mode.current)
                 .is_ok(),
         }
     }
@@ -556,8 +556,27 @@ impl DraftOptions {
         Ok(())
     }
 
-    /// Gates the session's tool calls with `mode`, one it offers.
+    /// Gates the session's tool calls with `mode`, one it offers with the
+    /// classifier models `now`, `config.toml` as it is now, names: a mode
+    /// change reads them as the daemon's does, and keeps them only once the
+    /// mode is taken.
     pub(crate) fn set_permission_mode(
+        &mut self,
+        mode: wire::PermissionMode,
+        now: &Config,
+    ) -> Result<(), SettingChangeError> {
+        let read = self.process_config.internal_agents.clone();
+        self.process_config.take_permission_classifier_models(now);
+        let taken = self.take_permission_mode(mode);
+        if taken.is_err() {
+            self.process_config.internal_agents = read;
+        }
+        taken
+    }
+
+    /// Gates the session's tool calls with `mode`, one it offers with the
+    /// classifier models it has read.
+    fn take_permission_mode(
         &mut self,
         mode: wire::PermissionMode,
     ) -> Result<(), SettingChangeError> {

@@ -12,10 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::LoadedSession;
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
     app::session_runtime::SessionRuntime,
     config::Config,
-    permission_classifier::DECISION_SCREEN_ID,
     tools::advisor::{advisor_available, advisor_model},
 };
 
@@ -125,9 +123,7 @@ impl LoadedSession {
             return self.config();
         };
         let mut next = (*self.config()).clone();
-        for id in [PERMISSION_CLASSIFIER_AGENT_ID, DECISION_SCREEN_ID] {
-            next.take_internal_agent(&global, id);
-        }
+        next.take_permission_classifier_models(&global);
         Arc::new(next)
     }
 

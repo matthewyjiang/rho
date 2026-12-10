@@ -241,7 +241,14 @@ impl DaemonSession {
             SessionChange::Model { model, auth, .. } => options.set_model(model, auth.as_deref()),
             SessionChange::Reasoning { level } => options.set_reasoning(*level),
             SessionChange::FastMode { enabled } => options.set_fast_mode(*enabled),
-            SessionChange::PermissionMode { mode } => options.set_permission_mode(*mode),
+            // Against the classifier models saved since the draft was
+            // made, which a model picker for Auto may just have saved.
+            SessionChange::PermissionMode { mode } => options.set_permission_mode(
+                *mode,
+                made_on
+                    .as_deref()
+                    .expect("a permission mode change moves a setting"),
+            ),
             SessionChange::Context { .. } => {
                 draft.context.push(change.clone());
                 Ok(())
