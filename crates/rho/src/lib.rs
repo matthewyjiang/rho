@@ -25,6 +25,7 @@ mod control_chars;
 mod credential_store;
 mod daemon;
 mod decision;
+mod devin_runtime;
 mod diagnostics;
 mod display_transcript;
 mod doctor;

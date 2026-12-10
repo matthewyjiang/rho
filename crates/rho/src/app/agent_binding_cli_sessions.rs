@@ -1,5 +1,5 @@
 //! The launch for a bound agent: a Rho child, or the session request for a
-//! CLI runtime (Claude Code, Antigravity) built from the bound agent
+//! CLI runtime (Claude Code, Antigravity, Devin) built from the bound agent
 //! plus what one run launches with, including the environment it runs in
 //! (#1659).
 
@@ -39,6 +39,7 @@ pub(in crate::app) enum Launch {
     Rho(BoundAgent),
     ClaudeCli(crate::claude_runtime::session::ClaudeSessionRequest),
     Antigravity(crate::antigravity_runtime::session::AntigravitySessionRequest),
+    Devin(crate::devin_runtime::session::DevinSessionRequest),
 }
 
 impl BoundAgent {
@@ -108,11 +109,29 @@ impl BoundAgent {
                     environment,
                 },
             ),
+            BoundRuntime::Devin {
+                permission_mode,
+                // Already in `identity`.
+                model: _,
+            } => Launch::Devin(crate::devin_runtime::session::DevinSessionRequest {
+                system_prompt: self.definition.prompt.clone(),
+                identity,
+                prompt,
+                output_file,
+                cwd,
+                permission_mode,
+                cancellation,
+                status_tx,
+                started_status,
+                parent_messages: None,
+                overrides: Default::default(),
+                environment,
+            }),
         }
     }
 }
 
-/// A bound agent on an external runtime (Claude Code, Antigravity), which
+/// A bound agent on an external runtime (Claude Code, Antigravity, Devin), which
 /// runs its turns itself over ACP, and whether a person attends its runs.
 /// Only [`BoundAgent::into_external`] makes one, so it never holds a Rho
 /// agent.
@@ -126,6 +145,7 @@ pub(crate) struct ExternalAgent {
 pub(in crate::app) enum ExternalLaunch {
     ClaudeCli(crate::claude_runtime::session::ClaudeSessionRequest),
     Antigravity(crate::antigravity_runtime::session::AntigravitySessionRequest),
+    Devin(crate::devin_runtime::session::DevinSessionRequest),
 }
 
 impl BoundAgent {
@@ -135,7 +155,9 @@ impl BoundAgent {
     pub(crate) fn into_external(self) -> Result<ExternalAgent, BoundAgent> {
         match &self.runtime {
             BoundRuntime::Rho { .. } => Err(self),
-            BoundRuntime::ClaudeCli { .. } | BoundRuntime::Antigravity { .. } => {
+            BoundRuntime::ClaudeCli { .. }
+            | BoundRuntime::Antigravity { .. }
+            | BoundRuntime::Devin { .. } => {
                 Ok(ExternalAgent {
                     agent: self,
                     // The safe default; a daemon session's open sets it.
@@ -169,6 +191,9 @@ impl ExternalAgent {
             }
             | BoundRuntime::Antigravity {
                 permission_mode, ..
+            }
+            | BoundRuntime::Devin {
+                permission_mode, ..
             } => *permission_mode,
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
@@ -188,6 +213,7 @@ impl ExternalAgent {
             BoundRuntime::Antigravity { tools, .. } => {
                 AntigravityFence::new(mode, tools)?;
             }
+            BoundRuntime::Devin { .. } => crate::devin_runtime::fence::admit(mode)?,
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
         Ok(())
@@ -202,6 +228,9 @@ impl ExternalAgent {
                 permission_mode, ..
             }
             | BoundRuntime::Antigravity {
+                permission_mode, ..
+            }
+            | BoundRuntime::Devin {
                 permission_mode, ..
             } => *permission_mode = mode,
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
@@ -219,12 +248,14 @@ impl ExternalAgent {
 
     /// Runs the agent's later runs on `model`: each run is a process of its
     /// own, which takes its model as it starts (Claude Code's
-    /// `ANTHROPIC_MODEL`, Antigravity's `model` option). The agent refuses
-    /// a model it does not offer as that run starts.
+    /// `ANTHROPIC_MODEL`, Antigravity's `model` option, Devin's
+    /// `devin_version`). The agent refuses a model it does not offer as
+    /// that run starts.
     pub(crate) fn set_model(&mut self, model: String) {
         match &mut self.agent.runtime {
             BoundRuntime::ClaudeCli { model: pinned, .. }
-            | BoundRuntime::Antigravity { model: pinned, .. } => *pinned = Some(model),
+            | BoundRuntime::Antigravity { model: pinned, .. }
+            | BoundRuntime::Devin { model: pinned, .. } => *pinned = Some(model),
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
     }
@@ -234,6 +265,7 @@ impl ExternalAgent {
         match self.agent.clone().into_launch(run) {
             Launch::ClaudeCli(request) => ExternalLaunch::ClaudeCli(request),
             Launch::Antigravity(request) => ExternalLaunch::Antigravity(request),
+            Launch::Devin(request) => ExternalLaunch::Devin(request),
             Launch::Rho(_) => unreachable!("{NEVER_RHO}"),
         }
     }
@@ -247,7 +279,8 @@ pub(in crate::app) enum ResumedInstructions {
     /// `session/resume` too.
     Refreshed,
     /// It keeps the first run's: claude-agent-acp 0.114.0 ignores a system
-    /// prompt on `session/resume`.
+    /// prompt on `session/resume`, and Devin, which takes no system prompt,
+    /// keeps what its first run's first prompt carried.
     KeptFromStart,
 }
 
@@ -293,6 +326,15 @@ impl ExternalLaunch {
                 SkillFiles::LooseReadByAgent,
                 ResumedInstructions::Refreshed,
             ),
+            // Devin works on its own cloud VM, which has none of the
+            // person's files.
+            Self::Devin(request) => (
+                &mut request.system_prompt,
+                &request.cwd,
+                ProjectInstructionFiles::FromRho,
+                SkillFiles::FromRho,
+                ResumedInstructions::KeptFromStart,
+            ),
         };
         let text = match system_prompt {
             PromptPolicy::Extend(text) => {
@@ -316,6 +358,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => &mut request.overrides,
             Self::Antigravity(request) => &mut request.overrides,
+            Self::Devin(request) => &mut request.overrides,
         }
     }
 
@@ -328,6 +371,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => &mut request.parent_messages,
             Self::Antigravity(request) => &mut request.parent_messages,
+            Self::Devin(request) => &mut request.parent_messages,
         }
     }
 
@@ -338,6 +382,7 @@ impl ExternalLaunch {
             Self::Antigravity(request) => {
                 crate::antigravity_runtime::session::run_session(request).await
             }
+            Self::Devin(request) => crate::devin_runtime::session::run_session(request).await,
         }
     }
 }

@@ -184,7 +184,7 @@ impl Sessions {
                     }),
                 })
             }
-            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => {
+            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
                 tracing::info!(%choosing, "the starter runs on another runtime; the session opens on the chosen model");
                 None
             }

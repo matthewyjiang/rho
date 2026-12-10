@@ -169,6 +169,7 @@ pub(crate) fn side_label(side: &HandoffSide) -> String {
         (Some(model), _) => format!("{}/{}", model.provider, model.model),
         (None, AgentRuntime::ClaudeCli) => "Claude Code".to_owned(),
         (None, AgentRuntime::Antigravity) => "Antigravity".to_owned(),
+        (None, AgentRuntime::Devin) => "Devin".to_owned(),
         // Rho always knows its model; an unknown runtime is a newer rho's.
         (None, _) => "another model".to_owned(),
     }

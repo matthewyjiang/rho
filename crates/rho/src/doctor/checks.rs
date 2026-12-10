@@ -26,6 +26,7 @@ use crate::{
     claude_runtime::auth::ClaudeProbeSnapshot,
     clipboard::ClipboardDoctorReport,
     config::{InternalAgentModelConfig, ModelKind},
+    devin_runtime::auth::{DevinProbeError, DevinStatus},
     herdr::HerdrReporter,
     plugins::{PluginLoadReport, PluginLoadSummary},
     tools::mcp::{McpLoadMode, McpSessionSummary},
@@ -34,6 +35,7 @@ use crate::{
 pub(super) const CLAUDE_AUTH_LABEL: &str = "Claude Code authentication";
 pub(super) const CLAUDE_BINARY_LABEL: &str = "Claude Code binary";
 pub(super) const ANTIGRAVITY_LABEL: &str = "agy";
+pub(super) const DEVIN_LABEL: &str = "devin";
 pub(super) const RTK_LABEL: &str = "rtk";
 
 /// One row per signed-in auth mode, plus the active mode so a missing key
@@ -179,6 +181,29 @@ pub(super) fn antigravity_check(
             "not signed in (run /login antigravity)",
         )
         .with_hint(format!("agy {}", status.version)),
+    }
+}
+
+/// Informational when not installed or signed out; warns when an installed
+/// Devin CLI's state cannot be read.
+pub(super) fn devin_check(status: &Result<DevinStatus, DevinProbeError>) -> DoctorCheck {
+    let id = DoctorCheckId::Devin;
+    match status {
+        Err(DevinProbeError::Missing(_)) => {
+            DoctorCheck::new(id, DEVIN_LABEL, DoctorStatus::Info, "not installed")
+        }
+        Err(error) => DoctorCheck::new(id, DEVIN_LABEL, DoctorStatus::Warn, "unavailable")
+            .with_hint(error.to_string()),
+        Ok(status) if status.signed_in => {
+            DoctorCheck::new(id, DEVIN_LABEL, DoctorStatus::Ok, status.description())
+        }
+        Ok(status) => DoctorCheck::new(
+            id,
+            DEVIN_LABEL,
+            DoctorStatus::Info,
+            "not signed in (run devin auth login)",
+        )
+        .with_hint(format!("devin {}", status.version)),
     }
 }
 

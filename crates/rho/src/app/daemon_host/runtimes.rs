@@ -7,13 +7,18 @@
 //! offers them for a model setting. Antigravity lists its models only in a
 //! session's config options, so they are the ones its last new session
 //! offered, by a run or a `rho/model/refresh` probe, and unlisted before
-//! one ([`crate::antigravity_runtime::models`]).
+//! one ([`crate::antigravity_runtime::models`]). Devin's are likewise the
+//! ones its last new session offered, by a run alone
+//! ([`crate::devin_runtime::models`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
 use super::sessions::session_environment;
 use crate::{
-    acp_runtime::adapters::{AdapterFacts, ADAPTERS},
+    acp_runtime::{
+        adapters::{AdapterFacts, ADAPTERS},
+        seen_models::SeenModelsCache,
+    },
     agent::AgentRuntime,
     app::session_events::runtime_model,
     claude_runtime::models::offered_models,
@@ -63,6 +68,8 @@ fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExec
             .map_err(|missing| missing.to_string()),
         AgentRuntime::Antigravity => crate::antigravity_runtime::executable::resolve(ambient)
             .map_err(|missing| missing.to_string()),
+        AgentRuntime::Devin => crate::devin_runtime::executable::resolve(ambient)
+            .map_err(|missing| missing.to_string()),
     };
     Some(found)
 }
@@ -89,21 +96,33 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
                 default: runtime_ref(runtime, runtime_model(None)),
             }
         }
-        AgentRuntime::Antigravity => match crate::antigravity_runtime::models::last_seen() {
-            Some(seen) => wire::RuntimeModels::LastSeen {
-                models: seen
-                    .models
-                    .into_iter()
-                    .map(|model| ModelChoice {
-                        model: runtime_ref(runtime, &model.model),
-                        label: model.name,
-                    })
-                    .collect(),
-                default: runtime_ref(runtime, &seen.default),
-                seen_at: seen.seen_at,
-            },
-            None => wire::RuntimeModels::Unlisted,
-        },
+        AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            match last_seen_cache(runtime).and_then(SeenModelsCache::last_seen) {
+                Some(seen) => wire::RuntimeModels::LastSeen {
+                    models: seen
+                        .models
+                        .into_iter()
+                        .map(|model| ModelChoice {
+                            model: runtime_ref(runtime, &model.model),
+                            label: model.name,
+                        })
+                        .collect(),
+                    default: runtime_ref(runtime, &seen.default),
+                    seen_at: seen.seen_at,
+                },
+                None => wire::RuntimeModels::Unlisted,
+            }
+        }
+    }
+}
+
+/// Where `runtime` keeps the models its agent's sessions last offered, for
+/// a runtime that lists its models as last seen.
+fn last_seen_cache(runtime: AgentRuntime) -> Option<&'static SeenModelsCache> {
+    match runtime {
+        AgentRuntime::Rho | AgentRuntime::ClaudeCli => None,
+        AgentRuntime::Antigravity => Some(&crate::antigravity_runtime::models::CACHE),
+        AgentRuntime::Devin => Some(&crate::devin_runtime::models::CACHE),
     }
 }
 
@@ -115,8 +134,9 @@ pub(super) async fn refresh_models(ambient: &Ambient) {
     let refreshes = AgentRuntime::ALL.into_iter().map(|runtime| async move {
         match runtime {
             // Rho's are the provider lists the refresh fetches; Claude
-            // Code's ship with rho.
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli => {}
+            // Code's ship with rho. Devin's come from its runs alone: each
+            // session it opens is a cloud session of its own.
+            AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Devin => {}
             AgentRuntime::Antigravity => {
                 if unavailable(runtime, ambient).is_some() {
                     return;

@@ -1,12 +1,15 @@
-//! Bind ACP subagent runtimes (Antigravity).
+//! Bind ACP subagent runtimes (Antigravity, Devin).
 //!
-//! Antigravity runs as a delegated child or a daemon session's root, takes a
-//! pass-through model string, and supports only Plan and Bypass, which bind
-//! checks so launch never reaches spawn. A daemon session's open checks the
-//! mode instead (`acp_turns`), since the session may keep another.
+//! Each runs as a delegated child or a daemon session's root and takes a
+//! pass-through model string. Antigravity supports only Plan and Bypass,
+//! Devin only Bypass, which bind checks so launch never reaches spawn. A
+//! daemon session's open checks the mode instead (`acp_turns`), since the
+//! session may keep another.
 
 use crate::{
-    agent::{AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool},
+    agent::{
+        AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool, DevinAgentConfig,
+    },
     antigravity_runtime::fence::AntigravityFence,
     config::Config,
     permission::PermissionMode,
@@ -43,6 +46,37 @@ pub(super) fn bind_antigravity_runtime(
     Ok(BoundRuntime::Antigravity {
         model: config.model.clone(),
         tools: config.tools.clone(),
+        permission_mode: host_config.permission_mode,
+    })
+}
+
+pub(super) fn bind_devin_runtime(
+    definition: &AgentDefinition,
+    config: &DevinAgentConfig,
+    invocation: &AgentInvocation,
+    host_config: &Config,
+) -> anyhow::Result<BoundRuntime> {
+    check_delegated_pass_through(
+        definition,
+        AgentRuntime::Devin,
+        config.model.as_deref(),
+        invocation,
+        "devin-swe21-low",
+    )?;
+    match invocation.role {
+        // A daemon session's open checks the mode it runs in, which may be
+        // one the session keeps rather than this one.
+        AgentRole::DaemonRoot => {}
+        AgentRole::Delegated
+        | AgentRole::Workflow
+        | AgentRole::InteractiveRoot
+        | AgentRole::AutomationRoot => {
+            crate::devin_runtime::fence::admit(host_config.permission_mode)
+                .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
+        }
+    }
+    Ok(BoundRuntime::Devin {
+        model: config.model.clone(),
         permission_mode: host_config.permission_mode,
     })
 }
@@ -93,6 +127,24 @@ pub(super) fn frozen_antigravity_runtime(
     Ok(BoundRuntime::Antigravity {
         model: frozen.model.clone(),
         tools,
+        permission_mode,
+    })
+}
+
+pub(super) fn frozen_devin_runtime(
+    frozen: &ResolvedAgent,
+    permission_mode: PermissionMode,
+) -> anyhow::Result<BoundRuntime> {
+    if frozen.arguments != crate::devin_runtime::executable::SERVER_ARGS {
+        anyhow::bail!(
+            "frozen agent '{}' was planned for another Devin command line; plan the workflow again",
+            frozen.agent_id
+        );
+    }
+    crate::devin_runtime::fence::admit(permission_mode)
+        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?;
+    Ok(BoundRuntime::Devin {
+        model: frozen.model.clone(),
         permission_mode,
     })
 }

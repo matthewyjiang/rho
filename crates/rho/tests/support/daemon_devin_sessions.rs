@@ -1,0 +1,246 @@
+//! Daemon sessions on Devin Cloud, through the real binary and a scripted
+//! `devin acp --cloud`, which plays a session shaped like a live one
+//! (`tests/fixtures/devin_acp`): one agent process per turn, each turn after
+//! the first resuming the agent's own session.
+
+use std::path::{Path, PathBuf};
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::{RuntimeList, SessionConfigure, SessionNewQueried},
+    AgentRuntime, Client, ClientEnvironment, ClientError, ErrorCode, JobState, ModelRef,
+    RuntimeListParams, RuntimeModels, SessionChange, SessionConfigureParams, SessionEvent,
+    SessionId, SessionNewParams, SessionNewQuery, SessionSetup, TurnOutcome,
+};
+
+use super::{
+    acp_sessions::{journaled, prompt, Part},
+    sessions::{settled_job, Follower, Sandbox},
+};
+
+/// The `devin_version` values the scripted session offers, as a live one
+/// did (Devin CLI 3000.16.16, 2026-12-08).
+const OFFERED: &str = "devin-auto, devin-ultra, devin-fast-ultra, devin-2-5, devin-fast-opus, devin_lite, devin-swe21-low, devin-swe21-medium, devin-swe21-high, devin-swe21-xhigh, devin-swe21-max, devin-swe21-lightning-low, devin-swe21-lightning-medium, devin-swe21-lightning-high, devin-swe21-lightning-xhigh, devin-swe21-lightning-max, devin-gemini-4-neon";
+
+/// The environment of a client whose `devin` plays `session.json` for
+/// `devin acp --cloud`, and fails any other command, appending what it
+/// heard and answered to [`journal`].
+fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/devin_acp");
+    let bin = sandbox.workspace.parent().unwrap().join("fake-devin-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let devin = bin.join("devin");
+    std::fs::write(
+        &devin,
+        format!(
+            "#!/bin/sh\n[ \"$*\" = 'acp --cloud' ] || exit 99\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            env!("CARGO_BIN_EXE_rho"),
+            fixtures.join("session.json").display(),
+            journal(sandbox).display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&devin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    sandbox
+        .client_environment()
+        .into_iter()
+        .filter(|(name, _)| name != "PATH")
+        .chain([("PATH".to_owned(), path)])
+        .collect()
+}
+
+/// Where the scripted Devin of [`fake_devin`] appends each ACP request it
+/// heard and each reply it gave, as JSON lines.
+fn journal(sandbox: &Sandbox) -> PathBuf {
+    sandbox
+        .workspace
+        .parent()
+        .unwrap()
+        .join("fake-devin-bin/journal.jsonl")
+}
+
+/// Opens a daemon session on Devin from `environment`, or how the daemon
+/// refused it.
+async fn open_on_devin(
+    sandbox: &Sandbox,
+    client: &Client,
+    environment: &ClientEnvironment,
+) -> Result<SessionId, (Option<ErrorCode>, String)> {
+    let query = SessionNewQuery::new(
+        SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment: environment.clone(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent: None,
+            grant: None,
+            worktree: false,
+        },
+        Some(AgentRuntime::Devin),
+    );
+    client
+        .request::<SessionNewQueried>(&query)
+        .await
+        .map(|opened| opened.session)
+        .map_err(|error| match error {
+            ClientError::Rpc { error, .. } => (error.error_code(), error.message),
+            error => panic!("the open failed outside the protocol: {error}"),
+        })
+}
+
+fn devin(model: &str) -> ModelRef {
+    ModelRef {
+        provider: "devin".to_owned(),
+        model: model.to_owned(),
+    }
+}
+
+/// Runs `session`'s next turn on `model`, which a person picks first.
+async fn pick_model(client: &Client, session: &SessionId, model: &str) {
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::Model {
+                model: devin(model),
+                auth: None,
+                setup: false,
+            },
+        })
+        .await
+        .expect("the agent takes the model");
+}
+
+/// The first text block of each prompt the scripted Devin heard.
+fn prompt_texts(journal: &Path) -> Vec<String> {
+    journaled(journal, "session/prompt", Part::Param("prompt"))
+        .into_iter()
+        .map(|prompt| prompt[0]["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+// Covers: a Devin session runs `devin acp --cloud` on ACP v2, one process
+// per turn; it sets no `devin_version` until a person picks a model, so
+// Devin's own default runs; it records the models Devin offered for the
+// runtime list; its first prompt carries rho's instructions; and a model
+// Devin does not offer fails the turn before any prompt, naming the value
+// and the option.
+// Owner: daemon sessions on Devin (devin_runtime policy and session, the
+// shared advertised-value check in acp_runtime).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lacks() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = open_on_devin(&sandbox, &client, &environment)
+        .await
+        .expect("the session opens");
+
+    prompt(&client, &session, "First.", &environment).await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    let listed = client
+        .request::<RuntimeList>(&RuntimeListParams::new(environment.clone()))
+        .await
+        .unwrap()
+        .runtimes
+        .into_iter()
+        .find(|runtime| runtime.runtime == AgentRuntime::Devin)
+        .unwrap();
+    let default = match listed.models {
+        RuntimeModels::LastSeen {
+            models, default, ..
+        } => Some((models.len(), default)),
+        _ => None,
+    };
+    pick_model(&client, &session, "devin-swe21-low").await;
+    prompt(&client, &session, "Second.", &environment).await;
+    let second = settled_job(&sandbox, &client, &session).await.state;
+
+    pick_model(&client, &session, "devin-swe21-gone").await;
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    prompt(&client, &session, "Third.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let failed = follower
+        .leave()
+        .await
+        .into_iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { error },
+                ..
+            } => Some(error.message),
+            _ => None,
+        });
+    let journal = journal(&sandbox);
+    let prompts = prompt_texts(&journal);
+
+    assert_eq!(
+        (
+            first,
+            listed.unavailable,
+            default,
+            second,
+            failed,
+            journaled(&journal, "initialize", Part::Param("protocolVersion")),
+            journaled(&journal, "session/set_config_option", Part::Param("configId")),
+            journaled(&journal, "session/set_config_option", Part::Param("value")),
+            prompts
+                .iter()
+                .map(|text| text.starts_with("<rho_instructions>\n"))
+                .collect::<Vec<_>>(),
+            prompts.last().cloned(),
+        ),
+        (
+            JobState::Completed,
+            None,
+            Some((17, devin("devin-2-5"))),
+            JobState::Completed,
+            Some(format!(
+                "acp: session/set_config_option `devin_version`: value `devin-swe21-gone` is not advertised (available: {OFFERED})"
+            )),
+            vec![serde_json::json!(2); 3],
+            vec![serde_json::json!("devin_version")],
+            vec![serde_json::json!("devin-swe21-low")],
+            vec![true, false],
+            Some("Second.".to_owned()),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session on Devin opens only in Bypass: Devin runs every tool
+// on its own VM and asks no permission, so the open refuses another mode
+// and names why, before any Devin process starts.
+// Owner: daemon session open on Devin (devin_runtime fence).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_session_opens_only_in_bypass() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("auto");
+    let client = sandbox.start_daemon("tool-call").await;
+
+    let opened = open_on_devin(&sandbox, &client, &environment).await;
+
+    assert_eq!(
+        (opened, journal(&sandbox).exists()),
+        (
+            Err((
+                Some(ErrorCode::SessionOpenFailed),
+                "could not open session: devin agents run only in Bypass, not auto: Devin runs every tool on its own cloud VM and asks no permission, so Rho cannot fence or approve its tool calls".to_owned(),
+            )),
+            false,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

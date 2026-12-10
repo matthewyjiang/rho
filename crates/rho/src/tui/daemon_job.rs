@@ -102,9 +102,11 @@ impl ChildAgent {
     pub(super) fn label(&self) -> Option<String> {
         let runtime = match self.engine.map(AgentRuntime::try_from) {
             None | Some(Ok(AgentRuntime::Rho)) => None,
-            Some(Ok(runtime @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity))) => {
-                Some(runtime.display_name())
-            }
+            Some(Ok(
+                runtime @ (AgentRuntime::ClaudeCli
+                | AgentRuntime::Antigravity
+                | AgentRuntime::Devin),
+            )) => Some(runtime.display_name()),
             Some(Err(_)) => Some("another runtime"),
         };
         match runtime {

@@ -156,6 +156,16 @@ pub(super) fn ended<T>(
             );
             Ok(stopped(DriverOutcome::stopped(renderer, None)))
         }
-        Err(source) => Err(format!("acp: {source}")),
+        Err(source) => Err(failure(&source)),
+    }
+}
+
+/// How a run reports the error `source` its connection ended on: once
+/// prefixed `acp:`, which the driver's own errors already are.
+pub(super) fn failure(source: &Error) -> String {
+    let message = source.to_string();
+    match message.starts_with("acp: ") {
+        true => message,
+        false => format!("acp: {message}"),
     }
 }

@@ -90,7 +90,9 @@ impl PromptModel {
     pub(crate) fn from_run_status(status: &RunStatus) -> Option<Self> {
         match status.runtime {
             Some(RecordedRuntime::Known(
-                runtime @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity),
+                runtime @ (AgentRuntime::ClaudeCli
+                | AgentRuntime::Antigravity
+                | AgentRuntime::Devin),
             )) => Some(Self::ExternalCli {
                 runtime,
                 requested: non_empty(status.model.as_deref()),
@@ -127,6 +129,7 @@ impl PromptModel {
                     describe_claude_cli(requested.as_deref(), resolved.as_deref())
                 }
                 AgentRuntime::Antigravity => describe_antigravity(requested.as_deref()),
+                AgentRuntime::Devin => describe_devin(requested.as_deref()),
                 AgentRuntime::Rho => {
                     unreachable!("PromptModel::ExternalCli is only for external runtimes")
                 }
@@ -177,6 +180,15 @@ fn describe_antigravity(requested: Option<&str>) -> String {
     match requested {
         Some(model) => rho_providers::provider::model_reference(ANTIGRAVITY_LABEL_NAME, model),
         None => format!("{ANTIGRAVITY_LABEL_NAME} (no model pinned; Antigravity chooses)"),
+    }
+}
+
+/// Devin's run reports no resolved model id; the pin is what runs.
+fn describe_devin(requested: Option<&str>) -> String {
+    use crate::devin_runtime::DEVIN_LABEL_NAME;
+    match requested {
+        Some(model) => rho_providers::provider::model_reference(DEVIN_LABEL_NAME, model),
+        None => format!("{DEVIN_LABEL_NAME} (no model pinned; Devin chooses)"),
     }
 }
 

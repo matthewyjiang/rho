@@ -400,6 +400,7 @@ pub(crate) enum AgentRuntime {
     Rho,
     ClaudeCli,
     Antigravity,
+    Devin,
     /// The Cursor runtime, removed in rho 3.10. Kept so plans and runs frozen
     /// before then still load, list, and cancel; binding refuses it.
     #[serde(rename = "cursor")]

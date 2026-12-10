@@ -996,8 +996,8 @@ A session runs on rho's own loop or on an agent of another runtime, Claude Code,
 | --- | --- |
 | `model_list` | Rho's: `rho/model/list`'s `models`. A session opens on the config's `model`. |
 | `static` | A list that ships with rho, `models`, each a `model` (`{provider, model}`) and a `label`, and the `default` a new session opens on, first among them. The runtime may take models the list does not carry. Claude Code's: its own default, then its aliases. |
-| `last_seen` | The `models` the runtime's agent offered the last new session rho opened on it, each a `model` and the agent's `label` for it, the `default` that session opened on, and `seen_at`, Unix seconds. They may have changed since. Antigravity's, once a run on it or a full `rho/model/refresh` saw them. |
-| `unlisted` | The daemon does not know them before a session on the runtime runs, which opens on the runtime's own default. Antigravity's before the daemon saw any. |
+| `last_seen` | The `models` the runtime's agent offered the last new session rho opened on it, each a `model` and the agent's `label` for it, the `default` that session opened on, and `seen_at`, Unix seconds. They may have changed since. Antigravity's, once a run on it or a full `rho/model/refresh` saw them. Devin's, its `devin_version` values, once a run on it saw them: a refresh would open a Devin Cloud session, so none probes Devin. |
+| `unlisted` | The daemon does not know them before a session on the runtime runs, which opens on the runtime's own default. Antigravity's and Devin's before the daemon saw any. |
 
 A daemon from before 3.10 ignores `runtime` and opens the session on rho's loop, so a client checks that `rho/runtime/list` answers before offering another runtime. A client reads a `source` it does not know as `unlisted`. A picker grouped by runtime offers a runtime's models for a new session on it; to open on one other than the default, it sends the model as a setup `model` change once the session opened, which a session on another runtime than rho's takes only while it has `switch_model` ([what a session's runtime can do](#what-a-session-s-runtime-can-do)).
 

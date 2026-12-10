@@ -180,6 +180,7 @@ impl UncertainAttempt {
                 LeafExecution::Agent { resolved, .. } => match resolved.runtime {
                     AgentRuntime::ClaudeCli
                     | AgentRuntime::Antigravity
+                    | AgentRuntime::Devin
                     | AgentRuntime::RetiredCursor => reset(ResetReason::ForeignAgent),
                     // A session that cannot be reopened fails the continued
                     // attempt, as any other agent failure does.

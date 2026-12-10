@@ -61,7 +61,7 @@ const ALL: [SessionCapability; 16] = [
 /// `None` when it can. One row per runtime and capability, so a runtime
 /// that comes to do one changes its row alone.
 pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) -> Option<String> {
-    use AgentRuntime::{Antigravity, ClaudeCli, Rho};
+    use AgentRuntime::{Antigravity, ClaudeCli, Devin, Rho};
     use SessionCapability as Can;
     let SessionEngine { runtime, adapter } = engine;
     let agent = runtime.display_name();
@@ -69,57 +69,57 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
         // Rho's loop hands a session off to an agent of another runtime
         // (`runtime_switch.rs`); no agent hands one back yet.
         (Rho, _) => return None,
-        (ClaudeCli | Antigravity, Can::SwitchRuntime) => {
+        (ClaudeCli | Antigravity | Devin, Can::SwitchRuntime) => {
             format!("{agent} can't hand the session to another runtime yet")
         }
-        (ClaudeCli | Antigravity, Can::Rewind) => {
+        (ClaudeCli | Antigravity | Devin, Can::Rewind) => {
             format!("{agent} keeps this conversation, so rho can't rewind it or show its tree")
         }
-        (ClaudeCli | Antigravity, Can::Fork) => {
+        (ClaudeCli | Antigravity | Devin, Can::Fork) => {
             format!("{agent} keeps this conversation, so rho can't fork it from an earlier message")
         }
-        (ClaudeCli | Antigravity, Can::SideChat) => {
+        (ClaudeCli | Antigravity | Devin, Can::SideChat) => {
             format!("{agent} keeps this conversation, so rho can't open a side chat on it")
         }
-        (ClaudeCli | Antigravity, Can::Compact) => format!("{agent} compacts its own context"),
-        (ClaudeCli | Antigravity, Can::Attachments)
+        (ClaudeCli | Antigravity | Devin, Can::Compact) => format!("{agent} compacts its own context"),
+        (ClaudeCli | Antigravity | Devin, Can::Attachments)
             if adapter.is_some_and(|adapter| !adapter.images) =>
         {
             format!("{agent}'s ACP adapter takes no images: its initialize does not advertise them")
         }
         // SwitchModel and PermissionMode apply from the next turn, whose
         // process starts on them; Attachments travel as ACP image content blocks.
-        (ClaudeCli | Antigravity, Can::SwitchModel | Can::PermissionMode | Can::Attachments) => {
+        (ClaudeCli | Antigravity | Devin, Can::SwitchModel | Can::PermissionMode | Can::Attachments) => {
             return None
         }
-        (ClaudeCli | Antigravity, Can::ModelSettings) => {
+        (ClaudeCli | Antigravity | Devin, Can::ModelSettings) => {
             format!("{agent} sets its model's reasoning itself")
         }
-        (ClaudeCli | Antigravity, Can::AddDirectory) => {
+        (ClaudeCli | Antigravity | Devin, Can::AddDirectory) => {
             format!("{agent} reaches only the directories it opened with")
         }
-        (ClaudeCli | Antigravity, Can::AddContext) => {
+        (ClaudeCli | Antigravity | Devin, Can::AddContext) => {
             format!("{agent} reads only what its prompts say")
         }
-        (ClaudeCli | Antigravity, Can::Delegation) => {
+        (ClaudeCli | Antigravity | Devin, Can::Delegation) => {
             format!("{agent} can't start rho's subagents or sessions")
         }
-        (ClaudeCli | Antigravity, Can::McpReload) => format!("{agent} runs its own MCP servers"),
-        (ClaudeCli | Antigravity, Can::Hooks) => format!("rho's hooks don't run inside {agent}"),
-        (ClaudeCli | Antigravity, Can::ContextReports) => {
+        (ClaudeCli | Antigravity | Devin, Can::McpReload) => format!("{agent} runs its own MCP servers"),
+        (ClaudeCli | Antigravity | Devin, Can::Hooks) => format!("rho's hooks don't run inside {agent}"),
+        (ClaudeCli | Antigravity | Devin, Can::ContextReports) => {
             format!("{agent} keeps its own context, which rho can't report on")
         }
         // A steer goes into the turn as another prompt, which ACP v2 takes.
-        (ClaudeCli | Antigravity, Can::Steer)
+        (ClaudeCli | Antigravity | Devin, Can::Steer)
             if adapter.is_some_and(|adapter| adapter.protocol == AcpProtocol::V2) =>
         {
             return None
         }
-        (ClaudeCli | Antigravity, Can::Steer) => format!(
+        (ClaudeCli | Antigravity | Devin, Can::Steer) => format!(
             "{agent} takes a message mid-turn only over ACP v2, which its adapter has not been seen to speak"
         ),
         // `Unknown`, which this daemon never asks about.
-        (ClaudeCli | Antigravity, _) => format!("{agent} can't do that"),
+        (ClaudeCli | Antigravity | Devin, _) => format!("{agent} can't do that"),
     };
     Some(reason)
 }

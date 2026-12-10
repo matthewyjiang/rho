@@ -197,7 +197,7 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
 
     /// Keeps the models agy offered, for `rho/runtime/list`.
     fn config_seen(&self, options: &[SessionConfigOption]) {
-        models::record(options);
+        models::CACHE.record(options);
     }
 
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {

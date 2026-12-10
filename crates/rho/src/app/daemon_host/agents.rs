@@ -220,10 +220,13 @@ impl Found {
             ))
         });
         let tools = match &definition.runtime {
+            // Devin runs every tool of its own, which its definition does
+            // not list.
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::All,
                 ..
-            } => AgentTools::All,
+            }
+            | AgentRuntimeSpec::Devin(_) => AgentTools::All,
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(_),
                 ..
@@ -235,7 +238,9 @@ impl Found {
         };
         let inherits_claude_config = match &definition.runtime {
             AgentRuntimeSpec::ClaudeCli(config) => config.inherit_claude_config,
-            AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::Antigravity(_) => false,
+            AgentRuntimeSpec::Rho { .. }
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_) => false,
         };
         let path = entry.metadata.path.clone();
         AgentInfo::new(

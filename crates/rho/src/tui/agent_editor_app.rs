@@ -371,7 +371,7 @@ impl App {
             }
             // The server advertises models only after `session/new`, so
             // there is no list to pick from before a run.
-            AgentRuntime::Antigravity => {
+            AgentRuntime::Antigravity | AgentRuntime::Devin => {
                 self.open_agent_text_input(AgentField::Model, draft.model_text());
                 return;
             }

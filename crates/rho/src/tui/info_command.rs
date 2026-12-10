@@ -81,7 +81,7 @@ pub(super) struct RuntimeInfo {
     /// Session tree is read off the open path so a large file cannot delay the overlay.
     tree_loading: bool,
     /// Probed auth summaries for runtimes outside provider credentials
-    /// (Claude, Antigravity).
+    /// (Claude, Antigravity, Devin).
     external_runtimes: Vec<String>,
     /// Non-main spend for this conversation.
     extra: super::types::ExtraCosts,
@@ -211,19 +211,21 @@ impl App {
     }
 }
 
-/// Placeholder rows painted before the Claude and Antigravity
+/// Placeholder rows painted before the Claude, Antigravity and Devin
 /// probes return.
 pub(super) fn checking_external_runtimes() -> Vec<String> {
     vec![
         "claude code: checking…".into(),
         format!("{}: checking…", AgentRuntime::Antigravity.as_str()),
+        format!("{}: checking…", AgentRuntime::Devin.as_str()),
     ]
 }
 
 pub(super) async fn load_external_runtimes() -> Vec<String> {
-    let (claude, antigravity) = tokio::join!(
+    let (claude, antigravity, devin) = tokio::join!(
         auth::probe_snapshot(),
         crate::antigravity_runtime::auth::query(),
+        crate::devin_runtime::auth::query(),
     );
     vec![
         claude.auth_description(),
@@ -233,6 +235,10 @@ pub(super) async fn load_external_runtimes() -> Vec<String> {
                 AgentRuntime::Antigravity.as_str(),
                 status.description()
             ),
+            Err(error) => error.to_string(),
+        },
+        match devin {
+            Ok(status) => format!("{}: {}", AgentRuntime::Devin.as_str(), status.description()),
             Err(error) => error.to_string(),
         },
     ]

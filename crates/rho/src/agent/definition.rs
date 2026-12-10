@@ -276,6 +276,8 @@ pub enum ToolPolicy {
 /// tool vocabulary. `ClaudeCli` delegates the loop to Claude Code over
 /// `claude-agent-acp` and uses Claude Code tool names. `Antigravity` delegates
 /// the loop to `agy acp` and uses the closed Antigravity tool vocabulary.
+/// `Devin` delegates the loop to Devin Cloud over `devin acp --cloud`, whose
+/// agent runs every tool on its own VM.
 #[derive(
     Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]
@@ -285,11 +287,12 @@ pub enum AgentRuntime {
     Rho,
     ClaudeCli,
     Antigravity,
+    Devin,
 }
 
 impl AgentRuntime {
     /// Every runtime, rho's first.
-    pub const ALL: [Self; 3] = [Self::Rho, Self::ClaudeCli, Self::Antigravity];
+    pub const ALL: [Self; 4] = [Self::Rho, Self::ClaudeCli, Self::Antigravity, Self::Devin];
 
     /// The built-in agent a daemon session on this runtime runs as, whose
     /// id is the runtime's name: `None` for rho, whose sessions run as any
@@ -299,7 +302,7 @@ impl AgentRuntime {
     pub fn session_agent(self) -> Option<&'static str> {
         match self {
             Self::Rho => None,
-            Self::ClaudeCli | Self::Antigravity => Some(self.as_str()),
+            Self::ClaudeCli | Self::Antigravity | Self::Devin => Some(self.as_str()),
         }
     }
 
@@ -311,6 +314,7 @@ impl AgentRuntime {
             Self::Rho => None,
             Self::ClaudeCli => Some(crate::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL),
             Self::Antigravity => Some(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME),
+            Self::Devin => Some(crate::devin_runtime::DEVIN_LABEL_NAME),
         }
     }
 
@@ -320,6 +324,7 @@ impl AgentRuntime {
             Self::Rho => "Rho",
             Self::ClaudeCli => "Claude Code",
             Self::Antigravity => "Antigravity",
+            Self::Devin => "Devin",
         }
     }
 
@@ -328,6 +333,7 @@ impl AgentRuntime {
             Self::Rho => "rho",
             Self::ClaudeCli => "claude-cli",
             Self::Antigravity => "antigravity",
+            Self::Devin => "devin",
         }
     }
 
@@ -338,7 +344,7 @@ impl AgentRuntime {
     pub fn is_external_cli(self) -> bool {
         match self {
             Self::Rho => false,
-            Self::ClaudeCli | Self::Antigravity => true,
+            Self::ClaudeCli | Self::Antigravity | Self::Devin => true,
         }
     }
 }
@@ -357,6 +363,7 @@ impl FromStr for AgentRuntime {
             "rho" => Ok(Self::Rho),
             "claude-cli" => Ok(Self::ClaudeCli),
             "antigravity" => Ok(Self::Antigravity),
+            "devin" => Ok(Self::Devin),
             REMOVED_CURSOR_RUNTIME => Err(AgentRuntimeError::Removed {
                 value: value.to_string(),
             }),
@@ -374,7 +381,7 @@ const REMOVED_CURSOR_RUNTIME: &str = "cursor";
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum AgentRuntimeError {
-    #[error("unknown runtime '{value}'; expected rho, claude-cli, or antigravity")]
+    #[error("unknown runtime '{value}'; expected rho, claude-cli, antigravity, or devin")]
     Unknown { value: String },
     #[error("runtime '{value}' was removed in rho 3.10; use claude-cli or antigravity")]
     Removed { value: String },
@@ -439,6 +446,17 @@ pub struct AntigravityAgentConfig {
     pub model: Option<String>,
 }
 
+/// Settings that only the Devin runtime understands.
+///
+/// Devin's agent runs every tool on its own cloud VM, which Rho cannot
+/// fence, so a definition names no tools.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DevinAgentConfig {
+    /// Session `devin_version` config option value. `None` keeps Devin's
+    /// default.
+    pub model: Option<String>,
+}
+
 /// The runtime together with the settings only that runtime understands.
 ///
 /// One value carries the whole runtime axis, so a definition cannot pair one
@@ -452,6 +470,7 @@ pub enum AgentRuntimeSpec {
     },
     ClaudeCli(ClaudeAgentConfig),
     Antigravity(AntigravityAgentConfig),
+    Devin(DevinAgentConfig),
 }
 
 impl Default for AgentRuntimeSpec {
@@ -470,11 +489,12 @@ impl AgentRuntimeSpec {
             Self::Rho { .. } => AgentRuntime::Rho,
             Self::ClaudeCli(_) => AgentRuntime::ClaudeCli,
             Self::Antigravity(_) => AgentRuntime::Antigravity,
+            Self::Devin(_) => AgentRuntime::Devin,
         }
     }
 
     /// Pass-through model for external runtimes: the session `model` option
-    /// for Claude Code and Antigravity.
+    /// for Claude Code and Antigravity, `devin_version` for Devin.
     ///
     /// `Some` for every external runtime (inner `None` keeps its default).
     /// `None` for Rho, which uses [`ModelPolicy`] instead.
@@ -482,6 +502,7 @@ impl AgentRuntimeSpec {
         match self {
             Self::ClaudeCli(config) => Some(&config.model),
             Self::Antigravity(config) => Some(&config.model),
+            Self::Devin(config) => Some(&config.model),
             Self::Rho { .. } => None,
         }
     }
@@ -491,6 +512,7 @@ impl AgentRuntimeSpec {
         match self {
             Self::ClaudeCli(config) => Some(&mut config.model),
             Self::Antigravity(config) => Some(&mut config.model),
+            Self::Devin(config) => Some(&mut config.model),
             Self::Rho { .. } => None,
         }
     }
@@ -587,7 +609,9 @@ impl AgentDefinition {
             Some(model) => Cow::Owned(pass_through_model_policy(model.as_deref())),
             None => match &self.runtime {
                 AgentRuntimeSpec::Rho { model, .. } => Cow::Borrowed(model),
-                AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+                AgentRuntimeSpec::ClaudeCli(_)
+                | AgentRuntimeSpec::Antigravity(_)
+                | AgentRuntimeSpec::Devin(_) => {
                     unreachable!("external CLI runtimes expose a pass-through model")
                 }
             },
@@ -599,7 +623,7 @@ impl AgentDefinition {
         match &self.runtime {
             AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning,
             AgentRuntimeSpec::ClaudeCli(config) => config.reasoning,
-            AgentRuntimeSpec::Antigravity(_) => None,
+            AgentRuntimeSpec::Antigravity(_) | AgentRuntimeSpec::Devin(_) => None,
         }
     }
 
@@ -634,7 +658,13 @@ impl AgentDefinition {
             ) => Some(self.hash_semantic(FingerprintEncoding::LegacyV1 { tools })),
             (AgentRuntimeSpec::Rho { .. }, StarterHears::Reports, _)
             | (AgentRuntimeSpec::Rho { .. }, _, SessionModel::Starter)
-            | (AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_), _, _) => None,
+            | (
+                AgentRuntimeSpec::ClaudeCli(_)
+                | AgentRuntimeSpec::Antigravity(_)
+                | AgentRuntimeSpec::Devin(_),
+                _,
+                _,
+            ) => None,
         }
     }
 
@@ -706,6 +736,8 @@ impl AgentDefinition {
                             hash_field(&mut hash, tool.as_name().as_bytes());
                         }
                     }
+                    // Devin's own, which a definition does not list.
+                    AgentRuntimeSpec::Devin(_) => hash_field(&mut hash, b"tools:devin"),
                 }
             }
             FingerprintEncoding::LegacyV1 { tools } => match tools {

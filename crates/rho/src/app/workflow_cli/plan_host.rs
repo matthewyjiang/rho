@@ -293,6 +293,9 @@ fn resolve_agent(
         }
         | BoundRuntime::Antigravity {
             permission_mode, ..
+        }
+        | BoundRuntime::Devin {
+            permission_mode, ..
         } => permission_mode.to_string(),
     };
     let common = ResolvedAgent {
@@ -302,6 +305,7 @@ fn resolve_agent(
             BoundRuntime::Rho { .. } => crate::workflow::AgentRuntime::Rho,
             BoundRuntime::ClaudeCli { .. } => crate::workflow::AgentRuntime::ClaudeCli,
             BoundRuntime::Antigravity { .. } => crate::workflow::AgentRuntime::Antigravity,
+            BoundRuntime::Devin { .. } => crate::workflow::AgentRuntime::Devin,
         },
         source_origin,
         // Workflow-local agents ship with the workflow source the user planned.
@@ -388,6 +392,26 @@ fn resolve_agent(
                 // run's own agent flags); recorded so the plan shows what will
                 // run.
                 arguments: crate::antigravity_runtime::executable::SERVER_ARGS
+                    .iter()
+                    .map(|arg| (*arg).to_owned())
+                    .collect(),
+                ..common
+            }
+        }
+        BoundRuntime::Devin {
+            model,
+            permission_mode,
+        } => {
+            let (executable, executable_identity) =
+                host.resolve_executable(crate::devin_runtime::executable::DEVIN_PROGRAM)?;
+            crate::devin_runtime::fence::admit(*permission_mode)?;
+            ResolvedAgent {
+                model: model.clone(),
+                executable: Some(crate::paths::display(&executable)),
+                executable_identity: Some(executable_identity),
+                // Unused at launch (the policy rebuilds argv); recorded so
+                // the plan shows what will run.
+                arguments: crate::devin_runtime::executable::SERVER_ARGS
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),

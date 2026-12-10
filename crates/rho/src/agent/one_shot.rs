@@ -252,7 +252,9 @@ fn validate_definition(definition: &AgentDefinition) -> anyhow::Result<()> {
                 definition.id
             );
         }
-        AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+        AgentRuntimeSpec::ClaudeCli(_)
+        | AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_) => {
             unreachable!("external CLI runtimes are rejected above")
         }
     }

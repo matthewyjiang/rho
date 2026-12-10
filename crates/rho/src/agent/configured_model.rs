@@ -68,7 +68,9 @@ pub(crate) fn configured_model(
     };
     match &definition.runtime {
         AgentRuntimeSpec::Rho { .. } => {}
-        AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+        AgentRuntimeSpec::ClaudeCli(_)
+        | AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_) => {
             return Err(ConfiguredModelError::ExternalRuntime {
                 id: id.clone(),
                 runtime: definition.runtime.runtime().to_string(),

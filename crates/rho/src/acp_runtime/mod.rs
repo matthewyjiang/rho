@@ -17,6 +17,7 @@ pub(crate) mod permission;
 pub(crate) mod person;
 pub(crate) mod policy;
 pub(crate) mod runtime_children;
+pub(crate) mod seen_models;
 mod session;
 mod steering;
 mod transport;

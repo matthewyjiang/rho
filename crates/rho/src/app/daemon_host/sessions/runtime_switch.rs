@@ -95,6 +95,14 @@ impl Sessions {
                 format!("could not switch to {}: {why}", to.display_name()),
             )
         };
+        // Devin Cloud cannot see the session's workspace, so a handoff to
+        // it needs what a new session on it does first.
+        if to == AgentRuntime::Devin {
+            return Err(could_not(
+                ErrorCode::InvalidParams,
+                "a session can't hand off to Devin yet; start a new session on it",
+            ));
+        }
         // As `rho/session/new` refuses an agent session, from the
         // environment the reopen opens it in.
         if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {

@@ -58,6 +58,11 @@ mod acp_sessions;
 #[path = "support/daemon_acp_steer.rs"]
 mod acp_steer;
 
+// Unix: its `devin` is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_devin_sessions.rs"]
+mod devin_sessions;
+
 // Unix: the agent it hands off to is a shell shim that execs the scripted
 // ACP agent.
 #[cfg(unix)]

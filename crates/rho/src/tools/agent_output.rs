@@ -277,12 +277,13 @@ fn run_model_line(status: &crate::subagent::RunStatus) -> Option<String> {
 fn push_cli_metadata(lines: &mut Vec<String>, snapshot: &SubagentSnapshot) {
     use crate::{
         agent::AgentRuntime, antigravity_runtime::ANTIGRAVITY_LABEL,
-        claude_runtime::session::CLAUDE_LABEL, session::SessionPersistence,
-        subagent::RecordedRuntime,
+        claude_runtime::session::CLAUDE_LABEL, devin_runtime::DEVIN_LABEL,
+        session::SessionPersistence, subagent::RecordedRuntime,
     };
 
     let label = match snapshot.status.runtime {
         Some(RecordedRuntime::Known(AgentRuntime::Antigravity)) => ANTIGRAVITY_LABEL,
+        Some(RecordedRuntime::Known(AgentRuntime::Devin)) => DEVIN_LABEL,
         Some(RecordedRuntime::Known(AgentRuntime::ClaudeCli | AgentRuntime::Rho)) | None => {
             CLAUDE_LABEL
         }
