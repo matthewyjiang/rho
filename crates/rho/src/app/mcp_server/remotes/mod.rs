@@ -23,6 +23,9 @@
 //! one, which this machine's daemon reaches (`docs/mesh.md`); a call naming
 //! both is refused. A forwarded call names no linked machine either: the
 //! remote serves it on its own sessions alone.
+//!
+//! Remotes are deprecated: linked machines replace them, and `rho mcp
+//! remote` and `rho mcp serve` say so on stderr (`app::mcp_cli_remote`).
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},

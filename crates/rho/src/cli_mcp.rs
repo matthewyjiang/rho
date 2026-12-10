@@ -36,8 +36,8 @@ pub enum McpCommand {
     /// needs a bearer token from `rho mcp token rotate`, and the server can
     /// POST watched sessions' news to webhooks from `rho mcp webhook add`.
     /// Every tool reaches the machines linked with this one (`rho machines
-    /// link`) too: name one with `machine`, or a session as
-    /// `<machine>:<id>`. Remotes from `rho mcp remote add`, which add
+    /// link`) too: `new` and `list` name one with `machine`, and the other
+    /// tools a session as `<machine>:<id>`. Remotes from `rho mcp remote add`, which add
     /// `server` to every tool, still work but are deprecated. No tool
     /// answers a session's approvals or plan approvals: those wait for a
     /// person.

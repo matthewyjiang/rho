@@ -334,7 +334,7 @@ The servers write this in `mcp-serve/` in the rho home (`~/.rho` by default): a 
 
 ## Several machines
 
-One `rho mcp serve` drives the sessions of several machines: its own and every machine its own is [linked](/mesh) with ([Linked machines](#linked-machines)).
+One `rho mcp serve` drives the sessions of several machines: its own and every machine its own is linked with.
 
 [Remotes](#remotes), where the server sends calls on to each other machine's own `rho mcp serve --http`, still work but are deprecated. They go away in the next major release, with the `server` argument. [From remotes to linked machines](#from-remotes-to-linked-machines) moves a setup over one step at a time.
 
@@ -392,7 +392,7 @@ A [watch](#webhooks) follows another machine's session through `wait`, as it doe
 - If this machine's daemon isn't running, a call starts it. A watch never does: it tries again for an hour, then stops with an error until the server restarts or the session is watched again.
 - A token's `new` on a machine whose Rho predates this is refused, saying to update Rho there. `list`, `read` and `wait` still work.
 
-#### From remotes to linked machines
+### From remotes to linked machines
 
 A setup where a hub reaches other machines through [remotes](#remotes), each running its own `rho mcp serve --http`, moves to one server over links one step at a time. Every step has a check, and every step can be rolled back while the remotes still work. Below, the hub is the machine your MCP host connects to, and `far` is a machine it reaches as a remote; repeat the far-machine steps for each.
 
@@ -417,7 +417,7 @@ Things that change:
 
 ### Remotes (deprecated) {#remotes}
 
-Remotes are deprecated, and go away in the next major release with the `server` argument: [link the machines](#linked-machines) instead ([From remotes to linked machines](#from-remotes-to-linked-machines)). Until then they work as before. `rho mcp remote` says so on stderr each time it runs, and `rho mcp serve` once as it starts when it has remotes. A call with `server` works unchanged, and its result says nothing of it.
+Remotes are deprecated: [link the machines](#linked-machines) instead ([From remotes to linked machines](#from-remotes-to-linked-machines)). Until the next major release they work as before. `rho mcp remote` says so on stderr each time it runs, and `rho mcp serve` once as it starts when it has remotes. A call with `server` works unchanged, and its result says nothing of it.
 
 With remotes, one `rho mcp serve` drives the sessions of several machines as a hub. Add each other machine's [HTTP server](#over-http) as a remote, and every tool takes `server`, the machine to act on.
 
