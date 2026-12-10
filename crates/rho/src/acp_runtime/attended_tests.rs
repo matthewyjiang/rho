@@ -475,13 +475,16 @@ fn v2_idle_state() -> V2Step {
 // Owner: ACP v2 run boundary (questions after the turn).
 #[tokio::test(start_paused = true)]
 async fn a_v2_question_after_the_turn_reaches_the_person() {
-    let after_answer = |answered: bool| match answered {
-        true => vec![
-            V2Step::Running,
-            v2_message("Blue it is", None),
-            V2Step::Idle { stop_reason: None },
-        ],
-        false => vec![V2Step::Done],
+    let after_answer = |answered: bool| {
+        if answered {
+            vec![
+                V2Step::Running,
+                v2_message("Blue it is", None),
+                V2Step::Idle { stop_reason: None },
+            ]
+        } else {
+            vec![V2Step::Done]
+        }
     };
     // (attended, expected (answer, heard, replies, notices))
     let cases = [

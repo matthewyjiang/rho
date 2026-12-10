@@ -86,8 +86,7 @@ pub(crate) enum V2Step {
         stop_reason: Option<v2::StopReason>,
     },
     /// Signal readiness, await `session/cancel`, then report `idle` with
-    /// `cancelled`, which ends the turn's play unless steps follow, such
-    /// as the `idle` Devin reports after its `cancelled` one.
+    /// `cancelled`, which ends the turn: a prompt then plays the next one.
     Hang,
     /// Let `millis` of the agent's time pass, on tokio's clock, which a
     /// test pauses so the time passes at once.
@@ -397,10 +396,7 @@ async fn play_turn(
                 steering
                     .playing
                     .store(false, std::sync::atomic::Ordering::SeqCst);
-                cx.send_notification(idle(Some(v2::StopReason::Cancelled)))?;
-                if steps.is_empty() {
-                    return Ok(());
-                }
+                return cx.send_notification(idle(Some(v2::StopReason::Cancelled)));
             }
             V2Step::Permission { title, call } => {
                 let subject = call.map(|call| {

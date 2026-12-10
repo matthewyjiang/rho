@@ -443,13 +443,12 @@ async fn v2_cancel_stops_the_turn_and_permission_asks_are_declined() {
 }
 
 // Covers: an agent whose cancel ends the turn but not what it started, as
-// Devin's does, gets the turn its policy asks for once the cancelled turn
-// ended: the `idle` the agent reports after its `cancelled` one ends
-// nothing, the run ends with that turn, stopped, and what that turn says
-// is not the run's answer.
+// Devin's does, is sent the prompt its policy asks for once the cancelled
+// turn ended, and the run stops once the agent took it, keeping the
+// cancelled turn's reply.
 // Owner: ACP v2 run boundary (cancel cleanup).
-#[tokio::test]
-async fn v2_cancel_cleanup_turn_runs_before_the_run_stops() {
+#[tokio::test(start_paused = true)]
+async fn v2_cancel_cleanup_prompt_goes_before_the_run_stops() {
     let dir = tempfile::tempdir().unwrap();
     let request = request(dir.path(), None);
     let cancellation = request.cancellation.clone();
@@ -459,14 +458,8 @@ async fn v2_cancel_cleanup_turn_runs_before_the_run_stops() {
     let (fake, record, mut signals) = ScriptedAgent::new(v2_script(
         vec![],
         vec![
-            vec![
-                V2Step::Running,
-                text("sleeping"),
-                V2Step::Hang,
-                state(false, Some(v2::StopReason::EndTurn), &[]),
-                V2Step::Done,
-            ],
-            vec![V2Step::Running, text("stopped"), idle()],
+            vec![V2Step::Running, text("sleeping"), V2Step::Hang],
+            vec![V2Step::Done],
         ],
     ));
     tokio::time::timeout(TEST_BUDGET, async {

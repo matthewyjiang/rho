@@ -157,7 +157,7 @@ impl AcpAgentPolicy for DevinAcpPolicy {
 }
 
 /// The turn a run sends after cancelling one ([`AcpAgentPolicy::after_cancel`]).
-const CANCEL_CLEANUP_PROMPT: &str = "Rho cancelled your last turn. Stop every command and process that turn started, start nothing new, and reply in one line once they are stopped.";
+const CANCEL_CLEANUP_PROMPT: &str = "Rho cancelled your last turn. Stop every command and process that turn started, and start nothing new.";
 
 /// The `_meta` key that marks a message as Devin's question to the person.
 const USER_QUESTION_META: &str = "cognition.ai/userQuestion";

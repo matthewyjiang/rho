@@ -150,8 +150,9 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     }
     /// Protocol v2 only: the prompt of a turn sent after a turn Rho
     /// cancelled ended, for an agent whose `session/cancel` ends the turn
-    /// but not what the turn started. The run ends once that turn does.
-    /// `None` sends nothing.
+    /// but not what the turn started. The run ends once the agent took the
+    /// prompt, so the agent must run that turn without Rho's connection,
+    /// as a cloud agent does. `None` sends nothing.
     fn after_cancel(&self) -> Option<&'static str> {
         None
     }

@@ -26,6 +26,12 @@
 //! background work may still report ([`Background`]): the turns the agent
 //! starts on its own are the run's turns too, and the last one's reply is
 //! the run's answer. A parent message meanwhile goes as the next turn.
+//!
+//! Two agent policies keep the run past a turn's end. An agent that asks
+//! its question only after the turn that announced it went `idle` has the
+//! run wait for the question, and the turn its answer starts
+//! ([`Question`]). An agent whose cancel leaves the cancelled turn's work
+//! running is sent one more prompt to stop it ([`after_cancel`]).
 
 use super::{
     after_cancel,
@@ -197,7 +203,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 cancel_deadline = Some(tokio::time::Instant::now() + CANCEL_DRAIN_BUDGET);
                 if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
             }
-            _ = async { match cancel_deadline { Some(deadline) => tokio::time::sleep_until(deadline).await, None => std::future::pending().await } } => {
+            () = sleep_until(cancel_deadline) => {
                 // With no work running, no `idle` is owed (the SDK's
                 // `cancel_active_work`), so only work left running is news.
                 if working {
@@ -206,7 +212,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 steer.drop_undelivered(renderer, sink);
                 return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
             }
-            _ = async { match background.deadline() { Some(deadline) => tokio::time::sleep_until(deadline).await, None => std::future::pending().await } }, if background.keeping() && !cancelled_by_us => {
+            () = sleep_until(background.deadline()), if background.keeping() && !cancelled_by_us => {
                 if let Some(notice) = background.expired(tokio::time::Instant::now()) {
                     render(renderer, sink, AgentEvent::Notice(notice));
                 }
@@ -227,7 +233,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
             }
             // The question waited on did not come, or no turn followed its
             // answer: the run goes on as after any turn.
-            _ = async { match question.deadline() { Some(deadline) => tokio::time::sleep_until(deadline).await, None => std::future::pending().await } }, if pending_asks.is_empty() && !cancelled_by_us => {
+            () = sleep_until(question.deadline()), if pending_asks.is_empty() && !cancelled_by_us => {
                 render(renderer, sink, AgentEvent::Notice(question.expired()));
                 match after_turn(background_work, &mut background, inbox, &mut steer, renderer, sink) {
                     AfterIdle::Keep => {}
@@ -398,6 +404,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         background.prompted();
                         continue;
                     }
+                    // Reached only with no prompt of the run's unanswered:
+                    // a turn such a prompt still owes supersedes the
+                    // question, whose state that turn's `running` drops.
                     if question.turn_ended(tokio::time::Instant::now()) {
                         continue;
                     }
@@ -412,14 +421,13 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     continue;
                 }
                 // It was waiting for a turn that will not come.
+                let unanswered = usize::from(awaiting) + usize::from(matches!(steer, Steer::InFlight { .. }));
                 steer.drop_undelivered(renderer, sink);
                 if let Some(inbox) = inbox.as_ref() { inbox.seal(); }
-                let cleanup = policy.lock().expect("ACP policy").after_cancel().filter(|_| cancelled_by_us);
-                if let Some(cleanup) = cleanup {
-                    // The cancel settles what the agent asked the person.
-                    while let Some(settled) = pending_asks.next().await { settle(settled, policy, &mut rejected)?; }
-                    render(renderer, sink, AgentEvent::Notice(after_cancel::CLEANING_UP.into()));
-                    if let Some(notice) = after_cancel::clean_up(session, cleanup, updates, asks_rx, &deciders, cancellation, &mut rejected).await? {
+                if cancelled_by_us {
+                    let cleanup = policy.lock().expect("ACP policy").after_cancel();
+                    if let Some(prompt) = cleanup {
+                        let notice = after_cancel::clean_up(session, prompt, updates, unanswered).await?;
                         render(renderer, sink, AgentEvent::Notice(notice));
                     }
                 }
@@ -467,6 +475,14 @@ fn after_idle(
     match finish(inbox, steer, renderer, sink) {
         Some(text) => AfterIdle::Next(text),
         None => AfterIdle::End,
+    }
+}
+
+/// Sleeps until `deadline`, or forever without one.
+async fn sleep_until(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }
 
