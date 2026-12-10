@@ -186,7 +186,7 @@ impl SessionControl {
                         let workspace = &params.workspace;
                         if !crate::paths::is_plain_absolute(workspace) {
                             return Err(ControlError::Invalid(format!(
-                                "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `.` or `..`",
+                                "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
                                 workspace.display()
                             )));
                         }

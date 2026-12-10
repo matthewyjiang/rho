@@ -182,6 +182,26 @@ struct Peers {
     loaded: u64,
 }
 
+impl Peers {
+    /// See [`Links::lookup`].
+    fn lookup(&self, machine: &str) -> Result<Option<DaemonIdentity>, LinkUnavailable> {
+        let by_id = DaemonId::new(machine)
+            .ok()
+            .and_then(|id| self.by_id.get(&id));
+        let found = by_id
+            .or_else(|| {
+                self.by_id
+                    .values()
+                    .find(|peer| peer.identity.name == machine)
+            })
+            .map(|peer| peer.identity.clone());
+        match found {
+            None if self.loaded == 0 => Err(LinkUnavailable::NotReadYet),
+            found => Ok(found),
+        }
+    }
+}
+
 /// One linked machine, as the supervisor keeps it.
 struct Peer {
     /// Its daemon's id, with what this machine calls it.
@@ -391,28 +411,19 @@ impl Links {
         }
     }
 
-    /// Whether the supervisor has read the links once since it started,
-    /// so a machine [`Self::find`] does not find is linked no more.
-    pub(crate) fn have_read(&self) -> bool {
-        self.peers().loaded > 0
-    }
-
     /// The linked machine `machine` names: by its daemon's id, or by what
     /// this machine calls it. `None` while the supervisor keeps no such
-    /// link, as before it first read the links ([`Self::have_read`]).
+    /// link.
     pub(crate) fn find(&self, machine: &str) -> Option<DaemonIdentity> {
-        let peers = self.peers();
-        let by_id = DaemonId::new(machine)
-            .ok()
-            .and_then(|id| peers.by_id.get(&id));
-        by_id
-            .or_else(|| {
-                peers
-                    .by_id
-                    .values()
-                    .find(|peer| peer.identity.name == machine)
-            })
-            .map(|peer| peer.identity.clone())
+        self.lookup(machine).ok().flatten()
+    }
+
+    /// [`Self::find`], telling apart a machine linked no more from one
+    /// this daemon cannot know of yet, before it first read the links
+    /// ([`LinkUnavailable::NotReadYet`]): one look, so a read between the
+    /// two cannot pass for the other.
+    pub(crate) fn lookup(&self, machine: &str) -> Result<Option<DaemonIdentity>, LinkUnavailable> {
+        self.peers().lookup(machine)
     }
 
     /// Every linked machine the supervisor keeps, by name.

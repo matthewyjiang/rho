@@ -69,7 +69,10 @@ impl Access {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Workspaces {
     Any,
-    /// These directories and everything under them, as canonical paths.
+    /// These directories and everything under them, as canonical paths,
+    /// or, for a linked machine's, as named for it (`rho mcp token rotate
+    /// --machine NAME:PATH`), which that machine holds its resolved
+    /// workspaces to.
     Only(Vec<PathBuf>),
 }
 

@@ -5,7 +5,7 @@ use rho_protocol::{AwayReason, DaemonId};
 
 use super::{
     super::dial_budget::{DialStop, Stalled},
-    replaces, DialFailed, Down,
+    replaces, DialFailed, Down, LinkUnavailable, Peers,
 };
 
 const LOWER: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
@@ -118,4 +118,22 @@ fn a_failed_dial_keeps_what_was_known_of_the_machine() {
     for (was, failed, expected) in cases {
         assert_eq!(was.after(&failed, NOW), expected, "{was:?} then {failed}");
     }
+}
+
+// Covers: before the supervisor first read the links, a machine it keeps
+// no link of may yet be linked (`NotReadYet`, which passes); once it read
+// them, it is linked no more.
+// Owner: mesh::supervisor (`Links::lookup`).
+#[test]
+fn a_machine_not_found_before_the_first_read_may_yet_be_linked() {
+    let unread = Peers::default();
+    let read = Peers {
+        loaded: 1,
+        ..Peers::default()
+    };
+
+    assert_eq!(
+        (unread.lookup("b"), read.lookup("b")),
+        (Err(LinkUnavailable::NotReadYet), Ok(None))
+    );
 }

@@ -377,9 +377,12 @@ impl SessionControl {
         // A link first: a linked machine may share this one's name, and
         // results name its sessions by its link's. A caller learns nothing
         // of a machine its grant does not reach.
+        // Until the links are read no name is settled: a linked machine
+        // may share this one's, or be the one a token names by its id.
         let found = reach
             .links
-            .find(machine)
+            .lookup(machine)
+            .map_err(MachineError::from)?
             .filter(|peer| caller.grant.names(peer));
         let Some(peer) = found else {
             if machine == this.name {
@@ -387,11 +390,6 @@ impl SessionControl {
             }
             if let Some(refused) = caller.grant.unnamed(machine) {
                 return Err(refused.into());
-            }
-            // Not a machine this one no longer links, which lasts, until
-            // the links are read.
-            if !reach.links.have_read() {
-                return Err(MachineError::from(LinkUnavailable::NotReadYet).into());
             }
             return Err(MachineError::Unknown {
                 machine: machine.to_owned(),

@@ -134,8 +134,8 @@ fn a_grant_reaches_the_machines_its_reach_names() {
 // reach, and a machine that unlinked this one included, is a
 // `machine_refused` failure, which front ends never retry; a machine slow
 // to answer, asleep, whose link dropped mid-call, or not yet known as this
-// daemon starts and reads its links, is `machine_unavailable`, and a session another call reads over the link
-// `busy`, which pass.
+// daemon starts and reads its links, is `machine_unavailable`, and a
+// session another call reads over the link `busy`, which pass.
 // Owner: session control's failure kinds (`rho/session_control/act`).
 #[test]
 fn a_machine_refusal_is_told_apart_from_one_that_passes() {

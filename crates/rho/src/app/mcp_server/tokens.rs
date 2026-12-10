@@ -105,7 +105,7 @@ impl std::str::FromStr for MachineArgument {
                     Ok(path)
                 } else {
                     Err(format!(
-                        "folder {folder:?} on {machine} is not a plain absolute path: name it from the root, with no `.` or `..`, as this machine writes paths, or give the machine alone to reach every folder there"
+                        "folder {folder:?} on {machine} is not a plain absolute path: name it from the root, with no `..`, as this machine writes paths, or give the machine alone to reach every folder there"
                     ))
                 }
             })

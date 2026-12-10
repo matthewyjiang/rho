@@ -228,7 +228,7 @@ fn a_machine_argument_names_a_machine_and_a_plain_absolute_folder_on_it() {
     };
     let home = folder("home");
     let refused = |folder: &str| {
-        format!("folder {folder:?} on ws is not a plain absolute path: name it from the root, with no `.` or `..`, as this machine writes paths, or give the machine alone to reach every folder there")
+        format!("folder {folder:?} on ws is not a plain absolute path: name it from the root, with no `..`, as this machine writes paths, or give the machine alone to reach every folder there")
     };
 
     assert_eq!(
@@ -242,7 +242,7 @@ fn a_machine_argument_names_a_machine_and_a_plain_absolute_folder_on_it() {
         [
             Ok(("ws".to_owned(), None)),
             Ok(("ws".to_owned(), Some(PathBuf::from(&home)))),
-            Err(format!("\":{home}\" names no machine: give a linked machine's name, as `rho machines list` shows it, then `:` and a folder on it, if any")),
+            Err(format!("{:?} names no machine: give a linked machine's name, as `rho machines list` shows it, then `:` and a folder on it, if any", format!(":{home}"))),
             Err(refused("home/me")),
             Err(refused(&format!("{home}/../etc"))),
         ]
