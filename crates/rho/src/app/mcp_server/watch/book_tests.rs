@@ -117,9 +117,9 @@ fn the_budget_counts_watches_and_held_slots_but_not_renewals() {
     );
 }
 
-// Covers: a restart resumes every saved watch with its stalled error
-// cleared, each as its own generation, and records the server's limit for
-// `rho mcp webhook list`.
+// Covers: a restart resumes every saved watch with its stalled error, and
+// why it waited for its session's machine, cleared, each as its own
+// generation, and records the server's limit for `rho mcp webhook list`.
 // Owner: webhook watch resume.
 #[test]
 fn resuming_clears_stalled_errors_and_starts_every_watch() {
@@ -127,7 +127,10 @@ fn resuming_clears_stalled_errors_and_starts_every_watch() {
         50,
         vec![
             row("bot", "s1", Some("the rho daemon stopped")),
-            row("bot", "s2", None),
+            WatchRecord {
+                waiting: Some("b is asleep".to_owned()),
+                ..row("bot", "s2", None)
+            },
         ],
     );
     let generations: Vec<(Key, u64)> = starts

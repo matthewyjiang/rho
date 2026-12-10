@@ -292,6 +292,10 @@ pub(crate) enum LinkUnavailable {
     NeedsUpdate { machine: String, version: String },
     #[error("{machine} unlinked this machine (refused since {})", moment(*.since))]
     Unlinked { machine: String, since: u64 },
+    /// This daemon has not read its links since it started, so it cannot
+    /// tell whether a machine is linked with it.
+    #[error("this machine's rho has not read its links since it started; try again in a moment")]
+    NotReadYet,
 }
 
 /// Unix seconds `since`, for a person.
@@ -422,9 +426,15 @@ impl Links {
         }
     }
 
+    /// Whether the supervisor has read the links once since it started,
+    /// so a machine [`Self::find`] does not find is linked no more.
+    pub(crate) fn have_read(&self) -> bool {
+        self.peers().loaded > 0
+    }
+
     /// The linked machine `machine` names: by its daemon's id, or by what
     /// this machine calls it. `None` while the supervisor keeps no such
-    /// link, as before it first read the links.
+    /// link, as before it first read the links ([`Self::have_read`]).
     pub(crate) fn find(&self, machine: &str) -> Option<DaemonIdentity> {
         let peers = self.peers();
         let by_id = DaemonId::new(machine)

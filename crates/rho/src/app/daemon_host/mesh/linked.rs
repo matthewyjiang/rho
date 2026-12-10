@@ -171,15 +171,25 @@ impl LinkedService for Mesh {
         // Opened where it was checked.
         params.cwd = Workspace::parse("cwd", &params.cwd)?.path().to_path_buf();
         limit.reach(&params.cwd)?;
-        // And in the folders its caller may reach here, as that machine
-        // holds it to them first, with paths it could not resolve: an MCP
-        // server token's `--machine NAME:PATH`.
+        // And in the folders its caller may reach here, which that machine
+        // names as this one's paths without resolving them: an MCP server
+        // token's `--machine NAME:PATH`. Held as named, not resolved, since
+        // that machine holds every later call on the session to them so,
+        // against the workspace this one resolved.
         if let Some(asked) = &params.grant {
-            if !resolved(asked.workspaces.clone().into()).allows(&params.cwd) {
-                return Err(limit.refused(format!(
-                    "{} is outside the folders its caller may reach here",
-                    params.cwd.display()
-                )));
+            let folders = Workspaces::from(asked.workspaces.clone());
+            if let Workspaces::Only(roots) = &folders {
+                if !folders.allows(&params.cwd) {
+                    return Err(limit.refused(format!(
+                        "{} is outside the folders its caller may reach here ({}), as this machine resolves its paths; name them as it resolves them",
+                        params.cwd.display(),
+                        roots
+                            .iter()
+                            .map(|root| root.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                }
             }
         }
         for folder in &params.setup.additional_directories {
@@ -311,20 +321,6 @@ fn peers_machine(
         })?;
     }
     Ok(starter)
-}
-
-/// `folders`, which a linked machine names as this machine's paths, each
-/// resolved through symlinks where it resolves, as session workspaces are.
-fn resolved(folders: Workspaces) -> Workspaces {
-    match folders {
-        Workspaces::Any => Workspaces::Any,
-        Workspaces::Only(roots) => Workspaces::Only(
-            roots
-                .into_iter()
-                .map(|root| crate::paths::canonicalize(&root).unwrap_or(root))
-                .collect(),
-        ),
-    }
 }
 
 /// The grant a linked machine's call names, or none, held to `limit`'s.

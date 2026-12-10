@@ -107,6 +107,17 @@ pub(crate) fn is_plain_windows_name(name: &OsStr) -> bool {
     !device && !name.ends_with(['.', ' '])
 }
 
+/// Whether `path` is absolute and names no `..` or `.`, so it reads as
+/// the one folder it names on another machine, which this one cannot
+/// resolve: one stepping up would read as under a folder it leaves. It is
+/// read with this machine's path rules, as session control checks it.
+pub(crate) fn is_plain_absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+}
+
 /// Whether `path` is `root` or a path beneath it, whichever way each is
 /// written. See [`same`].
 pub(crate) fn is_within(path: &Path, root: &Path) -> bool {

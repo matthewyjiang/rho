@@ -208,17 +208,25 @@ impl ControlError {
                 | MachineError::Origin { .. }
                 | MachineError::Folders { .. }
                 | MachineError::Token { .. }
-                | MachineError::NoStarter { .. }
-                // It stays so until a person links the machines again.
-                | MachineError::Unavailable(
-                    LinkUnavailable::Unlinked { .. } | LinkUnavailable::NotLinked(_),
-                ),
+                | MachineError::NoStarter { .. },
             ) => ControlFailureKind::MachineRefused,
-            Self::Machine(
-                MachineError::Unavailable(_)
-                | MachineError::TimedOut { .. }
-                | MachineError::Dropped { .. },
-            ) => ControlFailureKind::MachineUnavailable,
+            Self::Machine(MachineError::Unavailable(link)) => match link {
+                // It stays so until a person links the machines again.
+                LinkUnavailable::Unlinked { .. } | LinkUnavailable::NotLinked(_) => {
+                    ControlFailureKind::MachineRefused
+                }
+                LinkUnavailable::Connecting { .. }
+                | LinkUnavailable::NotDialed { .. }
+                | LinkUnavailable::Asleep { .. }
+                | LinkUnavailable::Stopped { .. }
+                | LinkUnavailable::Away { .. }
+                | LinkUnavailable::Unreachable { .. }
+                | LinkUnavailable::NeedsUpdate { .. }
+                | LinkUnavailable::NotReadYet => ControlFailureKind::MachineUnavailable,
+            },
+            Self::Machine(MachineError::TimedOut { .. } | MachineError::Dropped { .. }) => {
+                ControlFailureKind::MachineUnavailable
+            }
             Self::Machine(MachineError::Busy { .. }) => ControlFailureKind::Busy,
             Self::Daemon(_) => ControlFailureKind::Daemon,
         }
@@ -632,8 +640,10 @@ impl SessionControl {
             self.pruning.store(false, Ordering::Release);
             return;
         }
-        // The one core, which every call runs through.
+        // The one core, which every call runs through: [`shared`] alone
+        // builds one, so `self` is it, held for the task's life.
         let core = shared();
+        debug_assert!(std::ptr::eq(self, core), "the one session-control core");
         tokio::spawn(async move {
             let _pruning = Pruning(&core.pruning);
             let sessions: HashSet<Addressed> = seen

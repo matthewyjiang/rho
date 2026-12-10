@@ -6,13 +6,12 @@
 //! tool does, checks before asking, so nobody approves a call the core would
 //! refuse, and names the session it acts on ([`ActedOn`]).
 
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 
 use rho_protocol::{Ask, InputRequest, InputRequestId, QuestionAnswer, QuestionAsk, SessionId};
 use serde_json::{Map, Value};
 
 use super::{
-    absolute,
     answer::{by_choice_values, not_open, Answerer},
     canonical,
     dispatch::parse_arguments,
@@ -184,9 +183,15 @@ impl SessionControl {
                     // folders it lets this machine use and those the
                     // caller reaches there, which it is held to here first.
                     Target::Peer(_) => {
-                        let workspace = plain(absolute(&params.workspace)?)?;
+                        let workspace = &params.workspace;
+                        if !crate::paths::is_plain_absolute(workspace) {
+                            return Err(ControlError::Invalid(format!(
+                                "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `.` or `..`",
+                                workspace.display()
+                            )));
+                        }
                         caller.on(&target).grant.reach(workspace)?;
-                        workspace.to_path_buf()
+                        workspace.clone()
                     }
                 };
                 prompt_content(&params.prompt)?;
@@ -283,22 +288,6 @@ impl SessionControl {
         }
         Ok(())
     }
-}
-
-/// `path`, an absolute path on another machine, which this one cannot
-/// resolve: refused when it steps up or stays put (`..`, `.`), which would
-/// read as under a folder it may leave.
-fn plain(path: &Path) -> Result<&Path, ControlError> {
-    let steps = path
-        .components()
-        .any(|component| matches!(component, Component::ParentDir | Component::CurDir));
-    if steps {
-        return Err(ControlError::Invalid(format!(
-            "workspace {} names `.` or `..`; name the folder on that machine plainly",
-            path.display()
-        )));
-    }
-    Ok(path)
 }
 
 /// Why the check refuses an answer before anyone approves it.

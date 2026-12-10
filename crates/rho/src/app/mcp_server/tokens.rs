@@ -96,14 +96,16 @@ impl std::str::FromStr for MachineArgument {
                 "{argument:?} names no machine: give a linked machine's name, as `rho machines list` shows it, then `:` and a folder on it, if any"
             ));
         }
+        // Read as session control reads a workspace there, so a folder
+        // taken here is one a call can name.
         let folder = folder
             .map(|folder| {
-                let steps = folder.split(['/', '\\']).any(|part| part == "..");
-                if absolute_anywhere(folder) && !steps {
-                    Ok(PathBuf::from(folder))
+                let path = PathBuf::from(folder);
+                if crate::paths::is_plain_absolute(&path) {
+                    Ok(path)
                 } else {
                     Err(format!(
-                        "folder {folder:?} on {machine} is not a plain absolute path on that machine"
+                        "folder {folder:?} on {machine} is not a plain absolute path: name it from the root, with no `.` or `..`, as this machine writes paths, or give the machine alone to reach every folder there"
                     ))
                 }
             })
@@ -113,18 +115,6 @@ impl std::str::FromStr for MachineArgument {
             folder,
         })
     }
-}
-
-/// Whether `path` is absolute on a Unix machine or a Windows one: the
-/// machine it names may be either.
-fn absolute_anywhere(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    path.starts_with('/')
-        || path.starts_with('\\')
-        || (bytes.len() > 2
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && matches!(bytes[2], b'/' | b'\\'))
 }
 
 /// The machines `arguments` name, each with the folders named for it: any

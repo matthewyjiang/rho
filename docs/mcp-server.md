@@ -219,7 +219,7 @@ rho mcp token rotate laptop --scope write --workspace ~/src/app --workspace ~/sr
 
 - `--scope read`, the default, allows `list`, `read`, and `wait`. `--scope write` also allows `new`, `prompt`, `steer`, `cancel`, and `answer`.
 - `--workspace` grants a directory and everything under it. A new token needs at least one. The token reaches every session there, [whoever opened it](#sessions-you-opened-yourself), and cannot see or touch sessions anywhere else. `--workspace /` reaches every session on the machine: with `--scope read` to watch them all, with `--scope write` to drive them all and start sessions anywhere. A daemon session in a [worktree](/daemon#sessions-in-worktrees), such as one `new` starts with `worktree: true`, counts as in the workspace it was started in, so a token that reaches that workspace reaches the session too, though its worktree is under `~/.rho/worktrees`. A foreground `rho run --worktree` session counts as in its worktree only.
-- `--machine NAME[:PATH]` lets the token reach the [linked machine](#linked-machines) `NAME`, as `rho machines list` names it, in the folder `PATH` on that machine, or in any folder without one. Repeat it for more machines or folders. With no `--machine`, the token reaches this machine's sessions only.
+- `--machine NAME[:PATH]` lets the token reach the [linked machine](#linked-machines) `NAME`, as `rho machines list` names it, in the folder `PATH` on that machine, or in any folder without one. Give `PATH` as that machine resolves it, through any symlinks (`/private/tmp`, not `/tmp`, on macOS): a session there that works outside it, as that machine resolves its folder, is refused. Repeat it for more machines or folders. With no `--machine`, the token reaches this machine's sessions only.
 - Running `rotate` on an existing token issues a new secret. It keeps the token's scope, workspaces and machines unless you pass new ones; `--no-machine` takes its machines away.
 
 ```bash
@@ -372,7 +372,7 @@ A [watch](#webhooks) follows another machine's session through `wait`, as it doe
 - If the link drops while `new` or `prompt` waits on the other machine, whether the session opened or the turn started there is unknown, and the error says so. List that machine's sessions once it's back before trying again. A turn already running there keeps running.
 - A watch of a session on a machine that is asleep or unreachable waits for it, without giving up, and `rho mcp webhook list` shows the watch waiting and why. Its webhook hears nothing until the machine answers again.
 - A watch of a session on a machine that unlinked this one, or that this one unlinked, ends: the server POSTs `{"session": ..., "detached": "<why>", "server": ...}` to the webhook, and `rho mcp webhook list` shows that the delivery ended the watch.
-- If this machine's daemon isn't running, a call starts it; a watch never does, and waits for it.
+- If this machine's daemon isn't running, a call starts it. A watch never does: it tries again for an hour, then stops with an error until the server restarts or the session is watched again.
 - A token's `new` on a machine whose Rho predates this is refused, saying to update Rho there. `list`, `read` and `wait` still work.
 
 ### From remotes to linked machines

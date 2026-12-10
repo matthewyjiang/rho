@@ -98,6 +98,15 @@ fn token_reads_bypass_cached_hits_and_misses_through_the_application_wrapper() {
     assert_eq!(observed, vec![("revoked", false), ("cached-miss", true)]);
 }
 
+/// `name` under another machine's root, as this machine writes paths.
+fn folder(name: &str) -> String {
+    if cfg!(windows) {
+        format!(r"C:\{name}")
+    } else {
+        format!("/{name}")
+    }
+}
+
 // Covers: a new token defaults to read access over the canonical
 // directories it was given, and to no other machine, its secret
 // authenticates as its grant after a save and load, a rotation keeps the
@@ -131,9 +140,9 @@ fn tokens_rotate_authenticate_and_revoke() {
                 access: Some(Access::Write),
                 workspaces: Vec::new(),
                 machines: Some(vec![
-                    "b:/src".parse().unwrap(),
+                    format!("b:{}", folder("src")).parse().unwrap(),
                     "b".parse().unwrap(),
-                    "c:/x".parse().unwrap(),
+                    format!("c:{}", folder("x")).parse().unwrap(),
                 ]),
             },
         )
@@ -164,7 +173,7 @@ fn tokens_rotate_authenticate_and_revoke() {
                     Scope::of(Access::Write, Workspaces::Only(vec![workspace])),
                     BTreeMap::from([
                         ("b".to_owned(), Workspaces::Any),
-                        ("c".to_owned(), Workspaces::Only(vec!["/x".into()])),
+                        ("c".to_owned(), Workspaces::Only(vec![folder("x").into()])),
                     ]),
                 ))
             ),
@@ -206,9 +215,9 @@ fn a_new_token_needs_a_workspace_and_a_plain_name() {
 }
 
 // Covers: `--machine` takes a machine alone or with an absolute folder on
-// it, Unix's or Windows', since this machine cannot tell which that one
-// is; a missing machine, a relative folder, and one that steps up with
-// `..` are refused, naming what was given.
+// it, as this machine writes paths, which is how session control reads a
+// workspace there; a missing machine, a relative folder, and one that
+// steps up with `..` are refused, naming what was given.
 // Owner: MCP server tokens (`--machine` parsing).
 #[test]
 fn a_machine_argument_names_a_machine_and_a_plain_absolute_folder_on_it() {
@@ -217,23 +226,25 @@ fn a_machine_argument_names_a_machine_and_a_plain_absolute_folder_on_it() {
             .parse::<MachineArgument>()
             .map(|parsed| (parsed.machine, parsed.folder))
     };
+    let home = folder("home");
+    let refused = |folder: &str| {
+        format!("folder {folder:?} on ws is not a plain absolute path: name it from the root, with no `.` or `..`, as this machine writes paths, or give the machine alone to reach every folder there")
+    };
 
     assert_eq!(
         [
             parsed("ws"),
-            parsed("ws:/home/me"),
-            parsed(r"desktop:C:\Users\me"),
-            parsed(":/home"),
+            parsed(&format!("ws:{home}")),
+            parsed(&format!(":{home}")),
             parsed("ws:home/me"),
-            parsed("ws:/home/../etc"),
+            parsed(&format!("ws:{home}/../etc")),
         ],
         [
             Ok(("ws".to_owned(), None)),
-            Ok(("ws".to_owned(), Some(PathBuf::from("/home/me")))),
-            Ok(("desktop".to_owned(), Some(PathBuf::from(r"C:\Users\me")))),
-            Err("\":/home\" names no machine: give a linked machine's name, as `rho machines list` shows it, then `:` and a folder on it, if any".to_owned()),
-            Err("folder \"home/me\" on ws is not a plain absolute path on that machine".to_owned()),
-            Err("folder \"/home/../etc\" on ws is not a plain absolute path on that machine".to_owned()),
+            Ok(("ws".to_owned(), Some(PathBuf::from(&home)))),
+            Err(format!("\":{home}\" names no machine: give a linked machine's name, as `rho machines list` shows it, then `:` and a folder on it, if any")),
+            Err(refused("home/me")),
+            Err(refused(&format!("{home}/../etc"))),
         ]
     );
 }

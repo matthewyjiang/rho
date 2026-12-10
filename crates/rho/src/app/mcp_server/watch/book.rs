@@ -96,11 +96,13 @@ pub(super) struct WatchBook {
 impl WatchBook {
     /// The watches in `file`, for a server whose tokens may each watch
     /// `max_watches` sessions, and a start for each. Each watch follows
-    /// again, which says afresh whether it stalls, so the errors it stalled
-    /// with are cleared.
+    /// again, which says afresh whether it stalls or waits for its
+    /// session's machine, so the errors it stalled with, and why it waited,
+    /// are cleared.
     pub(super) fn resume(mut file: WatchFile, max_watches: u32) -> (Self, Vec<Start>) {
         for watch in &mut file.watches {
             watch.error = None;
+            watch.waiting = None;
         }
         file.max_watches = Some(max_watches);
         let rows = file.watches.clone();
@@ -244,6 +246,7 @@ impl WatchBook {
             End::Stalled(error) => {
                 if let Some(watch) = self.row_mut(key) {
                     watch.error = Some(error.clone());
+                    watch.waiting = None;
                 }
             }
         }

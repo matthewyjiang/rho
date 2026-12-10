@@ -388,6 +388,11 @@ impl SessionControl {
             if let Some(refused) = caller.grant.unnamed(machine) {
                 return Err(refused.into());
             }
+            // Not a machine this one no longer links, which lasts, until
+            // the links are read.
+            if !reach.links.have_read() {
+                return Err(MachineError::from(LinkUnavailable::NotReadYet).into());
+            }
             return Err(MachineError::Unknown {
                 machine: machine.to_owned(),
                 linked: reach

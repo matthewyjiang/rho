@@ -133,8 +133,8 @@ fn a_grant_reaches_the_machines_its_reach_names() {
 // start there (`NoStarter`), a token's call of a machine it does not
 // reach, and a machine that unlinked this one included, is a
 // `machine_refused` failure, which front ends never retry; a machine slow
-// to answer, asleep, or whose link dropped mid-call is
-// `machine_unavailable`, and a session another call reads over the link
+// to answer, asleep, whose link dropped mid-call, or not yet known as this
+// daemon starts and reads its links, is `machine_unavailable`, and a session another call reads over the link
 // `busy`, which pass.
 // Owner: session control's failure kinds (`rho/session_control/act`).
 #[test]
@@ -164,6 +164,7 @@ fn a_machine_refusal_is_told_apart_from_one_that_passes() {
             machine: "mac".into(),
             since: 0,
         }),
+        MachineError::Unavailable(LinkUnavailable::NotReadYet),
         MachineError::Dropped {
             machine: "mac".into(),
             did: "opened the session",
@@ -177,6 +178,7 @@ fn a_machine_refusal_is_told_apart_from_one_that_passes() {
             ControlFailureKind::MachineUnavailable,
             ControlFailureKind::Busy,
             ControlFailureKind::MachineRefused,
+            ControlFailureKind::MachineUnavailable,
             ControlFailureKind::MachineUnavailable,
             ControlFailureKind::MachineUnavailable,
         ]

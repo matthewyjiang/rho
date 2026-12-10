@@ -310,7 +310,9 @@ async fn forwarded(client: &McpClient, tool: &str, arguments: Value) -> (String,
 
 // Covers: a token whose reach on `b` names one folder there may start a
 // session on `b` only in that folder, refused at `a` before `b` is asked;
-// a call naming both a remote server and a linked machine is refused, and
+// one whose folder is a symlink there is refused by `b`, which resolves
+// the session's folder, so no session starts that `a` would then hold out
+// of the token's reach; a call naming both a remote server and a linked machine is refused, and
 // so is a hub's forwarded call naming a linked machine, which is served on
 // `a`'s sessions only.
 // Owner: rho mcp serve routing and token reach on linked machines,
@@ -341,6 +343,21 @@ async fn a_tokens_reach_on_a_linked_machine_holds_its_calls() {
         ],
     );
     let narrow = http_client(&outside.url, &narrow_secret).await;
+    let via = linked.b.isolated.home.join("via");
+    std::os::unix::fs::symlink(&allowed, &via).unwrap();
+    let via_secret = rotate(
+        &linked.a,
+        "via",
+        &[
+            "--scope",
+            "write",
+            "--workspace",
+            "/",
+            "--machine",
+            &format!("b:{}", via.display()),
+        ],
+    );
+    let through_symlink = http_client(&outside.url, &via_secret).await;
 
     let outside_folder = call(
         &narrow,
@@ -355,6 +372,12 @@ async fn a_tokens_reach_on_a_linked_machine_holds_its_calls() {
     )
     .await
     .map(|started| started["session"].as_str().unwrap().starts_with("b:"));
+    let symlinked = call(
+        &through_symlink,
+        "new",
+        json!({"machine": "b", "workspace": via, "prompt": "hello"}),
+    )
+    .await;
     let both = call(
         &outside.client,
         "list",
@@ -364,7 +387,7 @@ async fn a_tokens_reach_on_a_linked_machine_holds_its_calls() {
     let hub_forwarded = forwarded(&outside.client, "list", json!({"machine": "b"})).await;
 
     assert_eq!(
-        (outside_folder, in_folder, both, hub_forwarded),
+        (outside_folder, in_folder, symlinked, both, hub_forwarded),
         (
             Err(format!(
                 "token \"narrow\" may not reach workspace {}; it may reach: {}",
@@ -372,6 +395,11 @@ async fn a_tokens_reach_on_a_linked_machine_holds_its_calls() {
                 allowed.display()
             )),
             Ok(true),
+            Err(format!(
+                "rho daemon rejected rho/session/new: a may not call rho/session/new here: {} is outside the folders its caller may reach here ({}), as this machine resolves its paths; name them as it resolves them (code -32049)",
+                allowed.display(),
+                via.display()
+            )),
             Err("name the machine one way: `server` names a remote server, `machine` or a session id `<machine>:<id>` a machine linked with this one; `list` names both".to_owned()),
             (
                 "a call a hub forwards is served on this machine's sessions only, never on a machine linked with it".to_owned(),
