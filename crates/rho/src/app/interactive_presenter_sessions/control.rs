@@ -69,7 +69,7 @@ fn new_card(arguments: &Value, status: ToolCardStatus) -> ToolCard {
     };
     let (identity, detail) = match agent_label(arguments) {
         Some(agent) => (agent, format!("{did} session")),
-        None => ("session", did.to_owned()),
+        None => ("session".into(), did.to_owned()),
     };
     let prompt = string_arg(arguments, "prompt");
     let mut card = child_card(status, identity, detail, prompt.as_deref());
@@ -109,7 +109,7 @@ pub(super) fn title_target(action: Action, arguments: &Value) -> Option<String> 
 /// The agent a new session runs as, as a person is shown it: the agent the
 /// call names, else the runtime's own agent for the runtime it names; none
 /// for rho's default agent (see [`agent_display_name`]).
-fn agent_label(arguments: &Value) -> Option<&str> {
+fn agent_label(arguments: &Value) -> Option<std::borrow::Cow<'_, str>> {
     let runtime = || {
         arguments
             .get("runtime")

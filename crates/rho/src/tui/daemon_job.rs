@@ -106,18 +106,14 @@ impl ChildAgent {
                 runtime @ (AgentRuntime::ClaudeCli
                 | AgentRuntime::Antigravity
                 | AgentRuntime::Devin),
-            )) => Some(if runtime.is_preview() {
-                format!("{} preview", runtime.display_name())
-            } else {
-                runtime.display_name().to_owned()
-            }),
-            Some(Err(_)) => Some("another runtime".to_owned()),
+            )) => Some(runtime.display_label()),
+            Some(Err(_)) => Some("another runtime".into()),
         };
         match runtime {
             Some(runtime) if session_agent_runtime(&self.id).is_none() => {
                 Some(format!("{} ({runtime})", self.id))
             }
-            Some(_) | None => agent_display_name(&self.id).map(str::to_owned),
+            Some(_) | None => agent_display_name(&self.id).map(std::borrow::Cow::into_owned),
         }
     }
 }

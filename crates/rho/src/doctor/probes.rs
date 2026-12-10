@@ -284,7 +284,7 @@ fn probe_rows(id: &DoctorProbeId) -> Vec<(DoctorCheckId, String)> {
         DoctorProbeId::Antigravity => {
             vec![(DoctorCheckId::Antigravity, checks::ANTIGRAVITY_LABEL.into())]
         }
-        DoctorProbeId::Devin => vec![(DoctorCheckId::Devin, checks::DEVIN_LABEL.into())],
+        DoctorProbeId::Devin => vec![(DoctorCheckId::Devin, checks::devin_label())],
         DoctorProbeId::Rtk => vec![(DoctorCheckId::Rtk, checks::RTK_LABEL.into())],
         DoctorProbeId::Daemon => super::daemon::ROWS
             .iter()

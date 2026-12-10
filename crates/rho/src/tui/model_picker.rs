@@ -725,13 +725,16 @@ fn catalog_picker(
                 selected.then_some(selected_badge),
                 preview.then_some("preview"),
             ];
-            let text = parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
-            let tone = match (pinned, selected) {
-                (_, true) => PickerBadgeTone::Selected,
-                (true, false) => PickerBadgeTone::Favorite,
-                (false, false) => PickerBadgeTone::Warning,
+            let tone = match (selected, pinned, preview) {
+                (true, _, _) => Some(PickerBadgeTone::Selected),
+                (false, true, _) => Some(PickerBadgeTone::Favorite),
+                (false, false, true) => Some(PickerBadgeTone::Warning),
+                (false, false, false) => None,
             };
-            let badge = (!text.is_empty()).then_some(PickerBadge { text, tone });
+            let badge = tone.map(|tone| PickerBadge {
+                text: parts.into_iter().flatten().collect::<Vec<_>>().join(", "),
+                tone,
+            });
             PickerItem {
                 detail: Some(
                     if pinned {

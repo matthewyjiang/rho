@@ -47,7 +47,7 @@ fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
              if [ -e '{marker}' ]; then printf 'Not logged in.\\n  Credentials path: /fake/credentials.toml\\nRun `devin auth login` to authenticate.\\n'; else printf 'Logged in (via Devin).\\n'; fi\n\
              exit 0 ;;\n\
              'acp --cloud')\n\
-             if [ -e '{marker}' ]; then echo 'error: not logged in' >&2; exit 1; fi\n\
+             if [ -e '{marker}' ]; then : > '{marker}.relayed'; echo 'error: not logged in' >&2; exit 1; fi\n\
              RHO_TUI_TEST_MODE=matrix exec '{rho}' __acp-fixture-agent --script '{script}' --journal '{journal}' ;;\n\
              esac\n\
              exit 99\n",
@@ -77,6 +77,37 @@ fn signed_out(sandbox: &Sandbox) -> PathBuf {
         .parent()
         .unwrap()
         .join("fake-devin-bin/signed-out")
+}
+
+/// Prompts `session` with `text` and follows its turn to the end: why it
+/// failed, or `None` when it did not.
+async fn failed_turn(
+    sandbox: &Sandbox,
+    client: &Client,
+    session: &SessionId,
+    environment: &ClientEnvironment,
+    text: &str,
+) -> Option<String> {
+    let (mut follower, attached) = Follower::attach(sandbox, session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    prompt(client, session, text, environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    follower
+        .leave()
+        .await
+        .into_iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { error },
+                ..
+            } => Some(error.message),
+            _ => None,
+        })
 }
 
 /// Where the scripted Devin of [`fake_devin`] appends each ACP request it
@@ -218,26 +249,7 @@ async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lac
     let second = settled_job(&sandbox, &client, &session).await.state;
 
     pick_model(&client, &session, "devin-swe21-gone").await;
-    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    for _ in 0..attached.replay_events {
-        follower.read_until(|_| true).await;
-    }
-    prompt(&client, &session, "Third.", &environment).await;
-    follower
-        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
-        .await;
-    let failed = follower
-        .leave()
-        .await
-        .into_iter()
-        .rev()
-        .find_map(|(_, event)| match event {
-            SessionEvent::TurnEnded {
-                outcome: TurnOutcome::Failed { error },
-                ..
-            } => Some(error.message),
-            _ => None,
-        });
+    let failed = failed_turn(&sandbox, &client, &session, &environment, "Third.").await;
     let journal = journal(&sandbox);
     let prompts = prompt_texts(&journal);
 
@@ -391,26 +403,7 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
         .await
         .expect("the session opens");
 
-    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    for _ in 0..attached.replay_events {
-        follower.read_until(|_| true).await;
-    }
-    prompt(&client, &session, "Unpushed.", &environment).await;
-    follower
-        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
-        .await;
-    let refused = follower
-        .leave()
-        .await
-        .into_iter()
-        .rev()
-        .find_map(|(_, event)| match event {
-            SessionEvent::TurnEnded {
-                outcome: TurnOutcome::Failed { error },
-                ..
-            } => Some(error.message),
-            _ => None,
-        });
+    let refused = failed_turn(&sandbox, &client, &session, &environment, "Unpushed.").await;
     let devin_started = journal(&sandbox).exists();
     git(workspace, &["push", "--quiet"]);
     let pushed = git(workspace, &["rev-parse", "HEAD"]);
@@ -559,25 +552,7 @@ async fn a_first_turn_devin_refuses_leaves_the_options_to_change() {
     let session = open_on_devin(&sandbox, &client, &environment, &[("platform", "solaris")])
         .await
         .expect("values are the turn's to check");
-    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    for _ in 0..attached.replay_events {
-        follower.read_until(|_| true).await;
-    }
-    prompt(&client, &session, "First.", &environment).await;
-    follower
-        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
-        .await;
-    let failed = follower
-        .leave()
-        .await
-        .into_iter()
-        .find_map(|(_, event)| match event {
-            SessionEvent::TurnEnded {
-                outcome: TurnOutcome::Failed { error },
-                ..
-            } => Some(error.message),
-            _ => None,
-        });
+    let failed = failed_turn(&sandbox, &client, &session, &environment, "First.").await;
     let changed = set_options(&client, &session, &[("platform", "macos")]).await;
     prompt(&client, &session, "Second.", &environment).await;
     let second = settled_job(&sandbox, &client, &session).await.state;
@@ -713,33 +688,14 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
         .await
         .expect("the session opens");
 
-    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    for _ in 0..attached.replay_events {
-        follower.read_until(|_| true).await;
-    }
-    prompt(&client, &session, "Signed out.", &environment).await;
-    follower
-        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
-        .await;
-    let refused = follower
-        .leave()
-        .await
-        .into_iter()
-        .rev()
-        .find_map(|(_, event)| match event {
-            SessionEvent::TurnEnded {
-                outcome: TurnOutcome::Failed { error },
-                ..
-            } => Some(error.message),
-            _ => None,
-        });
-    let devin_started = journal(&sandbox).exists();
+    let refused = failed_turn(&sandbox, &client, &session, &environment, "Signed out.").await;
+    let relayed = signed_out(&sandbox).with_extension("relayed").exists();
     std::fs::remove_file(signed_out(&sandbox)).unwrap();
     prompt(&client, &session, "Signed in.", &environment).await;
     let ran = settled_job(&sandbox, &client, &session).await.state;
 
     assert_eq!(
-        (refused, devin_started, ran),
+        (refused, relayed, ran),
         (
             Some("devin is not signed in: run `devin auth login`, then try again".to_owned()),
             false,

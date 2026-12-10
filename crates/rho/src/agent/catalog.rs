@@ -34,11 +34,15 @@ pub(crate) fn session_agent_runtime(id: &str) -> Option<AgentRuntime> {
 /// at all for the default agent, which a session runs as unless told
 /// otherwise; by the runtime's name for a runtime's own agent; else by its
 /// id.
-pub(crate) fn agent_display_name(id: &str) -> Option<&str> {
+pub(crate) fn agent_display_name(id: &str) -> Option<std::borrow::Cow<'_, str>> {
     if id == DEFAULT_AGENT_ID {
         return None;
     }
-    Some(session_agent_runtime(id).map_or(id, |runtime| runtime.display_name()))
+    Some(
+        session_agent_runtime(id).map_or(std::borrow::Cow::Borrowed(id), |runtime| {
+            runtime.display_label()
+        }),
+    )
 }
 
 /// What runs a session saved as `agent`: the runtime whose session agent it

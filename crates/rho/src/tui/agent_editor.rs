@@ -542,7 +542,7 @@ fn agent_choice_picker(
                         ),
                         (
                             AgentRuntime::Devin.as_str(),
-                            "Preview, not yet proven against live Devin Cloud in this release: delegate the loop to Devin Cloud, which runs its own tools on its VM.",
+                            "Delegate the loop to Devin Cloud, which runs its own tools on its VM. A preview, not yet proven against live Devin Cloud in this release.",
                         ),
                     ],
                     current,

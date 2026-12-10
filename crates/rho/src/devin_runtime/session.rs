@@ -9,9 +9,12 @@ use rho_tools::cancellation::RunCancellation;
 use crate::{
     acp_runtime::{self, AcpSessionRequest},
     agent::PromptPolicy,
-    cli_runtime::{parent_messages::ParentMessageInbox, CliPrompt, CliSessionOverrides},
+    cli_runtime::{
+        parent_messages::ParentMessageInbox, CliExecutable, CliPrompt, CliSessionOverrides,
+    },
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
+    session_environment::Ambient,
     subagent::RunStatus,
 };
 
@@ -38,7 +41,7 @@ pub(crate) struct DevinSessionRequest {
     pub(crate) overrides: CliSessionOverrides,
     /// The environment the agent runs in: its session's when the run
     /// launched (#1659).
-    pub(crate) environment: crate::session_environment::Ambient,
+    pub(crate) environment: Ambient,
 }
 
 /// Run one Devin session to completion, writing the subagent contract.
@@ -62,7 +65,7 @@ pub(crate) async fn run_session(request: DevinSessionRequest) -> anyhow::Result<
     // A signed-out CLI, or work Devin could not see, fails the run before
     // anything starts.
     let (signed_out, note) = tokio::join!(
-        super::auth::refusal(&environment),
+        sign_in_refusal(overrides.executable.as_ref(), &environment),
         super::workspace::note(&cwd, &environment)
     );
     match (signed_out, note) {
@@ -82,6 +85,17 @@ pub(crate) async fn run_session(request: DevinSessionRequest) -> anyhow::Result<
         environment,
     };
     acp_runtime::run_session(request, policy).await
+}
+
+/// Why the run must not start for want of a sign-in
+/// ([`super::auth::refusal`]). A run whose caller froze the `devin` it runs
+/// (a workflow node) asks no other `devin`: only the frozen one, checked as
+/// it spawns, may run, and it meets a signed-out CLI on its own.
+async fn sign_in_refusal(frozen: Option<&CliExecutable>, environment: &Ambient) -> Option<String> {
+    match frozen {
+        Some(_) => None,
+        None => super::auth::refusal(environment).await,
+    }
 }
 
 /// Puts `instructions` ahead of the preamble the run's first prompt

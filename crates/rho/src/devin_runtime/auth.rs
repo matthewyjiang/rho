@@ -1,4 +1,5 @@
-//! Devin CLI install and sign-in state, as `/doctor` and `/info` report it.
+//! Devin CLI install and sign-in state, as `/doctor` and `/info` report it,
+//! and as each Devin run checks before it starts ([`refusal`]).
 //!
 //! The Devin CLI owns its sign-in (`devin auth login`), which
 //! `devin acp --cloud` uses; Rho never stores or reads the token. Two
@@ -109,8 +110,7 @@ pub(crate) async fn refusal(environment: &Ambient) -> Option<String> {
 }
 
 /// A run's refusal when nobody is signed in to the Devin CLI.
-pub(crate) const NOT_SIGNED_IN: &str =
-    "devin is not signed in: run `devin auth login`, then try again";
+const NOT_SIGNED_IN: &str = "devin is not signed in: run `devin auth login`, then try again";
 
 /// Whether `devin auth status`, run in `environment`, says someone is
 /// signed in.
