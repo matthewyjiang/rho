@@ -72,14 +72,15 @@ async fn named(client: &Client, name: &str) -> DaemonIdentity {
 
 impl Linked {
     async fn start(grant: LinkGrant) -> Self {
-        Self::start_with(grant, Caller::Session).await
+        Self::start_with(grant, Caller::Session, /*b_config*/ "").await
     }
 
     /// [`Self::start`], with `a`'s agent calling the `sessions` tool as
-    /// `caller` says.
-    async fn start_with(grant: LinkGrant, caller: Caller) -> Self {
+    /// `caller` says, and `b`'s config holding the `b_config` TOML, whose
+    /// keys before any table are `behavior` keys.
+    async fn start_with(grant: LinkGrant, caller: Caller, b_config: &str) -> Self {
         let b = Sandbox::new();
-        b.set_permission_mode("bypass");
+        b.set_config("bypass", b_config);
         let b_client = b.start_daemon("tool-call").await;
         // Both sandboxes run on this host, whose name each takes.
         let b_id = named(&b_client, "b").await;

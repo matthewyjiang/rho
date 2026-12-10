@@ -134,3 +134,33 @@ async fn a_saved_choice_this_rho_cannot_use_refuses_new_and_survives_a_save() {
             .to_vec()
     );
 }
+
+// Covers: every session a linked machine opens waits for the agent budget,
+// whatever starter it names, a machine with no session or none at all
+// included, so a linked machine never runs past this machine's budget; a
+// client's only when it names a parent here.
+// Owner: daemon session admission.
+#[test]
+fn every_session_a_linked_machine_opens_shares_the_agent_budget() {
+    use super::{Admission, Opener, RemoteStarter};
+
+    let machine = wire::MachineStarter::new(
+        wire::DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap(),
+        Some("grok".to_owned()),
+    );
+    let admitted = [
+        Opener::LinkedMachine(RemoteStarter::Machine(machine)),
+        Opener::LinkedMachine(RemoteStarter::Unnamed),
+        Opener::Client,
+    ]
+    .map(|opener| [false, true].map(|parented| opener.admission(parented)));
+
+    assert_eq!(
+        admitted,
+        [
+            [Admission::SharedBudget, Admission::SharedBudget],
+            [Admission::SharedBudget, Admission::SharedBudget],
+            [Admission::Immediate, Admission::SharedBudget],
+        ]
+    );
+}

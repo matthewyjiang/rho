@@ -53,7 +53,7 @@ use crate::{
     app::{
         daemon_host::{
             auth::off_workers,
-            sessions::{RemoteStarter, SessionLimit, Sessions, Workspace},
+            sessions::{Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
         },
         mesh::addressed::Addressed,
     },
@@ -142,17 +142,17 @@ impl LinkedService for Mesh {
         mut query: SessionNewQuery,
     ) -> Result<SessionNewResponse, RpcError> {
         let (sessions, limit) = self.driving(peer, SESSION_NEW).await?;
+        // A session has one starter: a session of the linked machine, that
+        // machine itself, or, as no rho sends, none named.
         let starter = match (query.started_by.take(), query.started_by_machine.take()) {
-            (Some(session), None) => {
-                Some(RemoteStarter::Session(self.peers_session(peer, session)?))
-            }
-            (None, Some(machine)) => Some(RemoteStarter::Machine(peers_machine(peer, machine)?)),
-            (None, None) => None,
+            (Some(session), None) => RemoteStarter::Session(self.peers_session(peer, session)?),
+            (None, Some(machine)) => RemoteStarter::Machine(peers_machine(peer, machine)?),
+            (None, None) => RemoteStarter::Unnamed,
             (Some(_), Some(_)) => {
                 return Err(RpcError::new(
                     ErrorCode::InvalidParams,
-                    "a session has one starter: a session of the linked machine, or that machine",
-                ))
+                    "started_by and started_by_machine each name a session's starter; send one",
+                ));
             }
         };
         let params = &mut query.params;
@@ -187,7 +187,9 @@ impl LinkedService for Mesh {
         // turns, as no session there would take one: this log, naming the
         // starter, is the one place that says so.
         let starter_logged = format!("{starter:?}");
-        let opened = sessions.open_new_for(query, starter).await?;
+        let opened = sessions
+            .open_new_for(query, Opener::LinkedMachine(starter))
+            .await?;
         tracing::info!(
             machine = %limit.machine,
             daemon = %peer.id,

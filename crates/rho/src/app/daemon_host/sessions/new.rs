@@ -111,45 +111,70 @@ struct Choosing {
     saved_in: Option<std::path::PathBuf>,
 }
 
+/// Who opens a new session here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum Opener {
+    /// A client of this daemon. A `started_by` or `started_by_machine` it
+    /// sends is ignored: only a linked machine names what started it.
+    Client,
+    /// A linked machine, naming what on it starts the session.
+    LinkedMachine(RemoteStarter),
+}
+
+impl Opener {
+    /// How the turns of a session it opens get under way, `parented` when
+    /// it names a parent here. Every session a linked machine opens shares
+    /// the agent budget, as one a session here started does: a linked
+    /// machine reaches no further past that budget than its agents here
+    /// would.
+    fn admission(&self, parented: bool) -> Admission {
+        match self {
+            Self::LinkedMachine(_) => Admission::SharedBudget,
+            // A session started from one no daemon job writes still shares
+            // the budget, with no parent to show.
+            Self::Client if parented => Admission::SharedBudget,
+            Self::Client => Admission::Immediate,
+        }
+    }
+}
+
 /// What on a linked machine starts a session it opens here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum RemoteStarter {
     /// A session of it, whose call starts this one: its job records it as
-    /// its [`JobRecord::parent_address`], and its turns share the agent
-    /// budget as those of a session one of this daemon's started do.
+    /// its [`JobRecord::parent_address`].
     Session(Addressed),
     /// The machine itself, with no session in the call, as an outside
     /// agent's there: its job records it as its
-    /// [`JobRecord::started_by_machine`], and its turns get under way at
-    /// once, as those of an outside agent's session here do.
+    /// [`JobRecord::started_by_machine`].
     Machine(wire::MachineStarter),
+    /// The machine, naming no starter, as no rho sends: its job records
+    /// none.
+    Unnamed,
 }
 
 impl Sessions {
     /// Opens a new session in `cwd`, or in a worktree added for it, as
     /// `agent` on `runtime`, with the client's `setup`, and registers the
-    /// job of its turns. A client's `started_by` and `started_by_machine`
-    /// are ignored: only a linked machine's name what started it
-    /// ([`Self::open_new_for`]).
+    /// job of its turns, for a client of this daemon.
     pub(in crate::app::daemon_host) async fn open_new(
         &self,
         query: SessionNewQuery,
     ) -> Result<SessionNewResponse, RpcError> {
-        self.open_new_for(query, /*starter*/ None).await
+        self.open_new_for(query, Opener::Client).await
     }
 
-    /// [`Self::open_new`], for a session `remote` on a linked machine
-    /// starts. A session that opens under a grant's mode cap is held to it
-    /// ([`Self::hold_to_cap`]).
+    /// [`Self::open_new`], for `opener`. A session that opens under a
+    /// grant's mode cap is held to it ([`Self::hold_to_cap`]).
     pub(in crate::app::daemon_host) async fn open_new_for(
         &self,
         query: SessionNewQuery,
-        remote: Option<RemoteStarter>,
+        opener: Opener,
     ) -> Result<SessionNewResponse, RpcError> {
-        let (started_by, started_by_machine) = match remote {
-            Some(RemoteStarter::Session(session)) => (Some(session), None),
-            Some(RemoteStarter::Machine(machine)) => (None, Some(machine)),
-            None => (None, None),
+        let (started_by, started_by_machine) = match &opener {
+            Opener::LinkedMachine(RemoteStarter::Session(session)) => (Some(session.clone()), None),
+            Opener::LinkedMachine(RemoteStarter::Machine(machine)) => (None, Some(machine.clone())),
+            Opener::LinkedMachine(RemoteStarter::Unnamed) | Opener::Client => (None, None),
         };
         let SessionNewQuery {
             params:
@@ -358,14 +383,7 @@ impl Sessions {
         let session = opened.engine.session_id().clone();
         let cap = with.grant.scope.max_mode;
         let record = JobRecord {
-            // A session started from one no daemon job writes still shares
-            // the budget, with no parent to show; so does one another
-            // machine's session started, but not one that machine started
-            // with no session, as an outside agent's here does not.
-            admission: match (&parent, &started_by) {
-                (Some(_), _) | (_, Some(_)) => Admission::SharedBudget,
-                (None, None) => Admission::Immediate,
-            },
+            admission: opener.admission(/*parented*/ parent.is_some()),
             parent: parent_job,
             parent_address: started_by,
             started_by_machine,

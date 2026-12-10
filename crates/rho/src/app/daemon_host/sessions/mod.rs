@@ -186,7 +186,7 @@ use idle_wake::IdleWatch;
 use inputs::Inputs;
 use job_record::{JobOpening, SessionJobRecord};
 pub(super) use limit::SessionLimit;
-pub(super) use new::RemoteStarter;
+pub(super) use new::{Opener, RemoteStarter};
 pub(super) use open::{session_environment, Workspace};
 use open::{OpenWith, OpenedSession};
 use open_failed::open_failed;

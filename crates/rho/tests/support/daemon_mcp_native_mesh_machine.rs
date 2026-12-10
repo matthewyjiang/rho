@@ -6,7 +6,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobList, MeshGrantSet, SessionListDetailed},
-    JobListParams, LinkGrant, MachineStarter, MeshGrantSetParams, SessionId,
+    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, SessionId,
     SessionListDetailedResponse, SessionListParams,
 };
 use serde_json::{json, Value};
@@ -43,7 +43,12 @@ async fn listed(client: &rho_protocol::Client) -> SessionListDetailedResponse {
 // and two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
-    let linked = Linked::start_with(LinkGrant::default(), Caller::Token(TOKEN)).await;
+    let linked = Linked::start_with(
+        LinkGrant::default(),
+        Caller::Token(TOKEN),
+        /*b_config*/ "",
+    )
+    .await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let question = json!({
         "id": "ask",
@@ -150,7 +155,7 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
 async fn a_linked_machines_grant_holds_an_outside_agents_start() {
     let allowed = tempfile::tempdir().unwrap();
     let grant = LinkGrant::default().in_folders(vec![allowed.path().to_path_buf()]);
-    let linked = Linked::start_with(grant.clone(), Caller::Token(TOKEN)).await;
+    let linked = Linked::start_with(grant.clone(), Caller::Token(TOKEN), /*b_config*/ "").await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let start =
         || json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello"});
@@ -192,6 +197,50 @@ async fn a_linked_machines_grant_holds_an_outside_agents_start() {
             "rho daemon rejected rho/session/new: a may not call rho/session/new here: this machine lets it list and read sessions, not start or drive them (code -32049)".to_owned(),
             Vec::new(),
             0,
+        ),
+        "b's log:\n{}",
+        linked.b.isolated.daemon_log()
+    );
+}
+
+// Covers: the sessions an outside agent on `a` starts on `b` wait for
+// `b`'s agent budget: at 1, a second start while the first's turn runs is
+// queued first in line, and runs to its end once the first frees its slot.
+// Owner: the linked machine's admission of a machine-started session
+// (`daemon_host::sessions::new`), through two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_outside_agents_sessions_wait_for_the_linked_machines_budget() {
+    let linked = Linked::start_with(
+        LinkGrant::default(),
+        Caller::Token(TOKEN),
+        "agent_concurrency = 1\n",
+    )
+    .await;
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let start =
+        json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": bash(BLOCKED)});
+
+    let first = started(&linked.ask(start.clone()).await);
+    linked
+        .b
+        .poll_until("the first session's turn to run", async || {
+            (job_of(&linked.b_client, &on_b(&first)).await.state == JobState::Running).then_some(())
+        })
+        .await;
+    let second = started(&linked.ask(start).await);
+    let waited = linked
+        .ask(json!({"action": "wait", "session": second, "timeout_secs": 0}))
+        .await
+        .expect("the wait answers");
+    std::fs::write(workspace.join("go"), "").unwrap();
+    let ended = linked.done(&second).await;
+
+    assert_eq!(
+        (&waited["state"], &waited["queue"], &ended["state"]),
+        (
+            &json!("queued"),
+            &json!({"budget": "agent_concurrency", "limit": 1, "position": 1}),
+            &json!("completed"),
         ),
         "b's log:\n{}",
         linked.b.isolated.daemon_log()

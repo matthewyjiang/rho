@@ -154,8 +154,8 @@ pub(super) enum Admission {
     #[default]
     Immediate,
     /// Once they have a slot in the daemon-wide agent budget, which
-    /// subagent runs share, as the turns of a session another session
-    /// started do (#1714).
+    /// subagent runs share, as the turns of a session another session or a
+    /// linked machine started do (#1714).
     SharedBudget,
 }
 
