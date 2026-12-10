@@ -15,7 +15,7 @@ use super::{
     canonical, catalog, jobs_of,
     params::{ListFailure, ListParams, ListResult, SessionEntry},
     router::{permit_peer, qualified, MachineError, Reached, Target},
-    workspaces_of, Caller, ControlError, SessionControl,
+    workspaces_of, Caller, ControlError, Holder, SessionControl,
 };
 use crate::app::mesh::reach::MeshReach;
 
@@ -43,7 +43,12 @@ impl SessionControl {
                 }));
             };
             let mut targets = vec![Target::Local];
-            for machine in reach.links.machines() {
+            // A token reaches no other machine, nor learns their names.
+            let peers = match caller.grant.holder {
+                Holder::Token(_) => Vec::new(),
+                Holder::Local | Holder::Session(_) => reach.links.machines(),
+            };
+            for machine in peers {
                 let name = machine.name.clone();
                 match permit_peer(reach, caller, machine) {
                     Ok(target) => targets.push(target),

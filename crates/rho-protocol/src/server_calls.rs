@@ -12,7 +12,7 @@ use crate::{
     server::Service,
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
-    server_control,
+    server_control::ControlService as _,
     server_host::{Caller, HostCall, HostService as _},
     server_mesh::MeshCall,
     server_sync::SyncCall,
@@ -557,9 +557,9 @@ impl ServiceCall {
             Self::AnswerQuestionByAgent(params) => encode_result::<SessionAnswerQuestionByAgent>(
                 &service.answer_question_by_agent(params).await?,
             ),
-            Self::ControlAct(params) => encode_result::<SessionControlAct>(
-                &server_control::act(service.host().control(), &caller, params).await?,
-            ),
+            Self::ControlAct(params) => {
+                encode_result::<SessionControlAct>(&service.host().control().act(params).await?)
+            }
             Self::SurfaceAction(params) => {
                 encode_result::<SessionSurfaceAction>(&service.surface_action(params).await?)
             }

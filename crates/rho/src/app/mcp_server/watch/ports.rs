@@ -113,13 +113,13 @@ impl Ports for ServerPorts {
             ))));
         }
         let connect = match connect {
-            // As the server reaches the daemon: a watch's first follow
-            // comes of a call, or of the server starting, which are its
-            // owner's acts. Starting the daemon then is how news that came
+            // As a call reaches the daemon: a watch's first follow comes
+            // of a call, or of the server starting, which are its owner's
+            // acts. Starting the daemon then is how news that came
             // while the machine was down, such as a turn `interrupted` by a
             // reboot, still reaches the webhook. Every reconnect after, and
             // every check before a POST, reaches only a daemon running.
-            Reconnect::First => Connect::Reach(self.watches.control.reach()),
+            Reconnect::First => Connect::Reach(Reach::StartIfNeeded),
             Reconnect::Running => Connect::Reach(Reach::Running),
             Reconnect::Restarted => Connect::Restarted,
         };
@@ -158,15 +158,11 @@ impl Ports for ServerPorts {
             remotes.require(server).map_err(Denied::Drop)?;
             return Ok(target);
         }
-        // Only follows, so it starts no session at any depth.
         let caller = Caller::new(
             token.grant(),
             &CallerContext::ROOT,
             ClientEnvironment::default(),
-            Limits {
-                max_sessions: 0,
-                max_depth: 0,
-            },
+            Limits::NONE,
         );
         let arguments = Map::from_iter([("session".to_owned(), Value::from(session.as_str()))]);
         // Never starts the daemon: a stopped one stalls the watch until

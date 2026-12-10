@@ -8,7 +8,7 @@
 //! carries its [`Caller`]: the transport's [`Grant`], narrowed by the scope of the
 //! session that calls, and that session's depth (`crate::caller_context`).
 //! The core enforces it: the access the action needs, the workspaces the
-//! grant reaches, the nesting depth a start reaches ([`Caller::max_depth`]),
+//! grant reaches, the nesting depth a start reaches ([`Limits::max_depth`]),
 //! and how many sessions each holder may have running
 //! ([`Limits::max_sessions`]), each call held to the limits its front end
 //! sets. Every refusal names its budget, its limit,
@@ -183,9 +183,7 @@ impl ControlError {
             | Self::Daemon(_) => false,
         }
     }
-}
 
-impl ControlError {
     /// What kind of failure it is, as `rho/session_control/act` tells a
     /// front end: whether it lasts, and whether it is a refusal.
     pub(crate) fn kind(&self) -> ControlFailureKind {

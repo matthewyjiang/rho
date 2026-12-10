@@ -132,7 +132,7 @@ async fn delegation_over_stdio_stops_at_max_depth_and_a_reused_server_answers_fo
     )
     .await;
     let out_of_reach = format!(
-        "this server's caller may not reach workspace {}; it may reach: {}",
+        "this machine's stdio caller may not reach workspace {}; it may reach: {}",
         sandbox.workspace.display(),
         workspace.display()
     );
@@ -293,8 +293,8 @@ async fn a_restricted_token_gains_nothing_through_the_sessions_it_starts() {
     assert_eq!(
         (
             prompted.map(drop),
-            through_reused.contains(&format!("this server's caller {refusal}")),
-            through_started.contains(&format!("this server's caller {refusal}")),
+            through_reused.contains(&format!("this machine's stdio caller {refusal}")),
+            through_started.contains(&format!("this machine's stdio caller {refusal}")),
             claimed
                 .content
                 .first()

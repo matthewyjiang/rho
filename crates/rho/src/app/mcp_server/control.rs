@@ -21,7 +21,7 @@ use rho_protocol::{
 };
 use serde_json::{Map, Value};
 
-use super::remotes::Lasts;
+use super::remotes::{control_lasts, Lasts};
 use crate::{
     app::{
         daemon_client::{Daemon, DaemonError},
@@ -33,12 +33,10 @@ use crate::{
 /// The daemon's session control, as one call reaches it.
 #[derive(Clone)]
 pub(crate) struct DaemonControl {
-    /// The daemon as a call reaches it: started when none runs.
+    /// The daemon as this handle's calls reach it.
     daemon: Arc<Daemon>,
-    /// The daemon only while it runs.
+    /// The daemon only while it runs, which [`Self::running_only`] asks.
     running: Arc<Daemon>,
-    /// Which of the two this handle asks.
-    reach: Reach,
 }
 
 /// Why a call through the daemon failed. Its `Display` is what the caller
@@ -85,18 +83,10 @@ impl ActError {
     /// daemon does not know.
     pub(crate) fn lasts(&self) -> Lasts {
         match self {
-            Self::Failed {
-                kind:
-                    ControlFailureKind::Refused
-                    | ControlFailureKind::UnknownSession
-                    | ControlFailureKind::MachineRefused,
-                ..
-            } => Lasts::ForGood,
-            // A link comes back up, a turn ends, a person prompts, a daemon
-            // restarts.
-            Self::Failed { .. } | Self::Outdated | Self::Daemon(_) | Self::Control(_) => {
-                Lasts::ForNow
-            }
+            Self::Failed { kind, .. } => lasts_of(*kind),
+            Self::Control(error) => control_lasts(error),
+            // A daemon restarts.
+            Self::Outdated | Self::Daemon(_) => Lasts::ForNow,
         }
     }
 
@@ -120,7 +110,6 @@ impl DaemonControl {
         Self {
             daemon: Arc::new(Daemon::reaching(Reach::StartIfNeeded, ConnectAs::Agent)),
             running: Arc::new(Daemon::reaching(Reach::Running, ConnectAs::Agent)),
-            reach: Reach::StartIfNeeded,
         }
     }
 
@@ -128,14 +117,9 @@ impl DaemonControl {
     /// nobody's call asked for.
     pub(crate) fn running_only(&self) -> Self {
         Self {
-            reach: Reach::Running,
-            ..self.clone()
+            daemon: self.running.clone(),
+            running: self.running.clone(),
         }
-    }
-
-    /// How this handle reaches the daemon.
-    pub(crate) fn reach(&self) -> Reach {
-        self.reach
     }
 
     /// Runs `action` with `arguments` for `caller` and returns its result
@@ -164,12 +148,29 @@ impl DaemonControl {
     }
 
     async fn act(&self, params: &SessionControlActParams) -> Result<Option<Value>, ActError> {
-        let daemon = match self.reach {
-            Reach::StartIfNeeded => &self.daemon,
-            Reach::Running => &self.running,
-        };
-        let link = daemon.link().await.map_err(DaemonError::from)?;
+        let link = self.daemon.link().await.map_err(DaemonError::from)?;
         act_on(link.client(), params).await
+    }
+}
+
+/// Whether calling again could change a failure of `kind`: not when the
+/// call was refused, named a machine it may never reach, or named a session
+/// its daemon does not know. The one place a failure's kind decides it.
+pub(crate) fn lasts_of(kind: ControlFailureKind) -> Lasts {
+    match kind {
+        ControlFailureKind::Refused
+        | ControlFailureKind::UnknownSession
+        | ControlFailureKind::MachineRefused => Lasts::ForGood,
+        // A link comes back up, a turn ends, a person prompts, a daemon
+        // restarts; and a kind a newer daemon names may pass too.
+        ControlFailureKind::Invalid
+        | ControlFailureKind::NotSteerable
+        | ControlFailureKind::PeerConversationLimit
+        | ControlFailureKind::MachineUnavailable
+        | ControlFailureKind::Daemon
+        | ControlFailureKind::Unknown => Lasts::ForNow,
+        // A kind of a later rho-protocol, which this build never reads.
+        _ => Lasts::ForNow,
     }
 }
 

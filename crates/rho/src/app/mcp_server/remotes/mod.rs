@@ -27,9 +27,14 @@ use futures_util::future::join_all;
 use rho_protocol::SessionId;
 use serde_json::{Map, Value};
 
-use super::{control::ActError, token_store, tool::ServedTool, Call};
+use super::{
+    control::{lasts_of, ActError},
+    token_store,
+    tool::ServedTool,
+    Call,
+};
 use crate::{
-    app::session_control::{Action, Caller, ControlError, MachineError, WaitResult},
+    app::session_control::{Action, Caller, ControlError, WaitResult},
     caller_context::{CallerContext, Scope, Workspaces},
 };
 
@@ -78,29 +83,7 @@ impl RouteError {
 
 /// Whether calling again could change the core's `error`.
 pub(crate) fn control_lasts(error: &ControlError) -> Lasts {
-    if error.is_unknown_session() {
-        return Lasts::ForGood;
-    }
-    match error {
-        ControlError::Refused(_)
-        | ControlError::Machine(
-            MachineError::NoLinks { .. }
-            | MachineError::Unknown { .. }
-            | MachineError::Origin { .. }
-            | MachineError::Folders { .. }
-            | MachineError::Token { .. },
-        ) => Lasts::ForGood,
-        // A link comes back up.
-        ControlError::Machine(
-            MachineError::Unavailable(_) | MachineError::TimedOut { .. } | MachineError::Busy { .. },
-        )
-        | ControlError::UnknownSession(_)
-        | ControlError::Invalid(_)
-        | ControlError::NotSteerable(_)
-        // A person's prompt to either session starts the count over.
-        | ControlError::PeerConversationLimit { .. }
-        | ControlError::Daemon(_) => Lasts::ForNow,
-    }
+    lasts_of(error.kind())
 }
 
 /// The server a call acts on.

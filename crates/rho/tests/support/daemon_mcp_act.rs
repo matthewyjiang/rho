@@ -80,7 +80,10 @@ async fn one_holders_cap_counts_its_sessions_across_servers() {
     assert_eq!(
         (refused, settled["state"].clone(), freed.map(drop)),
         (
-            Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
+            Err(
+                "concurrent sessions budget for this machine's stdio caller: limit 1, asked 2"
+                    .into()
+            ),
             json!("cancelled"),
             Ok(()),
         ),

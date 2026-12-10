@@ -23,8 +23,11 @@ pub(crate) struct Declared {
 /// Who opened a connection, as far as what it may call goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opener {
-    /// A client of this machine's, or a device through the bridge.
+    /// A client of this machine's.
     Client,
+    /// A paired device, through the bridge, which may not call
+    /// [`LOCAL_ONLY`].
+    Device,
     /// A linked machine, through the bridge ([`crate::Caller::bridge_peer`]),
     /// which may call only [`FOR_LINKED_MACHINES`].
     LinkedMachine,
@@ -66,7 +69,7 @@ impl Declared {
                     "a linked machine's connection is of role `agent`, with no capability",
                 ));
             }
-            Opener::LinkedMachine | Opener::Client => {}
+            Opener::LinkedMachine | Opener::Device | Opener::Client => {}
         }
         Ok((
             Self {
@@ -79,7 +82,8 @@ impl Declared {
     }
 
     /// Refuses `method` when a linked machine opened this connection and it
-    /// is not session control, or when it needs a capability this
+    /// is not session control, when the bridge opened it and the method
+    /// serves this machine's own clients only, or when it needs a capability this
     /// connection did not declare. It reads no params, so the refusal comes
     /// before they are decoded.
     pub(crate) fn permit(&self, method: &str) -> Result<(), RpcError> {
@@ -92,7 +96,13 @@ impl Declared {
                     ),
                 ));
             }
-            Opener::LinkedMachine | Opener::Client => {}
+            Opener::Device if LOCAL_ONLY.contains(&method) => {
+                return Err(RpcError::new(
+                    ErrorCode::LocalOnly,
+                    format!("{method} is served on the daemon's own socket only, not through its bridge"),
+                ));
+            }
+            Opener::LinkedMachine | Opener::Device | Opener::Client => {}
         }
         match needed_by(method).filter(|needed| !self.capabilities.contains(needed)) {
             Some(needed) => Err(RpcError::new(
@@ -266,6 +276,12 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     SESSION_PROMPT,
     SESSION_STEER,
 ];
+
+/// The methods only a client on the daemon's own socket may call: what
+/// they may do is what the caller names, which only a process of this
+/// machine may. A linked machine never reaches them either, as none is in
+/// [`FOR_LINKED_MACHINES`].
+const LOCAL_ONLY: &[&str] = &[SESSION_CONTROL_ACT];
 
 /// `role` as the wire names it.
 fn role_name(role: ClientRole) -> &'static str {

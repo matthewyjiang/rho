@@ -100,7 +100,7 @@ fn cap_refusals_name_budget_limit_and_asked_value() {
             "session depth budget: limit 3, asked 4; a session at depth 3 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)"
                 .to_owned(),
             "concurrent sessions budget for token \"remote\": limit 2, asked 3".to_owned(),
-            "concurrent sessions budget for this server's caller: limit 10, asked 11".to_owned(),
+            "concurrent sessions budget for this machine's stdio caller: limit 10, asked 11".to_owned(),
         ]
     );
 }

@@ -13,8 +13,8 @@ use crate::mcp::{call, http_client, http_server, rotate};
 // Covers: a stdio server on `a` lists `b`'s sessions by `machine` and reads
 // one, which `a`'s agent started there, by its qualified id; an HTTP
 // server's write token on `a` is refused the same list, naming the machine,
-// though it reaches every workspace on `a`, and still lists `a`'s own
-// sessions.
+// though it reaches every workspace on `a`, and its list of every machine
+// lists `a`'s alone, naming no other.
 // Owner: the daemon's session-control core for front ends, through
 // rho mcp serve and two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -38,7 +38,7 @@ async fn a_server_reaches_linked_machines_only_without_a_token() {
     let (_server, url) = http_server(&linked.a, &[], &[]).await;
     let token = http_client(&url, &secret).await;
     let refused = call(&token, "list", json!({"machine": "b"})).await;
-    let own = call(&token, "list", json!({})).await.map(drop);
+    let every = call(&token, "list", json!({"machine": "*"})).await.unwrap();
 
     let sessions = |listed: &Value| -> Vec<Value> {
         listed["sessions"]
@@ -49,12 +49,17 @@ async fn a_server_reaches_linked_machines_only_without_a_token() {
             .collect()
     };
     assert_eq!(
-        (sessions(&listed), read, refused, own),
+        (
+            sessions(&listed),
+            read,
+            refused,
+            every.get("unreachable").cloned()
+        ),
         (
             vec![json!(worker)],
             Ok(()),
             Err("an MCP server token reaches this machine's sessions only, never b's".into()),
-            Ok(()),
+            None,
         ),
         "b's session {}; a's log:\n{}",
         on_b(&worker),

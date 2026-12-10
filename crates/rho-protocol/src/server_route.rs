@@ -255,9 +255,10 @@ impl Connection {
                 })
             })
             .transpose()?;
-        let opener = match bridge_peer {
-            Some(_) => Opener::LinkedMachine,
-            None => Opener::Client,
+        let opener = match (&bridge_peer, &bridge_device) {
+            (Some(_), _) => Opener::LinkedMachine,
+            (None, Some(_)) => Opener::Device,
+            (None, None) => Opener::Client,
         };
         let hello = decode_params::<Hello>(params)?;
         let build = hello.build.clone();

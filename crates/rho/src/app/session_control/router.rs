@@ -348,6 +348,17 @@ impl SessionControl {
         if machine == this.id.as_str() {
             return Ok(Target::Local);
         }
+        // A token reaches no other machine, so it learns none of their
+        // names either.
+        if let Holder::Token(_) = caller.grant.holder {
+            if machine == this.name {
+                return Ok(Target::Local);
+            }
+            return Err(MachineError::Token {
+                machine: machine.to_owned(),
+            }
+            .into());
+        }
         // A link first: a linked machine may share this one's name, and
         // results name its sessions by its link's.
         let Some(peer) = reach.links.find(machine) else {

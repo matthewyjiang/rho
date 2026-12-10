@@ -94,7 +94,9 @@ impl Action {
 /// Who holds a grant, as refusals and the per-holder session count name it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Holder {
-    /// The process's own caller, as on stdio: whoever started it.
+    /// The person on this machine, as every stdio server serves whoever
+    /// started it: one holder, whose sessions every such server counts
+    /// together.
     Local,
     /// The holder of an MCP server token, by its name.
     Token(String),
@@ -105,7 +107,7 @@ pub(crate) enum Holder {
 impl fmt::Display for Holder {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Local => formatter.write_str("this server's caller"),
+            Self::Local => formatter.write_str("this machine's stdio caller"),
             Self::Token(name) => write!(formatter, "token {name:?}"),
             Self::Session(session) => write!(formatter, "session {session}"),
         }
@@ -245,6 +247,15 @@ pub(crate) struct Limits {
     /// session's `behavior.max_session_depth`, or `rho mcp serve
     /// --max-depth`, which defaults to it.
     pub(crate) max_depth: u32,
+}
+
+impl Limits {
+    /// No session at any depth: for a caller that only reads or follows,
+    /// as a watch's check.
+    pub(crate) const NONE: Self = Self {
+        max_sessions: 0,
+        max_depth: 0,
+    };
 }
 
 /// Why the core refused an action. Its `Display` is what the caller sees.

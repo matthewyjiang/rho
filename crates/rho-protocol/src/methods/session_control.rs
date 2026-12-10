@@ -105,7 +105,10 @@ pub enum ControlHolder {
 }
 
 /// The caps a [`SESSION_CONTROL_ACT`] call is held to, its front end's.
+/// Unknown fields are refused, as the params' are: a newer cap must not be
+/// dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ControlLimits {
     /// How many sessions the holder may have running or queued at once,
