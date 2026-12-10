@@ -130,6 +130,7 @@ fn options_changed_leaves_out_what_the_model_lacks() {
                 available: vec![ModelChoice {
                     model: gpt,
                     label: "GPT-5.5".into(),
+                    reasoning: None,
                 }],
             },
             reasoning: None,

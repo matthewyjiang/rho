@@ -1593,10 +1593,12 @@ async fn the_runtime_list_offers_the_models_agy_last_showed() {
             ModelChoice {
                 model: agy("gemini-4-argon"),
                 label: "Gemini 4 Argon".to_owned(),
+                reasoning: None,
             },
             ModelChoice {
                 model: agy("gemini-3.8-flash"),
                 label: "Gemini 3.8 Flash".to_owned(),
+                reasoning: None,
             },
         ],
         default: agy("gemini-4-argon"),

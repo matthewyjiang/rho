@@ -236,6 +236,7 @@ pub(crate) fn external_options(
             available: vec![ModelChoice {
                 model: current.clone(),
                 label: model,
+                reasoning: None,
             }],
             current,
             // The runtime signs in itself; its sign-in is its provider's.

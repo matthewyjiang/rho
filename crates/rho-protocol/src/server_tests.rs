@@ -3063,6 +3063,7 @@ fn model_list(models: &[&str]) -> ModelList {
                         model: model.into(),
                     },
                     label: model.into(),
+                    reasoning: None,
                 }
             })
             .collect(),

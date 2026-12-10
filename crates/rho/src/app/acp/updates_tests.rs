@@ -491,6 +491,7 @@ fn session_options(mode: wire::PermissionMode, fast: bool) -> wire::SessionOptio
             available: vec![wire::ModelChoice {
                 model: current,
                 label: "GPT-5".into(),
+                reasoning: None,
             }],
         },
         reasoning: None,

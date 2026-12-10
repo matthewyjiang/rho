@@ -25,10 +25,12 @@ fn a_childs_selects_offer_only_their_current_value() {
                 wire::ModelChoice {
                     model: model_ref("xai", "grok-3"),
                     label: "Grok 3".into(),
+                    reasoning: None,
                 },
                 wire::ModelChoice {
                     model: model_ref("openai", "gpt-4"),
                     label: "gpt-4".into(),
+                    reasoning: None,
                 },
             ],
         },

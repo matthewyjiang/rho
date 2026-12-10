@@ -29,14 +29,17 @@ fn options() -> wire::SessionOptions {
                 wire::ModelChoice {
                     model: model_ref("xai", "grok-3"),
                     label: "Grok 3".into(),
+                    reasoning: None,
                 },
                 wire::ModelChoice {
                     model: model_ref("openrouter", "openai/gpt-4"),
                     label: "gpt-4 via OpenRouter".into(),
+                    reasoning: None,
                 },
                 wire::ModelChoice {
                     model: model_ref("openai", "gpt-4"),
                     label: "gpt-4".into(),
+                    reasoning: None,
                 },
             ],
         },

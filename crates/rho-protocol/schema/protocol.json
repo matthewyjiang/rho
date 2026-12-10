@@ -11635,7 +11635,7 @@
       "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`] or\n[`Self::rho`], and match a kind with `..`."
     },
     "ModelChoice": {
-      "description": "One model a session may switch to.",
+      "description": "One model a session may switch to.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): mark ModelChoice #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.\n\nIts fields are public and it is not `#[non_exhaustive]`, so `reasoning`,\nadded in a minor as [`StartedSessionDefaults::runtime`] was, breaks Rust\nclients that build it with a struct literal or destructure it without\n`..`; the wire only gained an optional field.",
       "properties": {
         "label": {
           "description": "A short name for pickers, unique within the list: the catalog name,\nwith the provider or model id added where two would read alike.",
@@ -11643,6 +11643,16 @@
         },
         "model": {
           "$ref": "#/$defs/ModelRef"
+        },
+        "reasoning": {
+          "description": "The reasoning levels the model takes, lowest first: the\n[`ReasoningOptions::available`] a session reports once it runs on\nthe model at one of them, so a client can offer the levels of a\nmodel before it switches. Empty when the model's reasoning cannot be\nconfigured, where such a session reports no\n[`SessionOptions::reasoning`]. Absent when the daemon does not know\nthem: one that predates the field, or a runtime other than rho's\nloop, whose agent picks its own.",
+          "items": {
+            "$ref": "#/$defs/ReasoningLevel"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [

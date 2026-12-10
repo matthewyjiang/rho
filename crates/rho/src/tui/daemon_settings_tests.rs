@@ -56,6 +56,7 @@ fn models() -> ModelList {
                 model: "gpt-5.5".into(),
             },
             label: "GPT-5.5".into(),
+            reasoning: None,
         }],
         claude_cli: vec![ClaudeCliModel {
             model: None,

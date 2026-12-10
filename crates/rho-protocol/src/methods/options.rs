@@ -357,12 +357,31 @@ pub struct ModelOptions {
 }
 
 /// One model a session may switch to.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): mark ModelChoice #[non_exhaustive] and build it with a constructor, so a part added in a minor breaks no struct literal or destructuring.
+///
+/// Its fields are public and it is not `#[non_exhaustive]`, so `reasoning`,
+/// added in a minor as [`StartedSessionDefaults::runtime`] was, breaks Rust
+/// clients that build it with a struct literal or destructure it without
+/// `..`; the wire only gained an optional field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelChoice {
     pub model: ModelRef,
     /// A short name for pickers, unique within the list: the catalog name,
     /// with the provider or model id added where two would read alike.
     pub label: String,
+    /// The reasoning levels the model takes, lowest first: the
+    /// [`ReasoningOptions::available`] a session reports once it runs on
+    /// the model at one of them, so a client can offer the levels of a
+    /// model before it switches. Empty when the model's reasoning cannot be
+    /// configured, where such a session reports no
+    /// [`SessionOptions::reasoning`]. Absent when the daemon does not know
+    /// them: one that predates the field, or a runtime other than rho's
+    /// loop, whose agent picks its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Vec<ReasoningLevel>>,
 }
 
 /// How much the model reasons on each turn.
