@@ -23,11 +23,10 @@ use rho_sdk::ReasoningLevel;
 
 use super::{build, models::AuthPick, reasoning_from_wire, resolve_model};
 use crate::{
-    agent::{AgentDefinition, PERMISSION_CLASSIFIER_AGENT_ID},
+    agent::AgentDefinition,
     app::session_runtime::{resolve_switch_reasoning, CurrentModel, SettingChangeError},
     config::{settled_inferred_auth, AuthOrigin, Config},
     permission::PermissionMode,
-    permission_classifier::DECISION_SCREEN_ID,
 };
 
 /// `config.toml` as it is now, without an agent's model policy or a
@@ -567,9 +566,7 @@ impl DraftOptions {
         now: &Config,
     ) -> Result<(), SettingChangeError> {
         let read = self.process_config.internal_agents.clone();
-        for id in [PERMISSION_CLASSIFIER_AGENT_ID, DECISION_SCREEN_ID] {
-            self.process_config.take_internal_agent(now, id);
-        }
+        self.process_config.take_permission_classifier_models(now);
         let taken = self.take_permission_mode(mode);
         if taken.is_err() {
             self.process_config.internal_agents = read;

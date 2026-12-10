@@ -486,11 +486,16 @@ impl App {
     }
 
     pub(super) fn set_daemon_permission(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
-        // The daemon offers Auto only with a classifier model, which the
-        // person picks first.
-        if mode == PermissionMode::Auto && !self.permission_classifier_model_configured() {
-            self.offer_auto_classifier_setup();
-            return Ok(());
+        // Auto runs only with a classifier model, which the person picks
+        // first. The session reads the saved one anew for a mode change,
+        // while the Auto its options offer follows the config it opened
+        // with, so one saved since is judged by the session, not them.
+        if mode == PermissionMode::Auto {
+            if !self.permission_classifier_model_saved() {
+                self.offer_auto_classifier_setup();
+                return Ok(());
+            }
+            return self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() });
         }
         if self
             .daemon_options

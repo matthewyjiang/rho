@@ -128,10 +128,10 @@ impl App {
             InternalAgentModelPickerOrigin::PermissionScreenSetup => {
                 match self.info.runtime.internal_agents.get(DECISION_SCREEN_ID) {
                     Some(screen) => format!(
-                        "permission mode: auto. The screen keeps {}",
+                        "the permission screen keeps {}",
                         self.model_names().internal_agent(screen)
                     ),
-                    None => "permission mode: auto. The classifier model answers the screen".into(),
+                    None => "the classifier model answers the permission screen".into(),
                 }
             }
             InternalAgentModelPickerOrigin::AgentsPicker

@@ -27,6 +27,21 @@ impl AutoClassifierDemote {
 }
 
 impl App {
+    /// Whether `config.toml` names a classifier model now, however it was
+    /// set (`/permissions auto`, `/agents`, `/config`, an editor), as the
+    /// session reads it for a mode change. This screen's copy of the config
+    /// learns only of its own pickers' picks.
+    pub(super) fn permission_classifier_model_saved(&self) -> bool {
+        crate::app::read_config_file().map_or_else(
+            |_| self.permission_classifier_model_configured(),
+            |config| {
+                config
+                    .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
+                    .is_some()
+            },
+        )
+    }
+
     pub(super) fn permission_classifier_model_configured(&self) -> bool {
         self.info
             .runtime
@@ -139,7 +154,11 @@ impl App {
         let picker =
             self.screen_model_picker(InternalAgentModelPickerOrigin::PermissionScreenSetup);
         self.input_ui.set_composer(ComposerMode::Picker(picker));
-        self.set_status("auto is on. Choose a screen model, or Esc to keep the current one");
+        // The session says whether it took Auto; mid-turn, the status says
+        // the change waits for the turn's end.
+        if !self.turn.is_provider_turn() {
+            self.set_status("choose a screen model for Auto, or Esc to keep the current one");
+        }
         Ok(())
     }
 
@@ -169,7 +188,7 @@ impl App {
         let status = match origin {
             InternalAgentModelPickerOrigin::PermissionModeStartup => {
                 self.pending_auto_classifier_demote = true;
-                "permission mode set to supervised: no classifier model selected".to_owned()
+                AutoClassifierDemote::NotSelected.status().to_owned()
             }
             InternalAgentModelPickerOrigin::PermissionModeCommand => format!(
                 "permission mode stays {}: no classifier model selected",

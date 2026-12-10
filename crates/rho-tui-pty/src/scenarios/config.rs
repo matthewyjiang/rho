@@ -12,6 +12,58 @@ pub(super) const PERMISSIONS_COMMAND_SCENARIO: Scenario = Scenario::new(
 )
 .with_env(OPENAI_KEY_ENV);
 
+pub(super) const PERMISSIONS_AUTO_SAVED_CLASSIFIER_SCENARIO: Scenario = Scenario::new(
+    "permissions_auto_saved_classifier",
+    "Turn Auto on with a classifier model saved after the session opened",
+    PtySize {
+        rows: 14,
+        cols: 100,
+    },
+    PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS,
+    /*smoke*/ false,
+)
+.with_env(OPENAI_KEY_ENV);
+
+/// Saves a classifier model to the isolated home's config, as `/config`, an
+/// editor or another client would, behind this screen's back.
+fn save_classifier_model(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
+    use std::io::Write;
+
+    let config = harness
+        .working_directory()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| anyhow::anyhow!("matrix workspace has no isolated home parent"))?
+        .join("home/.rho/config.toml");
+    let mut file = std::fs::OpenOptions::new().append(true).open(config)?;
+    file.write_all(
+        b"\n[internal_agents.permission-classifier]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n",
+    )?;
+    Ok(())
+}
+
+// Covers: a classifier model saved after the session opened, which neither
+// this screen's pickers nor the session's options know of, lets
+// `/permissions auto` turn Auto on rather than refuse it as not offered.
+// Owner: interactive TUI as a daemon client
+const PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS: &[Step] = &[
+    Step::WaitText {
+        text: "Bypass ·",
+        timeout: STARTUP,
+    },
+    Step::SubmitText("open the session"),
+    Step::WaitText {
+        text: "fixture response: open the session",
+        timeout: STREAM,
+    },
+    Step::Custom(save_classifier_model),
+    Step::SubmitText("/permissions auto"),
+    Step::WaitText {
+        text: "Auto ·",
+        timeout: SETTLE,
+    },
+    Step::ExitCommand,
+];
+
 // Covers: `/permissions auto` with no classifier model asks for one first;
 // Esc keeps the mode, and a pick turns Auto on and offers the screen model,
 // whose Esc keeps the classifier model on the screen. Slash mode changes

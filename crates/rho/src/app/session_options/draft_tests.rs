@@ -322,25 +322,51 @@ fn a_new_session_carries_only_chosen_settings() {
     );
 }
 
-// Covers: Auto needs a classifier model, and one saved after the draft was
-// made, as `/permissions auto` saves it, lets the draft take Auto, as the
-// daemon reads the classifier models anew for a mode change.
+// Covers: a mode change reads the classifier model as `config.toml` has it
+// now, as the daemon does: one saved after the draft was made, as
+// `/permissions auto` saves it, lets the draft take Auto, and a refusal
+// leaves the draft on the classifier it had.
 // Owner: session options
 #[test]
-fn auto_reads_the_classifier_saved_since_the_draft() {
-    let mut draft = draft("openai-codex", "gpt-5.5", "codex");
-    let mut now = Config::default();
-    now.set_internal_agent_model_config(
-        PERMISSION_CLASSIFIER_AGENT_ID,
-        InternalAgentModelConfig::new("openai-codex".into(), "gpt-5.5".into(), "codex".into()),
-    );
+fn auto_reads_the_classifier_saved_now() {
+    let with_classifier = || {
+        let mut config = Config::with_model("openai-codex", "gpt-5.5", "codex");
+        config.set_internal_agent_model_config(
+            PERMISSION_CLASSIFIER_AGENT_ID,
+            InternalAgentModelConfig::new("openai-codex".into(), "gpt-5.5".into(), "codex".into()),
+        );
+        config
+    };
+    let new_draft =
+        |config: Config| DraftOptions::new(config, vec!["codex".into()], Vec::new(), Vec::new());
+    let cases = [
+        (
+            "saved since the draft",
+            new_draft(Config::with_model("openai-codex", "gpt-5.5", "codex")),
+            with_classifier(),
+            true,
+        ),
+        (
+            "an Auto refused keeps the draft's",
+            new_draft(with_classifier()),
+            Config::default(),
+            false,
+        ),
+    ];
+    for (case, mut draft, now, takes) in cases {
+        let before = draft.options();
 
-    draft
-        .set_permission_mode(wire::PermissionMode::Auto, &now)
-        .expect("the saved classifier offers Auto");
+        let taken = draft
+            .set_permission_mode(wire::PermissionMode::Auto, &now)
+            .is_ok();
 
-    assert_eq!(
-        draft.options().permission_mode.current,
-        wire::PermissionMode::Auto
-    );
+        assert_eq!(taken, takes, "{case}");
+        if !takes {
+            assert_eq!(
+                draft.options().permission_mode.available,
+                before.permission_mode.available,
+                "{case}"
+            );
+        }
+    }
 }

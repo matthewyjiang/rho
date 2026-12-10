@@ -200,12 +200,17 @@ fn permission_cycle_is_session_only() {
 
 // Covers: Auto without a classifier model asks for one, from
 // `/permissions auto` (then the screen model; Esc keeps the mode) and at
-// startup (Esc falls back to Supervised); `/permissions` switches the other
-// modes and refuses bad input.
+// startup (Esc falls back to Supervised); one saved behind the screen's back
+// turns Auto on; `/permissions` switches the other modes and refuses bad
+// input.
 // Owner: interactive TUI as a daemon client
 #[test]
 fn auto_permission_mode_asks_for_a_classifier_model() {
-    for scenario in ["permissions_command", "auto_permission_mode_startup"] {
+    for scenario in [
+        "permissions_command",
+        "auto_permission_mode_startup",
+        "permissions_auto_saved_classifier",
+    ] {
         assert_pass(scenario);
     }
 }

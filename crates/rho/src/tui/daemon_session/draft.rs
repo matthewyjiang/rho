@@ -245,7 +245,9 @@ impl DaemonSession {
             // made, which a model picker for Auto may just have saved.
             SessionChange::PermissionMode { mode } => options.set_permission_mode(
                 *mode,
-                made_on.as_deref().unwrap_or(&self.launch.config_file),
+                made_on
+                    .as_deref()
+                    .expect("a permission mode change moves a setting"),
             ),
             SessionChange::Context { .. } => {
                 draft.context.push(change.clone());

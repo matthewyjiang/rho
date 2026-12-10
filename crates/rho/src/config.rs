@@ -885,6 +885,17 @@ impl Config {
         self.take_internal_agent(from, crate::agent::ADVISOR_AGENT_ID);
     }
 
+    /// Gives this config `from`'s permission classifier and screen models,
+    /// which a permission-mode change reads as they are now.
+    pub(crate) fn take_permission_classifier_models(&mut self, from: &Config) {
+        for id in [
+            crate::agent::PERMISSION_CLASSIFIER_AGENT_ID,
+            crate::permission_classifier::DECISION_SCREEN_ID,
+        ] {
+            self.take_internal_agent(from, id);
+        }
+    }
+
     /// Gives this config `from`'s automatic compaction settings and
     /// compaction model.
     pub(crate) fn take_compaction_settings(&mut self, from: &Config) {
