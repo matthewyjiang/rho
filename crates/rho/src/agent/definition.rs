@@ -318,6 +318,16 @@ impl AgentRuntime {
         }
     }
 
+    /// The runtime that runs models named under `provider`: an agent's
+    /// runtime for the provider it names its models under, which no custom
+    /// provider may take, else rho's.
+    pub fn of_model_provider(provider: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|runtime| runtime.model_provider() == Some(provider))
+            .unwrap_or(Self::Rho)
+    }
+
     /// The runtime's name for people.
     pub fn display_name(self) -> &'static str {
         match self {

@@ -417,3 +417,23 @@ fn every_runtime_model_provider_is_reserved_from_custom_providers() {
         );
     }
 }
+
+// Covers: a model named under an agent runtime's provider runs on that
+// runtime, whose agent keeps its own conversation, so the TUI never asks
+// before switching it; any other provider runs on rho's loop.
+// Owner: agent runtime model providers
+#[test]
+fn model_provider_names_its_runtime() {
+    for (provider, runtime) in [
+        ("openai", AgentRuntime::Rho),
+        ("claude-code", AgentRuntime::ClaudeCli),
+        ("antigravity", AgentRuntime::Antigravity),
+        ("devin", AgentRuntime::Devin),
+    ] {
+        pretty_assertions::assert_eq!(
+            AgentRuntime::of_model_provider(provider),
+            runtime,
+            "{provider}"
+        );
+    }
+}

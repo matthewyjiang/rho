@@ -17,6 +17,7 @@ impl App {
         if !matches!(self.exclusive, ExclusiveOccupant::Session)
             || self.input_ui.composer().blocks_held_turn_start()
             || self.is_ui_busy()
+            || self.launch_switch_waits()
         {
             return Ok(false);
         }

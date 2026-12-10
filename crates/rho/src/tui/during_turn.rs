@@ -76,6 +76,9 @@ impl App {
         if self.handle_secret_ask_key(key) {
             return Ok(());
         }
+        if self.handle_running_model_switch_key(key, terminal).await? {
+            return Ok(());
+        }
 
         if self.handle_history_key(key, terminal)? {
             return Ok(());

@@ -22,7 +22,7 @@
 //! `~/.ollama`). So the daemon's prompt is compared with the one shown, and
 //! shown too when it names another key.
 
-use rho_protocol::{LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget, SessionChange};
+use rho_protocol::{LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget};
 use rho_providers::{
     auth::{
         browser::{self, BrowserAvailability},
@@ -37,8 +37,11 @@ use rho_providers::{
 };
 
 use super::{
-    daemon_events::LoginUpdate, login::RemovedLogin, login_presentation, App, ComposerMode,
-    DefaultTerminal, Entry, PendingLoginComposer, PendingLoginFinish,
+    daemon_events::LoginUpdate,
+    login::RemovedLogin,
+    login_presentation,
+    model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},
+    App, ComposerMode, DefaultTerminal, Entry, PendingLoginComposer, PendingLoginFinish,
 };
 use crate::credential_store::AppCredentialStore;
 
@@ -466,10 +469,8 @@ impl App {
         }
         let in_use =
             target.provider == self.info.runtime.provider && target.auth == self.info.runtime.auth;
-        // A signed-out session moves to the provider just signed in to. Asked
-        // for, the switch counts as made: the daemon builds the provider from
-        // the credential it just saved, and says so in the session if it
-        // cannot.
+        // A signed-out session moves to the provider just signed in to,
+        // asking first when that hands its conversation off.
         if in_use {
             self.info.services.auth_unavailable = None;
         }
@@ -481,24 +482,24 @@ impl App {
         let status = match switched_to {
             Some(Some(model)) => {
                 let reference = rho_providers::provider::model_reference(&target.provider, &model);
-                let asked = self.daemon_option_requests.len();
-                let model = rho_protocol::ModelRef {
-                    provider: target.provider.clone(),
-                    model,
-                };
-                self.configure_daemon(SessionChange::Model {
-                    model: model.clone(),
+                let request = SwitchRequest {
+                    model: rho_protocol::ModelRef {
+                        provider: target.provider.clone(),
+                        model,
+                    },
                     auth: Some(target.auth.clone()),
-                    setup: false,
-                })?;
-                if self.daemon_option_requests.len() > asked {
-                    self.info.services.auth_unavailable = None;
-                    self.daemon_login_selected = Some(model);
+                };
+                match self.request_model_switch(request, SwitchTrigger::SignIn)? {
+                    SwitchOutcome::Asked => format!("stored credentials for {}", target.provider),
+                    SwitchOutcome::Sent => format!(
+                        "stored credentials for {} and selected {reference}",
+                        target.provider
+                    ),
+                    SwitchOutcome::Busy => format!(
+                        "stored credentials for {}. Switch models with /model when you want to use it.",
+                        target.provider
+                    ),
                 }
-                format!(
-                    "stored credentials for {} and selected {reference}",
-                    target.provider
-                )
             }
             Some(None) => format!(
                 "stored credentials for {}, but no cached models are available. Run /refresh-models before switching to it.",

@@ -6,7 +6,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use super::{InlineChoice, InlineChoiceOption};
+use super::{ChoiceLayout, InlineChoice, InlineChoiceOption};
 use crate::tui::{
     composer_chrome::{wrap_footer_parts, SELECTION_MARKER_ACTIVE, SELECTION_MARKER_INACTIVE},
     composer_pointer::{ComposerChoice, ComposerHit},
@@ -40,6 +40,22 @@ pub(in crate::tui) fn inline_choice_frame(
         ));
     }
     lines.push(Line::default());
+    let esc = if return_to_parent {
+        "Esc back"
+    } else {
+        "Esc cancel"
+    };
+    match &choice.layout {
+        ChoiceLayout::Options => {}
+        ChoiceLayout::Confirm { verb, hints } => {
+            let enter = format!("Enter {verb}");
+            let keys = std::iter::once(enter.as_str())
+                .chain(hints.iter().map(String::as_str))
+                .chain([esc]);
+            push_footer(&mut lines, keys, width);
+            return ComposerFrame::new(lines, Position { x: 0, y: 0 });
+        }
+    }
 
     let mut focused_row = 0;
     let mut previous_wrapped = false;
@@ -77,26 +93,11 @@ pub(in crate::tui) fn inline_choice_frame(
         .join("/");
     let shortcut_hint = format!("{shortcuts} choose");
     lines.push(Line::default());
-    for part in wrap_footer_parts(
-        [
-            "↑↓ move",
-            "Enter/Space choose",
-            &shortcut_hint,
-            if return_to_parent {
-                "Esc back"
-            } else {
-                "Esc cancel"
-            },
-        ],
+    push_footer(
+        &mut lines,
+        ["↑↓ move", "Enter/Space choose", &shortcut_hint, esc],
         width,
-    ) {
-        lines.extend(indented_wrapped_lines(
-            &part,
-            /*indent*/ 0,
-            width,
-            Theme::dim(),
-        ));
-    }
+    );
     // The composer viewport follows this row even though choices hide the caret.
     ComposerFrame {
         choice_hits,
@@ -107,6 +108,22 @@ pub(in crate::tui) fn inline_choice_frame(
                 y: u16::try_from(focused_row).unwrap_or(u16::MAX),
             },
         )
+    }
+}
+
+/// The key hints `parts`, dim, wrapped to `width` as footers wrap.
+fn push_footer<'a>(
+    lines: &mut Vec<Line<'static>>,
+    parts: impl IntoIterator<Item = &'a str>,
+    width: usize,
+) {
+    for part in wrap_footer_parts(parts, width) {
+        lines.extend(indented_wrapped_lines(
+            &part,
+            /*indent*/ 0,
+            width,
+            Theme::dim(),
+        ));
     }
 }
 

@@ -23,6 +23,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if name == super::daemon_handoff_gate::SCENARIO.id {
         return super::daemon_handoff_gate::run_handoff_gate(runner);
     }
+    #[cfg(unix)]
+    if name == super::daemon_handoff_confirm::LAUNCH_SCENARIO.id {
+        return super::daemon_handoff_confirm::run_launch(runner);
+    }
     if resume_scrollback::is_resume_scrollback_scenario(name) {
         return resume_scrollback::run_resume_scrollback(runner);
     }

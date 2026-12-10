@@ -110,6 +110,9 @@ pub(crate) enum InitialSettings {
     /// As the daemon opened it.
     Kept,
     /// Changes the launch asked for; one the daemon refuses fails the open,
-    /// unless the session has a turn under way, which they wait for.
+    /// unless the session has a turn under way, which they wait for. A
+    /// saved session's switch to another model, with the reasoning level
+    /// and fast mode, waits instead for the person's answer to whether it
+    /// may hand the conversation off, and a refusal then shows as a row.
     Required(Vec<LaunchChange>),
 }

@@ -73,6 +73,16 @@ fn daemon_handoff() {
     assert_pass("daemon_handoff");
 }
 
+// Covers: a model switch that would hand the conversation off asks first,
+// from `/model`, the picker, the pin cycle, and during a turn; Esc keeps
+// the session on its model.
+// Owner: interactive TUI (PTY).
+#[test]
+fn daemon_handoff_confirm() {
+    assert_pass("daemon_handoff_confirm");
+    assert_pass("daemon_handoff_confirm_launch");
+}
+
 // Covers: review a long plan and preserve approval feedback in model history.
 // Owner: interactive UX (PTY).
 #[test]

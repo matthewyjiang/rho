@@ -407,6 +407,7 @@ impl App {
         if self.input_ui.composer().blocks_held_turn_start()
             || self.is_ui_busy()
             || self.tool_sources_pending()
+            || self.launch_switch_waits()
         {
             return Ok(false);
         }

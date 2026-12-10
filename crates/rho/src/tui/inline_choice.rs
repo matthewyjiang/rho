@@ -55,7 +55,25 @@ pub(super) struct InlineChoice {
     pub(super) description: String,
     pub(super) options: Vec<InlineChoiceOption>,
     active: usize,
+    pub(super) layout: ChoiceLayout,
 }
+
+/// How an [`InlineChoice`] shows and takes keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ChoiceLayout {
+    /// Its options as rows, picked with the arrows, Enter or a shortcut.
+    Options,
+    /// A yes-or-no question, with no option rows: Enter answers
+    /// [`CONFIRMED`] and Esc cancels. The footer names Enter's `verb`, then
+    /// `hints`, the keys its owner takes while it shows.
+    Confirm {
+        verb: &'static str,
+        hints: Vec<String>,
+    },
+}
+
+/// What a [`ChoiceLayout::Confirm`] choice answers when Enter says yes.
+pub(super) const CONFIRMED: &str = "confirm";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum InlineChoiceKeyOutcome {
@@ -102,6 +120,9 @@ pub(super) enum InlineChoicePending {
     LowerPromptHistoryLimit {
         change: rho_protocol::SettingChange,
     },
+    /// A model switch that hands the conversation off, which waits for a
+    /// yes.
+    SwitchModel(super::model_switch::PendingSwitch),
 }
 
 impl InlineChoice {
@@ -119,7 +140,24 @@ impl InlineChoice {
             description: description.into(),
             options,
             active,
+            layout: ChoiceLayout::Options,
         })
+    }
+
+    /// A yes-or-no question (see [`ChoiceLayout::Confirm`]).
+    pub(super) fn confirm(
+        title: impl Into<String>,
+        description: impl Into<String>,
+        verb: &'static str,
+        hints: Vec<String>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            description: description.into(),
+            options: Vec::new(),
+            active: 0,
+            layout: ChoiceLayout::Confirm { verb, hints },
+        }
     }
 
     pub(super) fn selected_value(&self) -> &str {
@@ -141,6 +179,19 @@ impl InlineChoice {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> InlineChoiceKeyOutcome {
+        match self.layout {
+            ChoiceLayout::Options => self.handle_option_key(key),
+            ChoiceLayout::Confirm { .. } => match (key.modifiers, key.code) {
+                (KeyModifiers::NONE, KeyCode::Enter) => {
+                    InlineChoiceKeyOutcome::Selected(CONFIRMED.to_owned())
+                }
+                (_, KeyCode::Esc) => InlineChoiceKeyOutcome::Cancelled,
+                _ => InlineChoiceKeyOutcome::Handled,
+            },
+        }
+    }
+
+    fn handle_option_key(&mut self, key: KeyEvent) -> InlineChoiceKeyOutcome {
         match (key.modifiers, key.code) {
             (KeyModifiers::NONE, KeyCode::Enter | KeyCode::Char(' ')) => {
                 InlineChoiceKeyOutcome::Selected(self.selected_value().to_string())

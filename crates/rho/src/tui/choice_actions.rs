@@ -10,6 +10,9 @@ impl App {
         key: crossterm::event::KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
+        if self.retarget_model_switch(key)? {
+            return Ok(true);
+        }
         let outcome = match self.input_ui.composer_mut() {
             ComposerMode::InlineChoice(modal) => modal.choice.handle_key(key),
             _ => return Ok(false),
@@ -56,6 +59,9 @@ impl App {
                     }
                     InlineChoicePending::LowerPromptHistoryLimit { .. } => {
                         self.restore_choice_parent_picker(modal.parent_picker);
+                    }
+                    InlineChoicePending::SwitchModel(pending) => {
+                        self.cancel_model_switch(pending, modal.parent_picker)?;
                     }
                 }
             }
@@ -154,6 +160,9 @@ impl App {
             }
             InlineChoicePending::LowerPromptHistoryLimit { change } => {
                 self.submit_lower_prompt_history_limit(&value, change, modal.parent_picker);
+            }
+            InlineChoicePending::SwitchModel(pending) => {
+                self.confirm_model_switch(pending, modal.parent_picker)?;
             }
         }
         Ok(true)

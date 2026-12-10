@@ -83,6 +83,7 @@ mod first_run;
 mod frame_context;
 mod frame_scheduler;
 mod handoff_display;
+mod handoff_need;
 mod line_editor;
 mod line_editor_view;
 mod panel_overlay;
@@ -157,6 +158,7 @@ mod model_names;
 mod model_performance;
 mod model_picker;
 pub(crate) mod model_prompt_picker;
+mod model_switch;
 mod models_dev_actions;
 mod mouse;
 mod mouse_capture;
@@ -639,6 +641,9 @@ struct App {
     /// status line already names it: the switch itself then says nothing
     /// over it.
     daemon_login_selected: Option<rho_protocol::ModelRef>,
+    /// The launch's `--model` on a saved session, until the person answers
+    /// whether it may hand the conversation off.
+    launch_switch: Option<model_switch::LaunchSwitch>,
     /// A model switch this TUI asked for whose request finished before the
     /// options showing it arrived, as after a reattach; the next options
     /// report says where it landed.

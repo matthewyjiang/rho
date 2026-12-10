@@ -56,6 +56,7 @@ use super::{
     daemon_requests::{DaemonRequests, Target},
     daemon_settings::DaemonSettings,
     daemon_settings_read::{load_settings, settings_loaded},
+    model_switch::LaunchSwitch,
 };
 use crate::{
     app::{
@@ -408,6 +409,19 @@ impl DaemonSession {
         }
     }
 
+    /// Whether switching the followed session to another model would hand
+    /// conversation off, as its events tell: never for a draft.
+    pub(in crate::tui) fn has_conversation(&self) -> bool {
+        self.attachment()
+            .is_some_and(|attachment| attachment.events.has_conversation())
+    }
+
+    /// Whether the launch's switch waits for the replay's end.
+    pub(in crate::tui) fn holds_launch_switch(&self) -> bool {
+        self.attachment()
+            .is_some_and(|attachment| attachment.events.holds_launch_switch())
+    }
+
     /// The session's id, once a resume, saved title, or catalog lookup
     /// confirmed it has something to resume.
     pub(crate) fn saved_id(&self) -> Option<&str> {
@@ -573,7 +587,11 @@ impl DaemonSession {
                 attachment.options = Some(response.options.clone());
                 attachment.saved |= response.title.is_some();
                 attachment.workspace = response.workspace.clone();
-                views.extend(begin_replay(&mut attachment.events, &response));
+                views.extend(begin_replay(
+                    &mut attachment.events,
+                    &response,
+                    /*launch*/ None,
+                ));
                 // After the replay, which clears the transcript.
                 if lost_conversation {
                     views.push(DaemonView::Notice(
@@ -869,10 +887,15 @@ async fn next_of(following: &mut Following) -> Next {
     }
 }
 
-/// A tail keeps message/card state, but open prompts are rebuilt from
-/// the attach snapshot and replay, just as for a reset. Returns the
-/// views the response makes.
-fn begin_replay(events: &mut DaemonEvents, response: &SessionAttachResponse) -> Vec<DaemonView> {
+/// Starts the replay `response` begins and returns the views it makes. A
+/// tail keeps message/card state, but open prompts are rebuilt from the
+/// attach snapshot and replay, just as for a reset. `launch` is the switch
+/// the launch asked for, shown once the replay ends.
+fn begin_replay(
+    events: &mut DaemonEvents,
+    response: &SessionAttachResponse,
+    launch: Option<LaunchSwitch>,
+) -> Vec<DaemonView> {
     let mut views = vec![events.replay(response.replay)];
     views.push(DaemonView::Options(Box::new(response.options.clone())));
     if let Some(title) = &response.title {
@@ -886,6 +909,7 @@ fn begin_replay(events: &mut DaemonEvents, response: &SessionAttachResponse) -> 
         response.state,
         response.turn.clone(),
         turn_since,
+        launch,
     );
     if response.replay_events == 0 {
         views.extend(events.end_replay());

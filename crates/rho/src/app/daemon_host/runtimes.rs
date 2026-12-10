@@ -193,11 +193,7 @@ fn runtime_ref(runtime: AgentRuntime, model: &str) -> ModelRef {
     }
 }
 
-/// The runtime that runs `model`: an agent's runtime for the provider it
-/// names its models under, which no custom provider may take, else rho's.
+/// The runtime that runs `model` (see [`AgentRuntime::of_model_provider`]).
 pub(super) fn model_runtime(model: &ModelRef) -> AgentRuntime {
-    AgentRuntime::ALL
-        .into_iter()
-        .find(|runtime| runtime.model_provider() == Some(model.provider.as_str()))
-        .unwrap_or(AgentRuntime::Rho)
+    AgentRuntime::of_model_provider(&model.provider)
 }

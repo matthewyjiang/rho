@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use rho_protocol::{
-    methods::SessionAttach, ClientEnvironment, JobState, SessionAttachParams, SessionChange,
-    SessionId, SessionNewParams,
+    methods::SessionAttach, ClientEnvironment, JobState, ModelRef, SessionAttachParams,
+    SessionChange, SessionId, SessionNewParams,
 };
 use tokio::sync::mpsc;
 
@@ -26,6 +26,7 @@ use crate::{
         daemon_launch::{DaemonLaunch, InitialSettings},
         daemon_options::setting_name,
         daemon_settings_read::route_settings,
+        model_switch::{LaunchSwitch, SwitchRequest},
     },
 };
 
@@ -105,12 +106,19 @@ impl DaemonSession {
         // this client: those go through the request queue once the
         // session is followed, and a refusal shows as a row.
         let mut queued = Vec::new();
-        let required = match settings {
+        let mut required = match settings {
             InitialSettings::Kept => Vec::new(),
             InitialSettings::Required(changes) => changes
                 .into_iter()
                 .map(|change| change.of(&response.options))
                 .collect(),
+        };
+        // Another model for a saved session may hand its conversation off,
+        // which the person says yes to first, once its replay shows it; the
+        // settings that depend on the model wait with it.
+        let launch = match opened {
+            None => launch_switch(&mut required, &response.options.model.current),
+            Some(_) => None,
         };
         if !at_rest {
             queued = required;
@@ -135,7 +143,7 @@ impl DaemonSession {
         let tool_sources = ToolSources::read(&link, &id).await;
         let tool_source_watch = tool_sources::Watch::of(tool_sources, &link, &id);
         let mut events = DaemonEvents::default();
-        let views = begin_replay(&mut events, &response);
+        let views = begin_replay(&mut events, &response, launch);
         let attachment = Attachment {
             position: StreamPosition::attached(&response),
             saved: opened.is_none() || response.title.is_some(),
@@ -165,3 +173,36 @@ impl DaemonSession {
         })
     }
 }
+
+/// Takes the launch's change to a model other than `current` out of
+/// `required`, with the changes that depend on the model, a reasoning level
+/// and fast mode: they wait for the person's answer once the replay shows.
+/// The rest, as a permission mode, stay to apply at attach.
+fn launch_switch(required: &mut Vec<SessionChange>, current: &ModelRef) -> Option<LaunchSwitch> {
+    let (at, request) = required
+        .iter()
+        .enumerate()
+        .find_map(|(at, change)| match change {
+            SessionChange::Model { model, auth, .. } if model != current => Some((
+                at,
+                SwitchRequest {
+                    model: model.clone(),
+                    auth: auth.clone(),
+                },
+            )),
+            _ => None,
+        })?;
+    required.remove(at);
+    let (rest, kept) = std::mem::take(required).into_iter().partition(|change| {
+        matches!(
+            change,
+            SessionChange::Reasoning { .. } | SessionChange::FastMode { .. }
+        )
+    });
+    *required = kept;
+    Some(LaunchSwitch { request, rest })
+}
+
+#[cfg(test)]
+#[path = "attach_tests.rs"]
+mod tests;
