@@ -300,12 +300,20 @@ impl MeshRemoveEverywhereResponse {
 pub struct MeshUnlinkPeerParams {
     /// The machine the caller removed from every machine, by daemon id.
     pub machine: DaemonId,
+    /// How many seconds ago the caller removed it, as of sending. A link
+    /// the answering machine made with it since is a new one, which the
+    /// removal does not reach. Seconds ago rather than a time, so the two
+    /// machines' clocks need not agree.
+    pub removed_secs_ago: u64,
 }
 
 impl MeshUnlinkPeerParams {
-    /// Unlinking `machine`.
-    pub fn new(machine: DaemonId) -> Self {
-        Self { machine }
+    /// Unlinking `machine`, removed `removed_secs_ago` seconds ago.
+    pub fn new(machine: DaemonId, removed_secs_ago: u64) -> Self {
+        Self {
+            machine,
+            removed_secs_ago,
+        }
     }
 }
 

@@ -1,11 +1,15 @@
 //! The commands this machine owes a linked machine, which the outbox keeps
 //! until that machine answers ([`super::outbox::Outbox::command`]): what
-//! each is, which rho takes it, and how it is sent.
+//! each is, which rho takes it, how it is sent, and when a later link
+//! makes it moot.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
 
 use rho_protocol::{
-    methods::MeshUnlinkPeer, Client, ClientError, DaemonFeature, DaemonIdentity,
+    methods::MeshUnlinkPeer, Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity,
     MeshUnlinkPeerParams,
 };
 use serde::{Deserialize, Serialize};
@@ -25,9 +29,16 @@ pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(2 * TELL_TIMEOU
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum PeerCommand {
-    /// Unlink `machine`, which this machine removed from every machine
-    /// (`rho/mesh/unlink_peer`).
-    UnlinkPeer { machine: DaemonIdentity },
+    /// Unlink `machine`, which this machine removed from every machine at
+    /// `removed_at`, Unix seconds by this machine's clock, unlinking here
+    /// its link `link` ([`super::store::LinkRecord::link_id`])
+    /// (`rho/mesh/unlink_peer`). A link made with it since, here or there,
+    /// is a new one, which the removal does not reach.
+    UnlinkPeer {
+        machine: DaemonIdentity,
+        removed_at: u64,
+        link: String,
+    },
 }
 
 impl PeerCommand {
@@ -38,14 +49,47 @@ impl PeerCommand {
         }
     }
 
-    /// Sends it over `client`: `Ok` once the machine answered that it
-    /// did it.
-    pub(super) async fn send(&self, client: &Client) -> Result<(), ClientError> {
+    /// Whether it stands for the same command as `other`, so a machine is
+    /// owed only the later of the two.
+    pub(super) fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::UnlinkPeer { machine, .. },
+                Self::UnlinkPeer {
+                    machine: other_machine,
+                    ..
+                },
+            ) => machine.id == other_machine.id,
+        }
+    }
+
+    /// Whether this machine took it back by linking again since, as
+    /// `links` names the link it keeps with each machine linked here now
+    /// ([`super::store::LinkRecord::link_id`]): a link with the machine
+    /// removed other than the one removed.
+    pub(super) fn taken_back(&self, links: &HashMap<DaemonId, String>) -> bool {
         match self {
-            Self::UnlinkPeer { machine } => client
-                .request::<MeshUnlinkPeer>(&MeshUnlinkPeerParams::new(machine.id.clone()))
-                .await
-                .map(drop),
+            Self::UnlinkPeer { machine, link, .. } => {
+                links.get(&machine.id).is_some_and(|linked| linked != link)
+            }
+        }
+    }
+
+    /// Sends it over `client` at `now`, Unix seconds: `Ok` once the machine
+    /// answered that it did it.
+    pub(super) async fn send(&self, client: &Client, now: u64) -> Result<(), ClientError> {
+        match self {
+            Self::UnlinkPeer {
+                machine,
+                removed_at,
+                ..
+            } => {
+                let asked = MeshUnlinkPeerParams::new(
+                    machine.id.clone(),
+                    /*removed_secs_ago*/ now.saturating_sub(*removed_at),
+                );
+                client.request::<MeshUnlinkPeer>(&asked).await.map(drop)
+            }
         }
     }
 }

@@ -15,11 +15,16 @@ use rho_protocol::{
     Client, DaemonId, DaemonIdentity, JoinOutcome, JoinedMachine, LinkGrant, LinkState,
     LinkedMachine, MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkCodeParams,
     MeshLinkMintParams, MeshLinkParams, MeshListParams, MeshListResponse,
-    MeshRemoveEverywhereParams, PendingRemoval, PermissionMode, VouchRefusal,
+    MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, PendingRemoval, PermissionMode,
+    VouchRefusal,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
-use super::{auth::rpc_error, devices::serve_bridge, sessions::Sandbox};
+use super::{
+    auth::rpc_error,
+    devices::{serve_bridge, serve_bridge_at},
+    sessions::Sandbox,
+};
 
 /// One machine: a daemon with a frontend connected directly, as over ssh,
 /// and, once it serves one, a bridge on loopback, which outlives a stop of
@@ -28,6 +33,8 @@ struct Machine {
     sandbox: Sandbox,
     client: Client,
     bridge: Option<tokio::process::Child>,
+    /// Where its bridge listens, once it served one.
+    address: Option<String>,
 }
 
 impl Machine {
@@ -39,6 +46,7 @@ impl Machine {
             sandbox,
             client,
             bridge: None,
+            address: None,
         }
     }
 
@@ -52,7 +60,9 @@ impl Machine {
     /// Starts its bridge: machines it links with from now on learn where
     /// it is, and dial it.
     async fn serve(&mut self) {
-        self.bridge = Some(serve_bridge(&self.sandbox).await.0);
+        let (bridge, address) = serve_bridge(&self.sandbox).await;
+        self.bridge = Some(bridge);
+        self.address = Some(address);
     }
 
     fn identity(&self) -> DaemonIdentity {
@@ -62,15 +72,18 @@ impl Machine {
             .clone()
     }
 
-    /// Stops its daemon, as `rho daemon stop` does, which returns once the
-    /// daemon exited.
-    async fn stop(&self) {
-        let stopped = tokio::process::Command::from(self.sandbox.rho("fixed"))
-            .args(["daemon", "stop"])
-            .status()
-            .await
-            .unwrap();
-        assert!(stopped.success(), "rho daemon stop");
+    /// Stops its bridge, as when the machine sleeps: no machine reaches
+    /// it, nor it them, as it dials none, learning no bridge of the
+    /// machines it linked.
+    async fn sleep(&mut self) {
+        let mut bridge = self.bridge.take().expect("it serves a bridge");
+        bridge.kill().await.unwrap();
+    }
+
+    /// Starts its bridge again where it listened, as when it wakes.
+    async fn wake(&mut self) {
+        let address = self.address.clone().expect("it served a bridge");
+        self.bridge = Some(serve_bridge_at(&self.sandbox, &address).await.0);
     }
 
     async fn list(&self) -> MeshListResponse {
@@ -116,6 +129,14 @@ impl Machine {
                 })
             })
             .await;
+    }
+
+    /// Removes `machine` from every machine, as a person would here.
+    async fn remove(&self, machine: &DaemonIdentity) -> MeshRemoveEverywhereResponse {
+        self.client
+            .request::<MeshRemoveEverywhere>(&MeshRemoveEverywhereParams::new(machine.id.as_str()))
+            .await
+            .unwrap()
     }
 
     /// Waits until the removals it lists are `removals`.
@@ -177,8 +198,9 @@ fn outcome(joined: &JoinedMachine) -> (DaemonId, Result<DaemonId, VouchRefusal>)
 // is reported as refusing the vouch, and mints nothing. A link code is
 // minted only for a linked machine's own connection. Removing nas from
 // every machine on workstation unlinks it there and shows the removal
-// pending on mac while mac's daemon is stopped, and mac unlinks nas once
-// it is back. Owner: daemon mesh join, through every bridge.
+// pending on mac while mac sleeps; linking nas with workstation again
+// before mac wakes takes the removal back, so mac keeps its link with
+// nas, and a removal not taken back reaches mac once it wakes. Owner: daemon mesh join, through every bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_machine_links_with_all_of_one_machines_links_and_is_removed_from_all() {
     let (mut workstation, mut mac, lab, nas) = tokio::join!(
@@ -242,34 +264,48 @@ async fn a_new_machine_links_with_all_of_one_machines_links_and_is_removed_from_
         )
     );
 
-    mac.stop().await;
-    let removed = workstation
-        .client
-        .request::<MeshRemoveEverywhere>(&MeshRemoveEverywhereParams::new(nas_id.id.as_str()))
-        .await
-        .unwrap();
+    // Taken back: workstation links nas again while mac sleeps, so mac,
+    // once awake, keeps its link with nas.
+    mac.sleep().await;
+    let pending_on_mac = vec![PendingRemoval::new(nas_id.clone(), vec![mac_id.id.clone()])];
+    workstation.remove(&nas_id).await;
+    workstation.wait_removals(pending_on_mac.clone()).await;
+    link(&nas, &workstation).await;
+    workstation.wait_removals(Vec::new()).await;
+    mac.wake().await;
+    mac.wait_online(&workstation_id).await;
+    workstation.wait_online(&mac_id).await;
+    let kept_on_mac = mac.linked().await;
+
+    mac.sleep().await;
+    let removed = workstation.remove(&nas_id).await;
     let mut told: Vec<DaemonId> = removed.told.iter().map(|told| told.id.clone()).collect();
     told.sort();
     let mut expected_told = vec![mac_id.id.clone(), lab_id.id.clone()];
     expected_told.sort();
-    // lab answers at once, being linked with nothing to unlink; mac can't.
-    workstation
-        .wait_removals(vec![PendingRemoval::new(
-            nas_id.clone(),
-            vec![mac_id.id.clone()],
-        )])
-        .await;
+    // lab answers at once, being linked with nothing to unlink; mac sleeps.
+    workstation.wait_removals(pending_on_mac).await;
     let left_on_workstation = workstation.linked().await;
-    mac.client = mac.sandbox.start_daemon("fixed").await;
+    mac.wake().await;
     workstation.wait_removals(Vec::new()).await;
+    let mut linked_with_mac = vec![workstation_id.id.clone(), nas_id.id.clone()];
+    linked_with_mac.sort();
     assert_eq!(
         (
+            kept_on_mac,
             removed.removed,
             removed.unlinked_there,
             told,
             left_on_workstation.contains(&nas_id.id),
             mac.linked().await,
         ),
-        (nas_id, true, expected_told, false, vec![workstation_id.id])
+        (
+            linked_with_mac,
+            nas_id,
+            true,
+            expected_told,
+            false,
+            vec![workstation_id.id]
+        )
     );
 }

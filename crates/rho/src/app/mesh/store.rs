@@ -392,6 +392,13 @@ impl LinkRecord {
         }
     }
 
+    /// What names this link apart from any other with the same machine, as
+    /// one made after an unlink: a prefix of the hash of the token it
+    /// reaches this machine with, which each link draws anew.
+    pub(crate) fn link_id(&self) -> String {
+        self.token_sha256.chars().take(16).collect()
+    }
+
     /// The token this machine reaches it with, once the link is finished.
     pub(crate) fn dial_token(&self) -> Option<&DialToken> {
         match &self.stage {

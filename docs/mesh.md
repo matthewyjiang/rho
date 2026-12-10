@@ -255,7 +255,7 @@ nas lists what came of each machine:
 The vouch has limits of its own:
 
 - **One hop.** workstation asks only the machines linked with it, and each mints a code only when workstation's own link asks. A machine never passes a vouch on.
-- **Trusted links only.** workstation vouches for nas only while it lets nas do all a new link may. If someone on workstation lowered what nas may do there, workstation vouches for nas to no machine.
+- **Trusted links only.** A vouch never gives a machine more than the machines along the way give it. workstation vouches for nas only while it lets nas do all a new link may, and only to machines it lets do all a new link may. nas takes the vouch only while it lets workstation do all a new link may. If someone lowered one of those, link those machines directly.
 - **A person, once.** A person links nas with workstation, and asks nas to link with the rest; an agent's session can't.
 
 ## Removing a machine from every machine
@@ -267,7 +267,7 @@ A machine that's asleep or unreachable unlinks it once the two are connected aga
 Two consequences follow:
 
 - A machine whose access you lowered can still remove machines from yours, since any linked machine may ask. It can take a link away, never add one.
-- A pending removal still unlinks the machine once it arrives, even if someone linked the two again in the meantime. Wait for the removal to clear from `removals` before linking the removed machine again.
+- Linking the removed machine again takes the removal back. If you link it with this machine again, the pending removals are dropped. A machine that linked with it again itself keeps that new link when the removal arrives.
 
 ## Renaming this machine
 

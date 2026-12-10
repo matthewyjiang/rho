@@ -12209,10 +12209,17 @@
         "machine": {
           "$ref": "#/$defs/DaemonId",
           "description": "The machine the caller removed from every machine, by daemon id."
+        },
+        "removed_secs_ago": {
+          "description": "How many seconds ago the caller removed it, as of sending. A link\nthe answering machine made with it since is a new one, which the\nremoval does not reach. Seconds ago rather than a time, so the two\nmachines' clocks need not agree.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
-        "machine"
+        "machine",
+        "removed_secs_ago"
       ],
       "type": "object"
     },

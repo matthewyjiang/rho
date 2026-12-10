@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -108,7 +108,11 @@ fn a_command_is_kept_once_per_machine_until_it_is_unlinked() {
         DaemonId::new("0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d").unwrap(),
         "nas",
     );
-    let unlink_nas = PeerCommand::UnlinkPeer { machine: nas };
+    let unlink_nas = PeerCommand::UnlinkPeer {
+        machine: nas,
+        removed_at: 100,
+        link: "1a2b3c4d5e6f7a8b".to_owned(),
+    };
     outbox.command(&[mac(), lab()], &unlink_nas).unwrap();
     outbox.append(&mac(), owed("notice"), || {});
     let restarted = Outbox::load(dir.path());
@@ -130,6 +134,50 @@ fn a_command_is_kept_once_per_machine_until_it_is_unlinked() {
     );
 }
 
+// Covers: removing a machine again keeps one command for it, the later;
+// a removal this machine took back by linking the machine again, so it
+// keeps another link with it than the one removed, is dropped, while one
+// whose removed link it still keeps, as when the unlink here failed,
+// stays.
+// Owner: mesh::outbox.
+#[test]
+fn a_removal_is_taken_back_by_linking_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::load(dir.path());
+    let removal = |id: &str, link: &str| PeerCommand::UnlinkPeer {
+        machine: DaemonIdentity::new(DaemonId::new(id).unwrap(), "removed"),
+        removed_at: 100,
+        link: link.to_owned(),
+    };
+    let (relinked, kept) = (
+        "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d",
+        "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a",
+    );
+    outbox
+        .command(&[mac()], &removal(relinked, "first"))
+        .unwrap();
+    outbox
+        .command(&[mac()], &removal(relinked, "second"))
+        .unwrap();
+    outbox.command(&[mac()], &removal(kept, "only")).unwrap();
+    let removed_twice = outbox.commands();
+    outbox.drop_taken_back(&HashMap::from([
+        (DaemonId::new(relinked).unwrap(), "third".to_owned()),
+        (DaemonId::new(kept).unwrap(), "only".to_owned()),
+    ]));
+
+    assert_eq!(
+        (removed_twice, Outbox::load(dir.path()).commands()),
+        (
+            vec![
+                (mac(), removal(relinked, "second")),
+                (mac(), removal(kept, "only"))
+            ],
+            vec![(mac(), removal(kept, "only"))],
+        )
+    );
+}
+
 // Covers: a command a later rho kept, which this rho does not know, stays
 // in the file as it was when this rho saves it, beside one it keeps, and
 // is neither listed nor sent.
@@ -147,7 +195,11 @@ fn a_command_a_later_rho_kept_stays_as_it_was() {
         DaemonId::new("0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d").unwrap(),
         "nas",
     );
-    let unlink_nas = PeerCommand::UnlinkPeer { machine: nas };
+    let unlink_nas = PeerCommand::UnlinkPeer {
+        machine: nas,
+        removed_at: 100,
+        link: "1a2b3c4d5e6f7a8b".to_owned(),
+    };
     outbox.command(&[lab()], &unlink_nas).unwrap();
     let every_feature = BTreeSet::from([DaemonFeature::JoinOnce]);
     let saved: serde_json::Value =

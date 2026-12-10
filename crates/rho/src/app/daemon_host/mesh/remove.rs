@@ -13,7 +13,14 @@
 //! On each other machine, `rho/mesh/unlink_peer` ([`Mesh::unlink_for_peer`]):
 //! any linked machine's own connection may ask, whatever its grant, as
 //! taking access away only narrows what any machine may do. The machine is
-//! unlinked as a person here would unlink it, and told so.
+//! unlinked as a person here would unlink it, and told so, unless the link
+//! was made after the removal ([`reaches`]).
+//!
+//! A removal is taken back by linking the machine again: on the machine
+//! that removed it, the outbox drops each command owed for it once the
+//! links read show another link with it than the one removed
+//! ([`crate::app::mesh::outbox::Outbox::drop_taken_back`]); a command
+//! already sent finds the new link there, and leaves it.
 
 use rho_protocol::{
     methods::MESH_UNLINK_PEER, Caller, DaemonId, DaemonIdentity, ErrorCode,
@@ -23,7 +30,7 @@ use rho_protocol::{
 
 use super::{load_links, not_linked, Mesh, UnlinkedHere};
 use crate::app::{
-    daemon_host::{auth::off_workers, bridge_calls::log_failure},
+    daemon_host::{auth::off_workers, bridge_calls::log_failure, jobs::unix_now},
     mesh::peer_command::PeerCommand,
 };
 
@@ -57,7 +64,8 @@ impl Mesh {
     async fn remove(&self, machine: &str) -> Result<MeshRemoveEverywhereResponse, RpcError> {
         let outbox = self.outbox()?.clone();
         let links = off_workers(load_links).await??;
-        let removed = links.find(machine).map_err(not_linked)?.peer.clone();
+        let removed_link = links.find(machine).map_err(not_linked)?;
+        let removed = removed_link.peer.clone();
         let mut told: Vec<DaemonIdentity> = links
             .kept()
             .filter(|link| link.peer.id != removed.id)
@@ -67,6 +75,8 @@ impl Mesh {
         let telling: Vec<DaemonId> = told.iter().map(|machine| machine.id.clone()).collect();
         let command = PeerCommand::UnlinkPeer {
             machine: removed.clone(),
+            removed_at: unix_now(),
+            link: removed_link.link_id(),
         };
         off_workers(move || outbox.command(&telling, &command))
             .await?
@@ -100,7 +110,11 @@ impl Mesh {
         params: MeshUnlinkPeerParams,
     ) -> Result<MeshUnlinkedResponse, RpcError> {
         let peer = Self::calling_machine(&caller, MESH_UNLINK_PEER)?.clone();
-        let machine = params.machine;
+        let MeshUnlinkPeerParams {
+            machine,
+            removed_secs_ago,
+            ..
+        } = params;
         if machine == peer.id {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -110,14 +124,31 @@ impl Mesh {
                 ),
             ));
         }
-        let asking = peer.id.clone();
-        off_workers(move || {
-            load_links()?
-                .find(asking.as_str())
-                .map(drop)
-                .map_err(not_linked)
+        let (asking, unlinking) = (peer.id.clone(), machine.clone());
+        let linked_at = off_workers(move || {
+            let links = load_links()?;
+            links.find(asking.as_str()).map_err(not_linked)?;
+            Ok::<_, RpcError>(
+                links
+                    .find(unlinking.as_str())
+                    .ok()
+                    .map(|link| link.linked_at),
+            )
         })
         .await??;
+        if let Some(linked_at) =
+            linked_at.filter(|linked_at| !reaches(*linked_at, removed_secs_ago, unix_now()))
+        {
+            tracing::info!(
+                by = %peer.name,
+                by_daemon = %peer.id,
+                daemon = %machine,
+                linked_at,
+                removed_secs_ago,
+                "kept a link made after a linked machine removed that machine from every machine"
+            );
+            return Ok(MeshUnlinkedResponse::new(/*unlinked*/ false));
+        }
         let UnlinkedHere {
             unlinked,
             unlinked_there,
@@ -145,7 +176,7 @@ impl Mesh {
         };
         let mut removals: Vec<PendingRemoval> = Vec::new();
         for (on, command) in this.outbox.commands() {
-            let PeerCommand::UnlinkPeer { machine } = command;
+            let PeerCommand::UnlinkPeer { machine, .. } = command;
             match removals
                 .iter_mut()
                 .find(|removal| removal.machine.id == machine.id)
@@ -157,3 +188,14 @@ impl Mesh {
         removals
     }
 }
+
+/// Whether a removal made `removed_secs_ago` seconds before `now`, Unix
+/// seconds by this machine's clock, reaches a link made at `linked_at`:
+/// only one made no later than the second it was removed.
+fn reaches(linked_at: u64, removed_secs_ago: u64, now: u64) -> bool {
+    linked_at <= now.saturating_sub(removed_secs_ago)
+}
+
+#[cfg(test)]
+#[path = "remove_tests.rs"]
+mod tests;

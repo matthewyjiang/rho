@@ -26,7 +26,7 @@ use rho_protocol::{
 
 use super::{
     load_links, not_linked,
-    vouching::{far_reason, vouch_peer, vouch_refused, Unasked},
+    vouching::{far_reason, no_answer, vouch_peer, vouch_refused, Unasked},
     Mesh,
 };
 use crate::app::{
@@ -235,11 +235,12 @@ async fn vouch_over(links: &Links, params: DeviceVouchParams) -> Result<Vouched,
 /// update rho there when it does not know the call.
 fn far_refusal(error: RpcError, machine: &str) -> RpcError {
     match far_reason(&error) {
-        Some(why) => refused(why, machine),
-        None => RpcError {
+        // A reason a later rho there gives keeps its own words.
+        Some(VouchRefusal::Unknown) | None => RpcError {
             message: format!("{machine}: {}", error.message),
             ..error
         },
+        Some(why) => refused(why, machine),
     }
 }
 
@@ -273,10 +274,7 @@ fn refused(why: VouchRefusal, machine: &str) -> RpcError {
             }
             _ => format!("{machine} is not connected now; ask again once it is online"),
         },
-        VouchRefusal::NoAnswer => format!(
-            "{machine} did not answer within {} seconds; ask again once it is online",
-            TELL_TIMEOUT.as_secs()
-        ),
+        VouchRefusal::NoAnswer => no_answer(machine, TELL_TIMEOUT),
         _ => format!("{machine} refused the vouch"),
     };
     vouch_refused(why, message)

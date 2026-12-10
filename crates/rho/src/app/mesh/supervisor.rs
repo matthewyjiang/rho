@@ -294,7 +294,7 @@ pub(crate) struct PeerLink {
     pub(crate) routes: Arc<SessionRoutes>,
 }
 
-fn unix_now() -> u64 {
+pub(super) fn unix_now() -> u64 {
     unix_ms() / 1000
 }
 
@@ -607,6 +607,11 @@ impl Links {
         let linked = owed_notices(&peers);
         self.0.received.keep_only(&linked);
         self.0.outbox.keep_only(linked);
+        let link_ids = links
+            .kept()
+            .map(|link| (link.peer.id.clone(), link.link_id()))
+            .collect();
+        self.0.outbox.drop_taken_back(&link_ids);
         drop(peers);
         for identity in gone {
             (self.0.gone)(identity, Unlinker::ThisMachine);

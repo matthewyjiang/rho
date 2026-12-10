@@ -1,7 +1,8 @@
-//! The notices this machine owes the sessions of each linked machine
-//! (`rho/mesh/notices`, `docs/mesh.md`): how a turn of a session here that
-//! a session there started or prompted ended, a question it may answer, a
-//! session that stopped without the report it owed.
+//! What this machine owes each linked machine: the notices it owes that
+//! machine's sessions (`rho/mesh/notices`, `docs/mesh.md`), how a turn of
+//! a session here that a session there started or prompted ended, a
+//! question it may answer, a session that stopped without the report it
+//! owed; and the commands it owes that machine itself ([`PeerCommand`]).
 //!
 //! A session's job records whom each turn owes, as for a starter on this
 //! machine (`daemon_host::jobs`); when that is another machine's session,
@@ -36,7 +37,7 @@
 //! next; only numbers used up to the highest start over.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -159,18 +160,18 @@ pub(crate) struct Owed {
 }
 
 impl Outbox {
-    /// The notices kept in `state_dir`, read now. A file that cannot be
-    /// read is logged and set aside, rather than stop the daemon: the
-    /// notices it held are lost, and the next turns' are kept anew.
+    /// The notices and commands kept in `state_dir`, read now. A file that
+    /// cannot be read is logged and set aside, rather than stop the daemon:
+    /// what it held is lost, and the next turns' notices are kept anew.
     pub(crate) fn load(state_dir: &Path) -> Self {
         let path = state_dir.join(FILE);
-        let boxes = match state_file::read(&path, "the notices owed to machines") {
+        let boxes = match state_file::read(&path, "what is owed to machines") {
             Ok(boxes) => boxes,
             Err(error) => {
                 tracing::warn!(
                     error = %format!("{error:#}"),
                     path = %path.display(),
-                    "could not read the notices owed to linked machines; owing none"
+                    "could not read the notices and commands owed to linked machines; owing none"
                 );
                 BTreeMap::new()
             }
@@ -249,9 +250,9 @@ impl Outbox {
         true
     }
 
-    /// Keeps `command` for each of `machines`, unless it waits for one
-    /// already, to send once each is connected. Nothing is kept unless all
-    /// of it was saved.
+    /// Keeps `command` for each of `machines`, in place of the same command
+    /// ([`PeerCommand::same_as`]) waiting for one already, to send once
+    /// each is connected. Nothing is kept unless all of it was saved.
     pub(crate) fn command(
         &self,
         machines: &[DaemonId],
@@ -259,12 +260,11 @@ impl Outbox {
     ) -> anyhow::Result<()> {
         let mut state = self.state();
         let before = state.boxes.clone();
-        let stored = StoredCommand::Known(command.clone());
         for machine in machines {
             let peer = state.boxes.entry(machine.clone()).or_default();
-            if !peer.commands.contains(&stored) {
-                peer.commands.push(stored.clone());
-            }
+            peer.commands
+                .retain(|kept| !kept.known().is_some_and(|kept| kept.same_as(command)));
+            peer.commands.push(StoredCommand::Known(command.clone()));
         }
         if let Err(error) = self.save(&state) {
             state.boxes = before;
@@ -288,6 +288,33 @@ impl Outbox {
                     .map(|command| (machine.clone(), command.clone()))
             })
             .collect()
+    }
+
+    /// Drops each command this machine took back by linking again since
+    /// ([`PeerCommand::taken_back`]), as `links` names the link kept with
+    /// each machine linked here now, logging each.
+    pub(crate) fn drop_taken_back(&self, links: &HashMap<DaemonId, String>) {
+        let mut state = self.state();
+        let mut changed = false;
+        for (machine, peer) in &mut state.boxes {
+            peer.commands.retain(|kept| {
+                let Some(command) = kept.known() else {
+                    return true;
+                };
+                let taken_back = command.taken_back(links);
+                if taken_back {
+                    tracing::info!(daemon = %machine, ?command, "dropped a command owed to a linked machine, as this machine linked again since");
+                    changed = true;
+                }
+                !taken_back
+            });
+        }
+        if !changed {
+            return;
+        }
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), "could not save the commands owed to linked machines");
+        }
     }
 
     /// Keeps notices only for `linked`, the machines linked now, dropping
@@ -405,8 +432,11 @@ impl Outbox {
                 ready.await;
                 continue;
             };
-            match tokio::time::timeout(COMMAND_TIMEOUT, command.send(client)).await {
-                Ok(Ok(())) => {
+            let sent = command.send(client, super::supervisor::unix_now());
+            match tokio::time::timeout(COMMAND_TIMEOUT, sent).await {
+                // Done there, though a later rho there may answer it in a
+                // form this one can't read.
+                Ok(Ok(()) | Err(ClientError::DecodeResult { .. })) => {
                     retry = MIN_RETRY;
                     self.command_done(machine, &command);
                     continue;
@@ -447,7 +477,7 @@ impl Outbox {
     fn next_command(
         &self,
         machine: &DaemonId,
-        features: &std::collections::BTreeSet<DaemonFeature>,
+        features: &BTreeSet<DaemonFeature>,
         skipped: &[PeerCommand],
     ) -> Option<PeerCommand> {
         let state = self.state();

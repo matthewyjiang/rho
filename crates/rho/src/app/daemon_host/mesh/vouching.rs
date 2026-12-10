@@ -3,6 +3,8 @@
 //! vouches, reading the reason in its refusal, and the typed error a
 //! refusal is. Each caller words the refusal for its own person.
 
+use std::time::Duration;
+
 use rho_protocol::{DaemonFeature, DaemonId, ErrorCode, RpcError, VouchRefusal};
 
 use crate::app::mesh::supervisor::{LinkUnavailable, Links, PeerLink};
@@ -37,13 +39,12 @@ pub(super) fn vouch_peer(links: &Links, machine: &DaemonId) -> Result<PeerLink, 
     Ok(link)
 }
 
-/// The reason a linked machine's refusal `error` gives, when this rho knows
-/// it, or [`VouchRefusal::NeedsUpdate`] when that machine's rho refuses the
-/// call as one from before it would; `None` for any other error, a reason
-/// only a later rho knows included, which keeps its own words.
+/// The reason a linked machine's refusal `error` gives, as
+/// [`VouchRefusal::Unknown`] when only a later rho knows it, or
+/// [`VouchRefusal::NeedsUpdate`] when that machine's rho refuses the call as
+/// one from before it would; `None` for any other error.
 pub(super) fn far_reason(error: &RpcError) -> Option<VouchRefusal> {
     match VouchRefusal::of(error) {
-        Some(VouchRefusal::Unknown) => None,
         Some(why) => Some(why),
         None => matches!(
             error.error_code(),
@@ -60,4 +61,13 @@ pub(super) fn vouch_refused(why: VouchRefusal, message: String) -> RpcError {
         Ok(data) => error.with_data(data),
         Err(_) => error,
     }
+}
+
+/// That `machine` did not answer within `waited`, for a person to ask
+/// again.
+pub(super) fn no_answer(machine: &str, waited: Duration) -> String {
+    format!(
+        "{machine} did not answer within {} seconds; ask again once it is online",
+        waited.as_secs()
+    )
 }
