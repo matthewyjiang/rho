@@ -10,12 +10,15 @@
 //! connection ([`bridge_store`]). A running bridge on this rho home that
 //! recorded the listen address, reading the store a token was written to,
 //! accepts that token. Asking it over the network then only rules out a
-//! stale record when the connection is refused; any other failure, as a
-//! connection that never completes, is a warning ([`Unreached`]).
+//! stale record, when the connection is refused or nothing holds the port;
+//! any other failure, as a connection that never completes, is a warning
+//! ([`Unreached`]).
 
 use std::{net::SocketAddr, path::Path, time::Duration};
 
-use super::bridge_store::{self, Recorded};
+use rho_providers::credentials::CredentialStoreBackend;
+
+use super::bridge_store;
 
 /// How long setup waits for the bridge it started to serve.
 //
@@ -42,8 +45,10 @@ pub(super) const REACH_TIMEOUT: Duration = Duration::from_secs(5);
 /// machine can tell.
 #[derive(Debug)]
 pub(super) struct Serving {
-    /// What the bridges on this rho home recorded.
-    pub(super) bridge: Recorded,
+    /// The bridge's process.
+    pub(super) pid: u32,
+    /// The credential store it reads its tokens from.
+    pub(super) backend: CredentialStoreBackend,
     /// Why this machine could not connect to it, when it could not.
     pub(super) unreached: Option<Unreached>,
 }
@@ -61,7 +66,7 @@ pub(super) enum Check {
 }
 
 /// Whether a bridge on `rho_home` serves on `listen`: this machine has the
-/// address, a bridge that runs recorded it ([`Recorded::serves`]), and
+/// address, a bridge that runs recorded it ([`bridge_store::Recorded::serving`]), and
 /// asking it there ([`ask`]) is not refused. A refusal says nothing listens
 /// there, as when the recorded pid is another process's since. Any other
 /// failure, as a connection that never completes, leaves the record's
@@ -72,7 +77,8 @@ pub(super) async fn check(rho_home: &Path, listen: SocketAddr) -> anyhow::Result
     if address_gone {
         return Ok(Check::AddressGone);
     }
-    let Some(bridge) = bridge_store::running_on(rho_home)?.filter(|bridge| bridge.serves(listen))
+    let Some((pid, backend)) = bridge_store::running_on(rho_home)?
+        .and_then(|bridges| Some((bridges.serving(listen)?, bridges.backend)))
     else {
         return Ok(Check::NotServing);
     };
@@ -90,7 +96,8 @@ pub(super) async fn check(rho_home: &Path, listen: SocketAddr) -> anyhow::Result
         return Ok(Check::NotServing);
     }
     Ok(Check::Serving(Serving {
-        bridge,
+        pid,
+        backend,
         unreached: why.map(|why| Unreached { listen, why }),
     }))
 }

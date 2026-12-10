@@ -388,12 +388,11 @@ fn accepting(
     service: &ServiceFiles,
     again: &str,
 ) -> anyhow::Result<Accepting> {
-    let bridge = serving.bridge;
-    if bridge.backend != store {
+    if serving.backend != store {
         anyhow::bail!(
             "the bridge on this rho home (pid {}) reads its tokens from the {} credential store, not the {} store this command uses; if you changed the store since it started, restart it with {}, else run `{again}` with the RHO_CREDENTIAL_STORE and --config it was set up with",
-            bridge.running_pid().unwrap_or_default(),
-            bridge.backend.as_str(),
+            serving.pid,
+            serving.backend.as_str(),
             store.as_str(),
             setup_service::restart_command(service)
         );

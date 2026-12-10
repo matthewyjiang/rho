@@ -11,9 +11,9 @@
 //! taken, or a bridge it cannot read, it refuses as a [`ListenRefusal`] a
 //! person can act on; it never replaces a bridge it cannot read.
 //!
-//! Whether the bridge serves it learns from the bridge's record, which a
-//! refused connection overrules (`self_check`): a machine may not reach
-//! its own overlay address at all. When it can't, the answer carries a
+//! Whether the bridge serves it learns from the bridge's record, which only
+//! a stale one's refused connection or free port overrules (`self_check`):
+//! a machine may not reach its own overlay address at all. When it can't, the answer carries a
 //! note saying so, and the bridge still listens for the machines that can.
 
 use rho_protocol::ListenRefusal;
@@ -126,12 +126,13 @@ mod with_service_manager {
                     // A bridge binds before it records itself, so one
                     // starting may have recorded itself since; else it is
                     // taken as another program.
-                    if let Check::Serving(serving) = self_check::check(&rho_home, listen).await? {
-                        return Ok(already(url, serving));
-                    }
-                    return Err(ListenFailed::Refused(ListenRefusal::PortTaken {
-                        address: listen.to_string(),
-                    }));
+                    return match self_check::check(&rho_home, listen).await? {
+                        Check::Serving(serving) => Ok(already(url, serving)),
+                        Check::AddressGone => Err(address_gone(listen)),
+                        Check::NotServing => Err(ListenFailed::Refused(ListenRefusal::PortTaken {
+                            address: listen.to_string(),
+                        })),
+                    };
                 }
                 let starting = service.clone();
                 run_blocking(move || starting.start().map_err(anyhow::Error::from))

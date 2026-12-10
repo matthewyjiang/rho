@@ -155,15 +155,15 @@ fn a_bridge_serves_where_it_recorded_while_it_runs() {
 
     assert_eq!(
         (
-            later.serves(loopback()),
-            later.serves(overlay()),
+            later.serving(loopback()),
+            later.serving(overlay()),
             other_store.is_err(),
             &earlier,
-            earlier.serves(overlay()),
+            earlier.serving(overlay()),
         ),
         (
-            true,
-            false,
+            Some(live),
+            None,
             true,
             &Recorded {
                 backend: File,
@@ -173,7 +173,7 @@ fn a_bridge_serves_where_it_recorded_while_it_runs() {
                     address: loopback()
                 }],
             },
-            true
+            Some(live)
         )
     );
 }

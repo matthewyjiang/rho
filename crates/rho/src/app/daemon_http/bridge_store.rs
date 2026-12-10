@@ -55,8 +55,8 @@ struct Record {
     pid: u32,
     /// Where the bridges on this rho home listen. Absent from the record
     /// of a bridge an earlier rho started.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    listening: Option<Vec<Listener>>,
+    #[serde(default)]
+    listening: Vec<Listener>,
 }
 
 /// A bridge, and where it listens.
@@ -90,19 +90,14 @@ impl Recorded {
         self.pids().any(process_runs)
     }
 
-    /// A bridge it names that runs, as a person may look it up.
-    pub(crate) fn running_pid(&self) -> Option<u32> {
-        self.pids().find(|pid| process_runs(*pid))
-    }
-
-    /// Whether a bridge that runs listens on `address`.
-    #[cfg(unix)]
-    pub(super) fn serves(&self, address: SocketAddr) -> bool {
-        self.earlier.is_some_and(process_runs)
-            || self
-                .listening
-                .iter()
-                .any(|listener| listener.address == address && process_runs(listener.pid))
+    /// The pid of a bridge that runs and listens on `address`.
+    #[cfg(any(unix, test))]
+    pub(super) fn serving(&self, address: SocketAddr) -> Option<u32> {
+        self.listening
+            .iter()
+            .find(|listener| listener.address == address && process_runs(listener.pid))
+            .map(|listener| listener.pid)
+            .or(self.earlier.filter(|pid| process_runs(*pid)))
     }
 }
 
@@ -176,7 +171,7 @@ pub(super) fn record(
     let record = Record {
         credential_store: backend.as_str().to_owned(),
         pid,
-        listening: Some(listeners),
+        listening: listeners,
     };
     let path = path(state_dir);
     crate::config_writer::write_atomically(&path, &serde_json::to_string(&record)?).with_context(
@@ -208,7 +203,7 @@ pub(crate) fn recorded(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
     };
     let record: Record = serde_json::from_str(&text).with_context(damaged)?;
     let backend = CredentialStoreBackend::parse(&record.credential_store).with_context(damaged)?;
-    let listening = record.listening.unwrap_or_default();
+    let listening = record.listening;
     let earlier =
         Some(record.pid).filter(|pid| listening.iter().all(|listener| listener.pid != *pid));
     Ok(Some(Recorded {
