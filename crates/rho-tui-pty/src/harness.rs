@@ -16,8 +16,42 @@ use crate::{
     timing::{TimingSample, TimingSummary},
 };
 
-/// End of a DEC 2026 synchronized update: Rho closes every frame with it.
+/// DEC 2026 synchronized update markers: Rho wraps every frame in them.
+const FRAME_BEGIN: &[u8] = b"\x1b[?2026h";
 const FRAME_END: &[u8] = b"\x1b[?2026l";
+
+/// The complete synchronized frames in `bytes`, from a begin to its end.
+fn whole_frames(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = bytes;
+    std::iter::from_fn(move || {
+        let begin = find(rest, FRAME_BEGIN)?;
+        let body = &rest[begin..];
+        let end = find(body, FRAME_END)?;
+        rest = &body[end + FRAME_END.len()..];
+        Some(&body[..end])
+    })
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// The largest one-based row a cursor position (`CSI row;col H`) names.
+fn bottom_addressed_row(frame: &[u8]) -> Option<u16> {
+    let text = String::from_utf8_lossy(frame);
+    text.split("\x1b[")
+        .skip(1)
+        .filter_map(|sequence| {
+            let end = sequence.find(|c: char| !(c.is_ascii_digit() || c == ';'))?;
+            if !sequence[end..].starts_with('H') {
+                return None;
+            }
+            sequence[..end].split(';').next()?.parse().ok()
+        })
+        .max()
+}
 
 /// Descriptive timeout used by wait helpers.
 #[derive(Clone, Copy, Debug)]
@@ -274,12 +308,29 @@ impl PtyHarness {
         Ok(())
     }
 
-    /// Resizes, then waits for the repaint the resize triggers: Rho answers
-    /// every resize event with a synchronized frame. Until it lands the model
-    /// holds the old frame truncated to the new size, which a later check
-    /// could match. Call it while Rho is otherwise idle, so the first frame
-    /// after the resize is the repaint.
+    /// Resizes, then waits for the repaint the resize triggers. Until it
+    /// lands the model holds the old frame truncated to the new size, which a
+    /// later check could match. Takes the first synchronized frame after the
+    /// resize that stays within the new rows, so a frame Rho drew for a
+    /// taller screen never counts; call it while Rho is otherwise idle.
     pub fn resize_and_wait_repaint(&mut self, rows: u16, cols: u16) -> Result<()> {
+        self.resize_and_wait_for_frame(rows, cols, |bottom| bottom <= rows)
+    }
+
+    /// [`Self::resize_and_wait_repaint`] for a surface that paints the whole
+    /// height, such as the session view: the repaint must address the new
+    /// bottom row, so no frame drawn for the old size counts even while Rho
+    /// is still drawing.
+    pub fn resize_and_wait_full_repaint(&mut self, rows: u16, cols: u16) -> Result<()> {
+        self.resize_and_wait_for_frame(rows, cols, |bottom| bottom == rows)
+    }
+
+    fn resize_and_wait_for_frame(
+        &mut self,
+        rows: u16,
+        cols: u16,
+        repaint: impl Fn(u16) -> bool,
+    ) -> Result<()> {
         let since = self.raw_output.len();
         self.resize(rows, cols)?;
         self.wait_named(
@@ -287,10 +338,8 @@ impl PtyHarness {
             // Same budget as the scenario `SETTLE` waits.
             WaitTimeout::secs(10, "resize repaint"),
             |harness| {
-                !harness.screen.frame_open()
-                    && harness.raw_output[since..]
-                        .windows(FRAME_END.len())
-                        .any(|bytes| bytes == FRAME_END)
+                whole_frames(&harness.raw_output[since..])
+                    .any(|frame| bottom_addressed_row(frame).is_some_and(&repaint))
             },
             |_| String::new(),
         )

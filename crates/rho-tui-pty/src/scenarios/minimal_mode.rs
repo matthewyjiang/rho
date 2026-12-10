@@ -96,7 +96,7 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_text("gpt-5.5", STARTUP)?;
 
     harness.set_phase("squeezed_stream");
-    harness.resize_and_wait_repaint(SQUEEZED_ROWS, SIZE.cols)?;
+    harness.resize_and_wait_full_repaint(SQUEEZED_ROWS, SIZE.cols)?;
     harness.submit_text(FLOOD)?;
     // Every row the answer grows by while the pane has no room must reach
     // scrollback; a lost row never shows.
@@ -106,7 +106,7 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     // Frames for the short screen must land before it grows, as a terminal
     // reads them in order; the idle composer is the cancelled turn's last.
     harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
-    harness.resize_and_wait_repaint(SIZE.rows, SIZE.cols)?;
+    harness.resize_and_wait_full_repaint(SIZE.rows, SIZE.cols)?;
     wait_for_rows_kept(harness, FLOOD_ROW, FLOOD_ROWS)?;
     let history = harness.screen().history_rows();
     assert_rows_kept(&history, FLOOD_ROW, FLOOD_ROWS)?;
@@ -144,10 +144,13 @@ fn run_session(harness: &mut PtyHarness) -> Result<()> {
     );
 
     harness.set_phase("resize");
+    // Resize only once the turn's last frames landed, so the first frame
+    // after each resize is its repaint.
+    harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
     // A resize repaints over several writes; each step lands once every row
     // is back in order, and the final check names any row that never did.
     for rows in [20, SIZE.rows] {
-        harness.resize_and_wait_repaint(rows, SIZE.cols)?;
+        harness.resize_and_wait_full_repaint(rows, SIZE.cols)?;
         wait_for_rows_kept(harness, &bulk_row(SECOND), BULK_ROWS)?;
     }
     assert_rows_kept(
