@@ -1447,8 +1447,7 @@ impl ShellService for ShellRecorder {
 }
 
 // Covers: a shell's input and resizes reach the shell service in the order
-// the connection read them, on a runtime with threads to run the next at
-// once, so keys and sizes never reorder; and
+// the connection read them; and
 // input naming a stream the connection has not open, as another
 // connection's shell, which has the same ids, is refused before the
 // service hears it, as is a foreground asked of one.

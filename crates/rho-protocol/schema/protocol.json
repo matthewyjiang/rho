@@ -4237,6 +4237,7 @@
               "type": "string"
             },
             "server": {
+              "description": "The id the server made for itself at startup, opaque to the\ndaemon.",
               "type": "string"
             }
           },

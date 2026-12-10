@@ -194,7 +194,8 @@ impl Reached<'_> {
     }
 
     /// Who `caller` is, as this daemon takes the sender of a `new`, prompt
-    /// or steer.
+    /// or steer. Another machine takes one with no session here as this
+    /// machine, via its holder, only from a token ([`starts_nothing_there`]).
     pub(super) fn sender(&self, caller: &Caller) -> Sender {
         match (self, &caller.session) {
             (Self::Local(_), session) => Sender::Here(session.clone()),
@@ -395,6 +396,16 @@ impl SessionControl {
             return qualified(address.machine.as_str(), &address.session);
         }
         qualified(&machine_called(reach, &address.machine), &address.session)
+    }
+}
+
+/// Whether `caller` can start no session on another machine: it has no
+/// session here, and holds no token another machine could take this one
+/// as the starter via, as a stdio server's caller.
+pub(super) fn starts_nothing_there(caller: &Caller) -> bool {
+    match (&caller.session, &caller.grant.holder) {
+        (Some(_), _) | (None, Holder::Token(_)) => false,
+        (None, Holder::Local(_) | Holder::Session(_)) => true,
     }
 }
 

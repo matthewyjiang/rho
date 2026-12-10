@@ -11,7 +11,8 @@ use super::{super::started, on_b, Linked};
 use crate::mcp::{call, http_client, http_server, rotate};
 
 // Covers: a stdio server on `a` lists `b`'s sessions by `machine` and reads
-// one, which `a`'s agent started there, by its qualified id; an HTTP
+// one, which `a`'s agent started there, by its qualified id, but may start
+// none there, having no session to start it from; an HTTP
 // server's write token on `a` is refused the same list, naming the machine,
 // though it reaches every workspace on `a`, and its list of every machine
 // lists `a`'s alone, naming no other.
@@ -33,6 +34,12 @@ async fn a_server_reaches_linked_machines_only_without_a_token() {
     let read = call(&linked.host, "read", json!({"session": worker}))
         .await
         .map(drop);
+    let no_start = call(
+        &linked.host,
+        "new",
+        json!({"machine": "b", "workspace": b_workspace, "prompt": "hello"}),
+    )
+    .await;
 
     let secret = rotate(&linked.a, "hub", &["--scope", "write", "--workspace", "/"]);
     let (_server, url) = http_server(&linked.a, &[], &[]).await;
@@ -52,12 +59,14 @@ async fn a_server_reaches_linked_machines_only_without_a_token() {
         (
             sessions(&listed),
             read,
+            no_start,
             refused,
             every.get("unreachable").cloned()
         ),
         (
             vec![json!(worker)],
             Ok(()),
+            Err("only a session starts sessions on b; this caller has none here".into()),
             Err("an MCP server token reaches this machine's sessions only, never b's".into()),
             None,
         ),

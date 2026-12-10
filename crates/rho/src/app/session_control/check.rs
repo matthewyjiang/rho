@@ -17,7 +17,7 @@ use super::{
     canonical,
     dispatch::parse_arguments,
     prompt_content,
-    router::{Routed, Target},
+    router::{starts_nothing_there, MachineError, Routed, Target},
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
     ReadParams, Refusal, SessionControl, SteerParams, WaitParams,
 };
@@ -164,6 +164,16 @@ impl SessionControl {
             Action::New => {
                 let params: NewParams = parse_arguments(action.name(), arguments)?;
                 let target = self.machine(caller, params.machine.as_deref())?;
+                // Refused for good before the link or the cap is asked, so
+                // a caller never reads it as one that may pass.
+                if let Target::Peer(machine) = &target {
+                    if starts_nothing_there(caller) {
+                        return Err(MachineError::NoStarter {
+                            machine: machine.name.clone(),
+                        }
+                        .into());
+                    }
+                }
                 let workspace = match &target {
                     Target::Local => {
                         let workspace = canonical(&params.workspace)?;

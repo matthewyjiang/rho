@@ -101,7 +101,11 @@ pub enum ControlHolder {
     /// A `rho mcp serve` over stdio, serving the person on this machine
     /// who started it, by the id it made for itself at startup: each such
     /// server is a holder of its own, with its own cap.
-    Local { server: String },
+    Local {
+        /// The id the server made for itself at startup, opaque to the
+        /// daemon.
+        server: String,
+    },
     /// The holder of an MCP server token, by the token's name.
     Token { name: String },
 }
