@@ -66,7 +66,7 @@ Devin's Free models apply only to the Devin CLI's and Devin Desktop's local agen
 
 Every Rho run on Devin is a billed cloud session on your plan's quota, whichever model it runs. In the sessions recorded for this release, Devin's relay reported no usage or cost, so a Devin run's result carries none unless Devin starts reporting it, and `/limits` has no Devin row. Check your usage in the Devin webapp, or with the Devin CLI's own `/usage` command, in its interactive session (Rho's `/usage` is its `/limits`).
 
-Devin bills the session's work and the VM time it keeps (["Virtual machine time (typically a small fraction of total usage)"](https://docs.devin.ai/admin/billing/usage.md)). A 20-second macOS session that ran one command (2026-12-08, `devin-swe21-medium`, Pro) moved neither the daily nor the weekly bar, which `/usage` shows in whole percent. A turn can run quietly for many minutes while Devin waits on a long command on its VM, and that VM time counts.
+Devin bills the session's work and the VM time it keeps (["Virtual machine time (typically a small fraction of total usage)"](https://docs.devin.ai/admin/billing/usage.md)). A 20-second macOS session that ran one command (2026-12-08, `devin-swe21-medium`, Pro) moved neither the daily nor the weekly bar, which Devin's `/usage` shows in whole percent. A turn can run quietly for many minutes while Devin waits on a long command on its VM, and that VM time counts.
 
 ## Cancel and questions
 
