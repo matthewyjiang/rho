@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::cli_runtime::{run_bounded_probe, CliExecutable, ProbeError};
+use crate::cli_runtime::{run_bounded_probe, run_bounded_probe_in, CliExecutable, ProbeError};
 use crate::session_environment::Ambient;
 
 use super::executable::{self, DevinExecutableError, DEVIN_PROGRAM};
@@ -90,24 +90,47 @@ fn first_line(bytes: &[u8]) -> String {
 pub(crate) async fn query() -> Result<DevinStatus, DevinProbeError> {
     let devin = executable::resolve(&Ambient::ThisProcess)?;
     let version = version(&devin).await?;
-    let status = run_bounded_probe(&devin, &["auth", "status"], PROBE_TIMEOUT).await?;
+    let signed_in = signed_in(&devin, &Ambient::ThisProcess).await?;
+    Ok(DevinStatus { version, signed_in })
+}
+
+/// Why a run must not start: the run's `devin` would run with nobody signed
+/// in, as `devin auth status` says in `environment`, the one the run's
+/// agent runs in. `None` when it is signed in, or the status cannot be
+/// read, which the run then meets on its own. The probe costs a run 0.1 to
+/// 0.9 s (Devin CLI 3000.16.16: 0.09 s signed out, 0.20 to 0.89 s signed
+/// in), against the 1.7 s Devin took to take a new session's first prompt.
+pub(crate) async fn refusal(environment: &Ambient) -> Option<String> {
+    let devin = executable::resolve(environment).ok()?;
+    match signed_in(&devin, environment).await {
+        Ok(false) => Some(NOT_SIGNED_IN.to_owned()),
+        Ok(true) | Err(_) => None,
+    }
+}
+
+/// A run's refusal when nobody is signed in to the Devin CLI.
+pub(crate) const NOT_SIGNED_IN: &str =
+    "devin is not signed in: run `devin auth login`, then try again";
+
+/// Whether `devin auth status`, run in `environment`, says someone is
+/// signed in.
+async fn signed_in(devin: &CliExecutable, environment: &Ambient) -> Result<bool, DevinProbeError> {
+    let status =
+        run_bounded_probe_in(devin, &["auth", "status"], PROBE_TIMEOUT, environment).await?;
     let line = match first_line(&status.stdout) {
         line if line.is_empty() => first_line(&status.stderr),
         line => line,
     };
-    let signed_in = match classify_auth_status(&line) {
-        AuthStatus::SignedIn => true,
-        AuthStatus::SignedOut => false,
-        AuthStatus::Unknown if !status.status.success() => {
-            return Err(DevinProbeError::ExitStatus {
-                command: "auth status",
-                status: status.status,
-                first_line: line,
-            })
-        }
-        AuthStatus::Unknown => return Err(DevinProbeError::UnknownAuthStatus { first_line: line }),
-    };
-    Ok(DevinStatus { version, signed_in })
+    match classify_auth_status(&line) {
+        AuthStatus::SignedIn => Ok(true),
+        AuthStatus::SignedOut => Ok(false),
+        AuthStatus::Unknown if !status.status.success() => Err(DevinProbeError::ExitStatus {
+            command: "auth status",
+            status: status.status,
+            first_line: line,
+        }),
+        AuthStatus::Unknown => Err(DevinProbeError::UnknownAuthStatus { first_line: line }),
+    }
 }
 
 /// `devin --version`, as "3000.16.16 (37875ab7ce1e)": without the program

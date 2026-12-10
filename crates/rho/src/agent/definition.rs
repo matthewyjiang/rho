@@ -329,6 +329,16 @@ impl AgentRuntime {
             .unwrap_or(Self::Rho)
     }
 
+    /// Whether the runtime ships as a preview: offered like any other, but
+    /// not yet proven against its live service in this release. Where rho
+    /// offers or names the runtime on its own, it says so beside the name.
+    pub fn is_preview(self) -> bool {
+        match self {
+            Self::Devin => true,
+            Self::Rho | Self::ClaudeCli | Self::Antigravity => false,
+        }
+    }
+
     /// The runtime's name for people.
     pub fn display_name(self) -> &'static str {
         match self {

@@ -77,7 +77,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | --- | --- | --- |
 | `id` | no | Stable lowercase identifier; defaults to the file name |
 | `description` | yes | Description shown by the `agent` tool |
-| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, `antigravity`, or `devin` |
+| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, `antigravity`, or `devin` ([a preview](/subagents/devin)) |
 | `prompt` | no | `extend` (default) or `replace` |
 | `model-policy` | no | For `runtime: rho`: `inherit`, `prefer`, `require`, or `select`. For `runtime: claude-cli`: omit, `inherit`, or `select` |
 | `model` | policy-dependent | Model selected by non-inherit policies. On `runtime: rho`, use `@name` to reference a [model alias](/configuration#model-aliases). On `runtime: claude-cli`, the value is passed through as the Claude session `model` option and must be a Claude model name or Claude alias such as `claude-opus-5` (Rho `@alias` references are rejected) |

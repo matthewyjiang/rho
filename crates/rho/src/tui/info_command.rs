@@ -211,13 +211,16 @@ impl App {
     }
 }
 
+/// How the `/info` row names Devin, a preview runtime.
+const DEVIN_ROW: &str = "devin (preview)";
+
 /// Placeholder rows painted before the Claude, Antigravity and Devin
 /// probes return.
 pub(super) fn checking_external_runtimes() -> Vec<String> {
     vec![
         "claude code: checking…".into(),
         format!("{}: checking…", AgentRuntime::Antigravity.as_str()),
-        format!("{}: checking…", AgentRuntime::Devin.as_str()),
+        format!("{}: checking…", DEVIN_ROW),
     ]
 }
 
@@ -238,7 +241,7 @@ pub(super) async fn load_external_runtimes() -> Vec<String> {
             Err(error) => error.to_string(),
         },
         match devin {
-            Ok(status) => format!("{}: {}", AgentRuntime::Devin.as_str(), status.description()),
+            Ok(status) => format!("{DEVIN_ROW}: {}", status.description()),
             Err(error) => error.to_string(),
         },
     ]

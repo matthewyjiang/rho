@@ -304,7 +304,7 @@ pub(crate) struct NewParams {
     #[serde(default)]
     pub(crate) agent: Option<String>,
     /// What runs the session: `rho`, the default, or `claude-cli`,
-    /// `antigravity` or `devin`, which run it as that runtime's own agent,
+    /// `antigravity` or `devin` (a preview), which run it as that runtime's own agent,
     /// with its own tools, model and conversation; `agent` and `model` are
     /// then left out.
     #[serde(default)]

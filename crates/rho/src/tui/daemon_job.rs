@@ -106,8 +106,12 @@ impl ChildAgent {
                 runtime @ (AgentRuntime::ClaudeCli
                 | AgentRuntime::Antigravity
                 | AgentRuntime::Devin),
-            )) => Some(runtime.display_name()),
-            Some(Err(_)) => Some("another runtime"),
+            )) => Some(if runtime.is_preview() {
+                format!("{} preview", runtime.display_name())
+            } else {
+                runtime.display_name().to_owned()
+            }),
+            Some(Err(_)) => Some("another runtime".to_owned()),
         };
         match runtime {
             Some(runtime) if session_agent_runtime(&self.id).is_none() => {

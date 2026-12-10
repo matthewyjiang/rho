@@ -35,7 +35,8 @@ use crate::{
 pub(super) const CLAUDE_AUTH_LABEL: &str = "Claude Code authentication";
 pub(super) const CLAUDE_BINARY_LABEL: &str = "Claude Code binary";
 pub(super) const ANTIGRAVITY_LABEL: &str = "agy";
-pub(super) const DEVIN_LABEL: &str = "devin";
+/// Devin is a preview runtime ([`crate::agent::AgentRuntime::is_preview`]).
+pub(super) const DEVIN_LABEL: &str = "devin (preview)";
 pub(super) const RTK_LABEL: &str = "rtk";
 
 /// One row per signed-in auth mode, plus the active mode so a missing key

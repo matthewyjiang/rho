@@ -27,8 +27,9 @@ use super::{
 const OFFERED: &str = "devin-auto, devin-ultra, devin-fast-ultra, devin-2-5, devin-fast-opus, devin_lite, devin-swe21-low, devin-swe21-medium, devin-swe21-high, devin-swe21-xhigh, devin-swe21-max, devin-swe21-lightning-low, devin-swe21-lightning-medium, devin-swe21-lightning-high, devin-swe21-lightning-xhigh, devin-swe21-lightning-max, devin-gemini-4-neon";
 
 /// The environment of a client whose `devin` plays `session.json` for
-/// `devin acp --cloud`, and fails any other command, appending what it
-/// heard and answered to [`journal`].
+/// `devin acp --cloud`, appending what it heard and answered to
+/// [`journal`], and answers `devin auth status` as Devin CLI 3000.16.16
+/// does, signed in unless [`signed_out`] marks it; any other command fails.
 fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
 
@@ -36,13 +37,24 @@ fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
     let bin = sandbox.workspace.parent().unwrap().join("fake-devin-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let devin = bin.join("devin");
+    let signed_out = signed_out(sandbox);
     std::fs::write(
         &devin,
         format!(
-            "#!/bin/sh\n[ \"$*\" = 'acp --cloud' ] || exit 99\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
-            env!("CARGO_BIN_EXE_rho"),
-            fixtures.join("session.json").display(),
-            journal(sandbox).display(),
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+             'auth status')\n\
+             if [ -e '{marker}' ]; then printf 'Not logged in.\\n  Credentials path: /fake/credentials.toml\\nRun `devin auth login` to authenticate.\\n'; else printf 'Logged in (via Devin).\\n'; fi\n\
+             exit 0 ;;\n\
+             'acp --cloud')\n\
+             if [ -e '{marker}' ]; then echo 'error: not logged in' >&2; exit 1; fi\n\
+             RHO_TUI_TEST_MODE=matrix exec '{rho}' __acp-fixture-agent --script '{script}' --journal '{journal}' ;;\n\
+             esac\n\
+             exit 99\n",
+            marker = signed_out.display(),
+            rho = env!("CARGO_BIN_EXE_rho"),
+            script = fixtures.join("session.json").display(),
+            journal = journal(sandbox).display(),
         ),
     )
     .unwrap();
@@ -54,6 +66,17 @@ fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
         .filter(|(name, _)| name != "PATH")
         .chain([("PATH".to_owned(), path)])
         .collect()
+}
+
+/// The file whose presence signs the scripted Devin of [`fake_devin`] out.
+/// Its `devin acp --cloud` then fails as a stand-in: what the real relay
+/// does signed out is unrecorded.
+fn signed_out(sandbox: &Sandbox) -> PathBuf {
+    sandbox
+        .workspace
+        .parent()
+        .unwrap()
+        .join("fake-devin-bin/signed-out")
 }
 
 /// Where the scripted Devin of [`fake_devin`] appends each ACP request it
@@ -672,4 +695,57 @@ fn drop_value(json: &mut serde_json::Value, value: &str) {
         }
         _ => {}
     }
+}
+
+// Covers: a Devin turn whose CLI nobody is signed in to fails before any
+// Devin process starts, telling the person to sign in, and runs once they
+// did.
+// Owner: Devin runs and the Devin CLI's sign-in (devin_runtime auth and
+// session).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_turn_asks_for_a_sign_in_first() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    std::fs::write(signed_out(&sandbox), "").unwrap();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = open_on_devin(&sandbox, &client, &environment, &[])
+        .await
+        .expect("the session opens");
+
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    prompt(&client, &session, "Signed out.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let refused = follower
+        .leave()
+        .await
+        .into_iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { error },
+                ..
+            } => Some(error.message),
+            _ => None,
+        });
+    let devin_started = journal(&sandbox).exists();
+    std::fs::remove_file(signed_out(&sandbox)).unwrap();
+    prompt(&client, &session, "Signed in.", &environment).await;
+    let ran = settled_job(&sandbox, &client, &session).await.state;
+
+    assert_eq!(
+        (refused, devin_started, ran),
+        (
+            Some("devin is not signed in: run `devin auth login`, then try again".to_owned()),
+            false,
+            JobState::Completed,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
 }

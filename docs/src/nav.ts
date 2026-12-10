@@ -73,6 +73,7 @@ const docsSidebar: Group[] = [
       { label: 'Binding and security', link: '/subagents/binding-and-security' },
       { label: 'Claude Code runtime', link: '/subagents/claude-cli' },
       { label: 'Antigravity runtime', link: '/subagents/antigravity' },
+      { label: 'Devin runtime (preview)', link: '/subagents/devin' },
       { label: 'Attachment and artifacts', link: '/subagents/attachment-and-artifacts' },
       { label: 'Advisor mode', link: '/configuration/advisor-mode' },
     ],

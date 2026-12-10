@@ -717,21 +717,21 @@ fn catalog_picker(
             } else {
                 rho_providers::provider::model_reference(&entry.provider, &entry.model)
             };
-            let badge = match (pinned, selected) {
-                (true, true) => Some(PickerBadge {
-                    text: format!("pinned, {selected_badge}"),
-                    tone: PickerBadgeTone::Selected,
-                }),
-                (true, false) => Some(PickerBadge {
-                    text: "pinned".into(),
-                    tone: PickerBadgeTone::Favorite,
-                }),
-                (false, true) => Some(PickerBadge {
-                    text: selected_badge.into(),
-                    tone: PickerBadgeTone::Selected,
-                }),
-                (false, false) => None,
+            // A model of a preview runtime says so (Devin's).
+            let preview =
+                crate::agent::AgentRuntime::of_model_provider(&entry.provider).is_preview();
+            let parts = [
+                pinned.then_some("pinned"),
+                selected.then_some(selected_badge),
+                preview.then_some("preview"),
+            ];
+            let text = parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+            let tone = match (pinned, selected) {
+                (_, true) => PickerBadgeTone::Selected,
+                (true, false) => PickerBadgeTone::Favorite,
+                (false, false) => PickerBadgeTone::Warning,
             };
+            let badge = (!text.is_empty()).then_some(PickerBadge { text, tone });
             PickerItem {
                 detail: Some(
                     if pinned {

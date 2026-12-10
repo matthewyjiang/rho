@@ -59,10 +59,15 @@ pub(crate) async fn run_session(request: DevinSessionRequest) -> anyhow::Result<
     } = request;
     let mut policy = DevinAcpPolicy::new(identity.model.clone(), permission_mode, cwd.clone());
     instruct_new_session(&system_prompt, &mut overrides);
-    // Work Devin could not see fails the run before anything starts.
-    match super::workspace::note(&cwd, &environment).await {
-        Ok(note) => overrides.append_preamble(note),
-        Err(refusal) => policy = policy.refusing(refusal),
+    // A signed-out CLI, or work Devin could not see, fails the run before
+    // anything starts.
+    let (signed_out, note) = tokio::join!(
+        super::auth::refusal(&environment),
+        super::workspace::note(&cwd, &environment)
+    );
+    match (signed_out, note) {
+        (Some(refusal), _) | (None, Err(refusal)) => policy = policy.refusing(refusal),
+        (None, Ok(note)) => overrides.append_preamble(note),
     }
     let request = AcpSessionRequest {
         identity,

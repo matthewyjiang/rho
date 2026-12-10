@@ -10,6 +10,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use super::{CliExecutable, CliExecutableError};
+use crate::session_environment::Ambient;
 
 /// Hard cap for each of stdout and stderr on a probe.
 pub(crate) const PROBE_OUTPUT_CAP_BYTES: usize = 64 * 1024;
@@ -69,13 +70,25 @@ pub(crate) async fn run_bounded_probe(
     args: &[&str],
     timeout: Duration,
 ) -> Result<BoundedOutput, ProbeError> {
+    run_bounded_probe_in(executable, args, timeout, &Ambient::ThisProcess).await
+}
+
+/// [`run_bounded_probe`], in `environment`'s whole environment: the one an
+/// agent the probe asks about runs in.
+pub(crate) async fn run_bounded_probe_in(
+    executable: &CliExecutable,
+    args: &[&str],
+    timeout: Duration,
+    environment: &Ambient,
+) -> Result<BoundedOutput, ProbeError> {
     let program = executable.display();
-    let command = executable
+    let mut command = executable
         .try_command(args.iter().copied())
         .map_err(|source| ProbeError::Invocation {
             program: program.clone(),
             source,
         })?;
+    environment.apply_full(&mut command);
     run_bounded_command_with_timeout(command, program, timeout).await
 }
 
