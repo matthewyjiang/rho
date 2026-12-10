@@ -25,11 +25,14 @@ const PAIRING_PREFIX: &str = "rho_pair_";
 
 /// The longest `ssh HOST rho machines link --json` runs.
 //
-// Tripwire. sshd gives a login at most its LoginGraceTime, 120 s by
-// default, within which a password or host key prompt waits; rho there
-// then listens, waiting at most setup's PROBE_TIMEOUT (30 s) for its
-// bridge, and mints a string in milliseconds. 180 s is that and a fifth.
-const SSH_TIMEOUT: Duration = Duration::from_secs(180);
+// Tripwire, the sum of the waits it bounds and a fifth: ssh connects
+// within CONNECT_TIMEOUT (10 s); sshd then gives a login at most its
+// LoginGraceTime, 120 s by default, within which a password or host key
+// prompt waits; rho there checks its executable within 10 s
+// (`daemon::executable`), starts its daemon within 5 s (`daemon::spawn`),
+// listens, waiting at most setup's PROBE_TIMEOUT (30 s) for its bridge,
+// and mints a string in milliseconds. 175 s and a fifth is 210 s.
+const SSH_TIMEOUT: Duration = Duration::from_secs(210);
 
 /// `rho machines link [HOST|STRING]`, as the module says, printing the
 /// machine linked, or, with `json` and neither, the link string.
@@ -113,8 +116,9 @@ async fn mint_over_ssh(host: &str, rho: &str) -> Result<MeshLinkCodeResponse, St
         .await
         .map_err(|_| {
             format!(
-                "ssh to {host} did not finish within SSH_TIMEOUT ({SSH_TIMEOUT:?}; waited {:.1?}); check that `ssh {host}` logs in and that `rho machines link --json` ends there",
-                started.elapsed()
+                "ssh to {host} did not finish within SSH_TIMEOUT ({SSH_TIMEOUT:?}; waited {:.1?}); check that `ssh {host}` logs in and that `{} machines link --json` ends there",
+                started.elapsed(),
+                remote_program(rho)
             )
         })?
         .map_err(|error| match error.kind() {

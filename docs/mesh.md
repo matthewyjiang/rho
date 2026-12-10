@@ -74,7 +74,7 @@ Linking, unlinking, changing what a machine may do, turning its bridge on and re
 
 ### When linking hangs
 
-Linking never waits on the other machine for long. Each step of reaching its bridge has a limit: connecting waits at most 10 seconds (`CONNECT_TIMEOUT`), and each step after it, the WebSocket handshake and the first answer, at most 30 seconds (`ANSWER_TIMEOUT`). The ssh step of `rho machines link HOST` gives ssh the same 10 seconds to connect, and stops ssh after 3 minutes (`SSH_TIMEOUT`), long enough for a password prompt. A step that runs out says which step it was, its limit and how long it waited, and the two machines dial each other with the same limits once linked.
+Linking never waits on the other machine for long. Each step of reaching its bridge has a limit: connecting waits at most 10 seconds (`CONNECT_TIMEOUT`), and each step after it, the WebSocket handshake and the first answer, at most 30 seconds (`ANSWER_TIMEOUT`). The ssh step of `rho machines link HOST` gives ssh the same 10 seconds to connect, over any `ConnectTimeout` in your ssh config, and stops ssh after 3½ minutes (`SSH_TIMEOUT`), long enough for a password prompt. A step that runs out says which step it was, its limit and how long it waited, and the two machines dial each other with the same limits once linked.
 
 When the other machine takes no connection, it's off, asleep, or not on the network this one reaches it on:
 

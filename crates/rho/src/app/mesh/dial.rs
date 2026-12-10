@@ -19,7 +19,7 @@
 //! Carrying each once open is the bridge's relay
 //! (`crate::app::daemon_http::peer`).
 
-use std::{fmt, time::Instant};
+use std::fmt;
 
 use reqwest::StatusCode;
 use rho_protocol::{
@@ -37,8 +37,7 @@ use tokio_tungstenite::tungstenite::{
 };
 
 use super::{
-    dial_budget::{DialBudget, DialStop, Stalled},
-    link::{far_bridge_client, read_capped},
+    dial_budget::{DialBudget, DialStop, FarBridge, Stalled, Unsent},
     store::DialToken,
 };
 use crate::{
@@ -119,22 +118,21 @@ async fn check_machine(
     budget: DialBudget,
 ) -> Result<String, DialFailed> {
     let unreachable = DialFailed::Unreachable;
-    let client = far_bridge_client(budget)
+    let bridge = FarBridge::new(budget)
         .map_err(|error| unreachable(format!("could not make an HTTP client: {error:#}")))?;
-    let started = Instant::now();
-    let mut response = client
-        .get(url.beside(MACHINE_ENDPOINT))
-        .send()
+    let request = bridge.get(&url.beside(MACHINE_ENDPOINT));
+    let mut response = bridge
+        .send(request, DialStop::FirstAnswer)
         .await
-        .map_err(
-            |error| match Stalled::of_request(&error, budget, started.elapsed()) {
-                Some(stalled) => DialFailed::Stalled {
-                    at: format!("its bridge at {url}"),
-                    stalled,
-                },
-                None => unreachable(format!("could not reach its bridge at {url}: {error}")),
+        .map_err(|unsent| match unsent {
+            Unsent::Stalled(stalled) => DialFailed::Stalled {
+                at: format!("its bridge at {url}"),
+                stalled,
             },
-        )?;
+            Unsent::Failed(error) => {
+                unreachable(format!("could not reach its bridge at {url}: {error}"))
+            }
+        })?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Err(DialFailed::Outdated { version: None }),
@@ -144,12 +142,13 @@ async fn check_machine(
             )))
         }
     }
-    let body = read_capped(
-        &mut response,
-        ("MAX_MACHINE_ANSWER_BYTES", MAX_MACHINE_ANSWER_BYTES),
-    )
-    .await
-    .map_err(|why| unreachable(format!("its bridge at {url}: {why}")))?;
+    let body = bridge
+        .read_capped(
+            &mut response,
+            ("MAX_MACHINE_ANSWER_BYTES", MAX_MACHINE_ANSWER_BYTES),
+        )
+        .await
+        .map_err(|why| unreachable(format!("its bridge at {url}: {why}")))?;
     let answer: MachineAnswer = serde_json::from_slice(&body).map_err(|_| {
         unreachable(format!(
             "its bridge at {url} answered something that is not a machine"
@@ -305,7 +304,7 @@ where
 {
     let (handshake, io) = Client::handshake_with_io(stream, hello());
     parts.spawn(io);
-    let handshaken = budget.bound(DialStop::FirstAnswer, handshake).await;
+    let handshaken = budget.bound(DialStop::Hello, handshake).await;
     let (client, notifications, answered) = match handshaken {
         Ok(Ok(handshaken)) => handshaken,
         Ok(Err(ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_))) => {

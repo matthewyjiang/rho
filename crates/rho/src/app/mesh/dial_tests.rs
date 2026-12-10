@@ -38,7 +38,10 @@ const BUDGET: DialBudget = DialBudget {
     answer: Duration::from_millis(1_000),
 };
 
-/// TEST-NET-1 (RFC 5737), which nothing routes: it takes no connection.
+/// TEST-NET-1 (RFC 5737), which nothing routes: it takes no connection,
+/// on a host whose default route drops it, as CI's and a person's do. A
+/// host with no route at all refuses it at once, which fails these cases
+/// as the environment, not as a regression.
 const BLACKHOLE: &str = "192.0.2.1:9";
 
 /// A loopback port that takes every connection and answers nothing, as a
@@ -61,7 +64,7 @@ async fn silent_bridge() -> String {
 // the step: the address check and each WebSocket stop at connecting to an
 // address that takes no connection, and at the first answer or the
 // WebSocket handshake on a bridge that takes the connection and goes
-// silent; the link's hello stops at the daemon's first answer. Without
+// silent; the link's hello stops at the hello. Without
 // each bound, the dial waited for the OS, or forever.
 // Owner: mesh::dial.
 #[tokio::test]
@@ -132,7 +135,7 @@ async fn each_dial_step_stops_within_its_budget_on_a_silent_machine() {
                 answer,
                 true
             ),
-            ("its daemon".to_owned(), DialStop::FirstAnswer, answer, true),
+            ("its daemon".to_owned(), DialStop::Hello, answer, true),
         ]
     );
 }

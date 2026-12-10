@@ -161,6 +161,8 @@ struct Inner {
     /// What a linked machine's sessions here get as their environment, as
     /// the bridge gives a linked machine its own: this process's.
     host_env: Map<String, Value>,
+    /// How long each step of a dial, or of taking a reverse channel, waits.
+    budget: DialBudget,
     peers: Mutex<Peers>,
     refresh: Notify,
     /// Has the paths read now, as a connection came up.
@@ -333,6 +335,7 @@ impl Links {
             received,
             gone,
             host_env,
+            budget: DialBudget::of_this_process(),
             peers: Mutex::new(Peers::default()),
             refresh: Notify::new(),
             read_paths: Notify::new(),
@@ -526,7 +529,7 @@ impl Links {
                 return Err("it is not linked with this machine".to_owned());
             }
         }
-        let opened = dial::accept(stream, peer, DialBudget::of_this_process())
+        let opened = dial::accept(stream, peer, self.0.budget)
             .await
             .map_err(|failed| failed.to_string())?;
         self.install(&peer.id, opened);
@@ -670,8 +673,15 @@ impl Links {
             return Ok(());
         };
         let this = self.0.this.identity().id;
-        let budget = DialBudget::of_this_process();
-        let opened = dial::connect(url, &identity, token, &this, &self.0.host_env, budget).await?;
+        let opened = dial::connect(
+            url,
+            &identity,
+            token,
+            &this,
+            &self.0.host_env,
+            self.0.budget,
+        )
+        .await?;
         self.install(id, opened);
         Ok(())
     }

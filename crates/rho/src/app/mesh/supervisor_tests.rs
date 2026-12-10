@@ -1,7 +1,12 @@
+use std::time::Duration;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{AwayReason, DaemonId};
 
-use super::{replaces, DialFailed, Down};
+use super::{
+    super::dial_budget::{DialStop, Stalled},
+    replaces, DialFailed, Down,
+};
 
 const LOWER: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
 const HIGHER: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
@@ -48,8 +53,9 @@ fn both_sides_keep_the_connection_the_lower_id_opened() {
 
 // Covers: a failed dial keeps when a machine went quiet, said it was going
 // away, or first refused this machine, so a machine that said it is asleep
-// stays asleep while it can't be reached, and only a refused token or a rho
-// that can't keep a link says something new.
+// stays asleep while it can't be reached, a bridge that went silent counts
+// as one that can't be reached, and only a refused token or a rho that
+// can't keep a link says something new.
 // Owner: mesh::supervisor.
 #[test]
 fn a_failed_dial_keeps_what_was_known_of_the_machine() {
@@ -60,6 +66,14 @@ fn a_failed_dial_keeps_what_was_known_of_the_machine() {
         reason: AwayReason::Sleep,
     };
     let unreachable = || DialFailed::Unreachable("refused".to_owned());
+    let stalled = || DialFailed::Stalled {
+        at: "its bridge".to_owned(),
+        stalled: Stalled {
+            stop: DialStop::FirstAnswer,
+            limit: Duration::from_secs(30),
+            waited: Duration::from_secs(30),
+        },
+    };
     let cases = [
         (
             Down::Connecting,
@@ -67,6 +81,12 @@ fn a_failed_dial_keeps_what_was_known_of_the_machine() {
             Down::Unreachable { since: NOW },
         ),
         (asleep.clone(), unreachable(), asleep.clone()),
+        (
+            Down::Connecting,
+            stalled(),
+            Down::Unreachable { since: NOW },
+        ),
+        (asleep.clone(), stalled(), asleep.clone()),
         (
             Down::Unreachable { since: THEN },
             unreachable(),

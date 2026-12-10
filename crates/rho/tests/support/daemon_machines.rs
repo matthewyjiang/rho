@@ -96,20 +96,16 @@ impl Machine {
 
     /// [`Self::listening`], its daemon run with `env` too.
     async fn listening_with(name: &str, env: &[(&str, &str)]) -> Self {
-        let mut machine = Self::start_with(name, env).await;
+        let mut machine = Self::start(name, env).await;
         let (bridge, address) = serve_bridge(&machine.sandbox).await;
         machine.address = Some(address);
         machine._bridge = Some(bridge);
         machine
     }
 
-    /// A machine called `name`, with no bridge.
-    async fn start(name: &str) -> Self {
-        Self::start_with(name, &[]).await
-    }
-
-    /// [`Self::start`], its daemon run with `env` too.
-    async fn start_with(name: &str, env: &[(&str, &str)]) -> Self {
+    /// A machine called `name`, with no bridge, its daemon run with `env`
+    /// too.
+    async fn start(name: &str, env: &[(&str, &str)]) -> Self {
         let sandbox = Sandbox::new();
         let bin = sandbox.isolated.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -665,7 +661,7 @@ mod listening {
     // Owner: daemon mesh listen, against stand-in systemd, loginctl and NetBird.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn listening_sets_the_bridge_up_once_and_says_what_blocks_it() {
-        let lab = Machine::start("lab").await;
+        let lab = Machine::start("lab", &[]).await;
         let _bridge = StartedBridge(&lab.bin);
         let listen = async || {
             lab.client
