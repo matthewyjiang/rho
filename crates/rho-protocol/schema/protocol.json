@@ -10774,7 +10774,7 @@
       "description": "How a server's start in a session ended."
     },
     "McpServeClient": {
-      "description": "An MCP client, as it named itself in its `initialize` request's\n`clientInfo`, such as `Claude Desktop` at `1.2.0`. The client chooses\nboth, so they label it and prove nothing.",
+      "description": "An MCP client, as it named itself in its `initialize` request's\n`clientInfo`, or a request's `_meta`, such as `Claude Desktop` at\n`1.2.0`. The client chooses both, so they label it and prove nothing.\nEach is cut to 128 characters, without control characters.",
       "properties": {
         "name": {
           "type": "string"
@@ -10900,25 +10900,16 @@
         "access": {
           "$ref": "#/$defs/GrantAccess"
         },
-        "client": {
+        "last_use": {
           "anyOf": [
             {
-              "$ref": "#/$defs/McpServeClient"
+              "$ref": "#/$defs/McpServeTokenUse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The MCP client that last called with it, as the client named itself\nwhen it connected; absent until one has."
-        },
-        "last_used": {
-          "description": "Unix time, in seconds, when a client last called with it, as a\nserver recorded it; absent until one has since this record began.\nServers write it at most about once a minute, so it may be up to a\nminute old.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "description": "When a client last called with it, and which; absent until one has."
         },
         "machines": {
           "description": "The machines linked with this one it reaches (`--machine`), by the\nname this machine calls each, in name order.",
@@ -10962,6 +10953,32 @@
       "required": [
         "machine",
         "workspaces"
+      ],
+      "type": "object"
+    },
+    "McpServeTokenUse": {
+      "description": "A token's last use, as a server recorded it.",
+      "properties": {
+        "at": {
+          "description": "Unix time, in seconds. Servers write it at most about once a minute,\nso it may be up to a minute old.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpServeClient"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The MCP client that made it, as it named itself; absent when it\nnamed none."
+        }
+      },
+      "required": [
+        "at"
       ],
       "type": "object"
     },

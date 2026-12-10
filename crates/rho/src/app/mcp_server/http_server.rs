@@ -42,10 +42,9 @@ use rmcp::transport::{
 };
 
 use super::{
-    register,
     remotes::{Servers, CALL_TIMEOUT},
     server_id,
-    status::{RecordedTransport, ServerRecord, UseRecorder},
+    status::{self, RecordedTransport, UseRecorder},
     token_store,
     tokens::TokenSet,
     watch::Watches,
@@ -128,10 +127,10 @@ pub(crate) async fn serve_http(
     };
     let local = listener.local_addr()?;
     let url = format!("http://{local}{ENDPOINT}");
-    let _registration = register(
+    let _registration = status::register(
         &options.dir,
         &server_id(),
-        &ServerRecord::of_this_process(RecordedTransport::Http { url: url.clone() }),
+        RecordedTransport::Http { url: url.clone() },
     );
     let uses = UseRecorder::start(options.dir.clone());
     let servers = Servers::new(options.name.clone());

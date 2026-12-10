@@ -361,6 +361,7 @@ pub use crate::methods::McpServeDeliveryResult;
 pub use crate::methods::McpServeServer;
 pub use crate::methods::McpServeToken;
 pub use crate::methods::McpServeTokenMachine;
+pub use crate::methods::McpServeTokenUse;
 pub use crate::methods::McpServeTransport;
 pub use crate::methods::McpServeWebhook;
 pub use crate::methods::McpServer;

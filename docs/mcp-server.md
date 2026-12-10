@@ -327,10 +327,10 @@ Security:
 Every `rho mcp serve`, over stdio or HTTP, tells its [daemon](/daemon) it runs, so an app such as rho-ui can show the MCP server on its machine and the clients that use it. The daemon answers with [`rho/mcp/get`](/protocol#this-machine-s-mcp-server), read-only, to clients on its own machine and paired devices, never to linked machines. It shows:
 
 - each server running now: `stdio`, or its HTTP URL, with its process id and when it started. A server that stopped or was killed is not shown;
-- each token, with its scope, workspaces and machines, as `rho mcp token list` shows them, when a client last used it, and that client's name and version, as the client gave them when it connected (such as `Claude Desktop 1.2.0`). The client names itself, so treat the name as a label, not proof;
+- each token, with its scope, workspaces and machines, as `rho mcp token list` shows them, when a client last used it, and that client's name and version, as the client gave them when it connected (such as `Claude Desktop 1.2.0`, cut to 128 characters). The client names itself, so treat the name as a label, not proof. Revoking a token forgets its last use;
 - each webhook, with its URL's host and its last delivery.
 
-The servers write this in `mcp-serve/` in the rho home (`~/.rho` by default): a file per running server in `servers/`, and each token's last use in `token-uses.json`. A server writes a token's last use when a client first uses the token, then at most once a minute, so it can be a minute old, and a server that stops loses at most its last minute of uses. No file holds a secret, and the daemon never returns one: no token secret or hash, and of a webhook's URL only its host, since the rest of a URL, such as a bot routine's, can be a secret.
+The servers write this in `mcp-serve/` in the rho home (`~/.rho` by default): a file per running server in `servers/`, and each token's last use in `token-uses.json`. A server writes a token's first use since it started at once, then at most once a minute, so a last use can be a minute old, and a server that stops loses at most its last minute of uses. No file holds a secret, and the daemon never returns one: no token secret or hash, and of a webhook's URL only its host, since the rest of a URL, such as a bot routine's, can be a secret.
 
 ## Linked machines
 

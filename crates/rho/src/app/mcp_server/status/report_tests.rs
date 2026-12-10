@@ -132,7 +132,10 @@ fn the_report_shows_servers_tokens_and_webhooks_without_secrets() {
                         GrantWorkspaces::Only(vec![PathBuf::from("/Users/matt/src")]),
                     )],
                 )
-                .with_use(Some(5_000), Some(McpServeClient::new("Grok Bot", "2.1.0"))),
+                .with_last_use(Some(McpServeTokenUse::new(
+                    5_000,
+                    Some(McpServeClient::new("Grok Bot", "2.1.0")),
+                ))),
                 McpServeToken::new("unused", GrantAccess::Read, vec![workspace], Vec::new()),
             ],
             vec![

@@ -393,7 +393,7 @@ impl HostService for Machine {
 
     /// Answered from what this machine's `rho mcp serve` records.
     fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
-        &crate::app::mcp_server::McpStatus
+        &super::mcp_status::McpStatus
     }
 }
 

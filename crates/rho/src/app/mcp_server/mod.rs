@@ -38,6 +38,7 @@
 
 use std::sync::Arc;
 
+use rmcp::transport::common::http_header::HEADER_SESSION_ID;
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -68,8 +69,8 @@ pub(super) use control::DaemonControl;
 pub(super) use http_server::{serve_http, HttpOptions};
 use lasts::Lasts;
 use remotes::{Arrival, Asked, Machines, Route, Servers, LASTING};
-pub(crate) use status::McpStatus;
-use status::{RecordedTransport, Registration, ServerRecord, UseRecorder, UsedBy};
+pub(crate) use status::{forget as forget_token_uses, read as read_status};
+use status::{RecordedTransport, UseRecorder, UsedBy};
 use tool::ServedTool;
 use watch::{WatchMode, Watches};
 
@@ -142,14 +143,9 @@ impl SessionTools {
         let (grant, default) = match &self.transport {
             Transport::Stdio { grant, context } => (OutsideGrant::clone(grant), context.clone()),
             Transport::Http { .. } => {
-                let grant = context
-                    .extensions
-                    .get::<::http::request::Parts>()
-                    .and_then(|parts| parts.extensions.get::<OutsideGrant>())
-                    .cloned()
-                    .ok_or_else(|| {
-                        ErrorData::invalid_request("the request carries no token", None)
-                    })?;
+                let grant = request_grant(context).cloned().ok_or_else(|| {
+                    ErrorData::invalid_request("the request carries no token", None)
+                })?;
                 (grant, CallerContext::ROOT)
             }
         };
@@ -161,25 +157,44 @@ impl SessionTools {
         ))
     }
 
-    /// Notes, over HTTP, that the request's token was used now, by the
-    /// client its MCP session's handshake named, if it named one.
-    fn note_use(&self, context: &RequestContext<RoleServer>) {
+    /// Notes, over HTTP, that the request's token was used now, by
+    /// `client`, if it named itself.
+    fn note_use(&self, context: &RequestContext<RoleServer>, client: Option<&Implementation>) {
         let Transport::Http { uses, .. } = &self.transport else {
             return;
         };
-        let token = context
-            .extensions
-            .get::<::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<OutsideGrant>())
-            .and_then(OutsideGrant::token_name);
-        if let Some(token) = token {
-            let client = context.peer.peer_info().map(|info| UsedBy {
-                name: info.client_info.name.clone(),
-                version: info.client_info.version.clone(),
-            });
+        if let Some(token) = request_grant(context).and_then(OutsideGrant::token_name) {
+            let client = client.map(|client| UsedBy::named(&client.name, &client.version));
             uses.note(token, client);
         }
     }
+}
+
+/// The grant the HTTP layer put on the request after it checked the
+/// bearer token; `None` over stdio.
+fn request_grant(context: &RequestContext<RoleServer>) -> Option<&OutsideGrant> {
+    context
+        .extensions
+        .get::<::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<OutsideGrant>())
+}
+
+/// The MCP client a request after the handshake names: the one its `_meta`
+/// names, as a client of MCP 2026-07-28 sends with every request, else,
+/// within an MCP session, the one its `initialize` named. rmcp gives a
+/// request outside any session a stand-in peer, naming rmcp itself, which
+/// is never taken for the client.
+fn request_client(context: &RequestContext<RoleServer>) -> Option<Implementation> {
+    let in_session = context
+        .extensions
+        .get::<::http::request::Parts>()
+        .is_some_and(|parts| parts.headers.contains_key(HEADER_SESSION_ID));
+    context.meta.client_info().or_else(|| {
+        in_session
+            .then(|| context.peer.peer_info())
+            .flatten()
+            .map(|info| info.client_info.clone())
+    })
 }
 
 impl ServerHandler for SessionTools {
@@ -203,7 +218,7 @@ impl ServerHandler for SessionTools {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
-        self.note_use(&context);
+        self.note_use(&context, Some(&request.client_info));
         self.negotiate_initialize(&request)
     }
 
@@ -212,7 +227,7 @@ impl ServerHandler for SessionTools {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.note_use(&context);
+        self.note_use(&context, request_client(&context).as_ref());
         let watching = self.transport.watches().is_some();
         let machines = self.servers.load(Arrival::of(&context.meta)).await;
         let mut tools: Vec<Tool> = Action::ALL
@@ -245,7 +260,7 @@ impl ServerHandler for SessionTools {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        self.note_use(&context);
+        self.note_use(&context, request_client(&context).as_ref());
         // Refused before anything runs. Stdio serves no watch tools.
         let tool = match &self.transport {
             Transport::Stdio { .. } => ServedTool::core(&request.name),
@@ -347,10 +362,11 @@ pub(crate) struct Asker<'a> {
     pub(crate) caller: &'a OutsideCaller,
 }
 
-/// The id this stdio server holds its sessions under in the daemon, made
-/// once as it starts: its process id, for a reader of the daemon's log,
-/// and a random part, so a later process with the same id is another
-/// holder.
+/// This server's id, made once as it starts: its process id, for a reader
+/// of the daemon's log, and a random part, so a later process with the
+/// same id is another server. A stdio server holds its sessions under it
+/// in the daemon, and every server names its record for the daemon by it
+/// (`status/`).
 fn server_id() -> String {
     let random = uuid::Uuid::new_v4().simple().to_string();
     format!("{}-{}", std::process::id(), &random[..8])
@@ -371,11 +387,7 @@ pub(super) async fn serve_stdio(
     dir: &std::path::Path,
 ) -> anyhow::Result<()> {
     let id = server_id();
-    let _registration = register(
-        dir,
-        &id,
-        &ServerRecord::of_this_process(RecordedTransport::Stdio),
-    );
+    let _registration = status::register(dir, &id, RecordedTransport::Stdio);
     let tools = SessionTools {
         control,
         transport: Transport::Stdio {
@@ -389,15 +401,4 @@ pub(super) async fn serve_stdio(
     let running = tools.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;
     Ok(())
-}
-
-/// Records this server as `id`'s in `dir` for the daemon until the
-/// registration drops. A server that cannot record itself still serves,
-/// said in a warning: its daemon does not list it.
-fn register(dir: &std::path::Path, id: &str, record: &ServerRecord) -> Option<Registration> {
-    Registration::register(dir, id, record)
-        .inspect_err(|error| {
-            tracing::warn!(error = %format!("{error:#}"), "could not record this MCP server for the daemon; rho/mcp/get will not list it");
-        })
-        .ok()
 }

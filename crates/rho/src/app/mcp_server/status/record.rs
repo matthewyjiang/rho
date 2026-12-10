@@ -46,17 +46,6 @@ pub(crate) enum RecordedTransport {
     },
 }
 
-impl ServerRecord {
-    /// This process, serving on `transport` from now.
-    pub(crate) fn of_this_process(transport: RecordedTransport) -> Self {
-        Self {
-            transport,
-            pid: std::process::id(),
-            started_at: super::uses::unix_now(),
-        }
-    }
-}
-
 /// A running server's record on disk, with its lock held, until dropped.
 #[derive(Debug)]
 pub(crate) struct Registration {

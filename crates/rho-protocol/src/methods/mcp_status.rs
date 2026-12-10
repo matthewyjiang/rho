@@ -123,16 +123,9 @@ pub struct McpServeToken {
     /// The machines linked with this one it reaches (`--machine`), by the
     /// name this machine calls each, in name order.
     pub machines: Vec<McpServeTokenMachine>,
-    /// Unix time, in seconds, when a client last called with it, as a
-    /// server recorded it; absent until one has since this record began.
-    /// Servers write it at most about once a minute, so it may be up to a
-    /// minute old.
+    /// When a client last called with it, and which; absent until one has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_used: Option<u64>,
-    /// The MCP client that last called with it, as the client named itself
-    /// when it connected; absent until one has.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client: Option<McpServeClient>,
+    pub last_use: Option<McpServeTokenUse>,
 }
 
 impl McpServeToken {
@@ -149,18 +142,33 @@ impl McpServeToken {
             access,
             workspaces,
             machines,
-            last_used: None,
-            client: None,
+            last_use: None,
         }
     }
 
-    /// The token, last used at `last_used` by `client`.
-    pub fn with_use(self, last_used: Option<u64>, client: Option<McpServeClient>) -> Self {
-        Self {
-            last_used,
-            client,
-            ..self
-        }
+    /// The token, last used as `last_use` says.
+    pub fn with_last_use(self, last_use: Option<McpServeTokenUse>) -> Self {
+        Self { last_use, ..self }
+    }
+}
+
+/// A token's last use, as a server recorded it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct McpServeTokenUse {
+    /// Unix time, in seconds. Servers write it at most about once a minute,
+    /// so it may be up to a minute old.
+    pub at: u64,
+    /// The MCP client that made it, as it named itself; absent when it
+    /// named none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<McpServeClient>,
+}
+
+impl McpServeTokenUse {
+    /// A use at `at`, by `client` if it named itself.
+    pub fn new(at: u64, client: Option<McpServeClient>) -> Self {
+        Self { at, client }
     }
 }
 
@@ -184,8 +192,9 @@ impl McpServeTokenMachine {
 }
 
 /// An MCP client, as it named itself in its `initialize` request's
-/// `clientInfo`, such as `Claude Desktop` at `1.2.0`. The client chooses
-/// both, so they label it and prove nothing.
+/// `clientInfo`, or a request's `_meta`, such as `Claude Desktop` at
+/// `1.2.0`. The client chooses both, so they label it and prove nothing.
+/// Each is cut to 128 characters, without control characters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct McpServeClient {

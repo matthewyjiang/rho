@@ -2,15 +2,16 @@
 //! client, as the HTTP servers saw it.
 //!
 //! A server notes each use in memory ([`UseRecorder::note`]) and merges
-//! them into the file in the background: the first at once, so a client
-//! that just connected shows, then at most once per [`WRITE_INTERVAL`].
-//! Each merge takes `token-uses.lock`, reads the file, keeps the later use
-//! of each token, and replaces the file, so servers that run at once lose
-//! none of each other's. Uses noted in the last interval before a server
-//! stops are lost.
+//! them into the file in the background: a token's first use since the
+//! server started at once, so a client that just connected shows, and
+//! later ones at most once per [`WRITE_INTERVAL`]. Each merge takes
+//! `token-uses.lock`, reads the file, keeps the later use of each token,
+//! and replaces the file, so servers that run at once lose none of each
+//! other's. A merge that fails is tried again after the interval. Uses
+//! noted in the last interval before a server stops are lost.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -28,7 +29,8 @@ use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurabili
 const FILE: &str = "token-uses.json";
 const LOCK: &str = "token-uses.lock";
 
-/// The least time between two merges by one server.
+/// The least time between two merges by one server, but for a token's
+/// first use since it started.
 //
 // Last use is shown to the minute ("used 2 min ago"), as a paired device's
 // last seen is, which the bridge writes at most once a minute for the same
@@ -38,6 +40,15 @@ const LOCK: &str = "token-uses.lock";
 // interval is not about time: a busy client calls many times a minute, and
 // each call would rewrite the file for a value shown to the minute.
 pub(crate) const WRITE_INTERVAL: Duration = Duration::from_secs(60);
+
+/// The most characters of a client's name or version kept.
+//
+// A label for a person: the hosts this server is registered with name
+// themselves in under 30 characters ("claude-ai", "Visual Studio Code",
+// "cursor-vscode", "rho"), and versions are semver strings. Four times
+// that leaves room for any real name, while a client cannot make every
+// `rho/mcp/get` carry megabytes of one (rmcp takes 4 MiB requests).
+const MAX_LABEL_CHARS: usize = 128;
 
 /// Every token's last use, by token name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,11 +66,28 @@ pub(crate) struct TokenUse {
     pub(crate) client: Option<UsedBy>,
 }
 
-/// An MCP client, as its `initialize` request's `clientInfo` names it.
+/// An MCP client, as its `clientInfo` names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct UsedBy {
     pub(crate) name: String,
     pub(crate) version: String,
+}
+
+impl UsedBy {
+    /// The client that named itself `name` at `version`, each without
+    /// control characters and cut to [`MAX_LABEL_CHARS`].
+    pub(crate) fn named(name: &str, version: &str) -> Self {
+        let label = |text: &str| -> String {
+            text.chars()
+                .filter(|character| !character.is_control())
+                .take(MAX_LABEL_CHARS)
+                .collect()
+        };
+        Self {
+            name: label(name),
+            version: label(version),
+        }
+    }
 }
 
 impl TokenUses {
@@ -83,21 +111,25 @@ impl TokenUses {
     }
 }
 
-/// The uses recorded in `dir`, `<rho home>/mcp-serve`; none when there is
-/// no file.
-pub(crate) fn load(dir: &Path) -> anyhow::Result<TokenUses> {
+/// The uses recorded in `dir`, `<rho home>/mcp-serve`: none when there is
+/// no file, or, said in a warning, when it cannot be read, as one a newer
+/// rho wrote in a shape this one does not know. The next merge replaces it.
+pub(crate) fn load(dir: &Path) -> TokenUses {
     let path = dir.join(FILE);
-    match fs::read(&path) {
+    let read = match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("{} does not parse", path.display())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(TokenUses::default()),
         Err(error) => Err(error).with_context(|| format!("could not read {}", path.display())),
-    }
+    };
+    read.unwrap_or_else(|error| {
+        tracing::warn!(error = %format!("{error:#}"), "reading no MCP token uses");
+        TokenUses::default()
+    })
 }
 
-/// Merges `uses` into the file in `dir`, under its lock. A file that does
-/// not parse is replaced, so it does not stop every later merge.
-fn merge_into(dir: &Path, uses: TokenUses) -> anyhow::Result<()> {
+/// Changes the file in `dir` with `change`, under its lock.
+fn update(dir: &Path, change: impl FnOnce(&mut TokenUses)) -> anyhow::Result<()> {
     crate::daemon::create_private_dir(dir)
         .with_context(|| format!("could not create {}", dir.display()))?;
     let lock_path = dir.join(LOCK);
@@ -111,16 +143,29 @@ fn merge_into(dir: &Path, uses: TokenUses) -> anyhow::Result<()> {
     // Held only for one read and one write, by servers of this rho home.
     FileExt::lock_exclusive(&lock)
         .with_context(|| format!("could not lock {}", lock_path.display()))?;
-    let mut merged = load(dir).unwrap_or_else(|error| {
-        tracing::warn!(error = %format!("{error:#}"), "replacing the MCP token uses file");
-        TokenUses::default()
-    });
-    merged.merge(uses);
+    let mut uses = load(dir);
+    change(&mut uses);
     let path = dir.join(FILE);
-    let mut contents = serde_json::to_vec_pretty(&merged)?;
+    let mut contents = serde_json::to_vec_pretty(&uses)?;
     contents.push(b'\n');
     write_bytes_atomically_with_durability(&path, &contents, WriteDurability::Replaceable)
         .with_context(|| format!("could not write {}", path.display()))
+}
+
+/// Merges `uses` into the file in `dir`.
+fn merge_into(dir: &Path, uses: TokenUses) -> anyhow::Result<()> {
+    update(dir, |kept| kept.merge(uses))
+}
+
+/// Forgets token `token`'s uses in `dir`, as once it is revoked, so a new
+/// token of that name starts with none.
+pub(crate) fn forget(dir: &Path, token: &str) -> anyhow::Result<()> {
+    if !dir.join(FILE).exists() {
+        return Ok(());
+    }
+    update(dir, |uses| {
+        uses.0.remove(token);
+    })
 }
 
 /// Notes one server's token uses and merges them into the file in the
@@ -129,8 +174,18 @@ fn merge_into(dir: &Path, uses: TokenUses) -> anyhow::Result<()> {
 pub(crate) struct UseRecorder(Arc<Pending>);
 
 struct Pending {
-    uses: Mutex<TokenUses>,
-    noted: Notify,
+    noted: Mutex<Noted>,
+    /// Something was noted.
+    any: Notify,
+    /// A token this server had not seen before was noted.
+    first: Notify,
+}
+
+#[derive(Default)]
+struct Noted {
+    uses: TokenUses,
+    /// Every token this server has noted a use of.
+    seen: BTreeSet<String>,
 }
 
 impl UseRecorder {
@@ -138,8 +193,9 @@ impl UseRecorder {
     /// home>/mcp-serve`, for as long as the process runs.
     pub(crate) fn start(dir: PathBuf) -> Self {
         let pending = Arc::new(Pending {
-            uses: Mutex::new(TokenUses::default()),
-            noted: Notify::new(),
+            noted: Mutex::default(),
+            any: Notify::new(),
+            first: Notify::new(),
         });
         tokio::spawn(merge_noted(Arc::clone(&pending), dir));
         Self(pending)
@@ -149,43 +205,68 @@ impl UseRecorder {
     /// did.
     pub(crate) fn note(&self, token: &str, client: Option<UsedBy>) {
         let use_ = TokenUse {
-            last_used: unix_now(),
+            last_used: super::unix_now(),
             client,
         };
-        self.0
-            .uses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .merge(TokenUses(BTreeMap::from([(token.to_owned(), use_)])));
-        self.0.noted.notify_one();
+        let first = {
+            let mut noted = self.0.noted.lock().unwrap_or_else(PoisonError::into_inner);
+            noted
+                .uses
+                .merge(TokenUses(BTreeMap::from([(token.to_owned(), use_)])));
+            noted.seen.insert(token.to_owned())
+        };
+        self.0.any.notify_one();
+        if first {
+            self.0.first.notify_one();
+        }
     }
 }
 
 /// Merges what `pending` noted into the file in `dir` once something is
-/// noted, then waits [`WRITE_INTERVAL`] before the next merge. A use noted
-/// meanwhile leaves `noted` a permit, so it is merged right after.
+/// noted, then waits [`WRITE_INTERVAL`], or until a token is noted for
+/// the first time, before the next merge. A use noted meanwhile leaves
+/// `any` a permit, so it is merged right after. A merge that fails puts
+/// its uses back, to be tried again.
 async fn merge_noted(pending: Arc<Pending>, dir: PathBuf) {
     loop {
-        pending.noted.notified().await;
-        let uses =
-            std::mem::take(&mut *pending.uses.lock().unwrap_or_else(PoisonError::into_inner));
+        pending.any.notified().await;
+        let uses = std::mem::take(
+            &mut pending
+                .noted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .uses,
+        );
         let dir = dir.clone();
-        match tokio::task::spawn_blocking(move || merge_into(&dir, uses)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::warn!(error = %format!("{error:#}"), "could not record MCP token uses");
+        let failed = match tokio::task::spawn_blocking(move || {
+            merge_into(&dir, uses.clone()).map_err(|error| (error, uses))
+        })
+        .await
+        {
+            Ok(Ok(())) => None,
+            Ok(Err((error, uses))) => {
+                tracing::warn!(error = %format!("{error:#}"), "could not record MCP token uses; trying again later");
+                Some(uses)
             }
-            Err(error) => tracing::warn!(%error, "the MCP token uses writer stopped"),
+            Err(error) => {
+                tracing::warn!(%error, "the MCP token uses writer stopped");
+                None
+            }
+        };
+        if let Some(uses) = failed {
+            pending
+                .noted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .uses
+                .merge(uses);
+            pending.any.notify_one();
         }
-        tokio::time::sleep(WRITE_INTERVAL).await;
+        tokio::select! {
+            () = tokio::time::sleep(WRITE_INTERVAL) => {}
+            () = pending.first.notified() => {}
+        }
     }
-}
-
-/// Unix time, in seconds.
-pub(super) fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 #[cfg(test)]

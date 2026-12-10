@@ -78,10 +78,45 @@ fn each_servers_merge_keeps_the_others_uses() {
     )
     .unwrap();
     assert_eq!(
-        load(home.path()).unwrap(),
+        load(home.path()),
         uses(&[
             ("claude", 200, client("Claude Desktop")),
             ("grok", 100, client("Grok")),
         ])
+    );
+}
+
+// Covers: a client's name and version are labels a person reads, so a
+// client cannot make them carry control characters or megabytes.
+// Owner: MCP server token uses.
+#[test]
+fn a_clients_name_drops_control_characters_and_is_cut() {
+    let long = "x".repeat(MAX_LABEL_CHARS + 10);
+    assert_eq!(
+        UsedBy::named("Grok\u{1b}[31m Bot\n", &long),
+        UsedBy {
+            name: "Grok[31m Bot".to_owned(),
+            version: "x".repeat(MAX_LABEL_CHARS),
+        }
+    );
+}
+
+// Covers: revoking a token forgets its uses, so a new token of the same
+// name does not show the old one's client. Owner: MCP server token uses.
+#[test]
+fn forgetting_a_token_keeps_the_others_uses() {
+    let home = tempfile::tempdir().unwrap();
+    merge_into(
+        home.path(),
+        uses(&[
+            ("claude", 200, client("Claude Desktop")),
+            ("grok", 100, client("Grok")),
+        ]),
+    )
+    .unwrap();
+    forget(home.path(), "grok").unwrap();
+    assert_eq!(
+        load(home.path()),
+        uses(&[("claude", 200, client("Claude Desktop"))])
     );
 }
