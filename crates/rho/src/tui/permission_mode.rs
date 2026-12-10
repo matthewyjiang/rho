@@ -3,6 +3,8 @@ use crate::{agent::PERMISSION_CLASSIFIER_AGENT_ID, permission::PermissionMode};
 
 const SELECT_CLASSIFIER_MODEL_STARTUP_STATUS: &str =
     "select a permission classifier model for Auto mode";
+const SELECT_CLASSIFIER_MODEL_STATUS: &str =
+    "select a permission classifier model to turn Auto mode on";
 
 /// Why the Auto gate dropped a session to Supervised.
 #[derive(Clone, Copy)]
@@ -106,29 +108,81 @@ impl App {
         Ok(())
     }
 
-    /// Dismisses a pending startup classifier prompt. It only marks a
-    /// demote, which [`Self::reconcile_auto_classifier_gate`] applies on the
-    /// next idle pass.
+    /// `/permissions auto` with no classifier model: the daemon offers Auto
+    /// only with one, so the person picks it first.
+    pub(super) fn offer_auto_classifier_setup(&mut self) {
+        if self.open_internal_agent_model_picker(
+            PERMISSION_CLASSIFIER_AGENT_ID,
+            InternalAgentModelPickerOrigin::PermissionModeCommand,
+        ) {
+            self.set_status(SELECT_CLASSIFIER_MODEL_STATUS);
+        } else {
+            self.set_status(
+                "could not enable auto: no classifier model available; run /refresh-models",
+            );
+        }
+    }
+
+    /// Settles the `/permissions auto` classifier picker once a model was
+    /// picked: turns Auto on, which makes the session read the model the
+    /// picker saved, then offers the permission screen's model.
+    pub(super) fn finish_permission_classifier_command_selection(
+        &mut self,
+        selected: bool,
+    ) -> anyhow::Result<()> {
+        if !selected {
+            return Ok(());
+        }
+        self.configure_daemon(rho_protocol::SessionChange::PermissionMode {
+            mode: PermissionMode::Auto.into(),
+        })?;
+        let picker =
+            self.screen_model_picker(InternalAgentModelPickerOrigin::PermissionScreenSetup);
+        self.input_ui.set_composer(ComposerMode::Picker(picker));
+        self.set_status("auto is on. Choose a screen model, or Esc to keep the current one");
+        Ok(())
+    }
+
+    /// Settles the screen picker `/permissions auto` offered: setting Auto
+    /// again makes the session read the screen model the picker saved.
+    pub(super) fn finish_permission_screen_setup(&mut self, selected: bool) -> anyhow::Result<()> {
+        if !selected {
+            return Ok(());
+        }
+        self.configure_daemon(rho_protocol::SessionChange::PermissionMode {
+            mode: PermissionMode::Auto.into(),
+        })
+    }
+
+    /// Dismisses a pending classifier prompt opened to enable Auto. A
+    /// startup dismiss only marks a demote, which
+    /// [`Self::reconcile_auto_classifier_gate`] applies on the next idle
+    /// pass; a `/permissions auto` dismiss keeps the mode as it was.
     pub(super) fn cancel_permission_classifier_model_prompt(
         &mut self,
         restore_input: bool,
     ) -> bool {
-        if !self
-            .internal_agent_model_target
-            .as_ref()
-            .is_some_and(|target| {
-                target.id == PERMISSION_CLASSIFIER_AGENT_ID
-                    && target.origin == InternalAgentModelPickerOrigin::PermissionModeStartup
-            })
-        {
-            return false;
-        }
+        let origin = match self.internal_agent_model_target.as_ref() {
+            Some(target) if target.id == PERMISSION_CLASSIFIER_AGENT_ID => target.origin,
+            _ => return false,
+        };
+        let status = match origin {
+            InternalAgentModelPickerOrigin::PermissionModeStartup => {
+                self.pending_auto_classifier_demote = true;
+                "permission mode set to supervised: no classifier model selected".to_owned()
+            }
+            InternalAgentModelPickerOrigin::PermissionModeCommand => format!(
+                "permission mode stays {}: no classifier model selected",
+                self.info.runtime.permission_mode.as_str()
+            ),
+            InternalAgentModelPickerOrigin::AgentsPicker
+            | InternalAgentModelPickerOrigin::PermissionScreenSetup => return false,
+        };
         self.internal_agent_model_target = None;
         if restore_input {
             self.input_ui.set_composer(ComposerMode::Input);
         }
-        self.pending_auto_classifier_demote = true;
-        self.set_status("permission mode set to supervised: no classifier model selected");
+        self.set_status(status);
         true
     }
 }

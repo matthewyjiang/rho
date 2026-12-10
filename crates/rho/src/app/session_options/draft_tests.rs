@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use super::{DraftOptions, LaunchFlag, SettingOrigin, SettingOrigins};
 use crate::{
-    config::{AuthOrigin, Config},
+    agent::PERMISSION_CLASSIFIER_AGENT_ID,
+    config::{AuthOrigin, Config, InternalAgentModelConfig},
     permission::PermissionMode,
 };
 
@@ -45,7 +46,7 @@ fn applied_settings_show_in_the_options_and_carry() {
         match &change {
             wire::SessionChange::Model { model, .. } => draft.set_model(model, None),
             wire::SessionChange::FastMode { enabled } => draft.set_fast_mode(*enabled),
-            wire::SessionChange::PermissionMode { mode } => draft.set_permission_mode(*mode),
+            wire::SessionChange::PermissionMode { mode } => draft.set_permission_mode(*mode, &file),
             _ => unreachable!("only settings above"),
         }
         .expect("the draft takes the setting");
@@ -159,7 +160,7 @@ fn refused_settings_leave_the_draft_unchanged() {
     let refused = [
         draft.set_fast_mode(true).is_err(),
         draft
-            .set_permission_mode(wire::PermissionMode::Auto)
+            .set_permission_mode(wire::PermissionMode::Auto, &Config::default())
             .is_err(),
         draft.set_model(&unknown, None).is_err(),
     ];
@@ -280,7 +281,7 @@ fn a_new_session_carries_only_chosen_settings() {
     let permission = wire::SessionChange::PermissionMode {
         mode: wire::PermissionMode::Supervised,
     };
-    old.set_permission_mode(wire::PermissionMode::Supervised)
+    old.set_permission_mode(wire::PermissionMode::Supervised, &made_on)
         .expect("supervised is offered");
     old.chose(&permission, Arc::clone(&made_on));
     let mut new = draft("openai-codex", "gpt-5.4", "codex");
@@ -318,5 +319,28 @@ fn a_new_session_carries_only_chosen_settings() {
                 SettingOrigin::Chosen,
             ],
         )
+    );
+}
+
+// Covers: Auto needs a classifier model, and one saved after the draft was
+// made, as `/permissions auto` saves it, lets the draft take Auto, as the
+// daemon reads the classifier models anew for a mode change.
+// Owner: session options
+#[test]
+fn auto_reads_the_classifier_saved_since_the_draft() {
+    let mut draft = draft("openai-codex", "gpt-5.5", "codex");
+    let mut now = Config::default();
+    now.set_internal_agent_model_config(
+        PERMISSION_CLASSIFIER_AGENT_ID,
+        InternalAgentModelConfig::new("openai-codex".into(), "gpt-5.5".into(), "codex".into()),
+    );
+
+    draft
+        .set_permission_mode(wire::PermissionMode::Auto, &now)
+        .expect("the saved classifier offers Auto");
+
+    assert_eq!(
+        draft.options().permission_mode.current,
+        wire::PermissionMode::Auto
     );
 }

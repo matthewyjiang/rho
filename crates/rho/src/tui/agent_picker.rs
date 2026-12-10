@@ -24,6 +24,12 @@ pub(super) enum InternalAgentModelPickerOrigin {
     /// no classifier model. Selection keeps Auto; cancel falls back to
     /// Supervised. Opens alone in the composer (no parent picker).
     PermissionModeStartup,
+    /// Opened by `/permissions auto` with no classifier model. Selection turns
+    /// Auto on and offers the screen model; cancel keeps the mode as it was.
+    PermissionModeCommand,
+    /// The permission screen's picker, offered once `/permissions auto` has a
+    /// classifier model. Cancel leaves the screen as configured.
+    PermissionScreenSetup,
 }
 
 impl InternalAgentModelPickerOrigin {
@@ -31,7 +37,9 @@ impl InternalAgentModelPickerOrigin {
     pub(super) fn opens_standalone(self) -> bool {
         match self {
             Self::AgentsPicker => false,
-            Self::PermissionModeStartup => true,
+            Self::PermissionModeStartup
+            | Self::PermissionModeCommand
+            | Self::PermissionScreenSetup => true,
         }
     }
 }

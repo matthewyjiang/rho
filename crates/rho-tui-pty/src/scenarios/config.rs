@@ -12,9 +12,10 @@ pub(super) const PERMISSIONS_COMMAND_SCENARIO: Scenario = Scenario::new(
 )
 .with_env(OPENAI_KEY_ENV);
 
-// Covers: slash mode changes preserve the Auto classifier gate and reject
-// invalid input without replacing the active policy. Auto setup then offers
-// the screen model, and Esc keeps the classifier model on the screen.
+// Covers: `/permissions auto` with no classifier model asks for one first;
+// Esc keeps the mode, and a pick turns Auto on and offers the screen model,
+// whose Esc keeps the classifier model on the screen. Slash mode changes
+// reject invalid input without replacing the active policy.
 // Owner: interactive TUI
 const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
     Step::WaitText {
@@ -76,9 +77,17 @@ const PERMISSIONS_COMMAND_STEPS: &[Step] = &[
         text: "Bypass ·",
         timeout: SETTLE,
     },
+    // Bare `/permissions` picks among the modes the session offers, Auto
+    // among them now that it has a classifier model.
     Step::SubmitText("/permissions"),
     Step::WaitText {
-        text: "permission mode: bypass. usage:",
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::AssertText("Auto"),
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Permission mode · Type to search",
         timeout: SETTLE,
     },
     Step::ExitCommand,

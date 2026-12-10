@@ -486,6 +486,12 @@ impl App {
     }
 
     pub(super) fn set_daemon_permission(&mut self, mode: PermissionMode) -> anyhow::Result<()> {
+        // The daemon offers Auto only with a classifier model, which the
+        // person picks first.
+        if mode == PermissionMode::Auto && !self.permission_classifier_model_configured() {
+            self.offer_auto_classifier_setup();
+            return Ok(());
+        }
         if self
             .daemon_options
             .as_ref()

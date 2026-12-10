@@ -119,11 +119,28 @@ impl App {
         if target.id != DECISION_SCREEN_ID {
             return false;
         }
+        let origin = target.origin;
         self.internal_agent_model_target = None;
         if restore_input {
             self.input_ui.set_composer(ComposerMode::Input);
         }
-        self.set_status("permission screen model unchanged");
+        let status = match origin {
+            InternalAgentModelPickerOrigin::PermissionScreenSetup => {
+                match self.info.runtime.internal_agents.get(DECISION_SCREEN_ID) {
+                    Some(screen) => format!(
+                        "permission mode: auto. The screen keeps {}",
+                        self.model_names().internal_agent(screen)
+                    ),
+                    None => "permission mode: auto. The classifier model answers the screen".into(),
+                }
+            }
+            InternalAgentModelPickerOrigin::AgentsPicker
+            | InternalAgentModelPickerOrigin::PermissionModeStartup
+            | InternalAgentModelPickerOrigin::PermissionModeCommand => {
+                "permission screen model unchanged".into()
+            }
+        };
+        self.set_status(status);
         true
     }
 

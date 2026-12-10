@@ -216,7 +216,8 @@ impl App {
     }
 
     /// Returns to where an internal-agent model picker was opened: the agents
-    /// picker reopens, and the startup classifier picker settles Auto.
+    /// picker reopens, and the classifier and screen pickers of the Auto
+    /// setup settle the mode.
     pub(in crate::tui) fn finish_internal_agent_model_flow(
         &mut self,
         target: super::agent_picker::AgentModelTarget,
@@ -231,6 +232,14 @@ impl App {
             InternalAgentModelPickerOrigin::PermissionModeStartup => {
                 self.internal_agent_model_target = None;
                 self.finish_permission_classifier_startup_selection(selected)?;
+            }
+            InternalAgentModelPickerOrigin::PermissionModeCommand => {
+                self.internal_agent_model_target = None;
+                self.finish_permission_classifier_command_selection(selected)?;
+            }
+            InternalAgentModelPickerOrigin::PermissionScreenSetup => {
+                self.internal_agent_model_target = None;
+                self.finish_permission_screen_setup(selected)?;
             }
         }
         Ok(())
