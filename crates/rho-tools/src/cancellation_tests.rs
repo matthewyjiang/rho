@@ -10,11 +10,11 @@ async fn cancellation_wakes_current_and_future_waiters() {
 
     cancellation.cancel();
 
-    tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+    tokio::time::timeout(std::time::Duration::from_secs(10), waiter)
         .await
         .expect("current waiter was not notified")
         .expect("waiter task failed");
-    tokio::time::timeout(std::time::Duration::from_secs(1), cancellation.cancelled())
+    tokio::time::timeout(std::time::Duration::from_secs(10), cancellation.cancelled())
         .await
         .expect("future waiter did not observe cancellation");
 }

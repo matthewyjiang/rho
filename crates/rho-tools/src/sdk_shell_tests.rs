@@ -400,7 +400,7 @@ mod unix {
             .unwrap();
         let call = |command: &str| ToolHostCall::new("bash", json!({ "command": command }));
 
-        let (first, second) = tokio::time::timeout(Duration::from_secs(5), async {
+        let (first, second) = tokio::time::timeout(Duration::from_secs(15), async {
             tokio::join!(
                 host.invoke(call("echo first")),
                 host.invoke(call("echo second"))

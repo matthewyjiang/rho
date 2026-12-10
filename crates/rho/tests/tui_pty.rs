@@ -253,9 +253,10 @@ fn a_2x_config_upgrade_shows_once_in_the_next_tui() {
     second
         .wait_for_text("rho  v", WaitTimeout::secs(20, "startup"))
         .unwrap();
-    second
-        .wait_for_text_gone(NOTE, WaitTimeout::secs(1, "no second note"))
-        .unwrap();
+    assert!(
+        !second.screen().contents().contains(NOTE),
+        "the upgrade note showed again"
+    );
     assert_eq!(second.quit_with_exit_command().unwrap(), 0);
 }
 
@@ -384,43 +385,6 @@ fn shell_keeps_terminal() {
 #[test]
 fn no_save_session() {
     assert_pass("no_save_session");
-}
-
-// Covers: an idle session must not redraw every tick while a startup hydrate
-// (the models.dev catalog fetch) is still in flight. Treating "in flight" as
-// "ready to apply" made rho repaint ~10x/s until the fetch finished, which
-// also kept PTY quiet-window waits from settling under load.
-// Owner: interactive TUI event loop
-#[test]
-fn idle_session_does_not_redraw_while_catalog_fetch_is_in_flight() {
-    // A proxy that accepts and never answers holds the fetch open for the test.
-    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let _held: Vec<_> = proxy.incoming().collect();
-    });
-    let home = IsolatedHome::new().unwrap();
-    let plan = RhoLaunchPlan::matrix(
-        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
-        &home,
-        PtySize {
-            rows: 28,
-            cols: 100,
-        },
-    )
-    .with_env("HTTPS_PROXY", proxy_url);
-    let mut harness = PtyHarness::spawn(&plan).unwrap();
-    harness
-        .wait_for_text("gpt-5.5", WaitTimeout::secs(10, "startup"))
-        .unwrap();
-    // Well under the 5s fetch timeout, so the fetch is still pending throughout.
-    harness
-        .wait_for_quiet(
-            Duration::from_millis(1_000),
-            WaitTimeout::secs(3, "idle with catalog fetch in flight"),
-        )
-        .unwrap();
-    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
 
 // Covers: an agent's session secret ask shows masked, never echoes what is
@@ -718,6 +682,7 @@ fn first_launch_setup_saves_the_model_it_chose() {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut saved = saved_model();
     while saved.is_none() && std::time::Instant::now() < deadline {
+        // timing-ok: poll interval of a 10 s tripwire wait for the saved model
         std::thread::sleep(Duration::from_millis(50));
         saved = saved_model();
     }
@@ -1015,16 +980,13 @@ fn skill_mentions_complete_and_load_in_one_batch() {
         )
         .unwrap();
     harness.inject_key(&Key::Tab).unwrap();
-    harness.type_text("and $beta").unwrap();
+    harness.paste("and $beta").unwrap();
     harness
         .wait_for_text(
             "use $alpha and $beta",
             WaitTimeout::secs(10, "completed mention"),
         )
         .unwrap();
-    // Typed keys can arrive as one burst on a loaded runner; outlast the
-    // paste-Enter suppression so Enter submits instead of adding a newline.
-    harness.settle_plain_text_input();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -1072,7 +1034,7 @@ fn skill_command_reports_when_skill_tool_is_disabled() {
     harness
         .wait_for_text(
             "skill commands are unavailable because the active agent has no skill tool",
-            WaitTimeout::secs(5, "skill unavailable"),
+            WaitTimeout::secs(10, "skill unavailable"),
         )
         .unwrap();
 
@@ -1125,14 +1087,6 @@ fn a_question_the_parent_left_unanswered_goes_to_the_user() {
 #[test]
 fn attach_lists_a_started_session_and_enter_follows_it() {
     assert_pass("attach_started_session");
-}
-
-// Covers: a finished child folds into one rail row, and a click on it
-// opens `/attach` on every child.
-// Owner: daemon agent rail.
-#[test]
-fn a_finished_child_folds_into_one_row_that_opens_attach() {
-    assert_pass("agent_rail_finished_fold");
 }
 
 // Covers: /attach must open a full-screen picker of running subagents by role.

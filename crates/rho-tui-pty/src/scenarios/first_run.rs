@@ -306,12 +306,20 @@ pub(super) const FIRST_RUN_SKIP_STEPS: &[Step] = &[
     // A narrow pane keeps the welcome, the steps, and the picker readable.
     Step::Phase("narrow_pane"),
     Step::Resize { rows: 24, cols: 60 },
+    // Each text was on the screen before the resize too, so each is waited
+    // for: the redraw may not have reached it yet.
     Step::WaitText {
         text: "Sign in to a provider",
         timeout: SETTLE,
     },
-    Step::AssertText("Choose a model"),
-    Step::AssertText("Esc to skip setup"),
+    Step::WaitText {
+        text: "Choose a model",
+        timeout: SETTLE,
+    },
+    Step::WaitText {
+        text: "Esc to skip setup",
+        timeout: SETTLE,
+    },
     Step::Phase("skip"),
     Step::Key(Key::Esc),
     Step::WaitText {

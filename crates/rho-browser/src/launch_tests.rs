@@ -13,20 +13,35 @@ async fn a_browser_that_never_answers_is_gone_when_the_launch_fails() {
 
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("silent-browser");
-    // Records its pid in the profile, then waits without reading the pipe.
+    // Records its pid in the profile, says so through a FIFO, then waits
+    // without reading the pipe.
     std::fs::write(
         &executable,
-        "#!/bin/sh\nfor arg in \"$@\"; do case $arg in --user-data-dir=*) profile=${arg#--user-data-dir=};; esac; done\necho $$ > \"$profile/pid\"\nexec sleep 30\n",
+        "#!/bin/sh\nfor arg in \"$@\"; do case $arg in --user-data-dir=*) profile=${arg#--user-data-dir=};; esac; done\necho $$ > \"$profile/pid\"\necho > \"$profile/ready\"\nexec sleep 30\n",
     )
     .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     let profile = dir.path().join("profile");
     std::fs::create_dir(&profile).unwrap();
-    let mut options = LaunchOptions::new(&executable, &profile);
-    // Long enough for the script to record its pid before the limit.
-    options.handshake_timeout = Duration::from_secs(2);
+    let ready = profile.join("ready");
+    let fifo = std::ffi::CString::new(ready.to_str().unwrap()).unwrap();
+    // SAFETY: `fifo` is a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let options = LaunchOptions::new(&executable, &profile);
+    let launch = tokio::spawn(async move { Browser::launch(&options).await });
 
-    let error = Browser::launch(&options).await.unwrap_err();
+    // Opening the FIFO blocks until the script has recorded its pid.
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        tokio::task::spawn_blocking(move || std::fs::read(ready)),
+    )
+    .await
+    .expect("the browser recorded its pid")
+    .unwrap()
+    .unwrap();
+    // The handshake limit passes on the paused clock instead of waiting it out.
+    tokio::time::pause();
+    let error = launch.await.unwrap().unwrap_err();
 
     assert!(
         matches!(error, LaunchError::HandshakeTimeout { .. }),

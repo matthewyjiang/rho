@@ -37,11 +37,7 @@ fn honors_gitignore_without_git_checkout() {
 
     let (stop, files) = collect(
         dir.path(),
-        &options(
-            HiddenFiles::Skip,
-            10_000,
-            Instant::now() + Duration::from_secs(5),
-        ),
+        &options(HiddenFiles::Skip, 10_000, far_deadline()),
     );
     assert_eq!(stop, WalkStop::Completed);
     assert_eq!(files, vec!["kept.txt".to_string()]);
@@ -57,21 +53,13 @@ fn skip_and_include_hidden_always_excludes_git() {
 
     let (_, skipped) = collect(
         dir.path(),
-        &options(
-            HiddenFiles::Skip,
-            10_000,
-            Instant::now() + Duration::from_secs(5),
-        ),
+        &options(HiddenFiles::Skip, 10_000, far_deadline()),
     );
     assert_eq!(skipped, vec!["visible.txt".to_string()]);
 
     let (_, included) = collect(
         dir.path(),
-        &options(
-            HiddenFiles::Include,
-            10_000,
-            Instant::now() + Duration::from_secs(5),
-        ),
+        &options(HiddenFiles::Include, 10_000, far_deadline()),
     );
     assert_eq!(
         included,
@@ -97,11 +85,7 @@ fn never_yields_symlink_or_descends_symlink_directory() {
 
     let (stop, files) = collect(
         dir.path(),
-        &options(
-            HiddenFiles::Include,
-            10_000,
-            Instant::now() + Duration::from_secs(5),
-        ),
+        &options(HiddenFiles::Include, 10_000, far_deadline()),
     );
     assert_eq!(stop, WalkStop::Completed);
     assert_eq!(files, vec!["real.txt".to_string()]);
@@ -142,11 +126,7 @@ fn visitor_break_result_limit_stops_walk() {
     let mut seen = 0usize;
     let stop = visit_files(
         dir.path(),
-        &options(
-            HiddenFiles::Skip,
-            10_000,
-            Instant::now() + Duration::from_secs(5),
-        ),
+        &options(HiddenFiles::Skip, 10_000, far_deadline()),
         |_| {
             seen += 1;
             ControlFlow::Break(WalkStop::ResultLimit)

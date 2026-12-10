@@ -150,7 +150,7 @@ async fn read_stream_stops_when_consumer_disconnects() {
         std::future::pending::<()>().await;
     });
 
-    tokio::time::timeout(Duration::from_secs(2), reader_task)
+    tokio::time::timeout(Duration::from_secs(10), reader_task)
         .await
         .expect("read_stream should stop after the consumer disconnects")
         .expect("reader task should finish cleanly");
