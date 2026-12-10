@@ -160,7 +160,7 @@ fn refusal<T>(result: Result<T, rho_protocol::ClientError>) -> Option<VouchRefus
 // string, naming B and its bridge, which it redeems at B's bridge itself
 // for a token that opens B; B lists the device as vouched for by A, with
 // the client's id. The code pairs once, and only that client: another
-// client redeeming one is refused, spending it. A device vouched for to B is not
+// client, or one sending no id, redeeming one is refused, spending it. A device vouched for to B is not
 // vouched for by B, back to A or anywhere: vouches never chain.
 // Owner: daemon mesh vouching, through both bridges.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -184,6 +184,16 @@ async fn a_client_paired_with_one_machine_pairs_with_a_linked_one_through_it() {
         .await
         .status()
         .as_u16();
+    let unnamed = code_pairing(&vouch().await.pairing);
+    let taken_without_id = app
+        .http
+        .post(unnamed.redeem_url())
+        .json(&PairRequest::new(&unnamed.code, "Laptop"))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
     let vouched = vouch().await;
     let pairing = code_pairing(&vouched.pairing);
     let (on_b, name_on_b) = app.pair(&b, &pairing).await;
@@ -201,6 +211,7 @@ async fn a_client_paired_with_one_machine_pairs_with_a_linked_one_through_it() {
     assert_eq!(
         (
             taken_by_another,
+            taken_without_id,
             vouched.machine,
             pairing.url.to_string(),
             again,
@@ -210,6 +221,7 @@ async fn a_client_paired_with_one_machine_pairs_with_a_linked_one_through_it() {
             refusal(back_to_a),
         ),
         (
+            403,
             403,
             b.identity(),
             format!("ws://{}/ws", b.address),

@@ -284,7 +284,8 @@ fn refused(why: VouchRefusal, machine: &str) -> RpcError {
             _ => format!("{machine} is not connected now; ask again once it is online"),
         },
         VouchRefusal::NoAnswer => format!(
-            "{machine} did not answer within TELL_TIMEOUT ({TELL_TIMEOUT:?}); ask again once it is online"
+            "{machine} did not answer within {} seconds; ask again once it is online",
+            TELL_TIMEOUT.as_secs()
         ),
         _ => format!("{machine} refused the vouch"),
     };

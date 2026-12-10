@@ -55,8 +55,8 @@ pub struct PairRequest {
     /// The client's stable id, the same in each redeem it makes, which the
     /// machine keeps with the device's token ([`crate::Device::client_id`]).
     /// A code a linked machine vouched for ([`crate::DEVICE_VOUCH`]) pairs
-    /// only the client it was minted for: one sent with another id is
-    /// refused with `403`. A bridge that predates it ignores it.
+    /// only the client it was minted for: one sent with another id, or
+    /// none, is refused with `403`. A bridge that predates it ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<crate::DeviceClientId>,
 }

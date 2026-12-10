@@ -77,7 +77,8 @@ enum RedeemRefused {
 /// either way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 enum VouchNotTaken {
-    /// It was vouched for one client, and another presented it.
+    /// It was vouched for one client, and another presented it, or one
+    /// that sent no id.
     #[error(
         "a linked machine vouched for another client with this code; ask it to vouch for this one"
     )]
@@ -139,7 +140,7 @@ fn redeem(
         .update(|origins: &mut DeviceOrigins| Ok(origins.take_vouch(code, now)))
         .map_err(RedeemRefused::Failed)?;
     let origin = match (vouch, pairing.client_id) {
-        (Some(vouch), Some(sent)) if sent != vouch.client_id => {
+        (Some(vouch), sent) if sent.as_ref() != Some(&vouch.client_id) => {
             return Err(RedeemRefused::Vouch(VouchNotTaken::ForAnotherClient));
         }
         (Some(vouch), _) => {
