@@ -31,8 +31,10 @@ const PAIRING_PREFIX: &str = "rho_pair_";
 // prompt waits; rho there checks its executable within 10 s
 // (`daemon::executable`), starts its daemon within 5 s (`daemon::spawn`),
 // listens, waiting at most setup's PROBE_TIMEOUT (30 s) for its bridge,
-// and mints a string in milliseconds. 175 s and a fifth is 210 s.
-const SSH_TIMEOUT: Duration = Duration::from_secs(210);
+// on a Mac reads its firewall in two reads of at most READ_TIMEOUT (5 s,
+// `daemon_http::macos_firewall`), and mints a string in milliseconds.
+// 185 s and a fifth is 222 s.
+const SSH_TIMEOUT: Duration = Duration::from_secs(222);
 
 /// `rho machines link [HOST|STRING]`, as the module says, printing the
 /// machine linked, or, with `json` and neither, the link string.

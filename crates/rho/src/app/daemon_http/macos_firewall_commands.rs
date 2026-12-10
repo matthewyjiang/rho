@@ -16,14 +16,14 @@ pub(super) fn allow_commands(program: &str) -> String {
     commands_for(&shell_words::quote(program))
 }
 
-/// [`allow_commands`] for the rho on the `PATH` of the shell that runs
-/// them, as `docs/bridge.md` gives them, for a Mac whose bridge's program
+/// The two commands, as `allow_commands` gives them, for the rho on the
+/// `PATH` of the shell that runs them, as `docs/bridge.md` gives them, for a Mac whose bridge's program
 /// this machine can't see.
 pub(crate) fn allow_path_rho_commands() -> String {
     commands_for(r#""$(command -v rho)""#)
 }
 
-/// [`allow_commands`] for `program`, already as a shell word.
+/// The two commands for `program`, already as a shell word.
 fn commands_for(program: &str) -> String {
     format!(
         "`sudo {SOCKETFILTERFW} --add {program}` and `sudo {SOCKETFILTERFW} --unblockapp {program}`"
