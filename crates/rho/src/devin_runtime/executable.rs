@@ -1,5 +1,7 @@
 //! Locate `devin` and build the `devin acp --cloud` command line.
 
+use rho_providers::auth::browser::BrowserAvailability;
+
 use crate::{
     cli_runtime::CliExecutable,
     session_environment::{Ambient, PathOwner},
@@ -25,15 +27,12 @@ pub(crate) enum LoginFlow {
 }
 
 impl LoginFlow {
-    /// The flow for this process: a pasted token wherever no browser
-    /// window can appear here (see
-    /// [`rho_providers::auth::browser::BrowserAvailability`]), or when
-    /// `pasted_token` asks for it.
-    pub(crate) fn for_this_process(pasted_token: bool) -> Self {
-        use rho_providers::auth::browser::BrowserAvailability;
-        match (pasted_token, BrowserAvailability::from_process()) {
-            (false, BrowserAvailability::Graphical) => Self::Browser,
-            (true, _) | (false, BrowserAvailability::Headless) => Self::PastedToken,
+    /// The flow where a browser is `availability`: a pasted token wherever
+    /// no browser window can appear.
+    pub(crate) fn where_browser_is(availability: BrowserAvailability) -> Self {
+        match availability {
+            BrowserAvailability::Graphical => Self::Browser,
+            BrowserAvailability::Headless => Self::PastedToken,
         }
     }
 
@@ -42,6 +41,14 @@ impl LoginFlow {
         match self {
             Self::Browser => &["auth", "login"],
             Self::PastedToken => &["auth", "login", "--force-manual-token-flow"],
+        }
+    }
+
+    /// The command line of this flow, as a person reads it.
+    pub(crate) fn command_line(self) -> &'static str {
+        match self {
+            Self::Browser => "devin auth login",
+            Self::PastedToken => "devin auth login --force-manual-token-flow",
         }
     }
 }

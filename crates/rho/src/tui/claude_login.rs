@@ -258,7 +258,7 @@ fn claude_login_spec() -> ExternalLoginSpec<ClaudeAuthStatus, ClaudeAuthError> {
             failed_status: "claude code login failed",
             is_binary_missing: |error| matches!(error, ClaudeAuthError::BinaryMissing { .. }),
         },
-        handoff_notice: auth::login_handoff_notice(),
+        handoff_notice: auth::login_handoff_notice().into(),
         handoff_status: auth::login_handoff_status(),
         complete_announcement: CompleteAnnouncement::StatusOnly,
         after_success: None,

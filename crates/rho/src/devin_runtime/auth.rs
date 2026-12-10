@@ -124,8 +124,8 @@ pub(crate) async fn login(flow: LoginFlow) -> anyhow::Result<()> {
         .await?;
     anyhow::ensure!(
         status.success(),
-        "could not sign in to devin: `{DEVIN_PROGRAM} {}` exited with {status}",
-        flow.args().join(" ")
+        "could not sign in to devin: `{}` exited with {status}",
+        flow.command_line()
     );
     Ok(())
 }

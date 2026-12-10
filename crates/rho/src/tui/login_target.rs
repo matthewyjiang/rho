@@ -52,6 +52,7 @@ pub(super) enum LoginPlacement {
 
 /// One login method backed by an agent runtime rather than a Rho credential.
 pub(super) struct ExternalLoginMethod {
+    /// Where the login picker offers it.
     pub(super) placement: LoginPlacement,
     /// The runtime this sign-in is for.
     pub(super) runtime: AgentRuntime,

@@ -61,7 +61,7 @@ pub(super) struct ExternalLoginSpec<S, E> {
     pub is_signed_in: fn(&S) -> bool,
     pub copy: LoginAuthCopy<S, E>,
     pub confirm: LoginConfirm<S, E>,
-    pub handoff_notice: &'static str,
+    pub handoff_notice: String,
     pub handoff_status: String,
     pub complete_announcement: CompleteAnnouncement,
     pub after_success: Option<fn(&S) -> AfterSuccessFuture>,
@@ -133,7 +133,7 @@ impl App {
     where
         E: std::error::Error + Send + Sync + 'static,
     {
-        self.insert_entry(&Entry::Notice(spec.handoff_notice.into()));
+        self.insert_entry(&Entry::Notice(spec.handoff_notice.clone()));
         self.paint(terminal)?;
 
         let mut terminal_session = self

@@ -11,6 +11,7 @@ use crate::devin_runtime::{
 };
 use crate::session_environment::Ambient;
 use crate::tui::DefaultTerminal;
+use rho_providers::auth::browser::BrowserAvailability;
 
 use super::{
     external_login::{CompleteAnnouncement, ExternalLoginSpec, LoginAuthCopy, LoginConfirm},
@@ -22,7 +23,7 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let flow = LoginFlow::for_this_process(/*pasted_token*/ false);
+        let flow = LoginFlow::where_browser_is(BrowserAvailability::from_process());
         self.start_external_login(terminal, devin_login_spec(flow))
             .await
     }
@@ -37,16 +38,7 @@ impl App {
 }
 
 fn devin_login_spec(flow: LoginFlow) -> ExternalLoginSpec<DevinStatus, DevinProbeError> {
-    let (command, handoff_notice) = match flow {
-        LoginFlow::Browser => (
-            "devin auth login",
-            "handing the terminal to devin auth login",
-        ),
-        LoginFlow::PastedToken => (
-            "devin auth login --force-manual-token-flow",
-            "handing the terminal to devin auth login --force-manual-token-flow",
-        ),
-    };
+    let command = flow.command_line();
     ExternalLoginSpec {
         command_label: command,
         resolve: || executable::resolve(&Ambient::ThisProcess).map_err(DevinProbeError::from),
@@ -62,7 +54,7 @@ fn devin_login_spec(flow: LoginFlow) -> ExternalLoginSpec<DevinStatus, DevinProb
             child_failed_but_signed_in: |_, status| signed_in_notice(status),
         },
         confirm: LoginConfirm::Direct,
-        handoff_notice,
+        handoff_notice: format!("handing the terminal to {command}"),
         handoff_status: command.into(),
         complete_announcement: CompleteAnnouncement::NoticeAndStatus,
         after_success: None,

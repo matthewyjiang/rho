@@ -305,23 +305,26 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
                     crate::antigravity_runtime::auth::login().await,
                 ));
             }
-            // A device code is how `rho login` signs in without a browser
-            // here; the Devin CLI's way is a pasted token.
-            login::LoginCommand::Cli {
-                provider,
-                device_auth,
-            } if devin(provider) => {
-                let flow = crate::devin_runtime::executable::LoginFlow::for_this_process(
-                    /*pasted_token*/ device_auth,
-                );
-                return Ok(EarlyDispatch::Handled(
-                    crate::devin_runtime::auth::login(flow).await,
-                ));
-            }
-            login::LoginCommand::AcpTerminal { auth } if devin(auth) => {
-                let flow = crate::devin_runtime::executable::LoginFlow::for_this_process(
-                    /*pasted_token*/ false,
-                );
+            login::LoginCommand::Cli { provider, .. }
+            | login::LoginCommand::AcpTerminal { auth: provider }
+                if devin(provider) =>
+            {
+                use crate::devin_runtime::executable::LoginFlow;
+                // A device code is how `rho login` signs in without a
+                // browser here; the Devin CLI's way is a pasted token.
+                let flow = if matches!(
+                    command,
+                    login::LoginCommand::Cli {
+                        device_auth: true,
+                        ..
+                    }
+                ) {
+                    LoginFlow::PastedToken
+                } else {
+                    LoginFlow::where_browser_is(
+                        rho_providers::auth::browser::BrowserAvailability::from_process(),
+                    )
+                };
                 return Ok(EarlyDispatch::Handled(
                     crate::devin_runtime::auth::login(flow).await,
                 ));

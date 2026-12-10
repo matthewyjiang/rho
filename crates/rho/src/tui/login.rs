@@ -153,7 +153,17 @@ impl App {
             }
             return Ok(());
         }
-        match login_target::SignInTarget::parse(&invocation.args) {
+        self.start_sign_out(login_target::SignInTarget::parse(&invocation.args))
+            .await
+    }
+
+    /// Sign out of a parsed [`login_target::SignInTarget`], for `/logout`
+    /// and the logout picker alike.
+    pub(super) async fn start_sign_out(
+        &mut self,
+        target: login_target::SignInTarget,
+    ) -> anyhow::Result<()> {
+        match target {
             login_target::SignInTarget::ClaudeCode => self.execute_claude_code_logout().await,
             login_target::SignInTarget::Antigravity => {
                 self.report_antigravity_logout_unsupported();
@@ -339,12 +349,14 @@ impl App {
             .collect::<Vec<_>>();
         providers.sort();
         providers.dedup();
+        providers.extend(
+            login_target::external_login_methods()
+                .into_iter()
+                .map(|method| format!("/login {}", method.value)),
+        );
         let providers = providers.join(", ");
         self.insert_entry(&Entry::Error(format!(
-            "unsupported login provider '{provider}'. Use {providers}, /login {}, /login {}, /login {}",
-            claude_login::CLAUDE_CODE_TARGET,
-            crate::agent::AgentRuntime::Antigravity.as_str(),
-            crate::agent::AgentRuntime::Devin.as_str()
+            "unsupported login provider '{provider}'. Use {providers}"
         )));
         self.set_status("login failed");
         Ok(())
