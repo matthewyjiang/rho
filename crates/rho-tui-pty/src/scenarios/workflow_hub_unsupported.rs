@@ -2,7 +2,7 @@
 //! the workflows hub, but this release cannot open them. Enter explains that
 //! in the transcript and the TUI keeps running.
 
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path};
 
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -106,8 +106,8 @@ pub(super) const WORKFLOW_HUB_UNSUPPORTED_STEPS: &[Step] = &[
         text: "could not open workflow run 1e9ac700",
         timeout: SETTLE,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "WORKFLOWS",
         timeout: SETTLE,
     },
     Step::Phase("open_unsupported_plan"),

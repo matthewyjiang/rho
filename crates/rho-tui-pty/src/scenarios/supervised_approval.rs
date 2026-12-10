@@ -1,7 +1,5 @@
 //! Supervised permission-mode switch and bounded process approval.
 
-use std::time::{Duration, Instant};
-
 use anyhow::Result;
 
 use crate::{
@@ -71,20 +69,14 @@ pub(super) const SUPERVISED_APPROVAL_STEPS: &[Step] = &[
     // interrupted races the instant fixture response. Each outcome renders
     // different text, so accept either durable form.
     Step::Custom(wait_for_denied_or_interrupted),
-    // Abort teardown can restore composer text after Esc. Wait until the
-    // session is quiet and the input prompt is empty, then type the follow-up
-    // instead of pasting so Enter cannot land in the dying turn.
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
+    // Abort teardown can restore composer text after Esc; submit only once
+    // the turn ended and the composer is empty.
     Step::WaitText {
         text: "Type a message",
         timeout: SETTLE,
     },
     Step::Phase("continue_session"),
-    Step::TypeText("fixture stream"),
-    Step::Custom(submit_typed_follow_up),
+    Step::SubmitText("fixture stream"),
     Step::WaitText {
         text: "assistant stream part one",
         timeout: STREAM,
@@ -96,52 +88,32 @@ pub(super) const SUPERVISED_APPROVAL_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
-/// Typed text runs through the paste-burst detector, whose Enter suppression
-/// window starts when Rho *reads* the last key. A stalled runner can read the
-/// tail of the text in one turn, so Enter sent right after it renders becomes
-/// a newline. Wait for the text (Rho has read every key), then settle.
-fn submit_typed_follow_up(harness: &mut PtyHarness) -> Result<()> {
-    harness.wait_for_text("fixture stream", SETTLE)?;
-    harness.settle_plain_text_input();
-    harness.inject_key(&Key::Enter)
-}
-
 fn wait_for_denied_or_interrupted(harness: &mut PtyHarness) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        harness.poll(Duration::from_millis(30));
-        let screen = harness.screen();
-        if screen.contains_text("model interrupted")
+    harness.wait_for_screen("approval Esc denial or interrupt", STREAM, |screen| {
+        screen.contains_text("model interrupted")
             || screen.contains_text("capability denied: cancelled by user")
-        {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "approval Esc produced neither an interrupt nor a denial:\n{}",
-                harness.screen().contents()
-            );
-        }
-    }
+    })
 }
 
+/// Pages the approval detail down until the suffix shows. Each PageDown waits
+/// for its repaint, so a page that never scrolls fails at the budget.
 fn scroll_approval_detail_until_suffix_visible(harness: &mut PtyHarness) -> Result<()> {
     const MARKER: &str = "DANGEROUS_SUFFIX_INSPECTABLE";
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        harness.poll(Duration::from_millis(30));
+    // Tripwire far above the detail's page count; a detail that keeps
+    // scrolling without reaching the marker fails here.
+    const MAX_PAGES: usize = 50;
+    for _ in 0..MAX_PAGES {
         if harness.screen().contains_text(MARKER) {
             return Ok(());
         }
+        let before = harness.screen().contents();
         harness.inject_key(&Key::PageDown)?;
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    harness.poll(Duration::from_millis(50));
-    if harness.screen().contains_text(MARKER) {
-        return Ok(());
+        harness.wait_for_screen("approval detail paged down", SETTLE, |screen| {
+            screen.contents() != before
+        })?;
     }
     anyhow::bail!(
-        "approval detail suffix never became visible after PageDown scrolling\n{}",
+        "approval detail suffix not visible after {MAX_PAGES} PageDowns\n{}",
         harness.screen().contents()
     )
 }

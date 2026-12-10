@@ -1,8 +1,6 @@
 //! Ctrl+F finds text in the rendered transcript, scrolls to each match, and
 //! Esc returns to where the search started.
 
-use std::time::Duration;
-
 use crate::{
     keys::Key,
     scenario::{Scenario, Step},
@@ -121,10 +119,7 @@ pub(super) const TRANSCRIPT_SEARCH_HOLDS_HIT_SCENARIO: Scenario = Scenario::new(
             text: "1 follow-up",
             timeout: STREAM,
         },
-        Step::WaitQuiet {
-            quiet_for: Duration::from_millis(500),
-            timeout: STREAM,
-        },
+        super::TURN_IDLE,
         Step::AssertText("fixture slow stream"),
         Step::Phase("esc_follows_bottom"),
         Step::Key(Key::Esc),

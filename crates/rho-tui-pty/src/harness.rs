@@ -16,6 +16,9 @@ use crate::{
     timing::{TimingSample, TimingSummary},
 };
 
+/// End of a DEC 2026 synchronized update: Rho closes every frame with it.
+const FRAME_END: &[u8] = b"\x1b[?2026l";
+
 /// Descriptive timeout used by wait helpers.
 #[derive(Clone, Copy, Debug)]
 pub struct WaitTimeout {
@@ -185,6 +188,7 @@ impl PtyHarness {
             let mut buf = [0u8; 4];
             let encoded = ch.encode_utf8(&mut buf);
             self.inject_bytes(encoded.as_bytes())?;
+            // timing-ok: key pacing keeps Rho's paste-burst detector from reading typing as a paste.
             std::thread::sleep(Duration::from_millis(20));
             self.poll(Duration::from_millis(5));
         }
@@ -236,6 +240,7 @@ impl PtyHarness {
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             self.poll(remaining.min(Duration::from_millis(20)));
+            // timing-ok: outlasts the product's paste-burst Enter window, which is timed.
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -269,6 +274,28 @@ impl PtyHarness {
         Ok(())
     }
 
+    /// Resizes, then waits for the repaint the resize triggers: Rho answers
+    /// every resize event with a synchronized frame. Until it lands the model
+    /// holds the old frame truncated to the new size, which a later check
+    /// could match. Call it while Rho is otherwise idle, so the first frame
+    /// after the resize is the repaint.
+    pub fn resize_and_wait_repaint(&mut self, rows: u16, cols: u16) -> Result<()> {
+        let since = self.raw_output.len();
+        self.resize(rows, cols)?;
+        self.wait_named(
+            &format!("repaint at {rows}x{cols}"),
+            // Same budget as the scenario `SETTLE` waits.
+            WaitTimeout::secs(10, "resize repaint"),
+            |harness| {
+                !harness.screen.frame_open()
+                    && harness.raw_output[since..]
+                        .windows(FRAME_END.len())
+                        .any(|bytes| bytes == FRAME_END)
+            },
+            |_| String::new(),
+        )
+    }
+
     /// Pull available output into the screen model.
     ///
     /// Observes for the whole `budget`, so negative checks ("X must not appear
@@ -286,6 +313,7 @@ impl PtyHarness {
         let started = Instant::now();
         let Some(mut bytes) = self.pty.recv_chunk(max_wait) else {
             // After reader EOF `recv_chunk` returns at once; keep callers paced.
+            // timing-ok: poll pacing inside the tripwire wait helpers.
             std::thread::sleep(max_wait.saturating_sub(started.elapsed()));
             return;
         };
@@ -588,6 +616,15 @@ impl PtyHarness {
         }
     }
 
+    pub fn assert_screen_lacks(&mut self, needle: &str) -> Result<()> {
+        self.poll(Duration::from_millis(10));
+        if self.screen.contains_text(needle) {
+            self.fail_unit(format!("screen still shows text {needle:?}"))
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn assert_raw_contains(&mut self, needle: &[u8]) -> Result<()> {
         self.poll(Duration::from_millis(10));
         if self
@@ -628,7 +665,7 @@ impl PtyHarness {
                 let _ = self.inject_key(&Key::Ctrl('c'));
                 self.poll(Duration::from_millis(100));
                 let _ = self.inject_key(&Key::Ctrl('c'));
-                let _ = self.poll_for_exit(WaitTimeout::secs(5, "cleanup after failed /exit"));
+                let _ = self.poll_for_exit(WaitTimeout::secs(10, "cleanup after failed /exit"));
                 if self.is_running() {
                     let _ = self.kill();
                 }

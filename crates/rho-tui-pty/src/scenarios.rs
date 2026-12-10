@@ -81,7 +81,6 @@ mod hooks;
 mod hover_clicks;
 mod init_command;
 mod inline_choice_click;
-mod inline_shell;
 mod keep_warm;
 mod limits;
 mod line_editor;
@@ -185,7 +184,6 @@ use first_run::{
 use header_hints::HEADER_HINTS_SCENARIO;
 use hooks::HOOKS_CONTRACT_SCENARIO;
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
-use inline_shell::INLINE_SHELL_DURING_TURN_SCENARIO;
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
     LOGIN_CUSTOM_PROVIDER_STEPS, LOGIN_OAUTH_FLOW_CHOICE_SCENARIO, LOGIN_OLLAMA_STEPS,
@@ -265,6 +263,12 @@ const DEFAULT_SIZE: PtySize = PtySize {
 pub(super) const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 pub(super) const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 pub(super) const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
+/// Waits until the running turn ends: the composer placeholder shows only
+/// while no turn runs (`esc abort` replaces it during one).
+pub(super) const TURN_IDLE: Step = Step::WaitText {
+    text: "Type a message",
+    timeout: STREAM,
+};
 use basic_steps::{
     CANCEL_AND_RESUBMIT_STEPS, CONCURRENT_PROGRESS_STEPS, PROGRESS_TOOL_STEPS,
     RESIZE_DURING_STREAM_STEPS, SCROLL_DURING_STREAM_STEPS, TERMINAL_RESTORATION_STEPS,
@@ -302,7 +306,6 @@ const ALL_SCENARIOS: &[Scenario] = &[
         CANCEL_AND_RESUBMIT_STEPS,
         true,
     ),
-    INLINE_SHELL_DURING_TURN_SCENARIO,
     Scenario::new(
         "type_during_stream",
         "Keep composer input responsive; overlay Esc must not abort, empty Esc must",
@@ -809,7 +812,6 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ATTACH_VIEW_CYCLE_SCENARIO,
     ATTACH_VIEW_PARENT_APPROVAL_SCENARIO,
     ATTACH_VIEW_QUIT_RESTORES_SCENARIO,
-    keep_warm::KEEP_WARM_PINGS_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,

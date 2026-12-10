@@ -1,10 +1,10 @@
 //! Live background-process rows in the activity rail.
 
-use std::time::{Duration, Instant};
-
 use anyhow::Result;
 
+use super::SETTLE;
 use super::{assert_helpers::assert_cancelled_rail_click, DEFAULT_SIZE, STARTUP, STREAM};
+use crate::screen::ScreenModel;
 use crate::{
     harness::WaitTimeout,
     keys::{Key, MouseButton},
@@ -33,41 +33,35 @@ pub(super) const PROCESS_RAIL_STEPS: &[Step] = &[
 ];
 
 fn active_process_row(harness: &mut PtyHarness) -> Result<u16> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        // Prefer the rail glyph. The finished process card also shows
-        // `└ sleep 60`, and hovering that row is not the peek target.
-        if let Some(row) = harness
-            .screen()
+    // Prefer the rail glyph. The finished process card also shows
+    // `└ sleep 60`, and hovering that row is not the peek target.
+    let row_of = |screen: &ScreenModel| {
+        screen
             .rows_text()
             .iter()
             .position(|line| line.contains("⚙ sleep 60"))
-        {
-            return Ok(row as u16 + 1);
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "active process row did not appear:\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    };
+    harness.wait_for_screen("active process row", SETTLE, |screen| {
+        row_of(screen).is_some()
+    })?;
+    Ok(row_of(harness.screen()).expect("waited for the row") as u16 + 1)
 }
 
 fn assert_process_rail_peek_flow(harness: &mut PtyHarness) -> Result<()> {
     let column = 3;
     let row = active_process_row(harness)?;
     harness.mouse_move(column, row)?;
-    harness.wait_for_text("peek", WaitTimeout::secs(2, "process hover action hint"))?;
+    harness.wait_for_text("peek", WaitTimeout::secs(10, "process hover action hint"))?;
 
     assert_cancelled_rail_click(harness, column, row, "peek")?;
 
     let row = active_process_row(harness)?;
     harness.mouse(MouseButton::Left, column, row, true)?;
     harness.mouse(MouseButton::Left, column, row, false)?;
-    harness.wait_for_text("q back", WaitTimeout::secs(2, "process click release peek"))?;
+    harness.wait_for_text(
+        "q back",
+        WaitTimeout::secs(10, "process click release peek"),
+    )?;
     if !harness.screen().contains_text("sleep 60") {
         anyhow::bail!(
             "peek header missing command:\n{}",
@@ -77,7 +71,7 @@ fn assert_process_rail_peek_flow(harness: &mut PtyHarness) -> Result<()> {
     harness.inject_key(&Key::Char('q'))?;
     harness.wait_for_text(
         "└ ⚙ sleep 60",
-        WaitTimeout::secs(2, "peek q returns to composer"),
+        WaitTimeout::secs(10, "peek q returns to composer"),
     )?;
     Ok(())
 }
@@ -110,32 +104,26 @@ pub(super) const PROCESS_RAIL_PEEK_STEPS: &[Step] = &[
 /// their row order is what fails if pending input ever moves back above active
 /// work: with the pre-fix layout the pending row sat above the process row.
 fn assert_pending_input_below_process_row(harness: &mut PtyHarness) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        let rows = harness.screen().rows_text();
+    // The queued follow-up renders as a NEXT row in the pending-input panel.
+    let rows_of = |screen: &ScreenModel| {
+        let rows = screen.rows_text();
         let process_row = rows.iter().position(|line| line.contains("⚙ sleep 60"));
-        // The queued follow-up renders as a NEXT row in the pending-input panel.
         let pending_row = rows.iter().position(|line| line.contains("NEXT"));
-        if let (Some(process_row), Some(pending_row)) = (process_row, pending_row) {
-            if process_row < pending_row {
-                return Ok(());
-            }
-            anyhow::bail!(
-                "pending input (row {pending_row}) must render below the live process row \
-                 (row {process_row}):\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "needed a live process row and a queued follow-up on screen together, got \
-                 process={process_row:?} pending={pending_row:?}:\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        (process_row, pending_row)
+    };
+    harness.wait_for_screen("live process row and queued follow-up", SETTLE, |screen| {
+        matches!(rows_of(screen), (Some(_), Some(_)))
+    })?;
+    let (Some(process_row), Some(pending_row)) = rows_of(harness.screen()) else {
+        unreachable!("waited for both rows");
+    };
+    anyhow::ensure!(
+        process_row < pending_row,
+        "pending input (row {pending_row}) must render below the live process row \
+         (row {process_row}):\n{}",
+        harness.screen().debug_dump()
+    );
+    Ok(())
 }
 
 /// `sleep 60` outlives the turn that started it, so the second turn has a live

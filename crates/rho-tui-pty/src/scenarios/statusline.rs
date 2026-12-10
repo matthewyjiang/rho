@@ -1,7 +1,5 @@
 //! Statusline field hierarchy across terminal widths.
 
-use std::time::Duration;
-
 use anyhow::{ensure, Result};
 
 use crate::{
@@ -9,7 +7,7 @@ use crate::{
     scenario::{Scenario, Step},
 };
 
-use super::{DEFAULT_SIZE, SETTLE, STARTUP};
+use super::{DEFAULT_SIZE, STARTUP};
 
 pub(super) const STATUSLINE_HIERARCHY_SCENARIO: Scenario = Scenario::new(
     "statusline_hierarchy",
@@ -33,18 +31,10 @@ const STATUSLINE_HIERARCHY_STEPS: &[Step] = &[
     Step::Phase("drop_provider"),
     // Wide enough for permission + model, too narrow for the OpenAI label.
     Step::Resize { rows: 28, cols: 20 },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
     Step::Custom(assert_provider_dropped_model_kept),
     Step::Phase("keep_permission"),
     // Bare permission must remain after the model no longer fits.
     Step::Resize { rows: 28, cols: 10 },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
     Step::Custom(assert_permission_kept),
     Step::ExitCommand,
 ];

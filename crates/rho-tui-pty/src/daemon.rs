@@ -172,6 +172,7 @@ fn poll<T>(limit: Duration, mut attempt: impl FnMut() -> Option<T>) -> Option<T>
         if started.elapsed() >= limit {
             return None;
         }
+        // timing-ok: poll interval inside the bounded daemon-stop wait.
         std::thread::sleep(DAEMON_POLL_INTERVAL);
     }
 }

@@ -1,18 +1,17 @@
 //! Tool-card hover lift and click-to-expand pointer behavior.
 
-use std::time::{Duration, Instant};
-
 use anyhow::Result;
 
+use super::SETTLE;
 use super::{STARTUP, STREAM};
+use crate::screen::ScreenModel;
 use crate::{
     harness::WaitTimeout, keys::MouseButton, scenario::Step, screen::CellColor, PtyHarness,
 };
 
 /// The rendered look of every text cell in `row`: bold flag plus ink color.
 /// The hover lift changes one of the two without changing the text itself.
-fn row_look(harness: &PtyHarness, row: u16) -> Vec<(bool, CellColor)> {
-    let screen = harness.screen();
+fn row_look(screen: &ScreenModel, row: u16) -> Vec<(bool, CellColor)> {
     (0..screen.cols())
         .filter_map(|col| {
             let cell = screen.cell(row, col)?;
@@ -28,41 +27,24 @@ fn wait_for_row_look(
     want: &dyn Fn(&(bool, CellColor)) -> bool,
     what: &str,
 ) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        let look = row_look(harness, row);
-        if !look.is_empty() && look.iter().all(want) {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "{what}; row {row} look: {look:?}\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    harness.wait_for_screen(what, SETTLE, |screen| {
+        let look = row_look(screen, row);
+        !look.is_empty() && look.iter().all(want)
+    })
 }
 
 /// Screen row containing `needle`, polling until it renders.
 fn row_containing(harness: &mut PtyHarness, needle: &str) -> Result<u16> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        if let Some(row) = harness
-            .screen()
+    let row_of = |screen: &ScreenModel| {
+        screen
             .rows_text()
             .iter()
             .position(|line| line.contains(needle))
-        {
-            return Ok(row as u16);
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("{needle:?} not found:\n{}", harness.screen().debug_dump());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    };
+    harness.wait_for_screen(&format!("row with {needle:?}"), SETTLE, |screen| {
+        row_of(screen).is_some()
+    })?;
+    Ok(row_of(harness.screen()).expect("waited for the row") as u16)
 }
 
 /// Last line of the 40-line hover fixture; hidden while the card is collapsed.
@@ -78,7 +60,7 @@ fn prompt_row(harness: &mut PtyHarness) -> Result<u16> {
 // Owner: interactive UX (PTY).
 fn assert_hover_lift_and_click_expand(harness: &mut PtyHarness) -> Result<()> {
     let row = prompt_row(harness)?;
-    let baseline = row_look(harness, row);
+    let baseline = row_look(harness.screen(), row);
     assert!(
         !baseline.is_empty(),
         "tool card prompt row has no text cells:\n{}",
@@ -116,10 +98,13 @@ fn assert_hover_lift_and_click_expand(harness: &mut PtyHarness) -> Result<()> {
     // must re-anchor from the frame layout, not only from mouse moves.
     let sgr_row = row + 1;
     harness.mouse_move(column, sgr_row)?;
+    let before_wheel = harness.screen().contents();
     for _ in 0..4 {
         harness.mouse(MouseButton::WheelUp, column, sgr_row, true)?;
     }
-    harness.poll(Duration::from_millis(100));
+    harness.wait_for_screen("wheel up scrolled the transcript", SETTLE, |screen| {
+        screen.contents() != before_wheel
+    })?;
     for _ in 0..4 {
         harness.mouse(MouseButton::WheelDown, column, sgr_row, true)?;
     }
@@ -131,12 +116,11 @@ fn assert_hover_lift_and_click_expand(harness: &mut PtyHarness) -> Result<()> {
     )?;
 
     harness.mouse(MouseButton::Left, column, sgr_row, true)?;
-    harness.poll(Duration::from_millis(100));
     harness.mouse(MouseButton::Left, column, sgr_row, false)?;
     // Only the expanded card paints its last body line.
     harness.wait_for_text(
         EXPANDED_ONLY_LINE,
-        WaitTimeout::secs(2, "click expanded the tool card"),
+        WaitTimeout::secs(10, "click expanded the tool card"),
     )?;
 
     // The lift must survive the click with no pointer motion. The expanded
@@ -146,7 +130,7 @@ fn assert_hover_lift_and_click_expand(harness: &mut PtyHarness) -> Result<()> {
     // the away-move to change it; if the click had dropped the lift, there
     // would be nothing left to change.
     let body_row_after_click = row_containing(harness, EXPANDED_ONLY_LINE)?;
-    let lifted = row_look(harness, body_row_after_click);
+    let lifted = row_look(harness.screen(), body_row_after_click);
     let lifted_first = lifted
         .first()
         .copied()

@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use anyhow::Result;
 
 use crate::{
@@ -31,8 +29,8 @@ pub(super) const OPEN_MODEL_PICKER_STEPS: &[Step] = &[
         timeout: STARTUP,
     },
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "select model",
         timeout: SETTLE,
     },
     Step::ExitCommand,
@@ -107,8 +105,8 @@ pub(super) const CYCLE_AND_PINNED_MODEL_PICKER_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "select model",
         timeout: SETTLE,
     },
     Step::ExitCommand,
@@ -129,8 +127,8 @@ pub(super) const OPEN_WORKFLOW_HUB_EMPTY_STEPS: &[Step] = &[
     Step::AssertText("START"),
     Step::AssertText("RUNS"),
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "WORKFLOWS",
         timeout: SETTLE,
     },
     Step::ExitCommand,
@@ -581,10 +579,6 @@ pub(super) const OPEN_AGENTS_PICKER_STEPS: &[Step] = &[
     },
     Step::Phase("narrow_layout"),
     Step::Resize { rows: 24, cols: 50 },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
     Step::Custom(assert_narrow_agents_popup),
     // Scroll keys page the navigation list until the detail pane takes focus.
     Step::Key(Key::Right),

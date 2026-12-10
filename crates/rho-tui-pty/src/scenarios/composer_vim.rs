@@ -91,6 +91,9 @@ fn composer_is_empty(harness: &mut PtyHarness) -> Result<()> {
 }
 
 fn submit_and_wait(harness: &mut PtyHarness) -> Result<()> {
+    // Rendering the whole line proves Rho read every key, so the paste-burst
+    // window `settle_plain_text_input` outlasts starts no later than now.
+    wait_for_composer(harness, "hello there")?;
     harness.settle_plain_text_input();
     harness.inject_key(&Key::Enter)?;
     wait_for_turn_completion_after(harness, "fixture response: hello there")

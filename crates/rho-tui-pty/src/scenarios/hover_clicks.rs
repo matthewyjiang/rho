@@ -1,13 +1,12 @@
 //! Pointer hover lift on composer choices, and clicks on inline list pickers.
 
-use std::time::{Duration, Instant};
-
 use anyhow::Result;
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(unix)]
 use super::daemon_resume::write_daemon_config;
 use super::{DEFAULT_SIZE, SETTLE, STARTUP};
+use crate::screen::ScreenModel;
 use crate::{
     harness::WaitTimeout,
     keys::{Key, MouseButton},
@@ -15,7 +14,7 @@ use crate::{
     PtyHarness,
 };
 
-const CLICK: WaitTimeout = WaitTimeout::secs(5, "picker click");
+const CLICK: WaitTimeout = WaitTimeout::secs(10, "picker click");
 
 /// 1-based SGR cell of the first character of `needle` on the lowest row
 /// where `row_matches` holds. The composer sits below the transcript, whose
@@ -39,8 +38,7 @@ fn cell_of(
 
 /// Bold flags of the `len` cells starting at 1-based SGR `cell`. The hover
 /// lift paints strong (bold) text, which a plain row does not use.
-fn span_bold(harness: &PtyHarness, (column, row): (u16, u16), len: u16) -> Vec<bool> {
-    let screen = harness.screen();
+fn span_bold(screen: &ScreenModel, (column, row): (u16, u16), len: u16) -> Vec<bool> {
     (column - 1..column - 1 + len)
         .filter_map(|col| screen.cell(row - 1, col).map(|cell| cell.bold))
         .collect()
@@ -54,21 +52,10 @@ pub(super) fn wait_for_span_bold(
     bold: bool,
     what: &str,
 ) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        // Pumping waits for output up to the budget, so it paces the loop.
-        harness.pump(Duration::from_millis(20));
-        let look = span_bold(harness, cell, len);
-        if !look.is_empty() && look.iter().all(|cell_bold| *cell_bold == bold) {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "{what}; bold flags at {cell:?}: {look:?}\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-    }
+    harness.wait_for_screen(what, SETTLE, |screen| {
+        let look = span_bold(screen, cell, len);
+        !look.is_empty() && look.iter().all(|cell_bold| *cell_bold == bold)
+    })
 }
 
 fn click(harness: &mut PtyHarness, (column, row): (u16, u16)) -> Result<()> {

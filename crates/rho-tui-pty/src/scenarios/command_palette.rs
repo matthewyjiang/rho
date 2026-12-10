@@ -1,7 +1,5 @@
 //! Slash command palette scenarios.
 
-use std::time::Duration;
-
 use anyhow::{Context, Result};
 
 use crate::{
@@ -80,10 +78,7 @@ const TAB_COMPLETE_ENTER_BARE_COMMAND_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Tab),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
+    Step::Custom(wait_for_tab_completed_agents),
     Step::Phase("enter_runs_bare_command"),
     Step::Key(Key::Enter),
     // The agents catalog opens only for the bare command; `/agents create`
@@ -262,3 +257,9 @@ pub(super) const PROMPT_TEMPLATE_DURING_TURN_SCENARIO: Scenario = Scenario::new(
     PROMPT_TEMPLATE_DURING_TURN_STEPS,
     /* smoke */ false,
 );
+
+fn wait_for_tab_completed_agents(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("tab completed /agents", SETTLE, |screen| {
+        screen.text_before_cursor().ends_with("/agents ")
+    })
+}

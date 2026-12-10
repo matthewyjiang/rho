@@ -1,6 +1,6 @@
 //! Reasoning visibility changes must apply to already completed turns.
 
-use std::{fs::OpenOptions, io::Write, time::Duration};
+use std::{fs::OpenOptions, io::Write};
 
 use anyhow::{ensure, Result};
 
@@ -35,10 +35,7 @@ pub(super) const REASONING_OUTPUT_RETROACTIVE_SCENARIO: Scenario = Scenario::new
             text: "assistant after reasoning",
             timeout: STREAM,
         },
-        Step::WaitQuiet {
-            quiet_for: Duration::from_millis(200),
-            timeout: SETTLE,
-        },
+        super::TURN_IDLE,
         Step::WaitTextGone {
             text: "deterministic reasoning phase",
             timeout: SETTLE,

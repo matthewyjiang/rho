@@ -4,17 +4,14 @@
 //! outlives its parent turn all exercise the same background rail, so they stay
 //! together.
 
-use std::time::Duration;
-
 use anyhow::Result;
 
 use crate::{
-    harness::WaitTimeout,
     keys::Key,
     scenario::{Scenario, Step},
 };
 
-use super::{DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
+use super::{DEFAULT_SIZE, STARTUP, STREAM};
 
 pub(super) const BACKGROUND_AGENT_AUTO_DELIVERY_SCENARIO: Scenario = Scenario::new(
     "background_agent_auto_delivery",
@@ -97,16 +94,10 @@ const BACKGROUND_AGENT_AUTO_DELIVERY_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     // The finished row leaves in the repaint that lands the result card,
-    // so it is already gone once the parent replies. The short budget only
-    // absorbs a partially read frame; a timed linger would outlast it.
-    Step::WaitTextGone {
-        text: "1 finished",
-        timeout: WaitTimeout::millis(300, "finished rail row left with delivery"),
-    },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
+    // so it is already gone once the parent replies; the harness only reads
+    // whole frames.
+    Step::AssertTextGone("1 finished"),
+    super::TURN_IDLE,
     Step::Phase("list_agents"),
     Step::SubmitText("fixture agents list"),
     Step::WaitText {
@@ -171,10 +162,7 @@ const BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "background agent questionnaire completion received (delivery 1)",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 
@@ -225,10 +213,7 @@ const LATE_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "background agent questionnaire completion received (delivery 1)",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 

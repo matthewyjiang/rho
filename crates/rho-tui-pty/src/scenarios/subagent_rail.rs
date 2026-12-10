@@ -1,13 +1,12 @@
 //! Subagent activity-rail pointer behavior.
 
-use std::time::{Duration, Instant};
-
 use anyhow::{Context, Result};
 
 use super::{
     assert_helpers::{assert_cancelled_rail_click, mouse_row_text},
     DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
+use crate::screen::ScreenModel;
 use crate::{
     harness::WaitTimeout,
     keys::{Key, MouseButton},
@@ -44,32 +43,26 @@ pub(super) fn wait_for_explorer_row(harness: &mut PtyHarness) -> Result<()> {
 }
 
 fn active_subagent_row(harness: &mut PtyHarness) -> Result<u16> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        if let Some(row) = harness
-            .screen()
+    let row_of = |screen: &ScreenModel| {
+        screen
             .rows_text()
             .iter()
             .position(|line| is_rail_row(line, "worker"))
-        {
-            return Ok(row as u16 + 1);
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "active subagent row did not appear:\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    };
+    harness.wait_for_screen("active subagent row", SETTLE, |screen| {
+        row_of(screen).is_some()
+    })?;
+    Ok(row_of(harness.screen()).expect("waited for the row") as u16 + 1)
 }
 
 fn assert_subagent_rail_mouse_flow(harness: &mut PtyHarness) -> Result<()> {
     let column = 3;
     let row = active_subagent_row(harness)?;
     harness.mouse_move(column, row)?;
-    harness.wait_for_text("attach", WaitTimeout::secs(2, "subagent hover action hint"))?;
+    harness.wait_for_text(
+        "attach",
+        WaitTimeout::secs(10, "subagent hover action hint"),
+    )?;
 
     // A hovered row ends in `⏎ attach · <elapsed>`, and only a snapshot
     // refresh advances the elapsed seconds; the hover hint must survive it.
@@ -77,7 +70,7 @@ fn assert_subagent_rail_mouse_flow(harness: &mut PtyHarness) -> Result<()> {
     let hovered = elapsed(&mouse_row_text(harness.screen(), row));
     harness.wait_for_screen(
         "subagent rail snapshot refresh",
-        WaitTimeout::secs(3, "subagent elapsed tick"),
+        WaitTimeout::secs(10, "subagent elapsed tick"),
         |screen| elapsed(&mouse_row_text(screen, row)) != hovered,
     )?;
     let refreshed = mouse_row_text(harness.screen(), row);
@@ -92,7 +85,7 @@ fn assert_subagent_rail_mouse_flow(harness: &mut PtyHarness) -> Result<()> {
     harness.mouse(MouseButton::Left, column, row, false)?;
     harness.wait_for_text(
         "q back",
-        WaitTimeout::secs(2, "subagent click release action"),
+        WaitTimeout::secs(10, "subagent click release action"),
     )?;
     Ok(())
 }

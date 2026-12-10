@@ -1,10 +1,8 @@
 //! Steps of the scenarios `scenarios.rs` declares inline: streaming,
 //! terminal restoration and tool progress.
 
-use std::time::Duration;
-
 use super::{assert_helpers::assert_terminal_restored, SETTLE, STARTUP, STREAM};
-use crate::{keys::Key, scenario::Step, WaitTimeout};
+use crate::{keys::Key, scenario::Step};
 
 pub(super) const CANCEL_AND_RESUBMIT_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -24,10 +22,7 @@ pub(super) const CANCEL_AND_RESUBMIT_STEPS: &[Step] = &[
         text: "model interrupted",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::Phase("resubmit"),
     Step::SubmitText("hello after cancel"),
     Step::WaitText {
@@ -63,10 +58,7 @@ pub(super) const RESIZE_DURING_STREAM_STEPS: &[Step] = &[
         text: "part two",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(200),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 
@@ -87,7 +79,7 @@ pub(super) const SCROLL_DURING_STREAM_STEPS: &[Step] = &[
     Step::Key(Key::PageUp),
     Step::WaitText {
         text: "scroll checkpoint event 050",
-        timeout: WaitTimeout::millis(500, "scroll during stream"),
+        timeout: SETTLE,
     },
     Step::Phase("return_bottom"),
     Step::Key(Key::CtrlEnd),
@@ -96,10 +88,7 @@ pub(super) const SCROLL_DURING_STREAM_STEPS: &[Step] = &[
         text: "model interrupted",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 

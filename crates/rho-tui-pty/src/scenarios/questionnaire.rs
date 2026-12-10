@@ -45,7 +45,7 @@ pub(super) const QUESTIONNAIRE_SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-const CLICK: WaitTimeout = WaitTimeout::secs(5, "choice click");
+const CLICK: WaitTimeout = WaitTimeout::secs(10, "choice click");
 
 /// 1-based SGR cell of the lowest on-screen occurrence of `needle`. The
 /// composer sits below the transcript, whose tool cards can echo choice labels.

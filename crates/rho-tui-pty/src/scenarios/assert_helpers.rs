@@ -2,12 +2,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context, Result};
 
+use super::SETTLE;
 use super::STREAM;
-use crate::{
-    harness::{PtyHarness, WaitTimeout},
-    keys::MouseButton,
-    screen::ScreenModel,
-};
+use crate::{harness::PtyHarness, keys::MouseButton, screen::ScreenModel};
 
 /// Text of one-based (mouse-coordinate) `row`, or empty when off screen.
 pub(super) fn mouse_row_text(screen: &ScreenModel, row: u16) -> String {
@@ -29,15 +26,14 @@ pub(super) fn assert_cancelled_rail_click(
     row: u16,
     hint: &str,
 ) -> Result<()> {
-    const POINTER: WaitTimeout = WaitTimeout::secs(2, "rail pointer");
     harness.mouse(MouseButton::Left, column, row, true)?;
     harness.mouse_drag(column, 1)?;
     harness.mouse(MouseButton::Left, column, 1, false)?;
-    harness.wait_for_screen("rail hover hint cleared", POINTER, |screen| {
+    harness.wait_for_screen("rail hover hint cleared", SETTLE, |screen| {
         !mouse_row_text(screen, row).contains(hint)
     })?;
     harness.mouse_move(column, row)?;
-    harness.wait_for_screen("rail hover hint or opened view", POINTER, |screen| {
+    harness.wait_for_screen("rail hover hint or opened view", SETTLE, |screen| {
         mouse_row_text(screen, row).contains(hint) || screen.contains_text("q back")
     })?;
     ensure!(
@@ -51,37 +47,13 @@ pub(super) fn assert_cancelled_rail_click(
 /// Waits until the cursor's row, the composer line, shows `text`. The
 /// transcript repeats submitted prompts, so screen-wide text is ambiguous.
 pub(super) fn wait_for_composer(harness: &mut PtyHarness, text: &str) -> Result<()> {
-    const COMPOSER: WaitTimeout = WaitTimeout::secs(5, "composer text");
-    let deadline = Instant::now() + COMPOSER.duration;
-    loop {
-        harness.pump(Duration::from_millis(25));
-        let screen = harness.screen();
+    harness.wait_for_screen(&format!("composer showing {text:?}"), SETTLE, |screen| {
         let (row, _) = screen.cursor();
-        let line = screen.rows_text().get(usize::from(row)).cloned();
-        if line.as_deref().is_some_and(|line| line.contains(text)) {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "composer never showed {text:?}; cursor row: {line:?}\n{}",
-                screen.debug_dump()
-            );
-        }
-    }
-}
-
-pub(super) fn assert_inline_shell_cancelled(harness: &mut PtyHarness) -> Result<()> {
-    if harness.screen().contains_text("cancel-escaped-output") {
-        anyhow::bail!("inline shell produced output after Escape cancelled it");
-    }
-    Ok(())
-}
-
-pub(super) fn assert_idle_shell_still_streaming(harness: &mut PtyHarness) -> Result<()> {
-    if harness.screen().contains_text("idle-stream-end") {
-        anyhow::bail!("idle shell output was not rendered until the command completed");
-    }
-    Ok(())
+        screen
+            .rows_text()
+            .get(usize::from(row))
+            .is_some_and(|line| line.contains(text))
+    })
 }
 
 pub(super) fn assert_terminal_restored(harness: &mut PtyHarness) -> Result<()> {
