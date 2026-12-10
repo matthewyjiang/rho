@@ -26,9 +26,11 @@
 //! Each answer that is not `200` is a short reason as text, as `POST /pair`
 //! answers. A grant one side reports that the other's rho cannot read is
 //! kept as not reported, never as a wider one. The redeemer follows no
-//! redirect and reads at most [`MAX_ANSWER_BYTES`] of an answer.
+//! redirect, reads at most [`MAX_ANSWER_BYTES`] of an answer, and waits for
+//! each within a [`DialBudget`], so a bridge that took the connection and
+//! went silent fails the link, saying so ([`Stalled`]).
 
-use std::{fmt, time::Duration};
+use std::fmt;
 
 use anyhow::Context as _;
 use reqwest::StatusCode;
@@ -39,7 +41,10 @@ use rho_protocol::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::store::{DialToken, Linked};
+use super::{
+    dial_budget::{Answer, DialBudget, FarBridge, Stalled, Unsent},
+    store::{DialToken, Linked},
+};
 use crate::app::http_guard::new_secret;
 
 /// The path of the first request, beside the bridge's WebSocket.
@@ -47,14 +52,6 @@ pub(crate) const LINK_ENDPOINT: &str = "/link";
 
 /// The path of the second request.
 pub(crate) const LINK_FINISH_ENDPOINT: &str = "/link/finish";
-
-/// The longest the redeemer waits for either request's answer.
-//
-// A tripwire for a bridge that took the connection and hung: a person
-// waits on the link. A redeem takes about a millisecond at the bridge
-// (`POST /pair`'s, measured in `daemon_http::redeem`), and a relayed
-// NetBird round trip a few hundred.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most of an answer the redeemer reads.
 //
@@ -231,10 +228,11 @@ pub(crate) async fn redeem(
     redeeming: Redeeming,
 ) -> Result<Linked, LinkFailed> {
     let far = |why: String| LinkFailed::FarSide(why);
-    let client = far_bridge_client(REQUEST_TIMEOUT).map_err(LinkFailed::Here)?;
+    let bridge = FarBridge::new(DialBudget::of_this_process()).map_err(LinkFailed::Here)?;
     let name = &pairing.name;
     let answered = post(
-        &client,
+        &bridge,
+        Answer::First,
         &pairing.url.beside(LINK_ENDPOINT),
         /*bearer*/ None,
         &LinkRequest {
@@ -244,9 +242,11 @@ pub(crate) async fn redeem(
         },
     )
     .await
-    .map_err(|refused| match refused {
-        Refused::NotFound => LinkFailed::Outdated(plain(name)),
-        Refused::Why(why) => far(format!("{name}'s bridge at {}: {why}", pairing.url)),
+    .map_err(|failed| match failed {
+        PostFailed::NotFound => LinkFailed::Outdated(plain(name)),
+        failed @ (PostFailed::Stalled(_) | PostFailed::Why(_)) => {
+            far(format!("{name}'s bridge at {}: {failed}", pairing.url))
+        }
     })?;
     let answer: LinkResponse = serde_json::from_slice(&answered).map_err(|_| {
         far(format!(
@@ -272,7 +272,8 @@ pub(crate) async fn redeem(
     })?;
     let its_token = mint_token().map_err(LinkFailed::Here)?;
     post(
-        &client,
+        &bridge,
+        Answer::Next,
         &pairing.url.beside(LINK_FINISH_ENDPOINT),
         Some(&dial_token),
         &LinkFinishRequest {
@@ -283,9 +284,9 @@ pub(crate) async fn redeem(
         },
     )
     .await
-    .map_err(|refused| {
+    .map_err(|failed| {
         far(format!(
-            "{name}'s bridge did not finish the link: {refused}; if linking again is refused, unlink this machine on {name} first"
+            "{name}'s bridge did not finish the link: {failed}; if linking again is refused, unlink this machine on {name} first"
         ))
     })?;
     Ok(Linked {
@@ -297,38 +298,48 @@ pub(crate) async fn redeem(
     })
 }
 
-/// Why a far bridge answered a post with no body to read.
+/// Why a post to a far bridge brought back no body to read.
 #[derive(Debug, thiserror::Error)]
-enum Refused {
+enum PostFailed {
     /// It has no such endpoint: its rho is from before linking.
     #[error("it does not link machines (404)")]
     NotFound,
+    /// A step of reaching it ran out of its part of the budget.
+    #[error(transparent)]
+    Stalled(Stalled),
+    /// It could not be reached, or it refused: why.
     #[error("{0}")]
     Why(String),
 }
 
-/// Posts `body` as JSON to `url`, with `bearer` if any: the answer's body
-/// on `200`, else why not.
+/// Posts `body` as JSON to `url` on `bridge`, with `bearer` if any, its
+/// answer being `answer` ([`FarBridge::send`]): the answer's body on
+/// `200`, else why not.
 async fn post(
-    client: &reqwest::Client,
+    bridge: &FarBridge,
+    answer: Answer,
     url: &str,
     bearer: Option<&BridgeToken>,
     body: &impl Serialize,
-) -> Result<Vec<u8>, Refused> {
-    let why = Refused::Why;
-    let mut request = client.post(url).json(body);
+) -> Result<Vec<u8>, PostFailed> {
+    let why = PostFailed::Why;
+    let mut request = bridge.post(url).json(body);
     if let Some(bearer) = bearer {
         request = request.bearer_auth(bearer.secret());
     }
-    let mut response = request
-        .send()
+    let mut response = bridge
+        .send(request, answer)
         .await
-        .map_err(|error| why(format!("could not reach it: {error}")))?;
+        .map_err(|unsent| match unsent {
+            Unsent::Stalled(stalled) => PostFailed::Stalled(stalled),
+            Unsent::Failed(error) => why(format!("could not reach it: {error}")),
+        })?;
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
-        return Err(Refused::NotFound);
+        return Err(PostFailed::NotFound);
     }
-    let body = read_capped(&mut response, ("MAX_ANSWER_BYTES", MAX_ANSWER_BYTES))
+    let body = bridge
+        .read_capped(&mut response, ("MAX_ANSWER_BYTES", MAX_ANSWER_BYTES))
         .await
         .map_err(|error| why(format!("{error} ({status})")))?;
     if status.is_success() {
@@ -337,41 +348,6 @@ async fn post(
         let reason = plain(String::from_utf8_lossy(&body).trim());
         Err(why(format!("it refused ({status}): {reason}")))
     }
-}
-
-/// An HTTP client for a far machine's bridge, waiting at most `timeout`
-/// for an answer.
-pub(super) fn far_bridge_client(timeout: Duration) -> anyhow::Result<reqwest::Client> {
-    crate::reqwest_client_builder()
-        // A bridge listens on a private or overlay address, which a proxy
-        // for the internet cannot reach.
-        .no_proxy()
-        // What goes to a bridge, a code or a token, goes only to the
-        // address this machine was given, never where it redirects.
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
-        .build()
-        .context("could not make an HTTP client")
-}
-
-/// `response`'s body, read to its end unless it runs past `limit`, the
-/// budget's name and bytes.
-pub(super) async fn read_capped(
-    response: &mut reqwest::Response,
-    (name, limit): (&str, usize),
-) -> Result<Vec<u8>, String> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| format!("its answer broke off: {error}"))?
-    {
-        if body.len() + chunk.len() > limit {
-            return Err(format!("its answer ran past {name} ({limit})"));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
 }
 
 /// Text the far side sent, kept short and on one line for a person to

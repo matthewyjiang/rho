@@ -19,11 +19,14 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{DevicePair, MeshRename},
-    Client, DaemonIdentity, Device, DevicePairParams, LinkGrant, LinkOpener, LinkedMachine,
-    MeshRenameParams, PairRequest, PairResponse, PermissionMode,
+    Client, CodePairing, DaemonId, DaemonIdentity, Device, DevicePairParams, LinkGrant, LinkOpener,
+    LinkedMachine, MeshRenameParams, PairRequest, PairResponse, PermissionMode,
 };
 use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    net::TcpListener,
+};
 
 use super::{
     devices::serve_bridge,
@@ -88,15 +91,21 @@ struct Machine {
 impl Machine {
     /// A machine called `name`, with a bridge on loopback.
     async fn listening(name: &str) -> Self {
-        let mut machine = Self::start(name).await;
+        Self::listening_with(name, &[]).await
+    }
+
+    /// [`Self::listening`], its daemon run with `env` too.
+    async fn listening_with(name: &str, env: &[(&str, &str)]) -> Self {
+        let mut machine = Self::start(name, env).await;
         let (bridge, address) = serve_bridge(&machine.sandbox).await;
         machine.address = Some(address);
         machine._bridge = Some(bridge);
         machine
     }
 
-    /// A machine called `name`, with no bridge.
-    async fn start(name: &str) -> Self {
+    /// A machine called `name`, with no bridge, its daemon run with `env`
+    /// too.
+    async fn start(name: &str, env: &[(&str, &str)]) -> Self {
         let sandbox = Sandbox::new();
         let bin = sandbox.isolated.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -114,7 +123,9 @@ impl Machine {
             std::fs::set_permissions(&path, permissions).unwrap();
         }
         let mut daemon = sandbox.rho("fixed");
-        daemon.env("PATH", path_with(&bin));
+        daemon
+            .env("PATH", path_with(&bin))
+            .envs(env.iter().copied());
         let (_, client) = sandbox.spawn_daemon(daemon, &[]).await;
         client
             .request::<MeshRename>(&MeshRenameParams::new(name))
@@ -438,12 +449,85 @@ async fn linking_over_ssh_mints_there_and_redeems_here() {
         ),
         (
             linked("mac", "lab"),
-            vec!["ssh -- lab.example rho machines link --json".to_owned()],
+            vec!["ssh -o ConnectTimeout=10 -- lab.example rho machines link --json".to_owned()],
             vec![("lab".to_owned(), Some(lab.url()))],
             vec![("mac".to_owned(), Some(mac.url()))],
             "Error: could not link: that string pairs a device, not a machine; on lab run `rho machines link` for a link string\n".to_owned(),
         )
     );
+}
+
+// Covers: redeeming a link string whose machine takes no connection, or
+// takes it and never answers, as a firewall that drops what reaches its
+// bridge does, fails within the daemon's dial budget, saying which step
+// stopped, the budget, its limit and the time waited, and what to check.
+// Without the bounds it waited the OS's connect timeout, or forever.
+// Owner: the machines CLI's string link, through a real daemon and bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn linking_with_a_silent_machine_fails_within_the_budget_naming_the_step() {
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent_address = silent.local_addr().unwrap().to_string();
+    let held = tokio::spawn(async move {
+        let mut taken = Vec::new();
+        loop {
+            taken.push(silent.accept().await.unwrap().0);
+        }
+    });
+    let string = |address: &str| {
+        CodePairing::new(
+            format!("ws://{address}/ws").parse().unwrap(),
+            "rho_code_0123456789abcdef0123456789abcdef".parse().unwrap(),
+            "lab",
+        )
+        .for_link(DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap())
+        .to_string()
+    };
+    // TEST-NET-1 (RFC 5737), which nothing routes, then a port that takes
+    // every connection and answers nothing, each with the daemon's dial
+    // budget (connect, answer) shortened only where the case can stop: the
+    // address takes no connection, so its connect; the port takes it at
+    // once, so its answer, with the release's 10 s connect, which a
+    // loopback connect never comes near.
+    let cases = [
+        (
+            "192.0.2.1:9".to_owned(),
+            "1000,2000",
+            "it took no connection within CONNECT_TIMEOUT (1s; waited WAITEDs); check that the machine is on, awake and on this network",
+            1.0,
+        ),
+        (
+            silent_address,
+            "10000,2000",
+            "it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (2s; waited WAITEDs); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add \"$(command -v rho)\"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp \"$(command -v rho)\"` allow the rho on its PATH",
+            2.0,
+        ),
+    ];
+    let waited = regex::Regex::new(r"waited (\d+\.\d)s").unwrap();
+    for (address, budget_ms, stopped, limit_secs) in cases {
+        let mac = Machine::listening_with("mac", &[("RHO_TEST_DIAL_BUDGET_MS", budget_ms)]).await;
+        let output = mac.rho(&["link", &string(&address)]).await;
+        // The time waited, to the tenth: at least the limit.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let said = waited.replace(&stderr, "waited WAITEDs");
+        let waited_secs: f64 = waited
+            .captures(&stderr)
+            .map_or(0.0, |captures| captures[1].parse().unwrap());
+        assert_eq!(
+            (output.status.success(), said.into_owned()),
+            (
+                false,
+                format!(
+                    "Error: could not link lab: lab's bridge at ws://{address}/ws: {stopped}\n"
+                )
+            ),
+            "{address}"
+        );
+        assert!(
+            waited_secs >= limit_secs,
+            "{address}: waited {waited_secs}s"
+        );
+    }
+    held.abort();
 }
 
 // Covers: two linked machines that each listen and each dial the other,
@@ -579,7 +663,7 @@ mod listening {
     // Owner: daemon mesh listen, against stand-in systemd, loginctl and NetBird.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn listening_sets_the_bridge_up_once_and_says_what_blocks_it() {
-        let lab = Machine::start("lab").await;
+        let lab = Machine::start("lab", &[]).await;
         let _bridge = StartedBridge(&lab.bin);
         let listen = async || {
             lab.client

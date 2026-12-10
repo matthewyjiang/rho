@@ -71,6 +71,7 @@ use tokio::{
 use self::away::Away;
 use super::{
     dial::{self, DialFailed, Opened},
+    dial_budget::DialBudget,
     identity::ThisMachine,
     outbox::Outbox,
     received::Received,
@@ -160,6 +161,8 @@ struct Inner {
     /// What a linked machine's sessions here get as their environment, as
     /// the bridge gives a linked machine its own: this process's.
     host_env: Map<String, Value>,
+    /// How long each step of a dial, or of taking a reverse channel, waits.
+    budget: DialBudget,
     peers: Mutex<Peers>,
     refresh: Notify,
     /// Has the paths read now, as a connection came up.
@@ -332,6 +335,7 @@ impl Links {
             received,
             gone,
             host_env,
+            budget: DialBudget::of_this_process(),
             peers: Mutex::new(Peers::default()),
             refresh: Notify::new(),
             read_paths: Notify::new(),
@@ -525,7 +529,7 @@ impl Links {
                 return Err("it is not linked with this machine".to_owned());
             }
         }
-        let opened = dial::accept(stream, peer)
+        let opened = dial::accept(stream, peer, self.0.budget)
             .await
             .map_err(|failed| failed.to_string())?;
         self.install(&peer.id, opened);
@@ -669,7 +673,15 @@ impl Links {
             return Ok(());
         };
         let this = self.0.this.identity().id;
-        let opened = dial::connect(url, &identity, token, &this, &self.0.host_env).await?;
+        let opened = dial::connect(
+            url,
+            &identity,
+            token,
+            &this,
+            &self.0.host_env,
+            self.0.budget,
+        )
+        .await?;
         self.install(id, opened);
         Ok(())
     }
@@ -925,14 +937,22 @@ impl Down {
     fn after(&self, failed: &DialFailed, now: u64) -> Self {
         match (failed, self) {
             // Stays asleep while dials fail, as it said it would be.
-            (DialFailed::Unreachable(_), Self::Asleep { since, reason }) => Self::Asleep {
+            // A bridge that went silent is as unreachable as one that
+            // can't be reached.
+            (
+                DialFailed::Unreachable(_) | DialFailed::Stalled { .. },
+                Self::Asleep { since, reason },
+            ) => Self::Asleep {
                 since: *since,
                 reason: *reason,
             },
-            (DialFailed::Unreachable(_), Self::Unreachable { since }) => {
-                Self::Unreachable { since: *since }
+            (
+                DialFailed::Unreachable(_) | DialFailed::Stalled { .. },
+                Self::Unreachable { since },
+            ) => Self::Unreachable { since: *since },
+            (DialFailed::Unreachable(_) | DialFailed::Stalled { .. }, _) => {
+                Self::Unreachable { since: now }
             }
-            (DialFailed::Unreachable(_), _) => Self::Unreachable { since: now },
             (DialFailed::Refused, Self::Unlinked { since }) => Self::Unlinked { since: *since },
             (DialFailed::Refused, _) => Self::Unlinked { since: now },
             (DialFailed::Outdated { version }, _) => Self::NeedsUpdate {

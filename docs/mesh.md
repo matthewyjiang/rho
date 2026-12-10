@@ -72,6 +72,26 @@ If a machine you link with already goes by the name of another linked machine, t
 
 Linking, unlinking, changing what a machine may do, turning its bridge on and renaming it all act for a person: an agent's connection can't do any of them.
 
+### When linking hangs
+
+Linking never waits on the other machine for long. Each step of reaching its bridge has a limit: connecting waits at most 10 seconds (`CONNECT_TIMEOUT`), and each step after it, the WebSocket handshake and the first answer, at most 30 seconds (`ANSWER_TIMEOUT`). The ssh step of `rho machines link HOST` gives ssh the same 10 seconds to connect, over any `ConnectTimeout` in your ssh config, and stops ssh after 222 seconds (`SSH_TIMEOUT`), long enough for a password prompt. A step that runs out says which step it was, its limit and how long it waited, and the two machines dial each other with the same limits once linked.
+
+When the other machine takes no connection, it's off, asleep, or not on the network this one reaches it on:
+
+```console
+mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
+Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it took no connection within CONNECT_TIMEOUT (10s; waited 10.0s); check that the machine is on, awake and on this network
+```
+
+When it takes the connection and then answers nothing, something on that machine drops what reaches its bridge, most often a firewall. On macOS, the application firewall does this to a rho it hasn't been told to allow, even over Tailscale or NetBird ([The macOS firewall](/bridge#the-macos-firewall)):
+
+```console
+mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
+Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (30s; waited 30.0s); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow the rho on its PATH
+```
+
+Allow it, then link again with a new string.
+
 ## What a linked machine may do here
 
 Each machine decides what each linked machine may do **on it**, and enforces it. It reads as a sentence: "mac may start sessions here, up to Bypass, in any folder."

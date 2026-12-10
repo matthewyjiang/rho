@@ -32,8 +32,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The firewall's own command line tool.
-const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+use super::macos_firewall_commands::{allow_commands, SOCKETFILTERFW};
 
 /// The firewall's global setting, as `--getglobalstate` prints it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,16 +147,6 @@ fn warning(verdict: Verdict, program: &Path) -> Option<String> {
 fn blocks_all() -> String {
     format!(
         "the macOS firewall blocks all incoming connections, so other machines and devices reach this machine but get no answer; turn off \"Block all incoming connections\" with `sudo {SOCKETFILTERFW} --setblockall off`"
-    )
-}
-
-/// The two commands that allow `program` through the firewall: `--add`
-/// lists it as allowed, and `--unblockapp` allows it where it was listed as
-/// blocked.
-fn allow_commands(program: &str) -> String {
-    let program = shell_words::quote(program);
-    format!(
-        "`sudo {SOCKETFILTERFW} --add {program}` and `sudo {SOCKETFILTERFW} --unblockapp {program}`"
     )
 }
 

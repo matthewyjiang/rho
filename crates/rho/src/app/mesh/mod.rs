@@ -4,9 +4,10 @@
 //! machine (`addressed.rs`), the machines linked with it (`store.rs`), what
 //! each may do here (`grants.rs`), linking with another (`link.rs`),
 //! keeping each link up (`supervisor.rs`) by dialing the other's bridge
-//! (`dial.rs`) and routing each connection's session notifications
-//! (`routes.rs`), and what session control reaches other machines with
-//! (`reach.rs`), the sessions it started there among it (`children.rs`).
+//! (`dial.rs`), each step of reaching a bridge bounded (`dial_budget.rs`),
+//! and routing each connection's session notifications (`routes.rs`), and
+//! what session control reaches other machines with (`reach.rs`), the
+//! sessions it started there among it (`children.rs`).
 //! How a turn of a session here tells a session there how it ended: the
 //! notices this machine owes each machine (`outbox.rs`), those it was told
 //! (`received.rs`), and the turns there its sessions still expect to hear
@@ -15,6 +16,7 @@
 pub(crate) mod addressed;
 pub(crate) mod children;
 mod dial;
+pub(crate) mod dial_budget;
 pub(crate) mod expected;
 pub(super) mod grants;
 pub(super) mod identity;
