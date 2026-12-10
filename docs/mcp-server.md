@@ -334,7 +334,7 @@ The servers write this in `mcp-serve/` in the rho home (`~/.rho` by default): a 
 
 ## Several machines
 
-One `rho mcp serve` drives the sessions of several machines: its own and every machine its own is linked with.
+One `rho mcp serve` drives the sessions of several machines: this machine and every machine linked with it.
 
 [Remotes](#remotes), where the server sends calls on to each other machine's own `rho mcp serve --http`, still work but are deprecated. They go away in the next major release, with the `server` argument. [From remotes to linked machines](#from-remotes-to-linked-machines) moves a setup over one step at a time.
 

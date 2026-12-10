@@ -27,7 +27,7 @@ use crate::{
 
 /// What `rho mcp remote` and a `rho mcp serve` that has remotes print on
 /// stderr, once: remotes are deprecated, and what replaces them.
-const DEPRECATED: &str = "`rho mcp remote` is deprecated and goes away in the next major release, with the `server` argument: link the machines instead (`rho machines link`): one `rho mcp serve` then reaches every linked machine, and an HTTP token the ones its `--machine` names. How to move without cutting off the token your host uses: https://matthewyjiang.github.io/rho/mcp-server#from-remotes-to-linked-machines";
+const DEPRECATED: &str = "`rho mcp remote` is deprecated and goes away in the next major release, with the `server` argument: link the machines instead (`rho machines link`). One `rho mcp serve` then reaches every linked machine, and an HTTP token the ones its `--machine` names. How to move without cutting off the token your host uses: https://matthewyjiang.github.io/rho/mcp-server#from-remotes-to-linked-machines";
 
 /// Says [`DEPRECATED`] on stderr when this machine has remotes, for `rho
 /// mcp serve` as it starts. Remotes that cannot be read say nothing here:

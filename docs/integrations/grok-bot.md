@@ -81,7 +81,7 @@ A session the Bot starts with `worktree: true` runs in a [worktree](/daemon#sess
 
 ## On each other machine
 
-Step 4 adds the machine to the hub as a remote, which is deprecated and goes away in the next major release. Linking replaces it: [link the machine with the hub](/mesh#linking-two-machines), give the Bot's token `--machine` for it in step 3, and in step 8 tell the Bot to name a machine with `machine` instead of `server`. A session it starts there comes back as `<machine>:<id>`, the machine as `rho machines list` names it, which every tool takes. [From remotes to linked machines](/mcp-server#from-remotes-to-linked-machines) moves a hub that has remotes over.
+Step 4 adds the machine to the hub as a remote, which is deprecated and goes away in the next major release. Linking replaces it: [link the machine with the hub](/mesh#linking-two-machines), give the Bot's token `--machine` for it in step 3, and in step 8 tell the Bot to name a machine with `machine` instead of `server`. A session it starts there comes back as `<machine>:<id>`, the machine as `rho machines list` names it, which the other tools take. [From remotes to linked machines](/mcp-server#from-remotes-to-linked-machines) moves a hub that has remotes over.
 
 ### 4. Serve it to the hub
 

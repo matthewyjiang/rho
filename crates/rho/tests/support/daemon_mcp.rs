@@ -676,7 +676,7 @@ type Stderr = tokio::io::Lines<BufReader<tokio::process::ChildStderr>>;
 /// `command` run as `rho mcp serve --http` on a free loopback port, with
 /// `args`: the process, its stderr after the line saying where it listens,
 /// and its endpoint URL. Lines before that one, such as a hub's note that
-/// remotes are deprecated, are skipped.
+/// remotes are deprecated, are skipped, and shown if it never comes.
 async fn listening(
     command: std::process::Command,
     args: &[&str],
@@ -689,10 +689,16 @@ async fn listening(
         .kill_on_drop(true);
     let mut server = command.spawn().unwrap();
     let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
+    let mut skipped = Vec::new();
     let url = loop {
-        let line = next_line(&mut stderr).await;
-        if let Some(url) = line.strip_prefix(LISTENING) {
-            break url.to_owned();
+        let line = tokio::time::timeout(DEADLINE, stderr.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("the server says where it listens; it printed {skipped:?}"))
+            .unwrap()
+            .unwrap_or_else(|| panic!("the server says where it listens; it printed {skipped:?}"));
+        match line.strip_prefix(LISTENING) {
+            Some(url) => break url.to_owned(),
+            None => skipped.push(line),
         }
     };
     (server, stderr, url)

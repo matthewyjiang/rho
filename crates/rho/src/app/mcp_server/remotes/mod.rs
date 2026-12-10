@@ -25,7 +25,7 @@
 //! remote serves it on its own sessions alone.
 //!
 //! Remotes are deprecated: linked machines replace them, and `rho mcp
-//! remote` and `rho mcp serve` say so on stderr (`app::mcp_cli_remote`).
+//! remote` and `rho mcp serve` say so on stderr (`app::mcp_cli::remote`).
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
