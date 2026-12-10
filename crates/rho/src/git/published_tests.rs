@@ -76,7 +76,7 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
     let published = |branch: &str| {
         Checkout::Published(Published {
             branch: branch.into(),
-            remote_branch: "origin/main".into(),
+            remote_branch: "main".into(),
             commit: pushed.clone(),
             repository: "example.com/owner/name".into(),
         })

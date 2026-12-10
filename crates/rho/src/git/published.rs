@@ -23,9 +23,10 @@ pub(crate) enum Checkout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Published {
     pub(crate) branch: String,
-    /// The remote branch that has the commit, as `origin/main`: the one
-    /// `branch` tracks when that has it, as after a push, else any, as for
-    /// a branch just made from it.
+    /// The branch of `repository` that has the commit, as the remote names
+    /// it (`main`, not `origin/main`): the one `branch` tracks when that
+    /// has it, as after a push, else any, as for a branch just made from
+    /// it.
     pub(crate) remote_branch: String,
     /// The commit checked out, in full.
     pub(crate) commit: String,
@@ -113,7 +114,11 @@ pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<
                 },
                 // Behind alone is fine, as the commit is there.
                 Some(repository) if upstream.ahead == 0 => {
-                    return published(upstream.name, repository)
+                    let merge = git
+                        .output(&["config", &format!("branch.{branch}.merge")])
+                        .await?;
+                    let on_remote = merge.strip_prefix("refs/heads/").unwrap_or(&merge);
+                    return published(on_remote.to_owned(), repository);
                 }
                 Some(_) => Unpublished::Ahead {
                     branch: branch.clone(),
@@ -132,8 +137,9 @@ pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<
     }
 }
 
-/// The first remote branch, as `origin/main`, that has `commit`, with
-/// where its repository is, among the remotes that name one on a host.
+/// The first remote branch that has `commit`, as its remote names it
+/// (`main`), with where its repository is, among the remotes that name one
+/// on a host.
 async fn on_remote(git: &Git<'_>, commit: &str) -> Result<Option<(String, String)>, String> {
     let having = git
         .output(&[
@@ -160,15 +166,17 @@ async fn on_remote(git: &Git<'_>, commit: &str) -> Result<Option<(String, String
     Ok(having.into_iter().find_map(|remote_branch| {
         // The longest remote name it starts with, as a remote's name may
         // hold a `/`.
-        let (_, repository) = remotes
+        let (name, repository) = remotes
             .iter()
-            .filter(|(remote, _)| {
-                remote_branch
-                    .strip_prefix(remote.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
+            .filter_map(|(remote, repository)| {
+                let name = remote_branch
+                    .strip_prefix(remote.as_str())?
+                    .strip_prefix('/')?;
+                Some((remote.len(), name, repository))
             })
-            .max_by_key(|(remote, _)| remote.len())?;
-        Some((remote_branch.to_owned(), repository.clone()?))
+            .max_by_key(|(length, ..)| *length)
+            .map(|(_, name, repository)| (name, repository))?;
+        Some((name.to_owned(), repository.clone()?))
     }))
 }
 
