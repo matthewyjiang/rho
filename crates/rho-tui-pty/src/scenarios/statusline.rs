@@ -47,9 +47,11 @@ const STATUSLINE_HIERARCHY_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
-/// Waits until some trimmed row is the whole narrow statusline. The old
-/// frame truncated to the new width never is: its statusline was
-/// right-aligned to the old width, so its tail is cut off.
+/// Waits until some trimmed row is the whole narrow statusline. After the
+/// first resize the old frame truncated to the new width cannot match, as
+/// its right-aligned tail is cut off. At 10 columns the truncated 20-column
+/// row reads the same as the real one, so a frame still in flight there
+/// passes without being checked; it cannot fail the test.
 fn wait_for_status_row(harness: &mut PtyHarness, whole: fn(&str) -> bool) -> Result<()> {
     harness.wait_for_screen("narrowed statusline", SETTLE, |screen| {
         screen.rows_text().iter().any(|line| whole(line.trim()))
