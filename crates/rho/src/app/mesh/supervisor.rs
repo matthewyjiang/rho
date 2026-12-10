@@ -26,8 +26,9 @@
 //!   round trip; one silent for [`PING_TIMEOUT`] is closed, and dialed
 //!   again.
 //! - Once up, each side reports to the other what it lets it do
-//!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), and again whenever it
-//!   changes, so the other side's copy keeps up, even with a change made
+//!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), with whether it takes
+//!   the other's vouches for devices (`vouch.rs`), and again whenever
+//!   either changes, so the other side's copy keeps up, even with a change made
 //!   while the two were apart; and pushes the notices it owes the other's
 //!   sessions, in order ([`Outbox::drain`]).
 //! - A machine no longer linked, or whose bridge refuses this one's token
@@ -56,10 +57,9 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{MeshGrantReport, MeshPing, MeshUnlinked, Method},
+    methods::{MeshPing, MeshUnlinked},
     AwayReason, BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity,
-    LinkGrant, LinkOpener, LinkPath, LinkState, MeshGrantReportParams, MeshPingParams,
-    MeshUnlinkedParams,
+    LinkOpener, LinkPath, LinkState, MeshPingParams, MeshUnlinkedParams,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -69,6 +69,8 @@ use tokio::{
 };
 
 use self::away::Away;
+pub(crate) use self::tell::{ask, TELL_TIMEOUT};
+use self::tell::{report_grants, tell, Report};
 use super::{
     dial::{self, DialFailed, Opened},
     dial_budget::DialBudget,
@@ -77,6 +79,7 @@ use super::{
     received::Received,
     routes::SessionRoutes,
     store::{DialToken, LinkSet, Unlinker},
+    vouch,
 };
 use crate::{app::pull_requests::unix_ms, daemon::reverse::ReverseStream};
 
@@ -115,15 +118,6 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 // PING_INTERVAL + PING_TIMEOUT, 90 s, of its last answer.
 const PING_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The longest this machine waits for a linked machine to answer what it
-/// tells it about the link: an unlink, or a grant.
-//
-// A person waits on an unlink. The far daemon answers from its link store,
-// within a millisecond (`STORE_POLL`), plus a relayed NetBird round trip of
-// a few hundred; past 10 s the link is as good as down, and the other side
-// learns when it next reaches this one.
-const TELL_TIMEOUT: Duration = Duration::from_secs(10);
-
 /// The least time the two stay connected after a dial that opened a
 /// connection, for it to count as one that worked, which starts the next
 /// wait over at [`MIN_BACKOFF`].
@@ -133,8 +127,17 @@ const TELL_TIMEOUT: Duration = Duration::from_secs(10);
 // round trip, and would otherwise be dialed again every MIN_BACKOFF.
 const MIN_HELD: Duration = PING_INTERVAL;
 
-/// Reads the links from the store they are kept in. Blocking.
-pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<LinkSet> + Send + Sync>;
+/// Reads the links from the store they are kept in, with whether this
+/// machine accepts vouched devices now. Blocking.
+pub(crate) type LoadLinks = Arc<dyn Fn() -> anyhow::Result<Loaded> + Send + Sync>;
+
+/// What [`LoadLinks`] reads.
+pub(crate) struct Loaded {
+    pub(crate) links: LinkSet,
+    /// Whether this machine's setting accepts vouched devices
+    /// ([`vouch::accepted`]).
+    pub(crate) vouches_accepted: bool,
+}
 
 /// Hears that a linked machine is gone, as `Unlinker` says: no longer kept
 /// in the store, which this machine's unlink does, or refusing this
@@ -219,9 +222,10 @@ struct Peer {
     path: Option<LinkPath>,
     /// Whether a connection is live, which a dial loop waits on.
     up: watch::Sender<bool>,
-    /// What this machine lets it do here, which each live connection
-    /// reports to it, at once and on each change ([`report_grants`]).
-    grant: watch::Sender<LinkGrant>,
+    /// What this machine lets it do here, and whether it takes its
+    /// vouches, which each live connection reports to it, at once and on
+    /// each change ([`report_grants`]).
+    report: watch::Sender<Report>,
 }
 
 /// Whether a linked machine and this one are connected.
@@ -533,16 +537,20 @@ impl Links {
     async fn reload(&self) -> anyhow::Result<()> {
         let load = Arc::clone(&self.0.load);
         let number = self.0.next_load.fetch_add(1, Ordering::Relaxed);
-        let links = tokio::task::spawn_blocking(move || load()).await??;
-        self.reconcile(&links, number);
+        let loaded = tokio::task::spawn_blocking(move || load()).await??;
+        self.reconcile(&loaded, number);
         Ok(())
     }
 
-    /// Keeps up the finished links in `links`, read of the store as its
+    /// Keeps up the finished links `loaded` holds, read of the store as its
     /// `number`th read, and no other: dials each new one this machine knows
     /// a bridge of, and forgets each no longer kept, closing its
     /// connection. A read older than the last kept changes nothing.
-    fn reconcile(&self, links: &LinkSet, number: u64) {
+    fn reconcile(&self, loaded: &Loaded, number: u64) {
+        let Loaded {
+            links,
+            vouches_accepted,
+        } = loaded;
         let mut peers = self.peers();
         if self.0.stop.is_cancelled() || number < peers.loaded {
             return;
@@ -561,15 +569,19 @@ impl Links {
         for (id, link) in kept {
             let identity = DaemonIdentity::new(id.clone(), link.name.clone());
             let dial = link.url.clone().zip(link.dial_token().cloned());
+            let report = Report {
+                grant: link.may_here.clone(),
+                vouch_accepted: vouch::admits(*vouches_accepted, &link.may_here).is_ok(),
+            };
             let peer = peers
                 .by_id
                 .entry(id.clone())
-                .or_insert_with(|| Peer::new(identity.clone(), link.may_here.clone()));
+                .or_insert_with(|| Peer::new(identity.clone(), report.clone()));
             peer.identity = identity;
-            peer.grant.send_if_modified(|grant| {
-                let changed = *grant != link.may_here;
+            peer.report.send_if_modified(|reported| {
+                let changed = *reported != report;
                 if changed {
-                    grant.clone_from(&link.may_here);
+                    *reported = report;
                 }
                 changed
             });
@@ -700,7 +712,7 @@ impl Links {
             }
             let now = unix_now();
             tracing::info!(machine = %peer.identity.name, daemon = %id, ?opened_by, "linked machine online");
-            parts.spawn(report_grants(Arc::clone(&client), peer.grant.subscribe()));
+            parts.spawn(report_grants(Arc::clone(&client), peer.report.subscribe()));
             parts.spawn({
                 let (outbox, id) = (self.0.outbox.clone(), id.clone());
                 let client = Arc::clone(&client);
@@ -834,39 +846,6 @@ fn owed_notices(peers: &Peers) -> HashSet<DaemonId> {
         .collect()
 }
 
-/// Reports `grant`, what this machine lets a linked machine do here, over
-/// `client`, its connection, at once and again on each change, best
-/// effort: one the far side did not take is reported again with the next
-/// change or connection. Returns once the machine is forgotten.
-async fn report_grants(client: Arc<Client>, mut grant: watch::Receiver<LinkGrant>) {
-    loop {
-        let reported = grant.borrow_and_update().clone();
-        tell::<MeshGrantReport>(&client, &MeshGrantReportParams::new(&reported)).await;
-        if grant.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
-/// Sends `params` over `client`, a linked machine's connection, waiting at
-/// most [`TELL_TIMEOUT`]: its answer, or none, logged.
-async fn tell<M: Method>(client: &Client, params: &M::Params) -> Option<M::Result> {
-    match tokio::time::timeout(TELL_TIMEOUT, client.request::<M>(params)).await {
-        Ok(Ok(answer)) => Some(answer),
-        Ok(Err(error)) => {
-            tracing::info!(method = M::NAME, %error, "a linked machine refused what this one told it");
-            None
-        }
-        Err(_) => {
-            tracing::info!(
-                method = M::NAME,
-                "a linked machine did not answer within TELL_TIMEOUT ({TELL_TIMEOUT:?})"
-            );
-            None
-        }
-    }
-}
-
 impl Conn {
     /// The connection the two may use, or how the machine is without one: a
     /// live connection whose machine said it is going away counts as down,
@@ -883,8 +862,9 @@ impl Conn {
 }
 
 impl Peer {
-    /// Linked machine `identity`, which may do `grant` here, connecting.
-    fn new(identity: DaemonIdentity, grant: LinkGrant) -> Self {
+    /// Linked machine `identity`, told `report` of what it may do here,
+    /// connecting.
+    fn new(identity: DaemonIdentity, report: Report) -> Self {
         Self {
             identity,
             dial: None,
@@ -893,7 +873,7 @@ impl Peer {
             last_seen: None,
             path: None,
             up: watch::Sender::new(false),
-            grant: watch::Sender::new(grant),
+            report: watch::Sender::new(report),
         }
     }
 
@@ -963,6 +943,7 @@ impl Down {
 
 mod away;
 mod paths;
+mod tell;
 mod unavailable;
 
 pub(crate) use unavailable::LinkUnavailable;

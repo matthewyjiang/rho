@@ -20,6 +20,7 @@
 //! | [`DEVICE_PUSH_REGISTER`] | [`DevicePushRegisterParams`] | [`DevicePushRegisterResponse`] |
 //! | [`DEVICE_PUSH_UNREGISTER`] | [`DevicePushUnregisterParams`] | [`DevicePushUnregisterResponse`] |
 //! | [`DEVICE_PUSH_RELOAD`] | [`DevicePushReloadParams`] | [`DevicePushReloadResponse`] |
+//! | [`DEVICE_VOUCH`] | [`DeviceVouchParams`] | [`VouchedPairing`] |
 //! | [`MESH_LINK_CODE`] | [`MeshLinkCodeParams`] | [`MeshLinkCodeResponse`] |
 //! | [`MESH_LINK`] | [`MeshLinkParams`] | [`MeshLinkResponse`] |
 //! | [`MESH_LIST`] | [`MeshListParams`] | [`MeshListResponse`] |
@@ -34,6 +35,8 @@
 //! | [`MESH_GRANT_REPORT`] | [`MeshGrantReportParams`] | [`MeshGrantReportResponse`] |
 //! | [`MESH_AWAY`] | [`MeshAwayParams`] | [`MeshAwayResponse`] |
 //! | [`MESH_NOTICES`] | [`MeshNoticesParams`] | [`MeshNoticesResponse`] |
+//! | [`MESH_DEVICE_MINT`] | [`MeshDeviceMintParams`] | [`VouchedPairing`] |
+//! | [`MESH_ACCEPT_VOUCHED`] | [`MeshAcceptVouchedParams`] | [`MeshAcceptVouchedResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -175,6 +178,7 @@ mod config_table;
 mod daemon;
 mod daemon_update;
 mod device;
+mod device_join;
 mod entries;
 mod event;
 mod forge;
@@ -240,6 +244,7 @@ pub use config_table::*;
 pub use daemon::*;
 pub use daemon_update::*;
 pub use device::*;
+pub use device_join::*;
 pub use entries::*;
 pub use event::*;
 pub use forge::*;
@@ -599,6 +604,7 @@ protocol! {
         DevicePushRegister = DEVICE_PUSH_REGISTER: DevicePushRegisterParams => DevicePushRegisterResponse,
         DevicePushUnregister = DEVICE_PUSH_UNREGISTER: DevicePushUnregisterParams => DevicePushUnregisterResponse,
         DevicePushReload = DEVICE_PUSH_RELOAD: DevicePushReloadParams => DevicePushReloadResponse,
+        DeviceVouch = DEVICE_VOUCH: DeviceVouchParams => VouchedPairing,
         MeshLinkCode = MESH_LINK_CODE: MeshLinkCodeParams => MeshLinkCodeResponse,
         MeshLink = MESH_LINK: MeshLinkParams => MeshLinkResponse,
         MeshList = MESH_LIST: MeshListParams => MeshListResponse,
@@ -613,6 +619,8 @@ protocol! {
         MeshGrantReport = MESH_GRANT_REPORT: MeshGrantReportParams => MeshGrantReportResponse,
         MeshAway = MESH_AWAY: MeshAwayParams => MeshAwayResponse,
         MeshNotices = MESH_NOTICES: MeshNoticesParams => MeshNoticesResponse,
+        MeshDeviceMint = MESH_DEVICE_MINT: MeshDeviceMintParams => VouchedPairing,
+        MeshAcceptVouched = MESH_ACCEPT_VOUCHED: MeshAcceptVouchedParams => MeshAcceptVouchedResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

@@ -7,11 +7,12 @@
 //! [`CodePairing::redeem_url`] and reads a [`PairResponse`] from a `200`.
 //! The code dies on that first use, whatever the answer. Other answers are
 //! a short reason as text: `400` for a request that is not one, `403` for a
-//! code the machine did not issue, that was already used, or that links a
-//! machine rather than pairing a device, `410` for an expired one; a new
-//! pairing string is needed for any of those. A
-//! `503` says the bridge is busy redeeming other codes: try again after
-//! its `Retry-After`.
+//! code the machine did not issue, that was already used, that links a
+//! machine rather than pairing a device, or that a linked machine vouched
+//! for another client ([`PairRequest::client_id`]), `410` for an expired
+//! one; a new pairing string is needed for any of those. A `503` says the
+//! bridge is busy redeeming other codes: try again after its
+//! `Retry-After`.
 
 use std::fmt;
 
@@ -51,6 +52,13 @@ pub struct PairRequest {
     /// digits, `-`, `_` or `.`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// The client's stable id, the same in each redeem it makes, which the
+    /// machine keeps with the device's token ([`crate::Device::client_id`]).
+    /// A code a linked machine vouched for ([`crate::DEVICE_VOUCH`]) pairs
+    /// only the client it was minted for: one sent with another id, or
+    /// none, is refused with `403`. A bridge that predates it ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<crate::DeviceClientId>,
 }
 
 impl PairRequest {
@@ -60,6 +68,15 @@ impl PairRequest {
             code: code.secret().to_owned(),
             device_name: device_name.into(),
             platform: None,
+            client_id: None,
+        }
+    }
+
+    /// The request, from the client whose id is `client_id`.
+    pub fn with_client_id(self, client_id: crate::DeviceClientId) -> Self {
+        Self {
+            client_id: Some(client_id),
+            ..self
         }
     }
 
@@ -79,6 +96,7 @@ impl fmt::Debug for PairRequest {
             .field("code", &"..")
             .field("device_name", &self.device_name)
             .field("platform", &self.platform)
+            .field("client_id", &self.client_id)
             .finish()
     }
 }

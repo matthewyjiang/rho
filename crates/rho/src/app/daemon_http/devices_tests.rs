@@ -1,11 +1,16 @@
 use std::collections::BTreeSet;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{BridgeToken, DaemonId, DaemonIdentity, Device, DeviceKind};
+use rho_protocol::{BridgeToken, DaemonId, DaemonIdentity, Device, DeviceClientId, DeviceKind};
 
 use super::{devices, Connected};
 use crate::app::{
-    daemon_http::{push_registrations::PushRegistrations, tokens::DaemonTokenSet},
+    daemon_http::{
+        device_origins::{DeviceOrigins, Origin, Vouch},
+        push_registrations::PushRegistrations,
+        tokens::DaemonTokenSet,
+    },
+    http_guard::sha256_hex,
     mesh::store::{DialToken, LinkSet, Linked},
 };
 
@@ -37,6 +42,8 @@ fn link(links: &mut LinkSet, id: &str, name: &str, its_token: char, at: u64) {
 // saved shows with nothing else known; each linked machine shows among
 // them as a peer, by the name this machine calls it, paired when it
 // linked and connected exactly when a bridged connection names its id.
+// A device whose client sent its id shows it, with the machine that
+// vouched for it, if one did.
 // Owner: daemon_http::devices.
 #[test]
 fn the_list_shows_each_tokens_record() {
@@ -47,7 +54,26 @@ fn the_list_shows_each_tokens_record() {
     let phone = tokens.rotate_at("phone", 1_800_000_000).unwrap();
     tokens.set_platform("phone", Some("ios".to_owned()));
     tokens.mark_seen(phone.secret(), 1_800_000_090);
-    tokens.rotate_at("desk", 1_700_000_000).unwrap();
+    let desk = tokens.rotate_at("desk", 1_700_000_000).unwrap();
+    let mut origins = DeviceOrigins::default();
+    let client = |id: &str| DeviceClientId::new(id).unwrap();
+    origins.record(
+        &tokens,
+        "desk",
+        sha256_hex(desk.secret()),
+        Origin::direct(client("desk-ui")),
+        1_700_000_000,
+    );
+    origins.record(
+        &tokens,
+        "phone",
+        sha256_hex(phone.secret()),
+        Origin::from(Vouch {
+            client_id: client("phone-app"),
+            vouched_by: DaemonId::new(MAC).unwrap(),
+        }),
+        1_800_000_000,
+    );
     let mut links = LinkSet::default();
     link(&mut links, MAC, "mac", '1', 1_750_000_000);
     link(&mut links, STUDIO, "studio", '2', 1_760_000_000);
@@ -56,11 +82,18 @@ fn the_list_shows_each_tokens_record() {
         machines: BTreeSet::from([DaemonId::new(MAC).unwrap()]),
     };
     assert_eq!(
-        devices(&tokens, PushRegistrations::default(), &links, &connected),
+        devices(
+            &tokens,
+            PushRegistrations::default(),
+            origins,
+            &links,
+            &connected
+        ),
         [
             Device::new("desk")
                 .with_kind(DeviceKind::App)
-                .with_paired_at(Some(1_700_000_000)),
+                .with_paired_at(Some(1_700_000_000))
+                .with_client_id(Some(client("desk-ui"))),
             Device::new("mac")
                 .with_kind(DeviceKind::Peer)
                 .with_paired_at(Some(1_750_000_000))
@@ -71,6 +104,8 @@ fn the_list_shows_each_tokens_record() {
                 .with_platform(Some("ios".to_owned()))
                 .with_paired_at(Some(1_800_000_000))
                 .with_last_seen(Some(1_800_000_090))
+                .with_client_id(Some(client("phone-app")))
+                .with_vouched_by(Some(DaemonId::new(MAC).unwrap()))
                 .connected_now(),
             Device::new("studio")
                 .with_kind(DeviceKind::Peer)

@@ -209,6 +209,17 @@ pub struct Device {
     /// then; read an absent kind as [`DeviceKind::App`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<DeviceKind>,
+    /// The id the client sent when it redeemed its code
+    /// ([`crate::PairRequest::client_id`]), which is the same on each
+    /// machine it paired with. Absent for a device whose client sends none,
+    /// or paired before this daemon kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<super::DeviceClientId>,
+    /// The linked machine that vouched for the device here
+    /// ([`super::DEVICE_VOUCH`]), by its daemon's id; absent for one a
+    /// person paired here directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouched_by: Option<super::DaemonId>,
 }
 
 /// What kind of device a [`Device`] is. Protocol minors may add kinds.
@@ -240,7 +251,20 @@ impl Device {
             push: None,
             connected: false,
             kind: None,
+            client_id: None,
+            vouched_by: None,
         }
+    }
+
+    /// The device, whose client sent `client_id`, if it sent one.
+    pub fn with_client_id(self, client_id: Option<super::DeviceClientId>) -> Self {
+        Self { client_id, ..self }
+    }
+
+    /// The device, which linked machine `vouched_by` vouched for here, if
+    /// one did.
+    pub fn with_vouched_by(self, vouched_by: Option<super::DaemonId>) -> Self {
+        Self { vouched_by, ..self }
     }
 
     /// The device, which is of `kind`.

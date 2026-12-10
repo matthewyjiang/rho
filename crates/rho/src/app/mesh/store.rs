@@ -94,6 +94,10 @@ pub(crate) struct LinkRecord {
     /// links up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     may_there_at: Option<u64>,
+    /// Whether it accepts a device this machine vouches for, as it last
+    /// reported with `may_there`; absent until it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vouch_accepted: Option<bool>,
     /// Unix seconds when the two were linked.
     pub(crate) linked_at: u64,
 }
@@ -290,17 +294,20 @@ impl LinkSet {
     }
 
     /// Keeps what linked machine `peer` reported at `now` that this one may
-    /// do there: `None` for a grant this rho cannot read.
+    /// do there, `None` for a grant this rho cannot read, and whether it
+    /// accepts this one's vouches, `None` when it did not say.
     pub(crate) fn reported(
         &mut self,
         peer: &DaemonId,
         may_there: Option<LinkGrant>,
+        vouch_accepted: Option<bool>,
         now: u64,
     ) -> Result<(), NotLinked> {
         let index = self.finished_position(peer.as_str())?;
         let link = &mut self.links[index];
         link.may_there = may_there;
         link.may_there_at = Some(now);
+        link.vouch_accepted = vouch_accepted;
         Ok(())
     }
 
@@ -369,6 +376,7 @@ impl LinkSet {
             may_here: LinkGrant::default(),
             may_there: None,
             may_there_at: None,
+            vouch_accepted: None,
             linked_at: now,
         });
         self.links.push(record.clone());
@@ -405,6 +413,7 @@ impl LinkRecord {
         .with_url(self.url.clone())
         .with_may_there(self.may_there.clone())
         .with_may_there_reported_at(self.may_there_at)
+        .with_vouch_accepted(self.vouch_accepted)
     }
 }
 

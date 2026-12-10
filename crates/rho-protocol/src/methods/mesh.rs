@@ -250,6 +250,12 @@ pub struct MeshListResponse {
     pub url: Option<String>,
     /// Every machine linked with this one, by [`LinkedMachine::name`].
     pub machines: Vec<LinkedMachine>,
+    /// Whether this machine accepts devices vouched for by the machines
+    /// linked with it ([`super::MESH_ACCEPT_VOUCHED`]). Absent from a
+    /// daemon that does not take vouches
+    /// ([`super::DaemonFeature::JoinOnce`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch_accepted: Option<bool>,
 }
 
 impl MeshListResponse {
@@ -260,12 +266,21 @@ impl MeshListResponse {
             this_machine,
             url: None,
             machines,
+            vouch_accepted: None,
         }
     }
 
     /// The list, whose machine listens at `url`, if it does.
     pub fn with_url(self, url: Option<String>) -> Self {
         Self { url, ..self }
+    }
+
+    /// The list, whose machine accepts vouched devices, or not.
+    pub fn with_vouch_accepted(self, accepted: bool) -> Self {
+        Self {
+            vouch_accepted: Some(accepted),
+            ..self
+        }
     }
 }
 
@@ -313,6 +328,12 @@ pub struct LinkedMachine {
     /// address on neither, or before they connected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<LinkPath>,
+    /// Whether it accepts a device this machine vouches for
+    /// ([`super::DEVICE_VOUCH`]), as it last reported: its setting is on and
+    /// it lets this machine do all a new link may. Absent until it has
+    /// reported, as a machine whose rho does not take vouches never does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch_accepted: Option<bool>,
 }
 
 impl LinkedMachine {
@@ -337,6 +358,16 @@ impl LinkedMachine {
             opened_by: None,
             last_seen: None,
             path: None,
+            vouch_accepted: None,
+        }
+    }
+
+    /// The machine, which last reported whether it accepts a device this
+    /// one vouches for, if it has.
+    pub fn with_vouch_accepted(self, accepted: Option<bool>) -> Self {
+        Self {
+            vouch_accepted: accepted,
+            ..self
         }
     }
 

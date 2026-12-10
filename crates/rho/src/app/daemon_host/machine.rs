@@ -92,7 +92,7 @@ pub(super) struct Machine {
 impl Machine {
     /// The machine, whose `rho/device/push/reload` turns `push` on and off.
     pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
-        self.devices = Devices::new(push);
+        self.devices.push_with(push);
         self
     }
 
@@ -104,6 +104,7 @@ impl Machine {
         sessions: std::sync::Arc<super::sessions::Sessions>,
     ) -> Self {
         self.mesh = Mesh::of(this_machine, sessions);
+        self.devices.vouch_over(self.mesh.links().cloned());
         self
     }
 

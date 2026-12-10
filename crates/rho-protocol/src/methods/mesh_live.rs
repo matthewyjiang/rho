@@ -93,6 +93,11 @@ pub struct MeshGrantReportParams {
     /// ([`LinkGrant::from_value_strictly`]).
     #[schemars(with = "LinkGrant")]
     pub grant: Value,
+    /// Whether the caller accepts a device this machine vouches for, which
+    /// this one shows as [`super::LinkedMachine::vouch_accepted`]. Absent
+    /// from a caller whose rho does not take vouches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch_accepted: Option<bool>,
 }
 
 impl MeshGrantReportParams {
@@ -100,6 +105,16 @@ impl MeshGrantReportParams {
     pub fn new(grant: &LinkGrant) -> Self {
         Self {
             grant: serde_json::to_value(grant).expect("a grant encodes"),
+            vouch_accepted: None,
+        }
+    }
+
+    /// The report, saying whether the caller accepts a device the other
+    /// machine vouches for.
+    pub fn with_vouch_accepted(self, accepted: bool) -> Self {
+        Self {
+            vouch_accepted: Some(accepted),
+            ..self
         }
     }
 }

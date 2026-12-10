@@ -394,6 +394,12 @@ error_codes! {
         /// a client newer than the daemon, what restarting the daemon would
         /// cost and what the connection still serves.
         VersionMismatch = -32001 => crate::VersionRefusal,
+        /// A vouch for a device ([`crate::DEVICE_VOUCH`], or
+        /// [`crate::MESH_DEVICE_MINT`] on the machine vouched to) made no
+        /// pairing. `data` is a [`crate::VouchRefusal`] saying why, and so
+        /// what a person does: pair directly on that machine, update rho
+        /// there, or wait until it is online. No pairing was handed out.
+        VouchRefused = -32074 => crate::VouchRefusal,
     }
 }
 

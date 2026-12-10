@@ -11,7 +11,8 @@
 //! How a turn of a session here tells a session there how it ended: the
 //! notices this machine owes each machine (`outbox.rs`), those it was told
 //! (`received.rs`), and the turns there its sessions still expect to hear
-//! of (`expected.rs`).
+//! of (`expected.rs`). Whether this machine accepts a device a linked
+//! machine vouches for (`vouch.rs`).
 
 pub(crate) mod addressed;
 pub(crate) mod children;
@@ -29,3 +30,4 @@ pub(crate) mod routes;
 mod state_file;
 pub(super) mod store;
 pub(crate) mod supervisor;
+pub(crate) mod vouch;

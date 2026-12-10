@@ -4642,6 +4642,11 @@
           "type": "string"
         },
         {
+          "const": "join_once",
+          "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. A machine asks a linked\nmachine to mint only once that machine's link hello names this; an\nearlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -5163,6 +5168,17 @@
     "Device": {
       "description": "One device paired with the bridge, which its token stands for, or a\nmachine linked with this one ([`DeviceKind::Peer`]). Every app controls\nthe daemon fully, so any may revoke any other; a linked machine controls\nonly sessions, and unlinking it ([`super::MESH_UNLINK`]) removes it.\nProtocol minors may add optional fields.",
       "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceClientId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The id the client sent when it redeemed its code\n([`crate::PairRequest::client_id`]), which is the same on each\nmachine it paired with. Absent for a device whose client sends none,\nor paired before this daemon kept it."
+        },
         "connected": {
           "description": "The device has a connection to the daemon open through the bridge\nright now.",
           "type": "boolean"
@@ -5217,6 +5233,17 @@
             }
           ],
           "description": "The device is registered for push notifications\n([`DEVICE_PUSH_REGISTER`]), in this environment."
+        },
+        "vouched_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The linked machine that vouched for the device here\n([`super::DEVICE_VOUCH`]), by its daemon's id; absent for one a\nperson paired here directly."
         }
       },
       "required": [
@@ -5224,6 +5251,10 @@
         "connected"
       ],
       "type": "object"
+    },
+    "DeviceClientId": {
+      "description": "A stable id a client makes once, at random, and sends each time it\nredeems a pairing code ([`crate::PairRequest::client_id`]), so each\nmachine it pairs with can tell it is the same client. An identifier,\nnot a secret: 1 to 64 ASCII letters, digits, `-` or `_`, as long as a\ndevice's token name may be; a UUID fits.",
+      "type": "string"
     },
     "DeviceKind": {
       "anyOf": [
@@ -5405,6 +5436,24 @@
       },
       "required": [
         "revoked"
+      ],
+      "type": "object"
+    },
+    "DeviceVouchParams": {
+      "description": "Params of [`DEVICE_VOUCH`].",
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/DeviceClientId",
+          "description": "The client's id, which it sent when it redeemed its code here: the\ndevice vouched for. It must have been paired with this machine\ndirectly, by a person, not vouched for to it."
+        },
+        "machine": {
+          "description": "The linked machine to pair with, by [`super::LinkedMachine::name`]\nor its daemon's id. One not linked is\n[`crate::ErrorCode::MachineNotLinked`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "client_id"
       ],
       "type": "object"
     },
@@ -9691,6 +9740,13 @@
             "string",
             "null"
           ]
+        },
+        "vouch_accepted": {
+          "description": "Whether it accepts a device this machine vouches for\n([`super::DEVICE_VOUCH`]), as it last reported: its setting is on and\nit lets this machine do all a new link may. Absent until it has\nreported, as a machine whose rho does not take vouches never does.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -11339,6 +11395,32 @@
       ],
       "description": "How a session reaches a server, as its configuration says."
     },
+    "MeshAcceptVouchedParams": {
+      "description": "Params of [`MESH_ACCEPT_VOUCHED`].",
+      "properties": {
+        "accept": {
+          "description": "Whether this machine accepts devices the machines linked with it\nvouch for, from now on.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accept"
+      ],
+      "type": "object"
+    },
+    "MeshAcceptVouchedResponse": {
+      "description": "Result of [`MESH_ACCEPT_VOUCHED`]. Protocol minors may add optional\nfields.",
+      "properties": {
+        "accept": {
+          "description": "Whether this machine accepts vouched devices now, as\n[`super::MeshListResponse::vouch_accepted`] lists it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accept"
+      ],
+      "type": "object"
+    },
     "MeshAwayParams": {
       "description": "Params of [`MESH_AWAY`].",
       "properties": {
@@ -11353,6 +11435,24 @@
     },
     "MeshAwayResponse": {
       "description": "Result of [`MESH_AWAY`]. Protocol minors may add optional fields.",
+      "type": "object"
+    },
+    "MeshDeviceMintParams": {
+      "description": "Params of [`MESH_DEVICE_MINT`].",
+      "properties": {
+        "client_id": {
+          "$ref": "#/$defs/DeviceClientId",
+          "description": "The client vouched for, which must send this id when it redeems the\ncode."
+        },
+        "label": {
+          "description": "What the vouching machine calls the device, for this machine's log.\nThe device names itself when it redeems the code.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "client_id",
+        "label"
+      ],
       "type": "object"
     },
     "MeshGrantGetParams": {
@@ -11374,6 +11474,13 @@
         "grant": {
           "$ref": "#/$defs/LinkGrant",
           "description": "What the caller lets this machine do there, a [`LinkGrant`]. One\nwith a field this daemon does not know, as a newer rho's narrowing\nfield, is kept as not reported, never as the wider grant without it\n([`LinkGrant::from_value_strictly`])."
+        },
+        "vouch_accepted": {
+          "description": "Whether the caller accepts a device this machine vouches for, which\nthis one shows as [`super::LinkedMachine::vouch_accepted`]. Absent\nfrom a caller whose rho does not take vouches.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -11530,6 +11637,13 @@
           "description": "Where other machines reach this one's bridge, as its setup recorded\nit, whether or not the bridge runs now. Absent while none is set up\n([`MESH_LISTEN`] sets one up).",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "vouch_accepted": {
+          "description": "Whether this machine accepts devices vouched for by the machines\nlinked with it ([`super::MESH_ACCEPT_VOUCHED`]). Absent from a\ndaemon that does not take vouches\n([`super::DaemonFeature::JoinOnce`]).",
+          "type": [
+            "boolean",
             "null"
           ]
         }
@@ -23933,6 +24047,161 @@
       ],
       "type": "object"
     },
+    "VouchRefusal": {
+      "anyOf": [
+        {
+          "description": "The machine accepts no vouched device: a person there turned that\noff ([`MESH_ACCEPT_VOUCHED`]).",
+          "properties": {
+            "kind": {
+              "const": "not_accepted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The machine lets the vouching machine do less than a new link may,\nso a device it vouches for would get more there than its agents.",
+          "properties": {
+            "kind": {
+              "const": "grant_lowered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No device paired with the vouching machine sent that client id: it\nwas paired by a client that sends none, or revoked since.",
+          "properties": {
+            "kind": {
+              "const": "unknown_client",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The device was itself vouched for to the vouching machine, by\n`vouched_by`; only a machine a person paired it with vouches for\nit, so vouches never chain.",
+          "properties": {
+            "kind": {
+              "const": "vouched_device",
+              "type": "string"
+            },
+            "vouched_by": {
+              "$ref": "#/$defs/DaemonId"
+            }
+          },
+          "required": [
+            "kind",
+            "vouched_by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "[`MESH_DEVICE_MINT`] came from a connection other than a linked\nmachine's own, which mints nothing.",
+          "properties": {
+            "kind": {
+              "const": "not_a_link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The machine's rho does not take vouches: it names no\n[`super::DaemonFeature::JoinOnce`].",
+          "properties": {
+            "kind": {
+              "const": "needs_update",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The two machines are not connected now, as `state` says.",
+          "properties": {
+            "kind": {
+              "const": "unavailable",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/LinkState"
+            }
+          },
+          "required": [
+            "kind",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The machine did not answer within 10 seconds.",
+          "properties": {
+            "kind": {
+              "const": "no_answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a vouch made no pairing: the `data` of\n[`crate::ErrorCode::VouchRefused`]. A client tells a person to pair\ndirectly on the machine for [`Self::NotAccepted`] and\n[`Self::GrantLowered`], to update rho there for [`Self::NeedsUpdate`],\nand asks again once it is online for [`Self::Unavailable`] and\n[`Self::NoAnswer`]. Protocol minors may add reasons."
+    },
+    "VouchedPairing": {
+      "description": "Result of [`DEVICE_VOUCH`] and [`MESH_DEVICE_MINT`]: a pairing with the\nmachine vouched to. Protocol minors may add optional fields. `Debug`\nleaves the pairing string out, as it carries the code.",
+      "properties": {
+        "expires_at": {
+          "description": "Unix time, in seconds, after which the code is no longer good,\n[`super::PAIRING_CODE_TTL_SECS`] after it was minted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The machine that minted it, which the client keeps it as."
+        },
+        "pairing": {
+          "description": "The machine's version-2 pairing string for a device, `rho_pair_2_…`,\nas its own [`super::DEVICE_PAIR`] answers one: its bridge's address,\nthe one-time code and its name. The client redeems it there itself;\nit is a secret until then.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pairing",
+        "expires_at",
+        "machine"
+      ],
+      "type": "object"
+    },
     "WorktreePruneParams": {
       "description": "Params of [`WORKTREE_PRUNE`].",
       "properties": {
@@ -24359,6 +24628,12 @@
         "$ref": "#/$defs/VersionRefusal"
       },
       "name": "VersionMismatch"
+    },
+    "-32074": {
+      "data": {
+        "$ref": "#/$defs/VouchRefusal"
+      },
+      "name": "VouchRefused"
     }
   },
   "methods": {
@@ -24674,6 +24949,14 @@
         "$ref": "#/$defs/DeviceRevokeResponse"
       }
     },
+    "rho/device/vouch": {
+      "params": {
+        "$ref": "#/$defs/DeviceVouchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/VouchedPairing"
+      }
+    },
     "rho/forge/fetch": {
       "params": {
         "$ref": "#/$defs/ForgeFetchParams"
@@ -24938,12 +25221,28 @@
         "$ref": "#/$defs/McpSecretSetResponse"
       }
     },
+    "rho/mesh/accept_vouched": {
+      "params": {
+        "$ref": "#/$defs/MeshAcceptVouchedParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshAcceptVouchedResponse"
+      }
+    },
     "rho/mesh/away": {
       "params": {
         "$ref": "#/$defs/MeshAwayParams"
       },
       "result": {
         "$ref": "#/$defs/MeshAwayResponse"
+      }
+    },
+    "rho/mesh/device/mint": {
+      "params": {
+        "$ref": "#/$defs/MeshDeviceMintParams"
+      },
+      "result": {
+        "$ref": "#/$defs/VouchedPairing"
       }
     },
     "rho/mesh/grant/get": {

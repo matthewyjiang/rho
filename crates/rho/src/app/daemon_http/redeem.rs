@@ -14,22 +14,28 @@
 //! the [`RefusalLog`] allows. The answer carries the token, so it is marked
 //! `Cache-Control: no-store` and never logged.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, path::Path, sync::Arc};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{header, Method, Request, Response, StatusCode};
-use rho_protocol::{PairRequest, PairResponse, PairingCode};
+use rho_protocol::{DeviceClientId, PairRequest, PairResponse, PairingCode};
 use serde::de::DeserializeOwned;
 use tokio::sync::Semaphore;
 
 use super::{
+    device_origins::{DeviceOrigins, Origin},
     pairing_codes::{CodeRefused, DeviceName, PairingCodeSet},
     refusals::RefusalLog,
     server::{refusal, Body},
     tokens::{unix_now, DaemonTokenSet},
 };
-use crate::app::{http_guard::NAME_MAX, http_upgrade::InFlight, mcp_server::token_store::Accounts};
+use crate::app::{
+    http_guard::{sha256_hex, NAME_MAX},
+    http_upgrade::InFlight,
+    mcp_server::token_store::Accounts,
+    mesh::{store::LinkSet, vouch as vouch_setting},
+};
 
 /// The path a device redeems its code at, beside [`super::server::ENDPOINT`].
 pub(super) const PAIR_ENDPOINT: &str = "/pair";
@@ -61,8 +67,27 @@ const FALLBACK_NAME: &str = "device";
 enum RedeemRefused {
     /// The code is not one to redeem now.
     Code(CodeRefused),
+    /// The code was minted for a vouched device this redeem may not pair.
+    Vouch(VouchNotTaken),
     /// Reading or saving the codes or the tokens failed.
     Failed(anyhow::Error),
+}
+
+/// Why a code minted for a vouched device pairs none: the code is spent
+/// either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+enum VouchNotTaken {
+    /// It was vouched for one client, and another presented it, or one
+    /// that sent no id.
+    #[error(
+        "a linked machine vouched for another client with this code; ask it to vouch for this one"
+    )]
+    ForAnotherClient,
+    /// Since it was minted, this machine stopped taking the vouching
+    /// machine's vouches: its setting is off, its grant to that machine
+    /// lowered, or the two unlinked.
+    #[error("this machine no longer takes devices that linked machine vouches for; pair the device directly here")]
+    Withdrawn,
 }
 
 /// What the requests served without a device's token share (`POST /pair`,
@@ -83,24 +108,80 @@ pub(super) struct Redeemer {
     failures: RefusalLog,
 }
 
+/// What a device sends with its code: what it calls itself, what it runs,
+/// and its client's id.
+struct Pairing {
+    device_name: String,
+    platform: Option<String>,
+    client_id: Option<DeviceClientId>,
+}
+
 /// Takes `code` from the codes in `accounts` at `now`, saving them only
-/// when that changed them, then gives the device it pairs a token: what
-/// each `POST /pair` runs, off the async workers, holding its permit and
-/// its call.
+/// when that changed them, then gives the device `pairing` describes a
+/// token, and records where it came from: what each `POST /pair` runs, off
+/// the async workers, holding its permit and its call.
+///
+/// A code a linked machine vouched for pairs only the client it was
+/// vouched for, and only while the daemon whose state is in `state_dir`
+/// still takes that machine's vouches, as when it minted the code; its
+/// device is recorded as vouched for by that machine.
 fn redeem(
     accounts: &Accounts,
+    state_dir: &Path,
     code: &PairingCode,
-    device_name: &str,
-    platform: Option<String>,
+    pairing: Pairing,
     now: u64,
 ) -> Result<PairResponse, RedeemRefused> {
     let name = accounts
         .update(|codes: &mut PairingCodeSet| Ok(codes.take(code, now)))
         .map_err(RedeemRefused::Failed)?
         .map_err(RedeemRefused::Code)?;
-    accounts
-        .update(|tokens: &mut DaemonTokenSet| pair_device(tokens, name, device_name, platform))
-        .map_err(RedeemRefused::Failed)
+    let vouch = accounts
+        .update(|origins: &mut DeviceOrigins| Ok(origins.take_vouch(code, now)))
+        .map_err(RedeemRefused::Failed)?;
+    let origin = match (vouch, pairing.client_id) {
+        (Some(vouch), sent) if sent.as_ref() != Some(&vouch.client_id) => {
+            return Err(RedeemRefused::Vouch(VouchNotTaken::ForAnotherClient));
+        }
+        (Some(vouch), _) => {
+            let links: LinkSet = accounts.load().map_err(RedeemRefused::Failed)?;
+            let still = links.find(vouch.vouched_by.as_str()).is_ok_and(|link| {
+                vouch_setting::admits(vouch_setting::accepted(state_dir), &link.may_here).is_ok()
+            });
+            if !still {
+                return Err(RedeemRefused::Vouch(VouchNotTaken::Withdrawn));
+            }
+            Some(Origin::from(vouch))
+        }
+        (None, sent) => sent.map(Origin::direct),
+    };
+    let paired = accounts
+        .update(|tokens: &mut DaemonTokenSet| {
+            pair_device(tokens, name, &pairing.device_name, pairing.platform)
+        })
+        .map_err(RedeemRefused::Failed)?;
+    if let Some(origin) = origin {
+        // The device is paired whatever follows: one whose origin is not
+        // kept is listed without it, and vouches for no other machine.
+        let recorded = accounts.update(|origins: &mut DeviceOrigins| {
+            let tokens: DaemonTokenSet = accounts.load()?;
+            origins.record(
+                &tokens,
+                &paired.name,
+                sha256_hex(&paired.token),
+                origin,
+                now,
+            );
+            Ok(())
+        });
+        if let Err(error) = recorded {
+            eprintln!(
+                "rho daemon serve: paired device {:?} without keeping where it came from: {error:#}",
+                paired.name
+            );
+        }
+    }
+    Ok(paired)
 }
 
 /// Mints the token of the device a code pairs, as `rho daemon token rotate`
@@ -219,7 +300,7 @@ impl Redeemer {
             .read_json(
                 request,
                 peer,
-                "the pairing is not {code, device_name, platform}",
+                "the pairing is not {code, device_name, platform, client_id}",
             )
             .await
         {
@@ -239,11 +320,16 @@ impl Redeemer {
         let platform = platform(pair.platform.as_deref());
         let device_name = pair.device_name;
         let redeemed = tokio::task::spawn_blocking({
-            let (accounts, device_name, platform) =
-                (self.accounts.clone(), device_name.clone(), platform.clone());
+            let accounts = self.accounts.clone();
+            let state_dir = self.state_dir.clone();
+            let pairing = Pairing {
+                device_name: device_name.clone(),
+                platform: platform.clone(),
+                client_id: pair.client_id,
+            };
             move || {
                 let _held = held;
-                redeem(&accounts, &code, &device_name, platform, unix_now())
+                redeem(&accounts, &state_dir, &code, pairing, unix_now())
             }
         })
         .await
@@ -257,6 +343,11 @@ impl Redeemer {
                 json_answer(&paired)
             }
             Err(RedeemRefused::Code(why)) => self.code_refused(peer, why),
+            Err(RedeemRefused::Vouch(why)) => {
+                let reason = why.to_string();
+                self.refused(peer, &reason);
+                no_store(refusal(StatusCode::FORBIDDEN, &reason))
+            }
             Err(RedeemRefused::Failed(error)) => self.failed(peer, "pair a device", &error),
         }
     }

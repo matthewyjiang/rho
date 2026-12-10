@@ -1,0 +1,301 @@
+//! Vouching for a device (`docs/mesh.md`, "Vouching for a device"), both
+//! sides of it.
+//!
+//! On the machine a device paired with, `rho/device/vouch` ([`vouch`]):
+//! the device must have been paired here directly, by a person, never
+//! vouched for to this machine, so vouches never chain. The linked machine
+//! must be connected and take vouches ([`DaemonFeature::JoinOnce`]). It is
+//! then asked over the live link for a code, which is handed to the client
+//! as that machine's pairing string; its token never passes through here.
+//!
+//! On the machine vouched to, `rho/mesh/device/mint`
+//! ([`Mesh::mint_vouched`]): only a linked machine's own connection asks,
+//! and only as this machine's setting and its grant to that machine allow
+//! ([`vouch_setting::admits`]). The code minted is an ordinary device's, which the
+//! client redeems at this machine's bridge, recorded as vouched for by the
+//! asking machine. This machine passes no vouch on.
+//!
+//! Each refusal is [`ErrorCode::VouchRefused`], whose data says why, worded
+//! here for the person the client shows it to.
+
+use rho_protocol::{
+    methods::MeshDeviceMint, Caller, ClientError, DaemonFeature, DeviceVouchParams, ErrorCode,
+    LinkState, MeshAcceptVouchedParams, MeshAcceptVouchedResponse, MeshDeviceMintParams, RpcError,
+    VouchRefusal, VouchedPairing,
+};
+
+use super::{load_links, not_linked, Mesh};
+use crate::app::{
+    daemon_host::{
+        auth::off_workers,
+        bridge_calls::{log_call, log_failure, mint_code, open_bridge_store},
+        mcp_secrets::store_error,
+    },
+    daemon_http::{
+        device_origins::{DeviceOrigins, NotDirect, Vouch},
+        device_pair::Minting,
+    },
+    mcp_server::token_store,
+    mesh::{
+        store::NotLinked,
+        supervisor::{self, LinkUnavailable, Links, TELL_TIMEOUT},
+        vouch as vouch_setting,
+    },
+};
+
+impl Mesh {
+    /// Answers `rho/mesh/device/mint` for `caller`, which must be a linked
+    /// machine's own connection.
+    pub(super) async fn mint_vouched(
+        &self,
+        caller: Caller,
+        params: MeshDeviceMintParams,
+    ) -> Result<VouchedPairing, RpcError> {
+        let Some(peer) = caller.bridge_peer().cloned() else {
+            return log_failure(
+                &caller,
+                "mint a code for a vouched device",
+                Err(refused(VouchRefusal::NotALink, "this machine")),
+            );
+        };
+        let this = self.this_machine()?.clone();
+        let MeshDeviceMintParams {
+            client_id, label, ..
+        } = params;
+        let vouched_by = peer.id.clone();
+        let minted = off_workers(move || {
+            let identity = this.identity();
+            let links = load_links()?;
+            let link = links.find(vouched_by.as_str()).map_err(not_linked)?;
+            vouch_setting::admits(vouch_setting::accepted(this.state_dir()), &link.may_here)
+                .map_err(|why| refused(why, &identity.name))?;
+            let paired = mint_code(Minting::Vouched(Vouch {
+                client_id,
+                vouched_by,
+            }))?;
+            Ok(VouchedPairing::new(
+                paired.pairing.to_string(),
+                paired.expires_at,
+                identity,
+            ))
+        })
+        .await?;
+        let minted = log_failure(&caller, "mint a code for a vouched device", minted)?;
+        tracing::info!(
+            machine = %peer.name,
+            daemon = %peer.id,
+            device = ?label,
+            "minted a pairing code for a device a linked machine vouched for"
+        );
+        Ok(minted)
+    }
+
+    /// Answers `rho/mesh/accept_vouched`, telling each linked machine at
+    /// once whether this one takes its vouches now.
+    pub(super) async fn set_accept_vouched(
+        &self,
+        caller: Caller,
+        params: MeshAcceptVouchedParams,
+    ) -> Result<MeshAcceptVouchedResponse, RpcError> {
+        let state_dir = self.this_machine()?.state_dir().to_path_buf();
+        let accept = params.accept;
+        let set = off_workers(move || {
+            vouch_setting::set_accepted(&state_dir, accept)
+                .map_err(|error| RpcError::new(ErrorCode::InternalError, format!("{error:#}")))
+        })
+        .await?;
+        log_failure(
+            &caller,
+            "change whether this machine accepts vouched devices",
+            set,
+        )?;
+        log_call(
+            &caller,
+            if accept {
+                "turned on accepting devices vouched for by linked machines"
+            } else {
+                "turned off accepting devices vouched for by linked machines"
+            },
+        );
+        if let Some(links) = self.links() {
+            links.refresh();
+        }
+        Ok(MeshAcceptVouchedResponse::new(accept))
+    }
+}
+
+/// Answers `rho/device/vouch` for `caller` through `links`, the links this
+/// daemon keeps up, if it keeps any.
+pub(in crate::app::daemon_host) async fn vouch(
+    links: Option<&Links>,
+    caller: &Caller,
+    params: DeviceVouchParams,
+) -> Result<VouchedPairing, RpcError> {
+    let links = links.ok_or_else(|| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            "this daemon keeps no links to vouch over",
+        )
+    })?;
+    let vouched = log_failure(
+        caller,
+        "vouch for a device",
+        vouch_over(links, params).await,
+    )?;
+    tracing::info!(
+        connection = ?caller.connection,
+        client = ?caller.client.name,
+        by_device = ?caller.bridge_device(),
+        device = %vouched.device,
+        machine = %vouched.pairing.machine.name,
+        daemon = %vouched.pairing.machine.id,
+        "vouched for a device to a linked machine"
+    );
+    Ok(vouched.pairing)
+}
+
+/// What a vouch handed out: the far machine's pairing, for the device
+/// paired here directly as `device`.
+struct Vouched {
+    device: String,
+    pairing: VouchedPairing,
+}
+
+/// Vouches over `links` as `params` asks: the device must have paired here
+/// directly, and the machine must be connected, take vouches, and mint.
+async fn vouch_over(links: &Links, params: DeviceVouchParams) -> Result<Vouched, RpcError> {
+    let DeviceVouchParams {
+        machine, client_id, ..
+    } = params;
+    let peer = match links.lookup(&machine) {
+        Ok(Some(peer)) => peer,
+        Ok(None) => return Err(not_linked(NotLinked(machine))),
+        // The links are not read yet, as when the daemon just started.
+        Err(_) => {
+            let state = LinkState::Connecting;
+            return Err(refused(VouchRefusal::Unavailable { state }, &machine));
+        }
+    };
+    let vouching = client_id.clone();
+    let device = off_workers(move || {
+        let store = open_bridge_store("the daemon cannot tell which devices paired with it")?;
+        let tokens = token_store::load(store.as_ref()).map_err(store_error)?;
+        let origins: DeviceOrigins = token_store::load(store.as_ref()).map_err(store_error)?;
+        Ok::<_, RpcError>(origins.direct(&tokens, &vouching))
+    })
+    .await??
+    .map_err(|not| match not {
+        NotDirect::Unknown => refused(VouchRefusal::UnknownClient, &peer.name),
+        NotDirect::Vouched(vouched_by) => {
+            let by = links
+                .find(vouched_by.as_str())
+                .map_or_else(|| vouched_by.to_string(), |by| by.name);
+            let error = refused(VouchRefusal::VouchedDevice { vouched_by }, &peer.name);
+            RpcError {
+                message: format!(
+                    "the device was vouched for to this machine by {by}, so this machine doesn't vouch for it; pair directly on {}",
+                    peer.name
+                ),
+                ..error
+            }
+        }
+    })?;
+    let unavailable = || {
+        let state = links.view(&peer.id).state;
+        refused(VouchRefusal::Unavailable { state }, &peer.name)
+    };
+    let link = match links.link(&peer.id) {
+        Ok(link) => link,
+        Err(LinkUnavailable::NotLinked(_)) => return Err(not_linked(NotLinked(machine))),
+        Err(_) => return Err(unavailable()),
+    };
+    if !link
+        .client
+        .daemon_features()
+        .contains(&DaemonFeature::JoinOnce)
+    {
+        return Err(refused(VouchRefusal::NeedsUpdate, &peer.name));
+    }
+    let asked = MeshDeviceMintParams::new(client_id, &device);
+    let pairing = match supervisor::ask::<MeshDeviceMint>(&link.client, &asked).await {
+        None => Err(refused(VouchRefusal::NoAnswer, &peer.name)),
+        Some(Ok(pairing)) if pairing.machine.id == peer.id => Ok(pairing),
+        Some(Ok(pairing)) => Err(RpcError::new(
+            ErrorCode::InternalError,
+            format!(
+                "{} answered as another machine, {} ({}); nothing was paired",
+                peer.name, pairing.machine.name, pairing.machine.id
+            ),
+        )),
+        Some(Err(ClientError::Rpc { error, .. })) => Err(far_refusal(error, &peer.name)),
+        Some(Err(_)) => Err(unavailable()),
+    }?;
+    Ok(Vouched { device, pairing })
+}
+
+/// What linked machine `machine` refusing a mint with `error` tells the
+/// client: its refusal, worded here when this rho knows the reason, or
+/// update rho there when it does not know the call.
+fn far_refusal(error: RpcError, machine: &str) -> RpcError {
+    match VouchRefusal::of(&error) {
+        // A reason a later rho there gives keeps its own words.
+        Some(VouchRefusal::Unknown) | None => {}
+        Some(why) => return refused(why, machine),
+    }
+    match error.error_code() {
+        Some(ErrorCode::NotForLinkedMachines | ErrorCode::MethodNotFound) => {
+            refused(VouchRefusal::NeedsUpdate, machine)
+        }
+        _ => RpcError {
+            message: format!("{machine}: {}", error.message),
+            ..error
+        },
+    }
+}
+
+/// [`ErrorCode::VouchRefused`] for `why`, about vouching to `machine`,
+/// saying what a person does about it.
+fn refused(why: VouchRefusal, machine: &str) -> RpcError {
+    let message = match &why {
+        VouchRefusal::NotAccepted => format!(
+            "{machine} doesn't accept devices vouched for by linked machines; pair directly on {machine}"
+        ),
+        VouchRefusal::GrantLowered => format!(
+            "{machine} lets this machine do less than a new link may, so it takes no device this machine vouches for; pair directly on {machine}"
+        ),
+        VouchRefusal::UnknownClient => "no device paired with this machine sent that client id; pair it here first, with a client that sends one".to_owned(),
+        VouchRefusal::VouchedDevice { vouched_by } => format!(
+            "the device was vouched for to this machine by machine {vouched_by}, so this machine doesn't vouch for it; pair directly on {machine}"
+        ),
+        VouchRefusal::NotALink => format!(
+            "only a linked machine's own connection asks {machine} to mint a code for a device it vouches for"
+        ),
+        VouchRefusal::NeedsUpdate => format!(
+            "{machine}'s rho doesn't take vouched devices; update rho on {machine}"
+        ),
+        VouchRefusal::Unavailable { state } => match state {
+            LinkState::Asleep { .. } => format!("{machine} is asleep; ask again once it wakes"),
+            LinkState::NeedsUpdate { .. } => format!(
+                "{machine}'s rho can't keep a link with this machine; update rho on {machine}"
+            ),
+            LinkState::Unlinked { .. } => {
+                format!("{machine} unlinked this machine; pair directly on {machine}")
+            }
+            _ => format!("{machine} is not connected now; ask again once it is online"),
+        },
+        VouchRefusal::NoAnswer => format!(
+            "{machine} did not answer within {} seconds; ask again once it is online",
+            TELL_TIMEOUT.as_secs()
+        ),
+        _ => format!("{machine} refused the vouch"),
+    };
+    let error = RpcError::new(ErrorCode::VouchRefused, message);
+    match serde_json::to_value(&why) {
+        Ok(data) => error.with_data(data),
+        Err(_) => error,
+    }
+}
+
+#[cfg(test)]
+#[path = "vouch_tests.rs"]
+mod tests;

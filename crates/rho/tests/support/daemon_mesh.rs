@@ -342,14 +342,16 @@ impl Drop for Relay {
     }
 }
 
-/// `machine`, but for what comes and goes as the two connect, and when the
-/// other side last reported its grant: the link as both sides keep it.
+/// `machine`, but for what comes and goes as the two connect, and what the
+/// other side's grant report brings, when and whether it takes this one's
+/// vouches: the link as both sides keep it.
 pub(super) fn at_rest(mut machine: LinkedMachine) -> LinkedMachine {
     machine.state = LinkState::Connecting;
     machine.opened_by = None;
     machine.last_seen = None;
     machine.path = None;
     machine.may_there_reported_at = None;
+    machine.vouch_accepted = None;
     machine
 }
 
