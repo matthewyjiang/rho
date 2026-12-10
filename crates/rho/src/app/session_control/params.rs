@@ -336,7 +336,8 @@ pub(crate) struct NewParams {
     /// Options the agent of a session on another runtime than rho's opens
     /// it with, by the id of a select option it offers, such as Devin's
     /// `{"platform": "macos"}`; one left out keeps the agent's default.
-    /// `rho/runtime/list` lists them once a session showed them.
+    /// `rho/runtime/list` lists the ones a person chooses once a session
+    /// showed them; any the agent offers may be set here.
     #[serde(default)]
     pub(crate) options: BTreeMap<String, String>,
     /// Work in a new git worktree of the workspace's repository, on a new

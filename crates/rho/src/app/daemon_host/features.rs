@@ -31,6 +31,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::McpStatus,
         DaemonFeature::Mesh,
         DaemonFeature::MessageOrigins,
+        DaemonFeature::PersonRuntimeOptions,
         DaemonFeature::PromptRetries,
         DaemonFeature::ReplayWindows,
         DaemonFeature::RuntimeOptions,

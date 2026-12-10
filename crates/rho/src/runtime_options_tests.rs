@@ -3,7 +3,7 @@ use agent_client_protocol::v1::schema::{
 };
 use pretty_assertions::assert_eq;
 
-use super::{check, RuntimeOptionError, RuntimeOptions};
+use super::{check, person_options, RuntimeOptionError, RuntimeOptions};
 use crate::agent::AgentRuntime;
 
 fn select(id: &str, current: &str, values: &[&str]) -> SessionConfigOption {
@@ -122,4 +122,45 @@ fn runtime_options_are_checked_against_what_the_agent_offers() {
             "{case}"
         );
     }
+}
+
+// Covers: which offered options the runtime list shows a person: every
+// settable one for Claude Code and Antigravity, only `platform` for Devin,
+// so an option Devin adds later stays hidden, and none on rho's loop.
+// Owner: runtime options (the list `rho/runtime/list` serves).
+#[test]
+fn a_person_chooses_every_option_but_devins_hidden_ones() {
+    let offered = vec![
+        select("org_id", "org", &["org"]),
+        select("repos", "", &["", "a/b"]),
+        select("platform", "linux", &["linux", "macos"]),
+        select("added_later", "x", &["x"]),
+        select("model", "m", &["m"]),
+        select("devin_version", "d", &["d"]),
+    ];
+    let listed = |runtime| {
+        person_options(runtime, &offered)
+            .map(|option| option.id)
+            .collect::<Vec<_>>()
+    };
+    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    // Every settable option: all but the runtime's model.
+    let every = ids(&[
+        "org_id",
+        "repos",
+        "platform",
+        "added_later",
+        "devin_version",
+    ]);
+
+    assert_eq!(
+        [
+            AgentRuntime::Rho,
+            AgentRuntime::ClaudeCli,
+            AgentRuntime::Antigravity,
+            AgentRuntime::Devin,
+        ]
+        .map(listed),
+        [Vec::new(), every.clone(), every, ids(&["platform"])]
+    );
 }

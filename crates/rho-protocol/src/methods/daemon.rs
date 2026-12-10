@@ -500,8 +500,8 @@ pub enum DaemonFeature {
     /// It opens a session of another runtime than rho's with the options
     /// [`super::SessionNewQuery::runtime_options`] names, takes
     /// [`super::SessionChange::RuntimeOptions`], sends
-    /// [`super::SessionEvent::RuntimeOptions`], and lists the options each
-    /// runtime offers in [`super::RuntimeInfo::options`]. An earlier daemon
+    /// [`super::SessionEvent::RuntimeOptions`], and lists each runtime's
+    /// options in [`super::RuntimeInfo::options`]. An earlier daemon
     /// ignores the field, opening the session on the agent's defaults, so a
     /// client sends it only to a daemon that names this.
     ///
@@ -541,6 +541,19 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// and a linked machine tell one that does by this name until then.
     JoinOnce,
+    /// Its [`super::RuntimeInfo::options`] list only the options a person
+    /// chooses, such as Devin's `platform`; a session may still name the
+    /// agent's others in its runtime options. An earlier daemon lists every
+    /// option the agent offers, so a client shows the options as choices
+    /// only from a daemon that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the PersonRuntimeOptions feature gate; every daemon lists only the options a person chooses.
+    ///
+    /// A daemon of an earlier minor lists every option, so a client tells
+    /// one that lists only a person's by this name until then.
+    PersonRuntimeOptions,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

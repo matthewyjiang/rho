@@ -454,10 +454,11 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
 // Covers: a Devin session opens with the runtime options a person sets and
 // takes a change to them until its first turn starts; each turn starts
 // Devin on them, also after a daemon restart reopens the session, whose
-// clients see them on attach. Once its first turn started a change is
-// refused, typed, naming the option. The runtime list shows the options
-// Devin offered, without its model's; an option Devin does not offer is
-// then refused at open, naming the ones it does.
+// clients see them on attach, an option the runtime list leaves out
+// included. Once its first turn started a change is refused, typed, naming
+// the option. The runtime list shows only the option a person chooses,
+// `platform`; an option Devin does not offer is then refused at open,
+// naming every one it does.
 // Owner: daemon sessions' runtime options (sessions/new.rs, configure.rs,
 // acp_turns, the shared advertised-value check in acp_runtime).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -469,7 +470,12 @@ async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn()
     let session = open_on_devin(&sandbox, &client, &environment, &[("platform", "windows")])
         .await
         .expect("the session opens");
-    let before = set_options(&client, &session, &[("platform", "macos")]).await;
+    let before = set_options(
+        &client,
+        &session,
+        &[("persona_slug", "dana"), ("platform", "macos")],
+    )
+    .await;
     prompt(&client, &session, "First.", &environment).await;
     let first = settled_job(&sandbox, &client, &session).await.state;
     let after = set_options(&client, &session, &[("platform", "linux")]).await;
@@ -530,19 +536,15 @@ async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn()
                 Some(ErrorCode::EngineUnsupported),
                 "could not set `platform`: the session has already started, and Devin opened it with its options at its first turn".to_owned(),
             )),
-            Some(
-                ["org_id", "repos", "persona_slug", "platform"]
-                    .map(str::to_owned)
-                    .to_vec()
-            ),
+            Some(vec!["platform".to_owned()]),
             Err((
                 Some(ErrorCode::InvalidParams),
                 "Devin offers no option `platfrom`; it offers `org_id`, `repos`, `persona_slug`, `platform`".to_owned(),
             )),
             JobState::Completed,
-            vec![runtime_options(&[("platform", "macos")])],
-            vec![serde_json::json!("platform"); 2],
-            vec![serde_json::json!("macos"); 2],
+            vec![runtime_options(&[("persona_slug", "dana"), ("platform", "macos")])],
+            ["persona_slug", "platform", "persona_slug", "platform"].map(serde_json::Value::from).to_vec(),
+            ["dana", "macos", "dana", "macos"].map(serde_json::Value::from).to_vec(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
