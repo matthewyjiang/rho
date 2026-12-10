@@ -14,6 +14,7 @@ use crate::{
     server_codec::{decode_params, encode_result},
     server_control::ControlService as _,
     server_host::{Caller, HostCall, HostService as _},
+    server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
     server_sync::SyncCall,
     ErrorCode, RpcError,
@@ -77,6 +78,7 @@ pub(crate) enum ServiceCall {
     LogoutAuth(AuthLogoutParams),
     ListAuths(AuthListParams),
     ListMcpServers(McpListParams),
+    GetMcpStatus(McpGetParams),
     GetMcpConfig(McpConfigGetParams),
     SetMcpConfig(McpConfigSetParams),
     SetMcpSecret(McpSecretSetParams),
@@ -243,6 +245,7 @@ impl ServiceCall {
             AUTH_LOGOUT => decode_params::<AuthLogout>(params).map(Self::LogoutAuth),
             AUTH_LIST => decode_params::<AuthList>(params).map(Self::ListAuths),
             MCP_LIST => decode_params::<McpList>(params).map(Self::ListMcpServers),
+            MCP_GET => decode_params::<McpGet>(params).map(Self::GetMcpStatus),
             MCP_CONFIG_GET => decode_params::<McpConfigGet>(params).map(Self::GetMcpConfig),
             MCP_CONFIG_SET => decode_params::<McpConfigSet>(params).map(Self::SetMcpConfig),
             MCP_SECRET_SET => decode_params::<McpSecretSet>(params).map(Self::SetMcpSecret),
@@ -355,6 +358,7 @@ impl ServiceCall {
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
             | Self::ListMcpServers(_)
+            | Self::GetMcpStatus(_)
             | Self::ListHooks(_)
             | Self::ReadHooksFile(_)
             | Self::WriteHooksFile(_)
@@ -463,6 +467,7 @@ impl ServiceCall {
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
             | Self::ListMcpServers(_)
+            | Self::GetMcpStatus(_)
             | Self::GetMcpConfig(_)
             | Self::SetMcpConfig(_)
             | Self::SetMcpSecret(_)
@@ -681,6 +686,9 @@ impl ServiceCall {
             }
             Self::ListMcpServers(params) => {
                 encode_result::<McpList>(&service.list_mcp_servers(params).await?)
+            }
+            Self::GetMcpStatus(params) => {
+                encode_result::<McpGet>(&service.host().mcp_status().get(params).await?)
             }
             Self::ListHooks(params) => {
                 encode_result::<HooksList>(&service.list_hooks(params).await?)

@@ -65,6 +65,7 @@ mod machine_test_support;
 mod machine_update;
 mod mcp_probe;
 mod mcp_secrets;
+mod mcp_status;
 mod mesh;
 mod models;
 mod plugins;

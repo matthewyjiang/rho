@@ -1,7 +1,7 @@
 //! `rho mcp serve` and `rho mcp token`: the boundary that reads the process
 //! environment (the caller context it started in, the environment sessions
-//! run with, the host name the server goes by, the rho home an HTTP
-//! server's watches use, the executable and arguments it upgrades with,
+//! run with, the host name the server goes by, the rho home its record for
+//! the daemon and an HTTP server's watches use, the executable and arguments it upgrades with,
 //! the socket a server it replaced handed it) and the credential store, then hands resolved
 //! values to `app::mcp_server`.
 
@@ -36,6 +36,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     };
     let control = DaemonControl::new();
     let environment = ClientEnvironment::of_this_process();
+    let dir = crate::paths::rho_dir()?.join(watch::DIR);
     let name = match &args.name {
         Some(name) if name.trim().is_empty() => anyhow::bail!("--name must not be empty"),
         Some(name) => name.clone(),
@@ -50,7 +51,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             if let Err(error) = open_credential_store(cli) {
                 tracing::warn!(error = %format!("{error:#}"), "could not open the credential store; serving this machine only");
             }
-            mcp_server::serve_stdio(control, access, context, environment, limits, name).await
+            mcp_server::serve_stdio(control, access, context, environment, limits, name, &dir).await
         }
         Some(address) => {
             // The tokens, webhooks, and remotes live in the credential store.
@@ -66,7 +67,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
                     max_watches: args
                         .max_watches
                         .unwrap_or_else(|| watch::default_max_watches(max_sessions)),
-                    watches_dir: crate::paths::rho_dir()?.join(watch::DIR),
+                    dir,
                     inherited_listener,
                     upgrade: upgrade(),
                 },
@@ -177,6 +178,13 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
                 }
                 Ok(())
             })?;
+            // What the daemon shows of the token goes with it, so a new
+            // token of that name starts with no client.
+            let forgotten = crate::paths::rho_dir()
+                .and_then(|home| mcp_server::forget_token_uses(&home.join(watch::DIR), name));
+            if let Err(error) = forgotten {
+                tracing::warn!(error = %format!("{error:#}"), "could not forget the revoked token's last use");
+            }
             println!("revoked token {name:?}");
         }
     }

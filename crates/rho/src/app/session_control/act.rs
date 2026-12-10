@@ -75,6 +75,14 @@ impl OutsideGrant {
             },
         }
     }
+
+    /// The name of the token it is; `None` for a stdio server's caller.
+    pub(crate) fn token_name(&self) -> Option<&str> {
+        match &self.holder {
+            OutsideHolder::Token(name) => Some(name),
+            OutsideHolder::Local(_) => None,
+        }
+    }
 }
 
 /// A call's caller outside any session: an [`OutsideGrant`]'s holder, as

@@ -485,6 +485,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a front
     /// end tells one that does by this name until then.
     ControlAct,
+    /// It serves [`super::MCP_GET`]: what it knows about this machine's
+    /// `rho mcp serve`, read-only. An earlier daemon answers the method
+    /// with [`crate::ErrorCode::MethodNotFound`], so a client shows no MCP
+    /// server for it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the McpStatus feature gate; every daemon serves rho/mcp/get.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    McpStatus,
     /// It opens a session of another runtime than rho's with the options
     /// [`super::SessionNewQuery::runtime_options`] names, takes
     /// [`super::SessionChange::RuntimeOptions`], sends
