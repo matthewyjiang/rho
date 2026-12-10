@@ -12,7 +12,7 @@ use rho_protocol::{
 };
 
 use super::{
-    devin_sessions::{failed_turn, fake_devin, journal, one_commit_unpushed, prompt_texts},
+    devin_sessions::{self, failed_turn, fake_devin, one_commit_unpushed, prompt_texts},
     git_repo::git,
     sessions::{
         fake_antigravity_journal, fake_antigravity_playing, settled_job, Follower, Sandbox, REPLY,
@@ -226,8 +226,10 @@ async fn a_rho_session_hands_off_to_antigravity_in_place() {
     );
 }
 
-// Covers: a Rho session hands off to Devin as to any agent runtime: in
-// place, listed on Devin, in the session's Bypass; the first Devin turn
+// Covers: a Rho session hands off to Devin as to any agent runtime: from
+// a stricter mode than Bypass, the only one Devin runs, it is refused,
+// typed, and stays on Rho's loop; in Bypass it moves in place and lists on
+// Devin; the first Devin turn
 // still starts only once the workspace's branch is pushed, failing with
 // what to push before any Devin process starts, and once pushed it starts
 // Devin's own session with the summary Rho's model wrote ahead of the
@@ -238,7 +240,7 @@ async fn a_rho_session_hands_off_to_antigravity_in_place() {
 async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
     let sandbox = Sandbox::new();
     let environment = fake_devin(&sandbox);
-    sandbox.set_permission_mode("bypass");
+    sandbox.set_permission_mode("auto");
     one_commit_unpushed(&sandbox);
     let client = sandbox.start_daemon("fixed").await;
     let session = sandbox
@@ -251,12 +253,26 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
         model: "devin-swe21-low".to_owned(),
     };
 
+    let strict = match switch_to(&client, &session, model.clone()).await {
+        Err(ClientError::Rpc { error, .. }) => error.error_code(),
+        other => panic!("the switch from auto was not refused: {other:?}"),
+    };
+    let stayed = listed_engine(&client, &session).await;
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::PermissionMode {
+                mode: PermissionMode::Bypass,
+            },
+        })
+        .await
+        .expect("the session takes bypass");
     let switched = switch_to(&client, &session, model.clone())
         .await
         .expect("the session switches");
     let listed = listed_engine(&client, &session).await;
     let refused = failed_turn(&sandbox, &client, &session, &environment, "Unpushed.").await;
-    let devin_started = journal(&sandbox).exists();
+    let devin_started = devin_sessions::journal(&sandbox).exists();
     git(&sandbox.workspace, &["push", "--quiet"]);
     prompt(&client, &session, "Pushed.", &environment).await;
     settled_job(&sandbox, &client, &session).await;
@@ -265,11 +281,13 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
 
     assert_eq!(
         (
+            strict,
+            stayed,
             switched.options.permission_mode.current,
             listed,
             refused,
             devin_started,
-            prompt_texts(&journal(&sandbox))
+            prompt_texts(&devin_sessions::journal(&sandbox))
                 .iter()
                 .map(|text| (
                     text.contains(&summary),
@@ -279,12 +297,11 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
                 .collect::<Vec<_>>(),
         ),
         (
+            Some(ErrorCode::PermissionModeUnsupported),
+            Some(AgentRuntime::Rho),
             PermissionMode::Bypass,
             Some(AgentRuntime::Devin),
-            Some(
-                "devin works on its own cloud VM, which sees only what is pushed: `main` has 1 commit `origin/main` lacks; push `main` first"
-                    .to_owned()
-            ),
+            Some(devin_sessions::unpushed_main()),
             false,
             vec![(true, true, true)],
         ),

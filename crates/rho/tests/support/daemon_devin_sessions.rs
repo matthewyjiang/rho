@@ -112,6 +112,11 @@ pub(super) fn one_commit_unpushed(sandbox: &Sandbox) {
     git(workspace, &["commit", "--quiet", "-am", "b"]);
 }
 
+/// Why a Devin turn fails on the workspace [`one_commit_unpushed`] makes.
+pub(super) fn unpushed_main() -> String {
+    "devin works on its own cloud VM, which sees only what is pushed: `main` has 1 commit `origin/main` lacks; push `main` first".to_owned()
+}
+
 /// Prompts `session` with `text` and follows its turn to the end: why it
 /// failed, or `None` when it did not.
 pub(super) async fn failed_turn(
@@ -436,10 +441,7 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
                 .collect::<Vec<_>>(),
         ),
         (
-            Some(
-                "devin works on its own cloud VM, which sees only what is pushed: `main` has 1 commit `origin/main` lacks; push `main` first"
-                    .to_owned()
-            ),
+            Some(unpushed_main()),
             false,
             JobState::Completed,
             vec![true],
