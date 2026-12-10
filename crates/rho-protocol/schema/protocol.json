@@ -4648,7 +4648,7 @@
         },
         {
           "const": "person_runtime_options",
-          "description": "Its [`super::RuntimeInfo::options`] list only the options a person\nchooses, such as Devin's `platform`; a session may still name the\nagent's others in its runtime options. An\nearlier daemon lists every option the agent offers, so a client\nshows the options as choices only from a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PersonRuntimeOptions feature gate; every daemon lists only the options a person chooses.\n\nA daemon of an earlier minor lists every option, so a client tells\none that lists only a person's by this name until then.",
+          "description": "Its [`super::RuntimeInfo::options`] list only the options a person\nchooses, such as Devin's `platform`; a session may still name the\nagent's others in its runtime options. An earlier daemon lists every\noption the agent offers, so a client shows the options as choices\nonly from a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PersonRuntimeOptions feature gate; every daemon lists only the options a person chooses.\n\nA daemon of an earlier minor lists every option, so a client tells\none that lists only a person's by this name until then.",
           "type": "string"
         },
         {

@@ -543,9 +543,9 @@ pub enum DaemonFeature {
     JoinOnce,
     /// Its [`super::RuntimeInfo::options`] list only the options a person
     /// chooses, such as Devin's `platform`; a session may still name the
-    /// agent's others in its runtime options. An
-    /// earlier daemon lists every option the agent offers, so a client
-    /// shows the options as choices only from a daemon that names this.
+    /// agent's others in its runtime options. An earlier daemon lists every
+    /// option the agent offers, so a client shows the options as choices
+    /// only from a daemon that names this.
     ///
     /// # Next major
     ///

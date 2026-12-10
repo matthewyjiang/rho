@@ -161,6 +161,6 @@ fn a_person_chooses_every_option_but_devins_hidden_ones() {
             AgentRuntime::Devin,
         ]
         .map(listed),
-        [Vec::new(), every.clone(), every, ids(&["platform"]),]
+        [Vec::new(), every.clone(), every, ids(&["platform"])]
     );
 }
