@@ -31,7 +31,7 @@ use rho_protocol::{
 use super::{load_links, not_linked, Mesh, UnlinkedHere};
 use crate::app::{
     daemon_host::{auth::off_workers, bridge_calls::log_failure, jobs::unix_now},
-    mesh::peer_command::PeerCommand,
+    mesh::{peer_command::PeerCommand, store::Unlink},
 };
 
 impl Mesh {
@@ -86,7 +86,10 @@ impl Mesh {
                     ),
                 )
             })?;
-        let UnlinkedHere { unlinked_there, .. } = self
+        let UnlinkedHere {
+            outcome,
+            unlinked_there,
+        } = self
             .unlink_here(removed.id.as_str(), move |link| link.link_id() != removing)
             .await
             .map_err(|error| RpcError {
@@ -96,6 +99,15 @@ impl Mesh {
                 ),
                 ..error
             })?;
+        if outcome == Unlink::Kept {
+            return Err(RpcError::new(
+                ErrorCode::InternalError,
+                format!(
+                    "{} was linked again meanwhile, so it stays linked, and the removal is taken back; run this again to remove it",
+                    removed.name
+                ),
+            ));
+        }
         Ok(MeshRemoveEverywhereResponse::new(removed, told).with_unlinked_there(unlinked_there))
     }
 
@@ -131,9 +143,8 @@ impl Mesh {
         .await??;
         let now = unix_now();
         let UnlinkedHere {
-            unlinked,
+            outcome,
             unlinked_there,
-            kept,
         } = log_failure(
             &caller,
             "unlink a machine a linked machine removed from every machine",
@@ -142,7 +153,7 @@ impl Mesh {
             })
             .await,
         )?;
-        if kept {
+        if outcome == Unlink::Kept {
             tracing::info!(
                 by = %peer.name,
                 by_daemon = %peer.id,
@@ -155,11 +166,11 @@ impl Mesh {
             by = %peer.name,
             by_daemon = %peer.id,
             daemon = %machine,
-            unlinked,
+            ?outcome,
             unlinked_there,
             "unlinked a machine a linked machine removed from every machine"
         );
-        Ok(MeshUnlinkedResponse::new(unlinked))
+        Ok(MeshUnlinkedResponse::new(outcome == Unlink::Removed))
     }
 
     /// Each machine this one removed from every machine that some linked

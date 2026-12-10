@@ -102,6 +102,17 @@ pub(crate) struct LinkRecord {
     pub(crate) linked_at: u64,
 }
 
+/// What came of [`LinkSet::unlink_unless`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unlink {
+    /// The link was removed.
+    Removed,
+    /// The link stays, as the caller said to keep it.
+    Kept,
+    /// No link to that machine was kept.
+    NotLinked,
+}
+
 /// What names one link apart from any other with the same machine
 /// ([`LinkRecord::link_id`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,24 +304,23 @@ impl LinkSet {
     /// Removes the link to `machine`, finished or not, revoking the token
     /// it reaches this one with; whether there was one.
     pub(crate) fn unlink(&mut self, machine: &str) -> bool {
-        self.unlink_unless(machine, |_| false)
+        self.unlink_unless(machine, |_| false) == Unlink::Removed
     }
 
-    /// [`Self::unlink`], unless `keep` says to keep the link; whether it
-    /// was removed.
+    /// [`Self::unlink`], unless `keep` says to keep the link.
     pub(crate) fn unlink_unless(
         &mut self,
         machine: &str,
         keep: impl FnOnce(&LinkRecord) -> bool,
-    ) -> bool {
+    ) -> Unlink {
         let Ok(index) = self.position(machine) else {
-            return false;
+            return Unlink::NotLinked;
         };
         if keep(&self.links[index]) {
-            return false;
+            return Unlink::Kept;
         }
         self.links.remove(index);
-        true
+        Unlink::Removed
     }
 
     /// The link to `machine`, by name or daemon id, finished or not.

@@ -74,7 +74,7 @@ use crate::{
             outbox::Outbox,
             reach::{HopCount, MeshReach, RemoteHops},
             received::Received,
-            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlinker},
+            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlink, Unlinker},
             supervisor::{Gone, Links, LoadLinks, Loaded},
             vouch as vouch_setting,
         },
@@ -267,9 +267,8 @@ impl Mesh {
         let links = off_workers(load_links).await??;
         if links.record(machine).is_some_and(keep.clone()) {
             return Ok(UnlinkedHere {
-                unlinked: false,
+                outcome: Unlink::Kept,
                 unlinked_there: false,
-                kept: true,
             });
         }
         let peer_identity = links
@@ -284,17 +283,16 @@ impl Mesh {
         let unlinked =
             off_workers(move || update_links(|links| Ok(links.unlink_unless(&unlinking, keep))))
                 .await?;
-        if let (Some(identity), Ok(true)) = (&peer_identity, &unlinked) {
+        if let (Some(identity), Ok(Unlink::Removed)) = (&peer_identity, &unlinked) {
             self.machine_gone(identity, Unlinker::ThisMachine);
         }
         if let Some(links) = self.links() {
             links.refresh();
         }
         match unlinked {
-            Ok(unlinked) => Ok(UnlinkedHere {
-                unlinked,
+            Ok(outcome) => Ok(UnlinkedHere {
+                outcome,
                 unlinked_there,
-                kept: false,
             }),
             Err(mut error) => {
                 if unlinked_there {
@@ -311,12 +309,10 @@ impl Mesh {
 
 /// What [`Mesh::unlink_here`] did.
 struct UnlinkedHere {
-    /// The machine was linked, and is no longer.
-    unlinked: bool,
+    /// Whether the link was removed, kept as the caller said, or not there.
+    outcome: Unlink,
     /// It heard over the live link, and forgot this machine too.
     unlinked_there: bool,
-    /// The caller's `keep` kept the link.
-    kept: bool,
 }
 
 impl MeshService for Mesh {
@@ -395,14 +391,14 @@ impl MeshService for Mesh {
     ) -> Result<MeshUnlinkResponse, RpcError> {
         let machine = params.machine;
         let UnlinkedHere {
-            unlinked,
+            outcome,
             unlinked_there,
-            ..
         } = log_failure(
             &caller,
             "unlink a machine",
             self.unlink_here(&machine, |_| false).await,
         )?;
+        let unlinked = outcome == Unlink::Removed;
         tracing::info!(
             connection = ?caller.connection,
             client = ?caller.client.name,
