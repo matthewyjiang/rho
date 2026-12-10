@@ -57,16 +57,7 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
     };
     // Taken before anything this process starts could inherit it.
     let inherited_listener = http_upgrade::take_over(args.listener_fd, args.predecessor).await?;
-    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
-    // Before the first connection, so the daemon never pairs or revokes a
-    // device in another store. A bridge that then fails to listen leaves a
-    // record only where no running bridge had one, and its pid stops
-    // running, so it names no store.
-    let bridge = bridge_store::Recording {
-        pid: std::process::id(),
-        predecessor: args.predecessor,
-    };
-    bridge_store::record(&paths.state_dir, store, bridge)?;
+    let credential_store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     let mut signals = ShutdownSignals::install()?;
     let upgrade = executable
         .inspect_err(|error| {
@@ -88,6 +79,11 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
             inherited_listener,
             upgrade,
             installed,
+            recording: bridge_store::Recording {
+                backend: credential_store,
+                pid: std::process::id(),
+                predecessor: args.predecessor,
+            },
         },
         ClientEnvironment::of_this_process(),
         async move {

@@ -21,15 +21,15 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 use anyhow::Context as _;
-use rho_protocol::{BridgeToken, BridgeUrl, Pairing};
+use rho_protocol::{BridgeUrl, Pairing};
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
     cli::NO_SERVICE_MANAGER,
+    self_check::{self, Check, PROBE_TIMEOUT},
     server::RECHECK_INTERVAL,
     setup_overlay::{find_overlay, Overlay},
     setup_service::{self, Installed, PairWith, ServiceSpec},
@@ -48,15 +48,6 @@ use crate::{
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
 /// gives the bridge, beside `rho mcp serve --http`'s 8765.
 pub(super) const DEFAULT_PORT: u16 = 8766;
-
-/// How long setup waits for the installed bridge to accept the new token.
-//
-// Tripwire. Measured on Linux under systemd 249, 4 runs with no daemon
-// running: the whole setup, the service start, the daemon's start on the
-// first upgrade and the probe included, took 1.22 to 2.72 s.
-pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
-
-pub(super) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Where the bridge listens, as the flags ask, before any overlay is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,7 +324,7 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
         None
     };
     let plan = plan(listen, overlay, &args.allow_host)?;
-    ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     if let Some(warning) = keyring_warning(&service)? {
         eprintln!("{warning}");
     }
@@ -350,31 +341,72 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     {
         eprintln!("{warning}");
     }
-    issue_pairing(
-        &service,
-        &home,
-        &spec.pair_with,
-        &args.token,
-        "rho daemon bridge setup",
-    )
-    .await?;
+    let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
+    let serving = match self_check::wait_serving(&rho_home, plan.listen).await? {
+        Check::Serving(serving) => serving,
+        Check::AddressGone => anyhow::bail!("{}", address_gone(plan.listen)),
+        Check::NotServing => anyhow::bail!(
+            "no bridge on this rho home served on {} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}). See {}; a bridge set up with another RHO_HOME records itself there, so run setup with the same",
+            plan.listen,
+            setup_service::log_location(&service, &home)
+        ),
+    };
+    let bridge = accepting(serving, store, &service, "rho daemon bridge setup")?;
+    issue_pairing(&bridge, &spec.pair_with, &args.token)?;
     eprintln!(
         "the bridge serves {} as {}; paste the line above in Rho UI. It holds token {:?} and is shown only this once: running setup again replaces it. Pair more devices with `rho machines pair`.",
         plan.url, service.unit, args.token
     );
+    // What to check, once the string is out.
+    if let Some(warning) = bridge.unreached {
+        eprintln!("{warning}");
+    }
     Ok(())
 }
 
-/// Gives token `name` a new secret, checks the bridge `target` accepts it,
-/// and prints its pairing string, alone on stdout so a script can capture
-/// it. `again` is the command to run again if the bridge does not.
-async fn issue_pairing(
+/// Why no bridge can serve on `listen`.
+fn address_gone(listen: SocketAddr) -> String {
+    format!(
+        "this machine no longer has {}, where the bridge listens, as when its Tailscale or NetBird is disconnected or gave it another address; reconnect it, or set the bridge up again with `rho daemon bridge setup`",
+        listen.ip()
+    )
+}
+
+/// A bridge that serves and reads its tokens from the store this command
+/// puts a token in, so it accepts that token ([`accepting`]).
+struct Accepting {
+    /// Why this machine could not connect to it, when it could not.
+    unreached: Option<self_check::Unreached>,
+}
+
+/// The bridge that is `serving`, when it reads its tokens from `store`;
+/// refused when it reads another, naming `service`'s restart, which has it
+/// read the store set now, and `again`, the command to run otherwise.
+fn accepting(
+    serving: self_check::Serving,
+    store: CredentialStoreBackend,
     service: &ServiceFiles,
-    home: &Path,
-    target: &PairWith,
-    name: &str,
     again: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Accepting> {
+    if serving.backend != store {
+        anyhow::bail!(
+            "the bridge on this rho home (pid {}) reads its tokens from the {} credential store, not the {} store this command uses; if you changed the store since it started, restart it with {}, else run `{again}` with the RHO_CREDENTIAL_STORE and --config it was set up with",
+            serving.pid,
+            serving.backend.as_str(),
+            store.as_str(),
+            setup_service::restart_command(service)
+        );
+    }
+    Ok(Accepting {
+        unreached: serving.unreached,
+    })
+}
+
+/// Gives token `name` a new secret and prints its pairing string for the
+/// bridge, reached at `target`, alone on stdout so a script can capture it.
+/// It takes the bridge as [`Accepting`], so nothing is rotated before the
+/// bridge is known to accept the new secret.
+fn issue_pairing(_accepting: &Accepting, target: &PairWith, name: &str) -> anyhow::Result<()> {
     let (rotated, token) = token_store::update(|tokens: &mut DaemonTokenSet| {
         Ok((tokens.contains(name), tokens.rotate(name)?))
     })?;
@@ -384,18 +416,6 @@ async fn issue_pairing(
             RECHECK_INTERVAL.as_secs()
         );
     }
-    probe(target.listen, &token).await.with_context(|| {
-        let earlier = if rotated {
-            format!(", and token {name:?}'s earlier pairing no longer works")
-        } else {
-            String::new()
-        };
-        format!(
-            "the bridge did not accept the new token on {}{earlier}. See {}; a bridge set up with another RHO_HOME, RHO_CREDENTIAL_STORE or --config reads another store, so run `{again}` with the same",
-            target.listen,
-            setup_service::log_location(service, home)
-        )
-    })?;
     println!(
         "{}",
         Pairing::new(
@@ -407,13 +427,6 @@ async fn issue_pairing(
     Ok(())
 }
 
-/// How long pair waits for the bridge to take a TCP connection before it
-/// rotates anything.
-//
-// Tripwire. The bridge listens on this machine's own address: measured 5
-// connects to it, open and closed ports alike, each answered in under 10 ms.
-pub(super) const LISTENING_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// `rho daemon bridge pair`: pairs device `name` with the bridge setup
 /// installed, leaving the service as it is. Deprecated: it says so on
 /// stderr, leaving stdout to the pairing string scripts read.
@@ -423,29 +436,30 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
     eprintln!(
         "`rho daemon bridge pair` is deprecated and goes away in the next major release: `rho machines pair --name {name}` replaces it, with a one-time code instead of a long-lived token (scripts add --json)"
     );
-    let (service, home) = bridge_service()?;
+    let (service, _home) = bridge_service()?;
     let target = Installed::of(&service)?.pair_with()?;
-    // A token rotated for a bridge that is down cuts its device off for
-    // nothing.
-    match tokio::time::timeout(LISTENING_TIMEOUT, tokio::net::TcpStream::connect(target.listen)).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => anyhow::bail!(
-            "the bridge does not answer on {}: {error}; start it with {}",
+    // A token rotated for a bridge that is down, or would refuse it, cuts
+    // its device off for nothing.
+    let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
+    let serving = match self_check::check(&rho_home, target.listen).await? {
+        Check::Serving(serving) => serving,
+        Check::AddressGone => anyhow::bail!("{}", address_gone(target.listen)),
+        Check::NotServing => anyhow::bail!(
+            "no bridge on this rho home serves on {}; start it with {}",
             target.listen,
             setup_service::start_command(&service)
         ),
-        Err(_) => anyhow::bail!(
-            "the bridge did not answer on {} within LISTENING_TIMEOUT ({LISTENING_TIMEOUT:?}); start it with {}",
-            target.listen,
-            setup_service::start_command(&service)
-        ),
-    }
-    ConfigRepository::new(cli.config.clone()).open_credential_store()?;
-    issue_pairing(&service, &home, &target, name, "rho daemon bridge pair").await?;
+    };
+    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
+    let bridge = accepting(serving, store, &service, "rho daemon bridge pair")?;
+    issue_pairing(&bridge, &target, name)?;
     eprintln!(
         "paired {name:?} with the bridge at {}; paste the line above in Rho UI on that device. It is shown only this once: running pair again with this name replaces it.",
         target.url
     );
+    if let Some(warning) = bridge.unreached {
+        eprintln!("{warning}");
+    }
     Ok(())
 }
 
@@ -498,33 +512,6 @@ pub(super) fn install(
         .install(text)
         .with_context(|| format!("could not install {}", service.definition.display()))
         .map_err(InstallFailed::NotStarted)
-}
-
-/// Opens a WebSocket on the bridge at `listen` with `token`, retrying until
-/// it upgrades or [`PROBE_TIMEOUT`] passes, and returns the last refusal.
-async fn probe(listen: SocketAddr, token: &BridgeToken) -> anyhow::Result<()> {
-    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
-
-    let started = Instant::now();
-    loop {
-        let mut request = format!("ws://{listen}/ws").into_client_request()?;
-        request.headers_mut().insert(
-            "authorization",
-            HeaderValue::from_str(&format!("Bearer {}", token.secret()))?,
-        );
-        let error = match tokio_tungstenite::connect_async(request).await {
-            Ok((mut socket, _)) => {
-                let _ = socket.close(None).await;
-                return Ok(());
-            }
-            Err(error) => error,
-        };
-        let waited = started.elapsed();
-        if waited >= PROBE_TIMEOUT {
-            anyhow::bail!("{error} (PROBE_TIMEOUT {PROBE_TIMEOUT:?}; waited {waited:?})");
-        }
-        tokio::time::sleep(PROBE_INTERVAL).await;
-    }
 }
 
 /// `rho daemon bridge remove`: stops and deletes the bridge's service and

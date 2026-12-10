@@ -29,7 +29,7 @@ use tokio::{
 };
 
 use super::{
-    devices::serve_bridge,
+    devices::{install_bridge_record, record_bridge, serve_bridge},
     mesh::{at_rest, online},
     sessions::{Sandbox, DEADLINE},
 };
@@ -620,6 +620,44 @@ async fn a_paired_device_is_listed_until_unpaired() {
             format!("unpaired {}\n", paired.name),
             Some(Vec::new()),
         )
+    );
+}
+
+// Covers: `rho machines pair` on a machine whose bridge serves, as it
+// recorded, where this machine cannot connect, as NetBird on macOS leaves
+// a machine's own address: `rho/mesh/listen` takes it as listening rather
+// than starting it, its answer's note says this machine could not reach
+// the bridge, which the CLI shows on stderr, and the device's pairing
+// string is still printed. A loopback port this test listens on but
+// never answers stands for that address.
+// Owner: the machines CLI and daemon mesh listen, through a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_prints_the_string_when_this_machine_cannot_reach_its_bridge() {
+    let mac = Machine::start("mac", &[]).await;
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = &silent.local_addr().unwrap().to_string();
+    install_bridge_record(&mac.sandbox, &format!("ws://{address}/ws"), address);
+    record_bridge(&mac.sandbox, "file", address);
+
+    let paired = mac.rho(&["pair", "--json"]).await;
+    assert!(paired.status.success(), "{paired:?}");
+    let answer: rho_protocol::DevicePairResponse = serde_json::from_slice(&paired.stdout).unwrap();
+    let Ok(rho_protocol::AnyPairing::Code(code)) = answer.pairing.parse() else {
+        panic!("a version-2 pairing string, not {:?}", answer.pairing);
+    };
+    let stderr = String::from_utf8(paired.stderr).unwrap();
+    assert_eq!(
+        (
+            code.url.as_str().to_owned(),
+            stderr.lines().any(|line| line.starts_with(&format!(
+                "this machine could not reach its bridge on {address}: "
+            ))),
+            mac.calls()
+                .iter()
+                .any(|call| call.starts_with("systemctl") || call.starts_with("launchctl")),
+        ),
+        (format!("ws://{address}/ws"), true, false),
+        "{stderr}"
     );
 }
 

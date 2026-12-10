@@ -200,6 +200,15 @@ pub(super) fn launchd_program(text: &str) -> Option<PathBuf> {
     Some(PathBuf::from(crate::daemon::xml_unescape(escaped)))
 }
 
+/// The command that restarts the installed bridge as it is, so it reads
+/// the credential store its config names now.
+pub(super) fn restart_command(service: &ServiceFiles) -> String {
+    match service.manager {
+        ServiceManager::Systemd => format!("`systemctl --user restart {}`", service.unit),
+        ServiceManager::Launchd => format!("`launchctl kickstart -k gui/$UID/{}`", service.unit),
+    }
+}
+
 fn launchd_log(home: &Path) -> PathBuf {
     home.join("Library/Logs/rho-daemon-http.log")
 }

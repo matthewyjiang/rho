@@ -30,9 +30,9 @@ You don't need setup to [link machines](/mesh) or pair a phone: `rho machines li
    The service runs the `rho` you ran setup with, with your shell's `PATH`, which the daemon's own lookups use. The sessions Rho UI and the mobile app open run with the machine's login environment instead, as over ssh: its `PATH` is what your login files (`~/.profile`, `~/.zprofile`, `~/.bash_profile`) build, so set up tools there, not only in `~/.zshrc` or `~/.bashrc`. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
 
    A service file you saved by hand under that name is left alone: setup stops with an error and `remove` skips it. Move it aside to let setup manage the bridge.
-3. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices with `rho machines pair`.
-4. **Checks the bridge.** Setup opens a WebSocket with the new token and waits until the bridge accepts it, at most 30 seconds. That also starts the daemon. If the bridge never accepts, setup fails and says where the bridge's log is.
-5. **Prints the pairing string.**
+3. **Checks the bridge.** Setup waits until the bridge it started serves on that address, at most 30 seconds. Once the bridge listens, it records where, and which [credential store](/authentication-and-models#where-credentials-live) it reads tokens from, in the rho home, and setup reads that record. It also connects to the bridge from this machine, waiting at most 5 seconds: a refused connection, or a failure while nothing holds the port, means nothing listens there yet, and any other failure is only a warning ([This machine can't reach its own bridge](#own-address)). If the bridge never serves, setup fails and says where the bridge's log is. If it reads another credential store than the one setup uses, setup says so. Either way it rotates nothing. The check doesn't open a connection with the token, so a store the bridge can't read when a device connects, such as a locked keyring ([Credentials on Linux](#credentials-on-linux)), shows up only then.
+4. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices with `rho machines pair`.
+5. **Prints the pairing string**, and then any warning from the check.
 
 ## Choosing the address
 
@@ -54,6 +54,27 @@ You don't need setup to [link machines](/mesh) or pair a phone: `rho machines li
 - **No address at all.** Without Tailscale or NetBird running, setup needs `--http` or `--url`.
 
 Rho UI has rules of its own for `ws://`: loopback and Tailscale are fine as they are, any other private network needs a one-time confirmation that you trust it, and a public address needs `wss://`.
+
+### This machine can't reach its own bridge {#own-address}
+
+Some overlays don't route a machine's own address back to it. NetBird's userspace client on macOS sends traffic for the Mac's own NetBird IP into its tunnel instead of to loopback, so a connection from the Mac to that IP never completes, and even `ssh` to it hangs. Other machines still reach the bridge there.
+
+Rho doesn't need that connection. Setup, `rho machines pair`, `rho machines link` and `rho daemon bridge pair` learn from the bridge's own record that it serves, then try to connect from this machine for at most 5 seconds. Unless the connection is refused or nothing holds the port, either of which means nothing listens there, a failure doesn't stop them: they still print the pairing or link string and warn on stderr:
+
+```console
+$ rho daemon bridge setup
+rho_pair_1_…
+the bridge serves ws://100.75.181.167:8766/ws as dev.rho.daemon-http; paste the line above in Rho UI. …
+this machine could not reach its bridge on 100.75.181.167:8766: it did not answer within REACH_TIMEOUT (5s). The bridge serves there, so other machines may still reach it: …
+```
+
+To check the bridge from another machine on the overlay, run `curl http://100.75.181.167:8766/machine` there, which answers this machine's daemon id, or `rho machines` once the two are linked. If the overlay drops it there too, see **Access policies** above.
+
+To have the Mac reach its own address too, you can route that address to loopback. The route lasts until a reboot:
+
+```bash
+sudo route -n add -host 100.75.181.167 127.0.0.1
+```
 
 ## Credentials on Linux
 
@@ -101,7 +122,7 @@ It turns the bridge on if it isn't on yet, prints a pairing string with a [one-t
 
 `rho daemon bridge pair <name>` still works, but it goes away in the next major release, and it says so on stderr. Its stdout is unchanged, so a script reading the pairing string keeps working until then. Move to `rho machines pair --name <name>`, which pairs with a code good once for 10 minutes instead of putting a long-lived token in the string. A script uses `rho machines pair --name <name> --json`, which prints the string and when it expires as one JSON document and doesn't wait for the device.
 
-It gives token `<name>` a new secret and prints a version-1 pairing string for the bridge setup installed, once, leaving the service as it is. Before it prints, it checks that the bridge accepts the new token, as setup does. Without a bridge installed, it refuses and points you to setup. With the bridge stopped, it refuses before rotating anything and names the command that starts it as installed (`systemctl --user start rho-daemon-http` on Linux, `launchctl kickstart gui/$UID/dev.rho.daemon-http` on macOS). Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. It reads where clients reach the bridge from the service file setup wrote, so with a bridge set up by a rho from before pair existed, it asks you to run setup again first.
+It gives token `<name>` a new secret and prints a version-1 pairing string for the bridge setup installed, once, leaving the service as it is. Before it rotates anything, it checks the bridge as setup does. Without a bridge installed, it refuses and points you to setup. With the bridge stopped, it refuses before rotating anything and names the command that starts it as installed (`systemctl --user start rho-daemon-http` on Linux, `launchctl kickstart gui/$UID/dev.rho.daemon-http` on macOS). Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. It reads where clients reach the bridge from the service file setup wrote, so with a bridge set up by a rho from before pair existed, it asks you to run setup again first.
 
 ### Pairing from a connected client
 

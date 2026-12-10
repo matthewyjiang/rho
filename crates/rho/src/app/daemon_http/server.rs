@@ -29,6 +29,7 @@ use tokio_tungstenite::tungstenite::{
 use super::{
     bridge::{close_frame, relay_websocket},
     bridge::{Flow, Opener, Relayed},
+    bridge_store,
     peer::{serve_machine, MACHINE_ENDPOINT, PEER_ENDPOINT},
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
@@ -76,6 +77,9 @@ pub(crate) struct HttpOptions {
     /// server's own executable, or for a server running from a copy, the
     /// file it copied, so the daemon runs from a copy of its own.
     pub(crate) installed: std::path::PathBuf,
+    /// This server and the credential store it reads its tokens from,
+    /// which it records once it listens ([`super::bridge_store`]).
+    pub(crate) recording: bridge_store::Recording,
 }
 
 pub(super) type Body = BoxBody<Bytes, Infallible>;
@@ -374,6 +378,14 @@ pub(crate) async fn serve_http(
             .with_context(|| format!("could not listen on {}", options.address))?,
     };
     let local = listener.local_addr()?;
+    let state_dir = crate::daemon::DaemonPaths::of_this_process()
+        .context("could not find the rho home's daemon state")?
+        .state_dir;
+    // Before the first connection, so the daemon never pairs or revokes a
+    // device in another store, and once listening, so the record says where
+    // a bridge that runs serves. A bridge that fails to listen records
+    // nothing.
+    bridge_store::record(&state_dir, options.recording, local)?;
     eprintln!("rho daemon serve listening on ws://{local}{ENDPOINT}");
     if !own.is_empty() {
         eprintln!(
@@ -381,9 +393,6 @@ pub(crate) async fn serve_http(
         );
     }
     let accounts = Accounts::rho();
-    let state_dir = crate::daemon::DaemonPaths::of_this_process()
-        .context("could not find the rho home's daemon state")?
-        .state_dir;
     let state = ServerState::new(
         allowed_hosts,
         allowed_origins,
