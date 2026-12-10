@@ -568,7 +568,7 @@ async fn the_caps_refuse_starts_past_their_limits() {
         ),
         (
             Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)".into()),
-            Err("concurrent sessions budget for this machine's stdio caller: limit 1, asked 2".into()),
+            Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
             Ok(true),
             Ok(json!(session)),
             json!("cancelled"),
@@ -627,7 +627,7 @@ async fn a_read_only_stdio_server_refuses_the_tools_that_write() {
 
     let refusal = |tool: &str| {
         Err(format!(
-            "this machine's stdio caller has read access; `{tool}` needs write"
+            "this server's caller has read access; `{tool}` needs write"
         ))
     };
     assert_eq!(

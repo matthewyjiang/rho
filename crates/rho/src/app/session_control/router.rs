@@ -206,7 +206,7 @@ impl Reached<'_> {
                 Holder::Token(name) => Sender::Machine {
                     holder: name.clone(),
                 },
-                Holder::Local | Holder::Session(_) => Sender::Nobody,
+                Holder::Local(_) | Holder::Session(_) => Sender::Nobody,
             },
         }
     }
@@ -264,6 +264,8 @@ pub(crate) enum MachineError {
     Folders { machine: String },
     #[error("an MCP server token reaches this machine's sessions only, never {machine}'s")]
     Token { machine: String },
+    #[error("only a session starts sessions on {machine}; this caller has none here")]
+    NoStarter { machine: String },
     #[error(transparent)]
     Unavailable(#[from] LinkUnavailable),
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
@@ -406,7 +408,7 @@ pub(super) fn token_refused(caller: &Caller, machine: &str) -> Option<MachineErr
         (Holder::Token(_), Workspaces::Only(_)) => Some(MachineError::Token {
             machine: machine.to_owned(),
         }),
-        (Holder::Token(_), Workspaces::Any) | (Holder::Local | Holder::Session(_), _) => None,
+        (Holder::Token(_), Workspaces::Any) | (Holder::Local(_) | Holder::Session(_), _) => None,
     }
 }
 

@@ -628,7 +628,7 @@ A later protocol major may fold this method into `rho/session/answer_question` w
 
 `rho mcp serve` drives sessions through the daemon: each of its tool calls is one `rho/session_control/act`, which runs the daemon's own session-control core, the one its sessions' `sessions` tool runs. So the daemon counts every holder's running sessions in one table, whichever server process made its calls, and its links reach other machines for a server as they do for its sessions. A daemon serves the method once its hello names `control_act`.
 
-- `holder` is whose call it is: `{"kind": "local"}` for the person on this machine, as a server over stdio serves whoever started it, or `{"kind": "token", "name": ...}` for the holder of an MCP server token. Refusals name the holder, and its sessions count against one cap: every stdio server on the machine shares the `local` holder's.
+- `holder` is whose call it is: `{"kind": "local", "server": ...}` for a server over stdio, which serves the person who started it, by an id it makes for itself at startup, or `{"kind": "token", "name": ...}` for the holder of an MCP server token. Refusals name the holder, and its sessions count against its own cap: each stdio server is a holder of its own, and every call with one token is that token's.
 - `grant` is the most the caller may do, as [a session's grant](#a-session-s-grant) reads: a session it starts runs one level deeper, within it. A token's grant reaches this machine's sessions only, never a linked machine's.
 - `limits` are the front end's caps: `max_sessions`, running or queued at once on every machine, and `max_depth`.
 - `environment` is what sessions it starts or prompts on this machine run with, as `rho/session/new` takes it.
@@ -637,7 +637,7 @@ A later protocol major may fold this method into `rho/session/answer_question` w
 
 The result is `{"result": ...}`, what the tool answers. A failed action is `SessionControlFailed`, whose message is what the caller sees and whose `data` is `{"kind": ...}`: `refused`, `unknown_session`, `invalid`, `not_steerable`, `peer_conversation_limit`, `machine_refused`, `machine_unavailable` or `daemon`; a kind the client does not know may be newer. `refused`, `unknown_session` and `machine_refused` last; a front end may try any other kind again.
 
-The daemon trusts the holder and grant a call names, as it trusts any client of its socket, which is the same user's process. A connection the bridge opened, for a device or a linked machine, gets `LocalOnly`.
+The daemon trusts the holder and grant a call names, as it trusts any client of its socket, which is the same user's process. A connection the bridge opened for a device gets `LocalOnly`, and one it opened for a linked machine gets `NotForLinkedMachines`, before either's params are read.
 
 ### Timeouts
 
@@ -1362,7 +1362,7 @@ Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC'
 | -32011 | `InputNotOpen` | The input request is not open: another client answered it first, it timed out, or the turn withdrew it. |
 | -32014 | `KeyRefused` | The provider rejected the API key, and nothing was saved; the message says what failed. |
 | -32046 | `LinkFailed` | `rho/mesh/link` could not link the machine its string names: its bridge could not be reached, refused the code (spent, expired, or minted for a device), or answered as another daemon; or the two machines are linked already, here or there, and must both unlink first. This machine kept nothing; link again with a new string, and if the other machine then refuses it as linked already, as when its answer to the link's finish was lost, unlink this machine there first ([linking machines](#linking-machines)). |
-| -32098 | `LocalOnly` | The method serves a client on the daemon's own machine only, such as `rho/session_control/act`, and the connection came through the bridge, for a device or a linked machine ([a front end's session control](#a-front-end-s-session-control)). |
+| -32098 | `LocalOnly` | The method serves a client on the daemon's own machine only, such as `rho/session_control/act`, and the connection came through the bridge for a device; a linked machine's gets `NotForLinkedMachines` ([a front end's session control](#a-front-end-s-session-control)). |
 | -32017 | `LoginBusy` | The daemon is already signing in to the auth profile; wait for that login to finish. |
 | -32018 | `LoginNotFound` | No login under way has the id: it ended, or never started. |
 | -32047 | `MachineNeedsUpdate` | `rho/mesh/link` reached the machine its string names, whose rho can't tell this one how its sessions' turns end: it has no `POST /link`, as before linking, or names no `mesh` feature in its answer. Nothing past the code was sent, and neither side kept the link; update rho on that machine, then link with a new string ([linking machines](#linking-machines)). |

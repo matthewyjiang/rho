@@ -26,7 +26,7 @@ use rho_protocol::{
 use super::{
     params::{self, NewParams, NewResult},
     place_of, prompt_content,
-    router::{Reached, Routed, Sender, Target},
+    router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, SessionControl,
 };
 use crate::app::{
@@ -197,10 +197,10 @@ impl SessionControl {
                 }))
             }
             (Sender::Here(_), _) => Ok(None),
-            (Sender::Nobody, Reached::Peer { machine, .. }) => Err(ControlError::Invalid(format!(
-                "only a session, or an MCP client with a token, starts sessions on {}",
-                machine.name
-            ))),
+            (Sender::Nobody, Reached::Peer { machine, .. }) => Err(MachineError::NoStarter {
+                machine: machine.name.clone(),
+            }
+            .into()),
             // `Machine` is only ever a peer's; the arm keeps the match whole.
             (Sender::Nobody | Sender::Machine { .. }, Reached::Local(_)) => Ok(None),
         }

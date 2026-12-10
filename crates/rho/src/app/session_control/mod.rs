@@ -201,7 +201,8 @@ impl ControlError {
                 | MachineError::Unknown { .. }
                 | MachineError::Origin { .. }
                 | MachineError::Folders { .. }
-                | MachineError::Token { .. },
+                | MachineError::Token { .. }
+                | MachineError::NoStarter { .. },
             ) => ControlFailureKind::MachineRefused,
             Self::Machine(
                 MachineError::Unavailable(_)

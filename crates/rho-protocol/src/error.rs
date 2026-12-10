@@ -213,8 +213,9 @@ error_codes! {
         LinkFailed = -32046,
         /// The method is served on the daemon's own socket only, as
         /// [`crate::SESSION_CONTROL_ACT`] is, and a connection the bridge
-        /// opened, for a device or a linked machine, asked for it. Nothing
-        /// was done.
+        /// opened for a device asked for it. A linked machine's connection
+        /// gets [`ErrorCode::NotForLinkedMachines`] instead. Nothing was
+        /// done.
         LocalOnly = -32098,
         /// The daemon is already signing in to that auth profile, for this
         /// client or another (#1662). Wait for that login to finish, then

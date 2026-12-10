@@ -10,7 +10,8 @@
 //! each call to this machine or over a link (`session_control::router`),
 //! and the daemon's sessions hand their notices for other machines over. A
 //! process with no daemon of its own, as `rho mcp serve` is, reaches no
-//! other machine.
+//! other machine itself: the daemon runs its calls
+//! (`rho/session_control/act`), with this.
 
 use std::sync::{Arc, OnceLock};
 

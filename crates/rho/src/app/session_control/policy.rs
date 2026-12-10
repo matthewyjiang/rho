@@ -94,10 +94,11 @@ impl Action {
 /// Who holds a grant, as refusals and the per-holder session count name it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Holder {
-    /// The person on this machine, as every stdio server serves whoever
-    /// started it: one holder, whose sessions every such server counts
-    /// together.
-    Local,
+    /// A `rho mcp serve` over stdio, serving whoever started it, by the
+    /// id the process made at startup ([`Grant::local`]): each such server
+    /// is a holder of its own, so one's slow start or full cap never holds
+    /// up another's.
+    Local(String),
     /// The holder of an MCP server token, by its name.
     Token(String),
     /// A session's agent, through the native `sessions` tool.
@@ -107,7 +108,7 @@ pub(crate) enum Holder {
 impl fmt::Display for Holder {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Local => formatter.write_str("this machine's stdio caller"),
+            Self::Local(_) => formatter.write_str("this server's caller"),
             Self::Token(name) => write!(formatter, "token {name:?}"),
             Self::Session(session) => write!(formatter, "session {session}"),
         }
@@ -122,10 +123,11 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
-    /// Every workspace with `access`, for the local caller.
-    pub(crate) fn local(access: Access) -> Self {
+    /// Every workspace with `access`, for the caller of stdio server
+    /// `server`, the id its process made at startup.
+    pub(crate) fn local(access: Access, server: String) -> Self {
         Self {
-            holder: Holder::Local,
+            holder: Holder::Local(server),
             scope: Scope::of(access, Workspaces::Any),
         }
     }

@@ -38,7 +38,9 @@ pub(crate) fn params_of(
     arguments: Map<String, Value>,
 ) -> Result<SessionControlActParams, ControlError> {
     let holder = match &caller.grant.holder {
-        Holder::Local => ControlHolder::Local,
+        Holder::Local(server) => ControlHolder::Local {
+            server: server.clone(),
+        },
         Holder::Token(name) => ControlHolder::Token { name: name.clone() },
         Holder::Session(session) => {
             return Err(ControlError::Invalid(format!(
@@ -78,7 +80,12 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
     } = params;
     let holder = holder_of(holder)?;
     let action = action_of(action)?;
-    tracing::debug!(%holder, action = action.name(), check_only, "session control for a front end");
+    tracing::debug!(
+        ?holder,
+        action = action.name(),
+        check_only,
+        "session control for a front end"
+    );
     // The grant names the caller's scope already narrowed, so the holder's
     // own reaches everything and takes the grant's.
     let caller = Caller::new(
@@ -107,7 +114,7 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
 
 fn holder_of(holder: ControlHolder) -> Result<Holder, RpcError> {
     match holder {
-        ControlHolder::Local => Ok(Holder::Local),
+        ControlHolder::Local { server } => Ok(Holder::Local(server)),
         ControlHolder::Token { name } => Ok(Holder::Token(name)),
         // A holder of a newer protocol, which the params never read.
         _ => Err(RpcError::new(

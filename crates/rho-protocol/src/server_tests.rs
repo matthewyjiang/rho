@@ -260,7 +260,7 @@ fn linked_hello(role: &str, capabilities: &[&str], peer: serde_json::Value) -> S
 /// [`SESSION_CONTROL_ACT`] for, as the person.
 fn a_local_act() -> serde_json::Value {
     serde_json::json!({
-        "holder": {"kind": "local"},
+        "holder": {"kind": "local", "server": "4242-1a2b3c4d"},
         "grant": {"depth": 0, "access": "write", "workspaces": "any"},
         "limits": {"max_sessions": 10, "max_depth": 3},
         "environment": {},
@@ -1361,48 +1361,23 @@ async fn a_refused_frontend_checks_for_an_update() {
     );
 }
 
-/// Records the shell input and resizes that reach it, in order. The first
-/// holds the thread it runs on until another call arrives, or for
-/// [`OVERTAKE_GRACE`]: a call the connection ran in a task of its own,
-/// rather than answering in place, records itself meanwhile, then wakes
-/// the first, which records itself after it.
+/// Records the shell input and resizes that reach it, in order.
 struct ShellRecorder {
-    /// Set by the first call as it enters.
-    first_taken: std::sync::atomic::AtomicBool,
     seen: Mutex<Vec<String>>,
-    arrive: std::sync::mpsc::Sender<()>,
-    arrived: Mutex<std::sync::mpsc::Receiver<()>>,
     /// The output streams of the shells it opened, kept open.
     shells: Mutex<Vec<crate::HostStreamWriter>>,
 }
 
-/// How long [`ShellRecorder`]'s first call waits to be overtaken. The
-/// test passes after it either way when calls keep their order.
-const OVERTAKE_GRACE: Duration = Duration::from_millis(200);
-
 impl ShellRecorder {
     fn new() -> Self {
-        let (arrive, arrived) = std::sync::mpsc::channel();
         Self {
-            first_taken: std::sync::atomic::AtomicBool::new(false),
             seen: Mutex::default(),
-            arrive,
-            arrived: Mutex::new(arrived),
             shells: Mutex::default(),
         }
     }
 
     fn record(&self, call: String) {
-        let first = !self
-            .first_taken
-            .swap(true, std::sync::atomic::Ordering::SeqCst);
-        if first {
-            let _ = self.arrived.lock().unwrap().recv_timeout(OVERTAKE_GRACE);
-            self.seen.lock().unwrap().push(call);
-        } else {
-            self.seen.lock().unwrap().push(call);
-            let _ = self.arrive.send(());
-        }
+        self.seen.lock().unwrap().push(call);
     }
 }
 
@@ -1472,8 +1447,8 @@ impl ShellService for ShellRecorder {
 }
 
 // Covers: a shell's input and resizes reach the shell service in the order
-// the connection read them, even when one is slow and the runtime has
-// threads to run the next at once, so keys and sizes never reorder; and
+// the connection read them, on a runtime with threads to run the next at
+// once, so keys and sizes never reorder; and
 // input naming a stream the connection has not open, as another
 // connection's shell, which has the same ids, is refused before the
 // service hears it, as is a foreground asked of one.

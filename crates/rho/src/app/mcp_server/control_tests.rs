@@ -33,7 +33,7 @@ async fn a_daemon_that_predates_the_server_is_refused_with_what_to_do() {
     });
     let (client, _, _) = Client::handshake(stream, hello).await.unwrap();
     let caller = Caller::new(
-        Grant::local(Access::Write),
+        Grant::local(Access::Write, "4242-1a2b3c4d".into()),
         &CallerContext::ROOT,
         ClientEnvironment::default(),
         Limits {

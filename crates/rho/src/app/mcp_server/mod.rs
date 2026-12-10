@@ -296,6 +296,15 @@ pub(crate) struct Call<'a> {
     pub(crate) caller: &'a Caller,
 }
 
+/// The id this stdio server holds its sessions under in the daemon, made
+/// once as it starts: its process id, for a reader of the daemon's log,
+/// and a random part, so a later process with the same id is another
+/// holder.
+fn server_id() -> String {
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    format!("{}-{}", std::process::id(), &random[..8])
+}
+
 /// Serves the tools over stdio until the host closes stdin, for the
 /// process's caller with `access`, in `context` unless a call sends its
 /// own, the sessions they start running with `environment`, held to
@@ -311,7 +320,7 @@ pub(super) async fn serve_stdio(
     let tools = SessionTools {
         control,
         transport: Transport::Stdio {
-            grant: Grant::local(access),
+            grant: Grant::local(access, server_id()),
             context,
         },
         servers: Servers::new(name),

@@ -97,7 +97,7 @@ fn who_answers_follows_the_calling_session() {
         Caller {
             session: session.map(SessionId::new),
             ..Caller::new(
-                super::super::Grant::local(Access::Write),
+                super::super::Grant::local(Access::Write, "4242-1a2b3c4d".into()),
                 &context,
                 Default::default(),
                 super::super::Limits {

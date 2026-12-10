@@ -6,8 +6,9 @@
 //! every holder's running sessions in one place, the daemon's.
 //!
 //! The daemon serves it on its own socket only: a connection the bridge
-//! opened, for a device or a linked machine, is refused
-//! ([`crate::ErrorCode::LocalOnly`]). It trusts the holder and grant the
+//! opened for a device is refused with [`crate::ErrorCode::LocalOnly`],
+//! and one it opened for a linked machine with
+//! [`crate::ErrorCode::NotForLinkedMachines`]. It trusts the holder and grant the
 //! caller names, as it trusts any client of its socket, which is the same
 //! user's process; the front end decides them, as from its bearer tokens.
 //! A daemon serves it once it names [`super::DaemonFeature::ControlAct`].
@@ -97,9 +98,10 @@ fn is_false(value: &bool) -> bool {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ControlHolder {
-    /// The person on this machine, as a `rho mcp serve` over stdio serves
-    /// whoever started it.
-    Local,
+    /// A `rho mcp serve` over stdio, serving the person on this machine
+    /// who started it, by the id it made for itself at startup: each such
+    /// server is a holder of its own, with its own cap.
+    Local { server: String },
     /// The holder of an MCP server token, by the token's name.
     Token { name: String },
 }

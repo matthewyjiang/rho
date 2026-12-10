@@ -4230,15 +4230,19 @@
       "description": "Who holds the grant a [`SESSION_CONTROL_ACT`] call names.",
       "oneOf": [
         {
-          "description": "The person on this machine, as a `rho mcp serve` over stdio serves\nwhoever started it.",
+          "description": "A `rho mcp serve` over stdio, serving the person on this machine\nwho started it, by the id it made for itself at startup: each such\nserver is a holder of its own, with its own cap.",
           "properties": {
             "kind": {
               "const": "local",
               "type": "string"
+            },
+            "server": {
+              "type": "string"
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "server"
           ],
           "type": "object"
         },

@@ -513,7 +513,7 @@ fn followed_here(target: &Target, session: &SessionId) -> Result<(), WatchError>
 fn token_of(caller: &Caller) -> Result<&str, WatchError> {
     match &caller.grant.holder {
         Holder::Token(name) => Ok(name),
-        Holder::Local | Holder::Session(_) => Err(WatchError::Failed(
+        Holder::Local(_) | Holder::Session(_) => Err(WatchError::Failed(
             "webhook watches are for HTTP tokens".to_owned(),
         )),
     }

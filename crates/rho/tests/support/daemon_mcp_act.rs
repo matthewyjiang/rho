@@ -1,8 +1,8 @@
 //! `rho mcp serve` sends every call to its daemon, which runs it through
 //! its own session-control core (`rho/session_control/act`): one table in
-//! the daemon counts each holder's sessions, whichever server made its
-//! calls, and a check nobody's call asked for reaches only a daemon already
-//! running.
+//! the daemon counts each holder's sessions, each stdio server a holder of
+//! its own, and a check nobody's call asked for reaches only a daemon
+//! already running.
 
 use pretty_assertions::assert_eq;
 use rmcp::{
@@ -43,13 +43,12 @@ async fn call_as_a_watch(client: &McpClient, tool: &str) -> Result<(), String> {
     }
 }
 
-// Covers: two servers' calls for one holder count against its cap in the
-// daemon's one table: a start through a second server is refused while the
-// first server's session runs, naming the budget, and admitted once it
-// ended.
+// Covers: each stdio server holds its own cap in the daemon's one table: a
+// second server starts a session while the first runs its one, and the
+// first's own second start is refused, naming the budget.
 // Owner: the daemon's session-control core, through rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn one_holders_cap_counts_its_sessions_across_servers() {
+async fn each_stdio_server_holds_its_own_cap() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let first = stdio_server(&sandbox, "tool-call", &["--max-sessions", "1"], &[]).await;
@@ -63,29 +62,17 @@ async fn one_holders_cap_counts_its_sessions_across_servers() {
     )
     .await
     .unwrap();
-    let session = running["session"].clone();
-    let refused = call(&second, "new", new("hello".into())).await;
-    call(&first, "cancel", json!({"session": session}))
+    let beside = call(&second, "new", new("hello".into())).await.map(drop);
+    let refused = call(&first, "new", new("hello".into())).await;
+    call(&first, "cancel", json!({"session": running["session"]}))
         .await
         .unwrap();
-    let settled = call(
-        &first,
-        "wait",
-        json!({"session": session, "timeout_secs": 50}),
-    )
-    .await
-    .unwrap();
-    let freed = call(&second, "new", new("hello".into())).await;
 
     assert_eq!(
-        (refused, settled["state"].clone(), freed.map(drop)),
+        (beside, refused),
         (
-            Err(
-                "concurrent sessions budget for this machine's stdio caller: limit 1, asked 2"
-                    .into()
-            ),
-            json!("cancelled"),
             Ok(()),
+            Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
