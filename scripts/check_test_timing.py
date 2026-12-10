@@ -27,9 +27,10 @@ outside an assertion's `let` chain; `park_timeout`/`wait_timeout`/
 method calls (fake clocks) and `async_io::Timer` other than `Timer::after`;
 gated statements and blocks inside product fns; gated traits, consts and
 statics; const generics `{ N }` in gated fn signatures;
-`cfg_attr(test, path = ..)`; `mod x;` nested inside an inline module; the
+`cfg_attr(test, path = ..)`; the
 children of a file that both product and test code declare (treated as test
-files); and C-string literals (`cr""`).
+files); and C-string literals (`cr""`). A `mod x;` nested inside an inline
+module in test code is not resolved: it fails the check as a missing file.
 
 Exempt a line with `// timing-ok: <one-line reason>` on it, or on a
 comment-only line just above it.
@@ -494,7 +495,8 @@ def load_sources(paths: list[str], root: Path = ROOT) -> dict[str, Source]:
             if target is None:
                 raise SystemExit(
                     f"check_test_timing: {source.path}:{decl.line}: "
-                    f"cannot find the file of test module `{decl.name}`"
+                    f"cannot find the file of test module `{decl.name}` "
+                    "(a `mod x;` nested in an inline module is not supported)"
                 )
             if target == OTHER_CRATE:
                 continue
