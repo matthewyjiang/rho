@@ -40,29 +40,33 @@ const AWAY_TIMEOUT: Duration = Duration::from_secs(2);
 // shown online, and unreachable once it goes quiet, as without a goodbye.
 // A stale goodbye keeps the machine shown asleep this long, plus the
 // check's round trip. `docs/mesh.md`, `docs/protocol.md` and `MESH_AWAY`
-// name it too. Tests shorten it ([`away_check`]).
+// name it too. Tests shorten it, or turn it off ([`away_check`]).
 const AWAY_CHECK: Duration = Duration::from_secs(45);
 
-/// What a debug build's daemon takes as [`AWAY_CHECK`], in milliseconds,
-/// so a test of a goodbye its machine did not follow needn't wait it out.
-/// Set by the mesh tests' `Machine::start_daemon`, which cannot name this
-/// constant.
+/// What a debug build's daemon takes as [`AWAY_CHECK`]: milliseconds, so a
+/// test of a goodbye its machine did not follow needn't wait it out, or
+/// `never`, so a test reads what a goodbye shows with no check racing the
+/// read. Set by the mesh tests' `Machine::start_daemon`, which cannot name
+/// this constant.
 #[cfg(debug_assertions)]
-const AWAY_CHECK_VARIABLE: &str = "RHO_TEST_AWAY_CHECK_MS";
+const AWAY_CHECK_VARIABLE: &str = "RHO_TEST_AWAY_CHECK";
 
-/// [`AWAY_CHECK`], or in a debug build what [`AWAY_CHECK_VARIABLE`] says.
-/// Panics on a value that isn't milliseconds, in the check's task, so a
-/// test's typo fails, with the panic in the daemon's log, rather than
+/// [`AWAY_CHECK`], or in a debug build what [`AWAY_CHECK_VARIABLE`] says;
+/// `None` checks never. Panics on any other value, in the check's task, so
+/// a test's typo fails, with the panic in the daemon's log, rather than
 /// passing after [`AWAY_CHECK`].
-fn away_check() -> Duration {
+fn away_check() -> Option<Duration> {
     #[cfg(debug_assertions)]
-    if let Ok(ms) = std::env::var(AWAY_CHECK_VARIABLE) {
-        let ms = ms
-            .parse()
-            .unwrap_or_else(|_| panic!("{AWAY_CHECK_VARIABLE}={ms:?} is not milliseconds"));
-        return Duration::from_millis(ms);
+    if let Ok(value) = std::env::var(AWAY_CHECK_VARIABLE) {
+        if value == "never" {
+            return None;
+        }
+        let ms = value.parse().unwrap_or_else(|_| {
+            panic!("{AWAY_CHECK_VARIABLE}={value:?} is neither milliseconds nor `never`")
+        });
+        return Some(Duration::from_millis(ms));
     }
-    AWAY_CHECK
+    Some(AWAY_CHECK)
 }
 
 /// That a linked machine said, over a live connection, it is going away.
@@ -123,7 +127,10 @@ impl Links {
     /// there: one that answers did not go, and shows online again, unless
     /// it said so again meanwhile.
     async fn check_gone(&self, machine: &DaemonId, live_id: u64, away: Away, client: &Client) {
-        tokio::time::sleep(away_check()).await;
+        let Some(after) = away_check() else {
+            return;
+        };
+        tokio::time::sleep(after).await;
         if !answers(client).await {
             return;
         }
