@@ -71,11 +71,13 @@ fn merging_keeps_each_tokens_latest_use_and_client() {
 #[test]
 fn each_servers_merge_keeps_the_others_uses() {
     let home = tempfile::tempdir().unwrap();
-    merge_into(home.path(), uses(&[("grok", 100, client("Grok"))])).unwrap();
-    merge_into(
-        home.path(),
-        uses(&[("claude", 200, client("Claude Desktop"))]),
-    )
+    update(home.path(), |kept| {
+        kept.merge(uses(&[("grok", 100, client("Grok"))]));
+    })
+    .unwrap();
+    update(home.path(), |kept| {
+        kept.merge(uses(&[("claude", 200, client("Claude Desktop"))]));
+    })
     .unwrap();
     assert_eq!(
         load(home.path()),
@@ -106,13 +108,12 @@ fn a_clients_name_drops_control_characters_and_is_cut() {
 #[test]
 fn forgetting_a_token_keeps_the_others_uses() {
     let home = tempfile::tempdir().unwrap();
-    merge_into(
-        home.path(),
-        uses(&[
+    update(home.path(), |kept| {
+        kept.merge(uses(&[
             ("claude", 200, client("Claude Desktop")),
             ("grok", 100, client("Grok")),
-        ]),
-    )
+        ]));
+    })
     .unwrap();
     forget(home.path(), "grok").unwrap();
     assert_eq!(

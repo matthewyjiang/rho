@@ -158,11 +158,6 @@ fn update(dir: &Path, change: impl FnOnce(&mut TokenUses)) -> anyhow::Result<()>
         .with_context(|| format!("could not write {}", path.display()))
 }
 
-/// Merges `uses` into the file in `dir`.
-fn merge_into(dir: &Path, uses: TokenUses) -> anyhow::Result<()> {
-    update(dir, |kept| kept.merge(uses))
-}
-
 /// Forgets token `token`'s uses in `dir`, as once it is revoked, so a new
 /// token of that name starts with none.
 pub(crate) fn forget(dir: &Path, token: &str) -> anyhow::Result<()> {
@@ -251,8 +246,11 @@ async fn merge_noted(pending: Arc<Pending>, dir: PathBuf) {
         };
         let dir = dir.clone();
         let failed = match tokio::task::spawn_blocking(move || {
-            let uses = of_live_tokens(uses);
-            merge_into(&dir, uses.clone()).map_err(|error| (error, uses))
+            // Filtered under the file's lock, which `forget` takes after
+            // the revoke is saved, so a revoked token's use cannot slip in
+            // between.
+            update(&dir, |kept| kept.merge(of_live_tokens(uses.clone())))
+                .map_err(|error| (error, uses))
         })
         .await
         {
