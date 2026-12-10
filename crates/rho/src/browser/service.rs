@@ -194,6 +194,19 @@ struct Control {
     /// drives and their client named one; the agent's otherwise. Set with
     /// the driver, so the size never outlives the person it was for.
     person_viewport: Option<Viewport>,
+    /// The context the person's take-over holds, which keeps the browser
+    /// open while they drive, as a watch's does, so idle unload cannot stop
+    /// it under them. Set with the driver, and dropped with it.
+    person_hold: Option<Context>,
+}
+
+impl Control {
+    /// Ends the person's turn to drive, and lets go of what it held.
+    fn person_let_go(&mut self) {
+        self.person = None;
+        self.person_viewport = None;
+        self.person_hold = None;
+    }
 }
 
 impl SessionBrowser {
@@ -351,20 +364,25 @@ impl SessionBrowser {
     /// tabs are sized for. Starts the browser first if it is not running
     /// (never started, unloaded or crashed), as an agent's call does, with
     /// the same config and sandbox, so the tabs the person opens there open
-    /// at the viewport. Refused, changing nothing, when the session is
-    /// closing, its tabs gone, or the browser cannot start.
+    /// at the viewport. The person holds the browser it started or found
+    /// running until they hand it back or their connection leaves. Refused,
+    /// changing nothing, when the session is closing, its tabs gone, or the
+    /// browser cannot start.
     pub(crate) async fn take_over(
         &self,
         connection: ConnectionId,
         viewport: Option<Viewport>,
     ) -> Result<Viewport, Refused> {
         self.person_tabs().ok_or(Refused::Closing)?;
-        if self.view.borrow().state != BrowserState::Running {
-            // The context only needs to open: the browser stays up for its
-            // idle time, as after an agent's call.
-            self.context().await.map_err(Refused::Browser)?;
-        }
-        Ok(self.hand_over(Driver::Person, connection, viewport))
+        let hold = if self.view.borrow().state == BrowserState::Running {
+            // Held as it runs, not restarted for a config edit as an agent's
+            // call would. `None` when it closed just now, before its view was
+            // told: the person's next action starts it again, unheld.
+            self.running_context().await
+        } else {
+            Some(self.context().await.map_err(Refused::Browser)?)
+        };
+        Ok(self.hand_over(Driver::Person, connection, viewport, hold))
     }
 
     /// Sizes the session's tabs for `viewport`, the size the person driving
@@ -392,17 +410,21 @@ impl SessionBrowser {
     /// Hands the browser to `driver`, for the person at `connection` when
     /// that is a person.
     pub(crate) fn control(&self, driver: Driver, connection: ConnectionId) {
-        self.hand_over(driver, connection, /*viewport*/ None);
+        self.hand_over(
+            driver, connection, /*viewport*/ None, /*hold*/ None,
+        );
     }
 
     /// Hands the browser to `driver`, sizing the tabs for `viewport` when
     /// a person takes it with one, and for the agent's when the agent
-    /// does, and answers the viewport they are sized for.
+    /// does, and answers the viewport they are sized for. A person holds
+    /// the browser open with `hold`; the agent's turn lets go of it.
     fn hand_over(
         &self,
         driver: Driver,
         connection: ConnectionId,
         viewport: Option<Viewport>,
+        hold: Option<Context>,
     ) -> Viewport {
         let mut control = lock(&self.control);
         match driver {
@@ -412,11 +434,9 @@ impl SessionBrowser {
                 if viewport.is_some() {
                     control.person_viewport = viewport;
                 }
+                control.person_hold = hold;
             }
-            Driver::Agent => {
-                control.person = None;
-                control.person_viewport = None;
-            }
+            Driver::Agent => control.person_let_go(),
         }
         let sized_for = control.person_viewport.unwrap_or(VIEWPORT);
         self.show_driver(driver);
@@ -466,12 +486,11 @@ impl SessionBrowser {
     }
 
     /// Hands the browser back to the agent if the person at `connection`
-    /// drives it, as when their client left.
+    /// drives it, as when their client left, letting go of what it held.
     pub(crate) fn connection_left(&self, connection: ConnectionId) {
         let mut control = lock(&self.control);
         if control.person == Some(connection) {
-            control.person = None;
-            control.person_viewport = None;
+            control.person_let_go();
             self.show_driver(Driver::Agent);
             drop(control);
             self.fit_tabs();
