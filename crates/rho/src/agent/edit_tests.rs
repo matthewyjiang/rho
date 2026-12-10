@@ -30,6 +30,7 @@ fn claude_draft() -> AgentDefinition {
         description: "claude draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+            options: Default::default(),
             tools: ClaudeToolPolicy::None,
             inherit_claude_config: false,
             model: None,
@@ -123,6 +124,7 @@ fn switching_to_antigravity_resets_reasoning_and_requires_tools() {
     assert_eq!(
         draft.runtime,
         AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![AntigravityTool::ReadFile],
             model: Some("gpt-5.3-codex-high".into()),
         })
@@ -143,6 +145,7 @@ fn switching_to_rho_keeps_compatible_fields() {
         description: "back agent".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+            options: Default::default(),
             tools: ClaudeToolPolicy::Allow(vec!["Read".into()]),
             inherit_claude_config: true,
             model: Some("opus".into()),

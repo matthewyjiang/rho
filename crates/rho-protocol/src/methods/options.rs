@@ -11,7 +11,7 @@
 //! new commands behind, a plan approval's mode switch, or a credential write
 //! that changes the models a session may switch to.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -254,6 +254,20 @@ pub enum SessionChange {
     /// preview's tip nor answer with what the rewind did in a minor, so it
     /// stays for clients that predate [`super::SESSION_REWIND`].
     RewindWorkspace { checkpoint: String },
+    /// Replace the options the session's runtime's agent opens it with, as
+    /// [`super::SessionNewQuery::runtime_options`] sets them: `options`
+    /// becomes the whole set, so an empty one leaves every option at the
+    /// agent's default. It is refused, as
+    /// [`crate::ErrorCode::InvalidParams`], as that field's options are. A
+    /// session takes it only until a turn's prompt first reaches its agent,
+    /// which opens the agent's session on them (a turn that fails before,
+    /// as on an option the agent does not offer, leaves them to change):
+    /// after that, and on rho's own loop, it is
+    /// [`crate::ErrorCode::EngineUnsupported`] for
+    /// [`super::SessionCapability::RuntimeOptions`], whose reason names the
+    /// options. Clients see the session's options as
+    /// [`super::SessionEvent::RuntimeOptions`].
+    RuntimeOptions { options: BTreeMap<String, String> },
 }
 
 /// Result of [`SESSION_CONFIGURE`], once the change applied, after the turn

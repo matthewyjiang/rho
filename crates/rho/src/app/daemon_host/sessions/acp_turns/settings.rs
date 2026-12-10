@@ -1,12 +1,16 @@
 //! The settings a daemon session an agent runs keeps in its folder, which
-//! its turns take over the agent's bound ones: the permission mode and
-//! model a client set, or the mode a handoff to the agent moved it to.
+//! its turns take over the agent's bound ones: the permission mode, model
+//! and runtime options a client set, or the mode a handoff to the agent
+//! moved it to.
 
 use std::path::Path;
 
 use rho_protocol as wire;
 
-use crate::{app::agent_binding::ExternalAgent, permission::PermissionMode, subagent};
+use crate::{
+    app::agent_binding::ExternalAgent, permission::PermissionMode, runtime_options::RuntimeOptions,
+    subagent,
+};
 
 /// The settings a session an agent runs keeps in its folder, which its
 /// turns take over the agent's bound ones.
@@ -20,6 +24,10 @@ struct AgentSettings {
     permission_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    /// Absent from a folder an earlier rho wrote, whose session keeps its
+    /// agent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    options: Option<RuntimeOptions>,
 }
 
 /// Readies the session folder `artifacts` for `agent`, which a handoff
@@ -41,11 +49,13 @@ pub(in crate::app::daemon_host::sessions) fn reset(
     write(artifacts, agent)
 }
 
-/// Saves `agent`'s mode and model in the session folder `artifacts`.
+/// Saves `agent`'s mode, model and runtime options in the session folder
+/// `artifacts`.
 pub(super) fn write(artifacts: &Path, agent: &ExternalAgent) -> anyhow::Result<()> {
     let settings = AgentSettings {
         permission_mode: Some(agent.permission_mode().as_str().to_owned()),
         model: agent.agent().artifact_identity().model,
+        options: Some(agent.runtime_options().clone()),
     };
     subagent::ensure_private_directory(artifacts)?;
     let path = artifacts.join(AGENT_SETTINGS_FILE);
@@ -68,9 +78,13 @@ pub(super) fn restore(
     let Kept {
         permission_mode,
         model,
+        options,
     } = read(artifacts)?;
     if let Some(model) = model {
         agent.set_model(model);
+    }
+    if let Some(options) = options {
+        agent.set_runtime_options(options);
     }
     match permission_mode.or(handed_off_mode) {
         Some(mode) => agent.set_permission_mode(mode).map_err(|error| {
@@ -96,6 +110,7 @@ pub(in crate::app::daemon_host::sessions) fn kept_permission_mode(
 struct Kept {
     permission_mode: Option<PermissionMode>,
     model: Option<String>,
+    options: Option<RuntimeOptions>,
 }
 
 /// What the session folder `artifacts` keeps: nothing without its file, and
@@ -108,6 +123,7 @@ fn read(artifacts: &Path) -> anyhow::Result<Kept> {
     let AgentSettings {
         permission_mode,
         model,
+        options,
     } = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| unreadable(&error))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => AgentSettings::default(),
@@ -120,7 +136,65 @@ fn read(artifacts: &Path) -> anyhow::Result<Kept> {
     Ok(Kept {
         permission_mode,
         model,
+        options,
     })
+}
+
+/// The settings a client changes on the session, each kept in its folder
+/// before later turns run with it.
+impl super::AcpTurns {
+    /// Runs later turns in `mode`, kept with the session; one the agent's
+    /// runtime refuses, or one the session could not keep, is refused, and
+    /// the mode stays as it was.
+    pub(in crate::app::daemon_host::sessions) fn set_permission_mode(
+        &mut self,
+        mode: PermissionMode,
+    ) -> anyhow::Result<()> {
+        let mut next = self.agent.clone();
+        next.set_permission_mode(mode)?;
+        self.keep(next)
+    }
+
+    /// Runs later turns on `model`, kept with the session; one the session
+    /// could not keep is refused. The agent refuses a model it does not
+    /// offer as the next turn starts.
+    pub(in crate::app::daemon_host::sessions) fn set_model(
+        &mut self,
+        model: String,
+    ) -> anyhow::Result<()> {
+        let mut next = self.agent.clone();
+        next.set_model(model);
+        self.keep(next)
+    }
+
+    /// The options the agent opens its session with.
+    pub(in crate::app::daemon_host::sessions) fn runtime_options(&self) -> &RuntimeOptions {
+        self.agent.runtime_options()
+    }
+
+    /// Opens the agent's session with `options`, kept with the session;
+    /// refused when the session could not keep them. Only a session whose
+    /// turn has not started ([`Self::turn_started`]) takes them: its
+    /// caller refuses the rest. Its agent refuses one it does not offer as
+    /// the first turn starts.
+    pub(in crate::app::daemon_host::sessions) fn set_runtime_options(
+        &mut self,
+        options: RuntimeOptions,
+    ) -> anyhow::Result<()> {
+        let mut next = self.agent.clone();
+        next.set_runtime_options(options);
+        self.keep(next)
+    }
+
+    /// Saves `agent`'s mode, model and runtime options in the session's
+    /// folder, then runs later turns as it: a setting the folder did not
+    /// take never runs.
+    fn keep(&mut self, agent: ExternalAgent) -> anyhow::Result<()> {
+        write(&self.artifacts, &agent)?;
+        self.model = super::model_of(&agent);
+        self.agent = agent;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

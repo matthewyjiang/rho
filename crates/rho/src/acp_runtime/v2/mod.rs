@@ -88,6 +88,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         background_work,
         runtime_children,
         adapter,
+        runtime_options,
     } = context;
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     let (asks_tx, mut asks_rx) = mpsc::unbounded_channel();
@@ -228,7 +229,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 // Before its prompt: nothing resumes a session that never
                 // took one.
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                fenced = setup::require_mode_and_config(&session, &offered, &policy, &mut updates) => fenced?,
+                fenced = setup::require_mode_and_config(&session, &offered, &policy, runtime_options, &mut updates) => fenced?,
             }
             let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };

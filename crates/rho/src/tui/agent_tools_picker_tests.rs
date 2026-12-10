@@ -73,6 +73,7 @@ fn tools_picker_marks_current_allow_list_per_runtime() {
         Case {
             name: "claude keeps an unoffered specifier row",
             runtime: AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+                options: Default::default(),
                 tools: ClaudeToolPolicy::Allow(vec!["Read".into(), "Bash(git *)".into()]),
                 inherit_claude_config: false,
                 model: None,
@@ -84,6 +85,7 @@ fn tools_picker_marks_current_allow_list_per_runtime() {
         Case {
             name: "antigravity lists the closed set",
             runtime: AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+                options: Default::default(),
                 tools: vec![AntigravityTool::RunCommand],
                 model: None,
             }),
@@ -109,6 +111,7 @@ fn tools_picker_escape_rows_follow_runtime() {
         reasoning: None,
     }));
     let claude = agent_tools_picker(&draft(AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+        options: Default::default(),
         tools: ClaudeToolPolicy::None,
         inherit_claude_config: false,
         model: None,
@@ -116,6 +119,7 @@ fn tools_picker_escape_rows_follow_runtime() {
     })));
     let antigravity = agent_tools_picker(&draft(AgentRuntimeSpec::Antigravity(
         AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![AntigravityTool::ReadFile],
             model: None,
         },

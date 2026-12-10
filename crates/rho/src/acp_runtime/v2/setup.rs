@@ -15,6 +15,7 @@ use crate::acp_runtime::{
     person::Attendance,
     policy::{AcpAgentPolicy, SessionConfigChoice},
 };
+use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema as v1,
@@ -107,7 +108,8 @@ pub(super) fn mcp_server(server: v1::McpServer) -> Result<v2::McpServer, Error> 
     }
 }
 
-/// Sets the policy's required mode, then its select options, on the agent's
+/// Sets the run's `runtime_options` ([`handshake::runtime_choices`]), then
+/// the policy's required mode and its select options, on the agent's
 /// options `offered` as the session set up with, and checks the agent ends
 /// in the required mode. Each answer carries the whole option set, and
 /// answers and config updates apply in the order the agent sent them, so
@@ -117,6 +119,7 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
     session: &agent_client_protocol::v2::ActiveSession<Agent>,
     offered: &[v2::SessionConfigOption],
     policy: &Mutex<P>,
+    runtime_options: &RuntimeOptions,
     updates: &mut Updates,
 ) -> Result<(), Error> {
     let (required, config) = {
@@ -128,7 +131,10 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
         Some(mode) => Some(mode_choice(&options, mode)?),
         None => None,
     };
-    for choice in mode.into_iter().chain(config) {
+    let own: Vec<_> = mode.into_iter().chain(config).collect();
+    let chosen = handshake::runtime_choices(&own, &options, runtime_options)?;
+    // The policy's land last, so a runtime option cannot move them.
+    for choice in chosen.into_iter().chain(own) {
         if !needs_setting(&options, &choice)? {
             continue;
         }

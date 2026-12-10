@@ -32,6 +32,7 @@ fn claude_draft() -> AgentDefinition {
         description: "claude draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(ClaudeAgentConfig {
+            options: Default::default(),
             tools: ClaudeToolPolicy::None,
             inherit_claude_config: false,
             model: None,
@@ -48,6 +49,7 @@ fn antigravity_draft() -> AgentDefinition {
         description: "antigravity draft".into(),
         prompt: PromptPolicy::Extend("body".into()),
         runtime: AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![AntigravityTool::ReadFile],
             model: None,
         }),

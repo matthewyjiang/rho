@@ -67,6 +67,20 @@ fn write_frontmatter(out: &mut String, definition: &AgentDefinition) {
         }
     }
     write_tools(out, &definition.runtime);
+    write_options(out, &definition.runtime);
+}
+
+fn write_options(out: &mut String, runtime: &AgentRuntimeSpec) {
+    let Some(options) = runtime
+        .runtime_options()
+        .filter(|options| !options.is_empty())
+    else {
+        return;
+    };
+    let _ = writeln!(out, "options:");
+    for (id, value) in options.iter() {
+        let _ = writeln!(out, "  {}: {}", scalar(id), scalar(value));
+    }
 }
 
 fn write_runtime(out: &mut String, runtime: &AgentRuntimeSpec) {

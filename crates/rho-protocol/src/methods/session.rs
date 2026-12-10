@@ -275,6 +275,24 @@ pub struct SessionNewQuery {
     /// NEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by_machine: Option<super::MachineStarter>,
+    /// Options the runtime's agent opens the session with, by the id of
+    /// one of its ACP select config options, such as Devin's `platform`:
+    /// one of [`super::RuntimeInfo::options`]. An option left out keeps the
+    /// agent's own default. The session keeps them and sets them as each
+    /// turn starts its agent; [`super::SessionChange::RuntimeOptions`]
+    /// replaces them until a turn's prompt first reaches its agent.
+    ///
+    /// Options on rho's own loop, the option the runtime's model is (choose
+    /// it with [`super::SessionChange::Model`]), or, once the daemon has seen
+    /// the runtime's options, one of the agent's model or mode category
+    /// (set the mode with [`super::SessionChange::PermissionMode`]) or an
+    /// option or a value its agent does not offer, are
+    /// [`crate::ErrorCode::InvalidParams`], naming the option and the values
+    /// it takes. Before then a turn whose agent does not take one fails
+    /// before its prompt, saying the same, and leaves them to change. A daemon that
+    /// does not name [`super::DaemonFeature::RuntimeOptions`] ignores them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runtime_options: BTreeMap<String, String>,
 }
 
 impl SessionNewQuery {
@@ -285,6 +303,17 @@ impl SessionNewQuery {
             runtime,
             started_by: None,
             started_by_machine: None,
+            runtime_options: BTreeMap::new(),
+        }
+    }
+
+    /// The query, its runtime's agent opening the session with `options`
+    /// ([`Self::runtime_options`]).
+    #[must_use]
+    pub fn runtime_options(self, options: BTreeMap<String, String>) -> Self {
+        Self {
+            runtime_options: options,
+            ..self
         }
     }
 

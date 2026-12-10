@@ -13,19 +13,18 @@ use std::time::Duration;
 
 use super::policy::AntigravityAcpPolicy;
 use crate::{
-    acp_runtime::{config_probe::probe_session_config, seen_models::SeenModelsCache},
+    acp_runtime::{config_probe::probe_session_config, seen_options::SeenOptionsCache},
     agent::{AntigravityTool, PromptPolicy},
     permission::PermissionMode,
     session_environment::Ambient,
 };
 
 /// agy's model select option id.
-pub(super) const MODEL_CONFIG_ID: &str = "model";
+pub(crate) const MODEL_CONFIG_ID: &str = "model";
 
-/// Where the models agy offered are kept.
-pub(crate) const CACHE: SeenModelsCache = SeenModelsCache {
-    option: MODEL_CONFIG_ID,
-    file: "antigravity-models.json",
+/// Where the options agy offered, its models among them, are kept.
+pub(crate) const CACHE: SeenOptionsCache = SeenOptionsCache {
+    file: "antigravity-options.json",
     runtime: super::ANTIGRAVITY_LABEL_NAME,
 };
 

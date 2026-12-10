@@ -57,6 +57,10 @@ impl BoundAgent {
             environment,
         } = run;
         let identity = self.artifact_identity();
+        let overrides = |runtime_options| crate::cli_runtime::CliSessionOverrides {
+            runtime_options,
+            ..Default::default()
+        };
         match self.runtime {
             BoundRuntime::Rho { .. } => Launch::Rho(self),
             BoundRuntime::ClaudeCli {
@@ -67,6 +71,7 @@ impl BoundAgent {
                 // Both are already in `identity`.
                 model: _,
                 reasoning: _,
+                options,
             } => Launch::External(Box::new(ExternalLaunch::ClaudeCli(
                 crate::claude_runtime::session::ClaudeSessionRequest {
                     system_prompt: self.definition.prompt.clone(),
@@ -83,7 +88,7 @@ impl BoundAgent {
                     started_status,
                     parent_messages: None,
                     rate_limit_state_path: None,
-                    overrides: Default::default(),
+                    overrides: overrides(options),
                     // A saved parent's; the executor sets the parent's own.
                     persistence: crate::session::SessionPersistence::Saved,
                     environment,
@@ -94,6 +99,7 @@ impl BoundAgent {
                 permission_mode,
                 // Already in `identity`.
                 model: _,
+                options,
             } => Launch::External(Box::new(ExternalLaunch::Antigravity(
                 crate::antigravity_runtime::session::AntigravitySessionRequest {
                     system_prompt: self.definition.prompt.clone(),
@@ -107,7 +113,7 @@ impl BoundAgent {
                     status_tx,
                     started_status,
                     parent_messages: None,
-                    overrides: Default::default(),
+                    overrides: overrides(options),
                     environment,
                 },
             ))),
@@ -115,6 +121,7 @@ impl BoundAgent {
                 permission_mode,
                 // Already in `identity`.
                 model: _,
+                options,
             } => Launch::External(Box::new(ExternalLaunch::Devin(
                 crate::devin_runtime::session::DevinSessionRequest {
                     system_prompt: self.definition.prompt.clone(),
@@ -127,7 +134,7 @@ impl BoundAgent {
                     status_tx,
                     started_status,
                     parent_messages: None,
-                    overrides: Default::default(),
+                    overrides: overrides(options),
                     environment,
                 },
             ))),
@@ -155,10 +162,10 @@ pub(in crate::app) enum ExternalLaunch {
 impl BoundAgent {
     /// This agent as one on an external runtime, whose runs nobody attends
     /// until [`ExternalAgent::attended_as`] says otherwise, or itself back
-    /// when Rho's own loop runs it.
-    pub(crate) fn into_external(self) -> Result<ExternalAgent, BoundAgent> {
+    /// when Rho's own loop runs it, boxed for `clippy::result_large_err`.
+    pub(crate) fn into_external(self) -> Result<ExternalAgent, Box<BoundAgent>> {
         match &self.runtime {
-            BoundRuntime::Rho { .. } => Err(self),
+            BoundRuntime::Rho { .. } => Err(Box::new(self)),
             BoundRuntime::ClaudeCli { .. }
             | BoundRuntime::Antigravity { .. }
             | BoundRuntime::Devin { .. } => {
@@ -262,6 +269,23 @@ impl ExternalAgent {
             | BoundRuntime::Devin { model: pinned, .. } => *pinned = Some(model),
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
+    }
+
+    /// Opens the agent's later sessions with `options`, in place of the
+    /// ones it was bound with. Its agent refuses one it does not offer as
+    /// that run starts.
+    pub(crate) fn set_runtime_options(&mut self, options: crate::runtime_options::RuntimeOptions) {
+        match &mut self.agent.runtime {
+            BoundRuntime::ClaudeCli { options: set, .. }
+            | BoundRuntime::Antigravity { options: set, .. }
+            | BoundRuntime::Devin { options: set, .. } => *set = options,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
+    }
+
+    /// The options the agent opens its sessions with.
+    pub(crate) fn runtime_options(&self) -> &crate::runtime_options::RuntimeOptions {
+        self.agent.runtime_options().expect(NEVER_RHO)
     }
 
     /// The session request of one run of the agent, built from `run`.

@@ -47,6 +47,7 @@ pub(super) fn bind_antigravity_runtime(
         model: config.model.clone(),
         tools: config.tools.clone(),
         permission_mode: host_config.permission_mode,
+        options: config.options.clone(),
     })
 }
 
@@ -78,6 +79,7 @@ pub(super) fn bind_devin_runtime(
     Ok(BoundRuntime::Devin {
         model: config.model.clone(),
         permission_mode: host_config.permission_mode,
+        options: config.options.clone(),
     })
 }
 
@@ -128,6 +130,7 @@ pub(super) fn frozen_antigravity_runtime(
         model: frozen.model.clone(),
         tools,
         permission_mode,
+        options: frozen.options.clone(),
     })
 }
 
@@ -146,6 +149,7 @@ pub(super) fn frozen_devin_runtime(
     Ok(BoundRuntime::Devin {
         model: frozen.model.clone(),
         permission_mode,
+        options: frozen.options.clone(),
     })
 }
 

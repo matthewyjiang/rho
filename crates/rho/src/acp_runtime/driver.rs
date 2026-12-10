@@ -18,6 +18,7 @@ use crate::cli_runtime::{
     status_sink::StatusSink,
     BackgroundWork, CliPrompt,
 };
+use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
@@ -150,6 +151,9 @@ pub(super) struct DriverContext<'a> {
     /// Where to tell what the agent's `initialize` said; `None` for an
     /// agent that is no executable, as a test's channel.
     pub(super) adapter: Option<super::adapters::Adapter<'a>>,
+    /// The options the run sets on the agent's session after the policy's
+    /// ([`crate::cli_runtime::CliSessionOverrides::runtime_options`]).
+    pub(super) runtime_options: &'a RuntimeOptions,
 }
 
 /// Runs one agent process's session to its end. `tools`, when set, are
@@ -175,6 +179,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         // A v1 agent reports no children of its own.
         runtime_children: _,
         adapter,
+        runtime_options,
     } = context;
     let attendance = Attendance::of(person);
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -265,10 +270,10 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                 result = async {
                     handshake::require_mode(&session, response.set_up(), &policy).await?;
-                    handshake::require_config(&session, response.set_up(), &policy).await
+                    handshake::require_config(&session, response.set_up(), &policy, runtime_options).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }

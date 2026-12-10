@@ -1,0 +1,77 @@
+//! A change to a session an agent of another runtime runs: its
+//! permission mode, a model of its own runtime, or its runtime options
+//! until its first turn starts. Everything else is rho's loop's own.
+
+use rho_protocol::{self as wire, ErrorCode, RpcError};
+
+use super::{
+    super::{acp_turns::AcpTurns, capabilities, LoadedSession},
+    invalid, Change,
+};
+use crate::{app::daemon_host::runtimes, runtime_options::RuntimeOptions};
+
+/// Applies `change` to `turns`, an agent's session, for its next turn on:
+/// its permission mode, or its model, of its agent's provider. Anything
+/// else is the agent's own. Answers with the session's options, which its
+/// clients are told.
+pub(super) fn agent_change(
+    session: &LoadedSession,
+    turns: &mut AcpTurns,
+    change: Change,
+) -> Result<wire::SessionOptions, RpcError> {
+    // What the capability table refuses was refused before the change
+    // queued (see `Sessions::apply_change`); these arms back it up.
+    let needs = change.capability(session.runtime);
+    let changed = match change {
+        Change::PermissionMode(mode) => turns.set_permission_mode(mode),
+        Change::Model { model, .. } if needs == wire::SessionCapability::SwitchModel => {
+            turns.set_model(model.model)
+        }
+        Change::Model { .. }
+        | Change::Reasoning(_)
+        | Change::FastMode { .. }
+        | Change::StartedSessionPermissionMode(_)
+        | Change::StartedSessionRuntime { .. }
+        | Change::Context { .. }
+        | Change::AgentCatalog
+        | Change::AddDirectory(_)
+        | Change::ModelCatalog
+        | Change::SelectNode(_)
+        | Change::RewindWorkspace { .. } => {
+            return Err(capabilities::rho_only(session.runtime, needs))
+        }
+        Change::RuntimeOptions(options) => {
+            // Refused before the change queued for a turn that had started
+            // then; this one, for the turn it queued behind.
+            session
+                .require(needs)
+                .map_err(|refused| naming(&options, refused))?;
+            runtimes::check_runtime_options(session.runtime, &options).map_err(invalid)?;
+            turns.set_runtime_options(options)
+        }
+    };
+    changed.map_err(|error| {
+        RpcError::new(
+            ErrorCode::InvalidParams,
+            format!("could not change the session: {error:#}"),
+        )
+    })?;
+    session.feed.update_options(turns.options());
+    session
+        .feed
+        .update_runtime_options(turns.runtime_options().clone().into());
+    Ok(session.feed.options())
+}
+
+/// `refused`, the refusal of a change to `options`, saying which options
+/// could not be set.
+pub(super) fn naming(options: &RuntimeOptions, refused: RpcError) -> RpcError {
+    let named = match options.is_empty() {
+        true => "the session's runtime options".to_owned(),
+        false => options.named(),
+    };
+    RpcError {
+        message: format!("could not set {named}: {}", refused.message),
+        ..refused
+    }
+}

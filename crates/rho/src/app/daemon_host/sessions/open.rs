@@ -652,7 +652,7 @@ async fn open_runtime(
                 model_slot,
             });
         }
-        Err(rho) => rho,
+        Err(rho) => *rho,
     };
     // The agent's own config, which may pin a model and reasoning, replaces
     // the loaded one.

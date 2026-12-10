@@ -186,6 +186,7 @@ pub(super) fn test_workflow() -> FrozenWorkflow {
         resolved_nodes: BTreeMap::from([(
             node_id("inspect"),
             ResolvedNode::Agent(Box::new(ResolvedAgent {
+                options: Default::default(),
                 agent_id: "reviewer".into(),
                 fingerprint: "fingerprint".into(),
                 runtime: AgentRuntime::Rho,

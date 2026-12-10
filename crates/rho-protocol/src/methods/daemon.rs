@@ -485,6 +485,21 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a front
     /// end tells one that does by this name until then.
     ControlAct,
+    /// It opens a session of another runtime than rho's with the options
+    /// [`super::SessionNewQuery::runtime_options`] names, takes
+    /// [`super::SessionChange::RuntimeOptions`], sends
+    /// [`super::SessionEvent::RuntimeOptions`], and lists the options each
+    /// runtime offers in [`super::RuntimeInfo::options`]. An earlier daemon
+    /// ignores the field, opening the session on the agent's defaults, so a
+    /// client sends it only to a daemon that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.
+    ///
+    /// A daemon of an earlier minor ignores the field, so a client tells
+    /// one that takes it by this name until then.
+    RuntimeOptions,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

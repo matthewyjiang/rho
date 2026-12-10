@@ -25,7 +25,8 @@ pub(crate) enum ServiceCall {
     Stop,
     Restart,
     Replace(ReplaceParams),
-    NewSession(SessionNewQuery),
+    /// Boxed for `clippy::large_enum_variant`: a query is the largest call.
+    NewSession(Box<SessionNewQuery>),
     ForkSession(SessionForkParams),
     PromptSession(SessionPromptQuery),
     PromptSent(SessionPromptSentParams),
@@ -147,7 +148,8 @@ impl ServiceCall {
                 decode_params::<Restart>(params).map(|RestartParams {}| Self::Restart)
             }
             DAEMON_REPLACE => decode_params::<Replace>(params).map(Self::Replace),
-            SESSION_NEW => decode_params::<SessionNewQueried>(params).map(Self::NewSession),
+            SESSION_NEW => decode_params::<SessionNewQueried>(params)
+                .map(|query| Self::NewSession(Box::new(query))),
             SESSION_FORK => decode_params::<SessionFork>(params).map(Self::ForkSession),
             SESSION_PROMPT => {
                 decode_params::<SessionPromptQueried>(params).map(Self::PromptSession)
@@ -528,7 +530,7 @@ impl ServiceCall {
             }
             Self::Replace(params) => encode_result::<Replace>(&service.replace(params).await?),
             Self::NewSession(query) => {
-                encode_result::<SessionNew>(&service.new_session_query(query).await?)
+                encode_result::<SessionNew>(&service.new_session_query(*query).await?)
             }
             Self::ForkSession(params) => {
                 encode_result::<SessionFork>(&service.fork_session(params).await?)

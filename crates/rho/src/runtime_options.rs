@@ -1,0 +1,212 @@
+//! The options an agent of another runtime than rho's opens its session
+//! with: values of the ACP select config options the agent offers a new
+//! session, by option id, such as Devin's `platform: macos`.
+//!
+//! An agent definition names them (`options:`), and so do a client's
+//! `rho/session/new` and `SessionChange::RuntimeOptions`, and the
+//! `sessions` tool's `new`. Every run of the agent sets them after its
+//! policy's own choices (`acp_runtime::handshake`), so a resumed session
+//! gets them again; an option nobody set is never sent, and the agent's
+//! own default applies.
+//!
+//! The options a run's model and permission mode set are not among them:
+//! the select the runtime names its models in ([`model_option`]), and any
+//! of ACP category `model` or `mode`. Choose those with the model and the
+//! permission mode, which fence the run.
+
+use std::collections::BTreeMap;
+
+use agent_client_protocol::v1::schema::{SessionConfigOption, SessionConfigOptionCategory};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    acp_runtime::seen_options::{SeenOptionsCache, SelectOption},
+    agent::AgentRuntime,
+};
+
+/// Option values by option id, each one the agent offers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RuntimeOptions(BTreeMap<String, String>);
+
+impl RuntimeOptions {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each option's id and value, by id.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|(id, value)| (id.as_str(), value.as_str()))
+    }
+
+    /// The option ids, as an error names them: `` `platform`, `repos` ``.
+    pub(crate) fn named(&self) -> String {
+        self.0
+            .keys()
+            .map(|id| format!("`{id}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+impl From<BTreeMap<String, String>> for RuntimeOptions {
+    fn from(options: BTreeMap<String, String>) -> Self {
+        Self(options)
+    }
+}
+
+impl From<RuntimeOptions> for BTreeMap<String, String> {
+    fn from(options: RuntimeOptions) -> Self {
+        options.0
+    }
+}
+
+/// The select option `runtime`'s model is, which a run sets from its
+/// model; `None` for rho's own loop.
+pub(crate) fn model_option(runtime: AgentRuntime) -> Option<&'static str> {
+    match runtime {
+        AgentRuntime::Rho => None,
+        AgentRuntime::ClaudeCli => Some(crate::claude_runtime::models::MODEL_CONFIG_ID),
+        AgentRuntime::Antigravity => Some(crate::antigravity_runtime::models::MODEL_CONFIG_ID),
+        AgentRuntime::Devin => Some(crate::devin_runtime::models::MODEL_CONFIG_ID),
+    }
+}
+
+/// Where `runtime` keeps the options its agent last offered a new session;
+/// `None` for rho's own loop.
+pub(crate) fn seen(runtime: AgentRuntime) -> Option<&'static SeenOptionsCache> {
+    match runtime {
+        AgentRuntime::Rho => None,
+        AgentRuntime::ClaudeCli => Some(&crate::claude_runtime::models::OPTIONS_CACHE),
+        AgentRuntime::Antigravity => Some(&crate::antigravity_runtime::models::CACHE),
+        AgentRuntime::Devin => Some(&crate::devin_runtime::models::CACHE),
+    }
+}
+
+/// The options `runtime`'s agent offers that a session may set, among
+/// `offered`, the select options a new session showed: all but those its
+/// model and permission mode set.
+pub(crate) fn settable(
+    runtime: AgentRuntime,
+    offered: &[SessionConfigOption],
+) -> impl Iterator<Item = SelectOption> + '_ {
+    offered
+        .iter()
+        .filter_map(SelectOption::read)
+        .filter(move |option| reserved(runtime, &option.id, option.category.as_ref()).is_ok())
+}
+
+/// Why options are refused for a session on a runtime. Its message names
+/// the option, and the values it takes when the value is the problem.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum RuntimeOptionError {
+    #[error("rho's own loop takes no runtime options ({options}); they are for Claude Code, Antigravity and Devin")]
+    OnRho { options: String },
+    #[error("`{id}` is {agent}'s model, which the session's model sets; choose the model instead")]
+    Model { agent: &'static str, id: String },
+    #[error("`{id}` is {agent}'s permission mode, which the session's permission mode sets; change that instead")]
+    PermissionMode { agent: &'static str, id: String },
+    #[error("{agent} offers no option `{id}`; it offers {offered}")]
+    Unknown {
+        agent: &'static str,
+        id: String,
+        /// The settable option ids, as `` `a`, `b` ``, or `none`.
+        offered: String,
+    },
+    #[error("{agent}'s option `{id}` is not a select, which rho can't set")]
+    NotSelect { agent: &'static str, id: String },
+    #[error("{agent}'s option `{id}` takes {values}, not `{value}`")]
+    Value {
+        agent: &'static str,
+        id: String,
+        value: String,
+        /// The values it takes, as `` `a`, `b` ``.
+        values: String,
+    },
+}
+
+/// Checks `options` for a session on `runtime`, against `offered`, the
+/// select options its agent showed the last new session, when the daemon
+/// has seen them; without them only what the runtime itself rules out is
+/// refused, and the session's first turn checks the rest.
+pub(crate) fn check(
+    runtime: AgentRuntime,
+    options: &RuntimeOptions,
+    offered: Option<&[SessionConfigOption]>,
+) -> Result<(), RuntimeOptionError> {
+    if options.is_empty() {
+        return Ok(());
+    }
+    if runtime == AgentRuntime::Rho {
+        return Err(RuntimeOptionError::OnRho {
+            options: options.named(),
+        });
+    }
+    let agent = runtime.display_name();
+    for (id, value) in options.iter() {
+        reserved(runtime, id, None)?;
+        let Some(offered) = offered else {
+            continue;
+        };
+        let Some(option) = offered.iter().find(|option| option.id.to_string() == id) else {
+            let ids = settable(runtime, offered)
+                .map(|option| format!("`{}`", option.id))
+                .collect::<Vec<_>>();
+            return Err(RuntimeOptionError::Unknown {
+                agent,
+                id: id.to_owned(),
+                offered: match ids.is_empty() {
+                    true => "none".to_owned(),
+                    false => ids.join(", "),
+                },
+            });
+        };
+        reserved(runtime, id, option.category.as_ref())?;
+        let Some(option) = SelectOption::read(option) else {
+            return Err(RuntimeOptionError::NotSelect {
+                agent,
+                id: id.to_owned(),
+            });
+        };
+        if !option.takes(value) {
+            return Err(RuntimeOptionError::Value {
+                agent,
+                id: id.to_owned(),
+                value: value.to_owned(),
+                values: option
+                    .values
+                    .iter()
+                    .map(|value| format!("`{}`", value.value))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Refuses option `id` of `runtime`'s agent, of `category`, when it is no
+/// runtime option: the session's model or permission mode sets it.
+fn reserved(
+    runtime: AgentRuntime,
+    id: &str,
+    category: Option<&SessionConfigOptionCategory>,
+) -> Result<(), RuntimeOptionError> {
+    let agent = runtime.display_name();
+    let id = id.to_owned();
+    if model_option(runtime) == Some(id.as_str())
+        || category == Some(&SessionConfigOptionCategory::Model)
+    {
+        return Err(RuntimeOptionError::Model { agent, id });
+    }
+    if category == Some(&SessionConfigOptionCategory::Mode) {
+        return Err(RuntimeOptionError::PermissionMode { agent, id });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "runtime_options_tests.rs"]
+mod tests;

@@ -306,6 +306,7 @@ async fn drive<P: AcpAgentPolicy>(
         background_work: request.overrides.background_work,
         runtime_children: request.overrides.runtime_children.clone(),
         adapter: *adapter,
+        runtime_options: &request.overrides.runtime_options,
     };
     match protocol {
         AcpProtocol::V1 => driver::run(transport, policy, context, tools)

@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
+use crate::runtime_options::RuntimeOptions;
+
 use super::{
     AttemptNumber, InputName, NodeId, OutputSchema, ScopeInstanceId, ScopeResult, TaskInstanceId,
     WorkflowValue,
@@ -392,6 +394,11 @@ pub(crate) struct ResolvedAgent {
     pub(crate) executable: Option<String>,
     pub(crate) executable_identity: Option<ExecutableIdentity>,
     pub(crate) arguments: Vec<String>,
+    /// The options an external runtime's agent opens its session with, from
+    /// its definition ([`crate::runtime_options`]). Omitted when none so
+    /// plans frozen before this field existed keep loading and hashing.
+    #[serde(default, skip_serializing_if = "RuntimeOptions::is_empty")]
+    pub(crate) options: RuntimeOptions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -307,6 +307,11 @@ impl Link {
         self.applies_system_prompts
     }
 
+    /// Whether the daemon named `feature` in its hello.
+    pub(crate) fn names(&self, feature: DaemonFeature) -> bool {
+        self.client.daemon_features().contains(&feature)
+    }
+
     /// Whether the daemon opens a new session on its setup's `model`; an
     /// earlier one ignores it, so its client switches after the open.
     pub(crate) fn applies_setup_models(&self) -> bool {

@@ -150,6 +150,11 @@ struct FeedState {
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
     engine: Option<SessionEngine>,
+    /// The options its runtime's agent opens a session of another runtime
+    /// than rho's with, whose [`wire::SessionEvent::RuntimeOptions`] every
+    /// reset replays: what it opened with, then the last such event sent.
+    /// `None` for rho's own loop.
+    runtime_options: Option<BTreeMap<String, String>>,
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
@@ -325,6 +330,7 @@ impl Feed {
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
                 engine: None,
+                runtime_options: None,
                 background: Vec::new(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: None,
@@ -372,6 +378,15 @@ impl Feed {
         if state.engine != Some(engine) {
             state.engine = Some(engine);
             state.push(super::capabilities::engine_event(engine));
+        }
+    }
+
+    /// Tells attached clients the session's runtime's agent opens it with
+    /// `options` now, unless they already know.
+    pub(super) fn update_runtime_options(&self, options: BTreeMap<String, String>) {
+        let mut state = self.state();
+        if state.runtime_options.as_ref() != Some(&options) {
+            state.push(wire::SessionEvent::RuntimeOptions { options });
         }
     }
 
@@ -635,6 +650,13 @@ impl Feed {
         self.state().started_session_defaults = defaults;
     }
 
+    /// Starts a session of another runtime than rho's with `options`, the
+    /// ones its agent opens it with. Sent to no live client; a reset
+    /// replays it.
+    pub(super) fn seed_runtime_options(&self, options: BTreeMap<String, String>) {
+        self.state().runtime_options = Some(options);
+    }
+
     /// Starts the feed knowing what runs the session, `engine`, whose
     /// runtime never changes while it is loaded
     /// ([`Self::update_engine`]).
@@ -828,6 +850,9 @@ impl FeedState {
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),
             wire::SessionEvent::StartedSessionDefaults(defaults) => {
                 self.started_session_defaults.clone_from(defaults);
+            }
+            wire::SessionEvent::RuntimeOptions { options } => {
+                self.runtime_options = Some(options.clone());
             }
             wire::SessionEvent::Background { work } => self.background.clone_from(work),
             wire::SessionEvent::PullRequests { pull_requests } => {

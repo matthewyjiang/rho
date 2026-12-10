@@ -10,8 +10,9 @@
 //! its own conversation, tools and context, so rho can do none of what
 //! needs them (see `acp_turns.rs`), nor yet hand its session to another
 //! runtime; it takes image attachments, unless its adapter said it takes
-//! no images, steers once its adapter answered ACP v2, and a model of its
-//! own runtime and a permission mode from its next turn on.
+//! no images, steers once its adapter answered ACP v2, a model of its
+//! own runtime and a permission mode from its next turn on, and its
+//! runtime options until its first turn starts.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
@@ -20,12 +21,13 @@ use crate::{
     agent::AgentRuntime,
 };
 
-/// What runs a session: its runtime, and for an ACP runtime what its
-/// adapter said, once this daemon ran it.
+/// What runs a session: its runtime, for an ACP runtime what its adapter
+/// said, once this daemon ran it, and whether a turn of it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SessionEngine {
     pub(super) runtime: AgentRuntime,
     pub(super) adapter: Option<AdapterFacts>,
+    pub(super) turn_started: bool,
 }
 
 impl From<AgentRuntime> for SessionEngine {
@@ -33,12 +35,13 @@ impl From<AgentRuntime> for SessionEngine {
         Self {
             runtime,
             adapter: None,
+            turn_started: false,
         }
     }
 }
 
 /// Every capability the daemon knows, in the order clients get them.
-const ALL: [SessionCapability; 16] = [
+const ALL: [SessionCapability; 17] = [
     SessionCapability::Rewind,
     SessionCapability::Fork,
     SessionCapability::SideChat,
@@ -55,6 +58,7 @@ const ALL: [SessionCapability; 16] = [
     SessionCapability::Attachments,
     SessionCapability::Steer,
     SessionCapability::SwitchRuntime,
+    SessionCapability::RuntimeOptions,
 ];
 
 /// Why a session `engine` runs cannot do `capability`, for a person;
@@ -62,12 +66,19 @@ const ALL: [SessionCapability; 16] = [
 /// capability, so a runtime that comes to do one gets its own row first.
 pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) -> Option<String> {
     use SessionCapability as Can;
-    let SessionEngine { runtime, adapter } = engine;
-    match runtime {
+    let SessionEngine {
+        runtime,
+        adapter,
+        turn_started,
+    } = engine;
+    match (runtime, capability) {
+        (AgentRuntime::Rho, Can::RuntimeOptions) => {
+            return Some("rho's own loop takes no runtime options".to_owned())
+        }
         // Rho's loop hands a session off to an agent of another runtime
         // (`runtime_switch.rs`); no agent hands one back yet.
-        AgentRuntime::Rho => return None,
-        AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {}
+        (AgentRuntime::Rho, _) => return None,
+        (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin, _) => {}
     }
     let agent = runtime.display_name();
     let keeps_conversation =
@@ -99,6 +110,9 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
         Can::Steer => format!(
             "{agent} takes a message mid-turn only over ACP v2, which its adapter has not been seen to speak"
         ),
+        // Its agent's session opened on them as its first turn started.
+        Can::RuntimeOptions if turn_started => started(agent),
+        Can::RuntimeOptions => return None,
         // `Unknown`, which this daemon never asks about.
         _ => format!("{agent} can't do that"),
     };
@@ -142,6 +156,14 @@ pub(super) fn rho_only(engine: AgentRuntime, capability: SessionCapability) -> R
     );
     let reason = reason.unwrap_or_else(|| format!("{} can't do that", engine.display_name()));
     refusal(engine, capability, reason)
+}
+
+/// Why a session `agent` runs cannot change its runtime options once a turn
+/// started.
+fn started(agent: &str) -> String {
+    format!(
+        "the session has already started, and {agent} opened it with its options at its first turn"
+    )
 }
 
 fn refusal(engine: AgentRuntime, capability: SessionCapability, reason: String) -> RpcError {

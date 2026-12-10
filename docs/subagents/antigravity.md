@@ -72,6 +72,7 @@ flowchart TD
    - `tools:` is required: a nonempty list of `read_file`, `write_file`, `edit_file`, `run_command`, and `search_web` ([vocabulary](/subagents/definition-schema#tool-vocabulary-by-runtime)). agy builds the child with only those built-ins, plus `manage_task` (which agy always adds). Subagent, scheduling, and question built-ins are not available.
    - `model:` is an Antigravity model (for example `gemini-4-argon` or `gemini-3.8-flash`). Rho sets it as the session's `model` option; a value the server does not offer fails the run before the prompt, listing the offered values. Omit it to keep agy's default.
    - There is no `reasoning:` field. Runs use agy's default thinking level.
+   - Optional `options:` sets other select config options agy offers, one indented `id: value` per line, before the prompt; its `model` option is refused, as `model:` sets it ([runtime options](/subagents/definition-schema#runtime-options)).
    - `prompt: replace` is rejected: agy only appends to its own system prompt. Use `extend`: the body is appended to agy's system prompt (`_meta.antigravity.systemPrompt.append`) when the session starts and again when it resumes.
 
 4. **Delegate from a Rho root session** through the `agent` tool. The call returns a run ID immediately, followed by an automatic completion notification.

@@ -4,17 +4,17 @@
 //! Devin names its models only in a cloud session's `devin_version` select
 //! option; `devin acp --model` is ignored with `--cloud` (Devin CLI
 //! 3000.16.16). Every new Devin session Rho opens records the options it
-//! offered before Rho set any ([`super::policy`]) in [`CACHE`]. Rho opens
-//! none just to read them.
+//! offered before Rho set any ([`super::policy`]) in [`CACHE`], with its
+//! other options ([`crate::runtime_options`]). Rho opens none just to read
+//! them.
 
-use crate::acp_runtime::seen_models::SeenModelsCache;
+use crate::acp_runtime::seen_options::SeenOptionsCache;
 
 /// Devin's model select option id.
-pub(super) const MODEL_CONFIG_ID: &str = "devin_version";
+pub(crate) const MODEL_CONFIG_ID: &str = "devin_version";
 
-/// Where the models Devin offered are kept.
-pub(crate) const CACHE: SeenModelsCache = SeenModelsCache {
-    option: MODEL_CONFIG_ID,
-    file: "devin-models.json",
+/// Where the options Devin offered, its models among them, are kept.
+pub(crate) const CACHE: SeenOptionsCache = SeenOptionsCache {
+    file: "devin-options.json",
     runtime: super::DEVIN_LABEL_NAME,
 };

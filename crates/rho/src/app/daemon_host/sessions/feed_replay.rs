@@ -162,8 +162,9 @@ impl FeedState {
     }
 
     /// The agent, what the sessions this one starts open with, what runs
-    /// the session and what it can do, if the feed knows, the saved
-    /// transcript from its `from`th event, and the usage as of the last
+    /// the session and what it can do, if the feed knows, the options its
+    /// runtime's agent opens it with, for another runtime than rho's, the
+    /// saved transcript from its `from`th event, and the usage as of the last
     /// save, at seq 0 but the last event, which carries the point the turn
     /// in progress began after, then the turn's buffered events; and the
     /// transcript's boundaries from `from` on, counted from the replay's
@@ -182,8 +183,12 @@ impl FeedState {
         let started =
             wire::SessionEvent::StartedSessionDefaults(self.started_session_defaults.clone());
         let engine = self.engine.map(super::super::capabilities::engine_event);
+        let runtime_options = self
+            .runtime_options
+            .clone()
+            .map(|options| wire::SessionEvent::RuntimeOptions { options });
         let usage = self.saved_usage.map(usage_event);
-        let state = 2 + usize::from(engine.is_some());
+        let state = 2 + usize::from(engine.is_some()) + usize::from(runtime_options.is_some());
         // The boundary at the transcript's end goes on the event after it.
         let stamps = shifted(&self.transcript, from..self.transcript.len() + 1, state);
         let numbered = state
@@ -196,6 +201,7 @@ impl FeedState {
         let events = [agent, started]
             .into_iter()
             .chain(engine)
+            .chain(runtime_options)
             .map(FeedEvent::from)
             .chain(self.transcript.events_from(from))
             .chain(evicted.map(FeedEvent::from))

@@ -10,7 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionModeId, SessionUpdate,
+    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionConfigOption, SessionModeId,
+    SessionUpdate,
 };
 use serde_json::{json, Map, Value};
 
@@ -243,6 +244,11 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
 
     fn session_meta(&self, nested: NestedAgents) -> Option<Meta> {
         self.fence().map(|fence| self.meta(fence, nested))
+    }
+
+    /// Keeps the options the adapter offered, for `rho/runtime/list`.
+    fn config_seen(&self, options: &[SessionConfigOption]) {
+        super::models::OPTIONS_CACHE.record(options);
     }
 
     /// Claude asks only outside its own approvals: in Plan and `default`
