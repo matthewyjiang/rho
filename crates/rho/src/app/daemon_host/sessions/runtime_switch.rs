@@ -1,6 +1,6 @@
 //! A `model` change that moves a loaded Rho session to an agent of another
-//! runtime in place: same id, file, job and
-//! clients (design §3.1). The session's model hands the conversation off,
+//! runtime in place: same id, file, job and clients (design §3.1). The
+//! session's model hands the conversation off,
 //! as for a model switch (`configure_handoff.rs`), into a handoff node whose
 //! side moves the session's turns to the agent's runtime
 //! (`session/engine_change.rs`); the daemon then reopens the session, which

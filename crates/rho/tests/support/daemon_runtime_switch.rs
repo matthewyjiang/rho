@@ -6,9 +6,9 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionConfigure, SessionListDetailed, SessionPrompt},
     AgentRuntime, ClientEnvironment, ClientError, ContentBlock, ContextHandoff, ErrorCode,
-    HandoffSide, IdleWake, ModelRef, PermissionMode, PermissionModeChange, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionId, SessionListParams, SessionPromptParams,
-    SessionSetup,
+    HandoffSide, IdleWake, ModelRef, PermissionMode, PermissionModeChange,
+    PermissionModeUnsupported, SessionChange, SessionConfigureParams, SessionEvent, SessionId,
+    SessionListParams, SessionPromptParams, SessionSetup,
 };
 
 use super::{
@@ -228,12 +228,11 @@ async fn a_rho_session_hands_off_to_antigravity_in_place() {
 
 // Covers: a Rho session hands off to Devin as to any agent runtime: from
 // a stricter mode than Bypass, the only one Devin runs, it is refused,
-// typed, and stays on Rho's loop; in Bypass it moves in place and lists on
-// Devin; the first Devin turn
-// still starts only once the workspace's branch is pushed, failing with
-// what to push before any Devin process starts, and once pushed it starts
-// Devin's own session with the summary Rho's model wrote ahead of the
-// person's prompt.
+// typed with the modes Devin takes, and stays on Rho's loop; in Bypass it
+// moves in place and lists on Devin; the first Devin turn still starts
+// only once the workspace's branch is pushed, failing with what to push
+// before any Devin process starts, and once pushed it starts Devin's own
+// session with the summary Rho's model wrote ahead of the person's prompt.
 // Owner: daemon runtime switch (runtime_switch.rs) with Devin runs
 // (devin_runtime workspace).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -254,7 +253,7 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
     };
 
     let strict = match switch_to(&client, &session, model.clone()).await {
-        Err(ClientError::Rpc { error, .. }) => error.error_code(),
+        Err(ClientError::Rpc { error, .. }) => (error.error_code(), error.data),
         other => panic!("the switch from auto was not refused: {other:?}"),
     };
     let stayed = listed_engine(&client, &session).await;
@@ -297,7 +296,17 @@ async fn a_rho_session_hands_off_to_devin_once_its_branch_is_pushed() {
                 .collect::<Vec<_>>(),
         ),
         (
-            Some(ErrorCode::PermissionModeUnsupported),
+            (
+                Some(ErrorCode::PermissionModeUnsupported),
+                Some(
+                    serde_json::to_value(PermissionModeUnsupported::new(
+                        AgentRuntime::Devin,
+                        PermissionMode::Auto,
+                        vec![PermissionMode::Bypass],
+                    ))
+                    .unwrap()
+                ),
+            ),
             Some(AgentRuntime::Rho),
             PermissionMode::Bypass,
             Some(AgentRuntime::Devin),
