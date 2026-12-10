@@ -345,6 +345,11 @@
           "type": "string"
         },
         {
+          "const": "devin",
+          "description": "Devin, in Devin Cloud, through `devin acp --cloud`.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
