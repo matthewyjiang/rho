@@ -109,7 +109,7 @@ pub(crate) enum Unlink {
     Removed,
     /// The link stays, as the caller said to keep it.
     Kept,
-    /// No link to that machine was kept.
+    /// No link, finished or not, to that machine.
     NotLinked,
 }
 

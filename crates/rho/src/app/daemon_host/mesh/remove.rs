@@ -61,6 +61,10 @@ impl Mesh {
 
     /// Removes linked machine `machine`, by name or daemon id, here and,
     /// through the outbox, from every other machine linked with this one.
+    /// Should the machine be linked again here while this runs, its new
+    /// link stays and this fails, to run again: the commands queued are
+    /// dropped once the new link is finished, but a machine told meanwhile
+    /// keeps the machine unlinked, the safe side.
     async fn remove(&self, machine: &str) -> Result<MeshRemoveEverywhereResponse, RpcError> {
         let outbox = self.outbox()?.clone();
         let links = off_workers(load_links).await??;
@@ -99,16 +103,19 @@ impl Mesh {
                 ),
                 ..error
             })?;
-        if outcome == Unlink::Kept {
-            return Err(RpcError::new(
+        match outcome {
+            Unlink::Removed | Unlink::NotLinked => Ok(MeshRemoveEverywhereResponse::new(
+                removed, told,
+            )
+            .with_unlinked_there(unlinked_there)),
+            Unlink::Kept => Err(RpcError::new(
                 ErrorCode::InternalError,
                 format!(
-                    "{} was linked again meanwhile, so it stays linked, and the removal is taken back; run this again to remove it",
+                    "{} was linked again meanwhile, so it stays linked here; the other machines are told no more once its new link is finished, though any told already unlinked it; run this again to remove it",
                     removed.name
                 ),
-            ));
+            )),
         }
-        Ok(MeshRemoveEverywhereResponse::new(removed, told).with_unlinked_there(unlinked_there))
     }
 
     /// Answers `rho/mesh/unlink_peer` for `caller`, which must be a linked
@@ -153,24 +160,31 @@ impl Mesh {
             })
             .await,
         )?;
-        if outcome == Unlink::Kept {
-            tracing::info!(
-                by = %peer.name,
-                by_daemon = %peer.id,
-                daemon = %machine,
-                removed_secs_ago,
-                "kept a link made after a linked machine removed that machine from every machine"
-            );
-        }
-        tracing::info!(
-            by = %peer.name,
-            by_daemon = %peer.id,
-            daemon = %machine,
-            ?outcome,
-            unlinked_there,
-            "unlinked a machine a linked machine removed from every machine"
-        );
-        Ok(MeshUnlinkedResponse::new(outcome == Unlink::Removed))
+        let unlinked = match outcome {
+            Unlink::Kept => {
+                tracing::info!(
+                    by = %peer.name,
+                    by_daemon = %peer.id,
+                    daemon = %machine,
+                    removed_secs_ago,
+                    "kept a link made after a linked machine removed that machine from every machine"
+                );
+                false
+            }
+            Unlink::Removed | Unlink::NotLinked => {
+                let unlinked = outcome == Unlink::Removed;
+                tracing::info!(
+                    by = %peer.name,
+                    by_daemon = %peer.id,
+                    daemon = %machine,
+                    unlinked,
+                    unlinked_there,
+                    "unlinked a machine a linked machine removed from every machine"
+                );
+                unlinked
+            }
+        };
+        Ok(MeshUnlinkedResponse::new(unlinked))
     }
 
     /// Each machine this one removed from every machine that some linked

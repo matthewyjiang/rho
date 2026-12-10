@@ -398,7 +398,11 @@ impl MeshService for Mesh {
             "unlink a machine",
             self.unlink_here(&machine, |_| false).await,
         )?;
-        let unlinked = outcome == Unlink::Removed;
+        // `|_| false` keeps no link.
+        let unlinked = match outcome {
+            Unlink::Removed => true,
+            Unlink::Kept | Unlink::NotLinked => false,
+        };
         tracing::info!(
             connection = ?caller.connection,
             client = ?caller.client.name,
