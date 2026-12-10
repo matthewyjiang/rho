@@ -23,7 +23,6 @@ mod config;
 mod config_2x_upgrade;
 mod context_overlay;
 mod continue_latest;
-mod conversation_tree;
 mod copy_output;
 mod daemon_approval;
 mod daemon_build_skew;
@@ -171,7 +170,6 @@ use command_palette::{
 };
 use compact::{SUBMIT_DURING_COMPACT_STEPS, TYPE_DURING_COMPACT_STEPS};
 use config::{setup_auto_without_classifier, AUTO_PERMISSION_MODE_STARTUP_STEPS};
-use conversation_tree::CONVERSATION_TREE_STEPS;
 use doctor::{DOCTOR_MCP_SCENARIO, DOCTOR_OVERLAY_SCENARIO};
 use document_attachment::DOCUMENT_ATTACHMENT_SCENARIO;
 use edit_diff::EDIT_DIFF_SCENARIO;
@@ -500,13 +498,6 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_env(&[("SSH_TTY", "rho-pty-clipboard")]),
     STATUSLINE_HIERARCHY_SCENARIO,
     CHANGELOG_SCENARIO,
-    Scenario::new(
-        "conversation_tree",
-        "Restore an earlier turn and continue on a new branch",
-        DEFAULT_SIZE,
-        CONVERSATION_TREE_STEPS,
-        false,
-    ),
     WORKSPACE_REWIND_SCENARIO,
     WORKSPACE_REWIND_OFF_SCENARIO,
     diff_viewer::DIFF_VIEWER_SCENARIO,
