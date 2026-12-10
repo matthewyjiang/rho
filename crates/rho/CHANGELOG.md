@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.17.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.16.0...rho-coding-agent-v3.17.0) (2026-12-09)
+
+
+### Features
+
+* **agents:** keep a lead's brief under 64 KiB ([#2431](https://github.com/matthewyjiang/rho/issues/2431)) ([8e3f003](https://github.com/matthewyjiang/rho/commit/8e3f003fa2bfca2d46a9d3e08c785d65e5c8448b))
+* **daemon:** hand a Rho session off to Claude Code or Antigravity ([#2421](https://github.com/matthewyjiang/rho/issues/2421)) ([2cbe1db](https://github.com/matthewyjiang/rho/commit/2cbe1dbe416aa2c0d8f7fcdc4c73e832299d090c))
+* **protocol:** change one part of a link's grant ([#2430](https://github.com/matthewyjiang/rho/issues/2430)) ([8ca0d7e](https://github.com/matthewyjiang/rho/commit/8ca0d7ec91de3ae07b84bb7b056c4cc13878169d))
+
+
+### Bug Fixes
+
+* **cli:** don't point at a Rho UI action that doesn't exist ([#2429](https://github.com/matthewyjiang/rho/issues/2429)) ([f10b155](https://github.com/matthewyjiang/rho/commit/f10b155e0ae5e3a443b0f26428e0fed889bec5b0))
+* **daemon:** show asleep on a goodbye and log which machines answered it ([#2420](https://github.com/matthewyjiang/rho/issues/2420)) ([0535d04](https://github.com/matthewyjiang/rho/commit/0535d04ec9ebdc73b6701c2876d3aa5850b1ff77))
+
 ## [3.16.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.15.0...rho-coding-agent-v3.16.0) (2026-12-09)
 
 
