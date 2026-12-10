@@ -3,10 +3,11 @@
 //! out, each with why, and the errors that refuse them.
 //!
 //! A session runs on rho's own loop, or on an agent of another runtime
-//! (Claude Code, Antigravity) over ACP, which keeps its own conversation.
-//! Such a session runs as that runtime's built-in agent, which the daemon
-//! picks from [`super::SessionNewQuery::runtime`]: an agent definition of
-//! a user's whose runtime is not rho runs only through the `agent` tool.
+//! (Claude Code, Antigravity, Devin) over ACP, which keeps its own
+//! conversation. Such a session runs as that runtime's built-in agent,
+//! which the daemon picks from [`super::SessionNewQuery::runtime`]: an
+//! agent definition of a user's whose runtime is not rho runs only through
+//! the `agent` tool.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,8 @@ pub enum AgentRuntime {
     ClaudeCli,
     /// Antigravity, through `agy acp`.
     Antigravity,
+    /// Devin, in Devin Cloud, through `devin acp --cloud`.
+    Devin,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
