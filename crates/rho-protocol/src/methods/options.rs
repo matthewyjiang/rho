@@ -261,7 +261,7 @@ pub enum SessionChange {
     /// [`crate::ErrorCode::InvalidParams`], as that field's options are. A
     /// session takes it only until a turn's prompt first reaches its agent,
     /// which opens the agent's session on them (a turn that fails before,
-    /// as on an option the agent does not offer, leaves them to change):
+    /// as on a value the agent does not take, leaves them to change):
     /// after that, and on rho's own loop, it is
     /// [`crate::ErrorCode::EngineUnsupported`] for
     /// [`super::SessionCapability::RuntimeOptions`], whose reason names the

@@ -24,7 +24,8 @@ use crate::{
     agent::AgentRuntime,
 };
 
-/// Option values by option id, each one the agent offers.
+/// Option values by option id, for options the agent offers; its first
+/// turn checks the values against what it offers then.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RuntimeOptions(BTreeMap<String, String>);
@@ -99,7 +100,7 @@ pub(crate) fn settable(
 }
 
 /// Why options are refused for a session on a runtime. Its message names
-/// the option, and the values it takes when the value is the problem.
+/// the option.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RuntimeOptionError {
     #[error("rho's own loop takes no runtime options ({options}); they are for Claude Code, Antigravity and Devin")]
@@ -117,20 +118,14 @@ pub(crate) enum RuntimeOptionError {
     },
     #[error("{agent}'s option `{id}` is not a select, which rho can't set")]
     NotSelect { agent: &'static str, id: String },
-    #[error("{agent}'s option `{id}` takes {values}, not `{value}`")]
-    Value {
-        agent: &'static str,
-        id: String,
-        value: String,
-        /// The values it takes, as `` `a`, `b` ``.
-        values: String,
-    },
 }
 
 /// Checks `options` for a session on `runtime`, against `offered`, the
 /// select options its agent showed the last new session, when the daemon
 /// has seen them; without them only what the runtime itself rules out is
-/// refused, and the session's first turn checks the rest.
+/// refused. Their values are the first turn's to check, against what the
+/// agent offers then, which may have grown since, as a repository added to
+/// a Devin org does; that turn names the values the agent takes.
 pub(crate) fn check(
     runtime: AgentRuntime,
     options: &RuntimeOptions,
@@ -145,7 +140,7 @@ pub(crate) fn check(
         });
     }
     let agent = runtime.display_name();
-    for (id, value) in options.iter() {
+    for (id, _) in options.iter() {
         reserved(runtime, id, None)?;
         let Some(offered) = offered else {
             continue;
@@ -164,23 +159,10 @@ pub(crate) fn check(
             });
         };
         reserved(runtime, id, option.category.as_ref())?;
-        let Some(option) = SelectOption::read(option) else {
+        if SelectOption::read(option).is_none() {
             return Err(RuntimeOptionError::NotSelect {
                 agent,
                 id: id.to_owned(),
-            });
-        };
-        if !option.takes(value) {
-            return Err(RuntimeOptionError::Value {
-                agent,
-                id: id.to_owned(),
-                value: value.to_owned(),
-                values: option
-                    .values
-                    .iter()
-                    .map(|value| format!("`{}`", value.value))
-                    .collect::<Vec<_>>()
-                    .join(", "),
             });
         }
     }

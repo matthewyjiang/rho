@@ -15665,7 +15665,7 @@
           "type": "string"
         },
         "values": {
-          "description": "The values it takes, in the agent's order.",
+          "description": "The values it offered then, in the agent's order; a session may\nname another, which its first turn checks.",
           "items": {
             "$ref": "#/$defs/RuntimeOptionValue"
           },
@@ -16983,7 +16983,7 @@
           "type": "object"
         },
         {
-          "description": "Replace the options the session's runtime's agent opens it with, as\n[`super::SessionNewQuery::runtime_options`] sets them: `options`\nbecomes the whole set, so an empty one leaves every option at the\nagent's default. It is refused, as\n[`crate::ErrorCode::InvalidParams`], as that field's options are. A\nsession takes it only until a turn's prompt first reaches its agent,\nwhich opens the agent's session on them (a turn that fails before,\nas on an option the agent does not offer, leaves them to change):\nafter that, and on rho's own loop, it is\n[`crate::ErrorCode::EngineUnsupported`] for\n[`super::SessionCapability::RuntimeOptions`], whose reason names the\noptions. Clients see the session's options as\n[`super::SessionEvent::RuntimeOptions`].",
+          "description": "Replace the options the session's runtime's agent opens it with, as\n[`super::SessionNewQuery::runtime_options`] sets them: `options`\nbecomes the whole set, so an empty one leaves every option at the\nagent's default. It is refused, as\n[`crate::ErrorCode::InvalidParams`], as that field's options are. A\nsession takes it only until a turn's prompt first reaches its agent,\nwhich opens the agent's session on them (a turn that fails before,\nas on a value the agent does not take, leaves them to change):\nafter that, and on rho's own loop, it is\n[`crate::ErrorCode::EngineUnsupported`] for\n[`super::SessionCapability::RuntimeOptions`], whose reason names the\noptions. Clients see the session's options as\n[`super::SessionEvent::RuntimeOptions`].",
           "properties": {
             "kind": {
               "const": "runtime_options",
@@ -19289,7 +19289,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Options the runtime's agent opens the session with, by the id of\none of its ACP select config options, such as Devin's `platform`:\none of [`super::RuntimeInfo::options`]. An option left out keeps the\nagent's own default. The session keeps them and sets them as each\nturn starts its agent; [`super::SessionChange::RuntimeOptions`]\nreplaces them until a turn's prompt first reaches its agent.\n\nOptions on rho's own loop, the option the runtime's model is (choose\nit with [`super::SessionChange::Model`]), or, once the daemon has seen\nthe runtime's options, one of the agent's model or mode category\n(set the mode with [`super::SessionChange::PermissionMode`]) or an\noption or a value its agent does not offer, are\n[`crate::ErrorCode::InvalidParams`], naming the option and the values\nit takes. Before then a turn whose agent does not take one fails\nbefore its prompt, saying the same, and leaves them to change. A daemon that\ndoes not name [`super::DaemonFeature::RuntimeOptions`] ignores them.",
+          "description": "Options the runtime's agent opens the session with, by the id of\none of its ACP select config options, such as Devin's `platform`:\none of [`super::RuntimeInfo::options`]. An option left out keeps the\nagent's own default. The session keeps them and sets them as each\nturn starts its agent; [`super::SessionChange::RuntimeOptions`]\nreplaces them until a turn's prompt first reaches its agent.\n\nOptions on rho's own loop, the option the runtime's model is (choose\nit with [`super::SessionChange::Model`]), or, once the daemon has seen\nthe runtime's options, one of the agent's model or mode category\n(set the mode with [`super::SessionChange::PermissionMode`]) or an\noption its agent does not offer, are\n[`crate::ErrorCode::InvalidParams`], naming the option. Values are\nthe first turn's to check, against what the agent offers then: a\nturn whose agent does not take an option or its value fails before\nits prompt, naming the values it takes when the value is the\nproblem, and leaves them to change. A\ndaemon that does not name [`super::DaemonFeature::RuntimeOptions`]\nignores them.",
           "type": "object"
         },
         "setup": {

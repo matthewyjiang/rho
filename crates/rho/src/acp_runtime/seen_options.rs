@@ -94,11 +94,6 @@ impl SelectOption {
             values,
         })
     }
-
-    /// Whether it takes `value`.
-    pub(crate) fn takes(&self, value: &str) -> bool {
-        self.values.iter().any(|offered| offered.value == value)
-    }
 }
 
 impl SeenOptionsCache {
