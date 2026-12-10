@@ -144,16 +144,15 @@ async fn cancellation_stops_a_running_handler() {
         &home,
     );
     let cancellation = rho_sdk::CancellationToken::new();
-    let canceller = cancellation.clone();
-    let ready = marker.clone();
-    tokio::spawn(async move {
-        wait_for_pid(&ready).await;
-        canceller.cancel();
-    });
-
-    let error = run_hook(&hook, "{}", &Ambient::ThisProcess, cancellation)
-        .await
-        .unwrap_err();
+    let running = run_hook(&hook, "{}", &Ambient::ThisProcess, cancellation.clone());
+    tokio::pin!(running);
+    tokio::select! {
+        biased;
+        _ = wait_for_pid(&marker) => {}
+        result = &mut running => panic!("the hook ended before it was cancelled: {result:?}"),
+    }
+    cancellation.cancel();
+    let error = running.await.unwrap_err();
 
     assert_eq!(error, HookRunError::Cancelled);
 }
