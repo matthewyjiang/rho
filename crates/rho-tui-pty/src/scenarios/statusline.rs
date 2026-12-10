@@ -7,7 +7,7 @@ use crate::{
     scenario::{Scenario, Step},
 };
 
-use super::{DEFAULT_SIZE, STARTUP};
+use super::{DEFAULT_SIZE, SETTLE, STARTUP};
 
 pub(super) const STATUSLINE_HIERARCHY_SCENARIO: Scenario = Scenario::new(
     "statusline_hierarchy",
@@ -31,13 +31,30 @@ const STATUSLINE_HIERARCHY_STEPS: &[Step] = &[
     Step::Phase("drop_provider"),
     // Wide enough for permission + model, too narrow for the OpenAI label.
     Step::Resize { rows: 28, cols: 20 },
+    // The resize keeps the rows, so the repaint wait can take a frame drawn
+    // for the old width; wait for the narrow statusline itself.
+    Step::Custom(|harness| {
+        wait_for_status_row(harness, |row| {
+            row.starts_with("Bypass") && row.ends_with("gpt-5.5")
+        })
+    }),
     Step::Custom(assert_provider_dropped_model_kept),
     Step::Phase("keep_permission"),
     // Bare permission must remain after the model no longer fits.
     Step::Resize { rows: 28, cols: 10 },
+    Step::Custom(|harness| wait_for_status_row(harness, |row| row == "Bypass")),
     Step::Custom(assert_permission_kept),
     Step::ExitCommand,
 ];
+
+/// Waits until some trimmed row is the whole narrow statusline. The old
+/// frame truncated to the new width never is: its statusline was
+/// right-aligned to the old width, so its tail is cut off.
+fn wait_for_status_row(harness: &mut PtyHarness, whole: fn(&str) -> bool) -> Result<()> {
+    harness.wait_for_screen("narrowed statusline", SETTLE, |screen| {
+        screen.rows_text().iter().any(|line| whole(line.trim()))
+    })
+}
 
 fn bottom_status_row(harness: &PtyHarness) -> Result<String> {
     let rows = harness.screen().rows_text();

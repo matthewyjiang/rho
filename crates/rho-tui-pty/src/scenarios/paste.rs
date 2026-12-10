@@ -21,7 +21,7 @@ const PASTE_MULTILINE_STEPS: &[Step] = &[
         "discard one\ndiscard two\ndiscard three\ndiscard four\ndiscard five\ndiscard six\ndiscard seven\ndiscard eight\ndiscard nine\ndiscard ten",
     ),
     Step::WaitText {
-        text: "[pasted",
+        text: "pasted:",
         timeout: SETTLE,
     },
     Step::Key(Key::Backspace),
