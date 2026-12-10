@@ -48,6 +48,10 @@ class RuleTests(unittest.TestCase):
         cases = [
             ("timeout(\n    Duration::from_millis(200u64),\n    rx,\n)\n", [("timing/short-deadline", 1)]),
             ("timeout(TRIPWIRE, wait(Duration::from_millis(5)))\n", []),
+            ("timeout(Duration::from_micros(5_000_000), rx)\n", []),
+            ("timeout(Duration::from_micros(500), rx)\n", [("timing/short-deadline", 1)]),
+            ("timeout(Duration::from_secs_f64(0.5), rx)\n", [("timing/short-deadline", 1)]),
+            ("timeout(Duration::from_millis(500) * 4, rx)\n", []),
             ("let d = client.timeout();\n", []),
             ("fut.timeout(Duration::from_millis(100)).await;\n", [("timing/short-deadline", 1)]),
             (

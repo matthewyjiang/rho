@@ -57,11 +57,12 @@ ELAPSED = re.compile(r"\.(?:elapsed|duration_since|saturating_duration_since)\("
 LET_BINDING = re.compile(r"\blet\s+(?:mut\s+)?([a-z_]\w*)\s*(?::[^=;]*)?=(?!=)([^;]*)")
 DEADLINE_CALL = re.compile(r"(?<!\w)(?<!fn )(?:timeout|recv_timeout|WaitTimeout)\s*\(")
 INT_SUFFIX = r"(?:_?(?:u|i)(?:8|16|32|64|128|size))?"
-SHORT_LITERAL = re.compile(
-    rf"Duration::from_(?:millis\(\s*(\d[\d_]*){INT_SUFFIX}\s*\)"
-    rf"|micros\(\s*\d|nanos\(\s*\d"
-    rf"|secs_f(?:32|64)\(\s*(?:0?\.\d+|0)(?:_?f(?:32|64))?\s*\)|secs\(\s*0{INT_SUFFIX}\s*\))"
+# A bare `Duration::from_<unit>(<literal>)`, compared whole against the deadline argument.
+DURATION_LITERAL = re.compile(
+    r"(?:(?:std|core)::time::)?Duration::from_(millis|micros|nanos|secs|secs_f32|secs_f64)"
+    rf"\(\s*(\d[\d_]*(?:\.[\d_]*)?){INT_SUFFIX}(?:_?f(?:32|64))?\s*\)"
 )
+UNIT_SECONDS = {"secs": 1, "secs_f32": 1, "secs_f64": 1, "millis": 1e-3, "micros": 1e-6, "nanos": 1e-9}
 RAW_STRING = re.compile(r'b?r(#*)"')
 CHAR_LITERAL = re.compile(r"'(?:\\[^']{1,10}|[^'\\\n])'")
 NEGATIVE_WAIT = re.compile(r"(?<!fn )\b(?:WaitQuiet|wait_for_quiet)\s*[({]")
@@ -294,13 +295,13 @@ def short_deadline(code_lines: list[str], index: int, consts: dict[str, str]) ->
     for call in DEADLINE_CALL.finditer(line):
         argument = first_argument(code_lines, index, call.end() - 1).strip()
         argument = consts.get(argument, argument)
-        literal = SHORT_LITERAL.search(argument)
+        literal = DURATION_LITERAL.fullmatch(argument)
         if not literal:
             continue
-        millis = literal.group(1)
-        if millis is not None and int(millis.replace("_", "")) >= 1000:
+        unit, value = literal.groups()
+        if float(value.replace("_", "")) * UNIT_SECONDS[unit] >= 1:
             continue
-        return f"deadline `{' '.join(literal.group(0).split())}` is under 1 s"
+        return f"deadline `{' '.join(argument.split())}` is under 1 s"
     return None
 
 
