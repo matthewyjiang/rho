@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::wait_for_stream_activity_for;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn reports_when_a_stream_stops_delivering_activity() {
     let error =
         wait_for_stream_activity_for(std::future::pending::<()>(), Duration::from_millis(1))
@@ -15,7 +15,7 @@ async fn reports_when_a_stream_stops_delivering_activity() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn returns_activity_before_the_deadline() {
     let value = wait_for_stream_activity_for(async { 42 }, Duration::from_secs(1))
         .await

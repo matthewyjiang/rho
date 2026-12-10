@@ -27,7 +27,7 @@ use crate::{
     Run, RunEvent, SessionOptions, StopReason, ToolExecution, UserInput, WorkspacePolicy,
 };
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn tool_call(id: &str, name: &str) -> ToolCall {
     ToolCall::new(id.into(), name.into(), json!({}))

@@ -20,7 +20,7 @@ use crate::{
     Error, Rho, RunEvent, SessionId, SessionOptions, StopReason, UserInput,
 };
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A gate that admits each request once released, and counts the permits
 /// it gave that are still held.

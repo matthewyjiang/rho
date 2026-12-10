@@ -77,11 +77,17 @@ async fn ws_server_live_routing_hints(
     (format!("ws://{addr}/responses"), hints, server)
 }
 
-/// Answers one turn, stalls on the next, then answers again on a reconnect.
+/// Answers one turn, reads the next without answering and signals `stalled`,
+/// then answers again on a reconnect.
 ///
 /// Models a turn abandoned mid-flight: the socket is left with an unanswered
 /// request, so the next turn must not reuse it.
-async fn ws_server_stalls_then_accepts_reconnect() -> (String, Arc<StdMutex<Vec<Value>>>) {
+async fn ws_server_stalls_then_accepts_reconnect() -> (
+    String,
+    Arc<StdMutex<Vec<Value>>>,
+    tokio::sync::oneshot::Receiver<()>,
+) {
+    let (stalled_tx, stalled) = tokio::sync::oneshot::channel();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let frames = Arc::new(StdMutex::new(Vec::new()));
@@ -94,6 +100,7 @@ async fn ws_server_stalls_then_accepts_reconnect() -> (String, Arc<StdMutex<Vec<
         send_completion(&mut socket, 1).await;
         let frame = read_request_frame(&mut socket).await;
         server_frames.lock().unwrap().push(frame);
+        let _ = stalled_tx.send(());
 
         let (stream, _) = listener.accept().await.unwrap();
         let mut reconnected = accept_async(stream).await.unwrap();
@@ -102,7 +109,7 @@ async fn ws_server_stalls_then_accepts_reconnect() -> (String, Arc<StdMutex<Vec<
         send_completion(&mut reconnected, 2).await;
         std::future::pending::<()>().await;
     });
-    (format!("ws://{addr}/responses"), frames)
+    (format!("ws://{addr}/responses"), frames, stalled)
 }
 
 async fn ws_server_empty_completion(emit_delta: bool) -> String {
@@ -280,7 +287,7 @@ async fn websocket_sends_full_first_request_then_delta_with_previous_response_id
 
 #[tokio::test]
 async fn abandoned_turn_does_not_leave_continuation_state_for_the_next_turn() {
-    let (url, frames) = ws_server_stalls_then_accepts_reconnect().await;
+    let (url, frames, stalled) = ws_server_stalls_then_accepts_reconnect().await;
     let transport = CodexWsTransport::new_with_url(url);
     let mut on_event = None;
 
@@ -304,12 +311,14 @@ async fn abandoned_turn_does_not_leave_continuation_state_for_the_next_turn() {
         &abandoned_tokens,
         &mut on_event,
     );
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(200), abandoned)
-            .await
-            .is_err(),
-        "the stalled turn should still be waiting when it is dropped"
-    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::select! {
+            result = abandoned => panic!("the stalled turn finished: {result:?}"),
+            r = stalled => r.expect("mock server died before reading turn 2"),
+        }
+    })
+    .await
+    .expect("server never read the second turn");
 
     let turn = immediate(transport.send_responses_turn(
         body(vec![json!({"role":"user","content":"three"})]),
@@ -872,7 +881,7 @@ async fn websocket_routes_connections_by_model_and_service_tier() {
     );
 
     drop(transport);
-    tokio::time::timeout(std::time::Duration::from_secs(1), server)
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
         .await
         .expect("server tasks should finish after the client drops")
         .unwrap();

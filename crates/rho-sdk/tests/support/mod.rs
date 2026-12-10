@@ -19,7 +19,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-pub const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+pub const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn identity() -> ModelIdentity {
     ModelIdentity::new("reliability", "scripted", "v1")

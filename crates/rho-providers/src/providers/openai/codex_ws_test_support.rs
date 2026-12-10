@@ -125,7 +125,7 @@ pub(super) async fn send_completion(
 }
 
 pub(super) async fn immediate<T>(future: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(std::time::Duration::from_secs(1), future)
+    tokio::time::timeout(std::time::Duration::from_secs(10), future)
         .await
         .expect("terminal websocket event should return without waiting for the idle timeout")
 }

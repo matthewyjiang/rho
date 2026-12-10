@@ -32,7 +32,7 @@ use crate::{
 
 use super::{apply_staged_steering, execute_run};
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 // Covers: cancellation under event backpressure cannot hide a committed
 // compaction snapshot from hosts that persist it while draining the run.
@@ -645,9 +645,11 @@ async fn flaky_session(failures: usize, retryability: Retryability) -> (Arc<Atom
 }
 
 /// Generous virtual-time bound so paused-clock backoff sleeps always fire
-/// before an event wait gives up.
+/// before an event wait or outcome wait gives up.
+const VIRTUAL_TIMEOUT: Duration = Duration::from_secs(60);
+
 async fn next_event_virtual(run: &mut Run) -> RunEvent {
-    tokio::time::timeout(Duration::from_secs(60), run.next_event())
+    tokio::time::timeout(VIRTUAL_TIMEOUT, run.next_event())
         .await
         .expect("run event timed out")
         .expect("run event stream closed")
@@ -812,7 +814,7 @@ async fn permanent_provider_failures_are_not_retried() {
 // retry and must not commit discarded partial stream text or tool-call
 // fragments as AbortedAssistant.
 // Owner: sdk orchestration
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancellation_during_retry_backoff_drops_abandoned_partial_stream() {
     let provider = ScriptedProvider::new(
         ModelIdentity::new("partial-retry", "test", "partial-retry"),
@@ -849,7 +851,7 @@ async fn cancellation_during_retry_backoff_drops_abandoned_partial_stream() {
     let mut run = session.start(UserInput::text("start")).await.unwrap();
 
     loop {
-        match next_event(&mut run).await {
+        match next_event_virtual(&mut run).await {
             RunEvent::ProviderStreamReset {
                 reason: crate::ProviderStreamResetReason::RetryableFailure { .. },
                 ..
@@ -860,7 +862,7 @@ async fn cancellation_during_retry_backoff_drops_abandoned_partial_stream() {
     }
     run.cancel();
 
-    let outcome = tokio::time::timeout(TEST_TIMEOUT, run.outcome())
+    let outcome = tokio::time::timeout(VIRTUAL_TIMEOUT, run.outcome())
         .await
         .expect("cancelled run timed out");
     assert!(matches!(outcome, Err(Error::Cancelled)), "{outcome:?}");
