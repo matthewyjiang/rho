@@ -36,8 +36,8 @@ const DOCTOR_OVERLAY_STEPS: &[Step] = &[
     Step::Custom(assert_doctor_overlay_is_single_pane),
     Step::Phase("dismiss"),
     Step::Key(Key::Esc),
-    // Esc can sit in the input parser before the overlay redraws. WaitQuiet
-    // succeeds on a still-open static panel; wait until a section is gone.
+    // Esc can sit in the input parser before the overlay redraws; wait until
+    // a section is gone.
     Step::WaitTextGone {
         text: "Authentication",
         timeout: SETTLE,

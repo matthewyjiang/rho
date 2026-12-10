@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use crate::{
     harness::WaitTimeout,
     keys::Key,
@@ -22,8 +20,8 @@ const PASTE_MULTILINE_STEPS: &[Step] = &[
     Step::Paste(
         "discard one\ndiscard two\ndiscard three\ndiscard four\ndiscard five\ndiscard six\ndiscard seven\ndiscard eight\ndiscard nine\ndiscard ten",
     ),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitText {
+        text: "pasted:",
         timeout: SETTLE,
     },
     Step::Key(Key::Backspace),
@@ -38,8 +36,8 @@ const PASTE_MULTILINE_STEPS: &[Step] = &[
     },
     Step::Phase("submit_multiline_paste"),
     Step::Paste("line one\n/not-a-command\nline three"),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitText {
+        text: "line three",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),

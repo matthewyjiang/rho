@@ -1,13 +1,11 @@
 //! First-frame paint and the core startup-stream-exit smoke path.
 
-use std::time::Duration;
-
 use crate::{
     pty::PtySize,
     scenario::{Scenario, Step},
 };
 
-use super::{SETTLE, STARTUP, STREAM};
+use super::{STARTUP, STREAM};
 
 const SIZE: PtySize = PtySize {
     rows: 28,
@@ -72,10 +70,7 @@ const STARTUP_STREAM_EXIT_STEPS: &[Step] = &[
         text: "part two",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(200),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 
@@ -102,9 +97,6 @@ const STARTUP_PROMPT_STREAM_EXIT_STEPS: &[Step] = &[
         text: "part two",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(200),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];

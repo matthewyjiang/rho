@@ -1,6 +1,6 @@
 //! `/mcp` shows configured servers and session load status.
 
-use std::{fs, time::Duration};
+use std::fs;
 
 use anyhow::{Context, Result};
 
@@ -204,10 +204,7 @@ const MCP_CONNECT_RELEASE_STEPS: &[Step] = &[
         text: "part two",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(200),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 

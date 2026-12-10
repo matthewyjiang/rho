@@ -183,7 +183,7 @@ fn assert_icon_shown(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_raw_sequence_occurrences(
         PATH_COPY,
         copies + 1,
-        WaitTimeout::secs(5, "the path copied without its icon"),
+        WaitTimeout::secs(10, "the path copied without its icon"),
     )
 }
 

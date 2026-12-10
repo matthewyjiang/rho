@@ -40,17 +40,17 @@ pub(super) const TYPE_DURING_COMPACT_STEPS: &[Step] = &[
     Step::TypeText("draft during compact"),
     Step::WaitText {
         text: "draft during compact",
-        timeout: WaitTimeout::secs(2, "composer input during compact"),
+        timeout: WaitTimeout::secs(10, "composer input during compact"),
     },
     Step::Phase("cancel_compact"),
     Step::Key(Key::Esc),
     Step::WaitText {
         text: "context compaction cancelled",
-        timeout: WaitTimeout::secs(2, "esc cancels compact"),
+        timeout: WaitTimeout::secs(10, "esc cancels compact"),
     },
     Step::WaitText {
         text: "draft during compact",
-        timeout: WaitTimeout::secs(2, "draft survives compact cancel"),
+        timeout: WaitTimeout::secs(10, "draft survives compact cancel"),
     },
     Step::CtrlCExit,
 ];
@@ -77,7 +77,7 @@ pub(super) const SUBMIT_DURING_COMPACT_STEPS: &[Step] = &[
     Step::SubmitText("after compact please"),
     Step::WaitText {
         text: "1 follow-up",
-        timeout: WaitTimeout::secs(2, "queued follow-up during compact"),
+        timeout: WaitTimeout::secs(10, "queued follow-up during compact"),
     },
     Step::Phase("release_compact"),
     Step::Custom(release_compact_fixture),

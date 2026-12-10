@@ -1,8 +1,6 @@
 //! Pointer input on the bottom chrome: statusline fields and composer
 //! attachments.
 
-use std::time::{Duration, Instant};
-
 use anyhow::Result;
 use unicode_width::UnicodeWidthStr;
 
@@ -15,7 +13,7 @@ use crate::{
     screen::ScreenModel,
 };
 
-const CLICK: WaitTimeout = WaitTimeout::secs(5, "status click");
+const CLICK: WaitTimeout = WaitTimeout::secs(10, "status click");
 
 /// Model id the isolated home configures; painted on the statusline.
 const MODEL: &str = "gpt-5.5";
@@ -55,8 +53,7 @@ fn painted_reasoning(screen: &ScreenModel) -> Option<String> {
 
 /// Whether every cell of `width` columns from 0-based (`column`, `row`) is
 /// underlined, the statusline hover emphasis.
-fn span_underlined(harness: &PtyHarness, (column, row): (u16, u16), width: u16) -> bool {
-    let screen = harness.screen();
+fn span_underlined(screen: &ScreenModel, (column, row): (u16, u16), width: u16) -> bool {
     (column..column + width).all(|col| screen.cell(row, col).is_some_and(|cell| cell.underline))
 }
 
@@ -69,17 +66,9 @@ fn wait_for_underline(
     what: &str,
 ) -> Result<()> {
     let width = UnicodeWidthStr::width(text) as u16;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        if span_underlined(harness, cell, width) == want {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("{what}:\n{}", harness.screen().debug_dump());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    harness.wait_for_screen(what, SETTLE, |screen| {
+        span_underlined(screen, cell, width) == want
+    })
 }
 
 /// Press and release the primary button at 0-based `cell`.

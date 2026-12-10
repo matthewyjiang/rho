@@ -1452,16 +1452,12 @@ fn pending_input_stays_below_the_activity_rail() {
     assert_pass("pending_input_below_activity");
 }
 
-// Covers: `behavior.keep_cache_warm`: a `keep_warm` process holds the
-// session's cache, pings follow the cache's schedule, stop on a miss, and
-// are totalled, and with the setting off `process start` offers no
-// `keep_warm`.
+// Covers: with `behavior.keep_cache_warm` off, `process start` offers no
+// `keep_warm`. The ping schedule is unit-tested on a fake clock.
 // Owner: interactive UX (PTY)
 #[test]
-fn keep_warm_pings_the_prompt_cache_while_a_process_holds_it() {
-    for scenario in ["keep_warm_pings", "keep_warm_off"] {
-        assert_pass(scenario);
-    }
+fn keep_warm_is_not_offered_when_the_setting_is_off() {
+    assert_pass("keep_warm_off");
 }
 
 // Covers: resuming a saved session follows it in the daemon and shows its

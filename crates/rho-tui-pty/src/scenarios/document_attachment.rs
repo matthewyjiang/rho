@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use anyhow::{Context, Result};
 
 use crate::{
@@ -52,10 +50,7 @@ const DOCUMENT_ATTACHMENT_STEPS: &[Step] = &[
         text: "document body from path",
         timeout: RESPONSE,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(200),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 

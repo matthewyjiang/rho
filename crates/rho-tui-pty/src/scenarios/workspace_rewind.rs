@@ -135,8 +135,8 @@ const WORKSPACE_REWIND_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: std::time::Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "Confirm workspace rewind",
         timeout: SETTLE,
     },
     Step::SubmitText(

@@ -1,7 +1,5 @@
 //! `/config` and `/advisor` change settings through the daemon (#1720).
 
-use std::time::Duration;
-
 use anyhow::{ensure, Result};
 
 use super::{daemon_resume::write_daemon_config, DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
@@ -214,10 +212,7 @@ pub(super) const DAEMON_CONFIG: Scenario = Scenario::new(
             text: "tool lifecycle complete with one result",
             timeout: STREAM,
         },
-        Step::WaitQuiet {
-            quiet_for: Duration::from_millis(200),
-            timeout: SETTLE,
-        },
+        super::TURN_IDLE,
         Step::Phase("zen_through_the_daemon"),
         Step::Custom(zen_condenses_the_tool_card),
         Step::Phase("compact_threshold"),
@@ -357,7 +352,6 @@ fn reset_notice_outlives_the_turn(harness: &mut PtyHarness) -> Result<()> {
 /// highlighted model, then the filter clears again.
 fn space_types_into_the_model_filter(harness: &mut PtyHarness) -> Result<()> {
     harness.type_into_field("grok ")?;
-    harness.wait_for_quiet(Duration::from_millis(200), SETTLE)?;
     ensure!(
         harness.screen().contains_text("Advisor model")
             && !harness.screen().contains_text("advisor: on"),

@@ -1,6 +1,6 @@
 //! Scripted scenario runner.
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use anyhow::Result;
 
@@ -25,10 +25,6 @@ pub enum Step {
         text: &'static str,
         timeout: WaitTimeout,
     },
-    WaitQuiet {
-        quiet_for: Duration,
-        timeout: WaitTimeout,
-    },
     /// Paced plain keys, for the composer. See [`PtyHarness::type_text`].
     TypeText(&'static str),
     /// One burst of plain keys, for fields without paste-burst detection.
@@ -42,6 +38,9 @@ pub enum Step {
         cols: u16,
     },
     AssertText(&'static str),
+    /// Fails if the text is on screen now. Use it after a positive wait on a
+    /// frame that must already have removed the text.
+    AssertTextGone(&'static str),
     AssertRawContains(&'static str),
     ExitCommand,
     CtrlCExit,
@@ -223,14 +222,14 @@ fn apply_step(harness: &mut PtyHarness, step: &Step) -> Result<()> {
         }
         Step::WaitText { text, timeout } => harness.wait_for_text(text, *timeout),
         Step::WaitTextGone { text, timeout } => harness.wait_for_text_gone(text, *timeout),
-        Step::WaitQuiet { quiet_for, timeout } => harness.wait_for_quiet(*quiet_for, *timeout),
         Step::TypeText(text) => harness.type_text(text),
         Step::TypeIntoField(text) => harness.type_into_field(text),
         Step::SubmitText(text) => harness.submit_text(text),
         Step::Key(key) => harness.inject_key(key),
         Step::Paste(text) => harness.paste(text),
-        Step::Resize { rows, cols } => harness.resize(*rows, *cols),
+        Step::Resize { rows, cols } => harness.resize_and_wait_repaint(*rows, *cols),
         Step::AssertText(text) => harness.assert_screen_contains(text),
+        Step::AssertTextGone(text) => harness.assert_screen_lacks(text),
         Step::AssertRawContains(text) => harness.assert_raw_contains(text.as_bytes()),
         Step::ExitCommand => {
             let code = harness.quit_with_exit_command()?;

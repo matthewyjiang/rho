@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use anyhow::Result;
 
 use crate::{
@@ -64,8 +62,8 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "Select provider to login",
         timeout: SETTLE,
     },
     Step::Phase("open_openai_methods"),
@@ -91,8 +89,8 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
     Step::AssertText("Esc cancel"),
     Step::Phase("close_group_picker"),
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "Select provider to login",
         timeout: SETTLE,
     },
     Step::Phase("open_anthropic_methods"),
@@ -210,8 +208,8 @@ const LOGIN_OAUTH_FLOW_CHOICE_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "Select Codex login flow",
         timeout: SETTLE,
     },
     Step::Phase("open_nested_codex"),

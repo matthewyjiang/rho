@@ -224,6 +224,7 @@ fn capture_demo(binary: &Path) -> Result<DemoCapture> {
     // present `K (…%)` run - so wait until they paint before settling.
     harness.wait_for_text("session titled: Request ID middleware", STREAM)?;
     harness.wait_for_text("K (", STREAM)?;
+    // timing-ok: proof-plate capture, not a test; the snapshot needs a still frame.
     harness.wait_for_quiet(Duration::from_millis(500), SETTLE)?;
 
     let screen = harness.screen();

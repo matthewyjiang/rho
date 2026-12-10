@@ -2,7 +2,6 @@
 //! Owner: interactive UX. The fixture waits on the process manager's exit signal.
 use super::{STARTUP, STREAM};
 use crate::{
-    harness::WaitTimeout,
     pty::PtySize,
     scenario::{Scenario, Step},
 };
@@ -40,12 +39,8 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: STREAM,
         },
         // The finished rail row leaves with delivery, so it is already gone
-        // once the card shows. The short budget only absorbs a partially read
-        // frame; a timed linger would outlast it.
-        Step::WaitTextGone {
-            text: "⚙ exit 7",
-            timeout: WaitTimeout::millis(300, "finished process row left with delivery"),
-        },
+        // once the card shows; the harness only reads whole frames.
+        Step::AssertTextGone("⚙ exit 7"),
         Step::ExitCommand,
     ],
     /*smoke*/ true,

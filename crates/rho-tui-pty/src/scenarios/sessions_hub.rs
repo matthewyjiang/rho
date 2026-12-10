@@ -1,7 +1,6 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -12,11 +11,6 @@ use crate::{env::IsolatedHome, harness::WaitTimeout, keys::Key, scenario::Step};
 const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
-
-const QUIET: Step = Step::WaitQuiet {
-    quiet_for: Duration::from_millis(150),
-    timeout: SETTLE,
-};
 
 /// Seed one valid foreign transcript, one transcript misplaced under the
 /// launch workspace, and one whose workspace directory is gone. The scenario
@@ -230,11 +224,11 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    Step::WaitText {
-        text: "All sessions",
+    Step::WaitTextGone {
+        text: "Delete all sessions in",
         timeout: SETTLE,
     },
-    QUIET,
+    Step::AssertText("All sessions"),
     Step::Phase("confirm_directory_delete_keeps_current"),
     Step::Key(Key::Char('d')),
     Step::WaitText {
@@ -272,6 +266,9 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    QUIET,
+    Step::WaitTextGone {
+        text: "All sessions",
+        timeout: SETTLE,
+    },
     Step::ExitCommand,
 ];

@@ -1,7 +1,5 @@
 //! Statusline field hierarchy across terminal widths.
 
-use std::time::Duration;
-
 use anyhow::{ensure, Result};
 
 use crate::{
@@ -33,21 +31,32 @@ const STATUSLINE_HIERARCHY_STEPS: &[Step] = &[
     Step::Phase("drop_provider"),
     // Wide enough for permission + model, too narrow for the OpenAI label.
     Step::Resize { rows: 28, cols: 20 },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
+    // The resize keeps the rows, so the repaint wait can take a frame drawn
+    // for the old width; wait for the narrow statusline itself.
+    Step::Custom(|harness| {
+        wait_for_status_row(harness, |row| {
+            row.starts_with("Bypass") && row.ends_with("gpt-5.5")
+        })
+    }),
     Step::Custom(assert_provider_dropped_model_kept),
     Step::Phase("keep_permission"),
     // Bare permission must remain after the model no longer fits.
     Step::Resize { rows: 28, cols: 10 },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
-        timeout: SETTLE,
-    },
+    Step::Custom(|harness| wait_for_status_row(harness, |row| row == "Bypass")),
     Step::Custom(assert_permission_kept),
     Step::ExitCommand,
 ];
+
+/// Waits until some trimmed row is the whole narrow statusline. After the
+/// first resize the old frame truncated to the new width cannot match, as
+/// its right-aligned tail is cut off. At 10 columns the truncated 20-column
+/// row reads the same as the real one, so a frame still in flight there
+/// passes without being checked; it cannot fail the test.
+fn wait_for_status_row(harness: &mut PtyHarness, whole: fn(&str) -> bool) -> Result<()> {
+    harness.wait_for_screen("narrowed statusline", SETTLE, |screen| {
+        screen.rows_text().iter().any(|line| whole(line.trim()))
+    })
+}
 
 fn bottom_status_row(harness: &PtyHarness) -> Result<String> {
     let rows = harness.screen().rows_text();

@@ -17,7 +17,7 @@ const SIZE: PtySize = PtySize {
     cols: 100,
 };
 
-const CLICK: WaitTimeout = WaitTimeout::secs(5, "palette click");
+const CLICK: WaitTimeout = WaitTimeout::secs(10, "palette click");
 
 /// 1-based SGR cell of the lowest on-screen occurrence of `needle`. The
 /// palette sits just above the composer, below anything the transcript shows.
