@@ -60,7 +60,7 @@ The same holds for `platform` and Devin's other options. Pick another value, or 
 
 ## Free mode
 
-Devin's Free models apply only to the Devin CLI's and Devin Desktop's local agent ("using a model that is free for your plan does not count against your quota", in [Devin's quota docs](https://docs.devin.ai/desktop/accounts/quota.md#free-models)). A Rho run is a cloud session through the ACP relay, so those offers don't apply to it. Devin's Free mode for cloud sessions, `devin-free-for-teams`, is only for sessions a person starts from Devin's own apps: an ACP session does not offer it, so Rho refuses `model: devin-free-for-teams` before the prompt, as it refuses any value Devin does not offer (see [Models](#models)). Devin itself refuses an ACP session set to it anyway, at its first prompt, and runs and bills nothing.
+Devin's Free models apply only to the Devin CLI's and Devin Desktop's local agent ("using a model that is free for your plan does not count against your quota", in [Devin's quota docs](https://docs.devin.ai/desktop/accounts/quota.md#free-models)). A Rho run is a cloud session through the ACP relay, so those offers don't apply to it. Devin's Free mode for cloud sessions, `devin-free-for-teams`, is only for sessions a person starts from the webapp, Slack, Teams, Desktop or the mobile apps: an ACP session does not offer it, so Rho refuses `model: devin-free-for-teams` before the prompt, as it refuses any value Devin does not offer (see [Models](#models)). Devin itself refuses an ACP session set to it anyway, at its first prompt, and runs and bills nothing.
 
 ## Quota
 
