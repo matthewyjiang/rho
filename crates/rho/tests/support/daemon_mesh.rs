@@ -6,13 +6,7 @@
 //! keeping their link up.
 
 use pretty_assertions::assert_eq;
-use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-};
+use std::path::PathBuf;
 
 use rho_protocol::{
     methods::{
@@ -31,6 +25,7 @@ use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::watch,
     task::{JoinHandle, JoinSet},
 };
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -44,15 +39,28 @@ use super::{
 /// A daemon id neither machine has.
 const ANOTHER_DAEMON: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
 
-/// How long after a goodbye each machine's daemon checks the machine that
-/// said it is still there (`RHO_TEST_AWAY_CHECK_MS`), in place of the
-/// release's `AWAY_CHECK`. Long enough that what a test reads right after
-/// a goodbye, over a local socket in milliseconds, comes first; short
-/// enough that a test waiting for the check takes seconds. A stopping
-/// daemon stops answering once its goodbye is answered, or the 2 s
-/// `AWAY_TIMEOUT` passed, which this exceeds, so the check never undoes a
-/// stop.
-const AWAY_CHECK_MS: &str = "3000";
+/// When, after a goodbye, a machine's daemon asks the machine that said it
+/// whether it is still there (`RHO_TEST_AWAY_CHECK`), in place of the
+/// release's 45 s `AWAY_CHECK`.
+#[derive(Clone, Copy, Debug)]
+enum AwayCheck {
+    /// Never: a goodbye stands until its connection ends or another
+    /// replaces it, so nothing a test reads after one races the check.
+    Never,
+    /// At once: a test that reads what the goodbye shows first holds the
+    /// check's ping back ([`Flow::Hold`]).
+    AtOnce,
+}
+
+impl AwayCheck {
+    /// The value of `RHO_TEST_AWAY_CHECK` for it.
+    fn value(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::AtOnce => "0",
+        }
+    }
+}
 
 /// Two machines: `there`, whose daemon has a bridge on loopback, and
 /// `here`, whose daemon has none, each with a frontend connected directly,
@@ -69,20 +77,29 @@ struct Machines {
 struct Machine {
     sandbox: Sandbox,
     client: Client,
+    away_check: AwayCheck,
 }
 
 impl Machine {
-    async fn start() -> Self {
+    async fn start(away_check: AwayCheck) -> Self {
         let sandbox = Sandbox::new();
-        let client = Self::start_daemon(&sandbox).await;
-        Self { sandbox, client }
+        let client = Self::start_daemon(&sandbox, away_check).await;
+        Self {
+            sandbox,
+            client,
+            away_check,
+        }
     }
 
-    /// Starts `sandbox`'s daemon, checking a goodbye after
-    /// [`AWAY_CHECK_MS`].
-    async fn start_daemon(sandbox: &Sandbox) -> Client {
+    /// Starts its daemon again, once it stopped, as it started.
+    async fn restart(&mut self) {
+        self.client = Self::start_daemon(&self.sandbox, self.away_check).await;
+    }
+
+    /// Starts `sandbox`'s daemon, checking a goodbye as `away_check` says.
+    async fn start_daemon(sandbox: &Sandbox, away_check: AwayCheck) -> Client {
         let mut daemon = sandbox.rho("fixed");
-        daemon.env("RHO_TEST_AWAY_CHECK_MS", AWAY_CHECK_MS);
+        daemon.env("RHO_TEST_AWAY_CHECK", away_check.value());
         sandbox.spawn_daemon(daemon, &[]).await.1
     }
 
@@ -169,10 +186,16 @@ impl Machine {
 }
 
 impl Machines {
+    /// Two machines that never check a goodbye ([`AwayCheck::Never`]).
     async fn start() -> Self {
-        let there = Machine::start().await;
+        Self::start_checking(AwayCheck::Never).await
+    }
+
+    /// Two machines that check a goodbye as `away_check` says.
+    async fn start_checking(away_check: AwayCheck) -> Self {
+        let there = Machine::start(away_check).await;
         let (bridge, address) = serve_bridge(&there.sandbox).await;
-        let here = Machine::start().await;
+        let here = Machine::start(away_check).await;
         let _ = rustls::crypto::ring::default_provider().install_default();
         Self {
             here,
@@ -205,6 +228,19 @@ impl Machines {
         code_pairing(&paired.pairing)
     }
 
+    /// `here` links with a fresh link code from `there`, reaching its
+    /// bridge through `relay`.
+    async fn link_through(&self, relay: &Relay) {
+        let link = self.link_code().await;
+        let through_relay = CodePairing::new(
+            format!("ws://{}/ws", relay.address).parse().unwrap(),
+            link.code,
+            link.name,
+        )
+        .for_link(self.there.identity().id);
+        self.link(&through_relay).await.unwrap();
+    }
+
     /// `here` links with what `pairing` says.
     async fn link(&self, pairing: &CodePairing) -> Result<LinkedMachine, rho_protocol::RpcError> {
         self.here
@@ -225,23 +261,33 @@ impl Machines {
     }
 }
 
-/// A loopback TCP relay to a bridge that, once muted, drops everything the
-/// bridge sends back while keeping each connection open, as a network
-/// that went down under a machine going to sleep just after its goodbye
-/// left. Stops relaying when dropped.
+/// A loopback TCP relay to a bridge, which passes what the bridge sends
+/// back as its [`Flow`] says, keeping each connection open. Stops relaying
+/// when dropped.
 struct Relay {
     address: String,
-    mute: Arc<AtomicBool>,
+    flow: watch::Sender<Flow>,
     accepting: JoinHandle<()>,
+}
+
+/// What a [`Relay`] does with what the bridge sends back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flow {
+    /// Passes it on.
+    Pass,
+    /// Keeps it until it passes again, as a machine slow to read.
+    Hold,
+    /// Drops it, as a network that went down under a machine going to
+    /// sleep just after its goodbye left.
+    Drop,
 }
 
 impl Relay {
     async fn to(upstream: &str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
-        let mute = Arc::new(AtomicBool::new(false));
+        let (flow, flowing) = watch::channel(Flow::Pass);
         let upstream = upstream.to_owned();
-        let muted = Arc::clone(&mute);
         let accepting = tokio::spawn(async move {
             // Dropped with this task, which ends every connection.
             let mut connections = JoinSet::new();
@@ -253,11 +299,20 @@ impl Relay {
                     let _ = tokio::io::copy(&mut client_read, &mut upstream_write).await;
                     let _ = upstream_write.shutdown().await;
                 });
-                let muted = Arc::clone(&muted);
+                let mut flowing = flowing.clone();
                 connections.spawn(async move {
                     let mut buffer = vec![0; 64 * 1024];
                     while let Ok(read @ 1..) = upstream_read.read(&mut buffer).await {
-                        if !muted.load(Ordering::SeqCst)
+                        // Checked after each read, so bytes read once a hold
+                        // began wait for it to end.
+                        let Ok(flow) = flowing
+                            .wait_for(|flow| *flow != Flow::Hold)
+                            .await
+                            .map(|flow| *flow)
+                        else {
+                            return;
+                        };
+                        if flow == Flow::Pass
                             && client_write.write_all(&buffer[..read]).await.is_err()
                         {
                             return;
@@ -269,14 +324,15 @@ impl Relay {
         });
         Self {
             address,
-            mute,
+            flow,
             accepting,
         }
     }
 
-    /// Drops what the bridge sends from now on.
-    fn mute(&self) {
-        self.mute.store(true, Ordering::SeqCst);
+    /// Does `flow` with what the bridge sends from now on, and with what it
+    /// sent that a hold kept.
+    fn set(&self, flow: Flow) {
+        self.flow.send_replace(flow);
     }
 }
 
@@ -493,7 +549,7 @@ async fn the_keeping_machine_lowers_a_grant_and_unlinking_revokes() {
     machines.here.stop().await;
     let unlinked_there = machines.there.unlink(&here.name).await;
     let listed = machines.there.list().await;
-    machines.here.client = Machine::start_daemon(&machines.here.sandbox).await;
+    machines.here.restart().await;
     let told = machines
         .here
         .wait_for("here refused by there", |machine| {
@@ -756,13 +812,11 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
 // `there`, which can't dial `here`, on the reverse channel `here` opened
 // at its `/peer`. Each lists the other online, saying who opened it. A
 // grant `there` lowers reaches `here`'s mirror over `there`'s connection.
-// When `here` says it is going to sleep, `there` lists it asleep at once,
-// though their connection is still up, and online again once `here` still
-// answers on it a while later, as after a goodbye that arrived late. When
-// `here`'s daemon stops, it says goodbye first, which `there` answers in
-// time, and `there` lists it stopped rather than unreachable; once it
+// When `here`'s daemon stops, it says goodbye first, which `there` answers
+// in time, and `there` lists it stopped rather than unreachable; once it
 // starts again, it dials, and the two are online again. When it dies
-// without a word, `there` lists it unreachable.
+// without a word, `there` lists it unreachable. Neither daemon checks a
+// goodbye ([`AwayCheck::Never`]), so a check never races the stop.
 // Owner: daemon mesh link supervisor, through two real daemons and a
 // bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -786,39 +840,6 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
         .await;
     assert!(mirrored.may_there_reported_at >= Some(mirrored.linked_at));
 
-    // As `here`'s daemon does once its machine is about to sleep, over a
-    // second connection with its link's token, which `there` takes as
-    // `here`'s, as it is.
-    let (as_here, _) =
-        connect_over_bridge(&machines.address, &machines.here.dial_token(), "here").await;
-    let said = std::time::Instant::now();
-    as_here
-        .request::<MeshAway>(&MeshAwayParams::new(AwayReason::Sleep))
-        .await
-        .unwrap();
-    let [going] = machines.there.list().await.try_into().unwrap();
-    assert!(
-        matches!(
-            going.state,
-            LinkState::Asleep {
-                reason: AwayReason::Sleep,
-                ..
-            }
-        ),
-        "{going:?}, read {:?} after the goodbye, which `there` checks after {AWAY_CHECK_MS} ms",
-        said.elapsed()
-    );
-    // It still answers on the link, so it did not go: a goodbye that
-    // reached `there` over another connection than theirs, as a late one
-    // would, is undone.
-    machines
-        .there
-        .wait_for(
-            "here online again after a goodbye it did not follow",
-            online,
-        )
-        .await;
-
     machines.here.stop().await;
     machines
         .there
@@ -840,7 +861,7 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
             "[]".to_owned()
         ]
     );
-    machines.here.client = Machine::start_daemon(&machines.here.sandbox).await;
+    machines.here.restart().await;
     machines.here.wait_for("here online again", online).await;
     machines.there.wait_for("there online again", online).await;
 
@@ -862,6 +883,53 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
         .await;
 }
 
+// Covers: when `here` says it is going to sleep, `there` lists it asleep at
+// once, though their connection is still up, and online again once `here`
+// still answers on it, as after a goodbye that reached `there` late, over
+// another connection than theirs. `there` asks at once
+// ([`AwayCheck::AtOnce`]), and the relay holds its ping back until the
+// test has read the goodbye's mark, so that read can't race the check.
+// Owner: daemon mesh link supervisor, through two real daemons and a
+// bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goodbye_shows_asleep_until_the_machine_still_answers() {
+    let machines = Machines::start_checking(AwayCheck::AtOnce).await;
+    let relay = Relay::to(&machines.address).await;
+    machines.link_through(&relay).await;
+    machines.here.wait_for("here online", online).await;
+    machines.there.wait_for("there online", online).await;
+
+    relay.set(Flow::Hold);
+    // As `here`'s daemon does once its machine is about to sleep, over a
+    // second connection with its link's token, which `there` takes as
+    // `here`'s, as it is.
+    let (as_here, _) =
+        connect_over_bridge(&machines.address, &machines.here.dial_token(), "here").await;
+    as_here
+        .request::<MeshAway>(&MeshAwayParams::new(AwayReason::Sleep))
+        .await
+        .unwrap();
+    let [going] = machines.there.list().await.try_into().unwrap();
+    relay.set(Flow::Pass);
+    assert!(
+        matches!(
+            going.state,
+            LinkState::Asleep {
+                reason: AwayReason::Sleep,
+                ..
+            }
+        ),
+        "{going:?}"
+    );
+    machines
+        .there
+        .wait_for(
+            "here online again after a goodbye it did not follow",
+            online,
+        )
+        .await;
+}
+
 // Covers: a goodbye whose answer is lost, as to a network that went down
 // as the machine went to sleep just after the goodbye left, is logged as
 // unanswered by that machine, not as unheard, and the far machine, which
@@ -872,18 +940,11 @@ async fn a_link_is_kept_up_both_ways_and_dialed_again() {
 async fn a_goodbye_whose_answer_is_lost_is_logged_unanswered() {
     let machines = Machines::start().await;
     let relay = Relay::to(&machines.address).await;
-    let link = machines.link_code().await;
-    let through_relay = CodePairing::new(
-        format!("ws://{}/ws", relay.address).parse().unwrap(),
-        link.code,
-        link.name,
-    )
-    .for_link(machines.there.identity().id);
-    machines.link(&through_relay).await.unwrap();
+    machines.link_through(&relay).await;
     let on_here = machines.here.wait_for("here online", online).await;
     machines.there.wait_for("there online", online).await;
 
-    relay.mute();
+    relay.set(Flow::Drop);
     machines.here.stop().await;
     machines
         .there
