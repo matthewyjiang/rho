@@ -71,10 +71,12 @@ fn published_note(published: &Published) -> String {
         commit,
         repository,
     } = published;
+    // The remote may not have `branch` itself, as for a branch just made
+    // from `remote_branch`.
     tagged(&format!(
         "The workspace rho runs you for is branch `{branch}` of {repository}, at commit {commit}, which `{remote_branch}` has. \
-To work on its code, check out `{branch}` at that commit. Push commits only to `{branch}`, \
-and only when asked to."
+To work on its code, fetch `{remote_branch}` and check out that commit as branch `{branch}`. \
+Push commits only to `{branch}`, and only when asked to."
     ))
 }
 

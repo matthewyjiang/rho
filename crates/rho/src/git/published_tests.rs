@@ -160,6 +160,7 @@ fn a_remote_names_its_repository_without_credentials() {
         (".", None),
         ("C:\\repo", None),
         ("C:/Users/me/repo.git", None),
+        ("g:owner/name", Some("g/owner/name")),
         (
             "https://github.com/owner/name.git?token=abc#frag",
             Some("github.com/owner/name"),

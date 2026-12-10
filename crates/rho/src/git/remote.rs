@@ -29,9 +29,11 @@ pub(crate) fn location(url: &str) -> Option<Location> {
         (host.split_once(':').map_or(host, |(host, _)| host), path)
     } else {
         let (authority, path) = url.split_once(':')?;
-        // A path (`./a:b`), or a Windows drive (`C:`), names no host.
-        let drive =
-            authority.len() == 1 && authority.bytes().all(|byte| byte.is_ascii_alphabetic());
+        // A path (`./a:b`), or a Windows drive's (`C:/repo`, `C:\repo`),
+        // names no host; a one-letter ssh alias (`g:owner/name`) does.
+        let drive = authority.len() == 1
+            && authority.bytes().all(|byte| byte.is_ascii_alphabetic())
+            && path.starts_with(['/', '\\']);
         if authority.contains('/') || drive {
             return None;
         }

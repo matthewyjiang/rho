@@ -46,8 +46,9 @@ pub(crate) const LOCATION_ENV: &[&str] = &[
 // repository of 100,000 files on 2026-12-03, warm. `--no-optional-locks
 // status --porcelain=v2 --branch --untracked-files=normal` took 20 ms in
 // rho's worktree (3,840 files) and 40 ms in a made-up repository of
-// 100,000 files on 2026-12-09, warm. A tripwire for a hung filesystem;
-// each caller says what it does past it.
+// 100,000 files on 2026-12-09, warm, and `for-each-ref --contains` over
+// rho's 682 remote branches (2,071 commits) 20 to 40 ms. A tripwire for a
+// hung filesystem; each caller says what it does past it.
 pub(crate) const GIT_DEADLINE: Duration = Duration::from_secs(5);
 
 /// `git`, to run in `dir` as a host call runs it: with only the client's

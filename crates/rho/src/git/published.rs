@@ -144,27 +144,32 @@ async fn on_remote(git: &Git<'_>, commit: &str) -> Result<Option<(String, String
             "refs/remotes",
         ])
         .await?;
-    let remotes = git.output(&["remote"]).await?;
-    for remote_branch in having.lines().filter(|name| !name.ends_with("/HEAD")) {
+    let having: Vec<&str> = having
+        .lines()
+        .filter(|name| !name.ends_with("/HEAD"))
+        .collect();
+    if having.is_empty() {
+        return Ok(None);
+    }
+    // Each remote's URL read once, however many of its branches have it.
+    let mut remotes = Vec::new();
+    for remote in git.output(&["remote"]).await?.lines() {
+        let url = git.output(&["ls-remote", "--get-url", remote]).await?;
+        remotes.push((remote.to_owned(), repository(&url)));
+    }
+    Ok(having.into_iter().find_map(|remote_branch| {
         // The longest remote name it starts with, as a remote's name may
         // hold a `/`.
-        let Some(remote) = remotes
-            .lines()
-            .filter(|remote| {
+        let (_, repository) = remotes
+            .iter()
+            .filter(|(remote, _)| {
                 remote_branch
-                    .strip_prefix(remote)
+                    .strip_prefix(remote.as_str())
                     .is_some_and(|rest| rest.starts_with('/'))
             })
-            .max_by_key(|remote| remote.len())
-        else {
-            continue;
-        };
-        let url = git.output(&["ls-remote", "--get-url", remote]).await?;
-        if let Some(repository) = repository(&url) {
-            return Ok(Some((remote_branch.to_owned(), repository)));
-        }
-    }
-    Ok(None)
+            .max_by_key(|(remote, _)| remote.len())?;
+        Some((remote_branch.to_owned(), repository.clone()?))
+    }))
 }
 
 /// git in the checkout, as its caller's environment runs it.
