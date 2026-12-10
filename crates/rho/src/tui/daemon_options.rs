@@ -491,7 +491,7 @@ impl App {
         // while the Auto its options offer follows the config it opened
         // with, so one saved since is judged by the session, not them.
         if mode == PermissionMode::Auto {
-            if !self.permission_classifier_model_saved() {
+            if !self.refresh_permission_classifier_models() {
                 self.offer_auto_classifier_setup();
                 return Ok(());
             }

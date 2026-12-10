@@ -27,19 +27,20 @@ impl AutoClassifierDemote {
 }
 
 impl App {
-    /// Whether `config.toml` names a classifier model now, however it was
-    /// set (`/permissions auto`, `/agents`, `/config`, an editor), as the
-    /// session reads it for a mode change. This screen's copy of the config
-    /// learns only of its own pickers' picks.
-    pub(super) fn permission_classifier_model_saved(&self) -> bool {
-        crate::app::read_config_file().map_or_else(
-            |_| self.permission_classifier_model_configured(),
-            |config| {
-                config
-                    .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
-                    .is_some()
-            },
-        )
+    /// Takes the classifier and screen models `config.toml` names now,
+    /// however they were saved (`/permissions auto`, `/agents`, `/config`,
+    /// an editor), as the session reads them for a mode change, and says
+    /// whether a classifier model is set. This screen's copy of the config
+    /// learns only of its own pickers' picks otherwise; a file that does not
+    /// load leaves it as it was.
+    pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
+        if let Ok(saved) = crate::app::read_config_file() {
+            crate::config::take_permission_classifier_models(
+                &mut self.info.runtime.internal_agents,
+                &saved,
+            );
+        }
+        self.permission_classifier_model_configured()
     }
 
     pub(super) fn permission_classifier_model_configured(&self) -> bool {

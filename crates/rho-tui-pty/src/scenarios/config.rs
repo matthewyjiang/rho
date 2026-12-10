@@ -43,7 +43,8 @@ fn save_classifier_model(harness: &mut crate::PtyHarness) -> anyhow::Result<()> 
 
 // Covers: a classifier model saved after the session opened, which neither
 // this screen's pickers nor the session's options know of, lets
-// `/permissions auto` turn Auto on rather than refuse it as not offered.
+// `/permissions auto` turn Auto on rather than refuse it as not offered, and
+// a later picker dismissal does not ask for a classifier model again.
 // Owner: interactive TUI as a daemon client
 const PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS: &[Step] = &[
     Step::WaitText {
@@ -61,6 +62,21 @@ const PERMISSIONS_AUTO_SAVED_CLASSIFIER_STEPS: &[Step] = &[
         text: "Auto ·",
         timeout: SETTLE,
     },
+    // A picker dismissed back to the composer checks Auto's classifier
+    // again, in the same key press: it must find the saved one, not ask
+    // for a model, whose Esc would save Supervised.
+    Step::SubmitText("/permissions"),
+    Step::WaitText {
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Permission mode · Type to search",
+        timeout: SETTLE,
+    },
+    Step::AssertTextGone("select model for permission-classifier"),
+    Step::AssertText("Auto ·"),
     Step::ExitCommand,
 ];
 
