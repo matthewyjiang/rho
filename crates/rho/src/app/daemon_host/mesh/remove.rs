@@ -73,11 +73,8 @@ impl Mesh {
             .collect();
         told.sort_by(|left, right| left.name.cmp(&right.name));
         let telling: Vec<DaemonId> = told.iter().map(|machine| machine.id.clone()).collect();
-        let command = PeerCommand::UnlinkPeer {
-            machine: removed.clone(),
-            removed_at: unix_now(),
-            link: removed_link.link_id(),
-        };
+        let command = PeerCommand::removal(removed_link);
+        let removing = removed_link.link_id();
         off_workers(move || outbox.command(&telling, &command))
             .await?
             .map_err(|error| {
@@ -90,7 +87,7 @@ impl Mesh {
                 )
             })?;
         let UnlinkedHere { unlinked_there, .. } = self
-            .unlink_here(removed.id.as_str())
+            .unlink_here(removed.id.as_str(), move |link| link.link_id() != removing)
             .await
             .map_err(|error| RpcError {
                 message: format!(
@@ -124,39 +121,36 @@ impl Mesh {
                 ),
             ));
         }
-        let (asking, unlinking) = (peer.id.clone(), machine.clone());
-        let linked_at = off_workers(move || {
-            let links = load_links()?;
-            links.find(asking.as_str()).map_err(not_linked)?;
-            Ok::<_, RpcError>(
-                links
-                    .find(unlinking.as_str())
-                    .ok()
-                    .map(|link| link.linked_at),
-            )
+        let asking = peer.id.clone();
+        off_workers(move || {
+            load_links()?
+                .find(asking.as_str())
+                .map(drop)
+                .map_err(not_linked)
         })
         .await??;
-        if let Some(linked_at) =
-            linked_at.filter(|linked_at| !reaches(*linked_at, removed_secs_ago, unix_now()))
-        {
+        let now = unix_now();
+        let UnlinkedHere {
+            unlinked,
+            unlinked_there,
+            kept,
+        } = log_failure(
+            &caller,
+            "unlink a machine a linked machine removed from every machine",
+            self.unlink_here(machine.as_str(), move |link| {
+                !reaches(link.linked_at, removed_secs_ago, now)
+            })
+            .await,
+        )?;
+        if kept {
             tracing::info!(
                 by = %peer.name,
                 by_daemon = %peer.id,
                 daemon = %machine,
-                linked_at,
                 removed_secs_ago,
                 "kept a link made after a linked machine removed that machine from every machine"
             );
-            return Ok(MeshUnlinkedResponse::new(/*unlinked*/ false));
         }
-        let UnlinkedHere {
-            unlinked,
-            unlinked_there,
-        } = log_failure(
-            &caller,
-            "unlink a machine a linked machine removed from every machine",
-            self.unlink_here(machine.as_str()).await,
-        )?;
         tracing::info!(
             by = %peer.name,
             by_daemon = %peer.id,

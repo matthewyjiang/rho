@@ -6,7 +6,7 @@ use rho_protocol::{
 };
 
 use super::{Outbox, Owed, PeerCommand};
-use crate::app::mesh::received::Received;
+use crate::app::mesh::{received::Received, store::LinkId};
 
 fn mac() -> DaemonId {
     DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap()
@@ -111,7 +111,7 @@ fn a_command_is_kept_once_per_machine_until_it_is_unlinked() {
     let unlink_nas = PeerCommand::UnlinkPeer {
         machine: nas,
         removed_at: 100,
-        link: "1a2b3c4d5e6f7a8b".to_owned(),
+        link: LinkId::new("1a2b3c4d5e6f7a8b"),
     };
     outbox.command(&[mac(), lab()], &unlink_nas).unwrap();
     outbox.append(&mac(), owed("notice"), || {});
@@ -147,7 +147,7 @@ fn a_removal_is_taken_back_by_linking_again() {
     let removal = |id: &str, link: &str| PeerCommand::UnlinkPeer {
         machine: DaemonIdentity::new(DaemonId::new(id).unwrap(), "removed"),
         removed_at: 100,
-        link: link.to_owned(),
+        link: LinkId::new(link),
     };
     let (relinked, kept) = (
         "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d",
@@ -162,8 +162,8 @@ fn a_removal_is_taken_back_by_linking_again() {
     outbox.command(&[mac()], &removal(kept, "only")).unwrap();
     let removed_twice = outbox.commands();
     outbox.drop_taken_back(&HashMap::from([
-        (DaemonId::new(relinked).unwrap(), "third".to_owned()),
-        (DaemonId::new(kept).unwrap(), "only".to_owned()),
+        (DaemonId::new(relinked).unwrap(), LinkId::new("third")),
+        (DaemonId::new(kept).unwrap(), LinkId::new("only")),
     ]));
 
     assert_eq!(
@@ -198,7 +198,7 @@ fn a_command_a_later_rho_kept_stays_as_it_was() {
     let unlink_nas = PeerCommand::UnlinkPeer {
         machine: nas,
         removed_at: 100,
-        link: "1a2b3c4d5e6f7a8b".to_owned(),
+        link: LinkId::new("1a2b3c4d5e6f7a8b"),
     };
     outbox.command(&[lab()], &unlink_nas).unwrap();
     let every_feature = BTreeSet::from([DaemonFeature::JoinOnce]);

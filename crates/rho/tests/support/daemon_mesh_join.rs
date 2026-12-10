@@ -200,7 +200,8 @@ fn outcome(joined: &JoinedMachine) -> (DaemonId, Result<DaemonId, VouchRefusal>)
 // every machine on workstation unlinks it there and shows the removal
 // pending on mac while mac sleeps; linking nas with workstation again
 // before mac wakes takes the removal back, so mac keeps its link with
-// nas, and a removal not taken back reaches mac once it wakes. Owner: daemon mesh join, through every bridge.
+// nas, and a removal not taken back reaches mac once it wakes.
+// Owner: daemon mesh join, through every bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_machine_links_with_all_of_one_machines_links_and_is_removed_from_all() {
     let (mut workstation, mut mac, lab, nas) = tokio::join!(

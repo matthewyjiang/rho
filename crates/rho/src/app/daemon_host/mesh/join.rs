@@ -13,10 +13,10 @@
 //! On A, `rho/mesh/vouch_link` ([`Mesh::vouch_for_link`]): only nas's own
 //! connection asks, and only while A lets nas do all a new link may, so a
 //! machine A trusts less than that gets no vouch to the others. A asks each
-//! of its other links it lets do all a new link may, at once with `rho/mesh/link/mint`, each once its link
-//! hello names [`rho_protocol::DaemonFeature::JoinOnce`] and within
-//! [`TELL_TIMEOUT`], and hands back what each answered. It keeps nothing of
-//! the join.
+//! of its other links it lets do all a new link may, at once, with
+//! `rho/mesh/link/mint`, each once its link hello names
+//! [`rho_protocol::DaemonFeature::JoinOnce`] and within [`TELL_TIMEOUT`],
+//! and hands back what each answered. It keeps nothing of the join.
 //!
 //! On each of those, B, `rho/mesh/link/mint` ([`Mesh::mint_vouched_link`]):
 //! only A's own connection asks, and only as B's setting and its grant to A
@@ -133,11 +133,11 @@ impl Mesh {
         let stored = off_workers(load_links).await??;
         let via_link = stored.find(via.id.as_str()).map_err(not_linked)?;
         if let Err(why) = vouch_setting::full_grant(&via_link.may_here) {
-            let message = format!(
-                "{} lets {} do less than a new link may, so it takes no machine {} vouches for; link with each machine directly",
-                this.name, via.name, via.name
+            let so = format!(
+                "it takes no machine {} vouches for; link with each machine directly",
+                via.name
             );
-            return Err(vouch_refused(why, message));
+            return Err(vouch_refused(why, lowered(&this.name, &via.name, &so)));
         }
         let link = match vouch_peer(links, &via.id) {
             Ok(link) => link,
@@ -275,11 +275,11 @@ impl Mesh {
         let stored = off_workers(load_links).await??;
         let link = stored.find(peer.id.as_str()).map_err(not_linked)?;
         if let Err(why) = vouch_setting::full_grant(&link.may_here) {
-            let message = format!(
-                "{} lets {} do less than a new link may, so it vouches for it to no machine; link {} with each machine directly",
-                this.name, peer.name, peer.name
+            let so = format!(
+                "it vouches for it to no machine; link {} with each machine directly",
+                peer.name
             );
-            return Err(vouch_refused(why, message));
+            return Err(vouch_refused(why, lowered(&this.name, &peer.name, &so)));
         }
         let vouched_for = link.peer.clone();
         let asked = stored
@@ -376,19 +376,18 @@ impl Mesh {
 async fn ask_mint(
     links: &Links,
     this: &DaemonIdentity,
-    other: &LinkRecord,
+    link: &LinkRecord,
     vouched_for: &DaemonIdentity,
 ) -> VouchedLink {
-    let other_link = other;
-    let other = other_link.peer.clone();
-    if let Err(why) = vouch_setting::full_grant(&other_link.may_here) {
-        let message = format!(
-            "{} lets {} do less than a new link may, so it vouches for no machine to it; link {} with {} directly",
-            this.name, other.name, vouched_for.name, other.name
+    let other = link.peer.clone();
+    if let Err(why) = vouch_setting::full_grant(&link.may_here) {
+        let so = format!(
+            "it vouches for no machine to it; link {} with {} directly",
+            vouched_for.name, other.name
         );
         let outcome = VouchedLinkOutcome::Refused {
             refusal: why,
-            message,
+            message: lowered(&this.name, &other.name, &so),
         };
         return VouchedLink::new(other, outcome);
     }
@@ -448,6 +447,12 @@ fn far_error(error: RpcError, names: &Names<'_>) -> RpcError {
             ..error
         },
     }
+}
+
+/// That this machine, `this`, lets `other` do less than a new link may,
+/// so `so`.
+fn lowered(this: &str, other: &str, so: &str) -> String {
+    format!("{this} lets {other} do less than a new link may, so {so}")
 }
 
 /// [`rho_protocol::ErrorCode::VouchRefused`] for `why`, worded for `names`.

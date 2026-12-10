@@ -53,6 +53,7 @@ use tokio::sync::Notify;
 use super::{
     peer_command::{PeerCommand, COMMAND_TIMEOUT},
     state_file,
+    store::LinkId,
 };
 
 /// The file's name in the daemon's state directory.
@@ -293,7 +294,7 @@ impl Outbox {
     /// Drops each command this machine took back by linking again since
     /// ([`PeerCommand::taken_back`]), as `links` names the link kept with
     /// each machine linked here now, logging each.
-    pub(crate) fn drop_taken_back(&self, links: &HashMap<DaemonId, String>) {
+    pub(crate) fn drop_taken_back(&self, links: &HashMap<DaemonId, LinkId>) {
         let mut state = self.state();
         let mut changed = false;
         for (machine, peer) in &mut state.boxes {
@@ -432,7 +433,7 @@ impl Outbox {
                 ready.await;
                 continue;
             };
-            let sent = command.send(client, super::supervisor::unix_now());
+            let sent = command.send(client);
             match tokio::time::timeout(COMMAND_TIMEOUT, sent).await {
                 // Done there, though a later rho there may answer it in a
                 // form this one can't read.

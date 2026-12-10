@@ -14,7 +14,10 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::supervisor::TELL_TIMEOUT;
+use super::{
+    store::{LinkId, LinkRecord},
+    supervisor::{unix_now, TELL_TIMEOUT},
+};
 
 /// The longest a command waits for the far machine to answer before it is
 /// sent again.
@@ -37,11 +40,21 @@ pub(crate) enum PeerCommand {
     UnlinkPeer {
         machine: DaemonIdentity,
         removed_at: u64,
-        link: String,
+        link: LinkId,
     },
 }
 
 impl PeerCommand {
+    /// The command to unlink the machine of `link`, which this machine
+    /// removes from every machine now, unlinking `link` here.
+    pub(crate) fn removal(link: &LinkRecord) -> Self {
+        Self::UnlinkPeer {
+            machine: link.peer.clone(),
+            removed_at: unix_now(),
+            link: link.link_id(),
+        }
+    }
+
     /// Whether a machine whose rho names `features` takes it.
     pub(super) fn taken_by(&self, features: &BTreeSet<DaemonFeature>) -> bool {
         match self {
@@ -52,6 +65,8 @@ impl PeerCommand {
     /// Whether it stands for the same command as `other`, so a machine is
     /// owed only the later of the two.
     pub(super) fn same_as(&self, other: &Self) -> bool {
+        // A new variant adds its own arm, and `_ => false` for a pair of
+        // two kinds.
         match (self, other) {
             (
                 Self::UnlinkPeer { machine, .. },
@@ -67,7 +82,7 @@ impl PeerCommand {
     /// `links` names the link it keeps with each machine linked here now
     /// ([`super::store::LinkRecord::link_id`]): a link with the machine
     /// removed other than the one removed.
-    pub(super) fn taken_back(&self, links: &HashMap<DaemonId, String>) -> bool {
+    pub(super) fn taken_back(&self, links: &HashMap<DaemonId, LinkId>) -> bool {
         match self {
             Self::UnlinkPeer { machine, link, .. } => {
                 links.get(&machine.id).is_some_and(|linked| linked != link)
@@ -75,9 +90,10 @@ impl PeerCommand {
         }
     }
 
-    /// Sends it over `client` at `now`, Unix seconds: `Ok` once the machine
-    /// answered that it did it.
-    pub(super) async fn send(&self, client: &Client, now: u64) -> Result<(), ClientError> {
+    /// Sends it over `client`: `Ok` once the machine answered that it did
+    /// it.
+    pub(super) async fn send(&self, client: &Client) -> Result<(), ClientError> {
+        let now = unix_now();
         match self {
             Self::UnlinkPeer {
                 machine,

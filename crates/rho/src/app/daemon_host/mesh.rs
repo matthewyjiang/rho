@@ -257,10 +257,22 @@ impl Mesh {
     /// Unlinks `machine`, by name or daemon id, on this machine's behalf,
     /// telling it first over the live link, which the unlink then closes:
     /// a machine not told learns the next time it reaches this one, as its
-    /// token is refused.
-    async fn unlink_here(&self, machine: &str) -> Result<UnlinkedHere, RpcError> {
-        let peer_identity = off_workers(load_links)
-            .await??
+    /// token is refused. A link `keep` says to keep, as read and again as
+    /// the unlink is written, stays, untold.
+    async fn unlink_here(
+        &self,
+        machine: &str,
+        keep: impl Fn(&LinkRecord) -> bool + Clone + Send + 'static,
+    ) -> Result<UnlinkedHere, RpcError> {
+        let links = off_workers(load_links).await??;
+        if links.record(machine).is_some_and(keep.clone()) {
+            return Ok(UnlinkedHere {
+                unlinked: false,
+                unlinked_there: false,
+                kept: true,
+            });
+        }
+        let peer_identity = links
             .find(machine)
             .ok()
             .map(|link| DaemonIdentity::new(link.peer.id.clone(), link.name.clone()));
@@ -270,7 +282,8 @@ impl Mesh {
         };
         let unlinking = machine.to_owned();
         let unlinked =
-            off_workers(move || update_links(|links| Ok(links.unlink(&unlinking)))).await?;
+            off_workers(move || update_links(|links| Ok(links.unlink_unless(&unlinking, keep))))
+                .await?;
         if let (Some(identity), Ok(true)) = (&peer_identity, &unlinked) {
             self.machine_gone(identity, Unlinker::ThisMachine);
         }
@@ -281,6 +294,7 @@ impl Mesh {
             Ok(unlinked) => Ok(UnlinkedHere {
                 unlinked,
                 unlinked_there,
+                kept: false,
             }),
             Err(mut error) => {
                 if unlinked_there {
@@ -301,6 +315,8 @@ struct UnlinkedHere {
     unlinked: bool,
     /// It heard over the live link, and forgot this machine too.
     unlinked_there: bool,
+    /// The caller's `keep` kept the link.
+    kept: bool,
 }
 
 impl MeshService for Mesh {
@@ -381,10 +397,11 @@ impl MeshService for Mesh {
         let UnlinkedHere {
             unlinked,
             unlinked_there,
+            ..
         } = log_failure(
             &caller,
             "unlink a machine",
-            self.unlink_here(&machine).await,
+            self.unlink_here(&machine, |_| false).await,
         )?;
         tracing::info!(
             connection = ?caller.connection,
