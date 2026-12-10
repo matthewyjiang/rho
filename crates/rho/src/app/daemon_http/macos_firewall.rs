@@ -121,24 +121,26 @@ fn verdict(
 /// What to tell a person whose firewall does `verdict` to `program`; none
 /// when it lets connections through.
 fn warning(verdict: Verdict, program: &Path) -> Option<String> {
-    let allow = || allow_commands(&program.to_string_lossy());
-    let warning = match verdict {
-        Verdict::Allows => return None,
-        Verdict::BlocksProgram => format!(
+    let allow = || {
+        format!(
+            "{}. A rho update can make macOS block it again; linking or pairing checks again",
+            allow_commands(&program.to_string_lossy())
+        )
+    };
+    match verdict {
+        Verdict::Allows => None,
+        Verdict::BlocksProgram => Some(format!(
             "the macOS firewall blocks incoming connections to {}, so other machines and devices reach this machine but get no answer; allow it with {}",
             program.display(),
             allow()
-        ),
+        )),
         Verdict::BlocksAll {
             program_allowed: true,
-        } => blocks_all(),
+        } => Some(blocks_all()),
         Verdict::BlocksAll {
             program_allowed: false,
-        } => format!("{}, then allow rho with {}", blocks_all(), allow()),
-    };
-    Some(format!(
-        "{warning}. A rho update can make macOS block it again; linking or pairing checks again"
-    ))
+        } => Some(format!("{}, then allow rho with {}", blocks_all(), allow())),
+    }
 }
 
 /// Why nothing reaches this machine with "block all incoming connections"
