@@ -82,7 +82,7 @@ mod with_service_manager {
     use super::ListenFailed;
     use crate::{
         app::daemon_http::{
-            self_check::{self, Serving, PROBE_TIMEOUT},
+            self_check::{self, Check, Serving, PROBE_TIMEOUT},
             setup::{
                 bridge_service, install, keep_running_after_logout, keyring_warning, plan,
                 service_spec, InstallFailed, Linger, Listen,
@@ -113,22 +113,20 @@ mod with_service_manager {
                 // Its overlay's address went, as when Tailscale is down: no
                 // bridge serves there, and starting it would only wait out
                 // PROBE_TIMEOUT.
-                if self_check::address_gone(listen) {
-                    return Err(ListenFailed::Refused(ListenRefusal::AddressGone {
-                        address: listen.ip().to_string(),
-                    }));
-                }
-                if let Some(serving) = self_check::serving(&rho_home, listen).await? {
-                    return Ok(already(url, serving));
+                match self_check::check(&rho_home, listen).await? {
+                    Check::AddressGone => return Err(address_gone(listen)),
+                    Check::Serving(serving) => return Ok(already(url, serving)),
+                    Check::NotServing => {}
                 }
                 // Another program took its port, as surely as starting the
                 // bridge would find, but at once.
                 if std::net::TcpListener::bind(listen)
                     .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
                 {
-                    // A bridge binds before it records itself, so one that
-                    // bound just now may serve by now.
-                    if let Some(serving) = self_check::serving(&rho_home, listen).await? {
+                    // A bridge binds before it records itself, so one
+                    // starting may have recorded itself since; else it is
+                    // taken as another program.
+                    if let Check::Serving(serving) = self_check::check(&rho_home, listen).await? {
                         return Ok(already(url, serving));
                     }
                     return Err(ListenFailed::Refused(ListenRefusal::PortTaken {
@@ -243,15 +241,22 @@ mod with_service_manager {
         rho_home: &Path,
         listen: SocketAddr,
     ) -> Result<Serving, ListenFailed> {
-        if let Some(serving) = self_check::wait_serving(rho_home, listen).await? {
-            return Ok(serving);
+        match self_check::wait_serving(rho_home, listen).await? {
+            Check::Serving(serving) => Ok(serving),
+            Check::AddressGone => Err(address_gone(listen)),
+            Check::NotServing => Err(ListenFailed::Refused(ListenRefusal::NotStarted {
+                why: format!(
+                    "it did not serve on {listen} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see {}",
+                    setup_service::log_location(service, home)
+                ),
+            })),
         }
-        Err(ListenFailed::Refused(ListenRefusal::NotStarted {
-            why: format!(
-                "it did not serve on {listen} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see {}",
-                setup_service::log_location(service, home)
-            ),
-        }))
+    }
+
+    fn address_gone(listen: SocketAddr) -> ListenFailed {
+        ListenFailed::Refused(ListenRefusal::AddressGone {
+            address: listen.ip().to_string(),
+        })
     }
 
     fn not_started(error: impl Into<anyhow::Error>) -> ListenFailed {

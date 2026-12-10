@@ -4,7 +4,7 @@
 //! connection from the machine to itself never completes, though other
 //! machines reach the bridge there.
 //!
-//! So the proof that the bridge serves is local ([`serving`]): once it
+//! So the proof that the bridge serves is local ([`check`]): once it
 //! listens, the bridge records in the rho home its pid, where it listens,
 //! and the credential store it reads its tokens from, afresh for each
 //! connection ([`bridge_store`]). A running bridge on this rho home that
@@ -48,33 +48,48 @@ pub(super) struct Serving {
     pub(super) unreached: Option<Unreached>,
 }
 
+/// What [`check`] found of the bridge on an address.
+#[derive(Debug)]
+pub(super) enum Check {
+    /// This machine no longer has the address, as when its overlay is down
+    /// or gave it another: no bridge can serve there.
+    AddressGone,
+    /// No bridge serves there.
+    NotServing,
+    /// A bridge serves there.
+    Serving(Serving),
+}
+
 /// Whether a bridge on `rho_home` serves on `listen`: this machine has the
 /// address, a bridge that runs recorded it ([`Recorded::serves`]), and
-/// asking it there ([`ask`]) is not refused. A bridge whose overlay went
-/// down or gave the machine another address keeps its record, and a
-/// refusal says nothing listens there, as when the recorded pid is another
-/// process's since; any other failure, as a connection that never
-/// completes, leaves the record's word.
-pub(super) async fn serving(
-    rho_home: &Path,
-    listen: SocketAddr,
-) -> anyhow::Result<Option<Serving>> {
-    if address_gone(listen) {
-        return Ok(None);
+/// asking it there ([`ask`]) is not refused. A refusal says nothing listens
+/// there, as when the recorded pid is another process's since. Any other
+/// failure, as a connection that never completes, leaves the record's
+/// word while something holds the port, as binding it here tells.
+pub(super) async fn check(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
+    let address_gone = std::net::TcpListener::bind(SocketAddr::new(listen.ip(), 0))
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable);
+    if address_gone {
+        return Ok(Check::AddressGone);
     }
     let Some(bridge) = bridge_store::running_on(rho_home)?.filter(|bridge| bridge.serves(listen))
     else {
-        return Ok(None);
+        return Ok(Check::NotServing);
     };
     let why = match tokio::time::timeout(REACH_TIMEOUT, ask(listen)).await {
         Ok(Ok(())) => None,
-        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(None),
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            return Ok(Check::NotServing)
+        }
         Ok(Err(error)) => Some(error.to_string()),
         Err(_) => Some(format!(
             "it did not answer within REACH_TIMEOUT ({REACH_TIMEOUT:?})"
         )),
     };
-    Ok(Some(Serving {
+    if why.is_some() && std::net::TcpListener::bind(listen).is_ok() {
+        return Ok(Check::NotServing);
+    }
+    Ok(Check::Serving(Serving {
         bridge,
         unreached: why.map(|why| Unreached { listen, why }),
     }))
@@ -103,27 +118,15 @@ async fn ask(listen: SocketAddr) -> std::io::Result<()> {
     }
 }
 
-/// Whether this machine no longer has `listen`'s address, as when its
-/// overlay is down: binding another port there says so without touching
-/// the bridge's.
-pub(super) fn address_gone(listen: SocketAddr) -> bool {
-    std::net::TcpListener::bind(SocketAddr::new(listen.ip(), 0))
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable)
-}
-
-/// [`serving`], once a bridge serves, trying for at most [`PROBE_TIMEOUT`],
-/// which a last try's [`REACH_TIMEOUT`] may outlast; `None` when none did.
-pub(super) async fn wait_serving(
-    rho_home: &Path,
-    listen: SocketAddr,
-) -> anyhow::Result<Option<Serving>> {
+/// [`check`], until a bridge serves or the address is gone, trying for at
+/// most [`PROBE_TIMEOUT`], which a last try's [`REACH_TIMEOUT`] may
+/// outlast.
+pub(super) async fn wait_serving(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
     let started = tokio::time::Instant::now();
     loop {
-        if let Some(serving) = serving(rho_home, listen).await? {
-            return Ok(Some(serving));
-        }
-        if started.elapsed() >= PROBE_TIMEOUT {
-            return Ok(None);
+        let found = check(rho_home, listen).await?;
+        if !matches!(found, Check::NotServing) || started.elapsed() >= PROBE_TIMEOUT {
+            return Ok(found);
         }
         tokio::time::sleep(PROBE_INTERVAL).await;
     }

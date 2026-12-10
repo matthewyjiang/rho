@@ -29,7 +29,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
     cli::NO_SERVICE_MANAGER,
-    self_check::{self, PROBE_TIMEOUT},
+    self_check::{self, Check, PROBE_TIMEOUT},
     server::RECHECK_INTERVAL,
     setup_overlay::{find_overlay, Overlay},
     setup_service::{self, Installed, PairWith, ServiceSpec},
@@ -342,15 +342,15 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
         eprintln!("{warning}");
     }
     let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
-    let serving = self_check::wait_serving(&rho_home, plan.listen)
-        .await?
-        .with_context(|| {
-            format!(
-                "no bridge on this rho home served on {} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}). See {}; a bridge set up with another RHO_HOME records itself there, so run setup with the same",
-                plan.listen,
-                setup_service::log_location(&service, &home)
-            )
-        })?;
+    let serving = match self_check::wait_serving(&rho_home, plan.listen).await? {
+        Check::Serving(serving) => serving,
+        Check::AddressGone => anyhow::bail!("{}", address_gone(plan.listen)),
+        Check::NotServing => anyhow::bail!(
+            "no bridge on this rho home served on {} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}). See {}; a bridge set up with another RHO_HOME records itself there, so run setup with the same",
+            plan.listen,
+            setup_service::log_location(&service, &home)
+        ),
+    };
     let bridge = accepting(serving, store, &service, "rho daemon bridge setup")?;
     issue_pairing(&bridge, &spec.pair_with, &args.token)?;
     eprintln!(
@@ -362,6 +362,14 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
         eprintln!("{warning}");
     }
     Ok(())
+}
+
+/// Why no bridge can serve on `listen`.
+fn address_gone(listen: SocketAddr) -> String {
+    format!(
+        "this machine no longer has {}, where the bridge listens, as when its Tailscale or NetBird is disconnected or gave it another address; reconnect it, or set the bridge up again with `rho daemon bridge setup`",
+        listen.ip()
+    )
 }
 
 /// A bridge that serves and reads its tokens from the store this command
@@ -384,7 +392,7 @@ fn accepting(
     if bridge.backend != store {
         anyhow::bail!(
             "the bridge on this rho home (pid {}) reads its tokens from the {} credential store, not the {} store this command uses; if you changed the store since it started, restart it with {}, else run `{again}` with the RHO_CREDENTIAL_STORE and --config it was set up with",
-            bridge.pid,
+            bridge.running_pid().unwrap_or_default(),
             bridge.backend.as_str(),
             store.as_str(),
             setup_service::restart_command(service)
@@ -434,15 +442,15 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
     // A token rotated for a bridge that is down, or would refuse it, cuts
     // its device off for nothing.
     let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
-    let serving = self_check::serving(&rho_home, target.listen)
-        .await?
-        .with_context(|| {
-            format!(
-                "no bridge on this rho home serves on {}; start it with {}",
-                target.listen,
-                setup_service::start_command(&service)
-            )
-        })?;
+    let serving = match self_check::check(&rho_home, target.listen).await? {
+        Check::Serving(serving) => serving,
+        Check::AddressGone => anyhow::bail!("{}", address_gone(target.listen)),
+        Check::NotServing => anyhow::bail!(
+            "no bridge on this rho home serves on {}; start it with {}",
+            target.listen,
+            setup_service::start_command(&service)
+        ),
+    };
     let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     let bridge = accepting(serving, store, &service, "rho daemon bridge pair")?;
     issue_pairing(&bridge, &target, name)?;

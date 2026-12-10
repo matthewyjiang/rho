@@ -182,10 +182,21 @@ async fn bridge_pair_rotates_nothing_for_a_bridge_that_would_refuse_the_token() 
     // Held bound, so it refuses connections and no one else takes it.
     let refusing = tokio::net::TcpSocket::new_v4().unwrap();
     refusing.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let listening = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    // Answers anything, as a bridge does.
+    let answering = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let answering_at = answering.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = answering.accept().await {
+            let _ = tokio::io::AsyncWriteExt::write_all(
+                &mut stream,
+                b"HTTP/1.1 204 No Content\r\n\r\n",
+            )
+            .await;
+        }
+    });
     let cases = [
         ("file", refusing.local_addr().unwrap()),
-        ("os", listening.local_addr().unwrap()),
+        ("os", answering_at),
     ];
     for (credential_store, address) in cases {
         let sandbox = Sandbox::new();

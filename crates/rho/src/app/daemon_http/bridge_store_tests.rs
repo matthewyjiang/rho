@@ -79,8 +79,8 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
             None,
             &Some(Recorded {
                 backend: File,
-                pid: live,
-                listening: Some(vec![
+                earlier: None,
+                listening: vec![
                     Listener {
                         pid: live,
                         address: overlay()
@@ -89,7 +89,7 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
                         pid: another,
                         address: loopback()
                     },
-                ]),
+                ],
             }),
             kept.as_ref(),
         )
@@ -106,11 +106,11 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
         recorded(dir).unwrap(),
         Some(Recorded {
             backend: Os,
-            pid: another,
-            listening: Some(vec![Listener {
+            earlier: None,
+            listening: vec![Listener {
                 pid: another,
                 address: overlay()
-            }]),
+            }],
         })
     );
 
@@ -125,7 +125,7 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
 // any bridge it lists runs, the first one to record it or a later one,
 // whose store a bridge on another store cannot replace; a bridge an
 // earlier rho started, which named no address, serves anywhere while it
-// runs, and a later bridge leaves it so.
+// runs, and a later bridge that joins it records itself beside it.
 // Owner: daemon_http::bridge_store.
 #[test]
 fn a_bridge_serves_where_it_recorded_while_it_runs() {
@@ -149,7 +149,8 @@ fn a_bridge_serves_where_it_recorded_while_it_runs() {
         dir,
         format!(r#"{{"credential_store":"file","pid":{live}}}"#),
     );
-    record(dir, fresh(File, exited_pid()), loopback()).unwrap();
+    let joining = exited_pid();
+    record(dir, fresh(File, joining), loopback()).unwrap();
     let earlier = recorded(dir).unwrap().unwrap();
 
     assert_eq!(
@@ -157,9 +158,22 @@ fn a_bridge_serves_where_it_recorded_while_it_runs() {
             later.serves(loopback()),
             later.serves(overlay()),
             other_store.is_err(),
-            &earlier.listening,
+            &earlier,
             earlier.serves(overlay()),
         ),
-        (true, false, true, &None, true)
+        (
+            true,
+            false,
+            true,
+            &Recorded {
+                backend: File,
+                earlier: Some(live),
+                listening: vec![Listener {
+                    pid: joining,
+                    address: loopback()
+                }],
+            },
+            true
+        )
     );
 }

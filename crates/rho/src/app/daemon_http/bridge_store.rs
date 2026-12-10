@@ -49,7 +49,9 @@ const FILE: &str = "bridge-store.json";
 struct Record {
     /// [`CredentialStoreBackend::as_str`] of the bridge's store.
     credential_store: String,
-    /// A bridge's process that runs, which is all an earlier rho reads.
+    /// A bridge's process that ran when the record was written, which is
+    /// all an earlier rho reads. One missing from `listening` is an
+    /// earlier rho's bridge, which said nothing of where it listens.
     pid: u32,
     /// Where the bridges on this rho home listen. Absent from the record
     /// of a bridge an earlier rho started.
@@ -68,16 +70,19 @@ pub(super) struct Listener {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Recorded {
     pub(crate) backend: CredentialStoreBackend,
-    pub(crate) pid: u32,
-    /// `None` for a bridge an earlier rho started, which did not say.
-    pub(super) listening: Option<Vec<Listener>>,
+    /// A bridge an earlier rho started, which said nothing of where it
+    /// listens, so counts wherever it does.
+    pub(super) earlier: Option<u32>,
+    /// The bridges that said where they listen.
+    pub(super) listening: Vec<Listener>,
 }
 
 impl Recorded {
     /// The pids of the bridges it names.
     fn pids(&self) -> impl Iterator<Item = u32> + '_ {
-        std::iter::once(self.pid)
-            .chain(self.listening.iter().flatten().map(|listener| listener.pid))
+        self.earlier
+            .into_iter()
+            .chain(self.listening.iter().map(|listener| listener.pid))
     }
 
     /// Whether a bridge it names runs.
@@ -85,14 +90,19 @@ impl Recorded {
         self.pids().any(process_runs)
     }
 
-    /// Whether a bridge that runs listens on `address`. A bridge an
-    /// earlier rho started said nothing, so it counts wherever it listens.
+    /// A bridge it names that runs, as a person may look it up.
+    pub(crate) fn running_pid(&self) -> Option<u32> {
+        self.pids().find(|pid| process_runs(*pid))
+    }
+
+    /// Whether a bridge that runs listens on `address`.
+    #[cfg(unix)]
     pub(super) fn serves(&self, address: SocketAddr) -> bool {
-        self.listening.as_ref().is_none_or(|listening| {
-            listening
+        self.earlier.is_some_and(process_runs)
+            || self
+                .listening
                 .iter()
                 .any(|listener| listener.address == address && process_runs(listener.pid))
-        })
     }
 }
 
@@ -133,49 +143,40 @@ pub(super) fn record(
     // drops, also if this process dies.
     fs2::FileExt::lock_exclusive(&lock).context("could not lock the bridge's record")?;
     let ours = |pid| pid == bridge.pid || Some(pid) == bridge.predecessor;
-    let recorded = recorded(state_dir)?;
-    // Another bridge on this rho home that runs.
-    let other = recorded.as_ref().and_then(|recorded| {
-        let pid = recorded
-            .pids()
-            .find(|pid| !ours(*pid) && process_runs(*pid))?;
-        Some((recorded.backend, pid))
-    });
-    let pid = match other {
-        Some((other, pid)) if other == backend => pid,
-        Some((other, pid)) => anyhow::bail!(
-            "another bridge on this rho home (pid {pid}) reads its tokens from the {} credential store, and this one would read the {} store; stop that one, or start this one with the same RHO_CREDENTIAL_STORE and --config",
-            other.as_str(),
-            backend.as_str()
-        ),
-        None => bridge.pid,
-    };
-    let listeners = match recorded {
-        // An earlier rho's bridge, which runs and said nothing of where,
-        // keeps counting wherever it listens until it stops.
-        Some(Recorded {
-            pid: earlier,
-            listening: None,
-            ..
-        }) if !ours(earlier) && process_runs(earlier) => None,
-        recorded => {
-            let mut found: Vec<Listener> = recorded
-                .and_then(|recorded| recorded.listening)
-                .unwrap_or_default()
+    let others = |pid| !ours(pid) && process_runs(pid);
+    let (earlier, mut listeners) = match recorded(state_dir)? {
+        Some(recorded) => {
+            if let Some(pid) = recorded.pids().find(|pid| others(*pid)) {
+                if recorded.backend != backend {
+                    anyhow::bail!(
+                        "another bridge on this rho home (pid {pid}) reads its tokens from the {} credential store, and this one would read the {} store; stop that one, or start this one with the same RHO_CREDENTIAL_STORE and --config",
+                        recorded.backend.as_str(),
+                        backend.as_str()
+                    );
+                }
+            }
+            let earlier = recorded.earlier.filter(|pid| others(*pid));
+            let listeners: Vec<Listener> = recorded
+                .listening
                 .into_iter()
-                .filter(|listener| !ours(listener.pid) && process_runs(listener.pid))
+                .filter(|listener| others(listener.pid))
                 .collect();
-            found.push(Listener {
-                pid: bridge.pid,
-                address: listening,
-            });
-            Some(found)
+            (earlier, listeners)
         }
+        None => (None, Vec::new()),
     };
+    listeners.push(Listener {
+        pid: bridge.pid,
+        address: listening,
+    });
+    // An earlier rho's bridge that runs stays out of the listeners, so it
+    // keeps counting wherever it listens; else the first listener, which
+    // runs.
+    let pid = earlier.unwrap_or(listeners[0].pid);
     let record = Record {
         credential_store: backend.as_str().to_owned(),
         pid,
-        listening: listeners,
+        listening: Some(listeners),
     };
     let path = path(state_dir);
     crate::config_writer::write_atomically(&path, &serde_json::to_string(&record)?).with_context(
@@ -207,10 +208,13 @@ pub(crate) fn recorded(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
     };
     let record: Record = serde_json::from_str(&text).with_context(damaged)?;
     let backend = CredentialStoreBackend::parse(&record.credential_store).with_context(damaged)?;
+    let listening = record.listening.unwrap_or_default();
+    let earlier =
+        Some(record.pid).filter(|pid| listening.iter().all(|listener| listener.pid != *pid));
     Ok(Some(Recorded {
         backend,
-        pid: record.pid,
-        listening: record.listening,
+        earlier,
+        listening,
     }))
 }
 
@@ -221,6 +225,7 @@ fn running(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
 
 /// What the bridges on `rho_home` recorded while one runs; `None` when
 /// none does.
+#[cfg(unix)]
 pub(super) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
     running(&crate::daemon::state_dir(rho_home))
 }
