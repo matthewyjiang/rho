@@ -1,39 +1,11 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{resolve, Checkout, Worktree};
 use crate::app::pull_requests::model::{BranchId, RepoId};
-
-/// Runs `git args` in `dir`, isolated from the caller's repository and
-/// config, and returns its trimmed stdout.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    let output = command
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=rho",
-            "-c",
-            "user.email=rho@example.com",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+use crate::git::test_git::git;
 
 /// How a test's workspace is made.
 enum Given {

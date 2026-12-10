@@ -53,6 +53,24 @@ pub(crate) struct CliSessionOverrides {
         Option<std::sync::Arc<dyn crate::acp_runtime::runtime_children::RuntimeChildren>>,
 }
 
+impl CliSessionOverrides {
+    /// Puts `text` in the preamble after what it carries.
+    pub(crate) fn append_preamble(&mut self, text: String) {
+        self.preamble = Some(match self.preamble.take() {
+            Some(preamble) => format!("{preamble}\n\n{text}"),
+            None => text,
+        });
+    }
+
+    /// Puts `text` in the preamble ahead of what it carries.
+    pub(crate) fn prepend_preamble(&mut self, text: String) {
+        self.preamble = Some(match self.preamble.take() {
+            Some(preamble) => format!("{text}\n\n{preamble}"),
+            None => text,
+        });
+    }
+}
+
 /// What a run does with work its agent leaves running after the prompted
 /// turn, such as a Bash command or a subagent in the background.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

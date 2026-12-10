@@ -13,6 +13,8 @@
 //! - It takes no system prompt, so a run's instructions travel ahead of
 //!   its first prompt ([`session`]).
 //! - Sign-in belongs to the Devin CLI (`devin auth login`) ([`auth`]).
+//! - Its VM sees only what the person's workspace pushed, so a run starts
+//!   only on a clean, pushed branch, which its prompt names ([`workspace`]).
 
 pub(crate) mod auth;
 pub(crate) mod executable;
@@ -20,6 +22,7 @@ pub(crate) mod fence;
 pub(crate) mod models;
 pub(crate) mod policy;
 pub(crate) mod session;
+mod workspace;
 
 use crate::cli_runtime::status_sink::RuntimeLabel;
 

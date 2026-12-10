@@ -1,6 +1,7 @@
 //! What rho's own `git` commands share: how they run (`process`), how a
-//! git nobody watches is kept from prompting (`prompts`), and the reading
-//! of a checkout's `.git` files without running git (`pointers`).
+//! git nobody watches is kept from prompting (`prompts`), the reading
+//! of a checkout's `.git` files without running git (`pointers`), and
+//! whether a checkout's work is published (`published`).
 
 use std::{path::Path, process::Stdio, time::Duration};
 
@@ -9,6 +10,10 @@ use rho_protocol::ClientEnvironment;
 mod pointers;
 mod process;
 mod prompts;
+pub(crate) mod published;
+pub(crate) mod remote;
+#[cfg(test)]
+pub(crate) mod test_git;
 
 pub(crate) use pointers::{git_dir_at, is_missing, open_regular, read_small};
 pub(crate) use process::{
@@ -32,13 +37,18 @@ pub(crate) const LOCATION_ENV: &[&str] = &[
 /// How long one `git` command that reads local files may take
 /// ([`output_within`]), such as a session's checkout
 /// (`pull_requests::checkout`), what `rho/fs/files` asks before it streams,
-/// or what `rho/git/*` reads of a repository.
+/// what `rho/git/*` reads of a repository, or whether a Devin run's
+/// workspace is pushed (`published`).
 //
 // `symbolic-ref` and `remote get-url origin` took 3 to 4 ms on 2026-11-23
 // in rho's own worktree. `ls-files -z --deleted`, which stats every tracked
 // file, took 10 ms there (3,447 files) and 60 to 70 ms in a made-up
-// repository of 100,000 files on 2026-12-03, warm. A tripwire for a hung
-// filesystem; each caller says what it does past it.
+// repository of 100,000 files on 2026-12-03, warm. `--no-optional-locks
+// status --porcelain=v2 --branch --untracked-files=normal` took 20 ms in
+// rho's worktree (3,840 files) and 40 ms in a made-up repository of
+// 100,000 files on 2026-12-09, warm, and `for-each-ref --contains` over
+// rho's 682 remote branches (2,071 commits) 20 to 40 ms. A tripwire for a
+// hung filesystem; each caller says what it does past it.
 pub(crate) const GIT_DEADLINE: Duration = Duration::from_secs(5);
 
 /// `git`, to run in `dir` as a host call runs it: with only the client's

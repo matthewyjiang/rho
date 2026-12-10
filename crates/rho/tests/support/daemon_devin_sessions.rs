@@ -15,6 +15,7 @@ use rho_protocol::{
 
 use super::{
     acp_sessions::{journaled, prompt, Part},
+    git_repo::{git, init_repo},
     sessions::{settled_job, Follower, Sandbox},
 };
 
@@ -124,7 +125,8 @@ fn prompt_texts(journal: &Path) -> Vec<String> {
 // Covers: a Devin session runs `devin acp --cloud` on ACP v2, one process
 // per turn; it sets no `devin_version` until a person picks a model, so
 // Devin's own default runs; it records the models Devin offered for the
-// runtime list; its first prompt carries rho's instructions; and a model
+// runtime list; its first prompt carries rho's instructions, and every
+// prompt what Devin can see of the workspace, here no repository; and a model
 // Devin does not offer fails the turn before any prompt, naming the value
 // and the option.
 // Owner: daemon sessions on Devin (devin_runtime policy and session, the
@@ -195,9 +197,14 @@ async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lac
             journaled(&journal, "session/set_config_option", Part::Param("value")),
             prompts
                 .iter()
-                .map(|text| text.starts_with("<rho_instructions>\n"))
+                .map(|text| {
+                    (
+                        text.starts_with("<rho_instructions>\n"),
+                        text.contains("<rho_run>\n"),
+                    )
+                })
                 .collect::<Vec<_>>(),
-            prompts.last().cloned(),
+            prompts.last().is_some_and(|text| text.ends_with("\n\nSecond.")),
         ),
         (
             JobState::Completed,
@@ -210,8 +217,8 @@ async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lac
             vec![serde_json::json!(2); 3],
             vec![serde_json::json!("devin_version")],
             vec![serde_json::json!("devin-swe21-low")],
-            vec![true, false],
-            Some("Second.".to_owned()),
+            vec![(true, true), (false, true)],
+            true,
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -282,6 +289,102 @@ async fn sessions_can_start_on_a_devin_model_before_devin_listed_any() {
     assert_eq!(
         (unlisted.is_ok(), foreign),
         (true, Err(Some(ErrorCode::InvalidParams))),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Devin turn starts only once the workspace's branch is pushed:
+// Devin's VM sees only what is, so a commit not pushed fails the turn,
+// naming the branch to push, before any Devin process starts; once pushed,
+// the turn runs, and its prompt names the commit Devin is to check out.
+// Owner: Devin runs and the person's workspace (devin_runtime workspace,
+// git published).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    let parent = sandbox.workspace.parent().unwrap();
+    git(
+        parent,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            "remote.git",
+        ],
+    );
+    let workspace = &sandbox.workspace;
+    init_repo(workspace);
+    // Fetched from a forge Devin can reach, pushed to the bare repository
+    // beside the workspace.
+    let origin = "https://example.com/owner/name.git";
+    git(workspace, &["remote", "add", "origin", origin]);
+    let pushed_to = parent.join("remote.git").display().to_string();
+    git(
+        workspace,
+        &["remote", "set-url", "--push", "origin", &pushed_to],
+    );
+    git(workspace, &["push", "--quiet", "-u", "origin", "main"]);
+    std::fs::write(workspace.join("shared.txt"), "b").unwrap();
+    git(workspace, &["commit", "--quiet", "-am", "b"]);
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = open_on_devin(&sandbox, &client, &environment)
+        .await
+        .expect("the session opens");
+
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    prompt(&client, &session, "Unpushed.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let refused = follower
+        .leave()
+        .await
+        .into_iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { error },
+                ..
+            } => Some(error.message),
+            _ => None,
+        });
+    let devin_started = journal(&sandbox).exists();
+    git(workspace, &["push", "--quiet"]);
+    let pushed = git(workspace, &["rev-parse", "HEAD"]);
+    prompt(&client, &session, "Pushed.", &environment).await;
+    let ran = settled_job(&sandbox, &client, &session).await.state;
+    let prompts = prompt_texts(&journal(&sandbox));
+
+    assert_eq!(
+        (
+            refused,
+            devin_started,
+            ran,
+            prompts
+                .iter()
+                .map(|text| {
+                    text.contains("<rho_run>\n")
+                        && text.contains("example.com/owner/name")
+                        && text.contains(&pushed)
+                })
+                .collect::<Vec<_>>(),
+        ),
+        (
+            Some(
+                "devin works on its own cloud VM, which sees only what is pushed: `main` has 1 commit `origin/main` lacks; push `main` first"
+                    .to_owned()
+            ),
+            false,
+            JobState::Completed,
+            vec![true],
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

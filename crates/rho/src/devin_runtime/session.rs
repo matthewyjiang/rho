@@ -57,8 +57,13 @@ pub(crate) async fn run_session(request: DevinSessionRequest) -> anyhow::Result<
         mut overrides,
         environment,
     } = request;
-    let policy = DevinAcpPolicy::new(identity.model.clone(), permission_mode, cwd.clone());
+    let mut policy = DevinAcpPolicy::new(identity.model.clone(), permission_mode, cwd.clone());
     instruct_new_session(&system_prompt, &mut overrides);
+    // Work Devin could not see fails the run before anything starts.
+    match super::workspace::note(&cwd, &environment).await {
+        Ok(note) => overrides.append_preamble(note),
+        Err(refusal) => policy = policy.refusing(refusal),
+    }
     let request = AcpSessionRequest {
         identity,
         prompt,
@@ -87,11 +92,7 @@ fn instruct_new_session(instructions: &PromptPolicy, overrides: &mut CliSessionO
     if text.is_empty() {
         return;
     }
-    let instructions = crate::prompt::agent_session::in_prompt(text);
-    overrides.preamble = Some(match overrides.preamble.take() {
-        Some(preamble) => format!("{instructions}\n\n{preamble}"),
-        None => instructions,
-    });
+    overrides.prepend_preamble(crate::prompt::agent_session::in_prompt(text));
 }
 
 #[cfg(test)]

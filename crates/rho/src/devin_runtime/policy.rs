@@ -31,12 +31,14 @@ use super::{
     DEVIN_LABEL,
 };
 
-/// Bound Devin run policy. `prepare` admits the run's mode before the
-/// session starts.
+/// Bound Devin run policy. `prepare` admits the run's mode, and the
+/// workspace, before the session starts.
 pub(crate) struct DevinAcpPolicy {
     model: Option<String>,
     permission_mode: PermissionMode,
     cwd: PathBuf,
+    /// Why the workspace refuses the run, when it does (`workspace`).
+    refusal: Option<String>,
 }
 
 impl DevinAcpPolicy {
@@ -49,6 +51,16 @@ impl DevinAcpPolicy {
             model,
             permission_mode,
             cwd,
+            refusal: None,
+        }
+    }
+
+    /// This policy, failing its run's `prepare` with `refusal`, so the
+    /// run settles as failed before any process starts.
+    pub(crate) fn refusing(self, refusal: String) -> Self {
+        Self {
+            refusal: Some(refusal),
+            ..self
         }
     }
 }
@@ -76,7 +88,11 @@ impl AcpAgentPolicy for DevinAcpPolicy {
     /// Binding refuses other modes first; checking again keeps a run that
     /// skipped binding closed, and fails through the terminal artifact.
     fn prepare(&mut self, _run_dir: &Path) -> Result<(), String> {
-        fence::admit(self.permission_mode).map_err(|error| error.to_string())
+        fence::admit(self.permission_mode).map_err(|error| error.to_string())?;
+        match self.refusal.take() {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        }
     }
 
     fn log_path(&self, output_file: &Path) -> PathBuf {
