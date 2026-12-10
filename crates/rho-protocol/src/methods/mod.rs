@@ -37,6 +37,11 @@
 //! | [`MESH_NOTICES`] | [`MeshNoticesParams`] | [`MeshNoticesResponse`] |
 //! | [`MESH_DEVICE_MINT`] | [`MeshDeviceMintParams`] | [`VouchedPairing`] |
 //! | [`MESH_ACCEPT_VOUCHED`] | [`MeshAcceptVouchedParams`] | [`MeshAcceptVouchedResponse`] |
+//! | [`MESH_LINK_ALL`] | [`MeshLinkAllParams`] | [`MeshLinkAllResponse`] |
+//! | [`MESH_VOUCH_LINK`] | [`MeshVouchLinkParams`] | [`MeshVouchLinkResponse`] |
+//! | [`MESH_LINK_MINT`] | [`MeshLinkMintParams`] | [`MeshLinkCodeResponse`] |
+//! | [`MESH_REMOVE_EVERYWHERE`] | [`MeshRemoveEverywhereParams`] | [`MeshRemoveEverywhereResponse`] |
+//! | [`MESH_UNLINK_PEER`] | [`MeshUnlinkPeerParams`] | [`MeshUnlinkedResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -206,6 +211,7 @@ mod mcp_secret;
 mod mcp_status;
 mod mesh;
 mod mesh_grant_update;
+mod mesh_join;
 mod mesh_live;
 mod mesh_notices;
 mod models;
@@ -272,6 +278,7 @@ pub use mcp_secret::*;
 pub use mcp_status::*;
 pub use mesh::*;
 pub use mesh_grant_update::*;
+pub use mesh_join::*;
 pub use mesh_live::*;
 pub use mesh_notices::*;
 pub use models::*;
@@ -621,6 +628,11 @@ protocol! {
         MeshNotices = MESH_NOTICES: MeshNoticesParams => MeshNoticesResponse,
         MeshDeviceMint = MESH_DEVICE_MINT: MeshDeviceMintParams => VouchedPairing,
         MeshAcceptVouched = MESH_ACCEPT_VOUCHED: MeshAcceptVouchedParams => MeshAcceptVouchedResponse,
+        MeshLinkAll = MESH_LINK_ALL: MeshLinkAllParams => MeshLinkAllResponse,
+        MeshVouchLink = MESH_VOUCH_LINK: MeshVouchLinkParams => MeshVouchLinkResponse,
+        MeshLinkMint = MESH_LINK_MINT: MeshLinkMintParams => MeshLinkCodeResponse,
+        MeshRemoveEverywhere = MESH_REMOVE_EVERYWHERE: MeshRemoveEverywhereParams => MeshRemoveEverywhereResponse,
+        MeshUnlinkPeer = MESH_UNLINK_PEER: MeshUnlinkPeerParams => MeshUnlinkedResponse,
         // NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,

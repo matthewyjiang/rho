@@ -11,9 +11,10 @@
 //! list later drives no session until it is routed here. The calls that
 //! keep the link itself (`rho/mesh/ping`, `rho/mesh/unlinked`,
 //! `rho/mesh/grant/report`, `rho/mesh/notices`) run as any connection's do,
-//! as each acts on the link to the caller alone, and so does
-//! `rho/mesh/device/mint`, which the mesh service holds to this machine's
-//! rules for vouched devices.
+//! as each acts on the link to the caller alone, and so do
+//! `rho/mesh/device/mint`, `rho/mesh/vouch_link` and `rho/mesh/link/mint`,
+//! which the mesh service holds to this machine's rules for vouches, and
+//! `rho/mesh/unlink_peer`, which only takes access away.
 
 use std::{future::Future, ops::ControlFlow};
 
@@ -139,15 +140,19 @@ impl ServiceCall {
             }
             // What keeps the link itself, each about the link to the
             // caller alone, which the mesh service reads off the caller,
-            // and a vouched device's code, which the mesh service mints
-            // only for the caller, as this machine's rules for it allow.
+            // and a vouched device's or machine's code, which the mesh
+            // service mints only for the caller, as this machine's rules for
+            // it allow, and the removal of a machine, which only narrows.
             link @ Self::Mesh(
                 MeshCall::Ping(_)
                 | MeshCall::Unlinked(_)
                 | MeshCall::GrantReport(_)
                 | MeshCall::Away(_)
                 | MeshCall::Notices(_)
-                | MeshCall::DeviceMint(_),
+                | MeshCall::DeviceMint(_)
+                | MeshCall::VouchLink(_)
+                | MeshCall::LinkMint(_)
+                | MeshCall::UnlinkPeer(_),
             ) => {
                 return ControlFlow::Continue(link)
             }

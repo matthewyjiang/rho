@@ -1,10 +1,18 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::PairingCode;
+use rho_protocol::{DaemonId, PairingCode};
 
 use super::{CodeRefused, DeviceName, PairingCodeSet};
 
 /// The time every test starts at, in Unix seconds.
 const MINTED_AT: u64 = 1_800_000_000;
+
+/// Two daemon ids.
+const NAS: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+const OTHER: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
+
+fn machine(id: &str) -> DaemonId {
+    DaemonId::new(id).unwrap()
+}
 
 /// A well-formed code no set issued.
 fn unknown_code() -> PairingCode {
@@ -89,28 +97,43 @@ fn a_chosen_name_is_checked_before_minting() {
 
 // Covers: a code is refused for what it was not minted for, a link code
 // presented to pair a device and a device's code presented to link a
-// machine, and dies all the same, so it cannot be tried the other way.
+// machine, and dies all the same, so it cannot be tried the other way. A
+// link code minted for a machine a linked machine vouched for links only
+// that machine: another presenting it is refused, and spends it.
 // Owner: daemon_http::pairing_codes.
 #[test]
 fn a_code_redeems_only_for_what_it_was_minted_for() {
+    let (nas, other) = (machine(NAS), machine(OTHER));
     let mut codes = PairingCodeSet::default();
     let link = codes.mint_link(MINTED_AT).unwrap();
     let device = codes.mint(DeviceName::FromDevice, MINTED_AT).unwrap();
+    let for_nas = codes.mint_link_for(nas.clone(), MINTED_AT).unwrap();
     let later = MINTED_AT + 1;
     assert_eq!(
         (
             codes.take(&link.code, later),
-            codes.take_link(&device.code, later),
-            codes.take_link(&link.code, later),
+            codes.take_link(&device.code, &nas, later),
+            codes.take_link(&link.code, &nas, later),
             codes.take(&device.code, later),
+            codes.take_link(&for_nas.code, &other, later),
+            codes.take_link(&for_nas.code, &nas, later),
         ),
         (
             Err(CodeRefused::ForLink),
             Err(CodeRefused::ForDevice),
             Err(CodeRefused::Unknown),
             Err(CodeRefused::Unknown),
+            Err(CodeRefused::ForAnotherMachine),
+            Err(CodeRefused::Unknown),
         )
     );
     let good = codes.mint_link(MINTED_AT).unwrap();
-    assert_eq!(codes.take_link(&good.code, later), Ok(()));
+    let good_for_nas = codes.mint_link_for(nas.clone(), MINTED_AT).unwrap();
+    assert_eq!(
+        (
+            codes.take_link(&good.code, &other, later),
+            codes.take_link(&good_for_nas.code, &nas, later),
+        ),
+        (Ok(()), Ok(()))
+    );
 }

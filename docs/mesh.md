@@ -240,6 +240,30 @@ Each machine decides for itself, with **Accept devices vouched for by linked mac
 
 Revoking a device still acts on one machine: revoke it on each machine it joined.
 
+## Linking a new machine with all of them
+
+A new machine linked with one machine can link with every machine that one is linked with, in one step, instead of a person linking it with each. Link nas with workstation as usual, then ask nas to link with the rest (`rho/mesh/link_all`): workstation **vouches** for nas to each machine it's linked with, each machine that accepts the vouch mints an ordinary link code that only nas can redeem, and nas redeems each code directly with that machine. Each new link is an ordinary link, made whole or not at all, and starts with what a new link may do on both sides: start sessions, up to Bypass, in any folder. Change it on either machine afterwards, as for any link.
+
+nas lists what came of each machine:
+
+- **Linked**: the two are linked now.
+- **Already linked**: the two were linked before.
+- **Doesn't accept vouches**: that machine has **Accept devices vouched for by linked machines** turned off, or lets workstation do less than a new link may. It takes a machine vouched for by the same rule as a device ([Vouching for a device](#vouching-for-a-device)), as a vouched machine gets the whole default there. Link nas with it directly.
+- **Needs update**: that machine runs a rho from before machines could vouch; update rho there, then try again.
+- **Asleep** or **not connected**: workstation couldn't reach it; try again once it's online.
+
+The vouch has limits of its own:
+
+- **One hop.** workstation asks only the machines linked with it, and each mints a code only when workstation's own link asks. A machine never passes a vouch on.
+- **Trusted links only.** workstation vouches for nas only while it lets nas do all a new link may. If someone on workstation lowered what nas may do there, workstation vouches for nas to no machine.
+- **A person, once.** A person links nas with workstation, and asks nas to link with the rest; an agent's session can't.
+
+## Removing a machine from every machine
+
+Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink.
+
+A machine that's asleep or unreachable unlinks it once the two are connected again. Until then the removal shows as pending on that machine (`removals` in `rho/mesh/list`), and a machine whose rho is too old to take it shows it pending until rho is updated there. If the two are unlinked first, the removal is dropped: that machine keeps its own link with the machine removed.
+
 ## Renaming this machine
 
 ```console

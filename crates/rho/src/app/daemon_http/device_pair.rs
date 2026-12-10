@@ -3,7 +3,7 @@
 //! `rho daemon bridge setup` recorded it, and minting the one-time code it
 //! redeems there ([`PairingCodeSet`]).
 
-use rho_protocol::{BridgeUrl, CodePairing, DaemonIdentity};
+use rho_protocol::{BridgeUrl, CodePairing, DaemonId, DaemonIdentity};
 use rho_providers::credentials::CredentialStore;
 
 use super::{
@@ -19,6 +19,12 @@ pub(crate) enum Minting {
     Device(DeviceName),
     /// Linking another machine with this daemon, which the string names.
     Link(DaemonIdentity),
+    /// Linking with this daemon, which the string names, the machine of
+    /// daemon id `machine` alone, which a linked machine vouched for.
+    VouchedLink {
+        this: DaemonIdentity,
+        machine: DaemonId,
+    },
     /// Pairing a device a linked machine vouched for, which names itself.
     Vouched(Vouch),
 }
@@ -57,6 +63,7 @@ pub(crate) fn pair(
         Minting::Device(name) => codes.mint(name.clone(), now),
         Minting::Vouched(_) => codes.mint(DeviceName::FromDevice, now),
         Minting::Link(_) => codes.mint_link(now),
+        Minting::VouchedLink { machine, .. } => codes.mint_link_for(machine.clone(), now),
     })
     .map_err(PairRefused::Failed)?;
     if let Minting::Vouched(vouch) = &minting {
@@ -72,7 +79,9 @@ pub(crate) fn pair(
         Minting::Device(_) | Minting::Vouched(_) => {
             CodePairing::new(url, minted.code, machine_name())
         }
-        Minting::Link(this) => CodePairing::new(url, minted.code, this.name).for_link(this.id),
+        Minting::Link(this) | Minting::VouchedLink { this, .. } => {
+            CodePairing::new(url, minted.code, this.name).for_link(this.id)
+        }
     };
     Ok(Paired {
         pairing,

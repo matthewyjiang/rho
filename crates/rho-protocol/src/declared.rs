@@ -232,12 +232,16 @@ const NEEDS_ANSWER: &[&str] = &[
     // A link lets another machine start sessions here, with a credential
     // of its own, and a grant says how far; only a person decides either.
     // Listening opens this machine to the network, and a new name is what
-    // pairing strings and push alerts show.
+    // pairing strings and push alerts show. Linking with every machine a
+    // linked machine is linked with links with each, and removing a machine
+    // everywhere unlinks it on each.
     MESH_GRANT_SET,
     MESH_GRANT_UPDATE,
     MESH_LINK,
+    MESH_LINK_ALL,
     MESH_LINK_CODE,
     MESH_LISTEN,
+    MESH_REMOVE_EVERYWHERE,
     MESH_RENAME,
     MESH_UNLINK,
     // An approval or a plan approval waits for a person.
@@ -252,13 +256,15 @@ const NEEDS_ANSWER: &[&str] = &[
 
 /// The methods a linked machine's connection may call, in name order: session
 /// control, as the `sessions` tool makes it, what it reads, what keeps
-/// the link itself, and a vouched device's code. No terminal, file,
-/// setting, secret, pairing of its own choosing or sync: a link lets
-/// another machine run and talk to sessions here, and vouch for a device
-/// as this machine allows, nothing more. The calls that start or drive a
-/// session run through [`crate::LinkedService`], which holds each to the
-/// link's grant here; the mint is held to this machine's vouch rules
-/// ([`crate::MeshService::device_mint`]); the rest read.
+/// the link itself, vouched devices' and machines' codes, and the removal
+/// of a machine. No terminal, file, setting, secret, pairing of its own
+/// choosing or sync: a link lets another machine run and talk to sessions
+/// here, vouch for a device or a machine as this machine allows, and take
+/// a link away, nothing more. The calls that start or drive a session run
+/// through [`crate::LinkedService`], which holds each to the link's grant
+/// here; the mints are held to this machine's vouch rules
+/// ([`crate::MeshService::device_mint`], [`crate::MeshService::link_mint`]);
+/// the rest read, or take access away.
 const FOR_LINKED_MACHINES: &[&str] = &[
     JOB_LIST,
     // What two linked machines say to each other over their live link,
@@ -269,9 +275,21 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     MESH_DEVICE_MINT,
     // The rest of what two linked machines say over their live link.
     MESH_GRANT_REPORT,
+    // A link code for a machine the caller vouches for, which this machine
+    // mints only as its own rules allow, to that caller alone.
+    MESH_LINK_MINT,
+    // The rest of what two linked machines say over their live link.
     MESH_NOTICES,
     MESH_PING,
+    // A machine the caller removed from every machine, which this one
+    // unlinks: taking access away only narrows what any machine may do.
+    MESH_UNLINK_PEER,
+    // The rest of what two linked machines say over their live link.
     MESH_UNLINKED,
+    // The link codes the caller asks this machine to get it from the
+    // machines linked with this one, which the caller sends only as a
+    // person there asked, and each of them mints only as it allows.
+    MESH_VOUCH_LINK,
     // The `sessions` tool picks a new session's model from the list.
     MODEL_LIST,
     SESSION_ANSWER_QUESTION,

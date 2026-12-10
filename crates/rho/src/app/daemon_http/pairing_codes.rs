@@ -4,7 +4,9 @@
 //!
 //! Each code records what it was minted for: pairing a device, or linking
 //! another machine. Presented for the other, it is refused, and dies all
-//! the same, so a link code never becomes a device's full-access token.
+//! the same, so a link code never becomes a device's full-access token. A
+//! link code minted for a machine a linked machine vouched for
+//! (`rho/mesh/link/mint`) links only a machine of that daemon id.
 //!
 //! A code is 128 random bits, kept only as its SHA-256, good once and for
 //! [`PAIRING_CODE_TTL_SECS`]. Being that long, it needs no limit on
@@ -15,7 +17,7 @@
 //! of their own.
 
 use anyhow::Context as _;
-use rho_protocol::{PairingCode, PAIRING_CODE_TTL_SECS};
+use rho_protocol::{DaemonId, PairingCode, PAIRING_CODE_TTL_SECS};
 use serde::{Deserialize, Serialize};
 
 use crate::app::{
@@ -50,6 +52,10 @@ struct PairingCodeRecord {
     /// A device's code, as every code an earlier rho minted was, saves none.
     #[serde(default, skip_serializing_if = "CodeIntent::is_device")]
     intent: CodeIntent,
+    /// The only machine a link code links, when a linked machine vouched
+    /// for it; any machine when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    for_machine: Option<DaemonId>,
     /// Unix seconds; the code is good while the time is before it.
     expires_at: u64,
 }
@@ -122,6 +128,10 @@ pub(crate) enum CodeRefused {
     /// A device's code presented to link a machine.
     #[error("the code pairs a device, not a machine; mint a link code with `rho/mesh/link_code`")]
     ForDevice,
+    /// A link code minted for another machine, which a linked machine
+    /// vouched for.
+    #[error("the link code was minted for another machine, which a linked machine vouched for; ask for one for this machine")]
+    ForAnotherMachine,
 }
 
 impl PairingCodeSet {
@@ -132,19 +142,35 @@ impl PairingCodeSet {
             DeviceName::Chosen(name) => Some(name),
             DeviceName::FromDevice => None,
         };
-        self.mint_for(CodeIntent::Device, name, now)
+        self.mint_for(CodeIntent::Device, name, /*for_machine*/ None, now)
     }
 
     /// Mints a code that links another machine with this one, good as a
     /// device's is.
     pub(crate) fn mint_link(&mut self, now: u64) -> anyhow::Result<MintedCode> {
-        self.mint_for(CodeIntent::Link, /*name*/ None, now)
+        self.mint_for(
+            CodeIntent::Link,
+            /*name*/ None,
+            /*for_machine*/ None,
+            now,
+        )
+    }
+
+    /// Mints a link code, as [`Self::mint_link`] does, that links only the
+    /// machine of daemon id `machine`.
+    pub(crate) fn mint_link_for(
+        &mut self,
+        machine: DaemonId,
+        now: u64,
+    ) -> anyhow::Result<MintedCode> {
+        self.mint_for(CodeIntent::Link, /*name*/ None, Some(machine), now)
     }
 
     fn mint_for(
         &mut self,
         intent: CodeIntent,
         name: Option<String>,
+        for_machine: Option<DaemonId>,
         now: u64,
     ) -> anyhow::Result<MintedCode> {
         let pruned = self.prune(now);
@@ -160,6 +186,7 @@ impl PairingCodeSet {
             sha256: sha256_hex(code.secret()),
             name,
             intent,
+            for_machine,
             expires_at,
         });
         Ok(MintedCode {
@@ -186,14 +213,20 @@ impl PairingCodeSet {
             .map_or(DeviceName::FromDevice, DeviceName::Chosen))
     }
 
-    /// Takes link code `presented`, at `now`, as [`Self::take`] takes a
-    /// device's: the seam `POST /link` redeems through.
+    /// Takes link code `presented`, which the machine of daemon id
+    /// `redeemer` presents, at `now`, as [`Self::take`] takes a device's:
+    /// the seam `POST /link` redeems through.
     pub(crate) fn take_link(
         &mut self,
         presented: &PairingCode,
+        redeemer: &DaemonId,
         now: u64,
     ) -> Result<(), CodeRefused> {
-        self.take_for(CodeIntent::Link, presented, now).map(drop)
+        let taken = self.take_for(CodeIntent::Link, presented, now)?;
+        match taken.for_machine {
+            Some(machine) if machine != *redeemer => Err(CodeRefused::ForAnotherMachine),
+            _ => Ok(()),
+        }
     }
 
     /// Takes `presented`, refusing it unless it was minted for `intent`.

@@ -424,9 +424,10 @@ impl Redeemer {
     /// The answer to a code `peer` presented that was refused for `why`.
     pub(super) fn code_refused(&self, peer: SocketAddr, why: CodeRefused) -> Response<Body> {
         let status = match why {
-            CodeRefused::Unknown | CodeRefused::ForLink | CodeRefused::ForDevice => {
-                StatusCode::FORBIDDEN
-            }
+            CodeRefused::Unknown
+            | CodeRefused::ForLink
+            | CodeRefused::ForDevice
+            | CodeRefused::ForAnotherMachine => StatusCode::FORBIDDEN,
             CodeRefused::Expired => StatusCode::GONE,
         };
         let reason = why.to_string();

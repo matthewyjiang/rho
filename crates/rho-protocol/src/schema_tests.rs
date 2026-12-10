@@ -226,6 +226,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("IntegerUnit", reads_as(unseen(), IntegerUnit::Unknown)),
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
+        ("JoinOutcome", reads_as(unseen_kind(), JoinOutcome::Unknown)),
         (
             "LinkGrantFolders",
             reads_as(unseen_kind(), LinkGrantFolders::Unknown),
@@ -517,6 +518,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "VouchRefusal",
             reads_as(unseen_kind(), VouchRefusal::Unknown),
+        ),
+        (
+            "VouchedLinkOutcome",
+            reads_as(unseen_kind(), VouchedLinkOutcome::Unknown),
         ),
         (
             "WorktreeVerdict",

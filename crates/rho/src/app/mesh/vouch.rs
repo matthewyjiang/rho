@@ -5,7 +5,9 @@
 //! The setting is on until a person turns it off
 //! (`rho/mesh/accept_vouched`). It lives in a file of its own, which no
 //! earlier rho rewrites, so turning it off sticks. A file that cannot be
-//! read reads as off: a vouch is refused rather than let through.
+//! read reads as off: a vouch is refused rather than let through. The same
+//! setting and rule hold a link code minted for a machine a linked machine
+//! vouches for (`rho/mesh/link/mint`).
 
 use std::path::Path;
 

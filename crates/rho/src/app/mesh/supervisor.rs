@@ -29,8 +29,9 @@
 //!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), with whether it takes
 //!   the other's vouches for devices (`vouch.rs`), and again whenever
 //!   either changes, so the other side's copy keeps up, even with a change made
-//!   while the two were apart; and pushes the notices it owes the other's
-//!   sessions, in order ([`Outbox::drain`]).
+//!   while the two were apart; and pushes the commands it owes the other,
+//!   and the notices it owes the other's sessions, in order
+//!   ([`Outbox::drain`]).
 //! - A machine no longer linked, or whose bridge refuses this one's token
 //!   as it unlinked this machine, is owed no notices ([`Outbox::keep_only`]),
 //!   the highest of its notices taken here is forgotten

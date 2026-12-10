@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use pretty_assertions::assert_eq;
 use rho_protocol::{DaemonId, DaemonIdentity, MeshNoticeEvent, SessionAddress, SessionId};
 
-use super::{Outbox, Owed};
+use super::{Outbox, Owed, PeerCommand};
 use crate::app::mesh::received::Received;
 
 fn mac() -> DaemonId {
@@ -90,6 +90,41 @@ fn notices_for_a_machine_no_longer_linked_are_dropped() {
             handed
         ),
         (vec![], vec![(1, "lab's".to_owned())], false, true)
+    );
+}
+
+// Covers: a command owed to linked machines, as removing a machine from
+// every machine owes, is kept once for each across a restart, beside the
+// notices, whose numbers it does not take, and dropped with the notices of
+// a machine no longer linked.
+// Owner: mesh::outbox.
+#[test]
+fn a_command_is_kept_once_per_machine_until_it_is_unlinked() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::load(dir.path());
+    let nas = DaemonIdentity::new(
+        DaemonId::new("0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d").unwrap(),
+        "nas",
+    );
+    let unlink_nas = PeerCommand::UnlinkPeer { machine: nas };
+    outbox.command(&[mac(), lab()], &unlink_nas).unwrap();
+    outbox.append(&mac(), owed("notice"), || {});
+    let restarted = Outbox::load(dir.path());
+    restarted.command(&[mac()], &unlink_nas).unwrap();
+    let kept = restarted.commands();
+    restarted.keep_only(HashSet::from([lab()]));
+
+    assert_eq!(
+        (
+            kept,
+            pending(&restarted, &mac()),
+            Outbox::load(dir.path()).commands()
+        ),
+        (
+            vec![(lab(), unlink_nas.clone()), (mac(), unlink_nas.clone())],
+            vec![],
+            vec![(lab(), unlink_nas)],
+        )
     );
 }
 

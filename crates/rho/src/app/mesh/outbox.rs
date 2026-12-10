@@ -19,6 +19,13 @@
 //! keeping it here and the job letting go, is kept once, by what it is of
 //! ([`Outbox::append`]'s key).
 //!
+//! It also keeps the commands this machine owes each linked machine
+//! ([`PeerCommand`]), such as unlinking a machine this one removed from
+//! every machine: each is sent once that machine is connected and its rho
+//! takes it, again after a refusal or no answer, and dropped once it
+//! answers. A command changes nothing sent twice, so it needs no number;
+//! it goes ahead of the notices, which keep their own order.
+//!
 //! The notices live in one file in the daemon's state directory, rewritten
 //! whole on each change. They are bounded by the link, not by a count:
 //! notices of a machine no longer linked are dropped, and logged, as the
@@ -35,8 +42,9 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::MeshNotices, Client, ClientError, DaemonId, MeshNotice, MeshNoticeEvent,
-    MeshNoticesParams, SessionId,
+    methods::{MeshNotices, MeshUnlinkPeer},
+    Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity, MeshNotice, MeshNoticeEvent,
+    MeshNoticesParams, MeshUnlinkPeerParams, SessionId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -93,6 +101,45 @@ struct PeerBox {
     next: u64,
     /// The notices it has yet to keep, in order.
     pending: Vec<Entry>,
+    /// The commands it has yet to answer. A file an earlier rho wrote has
+    /// none, and one that reads this file leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<PeerCommand>,
+}
+
+/// A command this machine owes a linked machine, which changes nothing
+/// sent twice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum PeerCommand {
+    /// Unlink `machine`, which this machine removed from every machine
+    /// (`rho/mesh/unlink_peer`).
+    UnlinkPeer { machine: DaemonIdentity },
+    /// A command a later rho wrote, which this one keeps and never sends.
+    #[serde(other)]
+    Unknown,
+}
+
+impl PeerCommand {
+    /// Whether a machine whose rho names `features` takes it.
+    fn taken_by(&self, features: &std::collections::BTreeSet<DaemonFeature>) -> bool {
+        match self {
+            Self::UnlinkPeer { .. } => features.contains(&DaemonFeature::JoinOnce),
+            Self::Unknown => false,
+        }
+    }
+
+    /// Sends it over `client`: `Ok` once the machine answered that it
+    /// did it.
+    async fn send(&self, client: &Client) -> Result<(), ClientError> {
+        match self {
+            Self::UnlinkPeer { machine } => client
+                .request::<MeshUnlinkPeer>(&MeshUnlinkPeerParams::new(machine.id.clone()))
+                .await
+                .map(drop),
+            Self::Unknown => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -214,6 +261,44 @@ impl Outbox {
         true
     }
 
+    /// Keeps `command` for each of `machines`, unless it waits for one
+    /// already, to send once each is connected. Nothing is kept unless all
+    /// of it was saved.
+    pub(crate) fn command(
+        &self,
+        machines: &[DaemonId],
+        command: &PeerCommand,
+    ) -> anyhow::Result<()> {
+        let mut state = self.state();
+        let before = state.boxes.clone();
+        for machine in machines {
+            let peer = state.boxes.entry(machine.clone()).or_default();
+            if !peer.commands.contains(command) {
+                peer.commands.push(command.clone());
+            }
+        }
+        if let Err(error) = self.save(&state) {
+            state.boxes = before;
+            return Err(error);
+        }
+        drop(state);
+        self.0.ready.notify_waiters();
+        Ok(())
+    }
+
+    /// Every command a linked machine has yet to answer, by machine.
+    pub(crate) fn commands(&self) -> Vec<(DaemonId, PeerCommand)> {
+        self.state()
+            .boxes
+            .iter()
+            .flat_map(|(machine, peer)| {
+                peer.commands
+                    .iter()
+                    .map(|command| (machine.clone(), command.clone()))
+            })
+            .collect()
+    }
+
     /// Keeps notices only for `linked`, the machines linked now, dropping
     /// and logging those of every other: from then on, a notice for a
     /// machine not among them is dropped as it comes. Each machine's
@@ -230,6 +315,11 @@ impl Outbox {
             if !peer.pending.is_empty() {
                 let dropped = std::mem::take(&mut peer.pending).len();
                 tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
+                changed = true;
+            }
+            if !peer.commands.is_empty() {
+                let dropped = std::mem::take(&mut peer.commands);
+                tracing::info!(daemon = %machine, ?dropped, "dropped the commands owed to a machine no longer linked");
                 changed = true;
             }
             let used_up = peer.next == u64::MAX;
@@ -258,6 +348,25 @@ impl Outbox {
             let ready = self.0.ready.notified();
             tokio::pin!(ready);
             ready.as_mut().enable();
+            if let Some(command) = self.next_command(&machine, client.daemon_features()) {
+                match tokio::time::timeout(SEND_TIMEOUT, command.send(&client)).await {
+                    Ok(Ok(())) => {
+                        retry = MIN_RETRY;
+                        self.command_done(&machine, &command);
+                        continue;
+                    }
+                    Ok(Err(error @ ClientError::Rpc { .. })) => {
+                        tracing::info!(daemon = %machine, %error, ?command, "a linked machine refused a command; sending it again after a wait");
+                    }
+                    Ok(Err(_)) => return,
+                    Err(_) => {
+                        tracing::info!(daemon = %machine, ?command, "a linked machine did not answer a command within SEND_TIMEOUT ({SEND_TIMEOUT:?}); sending it again after a wait");
+                    }
+                }
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(MAX_RETRY);
+                continue;
+            }
             let Some(notice) = self.next(&machine) else {
                 ready.await;
                 continue;
@@ -301,6 +410,40 @@ impl Outbox {
         let state = self.state();
         let first = state.boxes.get(machine)?.pending.first()?;
         first.ready.then(|| first.notice.clone())
+    }
+
+    /// Machine `machine`'s first command its rho, which names `features`,
+    /// takes.
+    fn next_command(
+        &self,
+        machine: &DaemonId,
+        features: &std::collections::BTreeSet<DaemonFeature>,
+    ) -> Option<PeerCommand> {
+        let state = self.state();
+        state
+            .boxes
+            .get(machine)?
+            .commands
+            .iter()
+            .find(|command| command.taken_by(features))
+            .cloned()
+    }
+
+    /// Machine `machine` answered `command`.
+    fn command_done(&self, machine: &DaemonId, command: &PeerCommand) {
+        let mut state = self.state();
+        let Some(peer) = state.boxes.get_mut(machine) else {
+            return;
+        };
+        let before = peer.commands.len();
+        peer.commands.retain(|kept| kept != command);
+        if peer.commands.len() == before {
+            return;
+        }
+        tracing::info!(daemon = %machine, ?command, "a linked machine did a command it was owed");
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save that a linked machine did a command; it is sent again, which changes nothing");
+        }
     }
 
     /// Numbers machine `machine`'s notices from past `through`, the highest

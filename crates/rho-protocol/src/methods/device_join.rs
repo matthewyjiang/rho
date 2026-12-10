@@ -221,9 +221,10 @@ impl MeshAcceptVouchedResponse {
     }
 }
 
-/// Why a vouch made no pairing: the `data` of
-/// [`crate::ErrorCode::VouchRefused`]. A client tells a person to pair
-/// directly on the machine for [`Self::NotAccepted`] and
+/// Why a vouch made no pairing, or no link: the `data` of
+/// [`crate::ErrorCode::VouchRefused`], and the reason a machine in
+/// [`super::MESH_LINK_ALL`] made no link. A client tells a person to pair
+/// or link directly on the machine for [`Self::NotAccepted`] and
 /// [`Self::GrantLowered`], to update rho there for [`Self::NeedsUpdate`],
 /// and asks again once it is online for [`Self::Unavailable`] and
 /// [`Self::NoAnswer`]. Protocol minors may add reasons.
@@ -254,6 +255,9 @@ pub enum VouchRefusal {
     Unavailable { state: LinkState },
     /// The machine did not answer within 10 seconds.
     NoAnswer,
+    /// The machine is linked with the machine vouched for already
+    /// ([`super::MESH_LINK_MINT`]), so it mints no link code for it.
+    AlreadyLinked,
     /// A reason a newer daemon names.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
