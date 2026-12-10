@@ -46,11 +46,12 @@ use rmcp::{
 
 use rho_protocol::ClientEnvironment;
 
-use super::session_control::{Action, Caller, Grant, Limits};
+use super::session_control::{Action, Limits, OutsideCaller, OutsideGrant};
 use crate::caller_context::{Access, CallerContext};
 
 mod control;
 mod http_server;
+mod lasts;
 pub(crate) mod remotes;
 pub(crate) mod token_store;
 pub(crate) mod tokens;
@@ -60,7 +61,8 @@ pub(crate) mod webhooks;
 
 pub(super) use control::DaemonControl;
 pub(super) use http_server::{serve_http, HttpOptions};
-use remotes::{Arrival, Asked, Lasts, Machines, Route, Servers, LASTING};
+use lasts::Lasts;
+use remotes::{Arrival, Asked, Machines, Route, Servers, LASTING};
 use tool::ServedTool;
 use watch::{WatchMode, Watches};
 
@@ -94,7 +96,7 @@ enum Transport {
     /// The local caller's grant for every call, and the context the process
     /// started in.
     Stdio {
-        grant: Grant,
+        grant: Box<OutsideGrant>,
         context: CallerContext,
     },
     /// The grant the HTTP layer put on the request after it checked the
@@ -121,16 +123,16 @@ impl Transport {
 impl SessionTools {
     /// The call's caller: its transport's grant, narrowed by the context
     /// the request sends or the transport's own.
-    fn caller(&self, context: &RequestContext<RoleServer>) -> Result<Caller, ErrorData> {
+    fn caller(&self, context: &RequestContext<RoleServer>) -> Result<OutsideCaller, ErrorData> {
         let sent = CallerContext::from_meta(&context.meta)
             .map_err(|error| ErrorData::invalid_params(format!("{error:#}"), None))?;
         let (grant, default) = match &self.transport {
-            Transport::Stdio { grant, context } => (grant.clone(), context.clone()),
+            Transport::Stdio { grant, context } => (OutsideGrant::clone(grant), context.clone()),
             Transport::Http { .. } => {
                 let grant = context
                     .extensions
                     .get::<::http::request::Parts>()
-                    .and_then(|parts| parts.extensions.get::<Grant>())
+                    .and_then(|parts| parts.extensions.get::<OutsideGrant>())
                     .cloned()
                     .ok_or_else(|| {
                         ErrorData::invalid_request("the request carries no token", None)
@@ -138,7 +140,7 @@ impl SessionTools {
                 (grant, CallerContext::ROOT)
             }
         };
-        Ok(Caller::new(
+        Ok(OutsideCaller::new(
             grant,
             &sent.unwrap_or(default),
             self.environment.clone(),
@@ -208,7 +210,11 @@ impl ServerHandler for SessionTools {
             ErrorData::invalid_params(format!("no tool named {:?}", request.name), None)
         })?;
         let arrival = Arrival::of(&context.meta);
-        let caller = self.caller(&context)?;
+        let caller = match arrival {
+            Arrival::Direct => self.caller(&context)?,
+            // Served on this machine's sessions, never sent on over a link.
+            Arrival::Forwarded(_) => self.caller(&context)?.here_only(),
+        };
         let control = match arrival {
             // A hub's watch asks on nobody's call.
             Arrival::Forwarded(Asked::ByWatch) => self.control.running_only(),
@@ -216,7 +222,7 @@ impl ServerHandler for SessionTools {
         };
         let machines = self.servers.load(arrival).await;
         let arguments = request.arguments.unwrap_or_default();
-        let call = Call {
+        let call = Asker {
             control: &control,
             caller: &caller,
         };
@@ -250,7 +256,7 @@ impl SessionTools {
     /// `arguments` name.
     async fn dispatch(
         &self,
-        call: Call<'_>,
+        call: Asker<'_>,
         machines: &Machines,
         tool: ServedTool,
         mut arguments: serde_json::Map<String, serde_json::Value>,
@@ -288,12 +294,12 @@ fn tool(action: Action, schema: serde_json::Map<String, serde_json::Value>) -> T
     Tool::new(action.name(), action.description(), schema).with_annotations(annotations)
 }
 
-/// One call, as the server makes it of the daemon: by whom, and how it
-/// reaches the daemon's session control.
+/// Who asks for one call, and how the call reaches the daemon's session
+/// control.
 #[derive(Clone, Copy)]
-pub(crate) struct Call<'a> {
+pub(crate) struct Asker<'a> {
     pub(crate) control: &'a DaemonControl,
-    pub(crate) caller: &'a Caller,
+    pub(crate) caller: &'a OutsideCaller,
 }
 
 /// The id this stdio server holds its sessions under in the daemon, made
@@ -320,7 +326,7 @@ pub(super) async fn serve_stdio(
     let tools = SessionTools {
         control,
         transport: Transport::Stdio {
-            grant: Grant::local(access, server_id()),
+            grant: Box::new(OutsideGrant::local(access, server_id())),
             context,
         },
         servers: Servers::new(name),

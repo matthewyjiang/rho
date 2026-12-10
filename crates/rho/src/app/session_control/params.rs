@@ -40,6 +40,23 @@ const DEFAULT_WAIT_SECS: u64 = 30;
 // hosts behind an HTTP time limit call again with the cursor.
 pub(crate) const MAX_WAIT_SECS: u64 = 50;
 
+/// The arguments of a `wait` on `session` up to `timeout_secs`, from
+/// `cursor`, as a front end sends them to the core or to a remote.
+pub(crate) fn wait_arguments(
+    session: &SessionId,
+    timeout_secs: u64,
+    cursor: Option<&str>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut arguments = serde_json::Map::from_iter([
+        ("session".to_owned(), session.as_str().into()),
+        ("timeout_secs".to_owned(), timeout_secs.into()),
+    ]);
+    if let Some(cursor) = cursor {
+        arguments.insert("cursor".to_owned(), cursor.into());
+    }
+    arguments
+}
+
 /// Params of `list`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

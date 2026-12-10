@@ -20,6 +20,7 @@ fn row(token: &str, id: &str, error: Option<&str>) -> WatchRecord {
         server: None,
         reported: None,
         error: error.map(str::to_owned),
+        waiting: None,
     }
 }
 

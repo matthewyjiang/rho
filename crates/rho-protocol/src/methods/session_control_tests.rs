@@ -2,8 +2,8 @@ use pretty_assertions::assert_eq;
 use serde_json::{json, Map};
 
 use super::{
-    ControlAction, ControlFailureKind, ControlHolder, ControlLimits, SessionControlActParams,
-    SessionControlFailure,
+    ControlAction, ControlFailureKind, ControlHolder, ControlLimits, ControlMachine,
+    SessionControlActParams, SessionControlFailure,
 };
 use crate::{
     methods::{ClientEnvironment, GrantAccess, GrantWorkspaces, SessionGrant},
@@ -15,6 +15,7 @@ fn a_tokens_wait() -> SessionControlActParams {
     SessionControlActParams::new(
         ControlHolder::Token {
             name: "grok".into(),
+            machines: Vec::new(),
         },
         SessionGrant {
             depth: 1,
@@ -31,9 +32,10 @@ fn a_tokens_wait() -> SessionControlActParams {
 }
 
 // Covers: an act call reads as the wire names it and back, `check_only`
-// left out until set; a field it does not know, as a newer front end's
-// narrowing field, or a holder or action it does not know, is refused
-// rather than read as a wider call.
+// left out until set, and a token's machines, each with its folders there,
+// left out while it names none; a field it does not know, as a newer front
+// end's narrowing field, or a holder or action it does not know, is
+// refused rather than read as a wider call.
 // Owner: protocol parsing.
 #[test]
 fn an_act_call_reads_back_what_a_front_end_writes_and_refuses_what_it_does_not_know() {
@@ -51,12 +53,35 @@ fn an_act_call_reads_back_what_a_front_end_writes_and_refuses_what_it_does_not_k
         wire
     };
     let read = |wire| serde_json::from_value::<SessionControlActParams>(wire).ok();
+    let reaching = SessionControlActParams::new(
+        ControlHolder::Token {
+            name: "grok".into(),
+            machines: vec![
+                ControlMachine::new("mac", GrantWorkspaces::Only(vec!["/src".into()])),
+                ControlMachine::new("lab", GrantWorkspaces::Any),
+            ],
+        },
+        a_tokens_wait().grant,
+        ControlLimits::new(10, 3),
+        ClientEnvironment::default(),
+        ControlAction::Wait,
+        Map::from_iter([("session".to_owned(), json!("s"))]),
+    );
+    let reaching_wire = with(
+        "holder",
+        json!({"kind": "token", "name": "grok", "machines": [
+            {"machine": "mac", "workspaces": {"only": ["/src"]}},
+            {"machine": "lab", "workspaces": "any"},
+        ]}),
+    );
 
     assert_eq!(
         (
             serde_json::to_value(a_tokens_wait()).unwrap(),
             serde_json::to_value(a_tokens_wait().checking_only()).unwrap(),
             read(wire.clone()),
+            serde_json::to_value(&reaching).unwrap(),
+            read(reaching_wire.clone()),
             read(with("machines", json!(["mac"]))),
             read(with("holder", json!({"kind": "machine", "name": "mac"}))),
             read(with("action", json!("delete"))),
@@ -65,6 +90,8 @@ fn an_act_call_reads_back_what_a_front_end_writes_and_refuses_what_it_does_not_k
             wire.clone(),
             with("check_only", json!(true)),
             Some(a_tokens_wait()),
+            reaching_wire,
+            Some(reaching),
             None,
             None,
             None,

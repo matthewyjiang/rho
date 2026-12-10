@@ -13,12 +13,12 @@ use crate::{
         http_upgrade::{take_over, Upgrade},
         mcp_server::{
             self, token_store,
-            tokens::{Rotation, TokenSet},
+            tokens::{MachineArgument, Rotation, TokenSet},
             watch, DaemonControl, HttpOptions,
         },
         session_control::{Limits, DEFAULT_MAX_SESSIONS},
     },
-    caller_context::{Access, CallerContext},
+    caller_context::{Access, CallerContext, Workspaces},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
     config::DEFAULT_MAX_SESSION_DEPTH,
     credential_store::UntrackedCredentialStore,
@@ -116,13 +116,26 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
             name,
             scope,
             workspace,
+            machine,
+            no_machine,
         } => {
+            let machines = match (machine.as_slice(), no_machine) {
+                ([], false) => None,
+                (machines, _) => Some(
+                    machines
+                        .iter()
+                        .map(|argument| argument.parse::<MachineArgument>())
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|error| anyhow::anyhow!("--machine {error}"))?,
+                ),
+            };
             let secret = token_store::update(|tokens: &mut TokenSet| {
                 tokens.rotate(
                     name,
                     Rotation {
                         access: scope.map(access),
                         workspaces: workspace.clone(),
+                        machines,
                     },
                 )
             })?;
@@ -151,6 +164,9 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
                         token.access.name(),
                         workspaces.join(", ")
                     );
+                    for (machine, folders) in &token.machines {
+                        println!("  also on {machine}: {}", folders_shown(folders));
+                    }
                 }
             }
         }
@@ -165,6 +181,18 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
         }
     }
     Ok(())
+}
+
+/// The folders a token reaches on another machine, as `list` shows them.
+fn folders_shown(folders: &Workspaces) -> String {
+    match folders {
+        Workspaces::Any => "any folder".to_owned(),
+        Workspaces::Only(folders) => folders
+            .iter()
+            .map(|folder| folder.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
 }
 
 fn access(scope: McpTokenScope) -> Access {
@@ -185,6 +213,7 @@ fn token_list(tokens: &TokenSet) -> serde_json::Value {
                     "name": token.name,
                     "scope": token.access,
                     "workspaces": token.workspaces,
+                    "machines": token.machines,
                 })
             })
             .collect(),

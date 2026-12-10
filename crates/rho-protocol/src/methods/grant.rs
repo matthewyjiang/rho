@@ -66,7 +66,7 @@ pub enum GrantAccess {
 }
 
 /// The workspaces a grant reaches. Closed, as [`GrantAccess`] is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GrantWorkspaces {
     Any,

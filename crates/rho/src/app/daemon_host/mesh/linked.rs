@@ -4,7 +4,8 @@
 //! are refused:
 //!
 //! - With sessions off it may only list, read and wait for sessions.
-//! - A session it starts works in one of its folders, in no worktree while
+//! - A session it starts works in one of its folders, and in one its call
+//!   names for its caller, in no worktree while
 //!   its folders are limited, with no parent here, and opens in no more
 //!   permissive a mode than its grant allows: one opening in more is put in
 //!   the most permissive mode it offers within that, or deleted when it
@@ -170,6 +171,17 @@ impl LinkedService for Mesh {
         // Opened where it was checked.
         params.cwd = Workspace::parse("cwd", &params.cwd)?.path().to_path_buf();
         limit.reach(&params.cwd)?;
+        // And in the folders its caller may reach here, as that machine
+        // holds it to them first, with paths it could not resolve: an MCP
+        // server token's `--machine NAME:PATH`.
+        if let Some(asked) = &params.grant {
+            if !resolved(asked.workspaces.clone().into()).allows(&params.cwd) {
+                return Err(limit.refused(format!(
+                    "{} is outside the folders its caller may reach here",
+                    params.cwd.display()
+                )));
+            }
+        }
         for folder in &params.setup.additional_directories {
             limit.reach(folder)?;
         }
@@ -299,6 +311,20 @@ fn peers_machine(
         })?;
     }
     Ok(starter)
+}
+
+/// `folders`, which a linked machine names as this machine's paths, each
+/// resolved through symlinks where it resolves, as session workspaces are.
+fn resolved(folders: Workspaces) -> Workspaces {
+    match folders {
+        Workspaces::Any => Workspaces::Any,
+        Workspaces::Only(roots) => Workspaces::Only(
+            roots
+                .into_iter()
+                .map(|root| crate::paths::canonicalize(&root).unwrap_or(root))
+                .collect(),
+        ),
+    }
 }
 
 /// The grant a linked machine's call names, or none, held to `limit`'s.

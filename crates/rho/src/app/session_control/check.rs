@@ -6,7 +6,7 @@
 //! tool does, checks before asking, so nobody approves a call the core would
 //! refuse, and names the session it acts on ([`ActedOn`]).
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use rho_protocol::{Ask, InputRequest, InputRequestId, QuestionAnswer, QuestionAsk, SessionId};
 use serde_json::{Map, Value};
@@ -181,8 +181,13 @@ impl SessionControl {
                         workspace
                     }
                     // Its machine canonicalizes it, and holds it to the
-                    // folders it lets this machine use.
-                    Target::Peer(_) => absolute(&params.workspace)?.to_path_buf(),
+                    // folders it lets this machine use and those the
+                    // caller reaches there, which it is held to here first.
+                    Target::Peer(_) => {
+                        let workspace = plain(absolute(&params.workspace)?)?;
+                        caller.on(&target).grant.reach(workspace)?;
+                        workspace.to_path_buf()
+                    }
                 };
                 prompt_content(&params.prompt)?;
                 Self::check_depth(caller)?;
@@ -278,6 +283,22 @@ impl SessionControl {
         }
         Ok(())
     }
+}
+
+/// `path`, an absolute path on another machine, which this one cannot
+/// resolve: refused when it steps up or stays put (`..`, `.`), which would
+/// read as under a folder it may leave.
+fn plain(path: &Path) -> Result<&Path, ControlError> {
+    let steps = path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir | Component::CurDir));
+    if steps {
+        return Err(ControlError::Invalid(format!(
+            "workspace {} names `.` or `..`; name the folder on that machine plainly",
+            path.display()
+        )));
+    }
+    Ok(path)
 }
 
 /// Why the check refuses an answer before anyone approves it.

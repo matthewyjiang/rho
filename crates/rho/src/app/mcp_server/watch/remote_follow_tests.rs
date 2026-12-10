@@ -12,6 +12,7 @@ struct Scripted {
     answers: Mutex<VecDeque<Result<WaitResult, WaitFailed>>>,
     cursors: Mutex<Vec<Option<String>>>,
     slept: Mutex<Vec<Duration>>,
+    waiting: Mutex<Vec<Option<String>>>,
 }
 
 impl RemoteWaits for Scripted {
@@ -26,6 +27,10 @@ impl RemoteWaits for Scripted {
 
     async fn sleep(&self, gap: Duration) {
         self.slept.lock().unwrap().push(gap);
+    }
+
+    async fn waiting(&self, why: Option<&str>) {
+        self.waiting.lock().unwrap().push(why.map(str::to_owned));
     }
 }
 
@@ -56,6 +61,8 @@ struct Followed {
     returned: Vec<Result<JobState, Denied>>,
     cursors: Vec<Option<String>>,
     slept: Vec<Duration>,
+    /// What it kept of why it waited for the session's machine.
+    waiting: Vec<Option<String>>,
 }
 
 async fn follow(script: Vec<Result<WaitResult, WaitFailed>>, nexts: usize) -> Followed {
@@ -74,6 +81,7 @@ async fn follow(script: Vec<Result<WaitResult, WaitFailed>>, nexts: usize) -> Fo
         returned,
         cursors: follow.waits.cursors.into_inner().unwrap(),
         slept: follow.waits.slept.into_inner().unwrap(),
+        waiting: follow.waits.waiting.into_inner().unwrap(),
     }
 }
 
@@ -82,7 +90,10 @@ async fn follow(script: Vec<Result<WaitResult, WaitFailed>>, nexts: usize) -> Fo
 // after IDLE_POLL when a `wait` brings nothing new, as a session waiting
 // for a person repeating its news or a dropped follow from the same
 // cursor; retries an unreachable remote on its schedule and stalls once
-// that runs out; and drops the watch when the remote ends it.
+// that runs out, but waits for an asleep machine however long, keeping why
+// until it answers, and asks a busy one again after IDLE_POLL; drops the
+// watch when the remote ends it, and detaches it once its machine is no
+// longer linked.
 // Owner: hub webhook watches of remote sessions.
 #[tokio::test]
 async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
@@ -101,6 +112,7 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
                 returned: vec![Ok(JobState::Completed)],
                 cursors: vec![None, Some("c:1".to_owned())],
                 slept: Vec::new(),
+                waiting: Vec::new(),
             },
         ),
         (
@@ -115,6 +127,7 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
                 returned: vec![Ok(JobState::WaitingForInput), Ok(JobState::Completed)],
                 cursors: vec![None, Some("c:1".to_owned()), Some("c:1".to_owned())],
                 slept: vec![idle],
+                waiting: Vec::new(),
             },
         ),
         (
@@ -129,6 +142,7 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
                 returned: vec![Ok(JobState::Completed)],
                 cursors: vec![None, Some("c:1".to_owned()), Some("c:1".to_owned())],
                 slept: vec![idle],
+                waiting: Vec::new(),
             },
         ),
         (
@@ -139,6 +153,7 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
                 returned: vec![Ok(JobState::Completed)],
                 cursors: vec![None, None],
                 slept: vec![second],
+                waiting: Vec::new(),
             },
         ),
         (
@@ -149,6 +164,50 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
                 returned: vec![Err(Denied::Stall("down, after 3 attempts".to_owned()))],
                 cursors: vec![None, None, None],
                 slept: vec![second, second],
+                waiting: Vec::new(),
+            },
+        ),
+        (
+            "its machine asleep, then back",
+            vec![
+                Err(WaitFailed::Away("b is asleep".to_owned())),
+                Err(WaitFailed::Away("b is asleep".to_owned())),
+                Err(WaitFailed::Away("b is asleep".to_owned())),
+                Ok(news(JobState::Completed, true, "c:1")),
+            ],
+            1,
+            Followed {
+                returned: vec![Ok(JobState::Completed)],
+                cursors: vec![None; 4],
+                // Past the schedule's horizon of two: asleep is not given
+                // up on.
+                slept: vec![second; 3],
+                waiting: vec![Some("b is asleep".to_owned()), None],
+            },
+        ),
+        (
+            "busy with another reader, then free",
+            vec![
+                Err(WaitFailed::Busy),
+                Ok(news(JobState::Completed, true, "c:1")),
+            ],
+            1,
+            Followed {
+                returned: vec![Ok(JobState::Completed)],
+                cursors: vec![None, None],
+                slept: vec![idle],
+                waiting: Vec::new(),
+            },
+        ),
+        (
+            "its machine no longer linked",
+            vec![Err(WaitFailed::Detached("no machine called b".to_owned()))],
+            1,
+            Followed {
+                returned: vec![Err(Denied::Detach("no machine called b".to_owned()))],
+                cursors: vec![None],
+                slept: Vec::new(),
+                waiting: Vec::new(),
             },
         ),
         (
@@ -159,6 +218,7 @@ async fn a_remote_follow_reports_each_new_news_and_backs_off_on_none() {
                 returned: vec![Err(Denied::Drop("no session s".to_owned()))],
                 cursors: vec![None],
                 slept: Vec::new(),
+                waiting: Vec::new(),
             },
         ),
     ];
@@ -197,4 +257,42 @@ fn only_an_answered_error_ends_a_remote_follow() {
         .map(|error| matches!(WaitFailed::from(error), WaitFailed::Ended(_)))
         .collect();
     assert_eq!(ended, vec![false, false, false, true]);
+}
+
+// Covers: a linked machine's `wait` that fails because the machine is out
+// of reach now waits for it, one busy with another reader asks again, one
+// no longer linked (or out of the token's reach) detaches the watch, a
+// refusal or an unknown session ends it, and this machine's daemon down,
+// or anything else, retries on the schedule.
+// Owner: webhook watches of linked machines' sessions.
+#[test]
+fn a_linked_machines_failed_wait_waits_detaches_or_ends() {
+    let failed = |kind| ActError::Failed {
+        kind,
+        message: "why".to_owned(),
+    };
+    let why = || "why".to_owned();
+    assert_eq!(
+        [
+            ControlFailureKind::MachineUnavailable,
+            ControlFailureKind::Busy,
+            ControlFailureKind::MachineRefused,
+            ControlFailureKind::Refused,
+            ControlFailureKind::UnknownSession,
+            ControlFailureKind::Daemon,
+        ]
+        .map(|kind| mesh_failed(failed(kind))),
+        [
+            WaitFailed::Away(why()),
+            WaitFailed::Busy,
+            WaitFailed::Detached(why()),
+            WaitFailed::Ended(why()),
+            WaitFailed::Ended(why()),
+            WaitFailed::Again(why()),
+        ]
+    );
+    assert!(matches!(
+        mesh_failed(ActError::Outdated),
+        WaitFailed::Again(_)
+    ));
 }

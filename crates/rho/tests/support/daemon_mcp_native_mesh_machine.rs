@@ -1,21 +1,34 @@
-//! An outside agent with no session, holding an MCP server token on `a`,
-//! drives sessions on the linked machine `b` (`docs/mesh.md`): `b` takes
-//! `a` itself, via the token, as each session's starter, held to the grant
-//! it gives `a`.
+//! An outside agent with no session, an MCP client of `a`'s `rho mcp serve
+//! --http` holding a token that reaches `b` (`rho mcp token rotate
+//! --machine`), drives sessions on the linked machine `b` (`docs/mesh.md`):
+//! `b` takes `a` itself, via the token, as each session's starter, held to
+//! the grant it gives `a` and the folders the token reaches there; the
+//! server watches them as it does its own machine's, and tells a webhook
+//! when it no longer can.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, MeshGrantSet, SessionListDetailed},
-    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, SessionId,
-    SessionListDetailedResponse, SessionListParams,
+    methods::{JobList, MeshGrantSet, MeshUnlink, SessionListDetailed},
+    JobListParams, JobState, LinkGrant, MachineStarter, MeshGrantSetParams, MeshUnlinkParams,
+    SessionId, SessionListDetailedResponse, SessionListParams,
 };
-use serde_json::{json, Value};
+use rmcp::{
+    model::{
+        CallToolRequest, CallToolRequestParams, ClientRequest, RequestMetaObject, ServerResult,
+    },
+    service::PeerRequestOptions,
+};
+use serde_json::{json, Map, Value};
 
 use super::{
     super::{job_of, native, started},
-    on_b, outcome, Caller, Linked,
+    cut, on_b, outcome, restore, Caller, Linked,
 };
-use crate::mcp::{bash, BLOCKED};
+use crate::mcp::{
+    bash, call, http_client, rotate,
+    webhooks::{add_webhook, receiver},
+    McpClient, BLOCKED, DEADLINE,
+};
 
 /// The token `a`'s outside agent holds.
 const TOKEN: &str = "grok";
@@ -78,6 +91,10 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
         .find(|row| row.summary.session == on_b(&worker))
         .map(|row| (row.parent, row.parent_address, row.started_by_machine));
     let on_a = listed(&linked.a_client).await;
+    let every = linked
+        .ask(json!({"action": "list", "machine": "*"}))
+        .await
+        .unwrap();
 
     let reach_back = native(json!({
         "action": "new",
@@ -107,6 +124,16 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
             (job.parent, job.parent_address, job.started_by_machine),
             on_b_listed,
             on_a.remote.len(),
+            (
+                every["sessions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|entry| entry["session"].clone())
+                    .collect::<Vec<_>>()
+                    .contains(&json!(worker)),
+                every.get("unreachable").cloned()
+            ),
             on_a.remote_by_holder
                 .iter()
                 .map(|row| (
@@ -123,6 +150,7 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
             (None, None, Some(starter.clone())),
             Some((None, None, Some(starter))),
             0,
+            (true, None),
             vec![(on_b(&worker), "b".to_owned(), TOKEN.to_owned())],
         ),
         "a's log:\n{}\nb's log:\n{}",
@@ -243,6 +271,287 @@ async fn an_outside_agents_sessions_wait_for_the_linked_machines_budget() {
             &json!("completed"),
         ),
         "b's log:\n{}",
+        linked.b.isolated.daemon_log()
+    );
+}
+
+/// What `client`'s call of `tool` with `arguments` answered, marked as a
+/// hub marks a call it forwards (`rho/forwarded`): its text, and whether it
+/// is an error.
+async fn forwarded(client: &McpClient, tool: &str, arguments: Value) -> (String, Option<bool>) {
+    let Value::Object(arguments) = arguments else {
+        panic!("arguments are an object");
+    };
+    // A hub's call, rather than its watch's check (`remotes::Asked`).
+    let meta = Map::from_iter([("rho/forwarded".to_owned(), json!("call"))]);
+    let request =
+        CallToolRequest::new(CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments));
+    let answer = tokio::time::timeout(DEADLINE, async {
+        client
+            .peer()
+            .send_request_with_option(
+                ClientRequest::CallToolRequest(request),
+                PeerRequestOptions::no_options().with_meta(RequestMetaObject(meta.into())),
+            )
+            .await
+            .unwrap()
+            .await_response()
+            .await
+            .unwrap()
+    })
+    .await
+    .expect("the tool answers");
+    let ServerResult::CallToolResult(result) = answer else {
+        panic!("a tool result, not {answer:?}");
+    };
+    let text = result.content[0].as_text().unwrap().text.clone();
+    (text, result.is_error)
+}
+
+// Covers: a token whose reach on `b` names one folder there may start a
+// session on `b` only in that folder, refused at `a` before `b` is asked;
+// a call naming both a remote server and a linked machine is refused, and
+// so is a hub's forwarded call naming a linked machine, which is served on
+// `a`'s sessions only.
+// Owner: rho mcp serve routing and token reach on linked machines,
+// through the actual binary and two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tokens_reach_on_a_linked_machine_holds_its_calls() {
+    let linked = Linked::start_with(
+        LinkGrant::default(),
+        Caller::Token(TOKEN),
+        /*b_config*/ "",
+    )
+    .await;
+    let outside = linked.outside.as_ref().unwrap();
+    let allowed = linked.b.isolated.home.join("allowed");
+    std::fs::create_dir_all(&allowed).unwrap();
+    let allowed = allowed.canonicalize().unwrap();
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let narrow_secret = rotate(
+        &linked.a,
+        "narrow",
+        &[
+            "--scope",
+            "write",
+            "--workspace",
+            "/",
+            "--machine",
+            &format!("b:{}", allowed.display()),
+        ],
+    );
+    let narrow = http_client(&outside.url, &narrow_secret).await;
+
+    let outside_folder = call(
+        &narrow,
+        "new",
+        json!({"machine": "b", "workspace": workspace, "prompt": "hello"}),
+    )
+    .await;
+    let in_folder = call(
+        &narrow,
+        "new",
+        json!({"machine": "b", "workspace": allowed, "prompt": "hello"}),
+    )
+    .await
+    .map(|started| started["session"].as_str().unwrap().starts_with("b:"));
+    let both = call(
+        &outside.client,
+        "list",
+        json!({"machine": "b", "server": "a"}),
+    )
+    .await;
+    let hub_forwarded = forwarded(&outside.client, "list", json!({"machine": "b"})).await;
+
+    assert_eq!(
+        (outside_folder, in_folder, both, hub_forwarded),
+        (
+            Err(format!(
+                "token \"narrow\" may not reach workspace {}; it may reach: {}",
+                workspace.display(),
+                allowed.display()
+            )),
+            Ok(true),
+            Err("name the machine one way: `server` names a remote server, `machine` or a session id `<machine>:<id>` a machine linked with this one; `list` names both".to_owned()),
+            (
+                "a call a hub forwards is served on this machine's sessions only, never on a machine linked with it".to_owned(),
+                Some(true)
+            ),
+        ),
+        "a's log:\n{}\nb's log:\n{}",
+        linked.a.isolated.daemon_log(),
+        linked.b.isolated.daemon_log()
+    );
+}
+
+/// What `rho mcp webhook list --json` on `linked`'s `a` shows of webhook
+/// `hook`.
+fn hook_listed(linked: &Linked) -> Value {
+    let output = linked
+        .a
+        .rho("tool-call")
+        .args(["mcp", "webhook", "list", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let listing: Value = serde_json::from_slice(&output.stdout).unwrap();
+    listing["webhooks"][0].clone()
+}
+
+// Covers: `new` with `notify` on `b` watches the session from `a`'s
+// server, which POSTs its settled news, by its qualified id, to the
+// webhook; a second watched session waits while `b`'s link is down, and
+// `webhook list` shows why; once `b` unlinks `a`, the watch tells the
+// webhook it detached, and `webhook list` shows the watch's end.
+// Owner: rho mcp serve watches of a linked machine's sessions
+// (`watch::remote_follow`), through the actual binary and two linked
+// daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_follows_a_linked_machines_session_until_it_cannot() {
+    let mut linked = Linked::start_with(
+        LinkGrant::default(),
+        Caller::Token(TOKEN),
+        /*b_config*/ "",
+    )
+    .await;
+    let (hook, mut received) = receiver().await;
+    add_webhook(&linked.a, "hook", &hook, TOKEN, "hook-secret\n");
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let news = async |received: &mut tokio::sync::mpsc::UnboundedReceiver<_>| {
+        let (_, body): (Option<String>, Value) = tokio::time::timeout(DEADLINE, received.recv())
+            .await
+            .expect("the server POSTs the news")
+            .expect("the receiver runs");
+        body
+    };
+
+    let done = started(
+        &linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": bash("echo done"), "notify": "hook"}))
+            .await,
+    );
+    let settled = news(&mut received).await;
+    let blocked = started(
+        &linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": bash(BLOCKED), "notify": "hook"}))
+            .await,
+    );
+    cut(&mut linked).await;
+    let waiting = linked
+        .a
+        .poll_until("the watch waits for b", async || {
+            let waiting = hook_listed(&linked)["waiting"].clone();
+            waiting.is_array().then_some(waiting)
+        })
+        .await;
+    restore(&mut linked).await;
+    linked
+        .b_client
+        .request::<MeshUnlink>(&MeshUnlinkParams::new("a"))
+        .await
+        .unwrap();
+    let detached = news(&mut received).await;
+    let ended = linked
+        .a
+        .poll_until("the watch's end is recorded", async || {
+            let last = hook_listed(&linked)["last_delivery"].clone();
+            last["ended"].is_string().then_some(last)
+        })
+        .await;
+    std::fs::write(workspace.join("go"), "").unwrap();
+
+    assert_eq!(
+        (
+            (&settled["session"], &settled["state"], &settled["server"]),
+            waiting[0]["session"].clone(),
+            (&detached["session"], detached["detached"].is_string()),
+            (&ended["ended"], &ended["result"]),
+        ),
+        (
+            (&json!(done), &json!("completed"), &json!("a")),
+            json!(blocked),
+            (&json!(blocked), true),
+            (&detached["detached"], &json!({"delivered": 200})),
+        ),
+        "a's log:\n{}\nb's log:\n{}",
+        linked.a.isolated.daemon_log(),
+        linked.b.isolated.daemon_log()
+    );
+}
+
+// Covers: `b`'s link drops while it opens a session `a`'s outside agent
+// asked for, still fetching its worktree's remote: the agent is told the
+// link dropped before `b` answered, so whether it opened the session is
+// unknown, and how to find out.
+// Owner: session-control router (`request_unbounded`), through the actual
+// binary and two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_drops_mid_new_says_the_session_may_be_open() {
+    let linked = Linked::start_with(
+        LinkGrant::default(),
+        Caller::Token(TOKEN),
+        /*b_config*/ "",
+    )
+    .await;
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    // `b`'s workspace is a repository whose `origin` answers once `go`
+    // exists, so `new` with `worktree` waits there, fetching it.
+    let marks = linked.b.isolated.home.join("marks");
+    std::fs::create_dir_all(&marks).unwrap();
+    let origin = marks.join("origin.sh");
+    std::fs::write(
+        &origin,
+        format!(
+            "#!/bin/sh\ntouch {0}/asked\nwhile [ ! -e {0}/go ]; do sleep 0.1; done\nexit 1\n",
+            marks.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&origin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    for args in [
+        vec!["init", "--quiet"],
+        vec!["config", "protocol.ext.allow", "always"],
+        vec![
+            "remote",
+            "add",
+            "origin",
+            &format!("ext::{}", origin.display()),
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&workspace)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let bridge = linked.bridge.id().unwrap().to_string();
+
+    let (asked, ()) = tokio::join!(
+        linked.ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello", "worktree": true})),
+        async {
+            linked
+                .a
+                .poll_until("b fetching the worktree's remote", async || {
+                    marks.join("asked").exists().then_some(())
+                })
+                .await;
+            let killed = std::process::Command::new("kill")
+                .args(["-9", &bridge])
+                .status()
+                .unwrap();
+            assert!(killed.success());
+        }
+    );
+    std::fs::write(marks.join("go"), "").unwrap();
+
+    assert_eq!(
+        asked,
+        Err("the link to b dropped before it answered, so whether it opened the session is unknown; once b is back, `list` with `machine` \"b\" shows its sessions".to_owned()),
+        "a's log:\n{}\nb's log:\n{}",
+        linked.a.isolated.daemon_log(),
         linked.b.isolated.daemon_log()
     );
 }

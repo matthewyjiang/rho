@@ -18,6 +18,7 @@ fn hub(remotes: Result<Vec<Remote>, &str>) -> Machines {
         remotes: remotes
             .map(|remotes| RemoteSet { remotes })
             .map_err(str::to_owned),
+        forwarded: false,
     }
 }
 
@@ -92,6 +93,76 @@ fn calls_route_by_server_and_name_one_once_there_are_remotes() {
                 false
             ),
             (Ok(Route::One(Target::Local)), false),
+        ]
+    );
+}
+
+// Covers: a call naming a linked machine, by `machine` or a session id
+// `<machine>:<id>`, is this machine's daemon's to reach, on a hub too, so
+// needs no `server`; one that also names `server` is refused, and so is
+// one a hub forwarded, which never reaches past the machine it lands on.
+// Owner: hub routing of linked machines.
+#[test]
+fn a_call_naming_a_linked_machine_is_this_machines_to_reach() {
+    let some = hub(Ok(vec![remote("lab-box")]));
+    let forwarded = Machines {
+        forwarded: true,
+        ..hub(Ok(Vec::new()))
+    };
+    let route = |machines: &Machines, tool: ServedTool, value: Value| {
+        machines
+            .route(tool, &mut arguments(value))
+            .map_err(|error| error.to_string())
+    };
+    let both = "name the machine one way: `server` names a remote server, `machine` or a session id `<machine>:<id>` a machine linked with this one;";
+    let here_only = "a call a hub forwards is served on this machine's sessions only, never on a machine linked with it";
+
+    assert_eq!(
+        [
+            route(
+                &some,
+                ServedTool::Core(Action::New),
+                json!({"machine": "b"})
+            ),
+            route(
+                &some,
+                ServedTool::Core(Action::Read),
+                json!({"session": "b:s1"})
+            ),
+            route(
+                &some,
+                ServedTool::Core(Action::Read),
+                json!({"session": "s1", "machine": null})
+            ),
+            route(
+                &some,
+                ServedTool::Core(Action::List),
+                json!({"machine": "b", "server": "hub"})
+            ),
+            route(
+                &some,
+                ServedTool::Core(Action::Wait),
+                json!({"session": "b:s1", "server": "lab-box"})
+            ),
+            route(
+                &forwarded,
+                ServedTool::Core(Action::List),
+                json!({"machine": "*"})
+            ),
+            route(
+                &forwarded,
+                ServedTool::Core(Action::Read),
+                json!({"session": "s1"})
+            ),
+        ],
+        [
+            Ok(Route::One(Target::Local)),
+            Ok(Route::One(Target::Local)),
+            Err("`read` needs `server`, the machine to act on: one of hub, lab-box".to_owned()),
+            Err(format!("{both} `list` names both")),
+            Err(format!("{both} `wait` names both")),
+            Err(here_only.to_owned()),
+            Ok(Route::One(Target::Local)),
         ]
     );
 }

@@ -68,6 +68,10 @@ pub(crate) struct WatchRecord {
     /// renewal.
     #[serde(default)]
     pub(crate) error: Option<String>,
+    /// Why it waits for its session's machine, linked with this one, while
+    /// that machine cannot be reached, as while it sleeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting: Option<String>,
 }
 
 /// A webhook's last delivery.
@@ -77,6 +81,10 @@ pub(crate) struct DeliveryRecord {
     pub(crate) at: u64,
     pub(crate) session: SessionId,
     pub(crate) result: DeliveryResult,
+    /// Why the watch ended, when this delivery told the webhook so, as once
+    /// its session's machine was no longer linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ended: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

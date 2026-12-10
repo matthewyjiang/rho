@@ -13,6 +13,7 @@ fn token(access: Access, allowed: &[&str]) -> Grant {
             origin: None,
             max_mode: None,
         },
+        machines: MachineReach::none(),
     }
 }
 

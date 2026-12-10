@@ -86,6 +86,19 @@ impl Workspaces {
         }
     }
 
+    /// The workspaces either reaches.
+    pub(crate) fn union(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Any, _) | (_, Self::Any) => Self::Any,
+            (Self::Only(left), Self::Only(right)) => {
+                let mut either: Vec<PathBuf> = left.iter().chain(right).cloned().collect();
+                either.sort();
+                either.dedup();
+                Self::Only(either)
+            }
+        }
+    }
+
     /// The workspaces both reach: of two nested roots, the deeper one.
     fn intersect(&self, other: &Self) -> Self {
         match (self, other) {
@@ -357,10 +370,7 @@ impl From<rho_protocol::SessionGrant> for CallerContext {
                     rho_protocol::GrantAccess::Read => Access::Read,
                     rho_protocol::GrantAccess::Write => Access::Write,
                 },
-                workspaces: match workspaces {
-                    rho_protocol::GrantWorkspaces::Any => Workspaces::Any,
-                    rho_protocol::GrantWorkspaces::Only(roots) => Workspaces::Only(roots),
-                },
+                workspaces: workspaces.into(),
                 origin,
                 max_mode: max_permission_mode.map(ModeCap::from_wire),
             },
@@ -386,12 +396,27 @@ impl From<CallerContext> for rho_protocol::SessionGrant {
                 Access::Read => rho_protocol::GrantAccess::Read,
                 Access::Write => rho_protocol::GrantAccess::Write,
             },
-            workspaces: match workspaces {
-                Workspaces::Any => rho_protocol::GrantWorkspaces::Any,
-                Workspaces::Only(roots) => rho_protocol::GrantWorkspaces::Only(roots),
-            },
+            workspaces: workspaces.into(),
             origin,
             max_permission_mode: max_mode.map(|cap| cap.0.into()),
+        }
+    }
+}
+
+impl From<rho_protocol::GrantWorkspaces> for Workspaces {
+    fn from(workspaces: rho_protocol::GrantWorkspaces) -> Self {
+        match workspaces {
+            rho_protocol::GrantWorkspaces::Any => Self::Any,
+            rho_protocol::GrantWorkspaces::Only(roots) => Self::Only(roots),
+        }
+    }
+}
+
+impl From<Workspaces> for rho_protocol::GrantWorkspaces {
+    fn from(workspaces: Workspaces) -> Self {
+        match workspaces {
+            Workspaces::Any => Self::Any,
+            Workspaces::Only(roots) => Self::Only(roots),
         }
     }
 }

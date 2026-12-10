@@ -192,6 +192,7 @@ impl WatchBook {
             server,
             reported,
             error: None,
+            waiting: None,
         })))
     }
 
@@ -213,6 +214,7 @@ impl WatchBook {
             server,
             reported: None,
             error: None,
+            waiting: None,
         })
     }
 
@@ -263,12 +265,15 @@ impl WatchBook {
         let Some(watch) = self.row_mut(key) else {
             return false;
         };
-        let result = match record {
+        let (result, ended) = match record {
             Record::Delivered { reported, status } => {
                 watch.reported = Some(reported.clone());
-                DeliveryResult::Delivered(status)
+                (DeliveryResult::Delivered(status), None)
             }
-            Record::Failed { error } => DeliveryResult::Failed(error.to_owned()),
+            Record::Detached { why, status } => {
+                (DeliveryResult::Delivered(status), Some(why.to_owned()))
+            }
+            Record::Failed { error } => (DeliveryResult::Failed(error.to_owned()), None),
         };
         let webhook = watch.webhook.clone();
         self.file.deliveries.insert(
@@ -277,8 +282,27 @@ impl WatchBook {
                 at,
                 session: key.1.clone(),
                 result,
+                ended,
             },
         );
+        true
+    }
+
+    /// Keeps why the task `generation` of watch `key` waits for its
+    /// session's machine, or that it no longer does; whether that changed
+    /// anything.
+    pub(super) fn apply_waiting(&mut self, key: &Key, generation: u64, why: Option<&str>) -> bool {
+        if !self.runs(key, generation) {
+            return false;
+        }
+        let Some(watch) = self.row_mut(key) else {
+            return false;
+        };
+        let why = why.map(str::to_owned);
+        if watch.waiting == why {
+            return false;
+        }
+        watch.waiting = why;
         true
     }
 

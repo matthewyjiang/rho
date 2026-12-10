@@ -30,7 +30,10 @@
 //!
 //! A hub watches its remotes' sessions too (`remote_follow.rs`): it follows
 //! each through its remote's `wait` and POSTs its news itself, naming the
-//! remote as `server`, so a remote needs no webhook of its own.
+//! remote as `server`, so a remote needs no webhook of its own. A session
+//! of a machine linked with this one, `<machine>:<id>`, it follows the same
+//! way through its daemon's `wait`, which reaches that machine over the
+//! link; the POST still goes from this machine.
 
 use std::{
     collections::HashMap,
@@ -45,16 +48,14 @@ use tokio::task::AbortHandle;
 
 use super::{
     control::DaemonControl,
-    remotes::{control_lasts, Lasts, RouteError, Target},
+    lasts::{control_lasts, Lasts},
+    remotes::{RouteError, Target},
     token_store,
     tool::ServedTool,
     webhooks::{Unbound, WebhookSet},
-    Call,
+    Asker,
 };
-use crate::app::{
-    mesh::addressed,
-    session_control::{parse_arguments, Action, Caller, ControlError, Holder},
-};
+use crate::app::session_control::{parse_arguments, Action, ControlError, OutsideCaller};
 
 mod book;
 mod delivery;
@@ -144,7 +145,7 @@ impl WatchMode {
     /// other call where `target` is.
     pub(crate) async fn call(
         &self,
-        call: Call<'_>,
+        call: Asker<'_>,
         tool: ServedTool,
         mut arguments: Map<String, Value>,
         target: &Target,
@@ -256,7 +257,7 @@ impl Watches {
     /// a call with `notify` here, every other call where `target` is.
     pub(crate) async fn call(
         self: &Arc<Self>,
-        call: Call<'_>,
+        call: Asker<'_>,
         tool: ServedTool,
         mut arguments: Map<String, Value>,
         target: &Target,
@@ -289,12 +290,11 @@ impl Watches {
     /// slot of the budget, and a call that changes nothing saves nothing.
     async fn watch(
         self: &Arc<Self>,
-        call: Call<'_>,
+        call: Asker<'_>,
         params: WatchParams,
         target: &Target,
     ) -> Result<Value, WatchError> {
         let token = token_of(call.caller)?;
-        followed_here(target, &params.session)?;
         target.check_follow(call, &params.session).await?;
         load_webhooks().await?.for_token(token, &params.webhook)?;
         let key = (token.to_owned(), params.session);
@@ -330,7 +330,11 @@ impl Watches {
     }
 
     /// `unwatch`: forgets the caller's watch of the session, if any.
-    async fn unwatch(&self, caller: &Caller, params: UnwatchParams) -> Result<Value, WatchError> {
+    async fn unwatch(
+        &self,
+        caller: &OutsideCaller,
+        params: UnwatchParams,
+    ) -> Result<Value, WatchError> {
         let token = token_of(caller)?;
         let mut result = Map::new();
         result.insert("watching".to_owned(), Value::Bool(false));
@@ -353,7 +357,7 @@ impl Watches {
     /// never starts the turn again: `watch_error` says what did.
     async fn notify(
         self: &Arc<Self>,
-        call: Call<'_>,
+        call: Asker<'_>,
         action: Action,
         arguments: Map<String, Value>,
         webhook: String,
@@ -367,9 +371,6 @@ impl Watches {
             .and_then(Value::as_str)
             .filter(|_| action == Action::Prompt)
             .map(SessionId::new);
-        if let Some(session) = &prompted {
-            followed_here(target, session)?;
-        }
         let reservation = Reservation::hold(&self.state, token, prompted.as_ref())?;
         let mut result = match target.call(call, action, arguments).await? {
             Value::Object(result) => result,
@@ -497,26 +498,11 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Refuses a watch of `session` on `target` this server cannot follow: a
-/// session of a machine linked with this one, which its id names, as
-/// `<machine>:<id>`. A remote's sessions it follows through the remote.
-fn followed_here(target: &Target, session: &SessionId) -> Result<(), WatchError> {
-    match (target, addressed::split_qualified(session.as_str())) {
-        (Target::Local, Some((machine, _))) => Err(WatchError::Failed(format!(
-            "webhook watches follow this machine's sessions only, not {machine}'s ({session})"
-        ))),
-        (Target::Local, None) | (Target::Remote(_), _) => Ok(()),
-    }
-}
-
 /// The token a call came with: every HTTP call has one.
-fn token_of(caller: &Caller) -> Result<&str, WatchError> {
-    match &caller.grant.holder {
-        Holder::Token(name) => Ok(name),
-        Holder::Local(_) | Holder::Session(_) => Err(WatchError::Failed(
-            "webhook watches are for HTTP tokens".to_owned(),
-        )),
-    }
+fn token_of(caller: &OutsideCaller) -> Result<&str, WatchError> {
+    caller
+        .token()
+        .ok_or_else(|| WatchError::Failed("webhook watches are for HTTP tokens".to_owned()))
 }
 
 /// The saved targets, read past the store's cache as tokens are. A

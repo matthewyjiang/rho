@@ -63,6 +63,7 @@ fn token_updates_exclude_other_writers_from_reload_through_save() {
     let rotation = || Rotation {
         access: None,
         workspaces: vec![root.path().to_owned()],
+        machines: None,
     };
     let old = accounts
         .update(|tokens: &mut TokenSet| tokens.rotate("compromised", rotation()))

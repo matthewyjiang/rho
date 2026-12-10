@@ -14,7 +14,7 @@ use rho_protocol::{JobId, JobKind, JobSummary, SessionId};
 use super::{
     canonical, catalog, jobs_of,
     params::{ListFailure, ListParams, ListResult, SessionEntry},
-    router::{permit_peer, qualified, token_refused, MachineError, Reached, Target},
+    router::{permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
 use crate::app::mesh::reach::MeshReach;
@@ -43,12 +43,13 @@ impl SessionControl {
                 }));
             };
             let mut targets = vec![Target::Local];
-            // A token that reaches no other machine learns none of their
-            // names either.
-            let peers = match token_refused(caller, EVERY_MACHINE) {
-                Some(_) => Vec::new(),
-                None => reach.links.machines(),
-            };
+            // A caller learns no name of a machine its grant does not
+            // reach.
+            let peers = reach
+                .links
+                .machines()
+                .into_iter()
+                .filter(|machine| caller.grant.names(machine));
             for machine in peers {
                 let name = machine.name.clone();
                 match permit_peer(reach, caller, machine) {
@@ -65,7 +66,7 @@ impl SessionControl {
         };
         let listed = join_all(targets.iter().map(|target| async {
             let named = target.machine_name().unwrap_or("this machine").to_owned();
-            self.list_on(caller, target, &params, limit)
+            self.list_on(&caller.on(target), target, &params, limit)
                 .await
                 .map_err(|error| (named, error))
         }))
