@@ -8,7 +8,7 @@
 //! daemon, but never a linked machine: what outside agents reach this
 //! machine is for this machine's person (`rho_protocol::Declared::permit`).
 
-use rho_protocol::{ErrorCode, McpGetParams, McpGetResponse, McpStatusService, RpcError};
+use rho_protocol::{McpGetParams, McpGetResponse, McpStatusService, RpcError};
 
 use super::{
     auth::off_workers,
@@ -27,7 +27,7 @@ impl McpStatusService for McpStatus {
         off_workers(|| {
             open_store()?;
             let dir = crate::paths::rho_dir()
-                .map_err(|error| RpcError::new(ErrorCode::InternalError, format!("{error:#}")))?
+                .map_err(store_error)?
                 .join(watch::DIR);
             read_status(&dir, &UntrackedCredentialStore).map_err(store_error)
         })

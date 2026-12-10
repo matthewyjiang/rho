@@ -183,12 +183,14 @@ fn request_grant(context: &RequestContext<RoleServer>) -> Option<&OutsideGrant> 
 /// names, as a client of MCP 2026-07-28 sends with every request, else,
 /// within an MCP session, the one its `initialize` named. rmcp gives a
 /// request outside any session a stand-in peer, naming rmcp itself, which
-/// is never taken for the client.
+/// is never taken for the client, nor for a 2026-07-28 request, which
+/// rmcp serves outside the session even when it names one.
 fn request_client(context: &RequestContext<RoleServer>) -> Option<Implementation> {
-    let in_session = context
-        .extensions
-        .get::<::http::request::Parts>()
-        .is_some_and(|parts| parts.headers.contains_key(HEADER_SESSION_ID));
+    let in_session = context.meta.protocol_version().is_none()
+        && context
+            .extensions
+            .get::<::http::request::Parts>()
+            .is_some_and(|parts| parts.headers.contains_key(HEADER_SESSION_ID));
     context.meta.client_info().or_else(|| {
         in_session
             .then(|| context.peer.peer_info())

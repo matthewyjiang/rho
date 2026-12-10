@@ -159,8 +159,9 @@ pub struct McpServeTokenUse {
     /// Unix time, in seconds. Servers write it at most about once a minute,
     /// so it may be up to a minute old.
     pub at: u64,
-    /// The MCP client that made it, as it named itself; absent when it
-    /// named none.
+    /// The latest MCP client that named itself while using the token, as
+    /// it did; absent until one did. A use that named no client leaves the
+    /// one before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<McpServeClient>,
 }

@@ -10974,7 +10974,7 @@
               "type": "null"
             }
           ],
-          "description": "The MCP client that made it, as it named itself; absent when it\nnamed none."
+          "description": "The latest MCP client that named itself while using the token, as\nit did; absent until one did. A use that named no client leaves the\none before."
         }
       },
       "required": [

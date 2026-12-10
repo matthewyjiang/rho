@@ -7,8 +7,10 @@
 //! later ones at most once per [`WRITE_INTERVAL`]. Each merge takes
 //! `token-uses.lock`, reads the file, keeps the later use of each token,
 //! and replaces the file, so servers that run at once lose none of each
-//! other's. A merge that fails is tried again after the interval. Uses
-//! noted in the last interval before a server stops are lost.
+//! other's, and keeps only the tokens that exist then, so a revoked
+//! token's use is not written back. A merge that fails is tried again
+//! after the interval. Uses noted in the last interval before a server
+//! stops are lost.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -24,7 +26,11 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
+use crate::{
+    app::mcp_server::tokens::TokenSet,
+    config_writer::{write_bytes_atomically_with_durability, WriteDurability},
+    credential_store::UntrackedCredentialStore,
+};
 
 const FILE: &str = "token-uses.json";
 const LOCK: &str = "token-uses.lock";
@@ -177,8 +183,6 @@ struct Pending {
     noted: Mutex<Noted>,
     /// Something was noted.
     any: Notify,
-    /// A token this server had not seen before was noted.
-    first: Notify,
 }
 
 #[derive(Default)]
@@ -186,6 +190,15 @@ struct Noted {
     uses: TokenUses,
     /// Every token this server has noted a use of.
     seen: BTreeSet<String>,
+    /// A token this server had not seen before was noted since the last
+    /// merge, which so comes at once.
+    first: bool,
+}
+
+impl Pending {
+    fn noted(&self) -> std::sync::MutexGuard<'_, Noted> {
+        self.noted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl UseRecorder {
@@ -195,7 +208,6 @@ impl UseRecorder {
         let pending = Arc::new(Pending {
             noted: Mutex::default(),
             any: Notify::new(),
-            first: Notify::new(),
         });
         tokio::spawn(merge_noted(Arc::clone(&pending), dir));
         Self(pending)
@@ -208,37 +220,38 @@ impl UseRecorder {
             last_used: super::unix_now(),
             client,
         };
-        let first = {
-            let mut noted = self.0.noted.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut noted = self.0.noted();
             noted
                 .uses
                 .merge(TokenUses(BTreeMap::from([(token.to_owned(), use_)])));
-            noted.seen.insert(token.to_owned())
-        };
-        self.0.any.notify_one();
-        if first {
-            self.0.first.notify_one();
+            if noted.seen.insert(token.to_owned()) {
+                noted.first = true;
+            }
         }
+        self.0.any.notify_one();
     }
 }
 
 /// Merges what `pending` noted into the file in `dir` once something is
-/// noted, then waits [`WRITE_INTERVAL`], or until a token is noted for
-/// the first time, before the next merge. A use noted meanwhile leaves
-/// `any` a permit, so it is merged right after. A merge that fails puts
-/// its uses back, to be tried again.
+/// noted, then waits out [`WRITE_INTERVAL`], cut short only by a token
+/// noted for the first time, before the next merge. A merge that fails
+/// puts its uses back, to be tried after the interval.
 async fn merge_noted(pending: Arc<Pending>, dir: PathBuf) {
     loop {
-        pending.any.notified().await;
-        let uses = std::mem::take(
-            &mut pending
-                .noted
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .uses,
-        );
+        // A use noted since the last take left a permit, so this waits only
+        // while nothing is pending.
+        if pending.noted().uses.0.is_empty() {
+            pending.any.notified().await;
+        }
+        let uses = {
+            let mut noted = pending.noted();
+            noted.first = false;
+            std::mem::take(&mut noted.uses)
+        };
         let dir = dir.clone();
         let failed = match tokio::task::spawn_blocking(move || {
+            let uses = of_live_tokens(uses);
             merge_into(&dir, uses.clone()).map_err(|error| (error, uses))
         })
         .await
@@ -254,19 +267,34 @@ async fn merge_noted(pending: Arc<Pending>, dir: PathBuf) {
             }
         };
         if let Some(uses) = failed {
-            pending
-                .noted
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .uses
-                .merge(uses);
-            pending.any.notify_one();
+            pending.noted().uses.merge(uses);
         }
-        tokio::select! {
-            () = tokio::time::sleep(WRITE_INTERVAL) => {}
-            () = pending.first.notified() => {}
+        let interval = tokio::time::sleep(WRITE_INTERVAL);
+        tokio::pin!(interval);
+        loop {
+            tokio::select! {
+                () = &mut interval => break,
+                () = pending.any.notified() => if pending.noted().first {
+                    break;
+                },
+            }
         }
     }
+}
+
+/// `uses` of the tokens that exist now, so a use noted just before its
+/// token was revoked is not written back after `rho mcp token revoke`
+/// forgot it. A token store that cannot be read keeps them all.
+fn of_live_tokens(mut uses: TokenUses) -> TokenUses {
+    match TokenSet::load(&UntrackedCredentialStore) {
+        Ok(tokens) => uses
+            .0
+            .retain(|name, _| tokens.tokens.iter().any(|token| token.name == *name)),
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "could not read the MCP server tokens; recording every use");
+        }
+    }
+    uses
 }
 
 #[cfg(test)]
