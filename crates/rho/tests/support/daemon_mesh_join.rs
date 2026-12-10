@@ -12,33 +12,47 @@ use rho_protocol::{
         MeshGrantUpdate, MeshLink, MeshLinkAll, MeshLinkCode, MeshLinkMint, MeshList,
         MeshRemoveEverywhere,
     },
-    Client, DaemonId, DaemonIdentity, JoinOutcome, JoinedMachine, LinkGrant, LinkedMachine,
-    MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkCodeParams, MeshLinkMintParams,
-    MeshLinkParams, MeshListParams, MeshListResponse, MeshRemoveEverywhereParams, PendingRemoval,
-    PermissionMode, VouchRefusal,
+    Client, DaemonId, DaemonIdentity, JoinOutcome, JoinedMachine, LinkGrant, LinkState,
+    LinkedMachine, MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkCodeParams,
+    MeshLinkMintParams, MeshLinkParams, MeshListParams, MeshListResponse,
+    MeshRemoveEverywhereParams, PendingRemoval, PermissionMode, VouchRefusal,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
 use super::{auth::rpc_error, devices::serve_bridge, sessions::Sandbox};
 
 /// One machine: a daemon with a frontend connected directly, as over ssh,
-/// and a bridge on loopback, which outlives a stop of the daemon.
+/// and, once it serves one, a bridge on loopback, which outlives a stop of
+/// the daemon.
 struct Machine {
     sandbox: Sandbox,
     client: Client,
-    _bridge: tokio::process::Child,
+    bridge: Option<tokio::process::Child>,
 }
 
 impl Machine {
+    /// A machine with no bridge yet.
     async fn start() -> Self {
         let sandbox = Sandbox::new();
         let client = sandbox.start_daemon("fixed").await;
-        let (bridge, _) = serve_bridge(&sandbox).await;
         Self {
             sandbox,
             client,
-            _bridge: bridge,
+            bridge: None,
         }
+    }
+
+    /// A machine with a bridge.
+    async fn serving() -> Self {
+        let mut machine = Self::start().await;
+        machine.serve().await;
+        machine
+    }
+
+    /// Starts its bridge: machines it links with from now on learn where
+    /// it is, and dial it.
+    async fn serve(&mut self) {
+        self.bridge = Some(serve_bridge(&self.sandbox).await.0);
     }
 
     fn identity(&self) -> DaemonIdentity {
@@ -96,7 +110,9 @@ impl Machine {
             .poll_until("the linked machine to come online", async || {
                 let listed = self.list().await;
                 listed.machines.into_iter().find(|listed| {
-                    listed.identity.id == machine.id && listed.vouch_accepted.is_some()
+                    listed.identity.id == machine.id
+                        && matches!(listed.state, LinkState::Online { .. })
+                        && listed.vouch_accepted.is_some()
                 })
             })
             .await;
@@ -125,7 +141,10 @@ impl Machine {
 }
 
 /// Links `here` with `there`, by a link code `there` mints, once each lists
-/// the other online.
+/// the other online. Only `here` dials, as `there` learns no bridge of it:
+/// `here` serves none yet. With one dialer, the connection the two list
+/// online is the one they keep, where two dialing at once may swap one
+/// for the other just after.
 async fn link(here: &Machine, there: &Machine) {
     let code = there
         .client
@@ -162,14 +181,15 @@ fn outcome(joined: &JoinedMachine) -> (DaemonId, Result<DaemonId, VouchRefusal>)
 // it is back. Owner: daemon mesh join, through every bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_machine_links_with_all_of_one_machines_links_and_is_removed_from_all() {
-    let (workstation, mut mac, lab, nas) = tokio::join!(
+    let (mut workstation, mut mac, lab, nas) = tokio::join!(
         Machine::start(),
-        Machine::start(),
-        Machine::start(),
+        Machine::serving(),
+        Machine::serving(),
         Machine::start()
     );
     link(&workstation, &mac).await;
     link(&workstation, &lab).await;
+    workstation.serve().await;
     link(&nas, &workstation).await;
     let (workstation_id, mac_id, lab_id, nas_id) = (
         workstation.identity(),

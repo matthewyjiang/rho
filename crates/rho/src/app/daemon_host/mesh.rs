@@ -31,6 +31,7 @@ mod join;
 mod linked;
 mod remove;
 pub(super) mod vouch;
+mod vouching;
 
 use std::sync::{Arc, Weak};
 
@@ -168,6 +169,27 @@ impl Mesh {
         self.this.as_ref().map(|this| &this.links)
     }
 
+    /// The links this daemon keeps up, for a call that needs them.
+    fn kept_links(&self) -> Result<&Links, RpcError> {
+        self.links().ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                "this daemon keeps no links to other machines",
+            )
+        })
+    }
+
+    /// What this daemon owes its linked machines, for a call that adds to
+    /// it.
+    fn outbox(&self) -> Result<&Outbox, RpcError> {
+        self.this.as_ref().map(|this| &this.outbox).ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                "this daemon keeps nothing for linked machines",
+            )
+        })
+    }
+
     /// `link` as `rho/mesh/list` lists it, with whether the two are
     /// connected now.
     fn listed(&self, link: &LinkRecord) -> LinkedMachine {
@@ -186,7 +208,7 @@ impl Mesh {
     }
 
     /// The linked machine whose connection `caller` is, for the calls only
-    /// it makes about its own link.
+    /// a linked machine makes.
     fn calling_machine<'a>(
         caller: &'a Caller,
         method: &str,
@@ -194,7 +216,7 @@ impl Mesh {
         caller.bridge_peer().ok_or_else(|| {
             RpcError::new(
                 ErrorCode::MachineNotLinked,
-                format!("only a linked machine's connection calls {method}, about its own link"),
+                format!("only a linked machine's own connection calls {method}"),
             )
         })
     }
@@ -242,7 +264,7 @@ impl Mesh {
             .find(machine)
             .ok()
             .map(|link| DaemonIdentity::new(link.peer.id.clone(), link.name.clone()));
-        let told = match (&peer_identity, self.links()) {
+        let unlinked_there = match (&peer_identity, self.links()) {
             (Some(peer), Some(links)) => links.tell_unlinked(&peer.id).await,
             _ => false,
         };
@@ -256,9 +278,12 @@ impl Mesh {
             links.refresh();
         }
         match unlinked {
-            Ok(unlinked) => Ok(UnlinkedHere { unlinked, told }),
+            Ok(unlinked) => Ok(UnlinkedHere {
+                unlinked,
+                unlinked_there,
+            }),
             Err(mut error) => {
-                if told {
+                if unlinked_there {
                     error.message = format!(
                         "{}; {machine} forgot this machine already, so unlink it here again",
                         error.message
@@ -275,7 +300,7 @@ struct UnlinkedHere {
     /// The machine was linked, and is no longer.
     unlinked: bool,
     /// It heard over the live link, and forgot this machine too.
-    told: bool,
+    unlinked_there: bool,
 }
 
 impl MeshService for Mesh {
@@ -353,7 +378,10 @@ impl MeshService for Mesh {
         params: MeshUnlinkParams,
     ) -> Result<MeshUnlinkResponse, RpcError> {
         let machine = params.machine;
-        let UnlinkedHere { unlinked, told } = log_failure(
+        let UnlinkedHere {
+            unlinked,
+            unlinked_there,
+        } = log_failure(
             &caller,
             "unlink a machine",
             self.unlink_here(&machine).await,
@@ -363,11 +391,11 @@ impl MeshService for Mesh {
             client = ?caller.client.name,
             machine = %machine,
             unlinked,
-            told,
+            unlinked_there,
             "unlinked a machine"
         );
         Ok(if unlinked {
-            MeshUnlinkResponse::unlinked().with_unlinked_there(told)
+            MeshUnlinkResponse::unlinked().with_unlinked_there(unlinked_there)
         } else {
             MeshUnlinkResponse::was_not_linked()
         })
@@ -567,7 +595,7 @@ impl MeshService for Mesh {
         caller: Caller,
         params: MeshLinkAllParams,
     ) -> Result<MeshLinkAllResponse, RpcError> {
-        self.join_all(caller, params).await
+        self.link_with_all(caller, params).await
     }
 
     async fn vouch_link(

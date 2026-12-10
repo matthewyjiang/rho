@@ -24,7 +24,7 @@ use rho_protocol::{
 use super::{load_links, not_linked, Mesh, UnlinkedHere};
 use crate::app::{
     daemon_host::{auth::off_workers, bridge_calls::log_failure},
-    mesh::outbox::PeerCommand,
+    mesh::peer_command::PeerCommand,
 };
 
 impl Mesh {
@@ -55,16 +55,7 @@ impl Mesh {
     /// Removes linked machine `machine`, by name or daemon id, here and,
     /// through the outbox, from every other machine linked with this one.
     async fn remove(&self, machine: &str) -> Result<MeshRemoveEverywhereResponse, RpcError> {
-        let outbox = self
-            .this
-            .as_ref()
-            .map(|this| this.outbox.clone())
-            .ok_or_else(|| {
-                RpcError::new(
-                    ErrorCode::InternalError,
-                    "this daemon keeps no links to remove a machine from",
-                )
-            })?;
+        let outbox = self.outbox()?.clone();
         let links = off_workers(load_links).await??;
         let removed = links.find(machine).map_err(not_linked)?.peer.clone();
         let mut told: Vec<DaemonIdentity> = links
@@ -88,10 +79,16 @@ impl Mesh {
                     ),
                 )
             })?;
-        let UnlinkedHere {
-            told: unlinked_there,
-            ..
-        } = self.unlink_here(removed.id.as_str()).await?;
+        let UnlinkedHere { unlinked_there, .. } = self
+            .unlink_here(removed.id.as_str())
+            .await
+            .map_err(|error| RpcError {
+                message: format!(
+                    "{}; the other machines will still unlink {}, so run this again to unlink it here",
+                    error.message, removed.name
+                ),
+                ..error
+            })?;
         Ok(MeshRemoveEverywhereResponse::new(removed, told).with_unlinked_there(unlinked_there))
     }
 
@@ -121,7 +118,10 @@ impl Mesh {
                 .map_err(not_linked)
         })
         .await??;
-        let UnlinkedHere { unlinked, told } = log_failure(
+        let UnlinkedHere {
+            unlinked,
+            unlinked_there,
+        } = log_failure(
             &caller,
             "unlink a machine a linked machine removed from every machine",
             self.unlink_here(machine.as_str()).await,
@@ -131,7 +131,7 @@ impl Mesh {
             by_daemon = %peer.id,
             daemon = %machine,
             unlinked,
-            told,
+            unlinked_there,
             "unlinked a machine a linked machine removed from every machine"
         );
         Ok(MeshUnlinkedResponse::new(unlinked))
@@ -145,9 +145,7 @@ impl Mesh {
         };
         let mut removals: Vec<PendingRemoval> = Vec::new();
         for (on, command) in this.outbox.commands() {
-            let PeerCommand::UnlinkPeer { machine } = command else {
-                continue;
-            };
+            let PeerCommand::UnlinkPeer { machine } = command;
             match removals
                 .iter_mut()
                 .find(|removal| removal.machine.id == machine.id)

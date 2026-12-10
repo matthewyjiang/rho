@@ -9487,7 +9487,8 @@
           "description": "The machine, as it names itself."
         },
         "outcome": {
-          "$ref": "#/$defs/JoinOutcome"
+          "$ref": "#/$defs/JoinOutcome",
+          "description": "The link made with it, or why there is none."
         }
       },
       "required": [
@@ -24461,7 +24462,8 @@
           "description": "The machine asked, as it names itself."
         },
         "outcome": {
-          "$ref": "#/$defs/VouchedLinkOutcome"
+          "$ref": "#/$defs/VouchedLinkOutcome",
+          "description": "Its link code, or why it made none."
         }
       },
       "required": [

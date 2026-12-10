@@ -19,12 +19,16 @@
 //! here for the person the client shows it to.
 
 use rho_protocol::{
-    methods::MeshDeviceMint, Caller, ClientError, DaemonFeature, DeviceVouchParams, ErrorCode,
-    LinkState, MeshAcceptVouchedParams, MeshAcceptVouchedResponse, MeshDeviceMintParams, RpcError,
+    methods::MeshDeviceMint, Caller, ClientError, DeviceVouchParams, ErrorCode, LinkState,
+    MeshAcceptVouchedParams, MeshAcceptVouchedResponse, MeshDeviceMintParams, RpcError,
     VouchRefusal, VouchedPairing,
 };
 
-use super::{load_links, not_linked, Mesh};
+use super::{
+    load_links, not_linked,
+    vouching::{far_reason, vouch_peer, vouch_refused, Unasked},
+    Mesh,
+};
 use crate::app::{
     daemon_host::{
         auth::off_workers,
@@ -38,7 +42,7 @@ use crate::app::{
     mcp_server::token_store,
     mesh::{
         store::NotLinked,
-        supervisor::{self, LinkUnavailable, Links, TELL_TIMEOUT},
+        supervisor::{self, Links, TELL_TIMEOUT},
         vouch as vouch_setting,
     },
 };
@@ -204,18 +208,11 @@ async fn vouch_over(links: &Links, params: DeviceVouchParams) -> Result<Vouched,
         let state = links.view(&peer.id).state;
         refused(VouchRefusal::Unavailable { state }, &peer.name)
     };
-    let link = match links.link(&peer.id) {
+    let link = match vouch_peer(links, &peer.id) {
         Ok(link) => link,
-        Err(LinkUnavailable::NotLinked(_)) => return Err(not_linked(NotLinked(machine))),
-        Err(_) => return Err(unavailable()),
+        Err(Unasked::NotLinked) => return Err(not_linked(NotLinked(machine))),
+        Err(Unasked::Refused(why)) => return Err(refused(why, &peer.name)),
     };
-    if !link
-        .client
-        .daemon_features()
-        .contains(&DaemonFeature::JoinOnce)
-    {
-        return Err(refused(VouchRefusal::NeedsUpdate, &peer.name));
-    }
     let asked = MeshDeviceMintParams::new(client_id, &device);
     let pairing = match supervisor::ask::<MeshDeviceMint>(&link.client, &asked).await {
         None => Err(refused(VouchRefusal::NoAnswer, &peer.name)),
@@ -237,16 +234,9 @@ async fn vouch_over(links: &Links, params: DeviceVouchParams) -> Result<Vouched,
 /// client: its refusal, worded here when this rho knows the reason, or
 /// update rho there when it does not know the call.
 fn far_refusal(error: RpcError, machine: &str) -> RpcError {
-    match VouchRefusal::of(&error) {
-        // A reason a later rho there gives keeps its own words.
-        Some(VouchRefusal::Unknown) | None => {}
-        Some(why) => return refused(why, machine),
-    }
-    match error.error_code() {
-        Some(ErrorCode::NotForLinkedMachines | ErrorCode::MethodNotFound) => {
-            refused(VouchRefusal::NeedsUpdate, machine)
-        }
-        _ => RpcError {
+    match far_reason(&error) {
+        Some(why) => refused(why, machine),
+        None => RpcError {
             message: format!("{machine}: {}", error.message),
             ..error
         },
@@ -289,11 +279,7 @@ fn refused(why: VouchRefusal, machine: &str) -> RpcError {
         ),
         _ => format!("{machine} refused the vouch"),
     };
-    let error = RpcError::new(ErrorCode::VouchRefused, message);
-    match serde_json::to_value(&why) {
-        Ok(data) => error.with_data(data),
-        Err(_) => error,
-    }
+    vouch_refused(why, message)
 }
 
 #[cfg(test)]

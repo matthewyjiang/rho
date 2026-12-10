@@ -105,6 +105,7 @@ impl MeshLinkAllResponse {
 pub struct JoinedMachine {
     /// The machine, as it names itself.
     pub machine: DaemonIdentity,
+    /// The link made with it, or why there is none.
     pub outcome: JoinOutcome,
 }
 
@@ -151,9 +152,17 @@ pub struct MeshVouchLinkParams {
 }
 
 impl MeshVouchLinkParams {
-    /// Asking the machines `only` names, or every one.
-    pub fn new(only: Option<Vec<DaemonId>>) -> Self {
-        Self { only }
+    /// Asking every one of the answering machine's links but the caller.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asking only the machines `only` names, by daemon id.
+    pub fn with_only(self, only: Vec<DaemonId>) -> Self {
+        Self {
+            only: Some(only),
+            ..self
+        }
     }
 }
 
@@ -178,6 +187,7 @@ impl MeshVouchLinkResponse {
 pub struct VouchedLink {
     /// The machine asked, as it names itself.
     pub machine: DaemonIdentity,
+    /// Its link code, or why it made none.
     pub outcome: VouchedLinkOutcome,
 }
 

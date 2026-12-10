@@ -2,8 +2,8 @@
 //! (`docs/mesh.md`, "Linking a new machine with all of them"), on each of
 //! the three machines it takes.
 //!
-//! On the new machine, nas, `rho/mesh/link_all` ([`Mesh::join_all`]), a
-//! person's call: nas asks the linked machine the person named, A, with
+//! On the new machine, nas, `rho/mesh/link_all` ([`Mesh::link_with_all`]),
+//! a person's call: nas asks the linked machine the person named, A, with
 //! `rho/mesh/vouch_link`, which nas sends for nothing else, then redeems
 //! each link code A hands back directly with that code's machine, as
 //! `rho/mesh/link` redeems any, so each link is made whole or not at all,
@@ -13,8 +13,9 @@
 //! connection asks, and only while A lets nas do all a new link may, so a
 //! machine A trusts less than that gets no vouch to the others. A asks each
 //! of its other links at once with `rho/mesh/link/mint`, each once its link
-//! hello names [`DaemonFeature::JoinOnce`] and within [`TELL_TIMEOUT`], and
-//! hands back what each answered. It keeps nothing of the join.
+//! hello names [`rho_protocol::DaemonFeature::JoinOnce`] and within
+//! [`TELL_TIMEOUT`], and hands back what each answered. It keeps nothing of
+//! the join.
 //!
 //! On each of those, B, `rho/mesh/link/mint` ([`Mesh::mint_vouched_link`]):
 //! only A's own connection asks, and only as B's setting and its grant to A
@@ -26,14 +27,18 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    methods::{MeshLinkMint, MeshVouchLink, MESH_VOUCH_LINK},
-    Caller, ClientError, DaemonFeature, DaemonIdentity, ErrorCode, JoinOutcome, JoinedMachine,
-    LinkGrant, LinkState, MeshLinkAllParams, MeshLinkAllResponse, MeshLinkCodeResponse,
-    MeshLinkMintParams, MeshLinkParams, MeshVouchLinkParams, MeshVouchLinkResponse, RpcError,
-    VouchRefusal, VouchedLink, VouchedLinkOutcome,
+    methods::{MeshLinkMint, MeshVouchLink},
+    Caller, ClientError, DaemonIdentity, ErrorCode, JoinOutcome, JoinedMachine, LinkState,
+    MeshLinkAllParams, MeshLinkAllResponse, MeshLinkCodeResponse, MeshLinkMintParams,
+    MeshLinkParams, MeshVouchLinkParams, MeshVouchLinkResponse, RpcError, VouchRefusal,
+    VouchedLink, VouchedLinkOutcome,
 };
 
-use super::{link_with, load_links, not_linked, Mesh};
+use super::{
+    link_with, load_links, not_linked,
+    vouching::{far_reason, vouch_peer, vouch_refused, Unasked},
+    Mesh,
+};
 use crate::app::{
     daemon_host::{
         auth::off_workers,
@@ -43,7 +48,7 @@ use crate::app::{
     mesh::{
         link,
         store::NotLinked,
-        supervisor::{self, LinkUnavailable, Links, TELL_TIMEOUT},
+        supervisor::{self, Links, TELL_TIMEOUT},
         vouch as vouch_setting,
     },
 };
@@ -56,17 +61,17 @@ use crate::app::{
 // bounds as it bounds any call a person waits on over a link.
 const VOUCH_LINK_TIMEOUT: Duration = Duration::from_secs(2 * TELL_TIMEOUT.as_secs());
 
-/// The machines a refusal is worded about: the one that made no link
-/// code, the one that vouched, and the one vouched for.
+/// The machines a refusal is worded about: the one asked, which refused,
+/// the one that asked it, and the new machine vouched for.
 struct Names<'a> {
     machine: &'a str,
-    via: &'a str,
+    asker: &'a str,
     vouched: &'a str,
 }
 
 impl Mesh {
     /// Answers `rho/mesh/link_all`, on the machine joining.
-    pub(super) async fn join_all(
+    pub(super) async fn link_with_all(
         &self,
         caller: Caller,
         params: MeshLinkAllParams,
@@ -100,7 +105,7 @@ impl Mesh {
     /// Links with every machine the linked machine `params` names is
     /// linked with, or those of them it names, as each allows.
     async fn join(&self, params: MeshLinkAllParams) -> Result<MeshLinkAllResponse, RpcError> {
-        let links = self.links().ok_or_else(no_links)?;
+        let links = self.kept_links()?;
         let this = self.identity()?;
         let MeshLinkAllParams { machine, only, .. } = params;
         let via = match links.lookup(&machine) {
@@ -113,7 +118,7 @@ impl Mesh {
                 };
                 let names = Names {
                     machine: &machine,
-                    via: &this.name,
+                    asker: &this.name,
                     vouched: &this.name,
                 };
                 return Err(refused(why, &names));
@@ -121,26 +126,18 @@ impl Mesh {
         };
         let names = Names {
             machine: &via.name,
-            via: &this.name,
+            asker: &this.name,
             vouched: &this.name,
         };
-        let unavailable = || {
-            let state = links.view(&via.id).state;
-            refused(VouchRefusal::Unavailable { state }, &names)
-        };
-        let link = match links.link(&via.id) {
+        let link = match vouch_peer(links, &via.id) {
             Ok(link) => link,
-            Err(LinkUnavailable::NotLinked(_)) => return Err(not_linked(NotLinked(machine))),
-            Err(_) => return Err(unavailable()),
+            Err(Unasked::NotLinked) => return Err(not_linked(NotLinked(machine))),
+            Err(Unasked::Refused(why)) => return Err(refused(why, &names)),
         };
-        if !link
-            .client
-            .daemon_features()
-            .contains(&DaemonFeature::JoinOnce)
-        {
-            return Err(refused(VouchRefusal::NeedsUpdate, &names));
-        }
-        let asked = MeshVouchLinkParams::new(only);
+        let asked = match only {
+            Some(only) => MeshVouchLinkParams::new().with_only(only),
+            None => MeshVouchLinkParams::new(),
+        };
         let vouched = match tokio::time::timeout(
             VOUCH_LINK_TIMEOUT,
             link.client.request::<MeshVouchLink>(&asked),
@@ -149,14 +146,13 @@ impl Mesh {
         {
             Ok(Ok(vouched)) => vouched,
             Ok(Err(ClientError::Rpc { error, .. })) => return Err(far_error(error, &names)),
-            Ok(Err(_)) => return Err(unavailable()),
+            Ok(Err(_)) => {
+                let state = links.view(&via.id).state;
+                return Err(refused(VouchRefusal::Unavailable { state }, &names));
+            }
             Err(_) => {
-                let message = format!(
-                    "{} did not answer within {} seconds; ask again once it is online",
-                    via.name,
-                    VOUCH_LINK_TIMEOUT.as_secs()
-                );
-                return Err(refusal(VouchRefusal::NoAnswer, message));
+                let message = no_answer(&via.name, VOUCH_LINK_TIMEOUT);
+                return Err(vouch_refused(VouchRefusal::NoAnswer, message));
             }
         };
         let joined = join_all(
@@ -231,12 +227,16 @@ impl Mesh {
         caller: Caller,
         params: MeshVouchLinkParams,
     ) -> Result<MeshVouchLinkResponse, RpcError> {
-        let peer = Self::calling_machine(&caller, MESH_VOUCH_LINK)?.clone();
-        let vouched = log_failure(
-            &caller,
-            "vouch for a machine to the machines linked with this one",
-            self.vouch_link(&peer, params).await,
-        )?;
+        const WHAT: &str = "vouch for a machine to the machines linked with this one";
+        let Some(peer) = caller.bridge_peer().cloned() else {
+            let message = format!(
+                "only a linked machine's own connection asks {} to vouch for it",
+                self.identity()?.name
+            );
+            let error = vouch_refused(VouchRefusal::NotALink, message);
+            return log_failure(&caller, WHAT, Err(error));
+        };
+        let vouched = log_failure(&caller, WHAT, self.vouch_to_links(&peer, params).await)?;
         let minted: Vec<&str> = vouched
             .machines
             .iter()
@@ -255,23 +255,21 @@ impl Mesh {
 
     /// Asks each machine linked with this one but `peer`, or those of them
     /// `params` names, for a link code for `peer`, all at once.
-    async fn vouch_link(
+    async fn vouch_to_links(
         &self,
         peer: &DaemonIdentity,
         params: MeshVouchLinkParams,
     ) -> Result<MeshVouchLinkResponse, RpcError> {
-        let links = self.links().ok_or_else(no_links)?;
+        let links = self.kept_links()?;
         let this = self.identity()?;
         let stored = off_workers(load_links).await??;
         let link = stored.find(peer.id.as_str()).map_err(not_linked)?;
-        if link.may_here != LinkGrant::default() {
-            return Err(refusal(
-                VouchRefusal::GrantLowered,
-                format!(
-                    "{} lets {} do less than a new link may, so it vouches for it to no machine; link {} with each machine directly",
-                    this.name, peer.name, peer.name
-                ),
-            ));
+        if let Err(why) = vouch_setting::full_grant(&link.may_here) {
+            let message = format!(
+                "{} lets {} do less than a new link may, so it vouches for it to no machine; link {} with each machine directly",
+                this.name, peer.name, peer.name
+            );
+            return Err(vouch_refused(why, message));
         }
         let vouched_for = link.peer.clone();
         let asked = stored
@@ -294,62 +292,75 @@ impl Mesh {
         caller: Caller,
         params: MeshLinkMintParams,
     ) -> Result<MeshLinkCodeResponse, RpcError> {
-        const WHAT: &str = "mint a link code for a machine a linked machine vouched for";
+        let machine = params.machine.clone();
+        let minted = log_failure(
+            &caller,
+            "mint a link code for a machine a linked machine vouched for",
+            self.mint_link_for(&caller, params).await,
+        )?;
+        if let Some(by) = caller.bridge_peer() {
+            tracing::info!(
+                by = %by.name,
+                by_daemon = %by.id,
+                machine = %machine.name,
+                daemon = %machine.id,
+                "minted a link code for a machine a linked machine vouched for"
+            );
+        }
+        Ok(minted)
+    }
+
+    /// Mints a link code for the machine `params` names, which only it
+    /// redeems, as the linked machine whose connection `caller` is vouches
+    /// for it.
+    async fn mint_link_for(
+        &self,
+        caller: &Caller,
+        params: MeshLinkMintParams,
+    ) -> Result<MeshLinkCodeResponse, RpcError> {
         let this = self.this_machine()?.clone();
         let identity = this.identity();
         let MeshLinkMintParams { machine, .. } = params;
         let Some(peer) = caller.bridge_peer().cloned() else {
             let names = Names {
                 machine: &identity.name,
-                via: "a linked machine",
+                asker: "a linked machine",
                 vouched: &machine.name,
             };
-            return log_failure(&caller, WHAT, Err(refused(VouchRefusal::NotALink, &names)));
+            return Err(refused(VouchRefusal::NotALink, &names));
         };
         if machine.id == identity.id {
-            let error = RpcError::new(
+            return Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 format!(
                     "{} vouched for this machine to itself; nothing was minted",
                     peer.name
                 ),
-            );
-            return log_failure(&caller, WHAT, Err(error));
+            ));
         }
-        let (vouched_by, vouched_for) = (peer.id.clone(), machine.clone());
-        let via = peer.name.clone();
-        let minted = off_workers(move || {
+        off_workers(move || {
             let names = Names {
                 machine: &identity.name,
-                via: &via,
-                vouched: &vouched_for.name,
+                asker: &peer.name,
+                vouched: &machine.name,
             };
             let links = load_links()?;
-            let link = links.find(vouched_by.as_str()).map_err(not_linked)?;
+            let link = links.find(peer.id.as_str()).map_err(not_linked)?;
             vouch_setting::admits(vouch_setting::accepted(this.state_dir()), &link.may_here)
                 .map_err(|why| refused(why, &names))?;
-            if links.linking(&vouched_for.id).is_err() {
+            if links.linking(&machine.id).is_err() {
                 return Err(refused(VouchRefusal::AlreadyLinked, &names));
             }
             let paired = mint_code(Minting::VouchedLink {
                 this: identity.clone(),
-                machine: vouched_for.id.clone(),
+                machine: machine.id.clone(),
             })?;
             Ok(MeshLinkCodeResponse::new(
                 paired.pairing.to_string(),
                 paired.expires_at,
             ))
         })
-        .await?;
-        let minted = log_failure(&caller, WHAT, minted)?;
-        tracing::info!(
-            by = %peer.name,
-            by_daemon = %peer.id,
-            machine = %machine.name,
-            daemon = %machine.id,
-            "minted a link code for a machine a linked machine vouched for"
-        );
-        Ok(minted)
+        .await?
     }
 }
 
@@ -363,7 +374,7 @@ async fn ask_mint(
 ) -> VouchedLink {
     let names = Names {
         machine: &other.name,
-        via: &this.name,
+        asker: &this.name,
         vouched: &vouched_for.name,
     };
     let refused_for = |why: VouchRefusal| VouchedLinkOutcome::Refused {
@@ -375,35 +386,25 @@ async fn ask_mint(
             state: links.view(&other.id).state,
         })
     };
-    let outcome = match links.link(&other.id) {
-        Err(_) => unavailable(),
-        Ok(link)
-            if !link
-                .client
-                .daemon_features()
-                .contains(&DaemonFeature::JoinOnce) =>
-        {
-            refused_for(VouchRefusal::NeedsUpdate)
-        }
+    let outcome = match vouch_peer(links, &other.id) {
+        Err(Unasked::NotLinked) => unavailable(),
+        Err(Unasked::Refused(why)) => refused_for(why),
         Ok(link) => {
             let asked = MeshLinkMintParams::new(vouched_for.clone());
             match supervisor::ask::<MeshLinkMint>(&link.client, &asked).await {
                 None => refused_for(VouchRefusal::NoAnswer),
                 Some(Ok(code)) => VouchedLinkOutcome::Minted(code),
-                Some(Err(ClientError::Rpc { error, .. })) => match VouchRefusal::of(&error) {
-                    // A reason a later rho there gives keeps its own words.
-                    Some(VouchRefusal::Unknown) | None
-                        if matches!(
-                            error.error_code(),
-                            Some(ErrorCode::NotForLinkedMachines | ErrorCode::MethodNotFound)
-                        ) =>
-                    {
-                        refused_for(VouchRefusal::NeedsUpdate)
-                    }
-                    Some(VouchRefusal::Unknown) | None => VouchedLinkOutcome::Failed {
+                Some(Err(ClientError::Rpc { error, .. })) => match far_reason(&error) {
+                    Some(why) => refused_for(why),
+                    // A reason only a later rho there gives keeps its own
+                    // words.
+                    None if VouchRefusal::of(&error).is_some() => VouchedLinkOutcome::Refused {
+                        refusal: VouchRefusal::Unknown,
                         message: format!("{}: {}", other.name, error.message),
                     },
-                    Some(why) => refused_for(why),
+                    None => VouchedLinkOutcome::Failed {
+                        message: format!("{}: {}", other.name, error.message),
+                    },
                 },
                 Some(Err(_)) => unavailable(),
             }
@@ -413,43 +414,26 @@ async fn ask_mint(
 }
 
 /// What the machine vouching for this one refusing `rho/mesh/vouch_link`
-/// with `error` tells the person here: its own refusal, in its words, or
-/// update rho there when it does not know the call.
+/// with `error` tells the person here: its own refusal, which it worded
+/// for this machine already, or update rho there when it does not know the
+/// call.
 fn far_error(error: RpcError, names: &Names<'_>) -> RpcError {
     if VouchRefusal::of(&error).is_some() {
         return error;
     }
-    match error.error_code() {
-        Some(ErrorCode::NotForLinkedMachines | ErrorCode::MethodNotFound) => {
-            refused(VouchRefusal::NeedsUpdate, names)
-        }
-        _ => RpcError {
+    match far_reason(&error) {
+        Some(why) => refused(why, names),
+        None => RpcError {
             message: format!("{}: {}", names.machine, error.message),
             ..error
         },
     }
 }
 
-fn no_links() -> RpcError {
-    RpcError::new(
-        ErrorCode::InternalError,
-        "this daemon keeps no links to link machines over",
-    )
-}
-
-/// [`ErrorCode::VouchRefused`] for `why`, worded for `names`.
+/// [`rho_protocol::ErrorCode::VouchRefused`] for `why`, worded for `names`.
 fn refused(why: VouchRefusal, names: &Names<'_>) -> RpcError {
     let message = worded(&why, names);
-    refusal(why, message)
-}
-
-/// [`ErrorCode::VouchRefused`] for `why`, saying `message`.
-fn refusal(why: VouchRefusal, message: String) -> RpcError {
-    let error = RpcError::new(ErrorCode::VouchRefused, message);
-    match serde_json::to_value(&why) {
-        Ok(data) => error.with_data(data),
-        Err(_) => error,
-    }
+    vouch_refused(why, message)
 }
 
 /// What a person does about `why`, which `names.machine` made no link code
@@ -457,7 +441,7 @@ fn refusal(why: VouchRefusal, message: String) -> RpcError {
 fn worded(why: &VouchRefusal, names: &Names<'_>) -> String {
     let Names {
         machine,
-        via,
+        asker,
         vouched,
     } = names;
     match why {
@@ -465,7 +449,7 @@ fn worded(why: &VouchRefusal, names: &Names<'_>) -> String {
             "{machine} doesn't accept machines vouched for by linked machines; link {vouched} with {machine} directly"
         ),
         VouchRefusal::GrantLowered => format!(
-            "{machine} lets {via} do less than a new link may, so it takes no machine {via} vouches for; link {vouched} with {machine} directly"
+            "{machine} lets {asker} do less than a new link may, so it takes no machine {asker} vouches for; link {vouched} with {machine} directly"
         ),
         VouchRefusal::AlreadyLinked => format!("{machine} is linked with {vouched} already"),
         VouchRefusal::NotALink => format!(
@@ -477,15 +461,22 @@ fn worded(why: &VouchRefusal, names: &Names<'_>) -> String {
         VouchRefusal::Unavailable { state } => match state {
             LinkState::Asleep { .. } => format!("{machine} is asleep; ask again once it wakes"),
             LinkState::NeedsUpdate { .. } => {
-                format!("{machine}'s rho can't keep a link with {via}; update rho on {machine}")
+                format!("{machine}'s rho can't keep a link with {asker}; update rho on {machine}")
             }
-            LinkState::Unlinked { .. } => format!("{machine} unlinked {via}"),
-            _ => format!("{machine} is not connected with {via} now; ask again once it is online"),
+            LinkState::Unlinked { .. } => format!("{machine} unlinked {asker}"),
+            _ => format!(
+                "{machine} is not connected with {asker} now; ask again once it is online"
+            ),
         },
-        VouchRefusal::NoAnswer => format!(
-            "{machine} did not answer within {} seconds; ask again once it is online",
-            TELL_TIMEOUT.as_secs()
-        ),
+        VouchRefusal::NoAnswer => no_answer(machine, TELL_TIMEOUT),
         _ => format!("{machine} made no link code for {vouched}"),
     }
+}
+
+/// That `machine` did not answer within `waited`.
+fn no_answer(machine: &str, waited: Duration) -> String {
+    format!(
+        "{machine} did not answer within {} seconds; ask again once it is online",
+        waited.as_secs()
+    )
 }

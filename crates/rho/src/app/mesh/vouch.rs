@@ -69,6 +69,13 @@ pub(crate) fn admits(accepted: bool, grant: &LinkGrant) -> Result<(), VouchRefus
     if !accepted {
         return Err(VouchRefusal::NotAccepted);
     }
+    full_grant(grant)
+}
+
+/// Whether `grant` is all a new link may do, as a vouch to or for the
+/// machine it is given needs: one a person lowered refuses as
+/// [`VouchRefusal::GrantLowered`].
+pub(crate) fn full_grant(grant: &LinkGrant) -> Result<(), VouchRefusal> {
     if *grant != LinkGrant::default() {
         return Err(VouchRefusal::GrantLowered);
     }

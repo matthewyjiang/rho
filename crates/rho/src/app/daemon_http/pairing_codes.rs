@@ -54,6 +54,10 @@ struct PairingCodeRecord {
     intent: CodeIntent,
     /// The only machine a link code links, when a linked machine vouched
     /// for it; any machine when absent.
+    //
+    // Beside the intent rather than in it, so an earlier rho still reads
+    // the file after a downgrade; that one links whichever machine brings
+    // the code, which only the machine vouched for was handed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     for_machine: Option<DaemonId>,
     /// Unix seconds; the code is good while the time is before it.

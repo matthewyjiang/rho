@@ -264,6 +264,11 @@ Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it 
 
 A machine that's asleep or unreachable unlinks it once the two are connected again. Until then the removal shows as pending on that machine (`removals` in `rho/mesh/list`), and a machine whose rho is too old to take it shows it pending until rho is updated there. If the two are unlinked first, the removal is dropped: that machine keeps its own link with the machine removed.
 
+Two consequences follow:
+
+- A machine whose access you lowered can still remove machines from yours, since any linked machine may ask. It can take a link away, never add one.
+- A pending removal still unlinks the machine once it arrives, even if someone linked the two again in the meantime. Wait for the removal to clear from `removals` before linking the removed machine again.
+
 ## Renaming this machine
 
 ```console

@@ -23,6 +23,7 @@ pub(super) mod grants;
 pub(super) mod identity;
 pub(super) mod link;
 pub(crate) mod outbox;
+pub(crate) mod peer_command;
 pub(super) mod power;
 pub(crate) mod reach;
 pub(crate) mod received;
