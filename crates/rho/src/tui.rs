@@ -113,6 +113,7 @@ mod claude_login;
 mod composer_layout;
 mod copy_actions;
 mod custom_provider_login;
+mod devin_login;
 mod during_turn;
 mod exclusive_screen;
 mod exit_receipt;

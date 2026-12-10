@@ -12,7 +12,7 @@
 //!   so runs admit Bypass alone ([`fence`]).
 //! - It takes no system prompt, so a run's instructions travel ahead of
 //!   its first prompt ([`session`]).
-//! - Sign-in belongs to the Devin CLI (`devin auth login`) ([`auth`]).
+//! - Sign-in belongs to the Devin CLI (`devin auth login`, behind `/login devin`) ([`auth`]).
 //! - Its VM sees only what the person's workspace pushed, so a run starts
 //!   only on a clean, pushed branch, which its prompt names ([`workspace`]).
 

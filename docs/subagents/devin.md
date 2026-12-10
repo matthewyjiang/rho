@@ -23,17 +23,13 @@ flowchart TD
 
 1. **Install the Devin CLI** and put `devin` on `PATH`. Rho does not ship or install it.
 
-2. **Sign in** with the CLI's own login, in a shell:
-
-   ```bash
-   devin auth login
-   ```
+2. **Sign in** with `/login devin` in Rho, or `rho login devin` in a shell. Either hands the terminal to the CLI's own `devin auth login`, with its pasted-token flow where no browser can open, as over SSH ([Devin runtime sign-in](/authentication-and-models#devin-runtime-sign-in)).
 
    The sign-in is the Devin CLI's, and `devin acp --cloud` uses it. Rho never stores or reads the token.
 
 3. **Check** with `/doctor` (or `rho doctor`): the `devin (preview)` row under Runtimes shows the CLI's version and whether it is signed in. `/info` shows the same under External runtimes. Both run `devin --version` and `devin auth status`, which start no cloud session.
 
-A run whose `devin` is signed out fails before Devin starts, with ``devin is not signed in: run `devin auth login`, then try again``. A workflow node, which runs only the `devin` its plan recorded, skips that check and meets the Devin CLI's own error instead.
+A run whose `devin` is signed out fails before Devin starts, with ``devin is not signed in: run /login devin, or `rho login devin` in a shell, then try again``. A workflow node, which runs only the `devin` its plan recorded, skips that check and meets the Devin CLI's own error instead.
 
 ## What a run needs
 

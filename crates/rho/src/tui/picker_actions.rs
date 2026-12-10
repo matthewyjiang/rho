@@ -133,16 +133,7 @@ impl App {
                 self.submit_login_flow_selection(value, *target, terminal)
                     .await
             }
-            PickerAction::LogoutProvider => match SignInTarget::parse(value) {
-                SignInTarget::ClaudeCode => self.execute_claude_code_logout().await,
-                SignInTarget::Antigravity => {
-                    self.report_antigravity_logout_unsupported();
-                    Ok(())
-                }
-                // Nothing is stored for a host that was never created.
-                SignInTarget::NewCustomHost { .. } => Ok(()),
-                SignInTarget::Provider(provider) => self.logout_provider(&provider).await,
-            },
+            PickerAction::LogoutProvider => self.start_sign_out(SignInTarget::parse(value)).await,
             PickerAction::InsertSkillCommand => {
                 if matches!(commit.turn(), PickerTurn::Idle) {
                     self.input_ui.set_shell_mode(None);

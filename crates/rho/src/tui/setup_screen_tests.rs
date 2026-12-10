@@ -168,7 +168,9 @@ fn setup_skip_footer_omits_while_login_pending() {
         ("plain composer", ComposerMode::Input, true),
         (
             "login picker",
-            ComposerMode::Picker(crate::tui::provider_picker::login_group_picker()),
+            ComposerMode::Picker(crate::tui::provider_picker::login_group_picker(
+                crate::tui::provider_picker::LoginPurpose::RhoModels,
+            )),
             true,
         ),
     ];

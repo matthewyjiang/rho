@@ -61,7 +61,7 @@ fn antigravity_login_spec() -> ExternalLoginSpec<AntigravityStatus, AntigravityP
             child_failed_but_signed_in: |_, status| signed_in_notice(status),
         },
         confirm: LoginConfirm::Direct,
-        handoff_notice: "handing the terminal to agy acp --login",
+        handoff_notice: "handing the terminal to agy acp --login".into(),
         handoff_status: "agy acp --login".into(),
         complete_announcement: CompleteAnnouncement::NoticeAndStatus,
         after_success: None,

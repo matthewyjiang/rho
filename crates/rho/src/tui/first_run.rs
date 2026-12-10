@@ -168,7 +168,7 @@ impl super::App {
         self.input_ui.set_cursor(self.input_ui.char_len());
         // Open the picker first; it sets its own chrome status, then replace
         // the toast with the held-prompt notice the user needs to see.
-        self.open_login_picker();
+        self.open_login_picker(super::provider_picker::LoginPurpose::RhoModels);
         self.notify_status("not signed in yet; your prompt is still in the composer");
         Ok(())
     }

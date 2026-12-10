@@ -19,6 +19,8 @@ mod claude_e2e;
 mod claude_runtime;
 #[path = "support/composer_unicode.rs"]
 mod composer_unicode;
+#[path = "support/tui_pty_devin_login.rs"]
+mod devin_login;
 #[path = "support/key_checking_provider.rs"]
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]

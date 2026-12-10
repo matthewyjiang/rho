@@ -287,7 +287,9 @@ pub enum Command {
     /// Log in to a provider with an API key, browser, or device-code flow.
     Login {
         /// Provider to authenticate, for example openai-codex or github-copilot,
-        /// or `antigravity` to run agy's own sign-in for Antigravity subagents.
+        /// or `antigravity` to run agy's own sign-in for Antigravity subagents,
+        /// or `devin` to run the Devin CLI's (`--device-auth` then pastes a
+        /// token instead of opening a browser).
         #[arg(value_name = "PROVIDER")]
         provider: String,
         /// Use device-code login instead of opening a local browser callback.

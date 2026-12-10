@@ -29,7 +29,9 @@ const OFFERED: &str = "devin-auto, devin-ultra, devin-fast-ultra, devin-2-5, dev
 /// The environment of a client whose `devin` plays `session.json` for
 /// `devin acp --cloud`, appending what it heard and answered to
 /// [`journal`], and answers `devin auth status` as Devin CLI 3000.16.16
-/// does, signed in unless [`signed_out`] marks it; any other command fails.
+/// does, signed in unless [`signed_out`] marks it. Its `devin auth login`
+/// signs it in, saving its arguments beside the mark; any other command
+/// fails.
 fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
 
@@ -43,6 +45,7 @@ fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
         format!(
             "#!/bin/sh\n\
              case \"$*\" in\n\
+             'auth login'*) printf '%s' \"$*\" > '{marker}.login'; rm -f '{marker}'; exit 0 ;;\n\
              'auth status')\n\
              if [ -e '{marker}' ]; then printf 'Not logged in.\\n  Credentials path: /fake/credentials.toml\\nRun `devin auth login` to authenticate.\\n'; else printf 'Logged in (via Devin).\\n'; fi\n\
              exit 0 ;;\n\
@@ -674,9 +677,10 @@ fn drop_value(json: &mut serde_json::Value, value: &str) {
 
 // Covers: a Devin turn whose CLI nobody is signed in to fails before any
 // Devin process starts, telling the person to sign in, and runs once they
-// did.
+// did as it says, with `rho login devin`, whose `--device-auth` asks the
+// Devin CLI for its pasted-token flow.
 // Owner: Devin runs and the Devin CLI's sign-in (devin_runtime auth and
-// session).
+// session, `rho login devin`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_devin_turn_asks_for_a_sign_in_first() {
     let sandbox = Sandbox::new();
@@ -690,15 +694,26 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
 
     let refused = failed_turn(&sandbox, &client, &session, &environment, "Signed out.").await;
     let relayed = signed_out(&sandbox).with_extension("relayed").exists();
-    std::fs::remove_file(signed_out(&sandbox)).unwrap();
+    let logged_in = sandbox
+        .rho("fixed")
+        .envs(environment.iter())
+        // A desktop, where the CLI would open a browser unless asked not to.
+        .env("DISPLAY", ":0")
+        .args(["login", "devin", "--device-auth"])
+        .status()
+        .unwrap()
+        .success();
+    let login = std::fs::read_to_string(signed_out(&sandbox).with_extension("login")).ok();
     prompt(&client, &session, "Signed in.", &environment).await;
     let ran = settled_job(&sandbox, &client, &session).await.state;
 
     assert_eq!(
-        (refused, relayed, ran),
+        (refused, relayed, logged_in, login, ran),
         (
-            Some("devin is not signed in: run `devin auth login`, then try again".to_owned()),
+            Some("devin is not signed in: run /login devin, or `rho login devin` in a shell, then try again".to_owned()),
             false,
+            true,
+            Some("auth login --force-manual-token-flow".to_owned()),
             JobState::Completed,
         ),
         "log:\n{}",

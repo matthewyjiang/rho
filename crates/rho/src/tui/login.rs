@@ -118,7 +118,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if invocation.args.is_empty() {
-            self.open_login_picker();
+            self.open_login_picker(provider_picker::LoginPurpose::AnySignIn);
             return Ok(());
         }
         self.start_sign_in(
@@ -153,10 +153,24 @@ impl App {
             }
             return Ok(());
         }
-        match login_target::SignInTarget::parse(&invocation.args) {
+        self.start_sign_out(login_target::SignInTarget::parse(&invocation.args))
+            .await
+    }
+
+    /// Sign out of a parsed [`login_target::SignInTarget`], for `/logout`
+    /// and the logout picker alike.
+    pub(super) async fn start_sign_out(
+        &mut self,
+        target: login_target::SignInTarget,
+    ) -> anyhow::Result<()> {
+        match target {
             login_target::SignInTarget::ClaudeCode => self.execute_claude_code_logout().await,
             login_target::SignInTarget::Antigravity => {
                 self.report_antigravity_logout_unsupported();
+                Ok(())
+            }
+            login_target::SignInTarget::Devin => {
+                self.report_devin_logout_unsupported();
                 Ok(())
             }
             // Nothing is stored for a host that was never created.
@@ -165,11 +179,13 @@ impl App {
         }
     }
 
-    pub(super) fn open_login_picker(&mut self) {
+    pub(super) fn open_login_picker(&mut self, purpose: provider_picker::LoginPurpose) {
         // Always show the login group picker first. Credential-store choice
         // happens only after a normal provider is selected, never for claude-code.
         self.input_ui
-            .set_composer(ComposerMode::Picker(provider_picker::login_group_picker()));
+            .set_composer(ComposerMode::Picker(provider_picker::login_group_picker(
+                purpose,
+            )));
         self.set_status("select provider to login");
     }
 
@@ -266,6 +282,7 @@ impl App {
             login_target::SignInTarget::Antigravity => {
                 self.execute_antigravity_login(terminal).await
             }
+            login_target::SignInTarget::Devin => self.execute_devin_login(terminal).await,
             login_target::SignInTarget::NewCustomHost { api } => {
                 self.start_custom_provider_onboarding(api);
                 Ok(())
@@ -334,11 +351,14 @@ impl App {
             .collect::<Vec<_>>();
         providers.sort();
         providers.dedup();
+        providers.extend(
+            login_target::external_login_methods()
+                .into_iter()
+                .map(|method| format!("/login {}", method.value)),
+        );
         let providers = providers.join(", ");
         self.insert_entry(&Entry::Error(format!(
-            "unsupported login provider '{provider}'. Use {providers}, /login {}, /login {}",
-            claude_login::CLAUDE_CODE_TARGET,
-            crate::agent::AgentRuntime::Antigravity.as_str()
+            "unsupported login provider '{provider}'. Use {providers}"
         )));
         self.set_status("login failed");
         Ok(())
@@ -497,7 +517,7 @@ impl App {
             return false;
         }
         if matches!(self.setup_step(), Some(SetupStep::SignIn)) {
-            self.open_login_picker();
+            self.open_login_picker(provider_picker::LoginPurpose::RhoModels);
         }
         self.set_status(format!(
             "stored credentials for {}. It serves decision models, not chat; see the decision-model screen in the permissions docs.",

@@ -113,7 +113,9 @@ impl App {
         };
         self.enter_setup(step);
         match step {
-            SetupStep::SignIn => self.open_login_picker(),
+            SetupStep::SignIn => {
+                self.open_login_picker(super::provider_picker::LoginPurpose::RhoModels)
+            }
             SetupStep::ChooseModel => self.open_setup_model_picker(terminal),
         }
     }
@@ -167,7 +169,9 @@ impl App {
     /// `/login` (no setup step) still returns to the plain composer.
     pub(super) fn restore_after_cancelled_login(&mut self) {
         match self.setup_step() {
-            Some(SetupStep::SignIn) => self.open_login_picker(),
+            Some(SetupStep::SignIn) => {
+                self.open_login_picker(super::provider_picker::LoginPurpose::RhoModels)
+            }
             Some(SetupStep::ChooseModel) => self.show_setup_model_picker(),
             None => {
                 self.input_ui.set_composer(ComposerMode::Input);

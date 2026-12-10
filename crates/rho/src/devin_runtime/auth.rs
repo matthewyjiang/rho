@@ -1,8 +1,10 @@
-//! Devin CLI install and sign-in state, as `/doctor` and `/info` report it,
-//! and as each Devin run checks before it starts ([`refusal`]).
+//! Devin CLI install and sign-in state, as `/login devin`, `/doctor` and
+//! `/info` report it, and as each Devin run checks before it starts
+//! ([`refusal`]).
 //!
-//! The Devin CLI owns its sign-in (`devin auth login`), which
-//! `devin acp --cloud` uses; Rho never stores or reads the token. Two
+//! The Devin CLI owns its sign-in (`devin auth login`, which `/login devin`
+//! and `rho login devin` hand the terminal to), which `devin acp --cloud`
+//! uses; Rho never stores or reads the token. Two
 //! bounded probes read the state, neither of which starts a cloud session:
 //! `devin --version`, and `devin auth status`, whose first line says who is
 //! signed in. Rho reads that line alone: the rest names the account.
@@ -14,7 +16,7 @@ use thiserror::Error;
 use crate::cli_runtime::{run_bounded_probe, run_bounded_probe_in, CliExecutable, ProbeError};
 use crate::session_environment::Ambient;
 
-use super::executable::{self, DevinExecutableError, DEVIN_PROGRAM};
+use super::executable::{self, DevinExecutableError, LoginFlow, DEVIN_PROGRAM};
 
 /// Same budget as the Claude and agy probes: cold starts and keychain
 /// access can take seconds. `devin auth status` took 0.8 s (Devin CLI
@@ -50,7 +52,7 @@ impl DevinStatus {
         if self.signed_in {
             format!("devin {} signed in", self.version)
         } else {
-            "not signed in - run `devin auth login`".into()
+            "not signed in - run /login devin".into()
         }
     }
 }
@@ -110,7 +112,23 @@ pub(crate) async fn refusal(environment: &Ambient) -> Option<String> {
 }
 
 /// A run's refusal when nobody is signed in to the Devin CLI.
-const NOT_SIGNED_IN: &str = "devin is not signed in: run `devin auth login`, then try again";
+const NOT_SIGNED_IN: &str =
+    "devin is not signed in: run /login devin, or `rho login devin` in a shell, then try again";
+
+/// `rho login devin`: hand this terminal to `devin auth login` in `flow`.
+pub(crate) async fn login(flow: LoginFlow) -> anyhow::Result<()> {
+    let devin = executable::resolve(&Ambient::ThisProcess)?;
+    let status = devin
+        .try_command(flow.args().iter().copied())?
+        .status()
+        .await?;
+    anyhow::ensure!(
+        status.success(),
+        "could not sign in to devin: `{}` exited with {status}",
+        flow.command_line()
+    );
+    Ok(())
+}
 
 /// Whether `devin auth status`, run in `environment`, says someone is
 /// signed in.
