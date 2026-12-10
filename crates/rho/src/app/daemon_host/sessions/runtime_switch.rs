@@ -1,5 +1,5 @@
 //! A `model` change that moves a loaded Rho session to an agent of another
-//! runtime, Claude Code or Antigravity, in place: same id, file, job and
+//! runtime, Claude Code, Antigravity or Devin, in place: same id, file, job and
 //! clients (design §3.1). The session's model hands the conversation off,
 //! as for a model switch (`configure_handoff.rs`), into a handoff node whose
 //! side moves the session's turns to the agent's runtime
@@ -95,14 +95,6 @@ impl Sessions {
                 format!("could not switch to {}: {why}", to.display_name()),
             )
         };
-        // Devin Cloud cannot see the session's workspace, so a handoff to
-        // it needs what a new session on it does first.
-        if to == AgentRuntime::Devin {
-            return Err(could_not(
-                ErrorCode::InvalidParams,
-                "a session can't hand off to Devin yet; start a new session on it",
-            ));
-        }
         // As `rho/session/new` refuses an agent session, from the
         // environment the reopen opens it in.
         if let Some(why) = runtimes::unavailable(to, &session.environment.current()) {
