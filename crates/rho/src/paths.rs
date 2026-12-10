@@ -109,9 +109,11 @@ pub(crate) fn is_plain_windows_name(name: &OsStr) -> bool {
 
 /// Whether `path` is absolute and names no `..`, so it reads as the one
 /// folder it names on another machine, which this one cannot resolve: one
-/// stepping up would read as under a folder it leaves. (A `.` past the
-/// root is no step: [`Path::components`] drops it.) It is read with this
-/// machine's path rules, as session control checks it.
+/// stepping up would read as under a folder it leaves. (A `.` is no step:
+/// [`Path::components`] drops it, or keeps it as [`Component::CurDir`]
+/// after a Windows verbatim `\\?\` prefix, under which `/` separates
+/// nothing either.) It is read with this machine's path rules, as session
+/// control checks it.
 pub(crate) fn is_plain_absolute(path: &Path) -> bool {
     path.is_absolute()
         && !path

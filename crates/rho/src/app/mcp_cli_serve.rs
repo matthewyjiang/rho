@@ -7,6 +7,7 @@
 
 use rho_protocol::ClientEnvironment;
 
+use super::remote;
 use crate::{
     app::{
         config_repository::ConfigRepository,
@@ -48,14 +49,18 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             let access = args.scope.map_or(Access::Write, access);
             // The remotes live in the credential store. A host whose store
             // cannot open still drives this machine's sessions.
-            if let Err(error) = open_credential_store(cli) {
-                tracing::warn!(error = %format!("{error:#}"), "could not open the credential store; serving this machine only");
+            match open_credential_store(cli) {
+                Ok(()) => remote::note_if_configured().await,
+                Err(error) => {
+                    tracing::warn!(error = %format!("{error:#}"), "could not open the credential store; serving this machine only");
+                }
             }
             mcp_server::serve_stdio(control, access, context, environment, limits, name, &dir).await
         }
         Some(address) => {
             // The tokens, webhooks, and remotes live in the credential store.
             open_credential_store(cli)?;
+            remote::note_if_configured().await;
             mcp_server::serve_http(
                 control,
                 HttpOptions {

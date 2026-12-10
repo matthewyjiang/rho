@@ -23,6 +23,9 @@
 //! one, which this machine's daemon reaches (`docs/mesh.md`); a call naming
 //! both is refused. A forwarded call names no linked machine either: the
 //! remote serves it on its own sessions alone.
+//!
+//! Remotes are deprecated: linked machines replace them, and `rho mcp
+//! remote` and `rho mcp serve` say so on stderr (`app::mcp_cli::remote`).
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -55,6 +58,7 @@ pub(crate) use client::{call, wait, Asked, RemoteError, CALL_TIMEOUT, FORWARDED,
 pub(crate) use store::{check_name, check_url, Remote, RemoteSet};
 
 /// The argument that names a call's server.
+// NEXT_MAJOR(cli): remove rho mcp remote and the server argument; the mesh replaces them.
 const SERVER: &str = "server";
 
 /// Why a call could not be routed or failed where it went. Its `Display`

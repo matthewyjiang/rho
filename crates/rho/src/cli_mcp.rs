@@ -35,9 +35,12 @@ pub enum McpCommand {
     /// address, for hosts that reach MCP servers by URL; every request then
     /// needs a bearer token from `rho mcp token rotate`, and the server can
     /// POST watched sessions' news to webhooks from `rho mcp webhook add`.
-    /// With remotes from `rho mcp remote add`, it drives their sessions
-    /// too, and every tool takes `server`. No tool answers a session's
-    /// approvals or plan approvals: those wait for a person.
+    /// Every tool reaches the machines linked with this one (`rho machines
+    /// link`) too: `new` and `list` name one with `machine`, and the other
+    /// tools a session as `<machine>:<id>`. Remotes from `rho mcp remote
+    /// add`, which add `server` to every tool, still work but are
+    /// deprecated. No tool answers a session's approvals or plan
+    /// approvals: those wait for a person.
     Serve(McpServeArgs),
     /// Manage the bearer tokens `rho mcp serve --http` accepts.
     Token {
@@ -50,8 +53,10 @@ pub enum McpCommand {
         #[command(subcommand)]
         command: McpWebhookCommand,
     },
-    /// Manage the other machines' `rho mcp serve --http` that this
-    /// machine's `rho mcp serve` drives as a hub.
+    // NEXT_MAJOR(cli): remove rho mcp remote and the server argument; the mesh replaces them.
+    /// Deprecated: link the machines instead (`rho machines link`). Manage
+    /// the other machines' `rho mcp serve --http` that this machine's `rho
+    /// mcp serve` drives as a hub.
     Remote {
         #[command(subcommand)]
         command: McpRemoteCommand,
@@ -123,8 +128,8 @@ pub struct McpServeArgs {
     #[arg(long, value_enum, conflicts_with = "http")]
     pub scope: Option<McpTokenScope>,
     /// The name this machine goes by: what webhook news says it is from,
-    /// and what `server` names it when the server has remotes. Defaults to
-    /// the host name.
+    /// and what `server` names it when the server has remotes, which are
+    /// deprecated. Defaults to the host name.
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
     /// With `--http`, how many sessions each token may watch at once,
@@ -162,11 +167,14 @@ pub enum McpTokenCommand {
         #[arg(long, value_name = "DIR")]
         workspace: Vec<PathBuf>,
         /// A machine linked with this one whose sessions the token may
-        /// reach through this server, by its name as `rho machines list`
-        /// shows it, and a folder on that machine, as `NAME:PATH`, whose
-        /// sessions alone it may reach there. May be repeated. A token
-        /// reaches no other machine unless given; rotating keeps the
-        /// token's list unless given.
+        /// reach through this server, and a folder on that machine, as
+        /// `NAME:PATH`, whose sessions alone it may reach there. NAME is
+        /// the machine's name as `rho machines list` shows it, which
+        /// follows whichever machine is linked under that name, or its
+        /// daemon id as `rho machines show` shows it, which pins the token
+        /// to that one machine. May be repeated. A token reaches no other
+        /// machine unless given; rotating keeps the token's list unless
+        /// given.
         #[arg(long, value_name = "NAME[:PATH]")]
         machine: Vec<String>,
         /// Reach no other machine: drop every `--machine` the token had.
