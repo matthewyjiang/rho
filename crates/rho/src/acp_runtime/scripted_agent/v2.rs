@@ -32,6 +32,12 @@ pub(crate) struct V2Script {
     /// them, as an agent that keeps a value it was asked to change.
     #[serde(default)]
     pub(crate) sticky_config: Vec<String>,
+    /// Later pages of options that show their values a page at a time: a
+    /// `session/set_config_option` whose `_meta` is a page's `after`
+    /// answers with that page in place of its option, moving nothing, as
+    /// Devin Cloud pages `repos` (`ui-devin/dv8-probe.md`).
+    #[serde(default)]
+    pub(crate) config_pages: Vec<V2ConfigPage>,
     /// Right after answering `session/set_config_option`, move the mode
     /// option to this value and report it, as an agent that changes its
     /// own mode.
@@ -54,6 +60,15 @@ pub(crate) struct V2Script {
     /// open: `running` goes out before the prompt's answer.
     #[serde(default)]
     pub(crate) hold_steers: bool,
+}
+
+/// A later page of a paged select option ([`V2Script::config_pages`]).
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct V2ConfigPage {
+    /// The `_meta` that asks for it.
+    pub(crate) after: serde_json::Map<String, serde_json::Value>,
+    /// The option as this page shows it, its own `_meta` included.
+    pub(crate) option: v2::SessionConfigOption,
 }
 
 /// A turn's steering: whether a turn plays, so a prompt steers it, and the
@@ -137,6 +152,7 @@ pub(super) async fn run(
     let turns = Arc::new(Mutex::new(VecDeque::from(script.turns)));
     let cancelled = RunCancellation::new();
     let sticky = script.sticky_config;
+    let pages = script.config_pages;
     let mode_after_set = script.mode_after_set;
     let mcp_over_acp = script.mcp_over_acp;
     let image_prompts = script.image_prompts;
@@ -207,6 +223,19 @@ pub(super) async fn run(
             async move |request: v2::SetSessionConfigOptionRequest, responder, cx| {
                 record_request(&config_record, "session/set_config_option", &request);
                 let mut options = config_options.lock().expect("script options");
+                if let Some(page) = pages
+                    .iter()
+                    .find(|page| request.meta.as_ref() == Some(&page.after))
+                {
+                    let answer = options
+                        .iter()
+                        .map(|option| match option.config_id == page.option.config_id {
+                            true => page.option.clone(),
+                            false => option.clone(),
+                        })
+                        .collect();
+                    return responder.respond(v2::SetSessionConfigOptionResponse::new(answer));
+                }
                 if !sticky.contains(&request.config_id.to_string()) {
                     set_option(&mut options, &request)?;
                     // A change is also reported before the answer, as

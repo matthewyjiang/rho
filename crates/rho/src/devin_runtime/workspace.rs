@@ -10,18 +10,33 @@ use std::path::Path;
 use crate::git::published::{self, Checkout, Published, Unpublished};
 use crate::session_environment::Ambient;
 
-/// The note a run's prompt carries about the workspace at `cwd`, read by
-/// git as `environment` runs it, or why the run must not start, for people:
-/// work there Devin could not see, or git that could not say.
-pub(super) async fn note(cwd: &Path, environment: &Ambient) -> Result<String, String> {
+/// What a run is told about its workspace, and the repository it opens on.
+pub(super) struct Workspace {
+    /// The note its prompt carries.
+    pub(super) note: String,
+    /// The repository the workspace's branch is pushed to, as
+    /// `host/owner/name`; `None` outside a git repository.
+    pub(super) repository: Option<String>,
+}
+
+/// The workspace at `cwd`, read by git as `environment` runs it, or why
+/// the run must not start, for people: work there Devin could not see, or
+/// git that could not say.
+pub(super) async fn read(cwd: &Path, environment: &Ambient) -> Result<Workspace, String> {
     let checkout = published::read(cwd, &environment.to_client())
         .await
         .map_err(|error| format!("could not read the workspace's git state: {error}"))?;
     match checkout {
-        Checkout::Published(published) => Ok(published_note(&published)),
-        Checkout::NotARepository => Ok(tagged(
-            "The workspace rho runs you for is in no git repository, so none of it reaches you.",
-        )),
+        Checkout::Published(published) => Ok(Workspace {
+            note: published_note(&published),
+            repository: Some(published.repository),
+        }),
+        Checkout::NotARepository => Ok(Workspace {
+            note: tagged(
+                "The workspace rho runs you for is in no git repository, so none of it reaches you.",
+            ),
+            repository: None,
+        }),
         Checkout::Unpublished(unpublished) => Err(format!(
             "devin works on its own cloud VM, which sees only what is pushed: {}",
             refusal(&unpublished)

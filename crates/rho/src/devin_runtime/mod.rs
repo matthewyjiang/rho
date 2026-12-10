@@ -21,6 +21,7 @@ pub(crate) mod executable;
 pub(crate) mod fence;
 pub(crate) mod models;
 pub(crate) mod policy;
+mod repos;
 pub(crate) mod session;
 mod workspace;
 

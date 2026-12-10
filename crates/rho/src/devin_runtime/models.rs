@@ -14,9 +14,9 @@ use crate::acp_runtime::seen_options::SeenOptionsCache;
 pub(crate) const MODEL_CONFIG_ID: &str = "devin_version";
 
 /// The options of a Devin session a person chooses, which
-/// `rho/runtime/list` lists: only the VM's `platform`. Rho leaves Devin's
-/// others (`org_id`, `repos`, `persona_slug`) at Devin's defaults, and a
-/// session may still name them. An allowlist, so an option Devin adds
+/// `rho/runtime/list` lists: only the VM's `platform`. Rho sets `repos`
+/// itself ([`super::repos`]) and leaves `org_id` and `persona_slug` at
+/// Devin's defaults; a session may still name any of them. An allowlist, so an option Devin adds
 /// later stays unlisted until rho decides about it.
 pub(crate) const PERSON_OPTIONS: &[&str] = &["platform"];
 

@@ -304,8 +304,9 @@ pub(super) fn config_step(choice: &SessionConfigChoice) -> String {
     format!("session/set_config_option `{}`", choice.id)
 }
 
-/// Whether `choice` must be set: `false` when it is already current. Fails
-/// when `options`, the agent's current select options, do not offer it.
+/// Whether `choice` must be set: `false` when it is already current, even
+/// off the page of values the agent shows. Fails when `options`, the
+/// agent's current select options, do not offer it.
 pub(super) fn needs_setting(
     options: &[SessionConfigOption],
     choice: &SessionConfigChoice,
@@ -321,6 +322,9 @@ pub(super) fn needs_setting(
             choice.id
         )));
     };
+    if *current == choice.value {
+        return Ok(false);
+    }
     if !values.contains(&&choice.value) {
         let available = values
             .iter()
@@ -332,7 +336,7 @@ pub(super) fn needs_setting(
             choice.value
         )));
     }
-    Ok(*current != choice.value)
+    Ok(true)
 }
 
 /// Current value and every offered value of a select option; `None` for
