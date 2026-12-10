@@ -46,7 +46,7 @@ linked mac and workstation
 
 ### Both machines listen
 
-Either machine reaches the other on its [bridge](/bridge), so linking turns the bridge on on every machine it runs on, the one that prints the string and the one that redeems it, unless it already listens. It sets the bridge up as `rho daemon bridge setup` does: on the machine's Tailscale or NetBird address, port 8766, as a service that survives reboots. That needs no token and prints nothing more, but the first time it says where other machines now reach the machine, and anything that keeps the bridge from running after a logout or a reboot, such as systemd linger it could not turn on. When something on a machine has to be enabled first, linking stops and says what:
+Either machine reaches the other on its [bridge](/bridge), so linking turns the bridge on on every machine it runs on, the one that prints the string and the one that redeems it, unless it already listens. It sets the bridge up as `rho daemon bridge setup` does: on the machine's Tailscale or NetBird address, port 8766, as a service that survives reboots. That needs no token and prints nothing more, but the first time it says where other machines now reach the machine, and anything that keeps the bridge from running after a logout or a reboot, such as systemd linger it could not turn on, or, on macOS, a [firewall that blocks the bridge](/bridge#the-macos-firewall), which it checks every time. When something on a machine has to be enabled first, linking stops and says what:
 
 ```console
 mac$ rho machines link workstation

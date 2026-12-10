@@ -179,6 +179,23 @@ pub(super) fn start_command(service: &ServiceFiles) -> String {
     }
 }
 
+/// The program the launchd agent `text`, as [`render`] writes it, runs:
+/// its first `ProgramArguments` string.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn launchd_program(text: &str) -> Option<PathBuf> {
+    let (_, arguments) = text.split_once("<key>ProgramArguments</key>")?;
+    let (_, first) = arguments.split_once("<string>")?;
+    let (escaped, _) = first.split_once("</string>")?;
+    // Undoes `xml_escape`, `&amp;` last so it makes no new escapes.
+    let program = escaped
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    Some(PathBuf::from(program))
+}
+
 fn launchd_log(home: &Path) -> PathBuf {
     home.join("Library/Logs/rho-daemon-http.log")
 }

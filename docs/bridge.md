@@ -64,6 +64,21 @@ rho credential-store set file
 rho daemon bridge setup
 ```
 
+## The macOS firewall
+
+With the macOS firewall on (System Settings > Network > Firewall), it can block the bridge without a word. Other machines and devices still connect, but they never get an answer, so a link or Rho UI looks like it hangs. macOS normally asks whether a program may accept incoming connections, but the bridge runs as a launchd service, so nothing ever asks, and `rho` is ad-hoc signed, so "automatically allow signed software" doesn't cover it. `socketfilterfw --getappblocked` still calls it "permitted" because it isn't on the firewall's list at all.
+
+Setup, `rho machines link` and `rho machines pair` check the firewall each time they run, and when it blocks the bridge they say so, before the pairing or link string, and name the `rho` the bridge runs. Run both commands with that path; for the `rho` on your `PATH`, that's:
+
+```bash
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"
+```
+
+`--add` puts `rho` on the list as allowed, and `--unblockapp` allows it if the list already has it as blocked. With **Block all incoming connections** on, the firewall drops connections even for allowed programs, so turn that off as well: `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setblockall off`.
+
+A rho update can make macOS block the bridge again. If linked machines stop answering after one, run `rho machines link` or `rho machines pair` to check again, and allow it again if they say so. Rho never runs `sudo` itself. When the firewall can't be read, it says nothing.
+
 ## Running it again
 
 Running setup again is safe, and it always prints a new pairing string. Only the token's hash is kept, so the old string can't be shown again. Re-pair Rho UI with the new string: the old one stops working within 5 seconds.

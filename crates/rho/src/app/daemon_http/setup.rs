@@ -344,6 +344,10 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     if let Some(note) = keep_running_after_logout(&service).note() {
         eprintln!("{note}");
     }
+    #[cfg(target_os = "macos")]
+    if let Some(warning) = super::macos_firewall::bridge_warning().await {
+        eprintln!("{warning}");
+    }
     issue_pairing(
         &service,
         &home,

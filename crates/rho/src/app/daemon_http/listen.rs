@@ -13,8 +13,21 @@
 
 use rho_protocol::ListenRefusal;
 
+/// Has this machine's bridge listen, as the module says, with a note
+/// when the macOS firewall keeps other machines from it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use with_service_manager::listen;
+pub(crate) async fn listen() -> Result<rho_protocol::MeshListenResponse, ListenFailed> {
+    let listening = with_service_manager::listen().await?;
+    #[cfg(target_os = "macos")]
+    let listening = {
+        let mut listening = listening;
+        listening
+            .notes
+            .extend(super::macos_firewall::bridge_warning().await);
+        listening
+    };
+    Ok(listening)
+}
 
 /// Why the bridge was not turned on.
 #[derive(Debug)]
