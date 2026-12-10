@@ -114,13 +114,14 @@ pub(crate) fn parse_definition(
             AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin,
             StarterHears::Reports,
         ) => {
+            let message = format!(
+                "reports needs runtime: rho; another session never starts an agent of {runtime}"
+            );
             return Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
                 "starter_hears",
-                format!(
-                "reports needs runtime: rho; another session never starts an agent of {runtime}"
-            ),
-            ))
+                message,
+            ));
         }
         (AgentRuntime::Rho, _) | (_, StarterHears::TurnEnds) => {}
     }

@@ -37,7 +37,8 @@ pub(crate) struct CliRunInputs {
 /// of probing Claude-then-Rho.
 pub(in crate::app) enum Launch {
     Rho(BoundAgent),
-    /// Boxed: a session request is ten times the size of a bound agent.
+    /// Boxed for `clippy::large_enum_variant`: a session request is at
+    /// least 1112 bytes, a bound agent 112.
     External(Box<ExternalLaunch>),
 }
 

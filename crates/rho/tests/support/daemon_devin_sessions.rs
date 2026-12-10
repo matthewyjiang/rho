@@ -244,3 +244,45 @@ async fn a_devin_session_opens_only_in_bypass() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: a person can choose Devin and a model of its for the sessions a
+// session starts before any Devin run listed its models, since nothing
+// probes Devin for them; the turn that runs it refuses a model Devin lacks.
+// A model of another runtime is still refused.
+// Owner: started-session defaults (sessions/configure.rs, runtimes.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sessions_can_start_on_a_devin_model_before_devin_listed_any() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    let choose = |model: ModelRef| {
+        let params = SessionConfigureParams {
+            session: parent.clone(),
+            change: SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::Devin,
+                model: Some(model),
+            },
+        };
+        let client = &client;
+        async move { client.request::<SessionConfigure>(&params).await }
+    };
+
+    let unlisted = choose(devin("devin-swe21-low")).await.map(|_| ());
+    let foreign = choose(ModelRef {
+        provider: "claude-code".to_owned(),
+        model: "opus".to_owned(),
+    })
+    .await
+    .map(|_| ())
+    .map_err(|error| match error {
+        ClientError::Rpc { error, .. } => error.error_code(),
+        error => panic!("the change failed outside the protocol: {error}"),
+    });
+
+    assert_eq!(
+        (unlisted.is_ok(), foreign),
+        (true, Err(Some(ErrorCode::InvalidParams))),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
