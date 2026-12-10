@@ -35,6 +35,41 @@ A run whose `devin` is signed out fails before Devin starts, with ``devin is not
 
 - **Bypass only.** Devin runs every tool on its own VM and asks no permission, so a Devin agent or session runs only in Bypass; any other mode is refused. Rho serves it none of its tools, and a definition takes no `tools:` list.
 - **A pushed branch.** Devin's VM sees only what your workspace has pushed, so a run starts only on a clean checkout of a branch whose commit is on a remote branch Devin can fetch. Otherwise it fails before Devin starts and says what to push.
-- **Models.** `model:` sets the session's `devin_version` option. Omit it to run Devin's own default. Optional `options:` sets Devin's other session options, such as `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)).
+- **Models.** `model:` sets the session's `devin_version` option. Omit it to run Devin's own default. Optional `options:` sets Devin's other session options, such as `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)). See [Models](#models).
 
 A daemon session picks Devin by `runtime: devin` in [`rho/session/new`](/protocol#session-runtimes) or the `sessions` tool's `new`; see [daemon sessions](/daemon#external-agent-sessions) for how its turns run.
+
+## Models
+
+Devin names its models only in a cloud session's `devin_version` option, so Rho offers the values Devin's last new session offered, under the names Devin gives them, and keeps no list of its own. A cloud session opened by hand on Devin CLI 3000.16.16 with a Pro login (2026-12-08) offered these, on `devin-2-5` until one was set:
+
+| Values | What Devin said of them |
+| --- | --- |
+| `devin-auto`, `devin-ultra`, `devin-fast-ultra`, `devin-2-5`, `devin-fast-opus`, `devin-gemini-4-neon` | no description recorded |
+| `devin_lite` | "Lite: Tuned for smaller, well-defined tasks. 30-40% cheaper" |
+| `devin-swe21-low`, `-medium`, `-high`, `-xhigh`, `-max` | SWE-2.1, "Cognition's latest model. Preview available until Jan 4" |
+| `devin-swe21-lightning-low` through `-max` | no description recorded; the local CLI's `devin models` lists Lightning as paid |
+
+The SWE-2.1 values without `lightning` are a preview Devin offers until Jan 4, 2027, as it described them on 2026-12-08, and Devin may drop any value at any time. A run on a value Devin no longer offers fails before its prompt, naming the option, the value, and the values Devin offers now:
+
+```text
+acp: session/set_config_option `devin_version`: value `devin-swe21-low` is not advertised (available: devin-auto, devin-ultra, …)
+```
+
+The same holds for `platform` and Devin's other options. Pick another value, or omit `model:` to run Devin's default.
+
+## Free mode
+
+Devin's Free models apply only to the Devin CLI's and Devin Desktop's local agent ("using a model that is free for your plan does not count against your quota", in [Devin's quota docs](https://docs.devin.ai/desktop/accounts/quota.md#free-models)). A Rho run is a cloud session through the ACP relay, so those offers don't apply to it. Devin's Free mode for cloud sessions, `devin-free-for-teams`, is only for sessions a person starts from the webapp, Slack, Teams, Desktop or the mobile apps: an ACP session does not offer it, so Rho refuses `model: devin-free-for-teams` before the prompt, as it refuses any value Devin does not offer (see [Models](#models)). Devin itself refuses an ACP session set to it anyway, at its first prompt, and runs and bills nothing.
+
+## Quota
+
+Every Rho run on Devin is a billed cloud session on your plan's quota, whichever model it runs. In the sessions recorded for this release, Devin's relay reported no usage or cost, so a Devin run's result carries none unless Devin starts reporting it, and `/limits` has no Devin row. Check your usage in the Devin webapp, or with the Devin CLI's own `/usage` command, in its interactive session (Rho's `/usage` is its `/limits`).
+
+Devin bills the session's work and the VM time it keeps (["Virtual machine time (typically a small fraction of total usage)"](https://docs.devin.ai/admin/billing/usage.md)). A 20-second macOS session that ran one command (2026-12-08, `devin-swe21-medium`, Pro) moved neither the daily nor the weekly bar, which Devin's `/usage` shows in whole percent. A turn can run quietly for many minutes while Devin waits on a long command on its VM, and that VM time counts.
+
+## Cancel and questions
+
+- **Cancel ends the turn, not its commands.** Devin's `session/cancel` stops the turn at once, but what the turn started on its VM keeps running: a `sleep 600` was still running 76 seconds after the cancel. So Rho then sends Devin one more prompt, asking it to stop every command and process the cancelled turn started and to start nothing new. The run ends once Devin took that prompt, refused it or closed the connection, or after 3 seconds, and says what happened. Devin runs that cleanup turn on its own, and it draws on your quota like any turn.
+- **Questions come after the turn.** Devin asks you a question as its turn ends: the turn goes idle, then the question arrives, and your answer starts a turn of Devin's own. Rho keeps the turn open for it, as long as the question is with you, and otherwise for up to 10 seconds after the turn went idle or you last answered; the turn your answer starts belongs to the same Rho turn. A run nobody attends answers the question cancelled.
+- **No permission requests.** Devin asks no permission before running a tool, which is why a Devin agent or session runs only in Bypass. Devin may say it wants access to your machine ("Local Hands"); that is a display only, nothing can approve it, and each prompt tells Devin to run everything on its own VM instead.
