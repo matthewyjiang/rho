@@ -393,13 +393,14 @@ pub enum SessionEvent {
     Agent { id: String },
     /// What a person chose, with
     /// [`super::SessionChange::StartedSessionPermissionMode`],
-    /// [`super::SessionChange::StartedSessionModel`] and
-    /// [`super::SessionChange::StartedSessionRuntime`], for the sessions this
-    /// session starts through session control (the `sessions` tool's `new`):
-    /// the permission mode, runtime and model they open with, as a flat
-    /// object beside `type`. An absent part was not chosen, and such a
-    /// session takes the config's mode, rho's own loop, and the runtime's
-    /// default model. Every reset replay sends it right after
+    /// [`super::SessionChange::StartedSessionModel`],
+    /// [`super::SessionChange::StartedSessionRuntime`] and
+    /// [`super::SessionChange::StartedSessionReasoning`], for the sessions
+    /// this session starts through session control (the `sessions` tool's
+    /// `new`): the permission mode, runtime, model and reasoning level they
+    /// open with, as a flat object beside `type`. An absent part was not
+    /// chosen, and such a session takes the config's mode, rho's own loop,
+    /// the runtime's default model, and the config's level. Every reset replay sends it right after
     /// [`Self::Agent`], and every change to the choice sends it again.
     ///
     /// # Next major

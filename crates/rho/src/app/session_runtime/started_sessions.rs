@@ -192,9 +192,9 @@ impl StartedSessions {
     }
 }
 
-/// Why a started-session runtime, model or reasoning change is refused while the
-/// saved choice does not read.
-const UNREADABLE_MODEL_CHANGE: &str = "could not read the choice saved for the sessions this one starts, as when a newer rho saved it; set their permission mode first, which replaces it";
+/// Why a change to part of the choice for started sessions, other than
+/// their permission mode, is refused while the saved choice does not read.
+const UNREADABLE_CHOICE_CHANGE: &str = "could not read the choice saved for the sessions this one starts, as when a newer rho saved it; set their permission mode first, which replaces it";
 
 impl SessionRuntime {
     /// What the sessions this session starts open with.
@@ -254,17 +254,11 @@ impl SessionRuntime {
         runtime: AgentRuntime,
         model: Option<StartedModel>,
     ) -> Result<(), SettingChangeError> {
-        let StartedSessions::Chosen(defaults) = &self.started_sessions else {
-            return Err(SettingChangeError::Unsupported(
-                UNREADABLE_MODEL_CHANGE.to_owned(),
-            ));
-        };
-        let defaults = StartedSessionDefaults {
+        self.change_chosen(|defaults| StartedSessionDefaults {
             runtime,
             model,
-            ..defaults.clone()
-        };
-        self.change_started_sessions(StartedSessions::Chosen(defaults))
+            ..defaults
+        })
     }
 
     /// Runs the sessions this session starts at `level`, or the config's
@@ -275,15 +269,26 @@ impl SessionRuntime {
         &mut self,
         level: Option<ReasoningLevel>,
     ) -> Result<(), SettingChangeError> {
+        self.change_chosen(|defaults| StartedSessionDefaults {
+            reasoning: level,
+            ..defaults
+        })
+    }
+
+    /// Saves the choice `update` makes of the one the session has. While a
+    /// saved choice does not read, [`SettingChangeError::Unsupported`]:
+    /// keeping its mode is not possible, and dropping it could loosen it;
+    /// only a permission mode replaces it.
+    fn change_chosen(
+        &mut self,
+        update: impl FnOnce(StartedSessionDefaults) -> StartedSessionDefaults,
+    ) -> Result<(), SettingChangeError> {
         let StartedSessions::Chosen(defaults) = &self.started_sessions else {
             return Err(SettingChangeError::Unsupported(
-                UNREADABLE_MODEL_CHANGE.to_owned(),
+                UNREADABLE_CHOICE_CHANGE.to_owned(),
             ));
         };
-        let defaults = StartedSessionDefaults {
-            reasoning: level,
-            ..defaults.clone()
-        };
+        let defaults = update(defaults.clone());
         self.change_started_sessions(StartedSessions::Chosen(defaults))
     }
 

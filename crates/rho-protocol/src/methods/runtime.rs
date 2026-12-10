@@ -293,7 +293,8 @@ pub enum SessionCapability {
     /// starts open with ([`super::SessionChange::AgentCatalog`],
     /// [`super::SessionChange::StartedSessionPermissionMode`],
     /// [`super::SessionChange::StartedSessionModel`],
-    /// [`super::SessionChange::StartedSessionRuntime`]).
+    /// [`super::SessionChange::StartedSessionRuntime`],
+    /// [`super::SessionChange::StartedSessionReasoning`]).
     Delegation,
     /// Reload its MCP servers ([`super::SESSION_MCP_RELOAD`]).
     McpReload,

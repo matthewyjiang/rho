@@ -457,9 +457,9 @@ async fn a_started_session_waiting_for_a_person_lends_its_slot() {
 // the sessions a session starts outlast a daemon restart, and a reset
 // replay of that session reports them; a session it starts then opens in
 // that mode on that model at that level, and keeps them as its own choice,
-// so a session that one starts does too. The choosing session itself, and a session it started
-// before it chose, keep no settings of their own: after the restart both
-// follow the config's new mode.
+// so a session that one starts does too. The choosing session itself, and
+// a session it started before it chose, keep no settings of their own:
+// after the restart both follow the config's new mode.
 // Owner: daemon sessions other sessions start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_started_session_opens_with_what_a_person_chose_for_its_parent() {

@@ -16655,7 +16655,7 @@
         },
         {
           "const": "delegation",
-          "description": "Start rho's subagents and sessions, and choose what the sessions it\nstarts open with ([`super::SessionChange::AgentCatalog`],\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`]).",
+          "description": "Start rho's subagents and sessions, and choose what the sessions it\nstarts open with ([`super::SessionChange::AgentCatalog`],\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`],\n[`super::SessionChange::StartedSessionReasoning`]).",
           "type": "string"
         },
         {
@@ -18002,7 +18002,7 @@
         },
         {
           "$ref": "#/$defs/StartedSessionDefaults",
-          "description": "What a person chose, with\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`] and\n[`super::SessionChange::StartedSessionRuntime`], for the sessions this\nsession starts through session control (the `sessions` tool's `new`):\nthe permission mode, runtime and model they open with, as a flat\nobject beside `type`. An absent part was not chosen, and such a\nsession takes the config's mode, rho's own loop, and the runtime's\ndefault model. Every reset replay sends it right after\n[`Self::Agent`], and every change to the choice sends it again.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report the started sessions' permission mode, runtime and model in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.\n\n`SessionOptions` is not `#[non_exhaustive]`, so a field is a major\nchange; until then a reset replay carries the choice as this event.",
+          "description": "What a person chose, with\n[`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`] and\n[`super::SessionChange::StartedSessionReasoning`], for the sessions\nthis session starts through session control (the `sessions` tool's\n`new`): the permission mode, runtime, model and reasoning level they\nopen with, as a flat object beside `type`. An absent part was not\nchosen, and such a session takes the config's mode, rho's own loop,\nthe runtime's default model, and the config's level. Every reset replay sends it right after\n[`Self::Agent`], and every change to the choice sends it again.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report the started sessions' permission mode, runtime and model in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.\n\n`SessionOptions` is not `#[non_exhaustive]`, so a field is a major\nchange; until then a reset replay carries the choice as this event.",
           "properties": {
             "type": {
               "const": "started_session_defaults",
@@ -19310,7 +19310,7 @@
               "type": "null"
             }
           ],
-          "description": "The session whose turn starts this one, such as the session of an\nagent that starts a peer through session control (#1714). The daemon\nrecords the job writing that session as the new session's job's\n[`super::JobSummary::parent`], and the new session's turns then wait\nfor capacity in the daemon-wide agent budget, as subagent runs do\n([`super::JobState::Queued`]). The new session saves, as\n[`super::DetailedSessionSummary::parent`], that session, or, when a\nsubagent run or workflow node writes it, the session whose turn runs\nthat run or workflow. A session no job of the daemon writes, such as\none an in-process rho runs, records no parent, in the job or the\nsaved session, but the new session's turns still share the budget.\nThe new session also opens in the permission mode, and on the\nruntime and model, a person chose for the sessions the nearest\nsession a person or session control opened starts: `parent` itself,\nor the session whose turn runs the subagent or workflow node writing\nit ([`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`])."
+          "description": "The session whose turn starts this one, such as the session of an\nagent that starts a peer through session control (#1714). The daemon\nrecords the job writing that session as the new session's job's\n[`super::JobSummary::parent`], and the new session's turns then wait\nfor capacity in the daemon-wide agent budget, as subagent runs do\n([`super::JobState::Queued`]). The new session saves, as\n[`super::DetailedSessionSummary::parent`], that session, or, when a\nsubagent run or workflow node writes it, the session whose turn runs\nthat run or workflow. A session no job of the daemon writes, such as\none an in-process rho runs, records no parent, in the job or the\nsaved session, but the new session's turns still share the budget.\nThe new session also opens in the permission mode, on the runtime\nand model, and at the reasoning level, a person chose for the\nsessions the nearest session a person or session control opened\nstarts: `parent` itself, or the session whose turn runs the subagent\nor workflow node writing it ([`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`],\n[`super::SessionChange::StartedSessionReasoning`])."
         },
         "runtime": {
           "anyOf": [
@@ -21341,7 +21341,7 @@
               "type": "null"
             }
           ],
-          "description": "`Unknown` for a mode a newer rho saved, or a saved choice this daemon\ncannot read, under which it refuses to open a session. A client that\nsees it should offer to set the mode again, which replaces the saved\nchoice. While the choice does not read, `runtime` and `model` are\nabsent even when the saved choice names them, which the daemon keeps\nas saved."
+          "description": "`Unknown` for a mode a newer rho saved, or a saved choice this daemon\ncannot read, under which it refuses to open a session. A client that\nsees it should offer to set the mode again, which replaces the saved\nchoice. While the choice does not read, `runtime`, `model` and\n`reasoning` are absent even when the saved choice names them, which\nthe daemon keeps as saved."
         },
         "reasoning": {
           "anyOf": [

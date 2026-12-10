@@ -29,8 +29,8 @@
 //! settings, as before. Like every change, one sent during the session's
 //! turn waits for that turn's end, so the sessions that turn starts
 //! meanwhile open with the choice as it was. `new.rs` applies the choice to
-//! each session it starts, with [`set_up_started_session`], through these
-//! same changes.
+//! each session it starts, with [`set_up_new_session`] (through these same
+//! changes) or [`set_up_started_agent_session`].
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -86,10 +86,6 @@ enum Change {
     },
     /// The level the sessions this one starts reason at; `None` clears it.
     StartedSessionReasoning(Option<ReasoningLevel>),
-    /// A new session's level its starter chose, at the nearest its model
-    /// takes, which [`set_up_new_session`] applies; no wire change parses
-    /// to it.
-    ChosenReasoning(ReasoningLevel),
     Context {
         text: String,
         display: String,
@@ -458,10 +454,7 @@ impl Change {
                 Needs::SwitchRuntime
             }
             Self::Model { .. } => Needs::SwitchModel,
-            Self::Reasoning(_)
-            | Self::ChosenReasoning(_)
-            | Self::FastMode { .. }
-            | Self::ModelCatalog => Needs::ModelSettings,
+            Self::Reasoning(_) | Self::FastMode { .. } | Self::ModelCatalog => Needs::ModelSettings,
             Self::PermissionMode(_) => Needs::PermissionMode,
             Self::StartedSessionPermissionMode(_)
             | Self::StartedSessionRuntime { .. }
@@ -645,18 +638,17 @@ impl Change {
                 return handoff::install(runtime, switch, setup);
             }
             Self::Reasoning(level) => runtime.set_reasoning_level(level, config),
-            Self::ChosenReasoning(level) => runtime.take_chosen_reasoning(level, config),
-            Self::StartedSessionReasoning(level) => {
-                return runtime
-                    .set_started_session_reasoning(level)
-                    .map(|()| Applied::StartedSessionDefaults)
-                    .map_err(setting_error);
-            }
             Self::FastMode { enabled } => runtime.set_fast_mode(enabled),
             Self::PermissionMode(mode) => runtime.reapply_permission_mode(mode, config).await,
             Self::StartedSessionPermissionMode(mode) => {
                 return runtime
                     .set_started_session_permission_mode(mode, config)
+                    .map(|()| Applied::StartedSessionDefaults)
+                    .map_err(setting_error);
+            }
+            Self::StartedSessionReasoning(level) => {
+                return runtime
+                    .set_started_session_reasoning(level)
                     .map(|()| Applied::StartedSessionDefaults)
                     .map_err(setting_error);
             }

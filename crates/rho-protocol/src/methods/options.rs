@@ -352,9 +352,9 @@ pub struct StartedSessionDefaults {
     /// `Unknown` for a mode a newer rho saved, or a saved choice this daemon
     /// cannot read, under which it refuses to open a session. A client that
     /// sees it should offer to set the mode again, which replaces the saved
-    /// choice. While the choice does not read, `runtime` and `model` are
-    /// absent even when the saved choice names them, which the daemon keeps
-    /// as saved.
+    /// choice. While the choice does not read, `runtime`, `model` and
+    /// `reasoning` are absent even when the saved choice names them, which
+    /// the daemon keeps as saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     /// The runtime they run on, as its built-in agent; absent for rho's own

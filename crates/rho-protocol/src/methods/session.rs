@@ -180,13 +180,14 @@ pub struct SessionNewParams {
     /// that run or workflow. A session no job of the daemon writes, such as
     /// one an in-process rho runs, records no parent, in the job or the
     /// saved session, but the new session's turns still share the budget.
-    /// The new session also opens in the permission mode, and on the
-    /// runtime and model, a person chose for the sessions the nearest
-    /// session a person or session control opened starts: `parent` itself,
-    /// or the session whose turn runs the subagent or workflow node writing
-    /// it ([`super::SessionChange::StartedSessionPermissionMode`],
+    /// The new session also opens in the permission mode, on the runtime
+    /// and model, and at the reasoning level, a person chose for the
+    /// sessions the nearest session a person or session control opened
+    /// starts: `parent` itself, or the session whose turn runs the subagent
+    /// or workflow node writing it ([`super::SessionChange::StartedSessionPermissionMode`],
     /// [`super::SessionChange::StartedSessionModel`],
-    /// [`super::SessionChange::StartedSessionRuntime`]).
+    /// [`super::SessionChange::StartedSessionRuntime`],
+    /// [`super::SessionChange::StartedSessionReasoning`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionId>,
     /// What the session may do through session control until a prompt
