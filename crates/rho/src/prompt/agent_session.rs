@@ -155,6 +155,15 @@ pub(crate) fn agent_session_instructions(
     text
 }
 
+/// `instructions` tagged as rho's, for a runtime that gets them in a prompt
+/// rather than its system prompt.
+pub(crate) fn in_prompt(instructions: &str) -> String {
+    format!(
+        "<rho_instructions>\n{}\n</rho_instructions>",
+        instructions.trim_end()
+    )
+}
+
 /// Those of `skills` the agent may load that rho lists for a runtime that
 /// reads `files` as it says.
 fn listed_skills(skills: &[Skill], files: SkillFiles) -> Vec<Skill> {

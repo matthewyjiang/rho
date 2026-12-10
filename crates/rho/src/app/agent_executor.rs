@@ -12,7 +12,7 @@ use {
 };
 
 use super::{
-    agent_binding::{AgentBinder, AgentInvocation, AgentRole, Launch},
+    agent_binding::{AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch},
     agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
     headless_host::{self, ChildRun, ChildSession, ParentQuestions},
     runtime_child_host::RecordedChildren,
@@ -686,47 +686,33 @@ impl AgentExecutor {
                 // through `environment` (#1659).
                 environment: environment.current(),
             }) {
-                Launch::ClaudeCli(mut session) => {
-                    append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer = external
-                        .map(|run| run.observer(&session.identity, session.permission_mode));
-                    session.parent_messages = parent_rx;
-                    session.persistence = persistence;
-                    session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
-                    // Only a definition that declares Claude's subagent
-                    // tools has the subagents they start recorded, which
-                    // turns them on, as the fence allows.
-                    session.overrides.runtime_children = runtime_children
-                        .filter(|_| {
-                            crate::claude_runtime::fence::declares_nested_agents(&session.tools)
-                        })
-                        .map(|children| children.host(&session.identity, session.permission_mode));
+                Launch::External(launch) => {
+                    let mut launch = *launch;
+                    append_child_communication_contract(launch.system_prompt_mut());
+                    let observer = external
+                        .map(|run| run.observer(launch.identity(), launch.permission_mode()));
+                    let search_path = launch.environment().path();
+                    *launch.parent_messages_mut() = parent_rx;
+                    let overrides = launch.overrides_mut();
+                    overrides.observer = observer;
+                    overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
                     if let Some(frozen) = frozen_cli {
-                        apply_frozen(&mut session.overrides, frozen, session.environment.path());
+                        apply_frozen(overrides, frozen, search_path);
                     }
-                    crate::claude_runtime::session::run_session(session).await
-                }
-                Launch::Antigravity(mut session) => {
-                    append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer = external
-                        .map(|run| run.observer(&session.identity, session.permission_mode));
-                    session.parent_messages = parent_rx;
-                    session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
-                    if let Some(frozen) = frozen_cli {
-                        apply_frozen(&mut session.overrides, frozen, session.environment.path());
+                    if let ExternalLaunch::ClaudeCli(session) = &mut launch {
+                        session.persistence = persistence;
+                        // Only a definition that declares Claude's subagent
+                        // tools has the subagents they start recorded, which
+                        // turns them on, as the fence allows.
+                        session.overrides.runtime_children = runtime_children
+                            .filter(|_| {
+                                crate::claude_runtime::fence::declares_nested_agents(&session.tools)
+                            })
+                            .map(|children| {
+                                children.host(&session.identity, session.permission_mode)
+                            });
                     }
-                    crate::antigravity_runtime::session::run_session(session).await
-                }
-                Launch::Devin(mut session) => {
-                    append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer = external
-                        .map(|run| run.observer(&session.identity, session.permission_mode));
-                    session.parent_messages = parent_rx;
-                    session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
-                    if let Some(frozen) = frozen_cli {
-                        apply_frozen(&mut session.overrides, frozen, session.environment.path());
-                    }
-                    crate::devin_runtime::session::run_session(session).await
+                    launch.run().await
                 }
                 Launch::Rho(bound) => {
                     let agent_id = bound.id().to_string();

@@ -376,7 +376,7 @@ impl AgentDefinition {
                 Ok(())
             }
             AgentRuntimeSpec::Devin(_) if trimmed == "all" => Ok(()),
-            AgentRuntimeSpec::Devin(_) => Err(DEVIN_TOOLS.into()),
+            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -420,7 +420,7 @@ impl AgentDefinition {
                 Ok(())
             }
             AgentRuntimeSpec::Antigravity(config) => toggle_closed_tool(&mut config.tools, name),
-            AgentRuntimeSpec::Devin(_) => Err(DEVIN_TOOLS.into()),
+            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -543,7 +543,7 @@ impl AgentDefinition {
 
     /// Whether the agent runs every tool of its runtime: Rho's `all`, and
     /// Devin's, whose definitions list none.
-    fn runs_every_tool(&self) -> bool {
+    pub(crate) fn runs_every_tool(&self) -> bool {
         matches!(
             self.runtime,
             AgentRuntimeSpec::Rho {
@@ -675,10 +675,6 @@ fn build_runtime_spec(
         }),
     }
 }
-
-/// Why a Devin agent's tools cannot change.
-const DEVIN_TOOLS: &str =
-    "runtime: devin takes no tools list: Devin runs its own tools on its cloud VM";
 
 /// Parse editor text into a closed vocabulary list (Antigravity),
 /// which has no `all` and must be nonempty.

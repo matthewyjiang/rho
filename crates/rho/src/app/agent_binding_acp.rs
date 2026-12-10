@@ -61,7 +61,7 @@ pub(super) fn bind_devin_runtime(
         AgentRuntime::Devin,
         config.model.as_deref(),
         invocation,
-        "devin-swe21-low",
+        "devin-2-5",
     )?;
     match invocation.role {
         // A daemon session's open checks the mode it runs in, which may be

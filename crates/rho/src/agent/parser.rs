@@ -500,7 +500,7 @@ fn parse_runtime_spec(
             Some(RawTools::Names(_)) => Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
                 "tools",
-                "runtime: devin takes no tools list: Devin runs its own tools on its cloud VM; leave tools out",
+                format!("{}; leave tools out", crate::devin_runtime::NO_TOOLS_LIST),
             )),
         },
     }

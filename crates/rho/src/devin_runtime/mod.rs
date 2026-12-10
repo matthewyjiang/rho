@@ -2,7 +2,7 @@
 //!
 //! Runs speak ACP v2 to the Devin CLI's cloud relay through the generic
 //! `acp_runtime`. Protocol facts, recorded 2026-12-08 against Devin CLI
-//! 3000.16.16 on a Pro login (see `docs/subagents/devin.md`):
+//! 3000.16.16 on a Pro login:
 //! - The relay takes only v2 `initialize`, answers no `authMethods` (it
 //!   signs in with the CLI's own login), and advertises no MCP servers.
 //! - `session/new` offers no modes and these select options: `org_id`,
@@ -22,6 +22,10 @@ pub(crate) mod policy;
 pub(crate) mod session;
 
 use crate::cli_runtime::status_sink::RuntimeLabel;
+
+/// Why a Devin definition takes no tools list.
+pub(crate) const NO_TOOLS_LIST: &str =
+    "runtime: devin takes no tools list: Devin runs its own tools on its cloud VM";
 
 /// Source token, error prefix, and [`RuntimeLabel::program`].
 pub(crate) const DEVIN_LABEL_NAME: &str = "devin";

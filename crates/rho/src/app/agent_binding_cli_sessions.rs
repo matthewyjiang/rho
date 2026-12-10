@@ -37,9 +37,8 @@ pub(crate) struct CliRunInputs {
 /// of probing Claude-then-Rho.
 pub(in crate::app) enum Launch {
     Rho(BoundAgent),
-    ClaudeCli(crate::claude_runtime::session::ClaudeSessionRequest),
-    Antigravity(crate::antigravity_runtime::session::AntigravitySessionRequest),
-    Devin(crate::devin_runtime::session::DevinSessionRequest),
+    /// Boxed: a session request is ten times the size of a bound agent.
+    External(Box<ExternalLaunch>),
 }
 
 impl BoundAgent {
@@ -67,32 +66,34 @@ impl BoundAgent {
                 // Both are already in `identity`.
                 model: _,
                 reasoning: _,
-            } => Launch::ClaudeCli(crate::claude_runtime::session::ClaudeSessionRequest {
-                system_prompt: self.definition.prompt.clone(),
-                identity,
-                tools,
-                inherit_claude_config,
-                permission_mode,
-                max_turns,
-                prompt,
-                output_file,
-                cwd,
-                cancellation,
-                status_tx,
-                started_status,
-                parent_messages: None,
-                rate_limit_state_path: None,
-                overrides: Default::default(),
-                // A saved parent's; the executor sets the parent's own.
-                persistence: crate::session::SessionPersistence::Saved,
-                environment,
-            }),
+            } => Launch::External(Box::new(ExternalLaunch::ClaudeCli(
+                crate::claude_runtime::session::ClaudeSessionRequest {
+                    system_prompt: self.definition.prompt.clone(),
+                    identity,
+                    tools,
+                    inherit_claude_config,
+                    permission_mode,
+                    max_turns,
+                    prompt,
+                    output_file,
+                    cwd,
+                    cancellation,
+                    status_tx,
+                    started_status,
+                    parent_messages: None,
+                    rate_limit_state_path: None,
+                    overrides: Default::default(),
+                    // A saved parent's; the executor sets the parent's own.
+                    persistence: crate::session::SessionPersistence::Saved,
+                    environment,
+                },
+            ))),
             BoundRuntime::Antigravity {
                 tools,
                 permission_mode,
                 // Already in `identity`.
                 model: _,
-            } => Launch::Antigravity(
+            } => Launch::External(Box::new(ExternalLaunch::Antigravity(
                 crate::antigravity_runtime::session::AntigravitySessionRequest {
                     system_prompt: self.definition.prompt.clone(),
                     identity,
@@ -108,25 +109,27 @@ impl BoundAgent {
                     overrides: Default::default(),
                     environment,
                 },
-            ),
+            ))),
             BoundRuntime::Devin {
                 permission_mode,
                 // Already in `identity`.
                 model: _,
-            } => Launch::Devin(crate::devin_runtime::session::DevinSessionRequest {
-                system_prompt: self.definition.prompt.clone(),
-                identity,
-                prompt,
-                output_file,
-                cwd,
-                permission_mode,
-                cancellation,
-                status_tx,
-                started_status,
-                parent_messages: None,
-                overrides: Default::default(),
-                environment,
-            }),
+            } => Launch::External(Box::new(ExternalLaunch::Devin(
+                crate::devin_runtime::session::DevinSessionRequest {
+                    system_prompt: self.definition.prompt.clone(),
+                    identity,
+                    prompt,
+                    output_file,
+                    cwd,
+                    permission_mode,
+                    cancellation,
+                    status_tx,
+                    started_status,
+                    parent_messages: None,
+                    overrides: Default::default(),
+                    environment,
+                },
+            ))),
         }
     }
 }
@@ -263,9 +266,7 @@ impl ExternalAgent {
     /// The session request of one run of the agent, built from `run`.
     pub(in crate::app) fn launch(&self, run: CliRunInputs) -> ExternalLaunch {
         match self.agent.clone().into_launch(run) {
-            Launch::ClaudeCli(request) => ExternalLaunch::ClaudeCli(request),
-            Launch::Antigravity(request) => ExternalLaunch::Antigravity(request),
-            Launch::Devin(request) => ExternalLaunch::Devin(request),
+            Launch::External(launch) => *launch,
             Launch::Rho(_) => unreachable!("{NEVER_RHO}"),
         }
     }
@@ -351,6 +352,42 @@ impl ExternalLaunch {
     /// Whether the run resumes the agent's session.
     pub(in crate::app) fn resumes(&mut self) -> bool {
         self.overrides_mut().resume.is_some()
+    }
+
+    /// The run's instructions, its definition's until a caller adds to them.
+    pub(in crate::app) fn system_prompt_mut(&mut self) -> &mut PromptPolicy {
+        match self {
+            Self::ClaudeCli(request) => &mut request.system_prompt,
+            Self::Antigravity(request) => &mut request.system_prompt,
+            Self::Devin(request) => &mut request.system_prompt,
+        }
+    }
+
+    /// The bound identity the run stamps onto `result.json`.
+    pub(in crate::app) fn identity(&self) -> &crate::run_artifacts::RunArtifactIdentity {
+        match self {
+            Self::ClaudeCli(request) => &request.identity,
+            Self::Antigravity(request) => &request.identity,
+            Self::Devin(request) => &request.identity,
+        }
+    }
+
+    /// The permission mode the run takes.
+    pub(in crate::app) fn permission_mode(&self) -> PermissionMode {
+        match self {
+            Self::ClaudeCli(request) => request.permission_mode,
+            Self::Antigravity(request) => request.permission_mode,
+            Self::Devin(request) => request.permission_mode,
+        }
+    }
+
+    /// The environment the agent runs in and is found on.
+    pub(in crate::app) fn environment(&self) -> &crate::session_environment::Ambient {
+        match self {
+            Self::ClaudeCli(request) => &request.environment,
+            Self::Antigravity(request) => &request.environment,
+            Self::Devin(request) => &request.environment,
+        }
     }
 
     /// The seams the run's caller may replace.

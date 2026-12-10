@@ -87,7 +87,7 @@ fn instruct_new_session(instructions: &PromptPolicy, overrides: &mut CliSessionO
     if text.is_empty() {
         return;
     }
-    let instructions = format!("<rho_instructions>\n{text}\n</rho_instructions>");
+    let instructions = crate::prompt::agent_session::in_prompt(text);
     overrides.preamble = Some(match overrides.preamble.take() {
         Some(preamble) => format!("{instructions}\n\n{preamble}"),
         None => instructions,

@@ -14,6 +14,7 @@ flowchart TD
     runtime -->|rho| rhoRules[Rho model and tool rules]
     runtime -->|claude-cli| claudeRules[Claude model and tool rules]
     runtime -->|antigravity| agyRules[Antigravity model and tool rules]
+    runtime -->|devin| devinRules[Devin model rules, no tool list]
     body --> prompt{prompt}
     prompt -->|extend| base[Base coding prompt plus body]
     prompt -->|replace| full[Body is full system prompt]
@@ -57,7 +58,7 @@ Scalars are plain or single/double quoted. Booleans are only `true` / `false`. L
 
 ## Model rules by runtime
 
-Model selection depends on `runtime`. Rho can inherit or pin host models. Claude-cli and Antigravity pass model names through and reject Rho-only fields.
+Model selection depends on `runtime`. Rho can inherit or pin host models. Claude-cli, Antigravity, and Devin pass model names through and reject Rho-only fields.
 
 **`runtime: rho` (default)**
 
@@ -91,6 +92,18 @@ The editor's `host` auth choice leaves `auth` unset. For example, a SpaceXSI age
 | any | any | set | rejected |
 
 Antigravity has no reasoning setting; runs use agy's default thinking level. `model` is an agy model such as `gemini-3.8-flash` or `gemini-4-argon`. A model the server does not offer fails the run before the prompt and lists the offered values.
+
+**`runtime: devin`**
+
+| `model-policy` | `model` | `provider` / `auth` | Result |
+| --- | --- | --- | --- |
+| omitted / `inherit`, no `model` | omitted | must omit | Devin's default model |
+| omitted / `select`, with `model` | required | must omit | session `devin_version` option set before the prompt |
+| `prefer` \| `require` | - | - | rejected |
+| any | `@...` | - | rejected (no Rho alias resolution) |
+| any | any | set | rejected |
+
+Devin has no reasoning setting. `model` is a Devin `devin_version` such as `devin-2-5`. A value Devin does not offer fails the run before the prompt and lists the offered values.
 
 ## Tool vocabulary by runtime
 
@@ -188,16 +201,23 @@ Deliberately absent: `invoke_subagent`, `define_subagent`, `manage_subagents`, a
 
 Names from the earlier `agy_acp_server` runtime (`view_file`, `create_file`, `read_url_content`) fail to parse; use `read_file` and `write_file`.
 
+**`runtime: devin`**
+
+| Form | Meaning |
+| --- | --- |
+| omitted or `tools: all` | every tool Devin runs on its own cloud VM |
+| `tools: [name, ...]` | rejected. Rho cannot narrow the tools Devin runs on its VM |
+
 ## Body / prompt semantics
 
 | `prompt` | Body empty | Body non-empty |
 | --- | --- | --- |
 | `extend` (default) | keep base coding prompt only | append body to base coding prompt |
-| `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity` |
+| `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity` and `runtime: devin` |
 
 ## JSON Schema (frontmatter)
 
-Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude and Antigravity, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
+Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude, Antigravity, and Devin, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity and Devin, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity and Devin, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
 
 ```json
 {
@@ -221,7 +241,7 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
     },
     "runtime": {
       "type": "string",
-      "enum": ["rho", "claude-cli", "antigravity"],
+      "enum": ["rho", "claude-cli", "antigravity", "devin"],
       "default": "rho"
     },
     "prompt": {
@@ -339,6 +359,33 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
               ]
             }
           }
+        },
+        "not": {
+          "required": ["model-policy", "model"],
+          "properties": {
+            "model-policy": { "const": "inherit" },
+            "model": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "runtime": { "const": "devin" } },
+        "required": ["runtime"]
+      },
+      "then": {
+        "properties": {
+          "provider": false,
+          "auth": false,
+          "prompt": { "const": "extend" },
+          "model-policy": { "enum": ["inherit", "select"] },
+          "reasoning": false,
+          "fast": false,
+          "inherit_claude_config": false,
+          "starter_hears": { "const": "turn_ends" },
+          "session_model": { "const": "started_sessions" },
+          "tools": { "const": "all" }
         },
         "not": {
           "required": ["model-policy", "model"],

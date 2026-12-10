@@ -407,7 +407,7 @@ pub(super) fn agent_field_picker(draft: &AgentDefinition) -> UiPicker {
         AgentRuntime::Devin => {
             items.push(field_item(
                 "Model",
-                "Devin model (for example devin-swe21-low), set as the session's devin_version option. Empty lets Devin choose.",
+                "Devin model (for example devin-2-5), set as the session's devin_version option. Empty lets Devin choose.",
                 Some(draft.model_badge()),
                 AGENT_FIELD_MODEL,
             ));

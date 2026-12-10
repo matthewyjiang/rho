@@ -96,33 +96,30 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
                 default: runtime_ref(runtime, runtime_model(None)),
             }
         }
-        AgentRuntime::Antigravity | AgentRuntime::Devin => {
-            match last_seen_cache(runtime).and_then(SeenModelsCache::last_seen) {
-                Some(seen) => wire::RuntimeModels::LastSeen {
-                    models: seen
-                        .models
-                        .into_iter()
-                        .map(|model| ModelChoice {
-                            model: runtime_ref(runtime, &model.model),
-                            label: model.name,
-                        })
-                        .collect(),
-                    default: runtime_ref(runtime, &seen.default),
-                    seen_at: seen.seen_at,
-                },
-                None => wire::RuntimeModels::Unlisted,
-            }
+        AgentRuntime::Antigravity => {
+            last_seen_models(runtime, &crate::antigravity_runtime::models::CACHE)
         }
+        AgentRuntime::Devin => last_seen_models(runtime, &crate::devin_runtime::models::CACHE),
     }
 }
 
-/// Where `runtime` keeps the models its agent's sessions last offered, for
-/// a runtime that lists its models as last seen.
-fn last_seen_cache(runtime: AgentRuntime) -> Option<&'static SeenModelsCache> {
-    match runtime {
-        AgentRuntime::Rho | AgentRuntime::ClaudeCli => None,
-        AgentRuntime::Antigravity => Some(&crate::antigravity_runtime::models::CACHE),
-        AgentRuntime::Devin => Some(&crate::devin_runtime::models::CACHE),
+/// The models `runtime`'s agent offered the last new session, kept in
+/// `cache`, or unlisted before one did.
+fn last_seen_models(runtime: AgentRuntime, cache: &SeenModelsCache) -> wire::RuntimeModels {
+    match cache.last_seen() {
+        Some(seen) => wire::RuntimeModels::LastSeen {
+            models: seen
+                .models
+                .into_iter()
+                .map(|model| ModelChoice {
+                    model: runtime_ref(runtime, &model.model),
+                    label: model.name,
+                })
+                .collect(),
+            default: runtime_ref(runtime, &seen.default),
+            seen_at: seen.seen_at,
+        },
+        None => wire::RuntimeModels::Unlisted,
     }
 }
 

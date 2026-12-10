@@ -128,8 +128,9 @@ impl PromptModel {
                 AgentRuntime::ClaudeCli => {
                     describe_claude_cli(requested.as_deref(), resolved.as_deref())
                 }
-                AgentRuntime::Antigravity => describe_antigravity(requested.as_deref()),
-                AgentRuntime::Devin => describe_devin(requested.as_deref()),
+                AgentRuntime::Antigravity | AgentRuntime::Devin => {
+                    describe_pass_through(*runtime, requested.as_deref())
+                }
                 AgentRuntime::Rho => {
                     unreachable!("PromptModel::ExternalCli is only for external runtimes")
                 }
@@ -174,21 +175,18 @@ fn one_line(text: String) -> String {
 /// shows as the source.
 const CLAUDE_CATALOG_PROVIDER: &str = "anthropic";
 
-/// Antigravity reports no resolved model id; the pin is what runs.
-fn describe_antigravity(requested: Option<&str>) -> String {
-    use crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME;
+/// A runtime whose run reports no resolved model id (Antigravity, Devin):
+/// the pin is what runs.
+fn describe_pass_through(runtime: AgentRuntime, requested: Option<&str>) -> String {
+    let provider = runtime
+        .model_provider()
+        .expect("an external runtime names its models");
     match requested {
-        Some(model) => rho_providers::provider::model_reference(ANTIGRAVITY_LABEL_NAME, model),
-        None => format!("{ANTIGRAVITY_LABEL_NAME} (no model pinned; Antigravity chooses)"),
-    }
-}
-
-/// Devin's run reports no resolved model id; the pin is what runs.
-fn describe_devin(requested: Option<&str>) -> String {
-    use crate::devin_runtime::DEVIN_LABEL_NAME;
-    match requested {
-        Some(model) => rho_providers::provider::model_reference(DEVIN_LABEL_NAME, model),
-        None => format!("{DEVIN_LABEL_NAME} (no model pinned; Devin chooses)"),
+        Some(model) => rho_providers::provider::model_reference(provider, model),
+        None => format!(
+            "{provider} (no model pinned; {} chooses)",
+            runtime.display_name()
+        ),
     }
 }
 
