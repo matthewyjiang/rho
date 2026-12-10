@@ -16,8 +16,10 @@ files of `mod x;` declarations that are gated or sit in test code (within the
 same crate, and not also reached from product code). A `#[test]`-like
 attribute outside that scope fails the check, so scope gaps can't hide tests.
 
-Sleeps and elapsed asserts in a `#[tokio::test(start_paused = true)]` function
-are exempt: they run on tokio's paused clock.
+In a `#[tokio::test(start_paused = true)]` function, tokio sleeps are exempt
+(they run on tokio's paused clock), and so are elapsed asserts when the file
+doesn't use `std::time::Instant`. `thread::sleep` and `Timer::after` are still
+flagged there.
 
 Known gaps (not flagged): `duration_since` or subtraction on real instants
 outside an assertion's `let` chain; `park_timeout`/`wait_timeout`/
@@ -25,7 +27,9 @@ outside an assertion's `let` chain; `park_timeout`/`wait_timeout`/
 method calls (fake clocks) and `async_io::Timer` other than `Timer::after`;
 gated statements and blocks inside product fns; gated traits, consts and
 statics; const generics `{ N }` in gated fn signatures;
-`cfg_attr(test, path = ..)`; and C-string literals (`cr""`).
+`cfg_attr(test, path = ..)`; `mod x;` nested inside an inline module; the
+children of a file that both product and test code declare (treated as test
+files); and C-string literals (`cr""`).
 
 Exempt a line with `// timing-ok: <one-line reason>` on it, or on a
 comment-only line just above it.
@@ -86,8 +90,6 @@ LITERAL = re.compile(
     r"|'(?:\\[^']{1,10}|[^'\\\n])'",
     re.S,
 )
-# Lines that can matter to a rule; others are skipped without running each rule.
-INTERESTING = re.compile(r"sleep|Timer|assert|\blet\b|timeout|WaitTimeout|WaitQuiet|wait_for_quiet|\bfn\b|tokio::test")
 NEGATIVE_WAIT = re.compile(r"(?<!fn )\b(?:WaitQuiet|wait_for_quiet)\s*[({]")
 MARKER = re.compile(r"//\s*timing-ok:(.*)$")
 BARE_MARKER = re.compile(r"//\s*timing-ok\s*$")
@@ -105,7 +107,10 @@ DURATION_CONST = re.compile(
     r"\bconst\s+([A-Z_][A-Z0-9_]*)\s*:\s*(?:\w+::)*Duration\s*=\s*([^;]*);"
 )
 FN_START = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s")
-PAUSED_TEST = re.compile(r"#\[\s*tokio::test\s*\([^\]]*\bstart_paused\s*=\s*true")
+PAUSED_TEST = re.compile(r"#\[\s*tokio::test\s*\([^\]]*\bstart_paused\s*=\s*true[^\]]*\]")
+FN_KEYWORD = re.compile(r"\bfn\b")
+REAL_SLEEP = re.compile(r"\b(?:thread::sleep|Timer::after)\s*\(")
+STD_INSTANT = re.compile(r"\bstd::time::(?:Instant\b|\{[^}]*\bInstant\b)")
 TEST_ATTR = re.compile(r"#\[\s*(?:tokio::test|test|rstest|test_case)\b")
 PATH_ATTR = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
 MOD_DECL = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?\bmod\s+(\w+)\s*;")
@@ -141,6 +146,8 @@ class Source:
     code: str
     gated_lines: set[int]
     decls: list[ModDecl]
+    paused_lines: set[int] = field(default_factory=set)
+    comment_cols: dict[int, int] = field(default_factory=dict)
     whole: bool = False
     product_reached: bool = False
     scope: set[int] = field(default_factory=set)
@@ -163,9 +170,30 @@ def is_test_path(path: str) -> bool:
     )
 
 
+def mask(text: str) -> tuple[str, dict[int, int]]:
+    """Blank comments, strings and char literals, keeping line structure.
+
+    Also returns, per 1-based line, the column where its first `//` comment starts.
+    """
+    out: list[str] = []
+    comment_cols: dict[int, int] = {}
+    last, line = 0, 1
+    for m in LITERAL.finditer(text):
+        before, literal = text[last : m.start()], m.group(0)
+        out.append(before)
+        line += before.count("\n")
+        if literal.startswith("//"):
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            comment_cols.setdefault(line, m.start() - line_start)
+        out.append("\n".join(" " * len(part) for part in literal.split("\n")))
+        line += literal.count("\n")
+        last = m.end()
+    out.append(text[last:])
+    return "".join(out), comment_cols
+
+
 def strip_code(text: str) -> str:
-    """Blank comments, strings and char literals, keeping line structure."""
-    return LITERAL.sub(lambda m: "\n".join(" " * len(part) for part in m.group(0).split("\n")), text)
+    return mask(text)[0]
 
 
 def cfg_requires_test(predicate: str) -> bool:
@@ -240,7 +268,7 @@ def line_finder(code: str):
 
 def parse_source(path: str, text: str) -> Source:
     """Lex `path` once and collect its gated line ranges and `mod x;` declarations."""
-    code = strip_code(text)
+    code, comment_cols = mask(text)
     line_of = line_finder(code)
     gated_lines: set[int] = set()
     decls: list[ModDecl] = []
@@ -269,7 +297,11 @@ def parse_source(path: str, text: str) -> Source:
     for m in MOD_DECL.finditer(code):
         if line_of(m.start()) not in seen:
             decls.append(ModDecl(m.group(1), line_of(m.start()), None, False))
-    source = Source(path, text, code, gated_lines, decls)
+    paused_lines: set[int] = set()
+    for attr in PAUSED_TEST.finditer(code):
+        if (fn := FN_KEYWORD.search(code, attr.end())) and (body := item_body(code, fn.end())) is not None:
+            paused_lines.update(range(line_of(attr.start()), line_of(matching_close(code, body) - 1) + 1))
+    source = Source(path, text, code, gated_lines, decls, paused_lines, comment_cols)
     if (inner := INNER_CFG.match(code)) and cfg_requires_test(text[inner.start(1) : inner.end(1)]):
         source.whole = True
     return source
@@ -280,26 +312,29 @@ def crate_dir(path: str) -> str:
     return "/".join(parts[:2]) if parts[0] == "crates" and len(parts) > 2 else ""
 
 
+OTHER_CRATE = "<other crate>"
+
+
 def resolve_decl(path: str, decl: ModDecl, root: Path = ROOT) -> str | None:
-    """Repo-relative file of a `mod x;` declaration in `path`, if it exists in the same crate."""
+    """Repo-relative file of a `mod x;` in `path`: OTHER_CRATE if it leaves the crate, None if missing."""
     here = PurePosixPath(path)
     if decl.path_attr:
         candidates = [here.parent / decl.path_attr]
     else:
-        owns_dir = here.name in ("mod.rs", "lib.rs", "main.rs")
+        # Crate roots and `mod.rs` files resolve `mod x;` in their own directory.
+        owns_dir = here.name in ("mod.rs", "lib.rs", "main.rs") or here.parent.name in (
+            "tests",
+            "examples",
+            "benches",
+            "bin",
+        )
         base = here.parent if owns_dir else here.parent / here.stem
         candidates = [base / f"{decl.name}.rs", base / decl.name / "mod.rs"]
     for candidate in candidates:
         resolved = os.path.normpath(candidate)
         if (root / resolved).is_file():
-            return resolved if crate_dir(resolved) == crate_dir(path) else None
+            return resolved if crate_dir(resolved) == crate_dir(path) else OTHER_CRATE
     return None
-
-
-def cfg_test_module_files(path: str, text: str, root: Path = ROOT) -> list[str]:
-    """Repo-relative files of test-gated `mod x;` declarations in `path`."""
-    source = parse_source(path, text)
-    return [f for d in source.decls if d.gated and (f := resolve_decl(path, d, root))]
 
 
 def own_scope(source: Source) -> set[int]:
@@ -361,7 +396,11 @@ def check_source(source: Source, in_scope: set[int]) -> list[Finding]:
     code_lines = source.code.split("\n")
 
     def marker(index: int) -> re.Match[str] | None:
-        return MARKER.search(raw_lines[index]) if 0 <= index < len(raw_lines) else None
+        if not 0 <= index < len(raw_lines):
+            return None
+        m = MARKER.search(raw_lines[index])
+        col = source.comment_cols.get(index + 1)
+        return m if m and col is not None and m.start() >= col else None
 
     def exempt(index: int) -> bool:
         own = marker(index)
@@ -370,34 +409,32 @@ def check_source(source: Source, in_scope: set[int]) -> list[Finding]:
 
     consts = dict(DURATION_CONST.findall(source.code))
     timed_names: set[str] = set()
-    pending_paused = paused = False
+    paused_elapsed_ok = not STD_INSTANT.search(source.code)
     findings: list[Finding] = []
     for index, line in enumerate(code_lines):
         number = index + 1
         if number not in in_scope:
             continue
-        if not INTERESTING.search(line) and "timing-ok" not in raw_lines[index]:
-            continue
         m = marker(index)
-        if (m and not m.group(1).strip()) or BARE_MARKER.search(raw_lines[index]):
+        bare = BARE_MARKER.search(raw_lines[index])
+        bare_in_comment = bare and source.comment_cols.get(number, len(raw_lines[index])) <= bare.start()
+        if (m and not m.group(1).strip()) or bare_in_comment:
             findings.append(Finding("timing/marker", path, number, "`timing-ok` marker has no reason"))
 
-        if PAUSED_TEST.search(line):
-            pending_paused = True
         if FN_START.match(line):
             timed_names.clear()
-            paused, pending_paused = pending_paused, False
+        paused = number in source.paused_lines
         hits: list[tuple[str, str]] = []
-        if not paused and SLEEP.search(line) and not SLEEP_DEF.search(line):
+        if (REAL_SLEEP.search(line) or not paused) and SLEEP.search(line) and not SLEEP_DEF.search(line):
             hits.append(("timing/sleep", "real sleep or timer"))
         if binding := LET_BINDING.search(line):
             name, value = binding.groups()
             if ELAPSED.search(value) or any(re.search(rf"\b{t}\b", value) for t in timed_names):
                 timed_names.add(name)
-        if not paused and (call := ASSERT.search(line)):
+        if not (paused and paused_elapsed_ok) and (call := ASSERT.search(line)):
             arguments = call_arguments(code_lines, index, call.end() - 1)
             condition = " , ".join(arguments[: 2 if call.group(1) else 1])
-            if NOW_OR_ELAPSED.search(condition) or any(
+            if NOW_OR_ELAPSED.search(condition) or ELAPSED.search(condition) or any(
                 re.search(rf"\b{t}\b", condition) for t in timed_names
             ):
                 hits.append(("timing/elapsed-assert", "assertion reads elapsed or current time"))
@@ -408,10 +445,9 @@ def check_source(source: Source, in_scope: set[int]) -> list[Finding]:
     return findings
 
 
-def check_text(path: str, text: str, whole: bool = False) -> list[Finding]:
-    """Findings for one file on its own (`whole` treats all of it as test code)."""
+def check_text(path: str, text: str) -> list[Finding]:
+    """Findings for one file on its own, without following its `mod x;` declarations."""
     source = parse_source(path, text)
-    source.whole = source.whole or whole
     return check_source(source, own_scope(source))
 
 
@@ -456,11 +492,11 @@ def load_sources(paths: list[str], root: Path = ROOT) -> dict[str, Source]:
                 continue
             target = resolve_decl(source.path, decl, root)
             if target is None:
-                if decl.gated and decl.path_attr is None:
-                    raise SystemExit(
-                        f"check_test_timing: {source.path}:{decl.line}: "
-                        f"cannot find the file of test module `{decl.name}`"
-                    )
+                raise SystemExit(
+                    f"check_test_timing: {source.path}:{decl.line}: "
+                    f"cannot find the file of test module `{decl.name}`"
+                )
+            if target == OTHER_CRATE:
                 continue
             if target not in reached:
                 reached.add(target)
@@ -472,7 +508,8 @@ def load_sources(paths: list[str], root: Path = ROOT) -> dict[str, Source]:
         scope = own_scope(source)
         for decl in source.decls:
             if not decl.gated and decl.line not in scope:
-                if target := resolve_decl(source.path, decl, root):
+                target = resolve_decl(source.path, decl, root)
+                if target not in (None, OTHER_CRATE):
                     load(target).product_reached = True
     for source in sources.values():
         if source.path in reached and not source.product_reached:

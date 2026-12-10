@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 from scripts.check_test_timing import (
-    cfg_test_module_files,
     check_source,
     check_text,
     load_sources,
@@ -22,6 +21,16 @@ TEST_FILE = "crates/x/src/thing_tests.rs"
 
 def rules(path: str, source: str) -> list[tuple[str, int]]:
     return [(f.rule, f.line) for f in check_text(path, source)]
+
+
+def flagged_files(files: dict[str, str]) -> list[str]:
+    """Files with findings once `files` are written to a temp repo and their modules followed."""
+    with tempfile.TemporaryDirectory(prefix="rho-td-") as root:
+        for name, text in files.items():
+            (Path(root) / name).parent.mkdir(parents=True, exist_ok=True)
+            (Path(root) / name).write_text(text)
+        sources = load_sources(list(files), Path(root))
+    return sorted(path for path, source in sources.items() if check_source(source, source.scope))
 
 
 class RuleTests(unittest.TestCase):
@@ -65,6 +74,29 @@ class RuleTests(unittest.TestCase):
             rules(TEST_FILE, "#[tokio::test]\n" + body),
             [("timing/sleep", 3), ("timing/elapsed-assert", 4)],
         )
+
+    def test_the_paused_clock_exemption_covers_only_the_paused_fn(self) -> None:
+        paused = "#[tokio::test(start_paused = true)]"
+        cases = [
+            (f"{paused} async fn a() {{}}\n#[tokio::test]\nasync fn b() {{\n    tokio::time::sleep(D).await;\n}}\n", [("timing/sleep", 4)]),
+            (f"{paused}\nasync fn a() {{}}\nconst fn c() {{}}\nfn d() {{ tokio::time::sleep(D); }}\n", [("timing/sleep", 4)]),
+            (f"{paused}\nasync fn a() {{\n    std::thread::sleep(D);\n}}\n", [("timing/sleep", 3)]),
+            (
+                f"use std::time::Instant;\n{paused}\nasync fn a() {{\n    assert!(s.elapsed() < D);\n}}\n",
+                [("timing/elapsed-assert", 4)],
+            ),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(rules(TEST_FILE, source), expected)
+
+    def test_duration_since_in_a_condition_is_caught(self) -> None:
+        source = "assert!(Instant::now().duration_since(start) < X);\n"
+        self.assertEqual(rules(TEST_FILE, source), [("timing/elapsed-assert", 1)])
+
+    def test_a_marker_inside_a_string_exempts_nothing(self) -> None:
+        source = 'fn t() {\n    thread::sleep(D); let s = "// timing-ok: not a comment";\n}\n'
+        self.assertEqual(rules(TEST_FILE, source), [("timing/sleep", 2)])
 
     def test_a_marker_without_a_reason_is_an_error_and_exempts_nothing(self) -> None:
         source = "fn t() {\n    thread::sleep(D); // timing-ok:\n}\n"
@@ -161,20 +193,32 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(rules("crates/x/src/thing.rs", source), expected)
 
     def test_a_cfg_test_module_declaration_is_followed_to_its_file(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="rho-td-") as root:
-            for file in ["src/thing/a.rs", "src/thing/b/mod.rs", "src/elsewhere.rs"]:
-                (Path(root) / file).parent.mkdir(parents=True, exist_ok=True)
-                (Path(root) / file).touch()
-            source = (
+        sleep = "fn f() { thread::sleep(D); }\n"
+        files = {
+            "crates/a/src/thing.rs": (
                 "#[cfg(test)]\nmod a;\n"
                 "#[cfg(test)]\nmod b;\n"
                 "#[cfg(test)]\n#[path = \"elsewhere.rs\"]\nmod c;\n"
-                "mod product;\n"
-            )
-            self.assertEqual(
-                sorted(cfg_test_module_files("src/thing.rs", source, Path(root))),
-                ["src/elsewhere.rs", "src/thing/a.rs", "src/thing/b/mod.rs"],
-            )
+            ),
+            "crates/a/src/thing/a.rs": sleep,
+            "crates/a/src/thing/b/mod.rs": sleep,
+            "crates/a/src/elsewhere.rs": sleep,
+            "crates/a/tests/it.rs": "mod support;\n",
+            "crates/a/tests/support/mod.rs": sleep,
+        }
+        self.assertEqual(
+            flagged_files(files),
+            [
+                "crates/a/src/elsewhere.rs",
+                "crates/a/src/thing/a.rs",
+                "crates/a/src/thing/b/mod.rs",
+                "crates/a/tests/support/mod.rs",
+            ],
+        )
+
+    def test_a_missing_test_module_file_fails(self) -> None:
+        with self.assertRaises(SystemExit):
+            flagged_files({"crates/a/src/lib.rs": "#[cfg(test)]\nmod gone;\n"})
 
     def test_a_missing_path_fails(self) -> None:
         with self.assertRaises(SystemExit) as raised:
@@ -246,15 +290,7 @@ class ScopeTests(unittest.TestCase):
             "crates/a/src/both.rs": sleep,
             "crates/b/src/other.rs": sleep,
         }
-        with tempfile.TemporaryDirectory(prefix="rho-td-") as root:
-            for name, text in files.items():
-                (Path(root) / name).parent.mkdir(parents=True, exist_ok=True)
-                (Path(root) / name).write_text(text)
-            sources = load_sources(list(files), Path(root))
-        flagged = sorted(
-            path for path, source in sources.items() if check_source(source, source.scope)
-        )
-        self.assertEqual(flagged, ["crates/a/src/t.rs", "crates/a/src/t/inner.rs"])
+        self.assertEqual(flagged_files(files), ["crates/a/src/t.rs", "crates/a/src/t/inner.rs"])
 
     def test_a_gated_fn_is_scanned_and_the_module_after_it_too(self) -> None:
         source = (
