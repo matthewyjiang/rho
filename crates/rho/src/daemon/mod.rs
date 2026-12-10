@@ -74,7 +74,7 @@ pub(crate) use server::{bind, rebind, take_handoff, Served};
 // Lingering, for `rho daemon bridge setup`, which installs a service.
 #[cfg(unix)]
 pub(crate) use platform::keep_user_services_running;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) use service::xml_unescape;
 pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager};
 #[cfg(test)]

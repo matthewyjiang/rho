@@ -44,7 +44,7 @@ pub(crate) fn xml_escape(value: &str) -> String {
 }
 
 /// Undoes [`xml_escape`], `&amp;` last so it makes no new escapes.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) fn xml_unescape(value: &str) -> String {
     value
         .replace("&lt;", "<")
