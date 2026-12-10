@@ -109,6 +109,7 @@ impl JobRegistry {
                             .parent_address
                             .clone()
                             .and_then(Addressed::into_remote),
+                        started_by_machine: record.started_by_machine.clone(),
                     })
                     .unwrap_or_default()
             })
@@ -124,4 +125,7 @@ pub(in crate::app::daemon_host) struct JobListing {
     pub(in crate::app::daemon_host) seen: SessionSeen,
     /// The linked machine's session that started it, if one did.
     pub(in crate::app::daemon_host) parent_address: Option<rho_protocol::SessionAddress>,
+    /// The linked machine that started it with no session of its own, if
+    /// one did.
+    pub(in crate::app::daemon_host) started_by_machine: Option<rho_protocol::MachineStarter>,
 }

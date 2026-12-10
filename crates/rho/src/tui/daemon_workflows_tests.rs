@@ -17,6 +17,7 @@ fn drive(id: &str, run: RunId, created_at: u64, state: JobState) -> JobSummary {
         workspace: PathBuf::from("/work"),
         parent: None,
         parent_address: None,
+        started_by_machine: None,
         session: None,
         run: None,
         workflow_run: Some(run.to_string()),

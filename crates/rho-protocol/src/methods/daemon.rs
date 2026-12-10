@@ -455,6 +455,23 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     GrantUpdates,
+    /// It takes [`super::SessionNewQuery::started_by_machine`] from a
+    /// linked machine that starts a session with no session of its own, as
+    /// an outside agent's call there does, and reports it as
+    /// [`super::JobSummary::started_by_machine`] and
+    /// [`super::DetailedSessionSummary::started_by_machine`]; it lists the
+    /// sessions its own outside agents started on linked machines in
+    /// [`super::SessionListDetailedResponse::remote_by_holder`]. An earlier
+    /// daemon ignores the field, so a machine sends it only to a daemon
+    /// that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the MachineStarter feature gate with the Mesh one; every daemon takes a machine as a session's starter.
+    ///
+    /// A daemon of an earlier minor ignores the field, so a machine tells
+    /// one that takes it by this name until then.
+    MachineStarter,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

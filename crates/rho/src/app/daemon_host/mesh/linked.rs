@@ -17,7 +17,8 @@
 //!   deeper, in its folders, in no more permissive a mode, and on this
 //!   machine alone ([`SessionLimit::grant`]): the line carries the linked
 //!   machine as its origin, so a link is never chained through a second.
-//! - It answers only the questions of sessions its own sessions started.
+//! - It answers only the questions of sessions it started, by a session of
+//!   its own or as itself.
 //!
 //! It names only its own sessions: as the session that starts a session
 //! here ([`SessionNewQuery::started_by`]), which the session's job records,
@@ -25,6 +26,13 @@
 //! ([`SessionPromptQuery::from_address`]), whose turn then owes it the
 //! notice of its end. One naming another machine's session is refused, and
 //! a session of this machine it names, as a bare `from`, is ignored.
+//!
+//! It starts a session with no session of its own in the call, as an
+//! outside agent's call there does, by naming itself
+//! ([`SessionNewQuery::started_by_machine`]), which the session's job
+//! records. The session is held as one its sessions start is, and no turn
+//! of it owes a notice: the outside agent learns how its turns end by
+//! waiting on it.
 
 use std::sync::Arc;
 
@@ -33,7 +41,7 @@ use rho_protocol::{
         SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_CANCEL, SESSION_NEW,
         SESSION_PROMPT, SESSION_STEER,
     },
-    DaemonIdentity, ErrorCode, LinkGrant, LinkedService, RpcError, SessionAddress,
+    DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError, SessionAddress,
     SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
     SessionCancelResponse, SessionGrant, SessionNewQuery, SessionNewResponse, SessionPromptAnswer,
@@ -45,7 +53,7 @@ use crate::{
     app::{
         daemon_host::{
             auth::off_workers,
-            sessions::{SessionLimit, Sessions, Workspace},
+            sessions::{Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
         },
         mesh::addressed::Addressed,
     },
@@ -134,11 +142,19 @@ impl LinkedService for Mesh {
         mut query: SessionNewQuery,
     ) -> Result<SessionNewResponse, RpcError> {
         let (sessions, limit) = self.driving(peer, SESSION_NEW).await?;
-        let started_by = query
-            .started_by
-            .take()
-            .map(|session| self.peers_session(peer, session))
-            .transpose()?;
+        // A session has one starter: a session of the linked machine, that
+        // machine itself, or, as no rho sends, none named.
+        let starter = match (query.started_by.take(), query.started_by_machine.take()) {
+            (Some(session), None) => RemoteStarter::Session(self.peers_session(peer, session)?),
+            (None, Some(machine)) => RemoteStarter::Machine(peers_machine(peer, machine)?),
+            (None, None) => RemoteStarter::Unnamed,
+            (Some(_), Some(_)) => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "started_by and started_by_machine each name a session's starter; send one",
+                ));
+            }
+        };
         let params = &mut query.params;
         if params.parent.is_some() {
             return Err(RpcError::new(
@@ -167,12 +183,19 @@ impl LinkedService for Mesh {
         }
         // Its grant carries the mode cap, so it opens within it.
         params.grant = Some(bounded(params.grant.take(), &limit));
-        let opened = sessions.open_new_for(query, started_by).await?;
+        // A machine that starts a session itself is owed no notice of its
+        // turns, as no session there would take one: this log, naming the
+        // starter, is the one place that says so.
+        let starter_logged = format!("{starter:?}");
+        let opened = sessions
+            .open_new_for(query, Opener::LinkedMachine(starter))
+            .await?;
         tracing::info!(
             machine = %limit.machine,
             daemon = %peer.id,
             session = %opened.session,
             mode = ?opened.options.permission_mode.current,
+            starter = %starter_logged,
             "a linked machine started a session"
         );
         Ok(opened)
@@ -247,6 +270,35 @@ impl LinkedService for Mesh {
             .answer_question_by_agent_within(params, Some(&limit))
             .await
     }
+}
+
+/// `starter`, which `peer` names as itself starting a session: refused when
+/// it names another machine, or a label no rho sends. The label is an MCP
+/// server token's name there, held to the same rule as here
+/// (`http_guard::validate_name`), so a session list shows it plainly: no
+/// characters that would make it read as another label.
+fn peers_machine(
+    peer: &DaemonIdentity,
+    starter: MachineStarter,
+) -> Result<MachineStarter, RpcError> {
+    if starter.machine != peer.id {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            format!(
+                "{} named machine {} as the one starting a session",
+                peer.name, starter.machine
+            ),
+        ));
+    }
+    if let Some(via) = &starter.via {
+        crate::app::http_guard::validate_name("the starting token's", via).map_err(|error| {
+            RpcError::new(
+                ErrorCode::InvalidParams,
+                format!("{} started a session: {error}", peer.name),
+            )
+        })?;
+    }
+    Ok(starter)
 }
 
 /// The grant a linked machine's call names, or none, held to `limit`'s.

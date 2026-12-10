@@ -1,6 +1,7 @@
 //! A started session's turn in the daemon-wide agent budget (#1714).
 //!
-//! The turns of a session another session started share
+//! The turns of a session another session, or a linked machine, started
+//! share
 //! `behavior.agent_concurrency` with subagent runs: each waits `queued` for
 //! a slot before it runs. Unlike a subagent run, such a turn can wait on
 //! others: on a person's answer, or on the sessions and subagents it

@@ -85,9 +85,9 @@ impl Sessions {
         let SessionListParams { cwd, cursor, limit } = params;
         let limit = page_size(limit)?;
         // The first page carries the remote children, which never page.
-        let remote = match (&cursor, self.remote_children.get()) {
+        let (remote, remote_by_holder) = match (&cursor, self.remote_children.get()) {
             (None, Some(children)) => children.listed(cwd.as_deref()),
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
         let page = store_blocking("list the sessions", move || {
             Ok(catalog::list(cwd.as_deref(), cursor.as_deref(), limit))
@@ -105,7 +105,8 @@ impl Sessions {
                 .collect(),
             page.next_cursor,
         )
-        .with_remote(remote))
+        .with_remote(remote)
+        .with_remote_by_holder(remote_by_holder))
     }
 
     /// Lists `children`, the sessions this daemon's sessions started on
@@ -648,6 +649,7 @@ pub(super) fn summary_to_wire(
         .on_engine(engine.into())
         .with_seen(listing.seen)
         .with_parent_address(listing.parent_address)
+        .with_started_by_machine(listing.started_by_machine)
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

@@ -7,15 +7,20 @@
 //! ([`SessionNewQuery::started_by`]), and this machine records it as a
 //! remote child of the calling session (`crate::app::mesh::children`), so
 //! this machine's session list folds it under its starter while that
-//! machine sleeps. Its machine resolves its workspace and holds it to what
+//! machine sleeps. A caller with no session, an outside agent holding an
+//! MCP server token, starts it as this machine, via the token
+//! ([`SessionNewQuery::started_by_machine`]), once that machine's rho takes
+//! such a starter, and this machine records it as a remote child of the
+//! token's holder. Its machine resolves its workspace and holds it to what
 //! this machine may do there.
 
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
-    ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
-    SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
+    DaemonFeature, DaemonId, DaemonIdentity, MachineStarter, ModelListParams, ModelRef,
+    SessionAddress, SessionChange, SessionConfigureParams, SessionNewParams, SessionNewQuery,
+    SessionSetup, SetupModel,
 };
 
 use super::{
@@ -25,10 +30,22 @@ use super::{
     Caller, ControlError, SessionControl,
 };
 use crate::app::{
-    mesh::{children::RemoteChild, reach::MeshReach},
+    mesh::{
+        children::{ChildStarter, RemoteChild},
+        reach::MeshReach,
+    },
     pull_requests::unix_ms,
     session_options::OfferedModels,
 };
+
+/// What a session started on another machine names as its starter there.
+enum PeerStarter {
+    /// The calling session, by its address.
+    Session(SessionAddress),
+    /// This machine, `this`, via the outside agent's holder that called,
+    /// by its name.
+    Machine { this: DaemonId, holder: String },
+}
 
 impl SessionControl {
     /// Opens a session in `workspace`, the params' canonical, on `target`,
@@ -110,8 +127,13 @@ impl SessionControl {
             },
             params.runtime.map(Into::into),
         );
-        if let Some(started_by) = &started_by {
-            query = query.started_by(started_by.clone());
+        match &started_by {
+            Some(PeerStarter::Session(session)) => query = query.started_by(session.clone()),
+            Some(PeerStarter::Machine { this, holder }) => {
+                query = query
+                    .started_by_machine(MachineStarter::new(this.clone(), Some(holder.clone())));
+            }
+            None => {}
         }
         let opened = reached
             .request_unbounded::<SessionNewQueried>(&query)
@@ -139,7 +161,8 @@ impl SessionControl {
         };
         // Recorded before its first turn, which the calling session's
         // conversation hops count as one it started.
-        self.record_child(caller, &at, &workspace).await;
+        self.record_child(caller, &at, &workspace, started_by.as_ref())
+            .await;
         self.start_turn(caller, &at, &reached, content).await?;
         Ok(NewResult {
             session: at.shown(),
@@ -148,47 +171,82 @@ impl SessionControl {
         })
     }
 
-    /// The calling session, as a session it starts on another machine
-    /// names its starter; `None` for one on this machine. A caller outside
-    /// any session starts nothing on another machine.
+    /// What a session the caller starts on another machine names as its
+    /// starter: the calling session, or this machine via the caller's
+    /// holder; `None` for one on this machine. A caller with neither starts
+    /// nothing on another machine.
     fn started_by(
         &self,
         caller: &Caller,
         reached: &Reached<'_>,
-    ) -> Result<Option<SessionAddress>, ControlError> {
+    ) -> Result<Option<PeerStarter>, ControlError> {
         match (reached.sender(caller), reached) {
-            (Sender::There(address), _) => Ok(Some(address)),
+            (Sender::There(address), _) => Ok(Some(PeerStarter::Session(address))),
+            (
+                Sender::Machine { holder },
+                Reached::Peer {
+                    machine,
+                    link,
+                    reach,
+                },
+            ) => {
+                takes_machine_starters(machine, link.client.daemon_features())?;
+                Ok(Some(PeerStarter::Machine {
+                    this: reach.this.identity().id,
+                    holder,
+                }))
+            }
             (Sender::Here(_), _) => Ok(None),
             (Sender::Nobody, Reached::Peer { machine, .. }) => Err(ControlError::Invalid(format!(
-                "only a session starts sessions on {}",
+                "only a session, or an MCP client with a token, starts sessions on {}",
                 machine.name
             ))),
-            (Sender::Nobody, Reached::Local(_)) => Ok(None),
+            // `Machine` is only ever a peer's; the arm keeps the match whole.
+            (Sender::Nobody | Sender::Machine { .. }, Reached::Local(_)) => Ok(None),
         }
     }
 
-    /// Records the session `at` names, on another machine, which `caller`'s
-    /// session just opened in `cwd` there, as a remote child of it. One it
-    /// cannot place is left out of this machine's list, not the call.
-    async fn record_child(&self, caller: &Caller, at: &Routed, cwd: &std::path::Path) {
-        let (Some(reach), Some(address), Target::Peer(machine), Some(parent)) =
-            (MeshReach::get(), at.address(), &at.target, &caller.session)
+    /// Records the session `at` names, on another machine, which
+    /// `started_by` just opened in `cwd` there, as a remote child of the
+    /// calling session, or of the holder whose call started it. One whose
+    /// calling session it cannot place is left out of this machine's list,
+    /// not the call.
+    async fn record_child(
+        &self,
+        caller: &Caller,
+        at: &Routed,
+        cwd: &std::path::Path,
+        started_by: Option<&PeerStarter>,
+    ) {
+        let (Some(reach), Some(address), Target::Peer(machine), Some(started_by)) =
+            (MeshReach::get(), at.address(), &at.target, started_by)
         else {
             return;
         };
-        let local = Reached::Local(self.daemon_for(caller.daemon));
-        let parent_workspace = match place_of(&local, parent).await {
-            Ok(place) => place.workspace,
-            Err(error) => {
-                tracing::warn!(%error, %parent, "could not place the session that started a session on another machine; listing it without that session");
-                return;
+        let starter = match started_by {
+            PeerStarter::Session(SessionAddress {
+                session: parent, ..
+            }) => {
+                let local = Reached::Local(self.daemon_for(caller.daemon));
+                match place_of(&local, parent).await {
+                    Ok(place) => ChildStarter::Session {
+                        parent: parent.clone(),
+                        parent_workspace: place.workspace,
+                    },
+                    Err(error) => {
+                        tracing::warn!(%error, %parent, "could not place the session that started a session on another machine; listing it without that session");
+                        return;
+                    }
+                }
             }
+            PeerStarter::Machine { holder, .. } => ChildStarter::Holder {
+                holder: holder.clone(),
+            },
         };
         reach.children.started(RemoteChild {
             address,
             machine: machine.name.clone(),
-            parent: parent.clone(),
-            parent_workspace,
+            starter,
             cwd: cwd.to_path_buf(),
             title: None,
             state: None,
@@ -196,6 +254,22 @@ impl SessionControl {
             detached_since: None,
         });
     }
+}
+
+/// Refuses a session this machine itself starts on `machine`, whose daemon
+/// named `features` in its hello, unless its rho takes such a starter: an
+/// earlier one would open the session as started by nobody.
+fn takes_machine_starters(
+    machine: &DaemonIdentity,
+    features: &BTreeSet<DaemonFeature>,
+) -> Result<(), ControlError> {
+    if features.contains(&DaemonFeature::MachineStarter) {
+        return Ok(());
+    }
+    Err(ControlError::Invalid(format!(
+        "update rho on {} to start sessions there from outside a session",
+        machine.name
+    )))
 }
 
 /// The model `wanted` names among `offered`, the models the session's

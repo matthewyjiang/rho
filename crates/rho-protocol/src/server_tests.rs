@@ -3124,6 +3124,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         workspace: "/work".into(),
         parent: None,
         parent_address: None,
+        started_by_machine: None,
         grant: None,
         grant_limit: None,
         session: None,

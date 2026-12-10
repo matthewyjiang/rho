@@ -126,7 +126,6 @@ pub(super) async fn prepare<'a>(
     let ambient = environment.current();
     let context = CallerContext::from_env(|name| ambient.read_os(name))
         .map_err(|error| ToolError::new(ToolErrorKind::Execution, format!("{error:#}")))?;
-    let told = peers.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let caller = Caller {
         told: peers,
         ..Caller::session(
@@ -136,6 +135,9 @@ pub(super) async fn prepare<'a>(
             max_session_depth,
         )
     };
+    #[cfg(debug_assertions)]
+    let caller = as_outside_agent(caller);
+    let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let Call { action, arguments } = call;
     let core = core(agent_concurrency);
     let checked = core
@@ -194,6 +196,39 @@ pub(super) async fn prepare<'a>(
             })
         },
     ))
+}
+
+/// What a debug build's daemon takes as the holder of every `sessions` tool
+/// call, in place of the calling session: the MCP server token of this
+/// name, held by an outside agent with no session, as a call of
+/// `rho mcp serve` through the daemon is. Set only by the mesh tests, which
+/// so start sessions on another machine as an outside agent does, and
+/// which cannot name this constant. The caller keeps the session's scope,
+/// which reaches any folder: a token's own reaches only its folders, which
+/// no other machine takes (`session_control::router`), until a token names
+/// the machines it reaches.
+//
+// Goes once `rho mcp serve` runs session control in the daemon: the mesh
+// tests then call as a token through it.
+#[cfg(debug_assertions)]
+const OUTSIDE_AGENT_VARIABLE: &str = "RHO_TEST_SESSIONS_TOOL_TOKEN";
+
+/// `caller`, or in a debug build where [`OUTSIDE_AGENT_VARIABLE`] names a
+/// token, that token's outside agent with `caller`'s scope and no session.
+#[cfg(debug_assertions)]
+fn as_outside_agent(caller: Caller) -> Caller {
+    let Ok(token) = std::env::var(OUTSIDE_AGENT_VARIABLE) else {
+        return caller;
+    };
+    Caller {
+        grant: crate::app::session_control::Grant {
+            holder: crate::app::session_control::Holder::Token(token),
+            ..caller.grant
+        },
+        session: None,
+        told: None,
+        ..caller
+    }
 }
 
 /// Adds the core's actions to the history `schema`, with each action's

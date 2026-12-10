@@ -390,7 +390,9 @@ impl SessionControl {
         match reached.sender(caller) {
             Sender::Here(from) => query.from = from,
             Sender::There(from) => query = query.sent_from(from),
-            Sender::Nobody => {}
+            // The other machine takes it as this machine's: it names no
+            // session there to tell of the turn.
+            Sender::Machine { .. } | Sender::Nobody => {}
         }
         let steered = reached
             .request::<SessionSteerQueried>(&query)
@@ -556,7 +558,9 @@ impl SessionControl {
         match reached.sender(caller) {
             Sender::Here(from) => query.from = from,
             Sender::There(from) => query = query.sent_from(from),
-            Sender::Nobody => {}
+            // The other machine takes it as this machine's: it names no
+            // session there to tell of the turn.
+            Sender::Machine { .. } | Sender::Nobody => {}
         }
         // Unbounded but by the link: a prompt may reopen its session first,
         // which may wait on its MCP servers, and a turn the far machine

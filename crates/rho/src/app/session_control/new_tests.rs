@@ -37,3 +37,34 @@ fn a_model_is_chosen_by_provider_and_id() {
         ]
     );
 }
+
+// Covers: an outside agent's `new` on another machine names this machine
+// as the session's starter only to a machine whose rho takes such a
+// starter; one before that is refused as needing an update, rather than
+// open a session started by nobody there.
+// Owner: session-control new (the machine-starter feature gate).
+#[test]
+fn a_machine_starts_sessions_only_where_rho_takes_a_machine_starter() {
+    let workstation = DaemonIdentity::new(
+        DaemonId::new("6ba7b810-9dad-11d1-80b4-00c04fd430c8").unwrap(),
+        "workstation",
+    );
+    let started = |features: &[DaemonFeature]| {
+        takes_machine_starters(&workstation, &features.iter().copied().collect())
+            .map_err(|error| error.to_string())
+    };
+
+    assert_eq!(
+        [
+            started(&[DaemonFeature::Mesh, DaemonFeature::MachineStarter]),
+            started(&[DaemonFeature::Mesh]),
+        ],
+        [
+            Ok(()),
+            Err(
+                "update rho on workstation to start sessions there from outside a session"
+                    .to_owned()
+            ),
+        ]
+    );
+}
