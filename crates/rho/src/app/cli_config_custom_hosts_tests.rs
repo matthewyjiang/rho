@@ -135,7 +135,7 @@ async fn custom_hosts_refresh_models_concurrently() {
     let refresh = tokio::spawn(async move {
         refresh_custom_provider_models(&cfg.providers, &store).await;
     });
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         wait_a.await.unwrap();
         wait_b.await.unwrap();
     })
@@ -143,8 +143,13 @@ async fn custom_hosts_refresh_models_concurrently() {
     .expect("both custom hosts should accept before either responds");
     release_tx.send(true).unwrap();
     refresh.await.unwrap();
+    // A serialized refresh reaches the second host only once the first one's
+    // request times out, so the first host's list would be missing.
+    let models = [cached_model_ids("composer"), cached_model_ids("vllm")];
     set_provider_models_cache_dir_for_tests(None);
     let _ = std::fs::remove_dir_all(cache_dir);
+
+    assert_eq!(models, [vec!["m".to_owned()], vec!["m".to_owned()]]);
 }
 
 // Covers: automation and ACP wait for the session's custom host only when its

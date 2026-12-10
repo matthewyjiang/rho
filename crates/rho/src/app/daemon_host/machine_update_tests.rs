@@ -582,6 +582,7 @@ async fn the_daemon_moves_once_the_asking_connection_leaves() {
     driving.send(Step::End(Ok(installed(Lands::AtItsPath))));
     // Time is paused: this returns once the update's task waits on
     // nothing but time, a second into the grace.
+    // timing-ok: paused clock
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     assert_eq!(driving.updates.follow(), Follow::RestartNow);
@@ -599,8 +600,10 @@ async fn an_unasked_result_settles_after_the_grace() {
     let progress = start(&driving.updates, &asking, UpdateRestart::Now);
     driving.send(Step::End(Ok(installed(Lands::AtItsPath))));
 
+    // timing-ok: paused clock
     tokio::time::sleep(UNASKED_RESULT_GRACE - Duration::from_secs(1)).await;
     let within = driving.updates.follow();
+    // timing-ok: paused clock
     tokio::time::sleep(Duration::from_secs(2)).await;
     let after = driving.updates.follow();
     let late = driving

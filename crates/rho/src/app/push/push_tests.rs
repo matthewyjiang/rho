@@ -310,13 +310,24 @@ async fn a_waiting_spell_sends_one_sealed_push() {
 // push off nothing is scheduled; push turned off during the grace period
 // sends nothing; and push turned off and on again sends the next spell's
 // push, as nothing about earlier spells is kept to go stale.
-// Owner: push (fake HTTP/2 APNs). On the real clock: the fake APNs takes
-// real TCP connections, which a paused clock would time out before.
+// Owner: push (fake HTTP/2 APNs). Each grace ends when the test opens its
+// gate, after the change it makes within the grace.
 #[tokio::test]
 async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
+    // A grace that lasts until the returned sender fires or drops.
+    fn gated_grace() -> (
+        tokio::sync::oneshot::Sender<()>,
+        impl std::future::Future<Output = Duration> + Send + 'static,
+    ) {
+        let (open, gate) = tokio::sync::oneshot::channel();
+        (open, async move {
+            let _ = gate.await;
+            Duration::ZERO
+        })
+    }
     let mut apns = FakeApns::start(Vec::new()).await;
     let push = push_to(&apns);
-    let (context, grace) = (MemoryContext::new(), Duration::from_millis(50));
+    let context = MemoryContext::new();
     let session = SessionId::new("sess-1");
     let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let still_waiting = {
@@ -324,22 +335,25 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
         move || !answered.load(std::sync::atomic::Ordering::SeqCst)
     };
     let context: Arc<dyn PushContext> = context;
+    let (end_grace, grace) = gated_grace();
     let waiting = push.schedule(
         due(&session, &approval(1)),
         context.clone(),
-        std::future::ready(grace),
+        grace,
         still_waiting,
         title,
     );
     answered.store(true, std::sync::atomic::Ordering::SeqCst);
     // The push wakes after the grace period, finds the request answered,
     // and ends without sending.
+    end_grace.send(()).unwrap();
     waiting.expect("push is on").await.unwrap();
 
+    let (end_grace, grace) = gated_grace();
     let turned_off = push.schedule(
         due(&session, &approval(2)),
         context.clone(),
-        std::future::ready(grace),
+        grace,
         || true,
         title,
     );
@@ -349,11 +363,12 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
         .schedule(
             due(&session, &approval(3)),
             context.clone(),
-            std::future::ready(grace),
+            std::future::ready(Duration::ZERO),
             || true,
             title
         )
         .is_none());
+    end_grace.send(()).unwrap();
     turned_off.expect("scheduled while on").await.unwrap();
     apns.nothing_more();
 
@@ -361,7 +376,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let back_on = push.schedule(
         due(&session, &approval(4)),
         context,
-        std::future::ready(grace),
+        std::future::ready(Duration::ZERO),
         || true,
         title,
     );

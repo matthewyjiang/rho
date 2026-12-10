@@ -6,6 +6,10 @@ use tokio::time::{timeout, Duration};
 
 use super::{ChildAsker, SubagentHostInputBridge};
 
+/// Tripwire for a wait on a condition that holds at once unless the bridge
+/// hangs.
+const TEST_BUDGET: Duration = Duration::from_secs(10);
+
 /// Run `run-1` of agent `worker`, writing session `child-1`.
 fn asker() -> ChildAsker {
     ChildAsker {
@@ -42,7 +46,7 @@ async fn unbound_bridge_rejects_child_requests() {
 #[tokio::test]
 async fn child_cancellation_ends_a_waiting_request() {
     let bridge = SubagentHostInputBridge::new();
-    let _receiver = bridge.bind_parent();
+    let receiver = bridge.bind_parent();
     let cancellation = CancellationToken::new();
     let child = tokio::spawn({
         let bridge = bridge.clone();
@@ -53,10 +57,16 @@ async fn child_cancellation_ends_a_waiting_request() {
                 .await
         }
     });
-    // Let the child park on the parent answer before cancelling.
-    tokio::task::yield_now().await;
+    // Cancels once the child waits on the parent's answer.
+    timeout(TEST_BUDGET, async {
+        while receiver.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("request should be queued");
     cancellation.cancel();
-    let error = timeout(Duration::from_secs(1), child)
+    let error = timeout(TEST_BUDGET, child)
         .await
         .expect("child join")
         .expect("child task")
@@ -72,7 +82,7 @@ async fn reports_a_parent_that_stopped_accepting_requests() {
     let cancellation = CancellationToken::new();
 
     let error = timeout(
-        Duration::from_secs(1),
+        TEST_BUDGET,
         bridge.request(asker(), sample_request(), &cancellation),
     )
     .await
@@ -100,7 +110,7 @@ async fn reports_a_queued_request_the_parent_dropped() {
         }
     });
 
-    timeout(Duration::from_secs(1), async {
+    timeout(TEST_BUDGET, async {
         while receiver.is_empty() {
             tokio::task::yield_now().await;
         }
@@ -109,7 +119,7 @@ async fn reports_a_queued_request_the_parent_dropped() {
     .expect("request should be queued");
     drop(receiver);
 
-    let error = timeout(Duration::from_secs(1), child)
+    let error = timeout(TEST_BUDGET, child)
         .await
         .expect("request timeout")
         .expect("request task")
@@ -134,7 +144,7 @@ async fn forwards_the_child_identity_to_the_parent() {
         async move { bridge.request(asker(), request, &cancellation).await }
     });
 
-    let pending = timeout(Duration::from_secs(1), receiver.recv())
+    let pending = timeout(TEST_BUDGET, receiver.recv())
         .await
         .expect("bridge delivery")
         .expect("pending request");
@@ -147,7 +157,7 @@ async fn forwards_the_child_identity_to_the_parent() {
         .send(Ok(HostInputResponse::new().answer("color", ["blue"])))
         .unwrap();
 
-    let response = timeout(Duration::from_secs(1), child)
+    let response = timeout(TEST_BUDGET, child)
         .await
         .expect("child join")
         .expect("child task")

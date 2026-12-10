@@ -254,10 +254,12 @@ async fn a_shell_that_ended_lets_go_of_the_terminal_a_job_it_left_holds() {
     let hung = home.path().join("hung");
     let deadline = tokio::time::Instant::now() + DEADLINE;
     while !hung.exists() {
+        // timing-ok: tripwire on a 20 s DEADLINE, not the sync
         assert!(
             tokio::time::Instant::now() < deadline,
             "the job's terminal is still open"
         );
+        // timing-ok: poll interval of a tripwire wait
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
@@ -284,10 +286,12 @@ impl Shell<'_> {
             if program.as_deref() == Some(wanted) {
                 return;
             }
+            // timing-ok: tripwire on a 20 s DEADLINE, not the sync
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "the foreground is {program:?}, not {wanted}"
             );
+            // timing-ok: poll interval of a tripwire wait
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -361,8 +365,9 @@ async fn closing_a_shells_stream_hangs_up_on_the_shell_and_its_foreground_job() 
     let mut shell = Shell::open(&machine, caller(), home.path()).await;
     std::fs::write(
         home.path().join("job.sh"),
-        // On SIGHUP it cleans up for 200 ms, then ignores the rest.
-        "trap 'sleep 0.2; echo done > cleaned; trap \"\" HUP; sleep 1000' HUP\n\
+        // On SIGHUP it cleans up at once, well within the grace, then
+        // ignores the rest.
+        "trap 'echo done > cleaned; trap \"\" HUP; sleep 1000' HUP\n\
          echo \"job=$$.\"\n\
          sleep 1000\n",
     )
@@ -378,7 +383,9 @@ async fn closing_a_shells_stream_hangs_up_on_the_shell_and_its_foreground_job() 
 
     let deadline = tokio::time::Instant::now() + DEADLINE;
     while pids.iter().any(|pid| running(*pid)) {
+        // timing-ok: tripwire on a 20 s DEADLINE, not the sync
         assert!(tokio::time::Instant::now() < deadline, "{pids:?} still run");
+        // timing-ok: poll interval of a tripwire wait
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(

@@ -394,6 +394,7 @@ async fn closing_a_clone_stream_kills_git_and_removes_the_clone() {
     let clone = Path::new(started.path.as_str());
     let removed = tokio::time::timeout(WAIT, async {
         while clone.exists() {
+            // timing-ok: poll interval of a WAIT tripwire
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

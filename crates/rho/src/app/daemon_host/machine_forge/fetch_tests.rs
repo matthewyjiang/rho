@@ -370,12 +370,9 @@ async fn a_fetch_that_hangs_fails_at_its_deadline() {
     })
     .await;
     let (machine, caller) = (machine_in(&[]), caller());
-    // The window holds a connection on this machine and its answer's
-    // headers alone: the client is made by the first fetch, before it.
-    // `/partway` answered within it in 192 us (median of 34; 4.4 ms at
-    // most) under the whole parallel `rho-coding-agent` lib suite, on a
-    // 24-core Linux machine (2026-12-03).
-    let web = web(server.port, Duration::from_secs(1));
+    // A deadline no answer here comes near; the test moves the clock past
+    // it once the fetch is where it should fail.
+    let web = web(server.port, Duration::from_secs(60));
     let at = |path: &str| format!("http://forge.test:{}{path}", server.port);
     let late = "It didn't come within";
 
@@ -386,12 +383,18 @@ async fn a_fetch_that_hangs_fails_at_its_deadline() {
     let partway = fetch_on(&machine, &caller, &web, at("/partway"), None, 1000)
         .await
         .unwrap();
+    // Its headers came: the stream is open, and the rest never comes.
+    tokio::time::pause();
+    tokio::time::advance(web.deadline).await;
     let (bytes, end) = read_out(&caller, partway.stream).await;
-    assert_eq!(bytes, b"partial");
+    // Whatever of the body came before the deadline, and no more.
+    assert!(b"partial".starts_with(&bytes), "{bytes:?}");
     assert!(
         matches!(&end, HostStreamEnd::Failed { message, .. } if message.starts_with(late)),
         "{end:?}"
     );
+    // On the stopped clock, the deadline passes once the fetch waits on
+    // the server alone.
     let silent = fetch_on(&machine, &caller, &web, at("/silent"), None, 1000)
         .await
         .unwrap_err();

@@ -596,6 +596,9 @@ async fn a_held_question_that_comes_back_to_the_person_pushes_after_the_grace() 
     let starter_id = session_to_wire(fixture.starter.id.clone());
     assert_eq!(listed_holders(&child), vec![(Some(starter_id), false)]);
     fixture.inbox().take();
+    // From here the grace runs on a stopped clock: the push lands at the
+    // grace exactly, whatever the machine's load.
+    tokio::time::pause();
     let returned_at = tokio::time::Instant::now();
     fixture
         .starter
@@ -605,6 +608,7 @@ async fn a_held_question_that_comes_back_to_the_person_pushes_after_the_grace() 
     timeout(TEST_BUDGET, recording.notify.notified())
         .await
         .expect("the returned question is pushed");
+    // timing-ok: the clock is paused, so this reads the grace the push waited
     assert!(
         returned_at.elapsed() >= grace,
         "pushed before the grace period"

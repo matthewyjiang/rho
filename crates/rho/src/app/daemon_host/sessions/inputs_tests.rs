@@ -906,6 +906,7 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
         .expiry
         .duration()
         .expect("questions expire by default");
+    // timing-ok: paused clock
     tokio::time::sleep(timeout + Duration::from_secs(1)).await;
 
     assert_eq!(
