@@ -28,8 +28,8 @@ pub(crate) struct Published {
     /// The commit checked out, in full.
     pub(crate) commit: String,
     /// Where the upstream's remote is, as `github.com/owner/name`, with no
-    /// scheme or user; `None` when git names no remote URL rho can read.
-    pub(crate) repository: Option<String>,
+    /// scheme or user.
+    pub(crate) repository: String,
 }
 
 /// Why a checkout's work is not all published.
@@ -39,13 +39,18 @@ pub(crate) enum Unpublished {
     Detached,
     /// Changes nobody committed, untracked files included.
     Changes { branch: String },
+    /// The branch tracks a local branch, or a remote that names no
+    /// repository on a host, such as a local path.
+    Unreachable { branch: String, upstream: String },
     /// The branch tracks no upstream, or one git has no commit of.
     NoUpstream { branch: String },
-    /// The branch has `commits` its upstream lacks.
+    /// The branch has `commits` its upstream lacks, and lacks `behind` of
+    /// the upstream's.
     Ahead {
         branch: String,
         upstream: String,
         commits: u64,
+        behind: u64,
     },
 }
 
@@ -66,9 +71,11 @@ pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<
         command
     };
     // One read for the branch, its upstream, how far apart they are, and
-    // every change, untracked files included.
+    // every change, untracked files included. With no optional locks, so
+    // it never holds `index.lock` against a person's own git.
     let status = output_within(
         &mut git(&[
+            "--no-optional-locks",
             "status",
             "--porcelain=v2",
             "--branch",
@@ -81,8 +88,8 @@ pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<
     if !status.status.success() {
         return Err(super::git_failure(&status.stderr, status.status));
     }
-    let published = match classify(&String::from_utf8_lossy(&status.stdout)) {
-        Ok(published) => published,
+    let tracked = match classify(&String::from_utf8_lossy(&status.stdout))? {
+        Ok(tracked) => tracked,
         Err(unpublished) => return Ok(Checkout::Unpublished(unpublished)),
     };
     // The URL of the remote the branch tracks, as git would fetch it,
@@ -92,15 +99,36 @@ pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<
         .ok()
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
-    Ok(Checkout::Published(Published {
-        repository: url.as_deref().and_then(repository),
-        ..published
-    }))
+    // A local branch's upstream (`.`) or a local path names none, and
+    // whoever reads the checkout elsewhere can fetch neither.
+    let Tracked {
+        branch,
+        upstream,
+        commit,
+    } = tracked;
+    Ok(match url.as_deref().and_then(repository) {
+        Some(repository) => Checkout::Published(Published {
+            branch,
+            upstream,
+            commit,
+            repository,
+        }),
+        None => Checkout::Unpublished(Unpublished::Unreachable { branch, upstream }),
+    })
+}
+
+/// A clean checkout whose branch's commits are all on its upstream, as
+/// git status says, before its remote is read.
+struct Tracked {
+    branch: String,
+    upstream: String,
+    commit: String,
 }
 
 /// What `git status --porcelain=v2 --branch` says of a checkout: its
-/// branch published, with no repository yet, or why not.
-fn classify(status: &str) -> Result<Published, Unpublished> {
+/// branch all on its upstream, or why not; output it cannot read is an
+/// error, never taken as published.
+fn classify(status: &str) -> Result<Result<Tracked, Unpublished>, String> {
     let mut commit = None;
     let mut branch = None;
     let mut upstream = None;
@@ -118,59 +146,57 @@ fn classify(status: &str) -> Result<Published, Unpublished> {
             None => changed |= !line.is_empty(),
         }
     }
+    let unreadable = || format!("git status said what rho can't read:\n{status}");
     let branch = match branch {
-        Some(branch) if branch != "(detached)" => branch.to_owned(),
-        _ => return Err(Unpublished::Detached),
+        None => return Err(unreadable()),
+        Some("(detached)") => return Ok(Err(Unpublished::Detached)),
+        Some(branch) => branch.to_owned(),
     };
     if changed {
-        return Err(Unpublished::Changes { branch });
+        return Ok(Err(Unpublished::Changes { branch }));
     }
     // Git shows no `branch.ab` for an upstream it has no commit of, as one
     // never pushed or since deleted.
     let (Some(upstream), Some(apart)) = (upstream, apart) else {
-        return Err(Unpublished::NoUpstream { branch });
+        return Ok(Err(Unpublished::NoUpstream { branch }));
     };
-    let ahead = apart
-        .split_whitespace()
-        .find_map(|count| count.strip_prefix('+'))
-        .and_then(|count| count.parse::<u64>().ok())
-        .unwrap_or(0);
+    // `+<ahead> -<behind>`; behind alone is fine, as the commit is there.
+    let (ahead, behind) = apart
+        .split_once(' ')
+        .and_then(|(ahead, behind)| {
+            let ahead = ahead.strip_prefix('+')?.parse::<u64>().ok()?;
+            let behind = behind.strip_prefix('-')?.parse::<u64>().ok()?;
+            Some((ahead, behind))
+        })
+        .ok_or_else(unreadable)?;
     if ahead > 0 {
-        return Err(Unpublished::Ahead {
+        return Ok(Err(Unpublished::Ahead {
             branch,
             upstream: upstream.to_owned(),
             commits: ahead,
-        });
+            behind,
+        }));
     }
-    Ok(Published {
+    let commit = commit
+        .filter(|commit| commit.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(unreadable)?;
+    Ok(Ok(Tracked {
         branch,
         upstream: upstream.to_owned(),
-        commit: commit.unwrap_or_default().to_owned(),
-        repository: None,
-    })
+        commit: commit.to_owned(),
+    }))
 }
 
-/// Where a remote `url` is, as `host/path` less a `.git` suffix: never
-/// its scheme, port, user or password, which may hold a token. `None` for
-/// a local path, or a URL that names no host.
+/// Where a remote `url` is, as `host/owner/name`; `None` for a local
+/// path, or a URL that names no repository on a host.
 fn repository(url: &str) -> Option<String> {
-    let (host, path) = match url::Url::parse(url) {
-        Ok(parsed) if parsed.scheme() == "file" => return None,
-        Ok(parsed) => (parsed.host_str()?.to_owned(), parsed.path().to_owned()),
-        // scp's `[user@]host:path`, which has no password.
-        Err(_) if !url.contains("://") => {
-            let (authority, path) = url.split_once(':')?;
-            let host = authority.rsplit('@').next()?;
-            if host.is_empty() || host.contains('/') {
-                return None;
-            }
-            (host.to_owned(), path.to_owned())
-        }
-        Err(_) => return None,
-    };
-    let path = path.trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    Some(format!("{host}/{path}"))
+    let location = super::remote::location(url)?;
+    // A forge names a repository by owner and name at least, as a Windows
+    // path (`C:\repo`), which reads as host `c`, does not.
+    location
+        .path
+        .contains('/')
+        .then(|| format!("{}/{}", location.host, location.path))
 }
 
 #[cfg(test)]

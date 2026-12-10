@@ -744,11 +744,7 @@ impl AcpTurns {
             overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
             if let Some(summary) = handoff_summary {
-                let preamble = &mut launch.overrides_mut().preamble;
-                *preamble = Some(match preamble.take() {
-                    Some(instructions) => format!("{instructions}\n\n{summary}"),
-                    None => summary,
-                });
+                launch.overrides_mut().append_preamble(summary);
             }
             mailbox.install(&mut launch);
             launch.run().await.map(|()| unkept)

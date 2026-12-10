@@ -1,43 +1,17 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{read, repository, Checkout, Published, Unpublished};
-
-/// Runs `git args` in `dir`, isolated from the caller's repository, and
-/// returns its trimmed stdout.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    let output = command
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=rho",
-            "-c",
-            "user.email=rho@example.com",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+use crate::git::test_git::git;
 
 // Covers: a checkout reads as published only while its tree is clean and
-// its branch's commits are all on the upstream it tracks; untracked files,
-// a commit not pushed, a branch with no upstream, and a detached HEAD each
-// say why not, and a folder no repository holds says so rather than fail.
+// its branch's commits are all on an upstream another machine can fetch;
+// untracked files, a commit not pushed (and a branch that also lacks its
+// upstream's), a branch with no upstream, one that tracks a local branch,
+// and a detached HEAD each say why not, and a folder no repository holds
+// says so rather than fail.
 // Owner: git published reads.
 #[tokio::test]
 async fn a_checkout_is_published_only_when_clean_and_pushed() {
@@ -56,22 +30,43 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
         ],
     );
     git(home.path(), &["clone", "--quiet", "remote.git", "work"]);
+    // Fetched from a forge, pushed to the bare repository beside it.
+    let pushed_to = home.path().join("remote.git");
+    let origin = "https://user:token@Example.com/owner/name.git";
+    git(&work, &["remote", "set-url", "origin", origin]);
+    git(
+        &work,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            &pushed_to.display().to_string(),
+        ],
+    );
     std::fs::write(work.join("a.txt"), "a").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "--quiet", "-m", "a"]);
     git(&work, &["push", "--quiet", "-u", "origin", "main"]);
-    let environment = rho_protocol::ClientEnvironment::of_this_process();
+    let environment: rho_protocol::ClientEnvironment =
+        rho_protocol::ClientEnvironment::of_this_process()
+            .into_iter()
+            .chain([
+                ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
+                ("GIT_CONFIG_SYSTEM".to_owned(), "/dev/null".to_owned()),
+            ])
+            .collect();
     let read = |dir: &Path| {
         let dir = dir.to_path_buf();
         let environment = environment.clone();
         async move { read(&dir, &environment).await.unwrap() }
     };
-    let published = |commit: String| {
-        Checkout::Published(Published {
+    let ahead = |behind| {
+        Checkout::Unpublished(Unpublished::Ahead {
             branch: "main".into(),
             upstream: "origin/main".into(),
-            commit,
-            repository: None,
+            commits: 1,
+            behind,
         })
     };
 
@@ -83,7 +78,19 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
     std::fs::write(work.join("a.txt"), "b").unwrap();
     git(&work, &["commit", "--quiet", "-am", "b"]);
     seen.push(read(&work).await);
+    // The upstream moves on with a commit of its own.
+    let theirs = git(
+        &work,
+        &["commit-tree", "HEAD~1^{tree}", "-p", "HEAD~1", "-m", "c"],
+    );
+    git(&work, &["update-ref", "refs/remotes/origin/main", &theirs]);
+    seen.push(read(&work).await);
     git(&work, &["switch", "--quiet", "-c", "topic"]);
+    seen.push(read(&work).await);
+    git(
+        &work,
+        &["switch", "--quiet", "--track", "-c", "feature", "main"],
+    );
     seen.push(read(&work).await);
     git(&work, &["switch", "--quiet", "--detach"]);
     seen.push(read(&work).await);
@@ -92,17 +99,23 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
         seen,
         vec![
             Checkout::NotARepository,
-            published(pushed),
+            Checkout::Published(Published {
+                branch: "main".into(),
+                upstream: "origin/main".into(),
+                commit: pushed,
+                repository: "example.com/owner/name".into(),
+            }),
             Checkout::Unpublished(Unpublished::Changes {
                 branch: "main".into()
             }),
-            Checkout::Unpublished(Unpublished::Ahead {
-                branch: "main".into(),
-                upstream: "origin/main".into(),
-                commits: 1,
-            }),
+            ahead(0),
+            ahead(1),
             Checkout::Unpublished(Unpublished::NoUpstream {
                 branch: "topic".into()
+            }),
+            Checkout::Unpublished(Unpublished::Unreachable {
+                branch: "feature".into(),
+                upstream: "main".into(),
             }),
             Checkout::Unpublished(Unpublished::Detached),
         ]
@@ -110,8 +123,8 @@ async fn a_checkout_is_published_only_when_clean_and_pushed() {
 }
 
 // Covers: a remote's URL names where its repository is without the
-// scheme, port, user or password it may carry, and a local path names
-// none.
+// scheme, port, user or password it may carry, and a local path, or a
+// local branch's `.`, names none.
 // Owner: git published reads.
 #[test]
 fn a_remote_names_its_repository_without_credentials() {
@@ -133,6 +146,8 @@ fn a_remote_names_its_repository_without_credentials() {
             Some("gitlab.example.com/group/sub/name"),
         ),
         ("/home/me/remote.git", None),
+        (".", None),
+        ("C:\\repo", None),
         ("file:///home/me/remote.git", None),
     ] {
         assert_eq!(repository(url).as_deref(), expected, "{url}");

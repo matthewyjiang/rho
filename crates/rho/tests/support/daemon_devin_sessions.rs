@@ -7,16 +7,15 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{RuntimeList, SessionConfigure, SessionNewQueried, SessionPrompt},
-    AgentRuntime, Client, ClientEnvironment, ClientError, ContentBlock, ErrorCode, JobState,
-    ModelRef, PromptAuthor, RuntimeListParams, RuntimeModels, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, SessionNewQuery,
-    SessionPromptParams, SessionSetup, TurnOutcome,
+    methods::{RuntimeList, SessionConfigure, SessionNewQueried},
+    AgentRuntime, Client, ClientEnvironment, ClientError, ErrorCode, JobState, ModelRef,
+    RuntimeListParams, RuntimeModels, SessionChange, SessionConfigureParams, SessionEvent,
+    SessionId, SessionNewParams, SessionNewQuery, SessionSetup, TurnOutcome,
 };
 
 use super::{
     acp_sessions::{journaled, prompt, Part},
-    git_repo::git,
+    git_repo::{git, init_repo},
     sessions::{settled_job, Follower, Sandbox},
 };
 
@@ -201,7 +200,7 @@ async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lac
                 .map(|text| {
                     (
                         text.starts_with("<rho_instructions>\n"),
-                        text.contains("<rho_workspace>\nThe person's workspace is in no git repository"),
+                        text.contains("<rho_run>\n"),
                     )
                 })
                 .collect::<Vec<_>>(),
@@ -318,36 +317,43 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
         ],
     );
     let workspace = &sandbox.workspace;
-    git(workspace, &["init", "--quiet", "--initial-branch=main"]);
-    git(workspace, &["remote", "add", "origin", "../remote.git"]);
-    std::fs::write(workspace.join("a.txt"), "a").unwrap();
-    git(workspace, &["add", "-A"]);
-    git(workspace, &["commit", "--quiet", "-m", "a"]);
+    init_repo(workspace);
+    // Fetched from a forge Devin can reach, pushed to the bare repository
+    // beside the workspace.
+    let origin = "https://example.com/owner/name.git";
+    git(workspace, &["remote", "add", "origin", origin]);
+    let pushed_to = parent.join("remote.git").display().to_string();
+    git(
+        workspace,
+        &["remote", "set-url", "--push", "origin", &pushed_to],
+    );
     git(workspace, &["push", "--quiet", "-u", "origin", "main"]);
-    std::fs::write(workspace.join("a.txt"), "b").unwrap();
+    std::fs::write(workspace.join("shared.txt"), "b").unwrap();
     git(workspace, &["commit", "--quiet", "-am", "b"]);
     let client = sandbox.start_daemon("tool-call").await;
     let session = open_on_devin(&sandbox, &client, &environment)
         .await
         .expect("the session opens");
 
-    let refused = client
-        .request::<SessionPrompt>(&SessionPromptParams {
-            author: PromptAuthor::Person,
-            session: session.clone(),
-            content: vec![ContentBlock::Text {
-                text: "Unpushed.".into(),
-            }],
-            timeout_ms: None,
-            environment: environment.clone(),
-            idempotency_key: None,
-            grant: None,
-        })
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    prompt(&client, &session, "Unpushed.", &environment).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let refused = follower
+        .leave()
         .await
-        .map(|_| ())
-        .map_err(|error| match error {
-            ClientError::Rpc { error, .. } => (error.error_code(), error.message),
-            error => panic!("the prompt failed outside the protocol: {error}"),
+        .into_iter()
+        .rev()
+        .find_map(|(_, event)| match event {
+            SessionEvent::TurnEnded {
+                outcome: TurnOutcome::Failed { error },
+                ..
+            } => Some(error.message),
+            _ => None,
         });
     let devin_started = journal(&sandbox).exists();
     git(workspace, &["push", "--quiet"]);
@@ -363,15 +369,18 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
             ran,
             prompts
                 .iter()
-                .map(|text| text.contains(&format!("pushed to `origin/main` at commit {pushed}.")))
+                .map(|text| {
+                    text.contains("<rho_run>\n")
+                        && text.contains("example.com/owner/name")
+                        && text.contains(&pushed)
+                })
                 .collect::<Vec<_>>(),
         ),
         (
-            Err((
-                Some(ErrorCode::TurnEnded),
+            Some(
                 "devin works on its own cloud VM, which sees only what is pushed: `main` has 1 commit `origin/main` lacks; push `main` first"
                     .to_owned()
-            )),
+            ),
             false,
             JobState::Completed,
             vec![true],

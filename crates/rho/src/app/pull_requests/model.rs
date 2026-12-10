@@ -23,39 +23,19 @@ impl RepoId {
     /// `ssh://git@host:22/owner/name.git`, or `git@host:owner/name.git`.
     /// `None` for a local path or a URL without an owner.
     pub(crate) fn from_url(url: &str) -> Option<Self> {
-        let url = url.trim().trim_end_matches('/');
-        let url = url.strip_suffix(".git").unwrap_or(url);
-        // `scheme://[user@]host[:port]/path`, or scp's `[user@]host:path`.
-        let (host, path) = if let Some((_, rest)) = url.split_once("://") {
-            let (authority, path) = rest.split_once('/')?;
-            let host = without_user(authority);
-            (host.split_once(':').map_or(host, |(host, _)| host), path)
-        } else {
-            let (authority, path) = url.split_once(':')?;
-            if authority.contains('/') {
-                return None;
-            }
-            (without_user(authority), path)
-        };
-        let mut segments = path.rsplit('/').filter(|segment| !segment.is_empty());
+        let location = crate::git::remote::location(url)?;
+        let mut segments = location
+            .path
+            .rsplit('/')
+            .filter(|segment| !segment.is_empty());
         let name = segments.next()?;
         let owner = segments.next()?;
-        if host.is_empty() {
-            return None;
-        }
         Some(Self {
-            host: host.to_ascii_lowercase(),
             owner: owner.to_owned(),
             name: name.to_owned(),
+            host: location.host,
         })
     }
-}
-
-/// `host` from a URL's `[user@]host`.
-fn without_user(authority: &str) -> &str {
-    authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host)
 }
 
 /// A branch of a repository, which may have a pull request.
@@ -113,7 +93,7 @@ impl PrId {
             };
             let number = number(n.split(['#', '?']).next().unwrap_or(n)).ok_or(NOT_A_PR_URL)?;
             let repo = RepoId {
-                host: without_user(host).to_ascii_lowercase(),
+                host: crate::git::remote::without_user(host).to_ascii_lowercase(),
                 owner: owner.to_owned(),
                 name: name.to_owned(),
             };
