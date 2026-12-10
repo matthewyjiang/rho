@@ -12,8 +12,8 @@ harness crate, and `#[cfg(test)]` modules of other source files) and reports:
 
 Exempt a line with `// timing-ok: <one-line reason>` on it or just above it.
 
-Usage: python3 scripts/check_test_timing.py [PATH ...]
-With no paths it checks every tracked `*.rs` file.
+Usage, from the repo root: python3 scripts/check_test_timing.py [FILE_OR_DIR ...]
+With no paths it checks every tracked `*.rs` file; a path that does not exist fails.
 """
 
 from __future__ import annotations
@@ -240,13 +240,23 @@ def tracked_rust_files() -> list[str]:
     return output.split()
 
 
+def named_rust_files(arguments: list[str]) -> list[str]:
+    """Repo-relative `.rs` files under each named file or directory; a missing path is an error."""
+    files: list[str] = []
+    for argument in arguments:
+        target = Path(argument).resolve()
+        if not target.exists():
+            raise SystemExit(f"check_test_timing: no such file or directory: {argument}")
+        found = [target] if target.is_file() else sorted(target.rglob("*.rs"))
+        files.extend(file.relative_to(ROOT).as_posix() for file in found)
+    return files
+
+
 def main(argv: list[str]) -> int:
-    paths = argv or tracked_rust_files()
+    paths = named_rust_files(argv) if argv else tracked_rust_files()
     findings: list[Finding] = []
     for path in paths:
-        file = ROOT / path
-        if file.is_file():
-            findings.extend(check_text(path, file.read_text(encoding="utf-8")))
+        findings.extend(check_text(path, (ROOT / path).read_text(encoding="utf-8")))
     for finding in findings:
         print(finding.render())
     if findings:
