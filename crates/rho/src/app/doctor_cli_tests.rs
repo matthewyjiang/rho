@@ -100,6 +100,7 @@ fn json_document_carries_summary_and_sections() {
 async fn collect_probes_times_out_slow_tasks() {
     let fast = tokio::spawn(async { DoctorProbeOutcome::Rtk { available: true } });
     let slow = tokio::spawn(async {
+        // timing-ok: paused clock; the probe the deadline aborts
         tokio::time::sleep(Duration::from_secs(60)).await;
         DoctorProbeOutcome::Rtk { available: true }
     });

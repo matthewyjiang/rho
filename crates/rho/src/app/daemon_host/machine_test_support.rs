@@ -102,23 +102,42 @@ pub(super) fn repository(dir: &Path, files: &[(&str, &str)]) {
 
 /// Everything `stream` carries, and how it ended.
 pub(super) async fn read_out(caller: &Caller, stream: HostStreamId) -> (Vec<u8>, HostStreamEnd) {
+    read_out_from(caller, &stream, 0).await
+}
+
+/// What `stream` carries past `offset`, and how it ended.
+pub(super) async fn read_out_from(
+    caller: &Caller,
+    stream: &HostStreamId,
+    offset: usize,
+) -> (Vec<u8>, HostStreamEnd) {
     let mut bytes = Vec::new();
     loop {
-        let read = caller
-            .read_stream(HostStreamReadParams::new(
-                stream.clone(),
-                bytes.len() as u64,
-                NonZeroU32::new(1 << 20).unwrap(),
-            ))
-            .await
-            .unwrap();
-        bytes.extend(
-            base64::engine::general_purpose::STANDARD
-                .decode(read.data)
-                .unwrap(),
-        );
-        if let Some(end) = read.end {
+        let (chunk, end) = read_chunk(caller, stream, offset + bytes.len()).await;
+        bytes.extend(chunk);
+        if let Some(end) = end {
             return (bytes, end);
         }
     }
+}
+
+/// The next bytes `stream` carries from `offset`, and how it ended if it
+/// did.
+pub(super) async fn read_chunk(
+    caller: &Caller,
+    stream: &HostStreamId,
+    offset: usize,
+) -> (Vec<u8>, Option<HostStreamEnd>) {
+    let read = caller
+        .read_stream(HostStreamReadParams::new(
+            stream.clone(),
+            offset as u64,
+            NonZeroU32::new(1 << 20).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(read.data)
+        .unwrap();
+    (bytes, read.end)
 }

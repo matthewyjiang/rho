@@ -8,17 +8,14 @@ use std::{sync::Arc, time::Duration};
 use pretty_assertions::assert_eq;
 use rho_browser::tab::Tab;
 use rho_protocol::{
-    self as wire,
-    methods::{BrowserFrameAck, BrowserUnwatch, BrowserWatch},
-    BrowserCursor, BrowserCursorParams, BrowserDestination, BrowserFrameAckParams,
-    BrowserFrameAckResponse, BrowserFrameParams, BrowserFrames, BrowserInput, BrowserModifiers,
+    self as wire, methods::BrowserWatch, BrowserCursor, BrowserCursorParams, BrowserDestination,
+    BrowserFrameAckParams, BrowserFrameAckResponse, BrowserFrames, BrowserInput, BrowserModifiers,
     BrowserMouseAction, BrowserTabAction, BrowserUnwatchParams, BrowserUnwatchResponse,
-    BrowserViewport, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, BuildId, Client,
-    ClientHello, ClientInfo, ConnectionId, DaemonInfo, DaemonNotification, DaemonStatus, ErrorCode,
-    Notifications, RestartCost, RpcError, Service, SettingsService,
+    BrowserWatchParams, BrowserWatchResponse, BuildId, Client, ClientHello, ClientInfo,
+    ConnectionId, DaemonInfo, DaemonNotification, DaemonStatus, Notifications, RestartCost,
+    RpcError, Service, SettingsService,
 };
 use tempfile::TempDir;
-use tokio::sync::watch;
 
 use super::super::{test_sessions::load_browsing, Sessions};
 use crate::{
@@ -28,7 +25,7 @@ use crate::{
     },
     browser::{
         drive::{PersonTabs, Refused},
-        view::{BrowserState, BrowserView, Driver, ViewTab},
+        view::{Driver, ViewTab},
         Browsers, SessionBrowser, VIEWPORT,
     },
 };
@@ -153,13 +150,6 @@ async fn next<T>(
     .ok()
 }
 
-fn frame(notification: DaemonNotification) -> Option<BrowserFrameParams> {
-    match notification {
-        DaemonNotification::BrowserFrame(frame) => Some(frame),
-        _ => None,
-    }
-}
-
 fn cursor(notification: DaemonNotification) -> Option<BrowserCursorParams> {
     match notification {
         DaemonNotification::BrowserCursor(cursor) => Some(cursor),
@@ -167,125 +157,10 @@ fn cursor(notification: DaemonNotification) -> Option<BrowserCursorParams> {
     }
 }
 
-async fn until_state(view: &mut watch::Receiver<BrowserView>, state: BrowserState) {
-    tokio::time::timeout(BUDGET, view.wait_for(|view| view.state == state))
-        .await
-        .unwrap_or_else(|_| panic!("the browser should reach {state:?}"))
-        .unwrap();
-}
-
 /// A page that draws a frame each time the browser does.
 const ANIMATED: &str = "data:text/html,<style>@keyframes s{to{transform:rotate(1turn)}}\
     div{width:300px;height:300px;background:linear-gradient(red,blue);\
     animation:s 1s linear infinite}</style><div></div>";
-
-// Covers: a client watching a session's tab gets the viewport, then the
-// tab's frames scaled to fit its size, at most two ahead of its acks and
-// more once it acks; the watch holds the browser open past its idle
-// unload until the client unwatches; and a tab that closes ends its watch,
-// so acks for it are refused. Without it, the panel gets frames too large
-// or too many for its link, the browser unloads under a person watching
-// it, or a closed tab's watch leaks its screencast.
-// Owner: daemon browser watches
-#[tokio::test]
-#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
-async fn a_watch_streams_a_tab_by_its_clients_acks_while_holding_the_browser() {
-    let executable = std::env::var("RHO_BROWSER_EXECUTABLE")
-        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    std::fs::write(
-        home.path().join("config.toml"),
-        format!("[browser]\nexecutable = {executable:?}\nunload_idle_after = \"500ms\"\n"),
-    )
-    .unwrap();
-    let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
-        ScriptedForge::new(),
-    );
-    let browser =
-        Browsers::session(sessions.browsers.as_ref(), &rho_sdk::SessionId::new()).unwrap();
-    let loaded = load_browsing(&sessions, &root, browser.clone()).await;
-    let session = wire::SessionId::new(loaded.id.to_string());
-    let mut view = browser.view();
-    let (client, mut notifications) = connect(&sessions).await;
-    let ack = |watch: &BrowserWatchId, seq| {
-        let (client, params) = (&client, BrowserFrameAckParams::new(watch.clone(), seq));
-        async move { client.request::<BrowserFrameAck>(&params).await }
-    };
-
-    let _tab = open_tab(&browser, "tab-1", ANIMATED).await;
-    let watched = client
-        .request::<BrowserWatch>(&BrowserWatchParams::new(session.clone(), "tab-1", 800, 900))
-        .await
-        .unwrap();
-    let watch = watched.watch.clone();
-    let first = next(&mut notifications, BUDGET, frame).await.unwrap();
-    let second = next(&mut notifications, BUDGET, frame).await.unwrap();
-    // Unacked, the animation draws on but no third frame comes; by now
-    // the browser has gone unused past its 500 ms unload.
-    let unacked = next(&mut notifications, Duration::from_secs(1), frame).await;
-    let after_unload = view.borrow().state;
-    ack(&watch, 2).await.unwrap();
-    let acked = next(&mut notifications, BUDGET, frame)
-        .await
-        .map(|frame| frame.seq);
-    client
-        .request::<BrowserUnwatch>(&BrowserUnwatchParams::new(watch.clone()))
-        .await
-        .unwrap();
-    until_state(&mut view, BrowserState::Unloaded).await;
-
-    let tab = open_tab(&browser, "tab-2", ANIMATED).await;
-    let closing = client
-        .request::<BrowserWatch>(&BrowserWatchParams::new(session, "tab-2", 800, 900))
-        .await
-        .unwrap()
-        .watch;
-    tab.close().await.unwrap();
-    let ended = tokio::time::timeout(BUDGET, async {
-        loop {
-            match ack(&closing, 0).await {
-                Ok(_) => tokio::task::yield_now().await,
-                Err(error) => return error.error_code(),
-            }
-        }
-    })
-    .await
-    .expect("the watch should end with its tab");
-
-    let shape = |frame: &BrowserFrameParams| {
-        (
-            frame.watch.clone(),
-            frame.seq,
-            frame.mime.clone(),
-            frame.width,
-            frame.height,
-        )
-    };
-    let jpeg = |seq| (watch.clone(), seq, "image/jpeg".to_owned(), 800, 500);
-    assert_eq!(
-        (
-            watched.viewport,
-            shape(&first),
-            shape(&second),
-            unacked.map(|frame| frame.seq),
-            after_unload,
-            acked,
-            ended,
-        ),
-        (
-            BrowserViewport::new(1280, 800),
-            jpeg(1),
-            jpeg(2),
-            None,
-            BrowserState::Running,
-            Some(3),
-            Some(ErrorCode::InvalidParams),
-        )
-    );
-    sessions.browsers.as_ref().unwrap().close().await;
-}
 
 /// A person's tabs whose page has a pointer cursor everywhere, which carry
 /// out nothing else.

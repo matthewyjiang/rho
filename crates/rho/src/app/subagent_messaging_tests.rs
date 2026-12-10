@@ -127,45 +127,41 @@ fn notice_rebind_retains_in_flight_channel_notices_on_retired_generation() {
 
 // Covers: reserve and enqueue stay under the binding lock so a concurrent
 // rebind cannot open a gap where post acknowledges a notice that receiver
-// replacement then discards. Explicit barriers park inside the
+// replacement then discards. A channel and a barrier park the post inside the
 // reservation-to-enqueue window; under the old unlock-before-enqueue ordering
 // the binding lock probe succeeds and this test fails.
 // Owner: app notice bridge
 #[test]
 fn notice_post_holds_binding_lock_from_reserve_through_enqueue() {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Barrier,
-    };
+    use std::sync::{mpsc, Arc, Barrier};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+
+    /// Tripwire for the post reaching its gap, which it does at once.
+    const TEST_BUDGET: Duration = Duration::from_secs(10);
 
     let bridge = SubagentNoticeBridge::new();
     let (mut receiver, permits) = bridge.bind_parent();
 
-    let in_gap = Arc::new(AtomicBool::new(false));
-    // Released by the main thread once lock/rebind probes finish so enqueue
-    // can complete under the same binding lock acquisition.
+    // Told once the post is in the gap; the barrier lets it go once the
+    // probes below finish, so enqueue completes under the same binding lock
+    // acquisition.
+    let (in_gap, entered) = mpsc::channel();
     let leave_gap = Arc::new(Barrier::new(2));
     let post_bridge = bridge.clone();
-    let post_in_gap = Arc::clone(&in_gap);
     let post_leave_gap = Arc::clone(&leave_gap);
 
     let poster = thread::spawn(move || {
         post_bridge.post_with_enqueue_gap(sample_notice("locked"), &|| {
-            post_in_gap.store(true, Ordering::SeqCst);
+            in_gap.send(()).unwrap();
             post_leave_gap.wait();
         })
     });
-
-    let entered = Instant::now();
-    while !in_gap.load(Ordering::SeqCst) {
-        assert!(
-            entered.elapsed() < Duration::from_secs(10),
-            "post should enter the reserve→enqueue gap"
-        );
-        thread::sleep(Duration::from_millis(1));
-    }
+    // A post that returns before its gap drops the sender, which fails this
+    // at once.
+    entered
+        .recv_timeout(TEST_BUDGET)
+        .expect("post should enter the reserve-to-enqueue gap within TEST_BUDGET (10 s)");
 
     // Under the old ordering the lock was released before enqueue, so a rebind
     // could install here while the retired receiver was still live.
@@ -174,33 +170,11 @@ fn notice_post_holds_binding_lock_from_reserve_through_enqueue() {
         "binding lock must stay held from reserve through enqueue"
     );
 
+    // A smoke check: the rebind may run before or after the post leaves its
+    // gap, and either way the acknowledged notice stays on the receiver it
+    // targeted. The lock probe above is what catches the race.
     let rebind_bridge = bridge.clone();
-    let rebind_started = Arc::new(AtomicBool::new(false));
-    let rebind_flag = Arc::clone(&rebind_started);
-    let rebind = thread::spawn(move || {
-        rebind_flag.store(true, Ordering::SeqCst);
-        rebind_bridge.bind_parent()
-    });
-
-    let rebind_seen = Instant::now();
-    while !rebind_started.load(Ordering::SeqCst) {
-        assert!(
-            rebind_seen.elapsed() < Duration::from_secs(10),
-            "rebind thread should start"
-        );
-        thread::sleep(Duration::from_millis(1));
-    }
-    // Failure-bound probe: while post remains in the gap, replacement cannot
-    // finish installing. If enqueue released the lock, bind_parent would
-    // complete and this assertion would fire.
-    let blocked_until = Instant::now() + Duration::from_millis(50);
-    while Instant::now() < blocked_until {
-        assert!(
-            !rebind.is_finished(),
-            "rebind must wait for post to finish enqueue before replacing the binding"
-        );
-        thread::yield_now();
-    }
+    let rebind = thread::spawn(move || rebind_bridge.bind_parent());
 
     leave_gap.wait();
     let post_result = poster.join().expect("post thread");

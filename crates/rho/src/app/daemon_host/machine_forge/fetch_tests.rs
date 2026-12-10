@@ -158,6 +158,9 @@ fn web(port: u16, deadline: Duration) -> Web {
     }
 }
 
+/// Tripwire for a wait on the loopback server, which answers at once.
+const TEST_BUDGET: Duration = Duration::from_secs(10);
+
 /// Fetches `url` for the forge `forge.test` on `machine`, signed in with
 /// `gh`, up to `max_bytes`.
 async fn fetch_on(
@@ -370,12 +373,9 @@ async fn a_fetch_that_hangs_fails_at_its_deadline() {
     })
     .await;
     let (machine, caller) = (machine_in(&[]), caller());
-    // The window holds a connection on this machine and its answer's
-    // headers alone: the client is made by the first fetch, before it.
-    // `/partway` answered within it in 192 us (median of 34; 4.4 ms at
-    // most) under the whole parallel `rho-coding-agent` lib suite, on a
-    // 24-core Linux machine (2026-12-03).
-    let web = web(server.port, Duration::from_secs(1));
+    // A deadline no answer here comes near; the test moves the clock past
+    // it once the fetch is where it should fail.
+    let web = web(server.port, Duration::from_secs(60));
     let at = |path: &str| format!("http://forge.test:{}{path}", server.port);
     let late = "It didn't come within";
 
@@ -386,15 +386,46 @@ async fn a_fetch_that_hangs_fails_at_its_deadline() {
     let partway = fetch_on(&machine, &caller, &web, at("/partway"), None, 1000)
         .await
         .unwrap();
-    let (bytes, end) = read_out(&caller, partway.stream).await;
-    assert_eq!(bytes, b"partial");
+    // The body's first bytes come on the real clock; only then is the
+    // clock moved past the deadline, as the rest never comes.
+    let mut bytes = Vec::new();
+    tokio::time::timeout(TEST_BUDGET, async {
+        while bytes.len() < b"partial".len() {
+            let (chunk, end) = read_chunk(&caller, &partway.stream, bytes.len()).await;
+            assert_eq!(end, None, "the stream ended before its deadline");
+            bytes.extend(chunk);
+        }
+    })
+    .await
+    .expect("the body's first bytes come within TEST_BUDGET (10 s)");
+    tokio::time::pause();
+    tokio::time::advance(web.deadline).await;
+    let (rest, end) = read_out_from(&caller, &partway.stream, bytes.len()).await;
+    assert_eq!((bytes, rest), (b"partial".to_vec(), Vec::new()));
     assert!(
         matches!(&end, HostStreamEnd::Failed { message, .. } if message.starts_with(late)),
         "{end:?}"
     );
-    let silent = fetch_on(&machine, &caller, &web, at("/silent"), None, 1000)
-        .await
-        .unwrap_err();
+
+    // The silent fetch starts on the real clock, and the clock moves past
+    // its deadline only once the server has its request.
+    tokio::time::resume();
+    let silent = fetch_on(&machine, &caller, &web, at("/silent"), None, 1000);
+    tokio::pin!(silent);
+    tokio::time::timeout(TEST_BUDGET, async {
+        while !server.asked().iter().any(|asked| asked.target == "/silent") {
+            tokio::select! {
+                biased;
+                ended = &mut silent => panic!("the fetch ended before the server had it: {ended:?}"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+    })
+    .await
+    .expect("the server gets the request within TEST_BUDGET (10 s)");
+    tokio::time::pause();
+    tokio::time::advance(web.deadline).await;
+    let silent = silent.await.unwrap_err();
     assert_eq!(silent.code, ErrorCode::HostCallFailed.code());
     assert!(silent.message.starts_with(late), "{}", silent.message);
 }

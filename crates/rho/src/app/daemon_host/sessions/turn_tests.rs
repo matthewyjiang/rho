@@ -599,6 +599,11 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
         let job = started_job(&jobs);
         let session = loaded_session(root.path(), &jobs, job.clone()).await;
         let runtime = case.busy.then(|| session.engine.try_lock().unwrap());
+        if case.busy {
+            // The limit starts on a stopped clock, so only the test moves it
+            // past the limit, after any cancel below.
+            tokio::time::pause();
+        }
 
         // The session's own cancel, as a prompt passes it, which the
         // limit's cancel trips.
@@ -624,9 +629,10 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             session.cancel_turn();
         }
         if let Some(runtime) = runtime {
-            // Waits on the clock, not on the turn, which waits for this.
-            tokio::time::sleep(Duration::from_millis(case.timeout_ms + 1)).await;
+            // Moves the clock past the limit, not the turn, which waits for this.
+            tokio::time::advance(Duration::from_millis(case.timeout_ms + 1)).await;
             drop(runtime);
+            tokio::time::resume();
         }
         let start = began(start).await;
         if !case.busy {
@@ -638,11 +644,14 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
             tokio::time::resume();
         }
         // Released once the turn recorded its end.
-        let messages = tokio::time::timeout(TEST_BUDGET, session.engine.lock())
-            .await
-            .expect("the limit ends the turn")
-            .as_ref()
-            .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
+        let messages = tokio::time::timeout(
+            super::super::test_sessions::TEST_BUDGET,
+            session.engine.lock(),
+        )
+        .await
+        .expect("the limit ends the turn within test_sessions::TEST_BUDGET (10 s)")
+        .as_ref()
+        .map(|engine| engine.as_rho().unwrap().history_for_tests().len());
 
         assert_eq!(
             (start, jobs.get(&job).map(|record| record.state), messages),
