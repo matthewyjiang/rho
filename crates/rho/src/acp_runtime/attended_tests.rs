@@ -537,6 +537,8 @@ async fn a_v2_question_after_the_turn_reaches_the_person() {
             ..Script::default()
         };
 
+        // timing-ok: the unattended row's 10 s wait runs out on tokio's
+        // paused clock (start_paused); nothing waits in real time
         let record = exercise(request, policy, script).await;
         let (status, events) = read_artifacts(dir.path());
         let notices = events
