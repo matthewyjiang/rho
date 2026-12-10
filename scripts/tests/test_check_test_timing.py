@@ -45,11 +45,25 @@ class RuleTests(unittest.TestCase):
             ("timeout(\n    Duration::from_millis(200u64),\n    rx,\n)\n", [("timing/short-deadline", 1)]),
             ("timeout(TRIPWIRE, wait(Duration::from_millis(5)))\n", []),
             ("let d = client.timeout();\n", []),
+            ("fut.timeout(Duration::from_millis(100)).await;\n", [("timing/short-deadline", 1)]),
+            (
+                "const T: Duration = Duration::from_millis(100);\nfn t() { timeout(T, rx); }\n",
+                [("timing/short-deadline", 2)],
+            ),
             ("fn timeout(d: Duration) { run(Duration::from_millis(5)) }\n", []),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
                 self.assertEqual(rules(TEST_FILE, source), expected)
+
+    def test_elapsed_names_come_from_plain_lets_in_the_same_function(self) -> None:
+        cases = [
+            "fn t() {\n    if let Some(took) = start.elapsed().checked_sub(D) {}\n    assert!(took > X);\n}\n",
+            "fn a() {\n    let took = start.elapsed();\n}\nfn b() {\n    assert!(took > X);\n}\n",
+        ]
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual(rules(TEST_FILE, source), [])
 
     def test_a_bare_sleep_after_a_use_is_caught(self) -> None:
         source = "use tokio::time::sleep;\nfn t() {\n    sleep(D);\n}\n"
@@ -88,6 +102,10 @@ class ScopeTests(unittest.TestCase):
             ("#[cfg(all(unix, test))]", [("timing/sleep", 3)]),
             ("#[cfg(any(test, feature = \"x\"))]", []),
             ("#[cfg(not(test))]", []),
+            ("#[cfg(all(\n    unix,\n    test,\n))]", [("timing/sleep", 6)]),
+            ("#[cfg(test)]\n#[expect(\n    dead_code,\n    reason = \"a ] b\"\n)]", [("timing/sleep", 7)]),
+            ("#[cfg(any(test, feature = \"test-support\"))]", [("timing/sleep", 3)]),
+            ("#[cfg(feature = \"other\")]", []),
         ]
         for attr, expected in cases:
             with self.subTest(attr=attr):

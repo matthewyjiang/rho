@@ -10,6 +10,11 @@ harness crate, and `#[cfg(test)]` modules of other source files) and reports:
 - timing/short-deadline: a literal deadline under 1 s, or a negative wait.
 - timing/marker: a `timing-ok` marker without a reason.
 
+Known gaps (not flagged): `duration_since` or subtraction on real instants
+outside an assertion's `let` chain, `park_timeout`/`wait_timeout`/
+`timeout_at`/`interval`, deadlines held in non-`const` variables, and
+C-string literals (`cr""`).
+
 Exempt a line with `// timing-ok: <one-line reason>` on it or just above it.
 
 Usage, from the repo root: python3 scripts/check_test_timing.py [FILE_OR_DIR ...]
@@ -18,6 +23,7 @@ With no paths it checks every tracked `*.rs` file; a path that does not exist fa
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -45,10 +51,10 @@ ASSERT = re.compile(r"\b(?:debug_)?(?:prop_)?assert(?:_eq|_ne)?!\s*[\(\[\{]")
 NOW_OR_ELAPSED = re.compile(
     r"\.elapsed\(\)"
     r"|\b(?:Instant|SystemTime)::now\(\)\s*[<>]"
-    r"|[<>]=?\s*(?:\w+::)*(?:Instant|SystemTime)::now\(\)"
+    r"|[<>]=?\s*(?:\w+::)*\b(?:Instant|SystemTime)::now\(\)"
 )
 ELAPSED = re.compile(r"\.(?:elapsed|duration_since|saturating_duration_since)\(")
-LET_BINDING = re.compile(r"\blet\s+(?:mut\s+)?([a-z_][a-z0-9_]*)\b[^=;]*=([^;]*)")
+LET_BINDING = re.compile(r"\blet\s+(?:mut\s+)?([a-z_]\w*)\s*(?::[^=;]*)?=(?!=)([^;]*)")
 DEADLINE_CALL = re.compile(r"(?<!\w)(?<!fn )(?:timeout|recv_timeout|WaitTimeout)\s*\(")
 INT_SUFFIX = r"(?:_?(?:u|i)(?:8|16|32|64|128|size))?"
 SHORT_LITERAL = re.compile(
@@ -60,10 +66,14 @@ RAW_STRING = re.compile(r'b?r(#*)"')
 CHAR_LITERAL = re.compile(r"'(?:\\[^']{1,10}|[^'\\\n])'")
 NEGATIVE_WAIT = re.compile(r"(?<!fn )\b(?:WaitQuiet|wait_for_quiet)\s*[({]")
 MARKER = re.compile(r"//\s*timing-ok\b:?(.*)$")
-CFG_TEST = re.compile(r"#\[cfg\((?:test|all\((?:[^\]]*[\s,(])?test\s*[,)][^\]]*)\)\]")
-MOD_ITEM = re.compile(
-    r"\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([{;])"
+MOD_AFTER_ATTRS = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([{;])")
+CFG_ATTR = re.compile(r"#\[\s*cfg\s*\((.*)\)\s*\]$", re.S)
+CFG_TOKEN = re.compile(r'\s*(?:(\w+)|("[^"]*")|([(),=]))')
+TEST_FEATURES = {"test-support", "test_support"}
+DURATION_CONST = re.compile(
+    r"\bconst\s+([A-Z_][A-Z0-9_]*)\s*:\s*(?:\w+::)*Duration\s*=\s*([^;]*);"
 )
+FN_START = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s")
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 COMMENT_ONLY = re.compile(r"^\s*//")
 
@@ -141,48 +151,101 @@ def strip_code(text: str) -> str:
     return "".join(out)
 
 
-def cfg_test_attrs(code: str):
-    """`#[cfg(test)]`-like attributes followed by a module item: (attr, item) matches."""
-    for attr in CFG_TEST.finditer(code):
-        if "not(test" in attr.group(0).replace(" ", ""):
-            continue
-        if item := MOD_ITEM.match(code, attr.end()):
-            yield attr, item
+def cfg_requires_test(predicate: str) -> bool:
+    """Whether a `cfg(...)` predicate only holds in test builds (test or a test-support feature)."""
+    tokens = [next(t for t in m.groups() if t) for m in CFG_TOKEN.finditer(predicate)]
+
+    def parse(pos: int) -> tuple[bool, int]:
+        name = tokens[pos]
+        pos += 1
+        if pos < len(tokens) and tokens[pos] == "(":
+            values, pos = [], pos + 1
+            while tokens[pos] != ")":
+                value, pos = parse(pos)
+                values.append(value)
+                if tokens[pos] == ",":
+                    pos += 1
+            pos += 1
+            if name == "all":
+                return any(values), pos
+            if name == "any":
+                return bool(values) and all(values), pos
+            return False, pos
+        if pos < len(tokens) and tokens[pos] == "=":
+            return name == "feature" and tokens[pos + 1].strip('"') in TEST_FEATURES, pos + 2
+        return name == "test", pos
+
+    try:
+        value, pos = parse(0)
+    except (IndexError, StopIteration):
+        return False
+    return value and pos == len(tokens)
 
 
-def cfg_test_lines(code: str) -> set[int]:
-    """1-based lines inside `#[cfg(test)] mod … { … }` blocks."""
+def attribute_end(code: str, start: int) -> int:
+    """Offset just past the `]` closing the attribute whose `#[` is at `start`."""
+    depth, j = 0, start + 1
+    while j < len(code):
+        depth += {"[": 1, "]": -1}.get(code[j], 0)
+        j += 1
+        if depth == 0:
+            break
+    return j
+
+
+def cfg_test_modules(text: str, code: str):
+    """Test-gated modules as (first attribute offset, item match); attributes are read from raw `text`."""
+    i = 0
+    while (i := code.find("#[", i)) >= 0:
+        attrs, j = [], i
+        while code.startswith("#[", j):
+            end = attribute_end(code, j)
+            attrs.append(text[j:end])
+            j = end
+            while j < len(code) and code[j].isspace():
+                j += 1
+        item = MOD_AFTER_ATTRS.match(code, j)
+        if item and any(
+            (cfg := CFG_ATTR.match(attr)) and cfg_requires_test(cfg.group(1)) for attr in attrs
+        ):
+            yield i, attrs, item
+        i = j if j > i else i + 2
+
+
+def cfg_test_lines(text: str, code: str) -> set[int]:
+    """1-based lines inside test-gated inline `mod … { … }` blocks."""
     lines: set[int] = set()
-    for attr, item in cfg_test_attrs(code):
-        if item.group(3) != "{":
+    for start, _, item in cfg_test_modules(text, code):
+        if item.group(2) != "{":
             continue
         depth, j = 1, item.end()
         while j < len(code) and depth:
             depth += {"{": 1, "}": -1}.get(code[j], 0)
             j += 1
-        first = code.count("\n", 0, attr.start()) + 1
-        last = code.count("\n", 0, j) + 1
-        lines.update(range(first, last + 1))
+        lines.update(range(code.count("\n", 0, start) + 1, code.count("\n", 0, j) + 2))
     return lines
 
 
 def cfg_test_module_files(path: str, text: str, root: Path = ROOT) -> list[str]:
-    """Repo-relative files of `#[cfg(test)] mod x;` declarations in `path`."""
+    """Repo-relative files of test-gated `mod x;` declarations in `path`; a missing one fails."""
     code = strip_code(text)
     here = PurePosixPath(path)
     owns_dir = here.name in ("mod.rs", "lib.rs", "main.rs")
     files: list[str] = []
-    for _, item in cfg_test_attrs(code):
-        if item.group(3) != ";":
+    for _, attrs, item in cfg_test_modules(text, code):
+        if item.group(2) != ";":
             continue
-        name = item.group(2)
-        attrs = text[item.start(1) : item.end(1)]
-        if explicit := PATH_ATTR.search(attrs):
-            candidates = [here.parent / explicit.group(1)]
+        name = item.group(1)
+        explicit = next((m.group(1) for a in attrs if (m := PATH_ATTR.search(a))), None)
+        if explicit:
+            candidates = [here.parent / explicit]
         else:
             base = here.parent if owns_dir else here.parent / here.stem
             candidates = [base / f"{name}.rs", base / name / "mod.rs"]
-        files.extend(str(c) for c in candidates if (root / c).is_file())
+        found = [os.path.normpath(c) for c in candidates if (root / c).is_file()]
+        if not found:
+            raise SystemExit(f"check_test_timing: {path}: cannot find the file of test module `{name}`")
+        files.append(found[0])
     return files
 
 
@@ -219,12 +282,13 @@ def first_argument(code_lines: list[str], index: int, open_col: int) -> str:
     return span[1:]
 
 
-def short_deadline(code_lines: list[str], index: int) -> str | None:
+def short_deadline(code_lines: list[str], index: int, consts: dict[str, str]) -> str | None:
     line = code_lines[index]
     if NEGATIVE_WAIT.search(line):
         return "negative wait (waits for nothing to happen)"
     for call in DEADLINE_CALL.finditer(line):
-        argument = first_argument(code_lines, index, call.end() - 1)
+        argument = first_argument(code_lines, index, call.end() - 1).strip()
+        argument = consts.get(argument, argument)
         literal = SHORT_LITERAL.search(argument)
         if not literal:
             continue
@@ -235,18 +299,18 @@ def short_deadline(code_lines: list[str], index: int) -> str | None:
     return None
 
 
-def test_scope(path: str, code: str, whole: bool) -> set[int]:
+def test_scope(path: str, text: str, code: str, whole: bool) -> set[int]:
     """1-based lines of `path` that are test code."""
     if whole or is_test_path(path):
         return set(range(1, code.count("\n") + 2))
-    return cfg_test_lines(code)
+    return cfg_test_lines(text, code)
 
 
 def check_text(path: str, text: str, whole: bool = False) -> list[Finding]:
     raw_lines = text.split("\n")
     code = strip_code(text)
     code_lines = code.split("\n")
-    in_scope = test_scope(path, code, whole)
+    in_scope = test_scope(path, text, code, whole)
     if not in_scope:
         return []
 
@@ -258,6 +322,7 @@ def check_text(path: str, text: str, whole: bool = False) -> list[Finding]:
         above = marker(index - 1) if index > 0 and COMMENT_ONLY.match(raw_lines[index - 1]) else None
         return any(m and m.group(1).strip() for m in (own, above))
 
+    consts = dict(DURATION_CONST.findall(code))
     timed_names: set[str] = set()
     findings: list[Finding] = []
     for index, line in enumerate(code_lines):
@@ -268,6 +333,8 @@ def check_text(path: str, text: str, whole: bool = False) -> list[Finding]:
         if m and not m.group(1).strip():
             findings.append(Finding("timing/marker", path, number, "`timing-ok` marker has no reason"))
 
+        if FN_START.match(line):
+            timed_names.clear()
         hits: list[tuple[str, str]] = []
         if SLEEP.search(line) and not SLEEP_DEF.search(line):
             hits.append(("timing/sleep", "real sleep or timer"))
@@ -283,7 +350,7 @@ def check_text(path: str, text: str, whole: bool = False) -> list[Finding]:
                 re.search(rf"\b{t}\b", span) for t in timed_names
             ):
                 hits.append(("timing/elapsed-assert", "assertion reads elapsed or current time"))
-        if what := short_deadline(code_lines, index):
+        if what := short_deadline(code_lines, index, consts):
             hits.append(("timing/short-deadline", what))
         if hits and not exempt(index):
             findings.extend(Finding(rule, path, number, what) for rule, what in hits)
@@ -325,7 +392,7 @@ def main(argv: list[str]) -> int:
     findings: list[Finding] = []
     test_files = test_lines = 0
     for path, text in sorted(texts.items()):
-        scope = test_scope(path, strip_code(text), path in whole)
+        scope = test_scope(path, text, strip_code(text), path in whole)
         if scope:
             test_files += 1
             test_lines += len(scope)
