@@ -132,6 +132,41 @@ class ScopeTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main([str(Path(__file__).parent)]), 1)
 
+    def test_a_gated_module_is_found_after_tricky_product_code(self) -> None:
+        gated = "#[cfg(test)]\nmod tests {\n    fn t() { thread::sleep(D); }\n}\n"
+        cases = [
+            "struct A { name: &'static str }\n",
+            "const L: usize = 1 << 20;\n",
+            "fn f() { cx.spawn(async move |cx| work(cx).await); }\n",
+            "struct B { cb: fn(u8) -> u8, r#type: u8 }\n",
+            "struct C {\n    #[cfg(test)]\n    probe: u8,\n}\n",
+            "enum E {\n    #[cfg(test)]\n    Probe,\n}\n",
+            "fn g(x: u8) -> u8 {\n    match x {\n        #[cfg(test)]\n        0 => 1,\n        _ => 2,\n    }\n}\n",
+            "#[cfg(test)]\nmacro_rules! m {\n    () => {};\n}\n",
+        ]
+        for prefix in cases:
+            with self.subTest(prefix=prefix):
+                sleep_line = prefix.count("\n") + 3
+                self.assertEqual(rules("crates/x/src/thing.rs", prefix + gated), [("timing/sleep", sleep_line)])
+
+    def test_a_gated_field_variant_or_arm_leaves_the_next_impl_out_of_scope(self) -> None:
+        source = (
+            "struct C {\n    #[cfg(test)]\n    probe: u8,\n}\n"
+            "enum E {\n    #[cfg(test)]\n    Probe,\n}\n"
+            "impl C {\n    fn run(&self) { std::thread::sleep(BACKOFF); }\n}\n"
+        )
+        self.assertEqual(rules("crates/x/src/thing.rs", source), [])
+
+    def test_a_gated_fn_is_scanned_and_the_module_after_it_too(self) -> None:
+        source = (
+            "#[cfg(test)]\nfn png(x: [u8; 4]) {\n    thread::sleep(D);\n}\n"
+            "fn product() { thread::sleep(BACKOFF); }\n"
+            "#[cfg(test)]\nmod tests {\n    fn t() { thread::sleep(D); }\n}\n"
+        )
+        self.assertEqual(
+            rules("crates/x/src/thing.rs", source), [("timing/sleep", 3), ("timing/sleep", 8)]
+        )
+
     def test_strings_and_comments_are_not_code(self) -> None:
         source = 'fn t() {\n    let s = "thread::sleep(x)"; // sleep(y)\n    run(r#"sleep(1)"#);\n}\n'
         self.assertEqual(rules(TEST_FILE, source), [])

@@ -66,7 +66,12 @@ RAW_STRING = re.compile(r'b?r(#*)"')
 CHAR_LITERAL = re.compile(r"'(?:\\[^']{1,10}|[^'\\\n])'")
 NEGATIVE_WAIT = re.compile(r"(?<!fn )\b(?:WaitQuiet|wait_for_quiet)\s*[({]")
 MARKER = re.compile(r"//\s*timing-ok\b:?(.*)$")
-MOD_AFTER_ATTRS = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([{;])")
+# A gated item whose body can hold test code: `mod x { .. }` / `mod x;` (groups 1-2),
+# or a `fn`, `impl` or `macro_rules!` up to its opening brace.
+GATED_ITEM = re.compile(
+    r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const)\s+)*"
+    r"(?:mod\s+(\w+)\s*([{;])|(?:fn|impl|macro_rules!)\b[^{]*?\{)"
+)
 CFG_ATTR = re.compile(r"#\[\s*cfg\s*\((.*)\)\s*\]$", re.S)
 CFG_TOKEN = re.compile(r'\s*(?:(\w+)|("[^"]*")|([(),=]))')
 TEST_FEATURES = {"test-support", "test_support"}
@@ -194,7 +199,7 @@ def attribute_end(code: str, start: int) -> int:
 
 
 def cfg_test_modules(text: str, code: str):
-    """Test-gated modules as (first attribute offset, item match); attributes are read from raw `text`."""
+    """Test-gated items (modules, fns, impls, macros) as (first attribute offset, item match); attributes are read from raw `text`."""
     i = 0
     while (i := code.find("#[", i)) >= 0:
         attrs, j = [], i
@@ -204,7 +209,7 @@ def cfg_test_modules(text: str, code: str):
             j = end
             while j < len(code) and code[j].isspace():
                 j += 1
-        item = MOD_AFTER_ATTRS.match(code, j)
+        item = GATED_ITEM.match(code, j)
         if item and any(
             (cfg := CFG_ATTR.match(attr)) and cfg_requires_test(cfg.group(1)) for attr in attrs
         ):
@@ -213,10 +218,10 @@ def cfg_test_modules(text: str, code: str):
 
 
 def cfg_test_lines(text: str, code: str) -> set[int]:
-    """1-based lines inside test-gated inline `mod … { … }` blocks."""
+    """1-based lines inside test-gated items with a `{ … }` body."""
     lines: set[int] = set()
     for start, _, item in cfg_test_modules(text, code):
-        if item.group(2) != "{":
+        if not item.group(0).endswith("{"):
             continue
         depth, j = 1, item.end()
         while j < len(code) and depth:
