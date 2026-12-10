@@ -51,6 +51,8 @@ jobs:
         run: python3 scripts/audit_sdk_redaction_tests.py
       - name: Test shell installer release parsing
         run: sh scripts/install_tests.sh
+      - name: Check test timing (check-test-timing)
+        run: python3 scripts/check_test_timing.py
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
