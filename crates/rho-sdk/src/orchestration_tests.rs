@@ -645,9 +645,11 @@ async fn flaky_session(failures: usize, retryability: Retryability) -> (Arc<Atom
 }
 
 /// Generous virtual-time bound so paused-clock backoff sleeps always fire
-/// before an event wait gives up.
+/// before an event wait or outcome wait gives up.
+const VIRTUAL_TIMEOUT: Duration = Duration::from_secs(60);
+
 async fn next_event_virtual(run: &mut Run) -> RunEvent {
-    tokio::time::timeout(Duration::from_secs(60), run.next_event())
+    tokio::time::timeout(VIRTUAL_TIMEOUT, run.next_event())
         .await
         .expect("run event timed out")
         .expect("run event stream closed")
@@ -860,7 +862,7 @@ async fn cancellation_during_retry_backoff_drops_abandoned_partial_stream() {
     }
     run.cancel();
 
-    let outcome = tokio::time::timeout(Duration::from_secs(60), run.outcome())
+    let outcome = tokio::time::timeout(VIRTUAL_TIMEOUT, run.outcome())
         .await
         .expect("cancelled run timed out");
     assert!(matches!(outcome, Err(Error::Cancelled)), "{outcome:?}");

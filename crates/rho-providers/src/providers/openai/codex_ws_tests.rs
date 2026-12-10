@@ -77,12 +77,11 @@ async fn ws_server_live_routing_hints(
     (format!("ws://{addr}/responses"), hints, server)
 }
 
-/// Answers one turn, stalls on the next, then answers again on a reconnect.
+/// Answers one turn, reads the next without answering and signals `stalled`,
+/// then answers again on a reconnect.
 ///
 /// Models a turn abandoned mid-flight: the socket is left with an unanswered
 /// request, so the next turn must not reuse it.
-/// Answers turn 1, then reads turn 2 without answering and signals `stalled`;
-/// the next connection gets `ok2`.
 async fn ws_server_stalls_then_accepts_reconnect() -> (
     String,
     Arc<StdMutex<Vec<Value>>>,
@@ -315,7 +314,7 @@ async fn abandoned_turn_does_not_leave_continuation_state_for_the_next_turn() {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::select! {
             result = abandoned => panic!("the stalled turn finished: {result:?}"),
-            _ = stalled => {}
+            r = stalled => r.expect("mock server died before reading turn 2"),
         }
     })
     .await

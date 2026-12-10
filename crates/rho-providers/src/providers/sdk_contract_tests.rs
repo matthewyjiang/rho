@@ -630,6 +630,7 @@ async fn request_timeout_error(secret: &str) -> reqwest::Error {
         drop(socket);
     });
     let client = crate::reqwest_client_builder()
+        // timing-ok: a 10 ms timeout on a never-answering socket is the only way to produce reqwest is_timeout()
         .timeout(std::time::Duration::from_millis(10))
         .build()
         .expect("timeout client");

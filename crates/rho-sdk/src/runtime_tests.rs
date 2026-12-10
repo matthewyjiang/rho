@@ -847,6 +847,7 @@ async fn steering_request_receipt_can_be_polled_while_draining_backpressured_eve
     );
 
     assert!(
+        // timing-ok: paused clock; elapses only once every task is parked
         tokio::time::timeout(Duration::from_millis(20), receipt.as_mut())
             .await
             .is_err(),
