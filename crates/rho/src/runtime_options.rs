@@ -99,6 +99,23 @@ pub(crate) fn settable(
         .filter(move |option| reserved(runtime, &option.id, option.category.as_ref()).is_ok())
 }
 
+/// The settable options of `runtime`'s agent among `offered` that a person
+/// chooses, which `rho/runtime/list` lists: all of them for Claude Code and
+/// Antigravity, and Devin's [`crate::devin_runtime::models::PERSON_OPTIONS`].
+/// A session may still name any settable one ([`check`]).
+pub(crate) fn chosen_by_people(
+    runtime: AgentRuntime,
+    offered: &[SessionConfigOption],
+) -> impl Iterator<Item = SelectOption> + '_ {
+    settable(runtime, offered).filter(move |option| match runtime {
+        AgentRuntime::Rho => false,
+        AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => true,
+        AgentRuntime::Devin => {
+            crate::devin_runtime::models::PERSON_OPTIONS.contains(&option.id.as_str())
+        }
+    })
+}
+
 /// Why options are refused for a session on a runtime. Its message names
 /// the option.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

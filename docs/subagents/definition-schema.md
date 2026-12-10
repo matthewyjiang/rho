@@ -119,7 +119,7 @@ options:
 ---
 ```
 
-Each run sets them before its prompt. An option left out keeps the agent's default; Rho sets none it was not given. An option the agent does not offer, or a value it does not take, fails the run before the prompt and lists the values it takes. The option the runtime's model is (Claude's and Antigravity's `model`, Devin's `devin_version`) is refused at parse, and an option the agent marks as of the model or mode category fails the run before the prompt: set `model`, and the permission mode, instead. A workflow plan freezes the options with the agent. A daemon session opened on such a runtime sets its own instead ([runtime options](/protocol#runtime-options)); `rho/runtime/list` lists the options each agent last offered.
+Each run sets them before its prompt. An option left out keeps the agent's default; Rho sets none it was not given. An option the agent does not offer, or a value it does not take, fails the run before the prompt and lists the values it takes. The option the runtime's model is (Claude's and Antigravity's `model`, Devin's `devin_version`) is refused at parse, and an option the agent marks as of the model or mode category fails the run before the prompt: set `model`, and the permission mode, instead. A workflow plan freezes the options with the agent. A daemon session opened on such a runtime sets its own instead ([runtime options](/protocol#runtime-options)); `rho/runtime/list` lists the ones a person chooses among those each agent last offered (for Devin, only `platform`), and a definition may still set any option its agent offers.
 
 ## Tool vocabulary by runtime
 

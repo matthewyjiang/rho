@@ -144,12 +144,12 @@ fn last_seen_models(
     }
 }
 
-/// The options a session on `runtime` may open with, as its agent offered
-/// them the last new session; `None` for rho's own loop, and before any
-/// session showed them.
+/// The options a person chooses for a session on `runtime`, as its agent
+/// offered them the last new session; `None` for rho's own loop, and
+/// before any session showed them.
 fn options(runtime: AgentRuntime) -> Option<wire::SeenRuntimeOptions> {
     let seen = last_seen_options(runtime)?;
-    let options = crate::runtime_options::settable(runtime, &seen.options)
+    let options = crate::runtime_options::chosen_by_people(runtime, &seen.options)
         .map(|option| {
             let values = option
                 .values
