@@ -189,9 +189,10 @@ pub enum SessionChange {
     /// take the config's. Each started session on rho's loop runs at the
     /// level its model takes nearest to `level`, as a model switch keeps
     /// the session's level, and one whose model has no reasoning to set
-    /// ignores it. A session whose agent names its own reasoning level, or
-    /// that runs on another runtime, keeps the choice only for the sessions
-    /// it starts. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so
+    /// ignores it. A session whose agent names its own reasoning level, one
+    /// on its starter's model (`session_model: starter`), which reasons as
+    /// its starter does, and one that runs on another runtime keep the
+    /// choice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so
     /// is any level while the session keeps a saved choice this daemon
     /// cannot read: a [`Self::StartedSessionPermissionMode`] replaces that
     /// choice first. Sent while the session's turn runs, it waits for that

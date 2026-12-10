@@ -400,12 +400,13 @@ pub enum SessionEvent {
     /// `new`): the permission mode, runtime, model and reasoning level they
     /// open with, as a flat object beside `type`. An absent part was not
     /// chosen, and such a session takes the config's mode, rho's own loop,
-    /// the runtime's default model, and the config's level. Every reset replay sends it right after
-    /// [`Self::Agent`], and every change to the choice sends it again.
+    /// the runtime's default model, and the config's level. Every reset
+    /// replay sends it right after [`Self::Agent`], and every change to the
+    /// choice sends it again.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): report the started sessions' permission mode, runtime and model in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.
+    /// NEXT_MAJOR(rho-protocol): report the started sessions' permission mode, runtime, model and reasoning level in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.
     ///
     /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
     /// change; until then a reset replay carries the choice as this event.

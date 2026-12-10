@@ -122,21 +122,27 @@ async fn unsupported_reasoning_level_names_the_supported_ones() {
 // nearest level the started session's model takes, as a switch keeps the
 // session's level, where an explicit change would be refused; a model whose
 // levels the catalog does not know takes it as chosen, and one whose
-// reasoning is not configurable stays as it is rather than fail the open.
+// reasoning is not configurable takes none and stays as it is rather than
+// fail the open.
 // Owner: session runtime settings
 #[tokio::test]
 async fn a_chosen_level_runs_at_the_nearest_the_model_takes() {
     let cases = [
         // Takes off and max alone.
-        ("poolside", ReasoningLevel::High, ReasoningLevel::Max),
+        ("poolside", ReasoningLevel::High, ReasoningLevel::Max, true),
         // Not in the catalog.
-        ("test", ReasoningLevel::High, ReasoningLevel::High),
+        ("test", ReasoningLevel::High, ReasoningLevel::High, true),
         // Its reasoning is not configurable.
-        ("github-copilot", ReasoningLevel::High, ReasoningLevel::Off),
+        (
+            "github-copilot",
+            ReasoningLevel::High,
+            ReasoningLevel::Off,
+            false,
+        ),
     ];
     let mut ran = Vec::new();
     let mut expected = Vec::new();
-    for (provider, chosen, runs_at) in cases {
+    for (provider, chosen, runs_at, takes) in cases {
         let root = tempfile::tempdir().unwrap();
         let config = Config::with_model(provider, "model", "api-key");
         let mut runtime = runtime_on(
@@ -151,9 +157,11 @@ async fn a_chosen_level_runs_at_the_nearest_the_model_takes() {
             .set_reasoning_level(ReasoningLevel::Off)
             .unwrap();
 
-        runtime.take_chosen_reasoning(chosen, &config).unwrap();
-        ran.push((provider, runtime.reasoning_level()));
-        expected.push((provider, runs_at));
+        let took = runtime
+            .set_reasoning_level_nearest(chosen, &config)
+            .unwrap();
+        ran.push((provider, runtime.reasoning_level(), took));
+        expected.push((provider, runs_at, takes));
     }
     assert_eq!(ran, expected);
 }

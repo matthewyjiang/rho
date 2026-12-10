@@ -254,18 +254,22 @@ pub(in super::super) async fn set_up_new_session(
             Change::StartedSessionPermissionMode(Some(mode)),
         ));
     }
-    // The chosen level is kept for the sessions this one starts. It runs at
-    // it too, at the nearest level the model it opens on takes, once that
-    // model is set below, unless its agent names its own level, or it runs
-    // on its starter's model, and so reasons as its starter does.
-    let level_part = |level| format!("at the reasoning level {level}");
+    let level_refused = |level, error| {
+        refused(
+            &format!("at the reasoning level {level}"),
+            ChosenBy::Starter,
+            setting_error(error),
+        )
+    };
+    // The chosen level is kept for the sessions this one starts.
     if let Some(level) = reasoning {
         runtime
             .set_started_session_reasoning(Some(level))
-            .map_err(|error| {
-                refused(&level_part(level), ChosenBy::Starter, setting_error(error))
-            })?;
+            .map_err(|error| level_refused(level, error))?;
     }
+    // It runs at it too, at the nearest level the model it opens on takes,
+    // once that model is set below, unless its agent names its own level,
+    // or it runs on its starter's model, and so reasons as its starter does.
     let runs_at = reasoning
         .filter(|_| !runtime.agent_pins_reasoning() && !matches!(new_model, NewModel::Starters));
     if let NewModel::Asked(asked) = new_model {
@@ -283,29 +287,26 @@ pub(in super::super) async fn set_up_new_session(
         changes.insert(0, (part, ChosenBy::Client, switch));
     }
     // A session on its starter's model keeps it as its own all the same.
-    let keeps_nothing = match new_model {
-        NewModel::Starters => false,
-        NewModel::Asked(_) | NewModel::Chosen => changes.is_empty() && runs_at.is_none(),
-    };
-    if keeps_nothing {
-        // Only what it keeps without applying was chosen: none of the
-        // session's own settings changed, so it goes on following the
-        // config.
-        return Ok(());
-    }
-    let auths = available_auths(runtime.credentials()).await;
-    for (part, by, change) in changes {
-        change
-            .apply(runtime, config, &auths)
-            .await
-            .map_err(|error| refused(&part, by, error))?;
+    let mut changed = matches!(new_model, NewModel::Starters) || !changes.is_empty();
+    if !changes.is_empty() {
+        let auths = available_auths(runtime.credentials()).await;
+        for (part, by, change) in changes {
+            change
+                .apply(runtime, config, &auths)
+                .await
+                .map_err(|error| refused(&part, by, error))?;
+        }
     }
     if let Some(level) = runs_at {
-        runtime
-            .take_chosen_reasoning(level, config)
-            .map_err(|error| {
-                refused(&level_part(level), ChosenBy::Starter, setting_error(error))
-            })?;
+        changed |= runtime
+            .set_reasoning_level_nearest(level, config)
+            .map_err(|error| level_refused(level, error))?;
+    }
+    if !changed {
+        // Only what it keeps without applying was chosen, or a level its
+        // model has no reasoning to take: none of the session's own
+        // settings changed, so it goes on following the config.
+        return Ok(());
     }
     runtime.keep_settings().map_err(|error| {
         RpcError::new(
