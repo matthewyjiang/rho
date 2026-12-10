@@ -11,7 +11,7 @@ use super::{
     test_support::*,
     AcpSessionRequest,
 };
-use crate::{permission::PermissionMode, subagent::RunState};
+use crate::{permission::PermissionMode, run_artifacts::AttachmentEvent, subagent::RunState};
 use agent_client_protocol::{
     v1::schema::{
         ContentChunk, CurrentModeUpdate, PermissionOption, PermissionOptionKind, SessionUpdate,
@@ -326,13 +326,8 @@ fn script_of(turn: Vec<Step>) -> Script {
     }
 }
 
-/// A v2 turn in which the agent asks to run its Write, as claude-agent-acp
-/// 0.114.0 does in default mode, then asks a form.
-fn v2_asking_script() -> Script {
-    let write = v2::ToolCallUpdate::new("toolu_1")
-        .name("Write".to_owned())
-        .title("Write a.txt".to_owned())
-        .kind(v2::ToolKind::Edit);
+/// The form a v2 agent asks: which color, Red or Blue.
+fn v2_color_form() -> V2Step {
     let form = json!({
         "mode": "form",
         "sessionId": "scripted-session",
@@ -350,6 +345,18 @@ fn v2_asking_script() -> Script {
             }
         }
     });
+    V2Step::Form {
+        request: Box::new(serde_json::from_value(form).unwrap()),
+    }
+}
+
+/// A v2 turn in which the agent asks to run its Write, as claude-agent-acp
+/// 0.114.0 does in default mode, then asks a form.
+fn v2_asking_script() -> Script {
+    let write = v2::ToolCallUpdate::new("toolu_1")
+        .name("Write".to_owned())
+        .title("Write a.txt".to_owned())
+        .kind(v2::ToolKind::Edit);
     Script {
         v2: Some(V2Script {
             turns: vec![vec![
@@ -362,9 +369,7 @@ fn v2_asking_script() -> Script {
                     title: "Write a.txt".into(),
                     call: Some(Box::new(write)),
                 },
-                V2Step::Form {
-                    request: Box::new(serde_json::from_value(form).unwrap()),
-                },
+                v2_color_form(),
                 V2Step::Idle { stop_reason: None },
             ]],
             ..V2Script::default()
@@ -437,6 +442,121 @@ async fn a_v2_run_puts_asks_to_the_person_who_attends_it() {
                 record.replies
             ),
             (RunState::Ok, forms, expected_heard, replies),
+            "attended: {attended}"
+        );
+    }
+}
+
+/// A v2 agent message `text`, with `_meta` `meta` when set.
+fn v2_message(text: &str, meta: Option<Value>) -> V2Step {
+    let chunk = v2::ContentChunk::new(text.to_owned().into(), "message")
+        .meta(meta.map(|meta| serde_json::from_value::<v2::Meta>(meta).unwrap()));
+    V2Step::Update {
+        session: None,
+        update: Box::new(v2::SessionUpdate::AgentMessageChunk(chunk)),
+    }
+}
+
+/// The root session's `idle`, after which the agent's play goes on.
+fn v2_idle_state() -> V2Step {
+    V2Step::Update {
+        session: None,
+        update: Box::new(v2::SessionUpdate::StateUpdate(v2::StateUpdate::Idle(
+            v2::IdleStateUpdate::new().stop_reason(v2::StopReason::EndTurn),
+        ))),
+    }
+}
+
+// Covers: an agent that sends its question's form only after the turn
+// that asks it went idle, as Devin does, has it put to the person who
+// attends the run, and the turn the answer starts is the run's answer; a
+// run nobody attends cancels the form and, when no turn follows within the
+// after-turn question budget, ends on the question.
+// Owner: ACP v2 run boundary (questions after the turn).
+#[tokio::test(start_paused = true)]
+async fn a_v2_question_after_the_turn_reaches_the_person() {
+    let after_answer = |answered: bool| {
+        if answered {
+            vec![
+                V2Step::Running,
+                v2_message("Blue it is", None),
+                V2Step::Idle { stop_reason: None },
+            ]
+        } else {
+            vec![V2Step::Done]
+        }
+    };
+    // (attended, expected (answer, heard, replies, notices))
+    let cases = [
+        (
+            true,
+            (
+                Some("Blue it is".to_owned()),
+                vec![("form".to_owned(), "question_0,question_0_custom".to_owned())],
+                vec![json!({"method": "elicitation/create", "result": {
+                    "action": "accept", "content": {"question_0": "Blue"}
+                }})],
+                vec![],
+            ),
+        ),
+        (
+            false,
+            (
+                Some("Which color?".to_owned()),
+                vec![],
+                vec![json!({"method": "elicitation/create", "result": {"action": "cancel"}})],
+                vec![AttachmentEvent::Notice(
+                    "acp: the agent ended its turn on a question, and no turn followed within the after-turn question budget 10 s".into(),
+                )],
+            ),
+        ),
+    ];
+    for (attended, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let (person, heard) = approving_person();
+        let mut request = request(dir.path(), None);
+        request.overrides.person = attended.then_some(person);
+        let mut policy = TestPolicy::new(dir.path());
+        policy.protocol = AcpProtocol::V2;
+        policy.question_meta = Some("question");
+        let turn = [
+            vec![
+                V2Step::Running,
+                v2_message("Which color?", Some(json!({"question": true}))),
+                v2_idle_state(),
+                v2_color_form(),
+            ],
+            after_answer(attended),
+        ]
+        .concat();
+        let script = Script {
+            v2: Some(V2Script {
+                turns: vec![turn],
+                ..V2Script::default()
+            }),
+            ..Script::default()
+        };
+
+        // timing-ok: the unattended row's 10 s wait runs out on tokio's
+        // paused clock (start_paused); nothing waits in real time
+        let record = exercise(request, policy, script).await;
+        let (status, events) = read_artifacts(dir.path());
+        let notices = events
+            .into_iter()
+            .filter(|event| matches!(event, AttachmentEvent::Notice(_)))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (
+                status.state,
+                (
+                    status.result,
+                    heard.lock().unwrap().clone(),
+                    record.replies,
+                    notices
+                )
+            ),
+            (RunState::Ok, expected),
             "attended: {attended}"
         );
     }

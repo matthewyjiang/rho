@@ -15,7 +15,7 @@ use crate::{
     subagent::{self, RunStatus},
 };
 use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, RequestPermissionRequest, SessionModeId,
+    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionModeId,
 };
 use serde_json::{json, Value};
 use std::{
@@ -40,6 +40,11 @@ pub(super) struct TestPolicy {
     pub(super) argv: Vec<OsString>,
     pub(super) env: Vec<(OsString, OsString)>,
     pub(super) protocol: AcpProtocol,
+    /// [`AcpAgentPolicy::after_cancel`].
+    pub(super) after_cancel: Option<&'static str>,
+    /// The `_meta` key whose `true` marks a message as a question asked
+    /// after the turn ([`AcpAgentPolicy::asks_after_turn`]).
+    pub(super) question_meta: Option<&'static str>,
 }
 
 impl TestPolicy {
@@ -54,6 +59,8 @@ impl TestPolicy {
             argv: vec![],
             env: vec![],
             protocol: AcpProtocol::V1,
+            after_cancel: None,
+            question_meta: None,
         }
     }
 }
@@ -124,6 +131,13 @@ impl AcpAgentPolicy for TestPolicy {
             reply: json!({"answer":"continue"}),
             events: vec![],
         })
+    }
+    fn after_cancel(&self) -> Option<&'static str> {
+        self.after_cancel
+    }
+    fn asks_after_turn(&self, meta: &Meta) -> bool {
+        self.question_meta
+            .is_some_and(|key| meta.get(key) == Some(&Value::Bool(true)))
     }
 }
 

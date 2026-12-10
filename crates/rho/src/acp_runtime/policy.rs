@@ -148,6 +148,21 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn status_effects(&self, _update: &SessionUpdate) -> Vec<StreamEffect> {
         Vec::new()
     }
+    /// Protocol v2 only: the prompt of a turn sent after a turn Rho
+    /// cancelled ended, for an agent whose `session/cancel` ends the turn
+    /// but not what the turn started. The run ends once the agent took the
+    /// prompt, so the agent must run that turn without Rho's connection,
+    /// as a cloud agent does. `None` sends nothing.
+    fn after_cancel(&self) -> Option<&'static str> {
+        None
+    }
+    /// Protocol v2 only: whether the agent's message chunk with `_meta`
+    /// `meta` is a question it asks after its turn ends, for an agent that
+    /// sends the question's request after the turn's `idle` and starts a
+    /// turn of its own on the answer. The run then waits for both.
+    fn asks_after_turn(&self, _meta: &Meta) -> bool {
+        false
+    }
 }
 
 /// An ACP protocol version the client speaks.

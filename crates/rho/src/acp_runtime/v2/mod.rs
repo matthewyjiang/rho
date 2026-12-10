@@ -17,11 +17,13 @@
 //!
 //! [`AcpProtocol::V2`]: super::policy::AcpProtocol::V2
 
+mod after_cancel;
 mod ask_bridge;
 mod background;
 mod children;
 mod inbound;
 mod options;
+mod question;
 mod setup;
 mod tool_calls;
 mod turns;

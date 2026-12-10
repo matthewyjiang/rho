@@ -89,3 +89,27 @@ fn a_run_asks_for_the_cloud_on_v2_and_only_the_chosen_model() {
         );
     }
 }
+
+// Covers: only a message Devin marks `cognition.ai/userQuestion: true` is
+// a question asked after the turn, so the run waits for its form after the
+// `idle` and not after every turn.
+// Owner: Devin policy; the driver's wait is covered in the ACP attended tests.
+#[test]
+fn a_question_is_a_message_marked_as_one() {
+    let policy = DevinAcpPolicy::new(None, PermissionMode::Bypass, PathBuf::from("/work"));
+    for (meta, asks) in [
+        (serde_json::json!({"cognition.ai/userQuestion": true}), true),
+        (
+            serde_json::json!({"cognition.ai/userQuestion": false}),
+            false,
+        ),
+        (
+            serde_json::json!({"cognition.ai/userQuestion": "true"}),
+            false,
+        ),
+        (serde_json::json!({}), false),
+    ] {
+        let meta: Meta = serde_json::from_value(meta.clone()).unwrap();
+        assert_eq!(policy.asks_after_turn(&meta), asks, "{meta:?}");
+    }
+}

@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, RequestPermissionRequest, SessionConfigOption, SessionModeId,
+    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionConfigOption, SessionModeId,
 };
 use serde_json::Value;
 
@@ -139,7 +139,28 @@ impl AcpAgentPolicy for DevinAcpPolicy {
     fn answer_extension(&self, _method: &str, _params: &Value) -> Option<ExtensionAnswer> {
         None
     }
+
+    /// `session/cancel` ends Devin's turn, not the commands it started on
+    /// the VM: a `sleep 600` was still running 76 s after the cancel
+    /// (Devin CLI 3000.16.16).
+    fn after_cancel(&self) -> Option<&'static str> {
+        Some(CANCEL_CLEANUP_PROMPT)
+    }
+
+    /// Devin's question tool sends the question as a message marked
+    /// `cognition.ai/userQuestion`, then `idle`, then the question's
+    /// `elicitation/create`, all in the same second; the answer starts a
+    /// turn (Devin CLI 3000.16.16).
+    fn asks_after_turn(&self, meta: &Meta) -> bool {
+        meta.get(USER_QUESTION_META) == Some(&Value::Bool(true))
+    }
 }
+
+/// The turn a run sends after cancelling one ([`AcpAgentPolicy::after_cancel`]).
+const CANCEL_CLEANUP_PROMPT: &str = "Rho cancelled your last turn. Stop every command and process that turn started, and start nothing new.";
+
+/// The `_meta` key that marks a message as Devin's question to the person.
+const USER_QUESTION_META: &str = "cognition.ai/userQuestion";
 
 #[cfg(test)]
 #[path = "policy_tests.rs"]
