@@ -29,6 +29,7 @@ mod link_redeem;
 pub(super) mod listen;
 #[cfg(any(target_os = "macos", test))]
 mod macos_firewall;
+pub(crate) mod macos_firewall_commands;
 pub(super) mod pairing_codes;
 pub(crate) mod peer;
 mod push_registrations;

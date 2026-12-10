@@ -497,7 +497,7 @@ async fn linking_with_a_silent_machine_fails_within_the_budget_naming_the_step()
         ),
         (
             silent_address,
-            "it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (2s; waited WAITEDs); a firewall on that machine may be dropping what reaches its bridge, as macOS's application firewall does",
+            "it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (2s; waited WAITEDs); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add \"$(command -v rho)\"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp \"$(command -v rho)\"` allow the rho on its PATH",
             2.0,
         ),
     ];

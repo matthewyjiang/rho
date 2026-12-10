@@ -19,6 +19,8 @@ use std::{
 
 use anyhow::Context as _;
 
+use crate::app::daemon_http::macos_firewall_commands::allow_path_rho_commands;
+
 /// The longest connecting to another machine's bridge waits, its name
 /// looked up included.
 //
@@ -152,7 +154,8 @@ impl fmt::Display for Stalled {
         } = self;
         let silent = |unanswered: &str| {
             format!(
-                "it accepted the connection, then didn't answer {unanswered} within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?}); a firewall on that machine may be dropping what reaches its bridge, as macOS's application firewall does"
+                "it accepted the connection, then didn't answer {unanswered} within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?}); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and {} allow the rho on its PATH",
+                allow_path_rho_commands()
             )
         };
         match stop {

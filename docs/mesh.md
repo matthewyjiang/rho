@@ -83,14 +83,14 @@ mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
 Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it took no connection within CONNECT_TIMEOUT (10s; waited 10.0s); check that the machine is on, awake and on this network
 ```
 
-When it takes the connection and then answers nothing, something on that machine drops what reaches its bridge, most often a firewall. On macOS, the application firewall does this to a rho it hasn't been told to allow, even over Tailscale or NetBird:
+When it takes the connection and then answers nothing, something on that machine drops what reaches its bridge, most often a firewall. On macOS, the application firewall does this to a rho it hasn't been told to allow, even over Tailscale or NetBird ([The macOS firewall](/bridge#the-macos-firewall)):
 
 ```console
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
-Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (30s; waited 30.0s); a firewall on that machine may be dropping what reaches its bridge, as macOS's application firewall does
+Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (30s; waited 30.0s); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow the rho on its PATH
 ```
 
-Allow incoming connections to `rho` in that machine's firewall, then link again with a new string.
+On that Mac, `rho machines link` says whether the firewall blocks the bridge and names the `rho` to allow. Allow it, then link again with a new string.
 
 ## What a linked machine may do here
 
