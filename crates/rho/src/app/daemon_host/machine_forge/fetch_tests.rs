@@ -383,12 +383,31 @@ async fn a_fetch_that_hangs_fails_at_its_deadline() {
     let partway = fetch_on(&machine, &caller, &web, at("/partway"), None, 1000)
         .await
         .unwrap();
-    // Its headers came: the stream is open, and the rest never comes.
-    tokio::time::pause();
-    tokio::time::advance(web.deadline).await;
-    let (bytes, end) = read_out(&caller, partway.stream).await;
-    // Whatever of the body came before the deadline, and no more.
-    assert!(b"partial".starts_with(&bytes), "{bytes:?}");
+    // Reads the stream to its end, moving the clock past the deadline only
+    // once the body's first bytes came: the rest never comes.
+    let (mut bytes, mut paused) = (Vec::new(), false);
+    let end = loop {
+        if !paused && bytes.len() >= b"partial".len() {
+            tokio::time::pause();
+            tokio::time::advance(web.deadline).await;
+            paused = true;
+        }
+        let read = caller
+            .read_stream(rho_protocol::methods::HostStreamReadParams::new(
+                partway.stream.clone(),
+                bytes.len() as u64,
+                std::num::NonZeroU32::new(1 << 20).unwrap(),
+            ))
+            .await
+            .unwrap();
+        bytes.extend(
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, read.data).unwrap(),
+        );
+        if let Some(end) = read.end {
+            break end;
+        }
+    };
+    assert_eq!((bytes.as_slice(), paused), (b"partial".as_slice(), true));
     assert!(
         matches!(&end, HostStreamEnd::Failed { message, .. } if message.starts_with(late)),
         "{end:?}"
