@@ -363,6 +363,7 @@ A [watch](#webhooks) follows another machine's session through `wait`, as it doe
 - It's held to the token's access, to its `--machine` folders there, and to what that machine lets this one do ([its grant](/mesh#what-a-linked-machine-may-do-here)): sessions on or off, folders and the highest permission mode. Each limit alone stops a call. A session asking for a mode above the grant's opens at it. A new link lets a linked machine start sessions up to Bypass, in any folder, so a write token that names a machine can start Bypass sessions there unless that machine lowers its grant (`rho machines allow`). That's the reach this machine's own agents have there.
 - A session it starts there runs one level deeper and carries this machine as its origin: it and the sessions it starts use sessions on their own machine only. Links never chain, and a call a [hub](#several-machines) forwards never takes a link.
 - A token's `--workspace` paths are this machine's. They don't limit what it reaches elsewhere; `--machine` does.
+- `--machine` names a machine by what this machine calls its link, so a token's reach follows that name: unlink a machine and link another under its name, and the tokens naming it reach the new one. To pin a token to one machine, name its daemon id instead, as `rho machines show NAME` shows it.
 - `--max-sessions` counts a token's running sessions on every machine together.
 - `answer` answers a question of a session this machine started there, as it does here.
 
