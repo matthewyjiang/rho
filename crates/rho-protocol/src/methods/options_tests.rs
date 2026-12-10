@@ -101,6 +101,16 @@ fn every_session_change_round_trips_through_its_wire_form() {
             },
             json!({"kind": "started_session_runtime", "runtime": "antigravity"}),
         ),
+        (
+            SessionChange::StartedSessionReasoning {
+                level: Some(ReasoningLevel::Max),
+            },
+            json!({"kind": "started_session_reasoning", "level": "max"}),
+        ),
+        (
+            SessionChange::StartedSessionReasoning { level: None },
+            json!({"kind": "started_session_reasoning"}),
+        ),
     ];
     for (change, wire) in cases {
         assert_eq!(serde_json::to_value(&change).unwrap(), wire);

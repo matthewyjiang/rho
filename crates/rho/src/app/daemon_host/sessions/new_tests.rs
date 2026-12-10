@@ -2,6 +2,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, SessionChange, SessionConfigureParams};
+use rho_sdk::ReasoningLevel;
 use tempfile::TempDir;
 
 use crate::{
@@ -17,6 +18,7 @@ use crate::{
             wire::session_to_wire,
         },
         pull_requests::ScriptedForge,
+        session_options::reasoning_to_wire,
     },
     config::Config,
 };
@@ -80,6 +82,7 @@ async fn a_session_a_subagent_starts_takes_its_leads_choice() {
             permission_mode: Some(wire::PermissionMode::Plan),
             runtime: None,
             model: None,
+            reasoning: None,
         },
     );
     assert_eq!(chosen, vec![leads.clone(), leads]);
@@ -133,6 +136,66 @@ async fn a_saved_choice_this_rho_cannot_use_refuses_new_and_survives_a_save() {
             .map(|record| (refused, Some(record.to_owned())))
             .to_vec()
     );
+}
+
+// Covers: a chosen reasoning level runs a new session on rho's loop at it,
+// whatever runtime the choice names, but not one on its starter's model,
+// which reasons as its starter does; either way the session keeps the level
+// for the sessions it starts.
+// Owner: daemon session new.
+#[tokio::test]
+async fn a_chosen_level_applies_unless_the_session_reasons_as_its_starter() {
+    let opus = wire::ModelRef {
+        provider: "claude-code".to_owned(),
+        model: "opus".to_owned(),
+    };
+    let cases = [
+        ("rho's loop", None, None, NewModel::Chosen, true),
+        (
+            "another runtime",
+            Some(wire::AgentRuntime::ClaudeCli),
+            Some(opus),
+            NewModel::Chosen,
+            true,
+        ),
+        ("its starter's model", None, None, NewModel::Starters, false),
+    ];
+    let mut ran = Vec::new();
+    let mut expected = Vec::new();
+    for (case, on, model, new_model, applies) in cases {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = new_sessions(&home);
+        let choosing = load(&sessions, &root, Load::Saved).await;
+        let started = load(&sessions, &root, Load::Unsaved).await;
+        let mut runtime = started.engine.try_lock().unwrap();
+        let runtime = runtime.as_mut().unwrap().as_rho_mut().unwrap();
+        let before = runtime.reasoning_level();
+        // A level the session does not run at already.
+        let level = match before {
+            ReasoningLevel::High => ReasoningLevel::Low,
+            _ => ReasoningLevel::High,
+        };
+        let chosen = wire::StartedSessionDefaults {
+            permission_mode: None,
+            runtime: on,
+            model,
+            reasoning: Some(reasoning_to_wire(level)),
+        };
+
+        set_up_new_session(
+            runtime,
+            &Config::default(),
+            Some((&choosing.id, chosen)),
+            new_model,
+        )
+        .await
+        .unwrap();
+        let kept = started_session_defaults(runtime.started_session_defaults()).reasoning;
+        ran.push((case, runtime.reasoning_level(), kept));
+        let runs_at = if applies { level } else { before };
+        expected.push((case, runs_at, Some(reasoning_to_wire(level))));
+    }
+    assert_eq!(ran, expected);
 }
 
 // Covers: every session a linked machine opens waits for the agent budget,

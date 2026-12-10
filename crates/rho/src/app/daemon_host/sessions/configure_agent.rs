@@ -32,6 +32,7 @@ pub(super) fn agent_change(
         | Change::FastMode { .. }
         | Change::StartedSessionPermissionMode(_)
         | Change::StartedSessionRuntime { .. }
+        | Change::StartedSessionReasoning(_)
         | Change::Context { .. }
         | Change::AgentCatalog
         | Change::AddDirectory(_)

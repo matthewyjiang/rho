@@ -53,6 +53,30 @@ impl SessionRuntime {
         self.built.session.service_tier() == Some(ServiceTier::Priority)
     }
 
+    /// Applies `wanted` at the nearest level the current model takes, and
+    /// says whether it took one: a model whose reasoning is not
+    /// configurable stays as it is. It reads the capabilities
+    /// [`Self::set_reasoning_level`] checks against, so the level it picks
+    /// is never refused.
+    pub(crate) fn set_reasoning_level_nearest(
+        &mut self,
+        wanted: ReasoningLevel,
+        process_config: &Config,
+    ) -> Result<bool, SettingChangeError> {
+        let CurrentModel {
+            provider, model, ..
+        } = self.current_model();
+        let resolved = cached_reasoning_capabilities(&provider, &model)
+            .resolve(wanted, ReasoningRequestSource::PersistedOrDefault)
+            .effective();
+        match resolved {
+            Some(level) => self
+                .set_reasoning_level(level, process_config)
+                .map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     /// Applies `requested` to later turns when the current model supports
     /// it, never normalizing it to another level, and rebuilds the
     /// compactor to match.

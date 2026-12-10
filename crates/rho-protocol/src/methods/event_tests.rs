@@ -65,11 +65,13 @@ fn every_session_event_round_trips_through_its_wire_form() {
                     provider: "openai".into(),
                     model: "gpt-5".into(),
                 }),
+                reasoning: Some(crate::methods::ReasoningLevel::High),
             }),
             json!({
                 "type": "started_session_defaults",
                 "permission_mode": "auto",
                 "model": {"provider": "openai", "model": "gpt-5"},
+                "reasoning": "high",
             }),
         ),
         (
@@ -80,6 +82,7 @@ fn every_session_event_round_trips_through_its_wire_form() {
                     provider: "claude-code".into(),
                     model: "opus".into(),
                 }),
+                reasoning: None,
             }),
             json!({
                 "type": "started_session_defaults",

@@ -500,6 +500,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the field, so a client tells
     /// one that takes it by this name until then.
     RuntimeOptions,
+    /// It takes [`super::SessionChange::StartedSessionReasoning`] and
+    /// reports [`super::StartedSessionDefaults::reasoning`]. An earlier
+    /// daemon refuses the change, so a client offers the choice only to a
+    /// daemon that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the StartedSessionReasoning feature gate; every daemon takes a reasoning level for the sessions a session starts.
+    ///
+    /// A daemon of an earlier minor refuses the change, so a front end
+    /// tells one that takes it by this name until then.
+    StartedSessionReasoning,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
