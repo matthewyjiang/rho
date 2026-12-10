@@ -132,8 +132,6 @@ pub(super) async fn prepare<'a>(
             limits,
         )
     };
-    #[cfg(debug_assertions)]
-    let caller = as_outside_agent(caller);
     let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let Call { action, arguments } = call;
     let core = session_control::shared();
@@ -193,41 +191,6 @@ pub(super) async fn prepare<'a>(
             })
         },
     ))
-}
-
-/// What a debug build's daemon takes as the holder of every `sessions` tool
-/// call, in place of the calling session: the MCP server token of this
-/// name, held by an outside agent with no session, as a call of
-/// `rho mcp serve` through the daemon is. Set only by the mesh tests, which
-/// so start sessions on another machine as an outside agent does, and
-/// which cannot name this constant. The caller keeps the session's scope,
-/// which reaches any folder: a token's own reaches only its folders, which
-/// no other machine takes (`session_control::router`), until a token names
-/// the machines it reaches.
-//
-// Goes once a token names the machines it reaches (`rho mcp token rotate
-// --machine`): the mesh tests then call as a token through `rho mcp serve`,
-// whose calls the daemon runs, but whose tokens all name folders, so reach
-// no other machine until then (`session_control::router::token_refused`).
-#[cfg(debug_assertions)]
-const OUTSIDE_AGENT_VARIABLE: &str = "RHO_TEST_SESSIONS_TOOL_TOKEN";
-
-/// `caller`, or in a debug build where [`OUTSIDE_AGENT_VARIABLE`] names a
-/// token, that token's outside agent with `caller`'s scope and no session.
-#[cfg(debug_assertions)]
-fn as_outside_agent(caller: Caller) -> Caller {
-    let Ok(token) = std::env::var(OUTSIDE_AGENT_VARIABLE) else {
-        return caller;
-    };
-    Caller {
-        grant: crate::app::session_control::Grant {
-            holder: crate::app::session_control::Holder::Token(token),
-            ..caller.grant
-        },
-        session: None,
-        told: None,
-        ..caller
-    }
 }
 
 /// Adds the core's actions to the history `schema`, with each action's

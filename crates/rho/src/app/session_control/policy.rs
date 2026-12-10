@@ -4,6 +4,7 @@
 //! names its budget, its limit, and the value asked for.
 
 use std::{
+    collections::BTreeMap,
     fmt,
     path::{Path, PathBuf},
 };
@@ -115,11 +116,36 @@ impl fmt::Display for Holder {
     }
 }
 
-/// What one caller may do: whose it is, and its scope.
+/// What one caller may do: whose it is, its scope on this machine, and
+/// the machines linked with this one it reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Grant {
     pub(crate) holder: Holder,
     pub(crate) scope: Scope,
+    pub(crate) machines: MachineReach,
+}
+
+/// The machines linked with this one a grant reaches, and the folders it
+/// reaches on each, which are that machine's paths. Each machine's link
+/// grant holds the call again there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MachineReach {
+    /// Every linked machine, in the grant's own workspaces: a session's
+    /// agent's, and a stdio server's caller's. Those workspaces are this
+    /// machine's paths, so a grant held to folders reaches no other
+    /// machine.
+    Scoped,
+    /// Only the machines named, each by its link's name or its daemon's
+    /// id, in the folders named for it: an MCP server token's (`rho mcp
+    /// token rotate --machine`). Naming none reaches no other machine.
+    Named(BTreeMap<String, Workspaces>),
+}
+
+impl MachineReach {
+    /// None of them: a [`Self::Named`] that names no machine.
+    pub(crate) fn none() -> Self {
+        Self::Named(BTreeMap::new())
+    }
 }
 
 impl Grant {
@@ -129,6 +155,7 @@ impl Grant {
         Self {
             holder: Holder::Local(server),
             scope: Scope::of(access, Workspaces::Any),
+            machines: MachineReach::Scoped,
         }
     }
 
@@ -192,9 +219,16 @@ impl Caller {
         environment: ClientEnvironment,
         limits: Limits,
     ) -> Self {
+        // A context held to folders names this machine's paths, which name
+        // nothing on another machine: it leaves a token no other machine.
+        let machines = match (&context.scope.workspaces, grant.machines) {
+            (Workspaces::Only(_), MachineReach::Named(_)) => MachineReach::none(),
+            (_, machines) => machines,
+        };
         Self {
             grant: Grant {
                 scope: grant.scope.intersect(&context.scope),
+                machines,
                 ..grant
             },
             depth: context.depth,
@@ -217,6 +251,7 @@ impl Caller {
         let grant = Grant {
             holder: Holder::Session(session.clone()),
             scope: Scope::FULL,
+            machines: MachineReach::Scoped,
         };
         Self {
             session: Some(session),

@@ -75,7 +75,10 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+    },
 };
 
 use futures_util::future::join_all;
@@ -97,6 +100,7 @@ use crate::{
         mesh::{
             addressed::Addressed,
             reach::{HopCount, MeshReach},
+            supervisor::LinkUnavailable,
         },
         peer_sessions::Registration,
     },
@@ -108,6 +112,7 @@ mod answer;
 mod catalog;
 mod check;
 mod dispatch;
+mod driven;
 mod follow;
 mod list;
 mod new;
@@ -117,23 +122,24 @@ mod router;
 mod transcript;
 
 pub(crate) use super::daemon_cli::Reach;
-pub(crate) use act::{params_of, FrontEnds};
+pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
 use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
 use follow::Via;
 pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
+pub(crate) use params::{
+    wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
+    SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
+};
 use params::{
     AnswerParams, CancelParams, ListParams, NewParams, PromptParams, ReadParams, SteerParams,
     WaitParams,
 };
-pub(crate) use params::{
-    AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult, SteerResult,
-    Titled, WaitResult, MAX_WAIT_SECS,
-};
 pub(crate) use policy::{
-    Action, Caller, Grant, Holder, Limits, Refusal, DAEMON_MAX_SESSIONS, DEFAULT_MAX_SESSIONS,
+    Action, Caller, Grant, Holder, Limits, MachineReach, Refusal, DAEMON_MAX_SESSIONS,
+    DEFAULT_MAX_SESSIONS,
 };
 pub(crate) use router::MachineError;
 use router::{Reached, Routed, Sender, Target};
@@ -204,11 +210,24 @@ impl ControlError {
                 | MachineError::Token { .. }
                 | MachineError::NoStarter { .. },
             ) => ControlFailureKind::MachineRefused,
-            Self::Machine(
-                MachineError::Unavailable(_)
-                | MachineError::TimedOut { .. }
-                | MachineError::Busy { .. },
-            ) => ControlFailureKind::MachineUnavailable,
+            Self::Machine(MachineError::Unavailable(link)) => match link {
+                // It stays so until a person links the machines again.
+                LinkUnavailable::Unlinked { .. } | LinkUnavailable::NotLinked(_) => {
+                    ControlFailureKind::MachineRefused
+                }
+                LinkUnavailable::Connecting { .. }
+                | LinkUnavailable::NotDialed { .. }
+                | LinkUnavailable::Asleep { .. }
+                | LinkUnavailable::Stopped { .. }
+                | LinkUnavailable::Away { .. }
+                | LinkUnavailable::Unreachable { .. }
+                | LinkUnavailable::NeedsUpdate { .. }
+                | LinkUnavailable::NotReadYet => ControlFailureKind::MachineUnavailable,
+            },
+            Self::Machine(MachineError::TimedOut { .. } | MachineError::Dropped { .. }) => {
+                ControlFailureKind::MachineUnavailable
+            }
+            Self::Machine(MachineError::Busy { .. }) => ControlFailureKind::Busy,
             Self::Daemon(_) => ControlFailureKind::Daemon,
         }
     }
@@ -241,7 +260,10 @@ pub(crate) struct SessionControl {
     daemon: Daemon,
     /// The sessions each holder started or prompted, on any machine, which
     /// its session cap counts while their turns run.
-    driven: Mutex<HashMap<Holder, HashSet<Addressed>>>,
+    driven: Mutex<driven::Driven>,
+    /// Whether a prune of other holders' ended sessions runs
+    /// ([`SessionControl::prune_others`]): one at a time is enough.
+    pruning: AtomicBool,
     /// Each holder's admission lock, held from its cap's check until the
     /// turn it admits started, so two of its calls cannot both take its
     /// last slot. Holders do not wait on each other.
@@ -258,6 +280,7 @@ pub(crate) fn shared() -> &'static SessionControl {
     CORE.get_or_init(|| SessionControl {
         daemon: Daemon::reaching(Reach::Running, ConnectAs::Agent),
         driven: Mutex::default(),
+        pruning: AtomicBool::new(false),
         admission: Mutex::default(),
     })
 }
@@ -374,7 +397,8 @@ impl SessionControl {
         let content = prompt_content(&params.prompt)?;
         let _admitted = self.admit(caller, Some(at)).await?;
         let reached = self.reached(&at.target)?;
-        self.start_turn(caller, at, &reached, content).await?;
+        self.start_turn(&caller.on(&at.target), at, &reached, content)
+            .await?;
         Ok(PromptResult {
             session: at.shown(),
         })
@@ -513,7 +537,7 @@ impl SessionControl {
         // which may wait on its MCP servers, and a turn the far machine
         // starts after a timeout here would go uncounted.
         reached
-            .request_unbounded::<SessionPromptQueried>(&query)
+            .request_unbounded::<SessionPromptQueried>(&query, "started the turn")
             .await
             .map_err(|error| match (error_code(&error), &error) {
                 (
@@ -536,9 +560,7 @@ impl SessionControl {
             self.driven
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .entry(caller.grant.holder.clone())
-                .or_default()
-                .insert(addressed);
+                .add(&caller.grant.holder, addressed);
         }
         Ok(())
     }
@@ -565,31 +587,27 @@ impl SessionControl {
             Arc::clone(admission.entry(holder.clone()).or_default())
         };
         let admitted = lock.lock_owned().await;
-        let mine: HashSet<Addressed> = self
+        let mine = self
             .driven
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(holder)
-            .cloned()
-            .unwrap_or_default();
+            .of(holder);
         let running = self.running_of(&mine).await?;
-        let mut driven = self.driven.lock().unwrap_or_else(PoisonError::into_inner);
-        // Only the holder's own sessions: its admission lock keeps its own
-        // starts out of `running`'s blind spot, but another holder may have
-        // started a turn since that `running` does not show yet. A holder's
-        // ended sessions so wait for its next admission to leave, at most
-        // `max_sessions` of them.
-        let mine = driven.get_mut(holder).map(|mine| {
-            mine.retain(|session| running.contains(session));
-            &*mine
-        });
+        // Its admission lock keeps the holder's own starts out of
+        // `running`'s blind spot, so its ended sessions leave at once.
+        let mine = self
+            .driven
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keep_running(holder, &running);
+        self.prune_others(holder);
         // A session whose turn already runs starts no new one: the daemon
         // refuses that prompt itself.
         let adds = adding.is_none_or(|at| {
             at.addressed()
-                .is_none_or(|session| mine.is_none_or(|mine| !mine.contains(&session)))
+                .is_none_or(|session| !mine.contains(&session))
         });
-        let asked = u32::try_from(mine.map_or(0, HashSet::len))
+        let asked = u32::try_from(mine.len())
             .unwrap_or(u32::MAX)
             .saturating_add(u32::from(adds));
         let limit = caller.limits.max_sessions;
@@ -602,6 +620,45 @@ impl SessionControl {
             .into());
         }
         Ok(admitted)
+    }
+
+    /// Drops, in the background, the ended sessions of every holder but
+    /// `holder`, whose admission does its own: a holder that never calls
+    /// again, as a stdio server that exited, so leaves nothing behind. One
+    /// prune runs at a time, off the admission, so no holder waits on
+    /// another's machines.
+    fn prune_others(&self, holder: &Holder) {
+        if self.pruning.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let seen = self
+            .driven
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .others(holder);
+        if seen.is_empty() {
+            self.pruning.store(false, Ordering::Release);
+            return;
+        }
+        // The one core, which every call runs through: [`shared`] alone
+        // builds one, so `self` is it, held for the task's life.
+        let core = shared();
+        debug_assert!(std::ptr::eq(self, core), "the one session-control core");
+        tokio::spawn(async move {
+            let _pruning = Pruning(&core.pruning);
+            let sessions: HashSet<Addressed> = seen
+                .iter()
+                .flat_map(|seen| seen.sessions.iter().cloned())
+                .collect();
+            // A list that fails prunes nothing; the next admission tries
+            // again.
+            if let Ok(running) = core.running_of(&sessions).await {
+                core.driven
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .prune(seen, &running);
+            }
+        });
     }
 
     /// Which of `driven` still run a turn: this machine's as its job list
@@ -664,7 +721,7 @@ impl SessionControl {
     /// worktree is in them when its project is.
     async fn reach_session(&self, caller: &Caller, at: &Routed) -> Result<PathBuf, ControlError> {
         let reached = self.reached(&at.target)?;
-        reach_session_on(&reached, caller, &at.session).await
+        reach_session_on(&reached, &caller.on(&at.target), &at.session).await
     }
 
     async fn jobs(&self) -> Result<Vec<JobSummary>, ControlError> {
@@ -692,6 +749,16 @@ impl SessionControl {
                     .map(|(name, value)| (name.to_owned(), value)),
             )
             .collect()
+    }
+}
+
+/// A prune of other holders' sessions running, until dropped
+/// ([`SessionControl::prune_others`]), however its task ends.
+struct Pruning(&'static AtomicBool);
+
+impl Drop for Pruning {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 

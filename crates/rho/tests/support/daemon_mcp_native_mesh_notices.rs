@@ -25,12 +25,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
     super::{attach_taking_turns, job_of, native, restart, session_notifications, taking_turns},
-    on_b, Linked,
+    cut, on_b, restore, Linked,
 };
 use crate::{
-    devices::serve_bridge_at,
     mcp::{bash, Sandbox},
-    mesh::online,
     sessions::settled_job,
 };
 
@@ -218,22 +216,6 @@ fn logs(linked: &Linked) -> String {
         linked.a.isolated.daemon_log(),
         linked.b.isolated.daemon_log()
     )
-}
-
-/// Kills `b`'s bridge, which drops the link, and waits until `a` sees so.
-async fn cut(linked: &mut Linked) {
-    linked.bridge.kill().await.unwrap();
-    linked
-        .wait_for_b("b not online", |machine| !online(machine))
-        .await;
-}
-
-/// Serves `b`'s bridge again where it listened, and waits until `a` dialed
-/// it.
-async fn restore(linked: &mut Linked) {
-    let (bridge, _) = serve_bridge_at(&linked.b, &linked.bridge_address).await;
-    linked.bridge = bridge;
-    linked.wait_for_b("b online again", online).await;
 }
 
 /// Writes a user agent `reporter` on `b` that reports to its starter.

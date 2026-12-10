@@ -155,6 +155,7 @@ pub use crate::methods::ControlAction;
 pub use crate::methods::ControlFailureKind;
 pub use crate::methods::ControlHolder;
 pub use crate::methods::ControlLimits;
+pub use crate::methods::ControlMachine;
 pub use crate::methods::CredentialStoreKind;
 pub use crate::methods::CredentialStoreStatus;
 pub use crate::methods::Cursor;

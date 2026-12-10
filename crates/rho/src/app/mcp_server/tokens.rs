@@ -1,12 +1,16 @@
 //! The bearer tokens `rho mcp serve --http` accepts, kept in rho's
 //! credential store: one entry holds every token's name, access, allowed
-//! workspaces, and the SHA-256 of its secret. The secret itself is shown
-//! once, by `rho mcp token rotate`, and never stored.
+//! workspaces, the linked machines it reaches with its folders on each,
+//! and the SHA-256 of its secret. The secret itself is shown once, by
+//! `rho mcp token rotate`, and never stored.
 //!
 //! Keeping them in the credential store, rather than in config, puts all of
 //! a token's state behind the store's protection and adds no config keys.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context;
 use rho_providers::credentials::CredentialStore;
@@ -16,7 +20,7 @@ use super::token_store::{self, StoredSet};
 use crate::{
     app::{
         http_guard::{find_by_secret, new_secret, sha256_hex, validate_name},
-        session_control::{Grant, Holder},
+        session_control::OutsideGrant,
     },
     caller_context::{Access, Scope, Workspaces},
 };
@@ -41,25 +45,94 @@ pub(crate) struct TokenRecord {
     /// Canonical directories whose sessions the token reaches, with
     /// everything under them.
     pub(crate) workspaces: Vec<PathBuf>,
+    /// The machines linked with this one the token reaches, by name, each
+    /// with the folders it reaches there, which are that machine's paths;
+    /// it reaches no other. An earlier rho reads none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) machines: BTreeMap<String, Workspaces>,
     /// Hex SHA-256 of the secret.
     sha256: String,
 }
 
 impl TokenRecord {
-    pub(crate) fn grant(&self) -> Grant {
-        Grant {
-            holder: Holder::Token(self.name.clone()),
-            scope: Scope::of(self.access, Workspaces::Only(self.workspaces.clone())),
-        }
+    pub(crate) fn grant(&self) -> OutsideGrant {
+        OutsideGrant::token(
+            self.name.clone(),
+            Scope::of(self.access, Workspaces::Only(self.workspaces.clone())),
+            self.machines.clone(),
+        )
     }
 }
 
 /// What `rotate` changes about a token. A field left `None` keeps the
-/// token's current value, and a new token needs both.
+/// token's current value, and a new token needs its workspaces.
 pub(crate) struct Rotation {
     pub(crate) access: Option<Access>,
     /// Directories the token reaches; empty keeps the current ones.
     pub(crate) workspaces: Vec<PathBuf>,
+    /// The linked machines it reaches, as `--machine` names them; `None`
+    /// keeps the current ones, and a new token reaches none.
+    pub(crate) machines: Option<Vec<MachineArgument>>,
+}
+
+/// One `--machine NAME[:PATH]`: a linked machine the token reaches, by its
+/// name or its daemon's id, in folder `PATH` on it, or in any folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MachineArgument {
+    pub(crate) machine: String,
+    pub(crate) folder: Option<PathBuf>,
+}
+
+impl std::str::FromStr for MachineArgument {
+    type Err = String;
+
+    fn from_str(argument: &str) -> Result<Self, String> {
+        let (machine, folder) = match argument.split_once(':') {
+            Some((machine, folder)) => (machine, Some(folder)),
+            None => (argument, None),
+        };
+        if machine.is_empty() || machine.chars().any(char::is_whitespace) {
+            return Err(format!(
+                "{argument:?} names no machine: give a linked machine's name, as `rho machines list` shows it, then `:` and a folder on it, if any"
+            ));
+        }
+        // Read as session control reads a workspace there, so a folder
+        // taken here is one a call can name.
+        let folder = folder
+            .map(|folder| {
+                let path = PathBuf::from(folder);
+                if crate::paths::is_plain_absolute(&path) {
+                    Ok(path)
+                } else {
+                    Err(format!(
+                        "folder {folder:?} on {machine} is not a plain absolute path: name it from the root, with no `..`, as this machine writes paths, or give the machine alone to reach every folder there"
+                    ))
+                }
+            })
+            .transpose()?;
+        Ok(Self {
+            machine: machine.to_owned(),
+            folder,
+        })
+    }
+}
+
+/// The machines `arguments` name, each with the folders named for it: any
+/// folder when one of its arguments names none.
+fn machines_of(arguments: &[MachineArgument]) -> BTreeMap<String, Workspaces> {
+    let mut machines: BTreeMap<String, Workspaces> = BTreeMap::new();
+    for MachineArgument { machine, folder } in arguments {
+        let named = match folder {
+            Some(folder) => Workspaces::Only(vec![folder.clone()]),
+            None => Workspaces::Any,
+        };
+        let either = match machines.remove(machine) {
+            Some(before) => before.union(&named),
+            None => named,
+        };
+        machines.insert(machine.clone(), either);
+    }
+    machines
 }
 
 impl StoredSet for TokenSet {
@@ -87,6 +160,7 @@ impl TokenSet {
             .iter()
             .map(|path| canonical_dir(path))
             .collect::<anyhow::Result<Vec<_>>>()?;
+        let machines = rotation.machines.as_deref().map(machines_of);
         let secret = new_secret(SECRET_PREFIX);
         let sha256 = sha256_hex(&secret);
         match self.tokens.iter_mut().find(|token| token.name == name) {
@@ -97,6 +171,9 @@ impl TokenSet {
                 }
                 if !workspaces.is_empty() {
                     token.workspaces = workspaces;
+                }
+                if let Some(machines) = machines {
+                    token.machines = machines;
                 }
             }
             None => {
@@ -109,6 +186,7 @@ impl TokenSet {
                     name: name.to_owned(),
                     access: rotation.access.unwrap_or(Access::Read),
                     workspaces,
+                    machines: machines.unwrap_or_default(),
                     sha256,
                 });
             }

@@ -16,10 +16,11 @@
 //! by its holder's name ([`Sender::Machine`]). A caller
 //! whose line a linked machine started (its scope carries an origin) uses
 //! sessions on this machine only, so a link is never chained through a
-//! second; a grant held to some folders, which name this machine's
-//! paths, reaches no other machine; and neither does an MCP server token,
-//! which names no machine it may reach, so a call a hub forwards with one
-//! never goes on over a link either.
+//! second. Which other machines a grant reaches, and in which of their
+//! folders, is its [`MachineReach`]: a grant held to some folders, which
+//! name this machine's paths, reaches no other machine, and an MCP server
+//! token reaches only the machines it names, in the folders it names on
+//! each, and learns no other machine's name.
 
 use std::{future::Future, time::Duration};
 
@@ -28,7 +29,9 @@ use rho_protocol::{
     SessionAddress, SessionId,
 };
 
-use super::{Caller, ControlError, Daemon, DaemonError, Holder, SessionControl};
+use super::{
+    Caller, ControlError, Daemon, DaemonError, Grant, Holder, MachineReach, SessionControl,
+};
 use crate::{
     app::mesh::{
         addressed::{self, Addressed},
@@ -164,14 +167,25 @@ impl Reached<'_> {
 
     /// Sends `M`, waiting on a linked machine for as long as its link
     /// lives: for a `new` or a prompt, which may take longer than
-    /// [`PEER_TIMEOUT`] and starts work a timeout would not stop.
+    /// [`PEER_TIMEOUT`] and starts work a timeout would not stop. A link
+    /// that drops first leaves unknown whether that machine `did` what was
+    /// asked ([`MachineError::Dropped`]).
     pub(super) async fn request_unbounded<M: Method>(
         &self,
         params: &M::Params,
+        did: &'static str,
     ) -> Result<M::Result, ControlError> {
         match self {
             Self::Local(daemon) => Ok(daemon.request::<M>(params).await?),
-            Self::Peer { link, .. } => Ok(link.client.request::<M>(params).await?),
+            Self::Peer { machine, link, .. } => match link.client.request::<M>(params).await {
+                Ok(answered) => Ok(answered),
+                Err(ClientError::Closed | ClientError::Frame(_)) => Err(MachineError::Dropped {
+                    machine: machine.name.clone(),
+                    did,
+                }
+                .into()),
+                Err(error) => Err(error.into()),
+            },
         }
     }
 
@@ -194,8 +208,8 @@ impl Reached<'_> {
     }
 
     /// Who `caller` is, as this daemon takes the sender of a `new`, prompt
-    /// or steer. Another machine takes one with no session here as this
-    /// machine, via its holder, only from a token ([`starts_nothing_there`]).
+    /// or steer: another machine's takes one with no session here as
+    /// [`sessionless`] says.
     pub(super) fn sender(&self, caller: &Caller) -> Sender {
         match (self, &caller.session) {
             (Self::Local(_), session) => Sender::Here(session.clone()),
@@ -203,12 +217,7 @@ impl Reached<'_> {
                 reach.this.identity().id,
                 session.clone(),
             )),
-            (Self::Peer { .. }, None) => match &caller.grant.holder {
-                Holder::Token(name) => Sender::Machine {
-                    holder: name.clone(),
-                },
-                Holder::Local(_) | Holder::Session(_) => Sender::Nobody,
-            },
+            (Self::Peer { .. }, None) => sessionless(caller),
         }
     }
 
@@ -263,14 +272,21 @@ pub(crate) enum MachineError {
     Origin { origin: String, machine: String },
     #[error("a grant limited to folders reaches this machine's sessions only, never {machine}'s")]
     Folders { machine: String },
-    #[error("an MCP server token reaches this machine's sessions only, never {machine}'s")]
-    Token { machine: String },
+    #[error("{holder} {}; give it `--machine {machine}` (`rho mcp token rotate`)", reaches_list(.reaches))]
+    Token {
+        holder: Holder,
+        machine: String,
+        /// The other machines it reaches, as it names them.
+        reaches: Vec<String>,
+    },
     #[error("only a session starts sessions on {machine}; this caller has none here")]
     NoStarter { machine: String },
     #[error(transparent)]
     Unavailable(#[from] LinkUnavailable),
     #[error("{machine} did not answer within {} s; it may be asleep or its link down", .after.as_secs())]
     TimedOut { machine: String, after: Duration },
+    #[error("the link to {machine} dropped before it answered, so whether it {did} is unknown; once {machine} is back, `list` with `machine` {machine:?} shows its sessions")]
+    Dropped { machine: String, did: &'static str },
     #[error("session {session} on {machine} is busy: another call is reading it, or still letting it go; try again in a moment")]
     Busy { machine: String, session: SessionId },
 }
@@ -279,6 +295,13 @@ fn linked_list(linked: &[String]) -> String {
     match linked {
         [] => "none".to_owned(),
         linked => linked.join(", "),
+    }
+}
+
+fn reaches_list(reaches: &[String]) -> String {
+    match reaches {
+        [] => "reaches no other machine".to_owned(),
+        reaches => format!("reaches only {} of the other machines", reaches.join(", ")),
     }
 }
 
@@ -351,19 +374,22 @@ impl SessionControl {
         if machine == this.id.as_str() {
             return Ok(Target::Local);
         }
-        // A token that reaches no other machine learns none of their names
-        // either.
-        if let Some(refused) = token_refused(caller, machine) {
+        // A link first: a linked machine may share this one's name, and
+        // results name its sessions by its link's. A caller learns nothing
+        // of a machine its grant does not reach.
+        // Until the links are read no name is settled: a linked machine
+        // may share this one's, or be the one a token names by its id.
+        let found = reach
+            .links
+            .lookup(machine)
+            .map_err(MachineError::from)?
+            .filter(|peer| caller.grant.names(peer));
+        let Some(peer) = found else {
             if machine == this.name {
                 return Ok(Target::Local);
             }
-            return Err(refused.into());
-        }
-        // A link first: a linked machine may share this one's name, and
-        // results name its sessions by its link's.
-        let Some(peer) = reach.links.find(machine) else {
-            if machine == this.name {
-                return Ok(Target::Local);
+            if let Some(refused) = caller.grant.unnamed(machine) {
+                return Err(refused.into());
             }
             return Err(MachineError::Unknown {
                 machine: machine.to_owned(),
@@ -371,6 +397,7 @@ impl SessionControl {
                     .links
                     .machines()
                     .into_iter()
+                    .filter(|linked| caller.grant.names(linked))
                     .map(|linked| linked.name)
                     .collect(),
             }
@@ -381,69 +408,128 @@ impl SessionControl {
 
     /// How results name the session at `address`: bare when it is this
     /// machine's, else qualified by what this machine calls its machine,
-    /// or its daemon's id when it calls it nothing. To a token that
-    /// reaches no other machine, always by its daemon's id, so it learns no
-    /// machine's name.
+    /// or its daemon's id when it calls it nothing, or `caller`'s grant
+    /// does not reach it, so it learns no name of a machine it does not
+    /// reach.
     pub(super) fn shown_address(&self, caller: &Caller, address: &SessionAddress) -> SessionId {
-        let named = token_refused(caller, "").is_none();
         let Some(reach) = MeshReach::get() else {
             return qualified(address.machine.as_str(), &address.session);
         };
         if address.machine == reach.this.identity().id {
             return address.session.clone();
         }
-        if !named {
-            return qualified(address.machine.as_str(), &address.session);
-        }
-        qualified(&machine_called(reach, &address.machine), &address.session)
+        let name = reach
+            .links
+            .find(address.machine.as_str())
+            .filter(|peer| caller.grant.names(peer))
+            .map_or_else(|| address.machine.to_string(), |peer| peer.name);
+        qualified(&name, &address.session)
+    }
+}
+
+/// Who `caller`, with no session on this machine, is to another machine's
+/// daemon: this machine, via its MCP server token's holder, which may start
+/// sessions there; else nobody, who starts none there.
+fn sessionless(caller: &Caller) -> Sender {
+    match &caller.grant.holder {
+        Holder::Token(name) => Sender::Machine {
+            holder: name.clone(),
+        },
+        Holder::Local(_) | Holder::Session(_) => Sender::Nobody,
     }
 }
 
 /// Whether `caller` can start no session on another machine: it has no
-/// session here, and holds no token another machine could take this one
-/// as the starter via, as a stdio server's caller.
+/// session here, and another machine takes it as nobody ([`sessionless`]).
 pub(super) fn starts_nothing_there(caller: &Caller) -> bool {
-    match (&caller.session, &caller.grant.holder) {
-        (Some(_), _) | (None, Holder::Token(_)) => false,
-        (None, Holder::Local(_) | Holder::Session(_)) => true,
+    caller.session.is_none() && matches!(sessionless(caller), Sender::Nobody)
+}
+
+impl Grant {
+    /// Whether the grant reaches linked machine `peer`, so it may learn its
+    /// name: a token only the machines it names.
+    pub(super) fn names(&self, peer: &DaemonIdentity) -> bool {
+        match &self.machines {
+            MachineReach::Scoped => true,
+            MachineReach::Named(named) => named.keys().any(|name| is_called(peer, name)),
+        }
+    }
+
+    /// Why a token may not reach `machine`, as a call names it, when it
+    /// names no such machine; `None` for a grant that may name any.
+    fn unnamed(&self, machine: &str) -> Option<MachineError> {
+        let MachineReach::Named(named) = &self.machines else {
+            return None;
+        };
+        (!named.contains_key(machine)).then(|| MachineError::Token {
+            holder: self.holder.clone(),
+            machine: machine.to_owned(),
+            reaches: named.keys().cloned().collect(),
+        })
+    }
+
+    /// The folders the grant reaches on linked machine `peer`, or why it
+    /// reaches none there.
+    pub(super) fn folders_on(&self, peer: &DaemonIdentity) -> Result<Workspaces, MachineError> {
+        match &self.machines {
+            MachineReach::Scoped => match self.scope.workspaces {
+                Workspaces::Any => Ok(Workspaces::Any),
+                Workspaces::Only(_) => Err(MachineError::Folders {
+                    machine: peer.name.clone(),
+                }),
+            },
+            MachineReach::Named(named) => named
+                .iter()
+                .filter(|(name, _)| is_called(peer, name))
+                .map(|(_, folders)| folders.clone())
+                .reduce(|both, folders| both.union(&folders))
+                .ok_or_else(|| MachineError::Token {
+                    holder: self.holder.clone(),
+                    machine: peer.name.clone(),
+                    reaches: named.keys().cloned().collect(),
+                }),
+        }
     }
 }
 
-/// Why `caller`, an MCP server token's holder, may not reach `machine`, or
-/// any other machine: its folders, which every token's grant names, are
-/// this machine's paths, so it reaches none until a token names the
-/// machines it reaches. A call a hub forwards, which a token makes, so
-/// never goes on over a link.
-pub(super) fn token_refused(caller: &Caller, machine: &str) -> Option<MachineError> {
-    match (&caller.grant.holder, &caller.grant.scope.workspaces) {
-        (Holder::Token(_), Workspaces::Only(_)) => Some(MachineError::Token {
-            machine: machine.to_owned(),
-        }),
-        (Holder::Token(_), Workspaces::Any) | (Holder::Local(_) | Holder::Session(_), _) => None,
+impl Caller {
+    /// The caller as a call it makes on `target` holds it: on a linked
+    /// machine, its grant reaches the folders it reaches there, or none
+    /// when it reaches none there, which the router refuses first.
+    pub(super) fn on(&self, target: &Target) -> std::borrow::Cow<'_, Self> {
+        let Target::Peer(peer) = target else {
+            return std::borrow::Cow::Borrowed(self);
+        };
+        let mut there = self.clone();
+        there.grant.scope.workspaces = self
+            .grant
+            .folders_on(peer)
+            .unwrap_or_else(|_| Workspaces::Only(Vec::new()));
+        std::borrow::Cow::Owned(there)
     }
+}
+
+/// Whether linked machine `peer` goes by `name`: its link's name, or its
+/// daemon's id.
+fn is_called(peer: &DaemonIdentity, name: &str) -> bool {
+    peer.name == name || peer.id.as_str() == name
 }
 
 /// Linked machine `peer`, for `caller`: refused to a caller a linked
-/// machine's line stamped, or whose grant is limited to folders.
+/// machine's line stamped, or whose grant does not reach it.
 pub(super) fn permit_peer(
     reach: &MeshReach,
     caller: &Caller,
     peer: DaemonIdentity,
 ) -> Result<Target, ControlError> {
-    let scope = &caller.grant.scope;
-    if let Some(origin) = &scope.origin {
+    if let Some(origin) = &caller.grant.scope.origin {
         return Err(MachineError::Origin {
             origin: machine_called(reach, origin),
             machine: peer.name,
         }
         .into());
     }
-    if let Some(refused) = token_refused(caller, &peer.name) {
-        return Err(refused.into());
-    }
-    if let Workspaces::Only(_) = scope.workspaces {
-        return Err(MachineError::Folders { machine: peer.name }.into());
-    }
+    caller.grant.folders_on(&peer)?;
     Ok(Target::Peer(peer))
 }
 

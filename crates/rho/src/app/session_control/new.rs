@@ -57,6 +57,8 @@ impl SessionControl {
         target: Target,
         workspace: PathBuf,
     ) -> Result<NewResult, ControlError> {
+        // What it may do there: its folders on that machine, there.
+        let caller = &*caller.on(&target);
         let content = prompt_content(&params.prompt)?;
         // Refused before anything opens: such a session runs the agent's
         // own model.
@@ -150,7 +152,7 @@ impl SessionControl {
             None => {}
         }
         let opened = reached
-            .request_unbounded::<SessionNewQueried>(&query)
+            .request_unbounded::<SessionNewQueried>(&query, "opened the session")
             .await?;
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.

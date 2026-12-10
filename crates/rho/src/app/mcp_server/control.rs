@@ -21,11 +21,11 @@ use rho_protocol::{
 };
 use serde_json::{Map, Value};
 
-use super::remotes::{control_lasts, Lasts};
+use super::lasts::{denies, lasts_of, Lasts};
 use crate::{
     app::{
         daemon_client::{Daemon, DaemonError},
-        session_control::{params_of, Action, Caller, ControlError, Reach},
+        session_control::{Action, OutsideCaller, Reach},
     },
     daemon::ConnectAs,
 };
@@ -56,13 +56,10 @@ pub(crate) enum ActError {
     )]
     Outdated,
     /// The call could not go to the daemon: none could be reached, or the
-    /// connection failed under it. Boxed, as the next one, to keep every
-    /// error that carries this one small.
+    /// connection failed under it. Boxed to keep every error that carries
+    /// this one small.
     #[error(transparent)]
     Daemon(Box<DaemonError>),
-    /// The server could not make the call, as for a caller it cannot name.
-    #[error(transparent)]
-    Control(Box<ControlError>),
 }
 
 impl From<DaemonError> for ActError {
@@ -71,35 +68,22 @@ impl From<DaemonError> for ActError {
     }
 }
 
-impl From<ControlError> for ActError {
-    fn from(error: ControlError) -> Self {
-        Self::Control(Box::new(error))
-    }
-}
-
 impl ActError {
-    /// Whether calling again could change the error: not when the call was
-    /// refused, named a machine it may never reach, or named a session the
-    /// daemon does not know.
+    /// Whether calling again could change the error ([`lasts_of`]); a
+    /// daemon restarts.
     pub(crate) fn lasts(&self) -> Lasts {
         match self {
             Self::Failed { kind, .. } => lasts_of(*kind),
-            Self::Control(error) => control_lasts(error),
-            // A daemon restarts.
             Self::Outdated | Self::Daemon(_) => Lasts::ForNow,
         }
     }
 
-    /// Whether the call was refused, or named a session the daemon does not
-    /// know: a check that fails so never passes again.
+    /// Whether a check that failed so never passes again ([`denies`]).
     pub(crate) fn denies(&self) -> bool {
-        matches!(
-            self,
-            Self::Failed {
-                kind: ControlFailureKind::Refused | ControlFailureKind::UnknownSession,
-                ..
-            }
-        )
+        match self {
+            Self::Failed { kind, .. } => denies(*kind),
+            Self::Outdated | Self::Daemon(_) => false,
+        }
     }
 }
 
@@ -126,11 +110,11 @@ impl DaemonControl {
     /// as JSON.
     pub(crate) async fn call(
         &self,
-        caller: &Caller,
+        caller: &OutsideCaller,
         action: Action,
         arguments: Map<String, Value>,
     ) -> Result<Value, ActError> {
-        let params = params_of(caller, action, arguments)?;
+        let params = caller.params(action, arguments);
         self.act(&params).await?.ok_or_else(|| ActError::Failed {
             kind: ControlFailureKind::Daemon,
             message: "the rho daemon answered the call without its result".to_owned(),
@@ -141,38 +125,17 @@ impl DaemonControl {
     /// before it acts, running nothing.
     pub(crate) async fn check(
         &self,
-        caller: &Caller,
+        caller: &OutsideCaller,
         action: Action,
         arguments: Map<String, Value>,
     ) -> Result<(), ActError> {
-        let params = params_of(caller, action, arguments)?.checking_only();
+        let params = caller.params(action, arguments).checking_only();
         self.act(&params).await.map(drop)
     }
 
     async fn act(&self, params: &SessionControlActParams) -> Result<Option<Value>, ActError> {
         let link = self.daemon.link().await.map_err(DaemonError::from)?;
         act_on(link.client(), params).await
-    }
-}
-
-/// Whether calling again could change a failure of `kind`: not when the
-/// call was refused, named a machine it may never reach, or named a session
-/// its daemon does not know. The one place a failure's kind decides it.
-pub(crate) fn lasts_of(kind: ControlFailureKind) -> Lasts {
-    match kind {
-        ControlFailureKind::Refused
-        | ControlFailureKind::UnknownSession
-        | ControlFailureKind::MachineRefused => Lasts::ForGood,
-        // A link comes back up, a turn ends, a person prompts, a daemon
-        // restarts; and a kind a newer daemon names may pass too.
-        ControlFailureKind::Invalid
-        | ControlFailureKind::NotSteerable
-        | ControlFailureKind::PeerConversationLimit
-        | ControlFailureKind::MachineUnavailable
-        | ControlFailureKind::Daemon
-        | ControlFailureKind::Unknown => Lasts::ForNow,
-        // A kind of a later rho-protocol, which this build never reads.
-        _ => Lasts::ForNow,
     }
 }
 

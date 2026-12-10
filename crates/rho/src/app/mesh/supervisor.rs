@@ -182,6 +182,26 @@ struct Peers {
     loaded: u64,
 }
 
+impl Peers {
+    /// See [`Links::lookup`].
+    fn lookup(&self, machine: &str) -> Result<Option<DaemonIdentity>, LinkUnavailable> {
+        let by_id = DaemonId::new(machine)
+            .ok()
+            .and_then(|id| self.by_id.get(&id));
+        let found = by_id
+            .or_else(|| {
+                self.by_id
+                    .values()
+                    .find(|peer| peer.identity.name == machine)
+            })
+            .map(|peer| peer.identity.clone());
+        match found {
+            None if self.loaded == 0 => Err(LinkUnavailable::NotReadYet),
+            found => Ok(found),
+        }
+    }
+}
+
 /// One linked machine, as the supervisor keeps it.
 struct Peer {
     /// Its daemon's id, with what this machine calls it.
@@ -267,37 +287,6 @@ pub(crate) struct LinkView {
 pub(crate) struct PeerLink {
     pub(crate) client: Arc<Client>,
     pub(crate) routes: Arc<SessionRoutes>,
-}
-
-/// Why [`Links::client`] has no connection to a machine now. Each names the
-/// machine as this one calls it.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum LinkUnavailable {
-    #[error("no machine linked with this one has the id {0}")]
-    NotLinked(DaemonId),
-    #[error("{machine} is not connected yet; try again in a moment")]
-    Connecting { machine: String },
-    #[error("{machine} has not connected since this daemon started, and only it dials, as this machine knows no bridge of it")]
-    NotDialed { machine: String },
-    #[error("{machine} is asleep (since {})", moment(*.since))]
-    Asleep { machine: String, since: u64 },
-    #[error("rho stopped on {machine} (since {})", moment(*.since))]
-    Stopped { machine: String, since: u64 },
-    /// It said it was going away for a reason this rho doesn't know.
-    #[error("{machine} went away (since {})", moment(*.since))]
-    Away { machine: String, since: u64 },
-    #[error("{machine} is unreachable (link down since {})", moment(*.since))]
-    Unreachable { machine: String, since: u64 },
-    #[error("{machine} runs rho {version}, which can't keep a link with this machine; update rho on {machine}")]
-    NeedsUpdate { machine: String, version: String },
-    #[error("{machine} unlinked this machine (refused since {})", moment(*.since))]
-    Unlinked { machine: String, since: u64 },
-}
-
-/// Unix seconds `since`, for a person.
-fn moment(since: u64) -> String {
-    let at = std::time::UNIX_EPOCH + Duration::from_secs(since);
-    humantime::format_rfc3339_seconds(at).to_string()
 }
 
 fn unix_now() -> u64 {
@@ -424,20 +413,17 @@ impl Links {
 
     /// The linked machine `machine` names: by its daemon's id, or by what
     /// this machine calls it. `None` while the supervisor keeps no such
-    /// link, as before it first read the links.
+    /// link.
     pub(crate) fn find(&self, machine: &str) -> Option<DaemonIdentity> {
-        let peers = self.peers();
-        let by_id = DaemonId::new(machine)
-            .ok()
-            .and_then(|id| peers.by_id.get(&id));
-        by_id
-            .or_else(|| {
-                peers
-                    .by_id
-                    .values()
-                    .find(|peer| peer.identity.name == machine)
-            })
-            .map(|peer| peer.identity.clone())
+        self.lookup(machine).ok().flatten()
+    }
+
+    /// [`Self::find`], telling apart a machine linked no more from one
+    /// this daemon cannot know of yet, before it first read the links
+    /// ([`LinkUnavailable::NotReadYet`]): one look, so a read between the
+    /// two cannot pass for the other.
+    pub(crate) fn lookup(&self, machine: &str) -> Result<Option<DaemonIdentity>, LinkUnavailable> {
+        self.peers().lookup(machine)
     }
 
     /// Every linked machine the supervisor keeps, by name.
@@ -973,25 +959,13 @@ impl Down {
             Self::Unlinked { since } => LinkState::Unlinked { since },
         }
     }
-
-    /// Why there is no client of the machine this one calls `machine`.
-    fn unavailable(&self, machine: String) -> LinkUnavailable {
-        match self.clone() {
-            Self::Connecting => LinkUnavailable::Connecting { machine },
-            Self::Asleep { since, reason } => match reason {
-                AwayReason::Sleep => LinkUnavailable::Asleep { machine, since },
-                AwayReason::Stopping => LinkUnavailable::Stopped { machine, since },
-                _ => LinkUnavailable::Away { machine, since },
-            },
-            Self::Unreachable { since } => LinkUnavailable::Unreachable { machine, since },
-            Self::NeedsUpdate { version } => LinkUnavailable::NeedsUpdate { machine, version },
-            Self::Unlinked { since } => LinkUnavailable::Unlinked { machine, since },
-        }
-    }
 }
 
 mod away;
 mod paths;
+mod unavailable;
+
+pub(crate) use unavailable::LinkUnavailable;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]

@@ -5,7 +5,7 @@ use serde_json::Map;
 
 use super::{act_on, ActError};
 use crate::{
-    app::session_control::{params_of, Action, Caller, Grant, Limits},
+    app::session_control::{Action, Limits, OutsideCaller, OutsideGrant},
     caller_context::{Access, CallerContext},
     daemon::{test_support::StubHost, Shutdown},
 };
@@ -32,8 +32,8 @@ async fn a_daemon_that_predates_the_server_is_refused_with_what_to_do() {
         version: "0".into(),
     });
     let (client, _, _) = Client::handshake(stream, hello).await.unwrap();
-    let caller = Caller::new(
-        Grant::local(Access::Write, "4242-1a2b3c4d".into()),
+    let caller = OutsideCaller::new(
+        OutsideGrant::local(Access::Write, "4242-1a2b3c4d".into()),
         &CallerContext::ROOT,
         ClientEnvironment::default(),
         Limits {
@@ -41,7 +41,7 @@ async fn a_daemon_that_predates_the_server_is_refused_with_what_to_do() {
             max_depth: 1,
         },
     );
-    let params = params_of(&caller, Action::List, Map::new()).unwrap();
+    let params = caller.params(Action::List, Map::new());
 
     let refused = act_on(&client, &params).await;
 

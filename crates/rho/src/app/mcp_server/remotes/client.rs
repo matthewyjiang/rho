@@ -24,7 +24,10 @@ use serde_json::{Map, Value};
 
 use super::{check_url, Remote};
 use crate::{
-    app::session_control::{Action, WaitResult},
+    app::{
+        mcp_server::lasts::Lasts,
+        session_control::{wait_arguments, Action, WaitResult},
+    },
     caller_context::CallerContext,
     tools::mcp::bearer_client::{connect_bearer, BearerError},
 };
@@ -61,15 +64,6 @@ impl Asked {
             .into_iter()
             .find(|asked| asked.name() == name)
     }
-}
-
-/// Whether asking a remote again could change an error it answered with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Lasts {
-    /// It refused the call, or knows no such session.
-    ForGood,
-    /// Anything else, as its daemon down.
-    ForNow,
 }
 
 /// The longest one call may take, connecting included.
@@ -209,12 +203,7 @@ pub(crate) async fn wait(
     context: &CallerContext,
     asked: Asked,
 ) -> Result<WaitResult, RemoteError> {
-    let mut arguments = Map::new();
-    arguments.insert("session".to_owned(), Value::from(session.as_str()));
-    arguments.insert("timeout_secs".to_owned(), Value::from(timeout_secs));
-    if let Some(cursor) = cursor {
-        arguments.insert("cursor".to_owned(), Value::from(cursor));
-    }
+    let arguments = wait_arguments(session, timeout_secs, cursor);
     let answer = call(remote, Action::Wait, arguments, context, asked).await?;
     // Another version's answer, perhaps: the next one may parse.
     serde_json::from_value(answer).map_err(|error| RemoteError::Failed {

@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{ClientEnvironment, SessionGrant};
+use super::{ClientEnvironment, GrantWorkspaces, SessionGrant};
 
 /// Run one session-control action for a caller outside any session.
 pub const SESSION_CONTROL_ACT: &str = "rho/session_control/act";
@@ -107,7 +107,37 @@ pub enum ControlHolder {
         server: String,
     },
     /// The holder of an MCP server token, by the token's name.
-    Token { name: String },
+    Token {
+        name: String,
+        /// The machines linked with the daemon's that the token reaches,
+        /// each in the folders named for it, and no other: absent, it
+        /// reaches none. The grant's own workspaces are the daemon's
+        /// machine's paths, which name nothing on another.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        machines: Vec<ControlMachine>,
+    },
+}
+
+/// A machine linked with the daemon's that a [`ControlHolder::Token`]
+/// reaches, and the folders it reaches there. That machine's grant to the
+/// daemon's holds the call again there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ControlMachine {
+    /// The machine, by its link's name or its daemon's id.
+    pub machine: String,
+    /// The folders it reaches there, as that machine's paths.
+    pub workspaces: GrantWorkspaces,
+}
+
+impl ControlMachine {
+    pub fn new(machine: impl Into<String>, workspaces: GrantWorkspaces) -> Self {
+        Self {
+            machine: machine.into(),
+            workspaces,
+        }
+    }
 }
 
 /// The caps a [`SESSION_CONTROL_ACT`] call is held to, its front end's.
@@ -220,8 +250,12 @@ pub enum ControlFailureKind {
     /// its grant or its line of sessions keeps it from.
     MachineRefused,
     /// The machine it names cannot be reached now: asleep, unreachable,
-    /// slow to answer, or busy.
+    /// or slow to answer.
     MachineUnavailable,
+    /// Another call reads the session, on the machine linked with the
+    /// daemon's it is on, over their link, which one call reads at a time:
+    /// asking again in a moment passes.
+    Busy,
     /// The daemon could not do it, or failed under it.
     Daemon,
     /// A kind a newer daemon names.

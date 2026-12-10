@@ -67,6 +67,7 @@ fn token_reads_bypass_cached_hits_and_misses_through_the_application_wrapper() {
             Rotation {
                 access: None,
                 workspaces: vec![root.path().to_owned()],
+                machines: None,
             },
         )
         .unwrap();
@@ -97,10 +98,21 @@ fn token_reads_bypass_cached_hits_and_misses_through_the_application_wrapper() {
     assert_eq!(observed, vec![("revoked", false), ("cached-miss", true)]);
 }
 
+/// `name` under another machine's root, as this machine writes paths.
+fn folder(name: &str) -> String {
+    if cfg!(windows) {
+        format!(r"C:\{name}")
+    } else {
+        format!("/{name}")
+    }
+}
+
 // Covers: a new token defaults to read access over the canonical
-// directories it was given, its secret authenticates as its grant after a
-// save and load, a rotation keeps the token's grant and retires the old
-// secret, and a revoke retires the token.
+// directories it was given, and to no other machine, its secret
+// authenticates as its grant after a save and load, a rotation keeps the
+// token's grant but what it names, its machines merged by name (any folder
+// where one names none), and retires the old secret, and a revoke retires
+// the token.
 // Owner: MCP server tokens.
 #[test]
 fn tokens_rotate_authenticate_and_revoke() {
@@ -114,24 +126,30 @@ fn tokens_rotate_authenticate_and_revoke() {
             Rotation {
                 access: None,
                 workspaces: vec![root.path().join(".")],
+                machines: None,
             },
         )
         .unwrap();
     tokens.save(&store).unwrap();
     let mut loaded = TokenSet::load(&store).unwrap();
-    let granted = loaded.authenticate(&first).map(TokenRecord::grant);
+    let granted = loaded.authenticate(&first).map(|token| token.grant());
     let second = loaded
         .rotate(
             "remote",
             Rotation {
                 access: Some(Access::Write),
                 workspaces: Vec::new(),
+                machines: Some(vec![
+                    format!("b:{}", folder("src")).parse().unwrap(),
+                    "b".parse().unwrap(),
+                    format!("c:{}", folder("x")).parse().unwrap(),
+                ]),
             },
         )
         .unwrap();
     let rotated = (
         loaded.authenticate(&first).is_some(),
-        loaded.authenticate(&second).map(TokenRecord::grant),
+        loaded.authenticate(&second).map(|token| token.grant()),
     );
     let revoked = (loaded.revoke("remote"), loaded.revoke("remote"));
 
@@ -143,26 +161,21 @@ fn tokens_rotate_authenticate_and_revoke() {
             loaded.authenticate(&second).is_some()
         ),
         (
-            Some(Grant {
-                holder: Holder::Token("remote".into()),
-                scope: Scope {
-                    access: Access::Read,
-                    workspaces: Workspaces::Only(vec![workspace.clone()]),
-                    origin: None,
-                    max_mode: None,
-                },
-            }),
+            Some(OutsideGrant::token(
+                "remote".into(),
+                Scope::of(Access::Read, Workspaces::Only(vec![workspace.clone()])),
+                BTreeMap::new(),
+            )),
             (
                 false,
-                Some(Grant {
-                    holder: Holder::Token("remote".into()),
-                    scope: Scope {
-                        access: Access::Write,
-                        workspaces: Workspaces::Only(vec![workspace]),
-                        origin: None,
-                        max_mode: None,
-                    },
-                })
+                Some(OutsideGrant::token(
+                    "remote".into(),
+                    Scope::of(Access::Write, Workspaces::Only(vec![workspace])),
+                    BTreeMap::from([
+                        ("b".to_owned(), Workspaces::Any),
+                        ("c".to_owned(), Workspaces::Only(vec![folder("x").into()])),
+                    ]),
+                ))
             ),
             (true, false),
             false,
@@ -181,6 +194,7 @@ fn a_new_token_needs_a_workspace_and_a_plain_name() {
     let rotation = |workspaces| Rotation {
         access: None,
         workspaces,
+        machines: None,
     };
 
     assert_eq!(
@@ -198,4 +212,39 @@ fn a_new_token_needs_a_workspace_and_a_plain_name() {
         ]
     );
     assert_eq!(tokens, TokenSet::default());
+}
+
+// Covers: `--machine` takes a machine alone or with an absolute folder on
+// it, as this machine writes paths, which is how session control reads a
+// workspace there; a missing machine, a relative folder, and one that
+// steps up with `..` are refused, naming what was given.
+// Owner: MCP server tokens (`--machine` parsing).
+#[test]
+fn a_machine_argument_names_a_machine_and_a_plain_absolute_folder_on_it() {
+    let parsed = |argument: &str| {
+        argument
+            .parse::<MachineArgument>()
+            .map(|parsed| (parsed.machine, parsed.folder))
+    };
+    let home = folder("home");
+    let refused = |folder: &str| {
+        format!("folder {folder:?} on ws is not a plain absolute path: name it from the root, with no `..`, as this machine writes paths, or give the machine alone to reach every folder there")
+    };
+
+    assert_eq!(
+        [
+            parsed("ws"),
+            parsed(&format!("ws:{home}")),
+            parsed(&format!(":{home}")),
+            parsed("ws:home/me"),
+            parsed(&format!("ws:{home}/../etc")),
+        ],
+        [
+            Ok(("ws".to_owned(), None)),
+            Ok(("ws".to_owned(), Some(PathBuf::from(&home)))),
+            Err(format!("{:?} names no machine: give a linked machine's name, as `rho machines list` shows it, then `:` and a folder on it, if any", format!(":{home}"))),
+            Err(refused("home/me")),
+            Err(refused(&format!("{home}/../etc"))),
+        ]
+    );
 }

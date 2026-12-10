@@ -4,7 +4,8 @@
 //! are refused:
 //!
 //! - With sessions off it may only list, read and wait for sessions.
-//! - A session it starts works in one of its folders, in no worktree while
+//! - A session it starts works in one of its folders, and in one its call
+//!   names for its caller, in no worktree while
 //!   its folders are limited, with no parent here, and opens in no more
 //!   permissive a mode than its grant allows: one opening in more is put in
 //!   the most permissive mode it offers within that, or deleted when it
@@ -170,6 +171,27 @@ impl LinkedService for Mesh {
         // Opened where it was checked.
         params.cwd = Workspace::parse("cwd", &params.cwd)?.path().to_path_buf();
         limit.reach(&params.cwd)?;
+        // And in the folders its caller may reach here, which that machine
+        // names as this one's paths without resolving them: an MCP server
+        // token's `--machine NAME:PATH`. Held as named, not resolved, since
+        // that machine holds every later call on the session to them so,
+        // against the workspace this one resolved.
+        if let Some(asked) = &params.grant {
+            let folders = Workspaces::from(asked.workspaces.clone());
+            if let Workspaces::Only(roots) = &folders {
+                if !folders.allows(&params.cwd) {
+                    return Err(limit.refused(format!(
+                        "{} is outside the folders its caller may reach here ({}), as this machine resolves its paths; name them as it resolves them",
+                        params.cwd.display(),
+                        roots
+                            .iter()
+                            .map(|root| root.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                }
+            }
+        }
         for folder in &params.setup.additional_directories {
             limit.reach(folder)?;
         }

@@ -17,12 +17,15 @@ use serde_json::{json, Value};
 
 use super::{ask, job_of, native, started};
 use crate::{
-    devices::serve_bridge,
-    mcp::{bash, stdio_server, McpClient, Sandbox, BLOCKED},
+    devices::{serve_bridge, serve_bridge_at},
+    mcp::{
+        bash, call, http_client, http_server, rotate, stdio_server, McpClient, Sandbox, BLOCKED,
+    },
     mesh::online,
 };
 
-/// Two linked machines, `a` and `b`, named so; `a`'s agent session drives
+/// Two linked machines, `a` and `b`, named so; `a`'s agent session, or an
+/// outside agent's MCP client of `a`'s `rho mcp serve --http`, drives
 /// `b`'s sessions within the grant `b` gives `a`.
 struct Linked {
     a: Sandbox,
@@ -30,6 +33,8 @@ struct Linked {
     a_id: DaemonIdentity,
     host: McpClient,
     agent: SessionId,
+    /// The outside agent's, when [`Caller::Token`] calls.
+    outside: Option<Outside>,
     b: Sandbox,
     b_client: Client,
     b_id: DaemonIdentity,
@@ -38,16 +43,43 @@ struct Linked {
     bridge_address: String,
 }
 
-/// Who `a`'s agent calls the `sessions` tool as.
+/// Who calls session control on `a`.
 #[derive(Clone, Copy)]
 enum Caller {
-    /// Its own session, as every agent does.
+    /// `a`'s agent, through its `sessions` tool, as every agent does.
     Session,
-    /// The outside agent holding the MCP server token of this name, with
-    /// no session, as a client of `rho mcp serve` does through the daemon;
-    /// a debug build's daemon takes it so for the tests
-    /// (`tools::sessions::control`).
+    /// An outside agent, through `a`'s `rho mcp serve --http`, with the
+    /// write token of this name, which reaches `a`'s every folder and `b`'s
+    /// (`--machine b`).
     Token(&'static str),
+}
+
+/// An outside agent's way in on `a`: its `rho mcp serve --http`, stopped
+/// when dropped.
+struct Outside {
+    _server: tokio::process::Child,
+    url: String,
+    client: McpClient,
+}
+
+impl Outside {
+    /// `a`'s HTTP server, named `a`, and a client of it with the write
+    /// token `token`, which reaches `a`'s every folder and every folder of
+    /// `b` (`--machine b`).
+    async fn serve(a: &Sandbox, token: &str) -> Self {
+        let secret = rotate(
+            a,
+            token,
+            &["--scope", "write", "--workspace", "/", "--machine", "b"],
+        );
+        let (server, url) = http_server(a, &["--name", "a"], &[]).await;
+        let client = http_client(&url, &secret).await;
+        Self {
+            _server: server,
+            url,
+            client,
+        }
+    }
 }
 
 /// Names the machine `client` reaches `name`, and answers its identity.
@@ -80,14 +112,7 @@ impl Linked {
         let (bridge, bridge_address) = serve_bridge(&b).await;
         let a = Sandbox::new();
         a.set_permission_mode("bypass");
-        let a_client = match caller {
-            Caller::Session => a.start_daemon("tool-call").await,
-            Caller::Token(token) => {
-                let mut daemon = a.rho("tool-call");
-                daemon.env("RHO_TEST_SESSIONS_TOOL_TOKEN", token);
-                a.spawn_daemon(daemon, &[]).await.1
-            }
-        };
+        let a_client = a.start_daemon("tool-call").await;
         let a_id = named(&a_client, "a").await;
         let _ = rustls::crypto::ring::default_provider().install_default();
         let code = b_client
@@ -103,9 +128,14 @@ impl Linked {
             .request::<MeshGrantSet>(&MeshGrantSetParams::new("a", grant))
             .await
             .unwrap();
+        let outside = match caller {
+            Caller::Session => None,
+            Caller::Token(token) => Some(Outside::serve(&a, token).await),
+        };
         let linked = Self {
             host: stdio_server(&a, "tool-call", &[], &[]).await,
             agent: a.new_session(&a_client).await,
+            outside,
             a,
             a_client,
             a_id,
@@ -119,9 +149,17 @@ impl Linked {
         linked
     }
 
-    /// What one turn of the agent's `sessions` call `arguments` answered.
-    async fn ask(&self, arguments: Value) -> Result<Value, String> {
-        ask(&self.a, &self.a_client, &self.host, &self.agent, arguments).await
+    /// What one turn of the agent's `sessions` call `arguments` answered,
+    /// or the outside agent's call of the tool `arguments`' `action` names.
+    async fn ask(&self, mut arguments: Value) -> Result<Value, String> {
+        let Some(outside) = &self.outside else {
+            return ask(&self.a, &self.a_client, &self.host, &self.agent, arguments).await;
+        };
+        let action = arguments
+            .as_object_mut()
+            .and_then(|arguments| arguments.remove("action"))
+            .unwrap_or_else(|| panic!("a call naming its action, not {arguments}"));
+        call(&outside.client, action.as_str().unwrap(), arguments).await
     }
 
     /// The agent's `wait`s on `session` until it is done: the last one.
@@ -203,6 +241,22 @@ fn on_b(qualified: &SessionId) -> SessionId {
         Some(id) => SessionId::new(id),
         None => panic!("a session of b, not {qualified}"),
     }
+}
+
+/// Kills `b`'s bridge, which drops the link, and waits until `a` sees so.
+async fn cut(linked: &mut Linked) {
+    linked.bridge.kill().await.unwrap();
+    linked
+        .wait_for_b("b not online", |machine| !online(machine))
+        .await;
+}
+
+/// Serves `b`'s bridge again where it listened, and waits until `a` dialed
+/// it.
+async fn restore(linked: &mut Linked) {
+    let (bridge, _) = serve_bridge_at(&linked.b, &linked.bridge_address).await;
+    linked.bridge = bridge;
+    linked.wait_for_b("b online again", online).await;
 }
 
 /// The final answer of the turn a `wait` reported.

@@ -4215,7 +4215,12 @@
         },
         {
           "const": "machine_unavailable",
-          "description": "The machine it names cannot be reached now: asleep, unreachable,\nslow to answer, or busy.",
+          "description": "The machine it names cannot be reached now: asleep, unreachable,\nor slow to answer.",
+          "type": "string"
+        },
+        {
+          "const": "busy",
+          "description": "Another call reads the session, on the machine linked with the\ndaemon's it is on, over their link, which one call reads at a time:\nasking again in a moment passes.",
           "type": "string"
         },
         {
@@ -4259,6 +4264,13 @@
               "const": "token",
               "type": "string"
             },
+            "machines": {
+              "description": "The machines linked with the daemon's that the token reaches,\neach in the folders named for it, and no other: absent, it\nreaches none. The grant's own workspaces are the daemon's\nmachine's paths, which name nothing on another.",
+              "items": {
+                "$ref": "#/$defs/ControlMachine"
+              },
+              "type": "array"
+            },
             "name": {
               "type": "string"
             }
@@ -4291,6 +4303,25 @@
       "required": [
         "max_sessions",
         "max_depth"
+      ],
+      "type": "object"
+    },
+    "ControlMachine": {
+      "additionalProperties": false,
+      "description": "A machine linked with the daemon's that a [`ControlHolder::Token`]\nreaches, and the folders it reaches there. That machine's grant to the\ndaemon's holds the call again there.",
+      "properties": {
+        "machine": {
+          "description": "The machine, by its link's name or its daemon's id.",
+          "type": "string"
+        },
+        "workspaces": {
+          "$ref": "#/$defs/GrantWorkspaces",
+          "description": "The folders it reaches there, as that machine's paths."
+        }
+      },
+      "required": [
+        "machine",
+        "workspaces"
       ],
       "type": "object"
     },

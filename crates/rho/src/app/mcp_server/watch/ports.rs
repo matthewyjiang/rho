@@ -1,17 +1,18 @@
-//! A watch's [`Ports`] on the server: its session through the daemon, or
-//! through its remote's `wait`, the tokens, targets, and remotes in the
-//! credential store, HTTP, and the watch store.
+//! A watch's [`Ports`] on the server: its session through the daemon,
+//! through the daemon's `wait` of a linked machine's session, or through
+//! its remote's `wait`; the tokens, targets, and remotes in the credential
+//! store, HTTP, and the watch store.
 
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::ClientEnvironment;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{
     book::Key,
     delivery::Answer,
     lock,
-    remote_follow::{RemoteFollow, ServerWaits, REACH_RETRY},
+    remote_follow::{MeshWaits, RemoteFollow, ServerWaits, REACH_RETRY},
     watcher::{Denied, End, FollowPort, Ports, Reconnect, Record, Unfollowed},
     Watches,
 };
@@ -22,7 +23,10 @@ use crate::{
             tokens::TokenSet,
             webhooks::{WebhookSet, WebhookTarget},
         },
-        session_control::{Action, Caller, Connect, Follow, Followed, Limits, Reach},
+        mesh::addressed,
+        session_control::{
+            wait_arguments, Action, Connect, Follow, Followed, Limits, OutsideCaller, Reach,
+        },
     },
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
@@ -47,6 +51,12 @@ pub(super) struct ServerPorts {
 }
 
 impl ServerPorts {
+    /// Whether the session is a machine's linked with this one, which the
+    /// daemon's `wait` follows, as `<machine>:<id>` names it.
+    fn on_linked_machine(&self) -> bool {
+        self.server.is_none() && addressed::split_qualified(self.key.1.as_str()).is_some()
+    }
+
     /// Applies how the watch ended, unless it was replaced or removed
     /// meanwhile, and saves that.
     pub(super) async fn finish(&self, end: End) {
@@ -74,9 +84,11 @@ impl ServerPorts {
     }
 }
 
-/// A watch's follow of its session, on this server's daemon or a remote.
+/// A watch's follow of its session, on this server's daemon, on a machine
+/// linked with this one, or on a remote.
 pub(super) enum ServerFollow {
     Local(Box<Follow>),
+    Linked(Box<RemoteFollow<MeshWaits>>),
     Remote(Box<RemoteFollow<ServerWaits>>),
 }
 
@@ -84,6 +96,7 @@ impl FollowPort for ServerFollow {
     async fn next(&mut self) -> Result<Followed, Denied> {
         match self {
             Self::Local(follow) => Ok(follow.next().await),
+            Self::Linked(follow) => follow.next().await.map(Followed::News),
             Self::Remote(follow) => follow.next().await.map(Followed::News),
         }
     }
@@ -91,9 +104,9 @@ impl FollowPort for ServerFollow {
     fn progressed(&self) -> bool {
         match self {
             Self::Local(follow) => follow.progressed(),
-            // Never asked: a remote's follow ends only with an error, which
-            // ends the watch, never with a detach to reopen after.
-            Self::Remote(_) => true,
+            // Never asked: a `wait`'s follow ends only with an error,
+            // which ends the watch, never with a detach to reopen after.
+            Self::Linked(_) | Self::Remote(_) => true,
         }
     }
 }
@@ -108,6 +121,17 @@ impl Ports for ServerPorts {
                 session: self.key.1.clone(),
             };
             return Ok(ServerFollow::Remote(Box::new(RemoteFollow::new(
+                waits,
+                REACH_RETRY,
+            ))));
+        }
+        if self.on_linked_machine() {
+            let waits = MeshWaits {
+                watches: Arc::clone(&self.watches),
+                key: self.key.clone(),
+                generation: self.generation,
+            };
+            return Ok(ServerFollow::Linked(Box::new(RemoteFollow::new(
                 waits,
                 REACH_RETRY,
             ))));
@@ -158,13 +182,20 @@ impl Ports for ServerPorts {
             remotes.require(server).map_err(Denied::Drop)?;
             return Ok(target);
         }
-        let caller = Caller::new(
+        // Every `wait` of the follow holds the token to its reach on that
+        // machine, and that machine's grant holds this one, so news is
+        // POSTed as the `wait` that brought it allowed; an unlinked machine
+        // ends the follow, and the webhook hears why.
+        if self.on_linked_machine() {
+            return Ok(target);
+        }
+        let caller = OutsideCaller::new(
             token.grant(),
             &CallerContext::ROOT,
             ClientEnvironment::default(),
             Limits::NONE,
         );
-        let arguments = Map::from_iter([("session".to_owned(), Value::from(session.as_str()))]);
+        let arguments = wait_arguments(session, /*timeout_secs*/ 0, /*cursor*/ None);
         // Never starts the daemon: a stopped one stalls the watch until
         // the server restarts or the session is watched again.
         match self

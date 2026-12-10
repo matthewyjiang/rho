@@ -27,7 +27,7 @@ Over HTTP, `new` and `prompt` also take `notify`, a [webhook](#webhooks) name, t
 
 A server with [remotes](#several-machines) also takes `server` on every tool: the machine to act on.
 
-`new` and `list` take `machine`, and the other tools a `<machine>:<id>` session, to reach a machine [linked](/mesh) with this one through the daemon, as a Rho agent's [`sessions` tool](/sessions#sessions-on-another-machine) does. Over stdio the server reaches them as the person on this machine, within what each linked machine grants this one; only a session starts a session on another machine, so its `new` there is refused. An HTTP token reaches this machine's sessions only and is refused another machine's, saying so; a [watch](#webhooks) follows this machine's sessions only. Reach a machine that is not linked with `server` instead.
+`new` and `list` take `machine`, and the other tools a `<machine>:<id>` session, to reach a machine [linked](/mesh) with this one, as a Rho agent's [`sessions` tool](/sessions#sessions-on-another-machine) does. See [Linked machines](#linked-machines).
 
 Over stdio the host has write access unless you start the server [read-only](#read-only-over-stdio). Over HTTP each [token](#tokens) has read or write access.
 
@@ -219,10 +219,11 @@ rho mcp token rotate laptop --scope write --workspace ~/src/app --workspace ~/sr
 
 - `--scope read`, the default, allows `list`, `read`, and `wait`. `--scope write` also allows `new`, `prompt`, `steer`, `cancel`, and `answer`.
 - `--workspace` grants a directory and everything under it. A new token needs at least one. The token reaches every session there, [whoever opened it](#sessions-you-opened-yourself), and cannot see or touch sessions anywhere else. `--workspace /` reaches every session on the machine: with `--scope read` to watch them all, with `--scope write` to drive them all and start sessions anywhere. A daemon session in a [worktree](/daemon#sessions-in-worktrees), such as one `new` starts with `worktree: true`, counts as in the workspace it was started in, so a token that reaches that workspace reaches the session too, though its worktree is under `~/.rho/worktrees`. A foreground `rho run --worktree` session counts as in its worktree only.
-- Running `rotate` on an existing token issues a new secret. It keeps the token's scope and workspaces unless you pass new ones.
+- `--machine NAME[:PATH]` lets the token reach the [linked machine](#linked-machines) `NAME`, as `rho machines list` names it, in the folder `PATH` on that machine, or in any folder without one. Give `PATH` as that machine resolves it, through any symlinks (`/private/tmp`, not `/tmp`, on macOS): a session there that works outside it, as that machine resolves its folder, is refused. Repeat it for more machines or folders. With no `--machine`, the token reaches this machine's sessions only.
+- Running `rotate` on an existing token issues a new secret. It keeps the token's scope, workspaces and machines unless you pass new ones; `--no-machine` takes its machines away.
 
 ```bash
-rho mcp token list           # names, scopes, and workspaces; --json for JSON
+rho mcp token list           # names, scopes, workspaces and machines; --json for JSON
 rho mcp token revoke laptop  # reject further requests with this token
 ```
 
@@ -278,7 +279,7 @@ An HTTP server can POST to a webhook when a session has news, so a remote host s
 
 ```bash
 printf %s "$ROUTINE_KEY" | rho mcp webhook add grok --url https://example.com/hooks/abc --token grok
-rho mcp webhook list           # targets, last delivery, stalled watches, each token's watch count; --json for JSON
+rho mcp webhook list           # targets, last delivery, stalled and waiting watches, each token's watch count; --json for JSON
 rho mcp webhook remove grok
 ```
 
@@ -320,6 +321,83 @@ Security:
 - Before every POST the server checks again that the token exists, the target is still bound to it, and the session is in the token's workspaces. If not, it drops the watch without POSTing.
 - The body carries final answers and approval summaries, including paths and commands, to the target.
 - If the target is a paid bot routine, each POST is a billed run, including each approval a person has to answer.
+
+## Linked machines
+
+One `rho mcp serve` reaches every machine its own machine is [linked](/mesh) with, through its daemon: the daemon runs each call ([`rho/session_control/act`](/protocol#a-front-end-s-session-control)) and its links carry it on. Your MCP host needs one connection, and the other machines need no MCP server of their own.
+
+```mermaid
+flowchart TD
+    H[MCP host] -->|one connection| U[rho mcp serve]
+    U --> D[this machine's daemon]
+    D -->|link| W[workstation's daemon]
+    D -->|link| P[desktop's daemon]
+```
+
+Name the machine as `rho machines list` does. `new` and `list` take `machine`, and the session `new` starts there comes back as `<machine>:<id>`, which `read`, `wait`, `prompt`, `steer`, `cancel`, `answer`, `watch` and `unwatch` take. `list` with `"machine": "*"` lists every machine at once, naming each it cannot reach and why. A bare session id is this machine's.
+
+```json
+{"machine": "workstation", "workspace": "/home/me/src/app", "prompt": "Run the e2e suite"}
+```
+
+A token reaches only the machines you name for it with `--machine` ([Tokens](#tokens)), each in the folders named there:
+
+```bash
+rho mcp token rotate grok --scope write --workspace ~/src \
+  --machine workstation:/home/me/src --machine desktop
+```
+
+A call to a machine the token doesn't name is refused, saying how to name it:
+
+```text
+token "grok" reaches no other machine; give it `--machine workstation` (`rho mcp token rotate`)
+```
+
+A server over stdio reaches every linked machine, within its own workspaces, as the person on this machine. That person has no session here, so a stdio server lists, reads, waits for and drives sessions there but doesn't start them.
+
+A [watch](#webhooks) follows another machine's session through `wait`, as it does this machine's, and this server POSTs the news to its own webhook, naming this server as `server`. The other machines need no webhook.
+
+### Who may do what on a linked machine
+
+- A call to another machine acts as **this machine**, via the token: that machine lists a session it starts as "from this machine · the token's name". It never sees the token.
+- It's held to the token's access, to its `--machine` folders there, and to what that machine lets this one do ([its grant](/mesh#what-a-linked-machine-may-do-here)): sessions on or off, folders and the highest permission mode. Each limit alone stops a call. A session asking for a mode above the grant's opens at it. A new link lets a linked machine start sessions up to Bypass, in any folder, so a write token that names a machine can start Bypass sessions there unless that machine lowers its grant (`rho machines allow`). That's the reach this machine's own agents have there.
+- A session it starts there runs one level deeper and carries this machine as its origin: it and the sessions it starts use sessions on their own machine only. Links never chain, and a call a [hub](#several-machines) forwards never takes a link.
+- A token's `--workspace` paths are this machine's. They don't limit what it reaches elsewhere; `--machine` does.
+- `--machine` names a machine by what this machine calls its link, so a token's reach follows that name: unlink a machine and link another under its name, and the tokens naming it reach the new one. To pin a token to one machine, name its daemon id instead, as `rho machines show NAME` shows it.
+- `--max-sessions` counts a token's running sessions on every machine together.
+- `answer` answers a question of a session this machine started there, as it does here.
+
+### When a linked machine can't be reached
+
+- A machine that is asleep, stopped or unreachable fails the call at once with why, as `rho machines list` shows it. Nothing is queued.
+- If the link drops while `new` or `prompt` waits on the other machine, whether the session opened or the turn started there is unknown, and the error says so. List that machine's sessions once it's back before trying again. A turn already running there keeps running.
+- A watch of a session on a machine that is asleep or unreachable waits for it, without giving up, and `rho mcp webhook list` shows the watch waiting and why. Its webhook hears nothing until the machine answers again.
+- A watch of a session on a machine that unlinked this one, or that this one unlinked, ends: the server POSTs `{"session": ..., "detached": "<why>", "server": ...}` to the webhook, and `rho mcp webhook list` shows that the delivery ended the watch.
+- If this machine's daemon isn't running, a call starts it. A watch never does: it tries again for an hour, then stops with an error until the server restarts or the session is watched again.
+- A token's `new` on a machine whose Rho predates this is refused, saying to update Rho there. `list`, `read` and `wait` still work.
+
+### From remotes to linked machines
+
+A setup where a hub reaches other machines through [remotes](#several-machines), each running its own `rho mcp serve --http`, moves to one server over links one step at a time. Every step has a check, and every step can be rolled back while the remotes still work. Below, the hub is the machine your MCP host connects to, and `far` is a machine it reaches as a remote; repeat the far-machine steps for each.
+
+| # | Step | Check | Roll back |
+| --- | --- | --- | --- |
+| 1 | Update Rho on the hub and on every far machine to this release. | `rho --version` on each | Install the earlier release again. |
+| 2 | Link the hub with each far machine ([Linking two machines](/mesh#linking-two-machines)). A far machine needs its daemon's bridge listening ([Both machines listen](/mesh#both-machines-listen)); if its `rho mcp serve --http` holds the port the bridge would take, give the bridge another. | `rho machines list` on both shows the other online. | `rho machines unlink far`, and turn the bridge off again if you turned it on for this. |
+| 3 | On each far machine, narrow what the hub may do there to what the remote's token for the hub reached: `rho machines allow hub --folder <the token's workspace>`, and `--up-to` the mode you want. | `rho machines show hub` on the far machine | `rho machines allow hub --any-folder` |
+| 4 | On the hub, rotate a new token beside the one your host uses, with the same scope and workspaces and a `--machine far:<folder>` for each far machine. Bind your webhooks to it too: `rho mcp webhook add <name> --url ... --token <old> --token <new>`, the secret on stdin. | With the new token, `list` with `"machine": "*"` lists every machine. | `rho mcp token revoke <new>`; the old token is untouched. |
+| 5 | Point your host at the new token, and from `server: "far"` to `machine: "far"`. Watches started with `server` finish on their own; new ones use `machine`. | A `new` with `notify` on each far machine; `rho mcp webhook list` shows the last delivery `200`. | Point the host back at the old token and `server`. |
+| 6 | On the hub, `rho mcp remote remove far` for each remote, stop whatever carried the hub's calls to it (an SSH forward, say), and revoke the old token. | Step 5's check still passes; `rho mcp remote list` is empty. | Start the forward again and add the remote back ([Adding a remote](#adding-a-remote)), which needs step 7 undone. |
+| 7 | On each far machine, stop its `rho mcp serve --http` service and `rho mcp token revoke hub`. | The service is inactive; step 5's check still passes. | Start the service again and add the remote back as in step 6. |
+
+Things that change:
+
+- A token's `--workspace` stays the hub's paths. What it reached on a far machine through that machine's token for the hub, it now reaches through `--machine far:<folder>`, and the far machine's grant to the hub limits it again.
+- Webhooks POST from the hub only. A webhook set up on a far machine's own server must be added on the hub.
+- `--max-sessions` counts a token's sessions on every machine together, not per remote. Raise it on the hub if your host runs more at once.
+- Calls to a far machine depend on the hub's daemon and the link instead of on that machine's MCP server.
+- A host that runs `rho mcp serve` over stdio on a far machine isn't affected.
+- A link is one connection, which either machine dials, so it works when only one of the two can reach the other. It dials the address the other machine's bridge reports, so an SSH forward doesn't carry it.
 
 ## Several machines
 
@@ -380,7 +458,9 @@ Results name the machine they came from as `server`. `list` without `server` lis
 
 A hub with no remotes offers no `server` and works as before. If the hub cannot read its remotes from the credential store, it serves its own sessions, and a call naming a remote says why it cannot reach it.
 
-A remote can be a hub too, and two hubs can list each other. A call a hub forwards is served on the sessions of the machine it reaches and goes no further.
+A remote can be a hub too, and two hubs can list each other. A call a hub forwards is served on the sessions of the machine it reaches and goes no further, never over that machine's links.
+
+A machine you can [link](#linked-machines) needs no remote. A call naming both `server` and a linked machine, by `machine` or a `<machine>:<id>` session, is refused: name the machine one way.
 
 ### Who may do what on a remote
 

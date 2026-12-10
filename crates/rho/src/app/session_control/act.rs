@@ -8,14 +8,16 @@
 //! the daemon trusts it as any client of its socket, which only a process
 //! of its machine reaches (`rho_protocol::ControlService`).
 
+use std::{collections::BTreeMap, ops::Deref};
+
 use rho_protocol::{
-    ControlAction, ControlHolder, ControlLimits, ControlService, ErrorCode, RpcError,
-    SessionControlActParams, SessionControlActResponse, SessionControlFailure,
+    ControlAction, ControlHolder, ControlLimits, ControlMachine, ControlService, ErrorCode,
+    RpcError, SessionControlActParams, SessionControlActResponse, SessionControlFailure,
 };
 use serde_json::{Map, Value};
 
-use super::{shared, Action, Caller, ControlError, Grant, Holder, Limits};
-use crate::caller_context::{CallerContext, Scope};
+use super::{shared, Action, Caller, ControlError, Grant, Holder, Limits, MachineReach};
+use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
 
 /// What answers `rho/session_control/act` in the daemon.
 pub(crate) struct FrontEnds;
@@ -29,41 +31,146 @@ impl ControlService for FrontEnds {
     }
 }
 
-/// The params of `caller`'s call of `action` with `arguments`, as a front
-/// end outside the daemon sends it; [`act`] reads them back as the same
-/// call. A session's caller calls the core through its own tool instead.
-pub(crate) fn params_of(
-    caller: &Caller,
-    action: Action,
-    arguments: Map<String, Value>,
-) -> Result<SessionControlActParams, ControlError> {
-    let holder = match &caller.grant.holder {
-        Holder::Local(server) => ControlHolder::Local {
-            server: server.clone(),
-        },
-        Holder::Token(name) => ControlHolder::Token { name: name.clone() },
-        Holder::Session(session) => {
-            return Err(ControlError::Invalid(format!(
-                "session {session} calls session control through its own `sessions` tool"
-            )))
+/// A grant an agent outside any session holds, as `rho mcp serve`'s
+/// callers do: a stdio server's, or an MCP server token's, never a
+/// session's, so `rho/session_control/act` takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutsideGrant {
+    holder: OutsideHolder,
+    grant: Grant,
+}
+
+/// Who holds an [`OutsideGrant`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OutsideHolder {
+    /// A stdio server's caller, by the id the server made at startup.
+    Local(String),
+    /// An MCP server token's holder, by the token's name.
+    Token(String),
+}
+
+impl OutsideGrant {
+    /// Every workspace with `access`, and every linked machine, for the
+    /// caller of stdio server `server`, the id its process made at startup.
+    pub(crate) fn local(access: Access, server: String) -> Self {
+        Self {
+            holder: OutsideHolder::Local(server.clone()),
+            grant: Grant::local(access, server),
         }
-    };
-    let context = CallerContext {
-        depth: caller.depth,
-        scope: caller.grant.scope.clone(),
-    };
-    let Limits {
-        max_sessions,
-        max_depth,
-    } = caller.limits;
-    Ok(SessionControlActParams::new(
-        holder,
-        context.into(),
-        ControlLimits::new(max_sessions, max_depth),
-        caller.environment.clone(),
-        wire_action(action),
-        arguments,
-    ))
+    }
+
+    /// MCP server token `name`'s: `scope` on this machine, and `machines`,
+    /// each with the folders it reaches there.
+    pub(crate) fn token(
+        name: String,
+        scope: Scope,
+        machines: BTreeMap<String, Workspaces>,
+    ) -> Self {
+        Self {
+            holder: OutsideHolder::Token(name.clone()),
+            grant: Grant {
+                holder: Holder::Token(name),
+                scope,
+                machines: MachineReach::Named(machines),
+            },
+        }
+    }
+}
+
+/// A call's caller outside any session: an [`OutsideGrant`]'s holder, as
+/// [`Caller::new`] narrows it. It reads as the [`Caller`] it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutsideCaller {
+    holder: OutsideHolder,
+    caller: Caller,
+}
+
+impl OutsideCaller {
+    /// [`Caller::new`], for an outside agent's `grant`.
+    pub(crate) fn new(
+        grant: OutsideGrant,
+        context: &CallerContext,
+        environment: rho_protocol::ClientEnvironment,
+        limits: Limits,
+    ) -> Self {
+        Self {
+            holder: grant.holder,
+            caller: Caller::new(grant.grant, context, environment, limits),
+        }
+    }
+
+    /// The caller of a call a hub forwarded: served on this machine only,
+    /// never sent on over a link.
+    pub(crate) fn here_only(mut self) -> Self {
+        if let MachineReach::Named(_) = self.caller.grant.machines {
+            self.caller.grant.machines = MachineReach::none();
+        }
+        self
+    }
+
+    /// The token it holds; `None` for a stdio server's caller.
+    pub(crate) fn token(&self) -> Option<&str> {
+        match &self.holder {
+            OutsideHolder::Token(name) => Some(name),
+            OutsideHolder::Local(_) => None,
+        }
+    }
+
+    /// The params of its call of `action` with `arguments`, as a front end
+    /// outside the daemon sends it; [`act`] reads them back as the same
+    /// call.
+    pub(crate) fn params(
+        &self,
+        action: Action,
+        arguments: Map<String, Value>,
+    ) -> SessionControlActParams {
+        let caller = &self.caller;
+        let holder = match &self.holder {
+            OutsideHolder::Local(server) => ControlHolder::Local {
+                server: server.clone(),
+            },
+            OutsideHolder::Token(name) => ControlHolder::Token {
+                name: name.clone(),
+                machines: wire_machines(&caller.grant.machines),
+            },
+        };
+        let context = CallerContext {
+            depth: caller.depth,
+            scope: caller.grant.scope.clone(),
+        };
+        let Limits {
+            max_sessions,
+            max_depth,
+        } = caller.limits;
+        SessionControlActParams::new(
+            holder,
+            context.into(),
+            ControlLimits::new(max_sessions, max_depth),
+            caller.environment.clone(),
+            wire_action(action),
+            arguments,
+        )
+    }
+}
+
+impl Deref for OutsideCaller {
+    type Target = Caller;
+
+    fn deref(&self) -> &Caller {
+        &self.caller
+    }
+}
+
+/// The machines a token reaches, as the wire names them; a token never
+/// reaches every linked machine, so that names none.
+fn wire_machines(machines: &MachineReach) -> Vec<ControlMachine> {
+    match machines {
+        MachineReach::Named(named) => named
+            .iter()
+            .map(|(machine, folders)| ControlMachine::new(machine.clone(), folders.clone().into()))
+            .collect(),
+        MachineReach::Scoped => Vec::new(),
+    }
 }
 
 /// Runs, or with `check_only` only checks, the call `params` names.
@@ -78,22 +185,28 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
         check_only,
         ..
     } = params;
-    let holder = holder_of(holder)?;
+    let (holder, machines) = holder_of(holder)?;
     let action = action_of(action)?;
     tracing::debug!(
         ?holder,
+        ?machines,
         action = action.name(),
         check_only,
         "session control for a front end"
     );
-    // The grant names the caller's scope already narrowed, so the holder's
-    // own reaches everything and takes the grant's.
+    // The grant names the caller's scope already narrowed, and its depth,
+    // which narrow nothing further.
+    let context = CallerContext::from(grant);
     let caller = Caller::new(
         Grant {
             holder,
+            scope: context.scope,
+            machines,
+        },
+        &CallerContext {
+            depth: context.depth,
             scope: Scope::FULL,
         },
-        &CallerContext::from(grant),
         environment,
         Limits {
             max_sessions: limits.max_sessions,
@@ -112,10 +225,29 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
     Ok(SessionControlActResponse::ran(result))
 }
 
-fn holder_of(holder: ControlHolder) -> Result<Holder, RpcError> {
+/// The holder `holder` names, and the machines it reaches: a stdio
+/// server's caller every linked machine its scope reaches, a token only
+/// those it names.
+fn holder_of(holder: ControlHolder) -> Result<(Holder, MachineReach), RpcError> {
     match holder {
-        ControlHolder::Local { server } => Ok(Holder::Local(server)),
-        ControlHolder::Token { name } => Ok(Holder::Token(name)),
+        ControlHolder::Local { server } => Ok((Holder::Local(server), MachineReach::Scoped)),
+        ControlHolder::Token { name, machines } => {
+            let mut named: BTreeMap<String, Workspaces> = BTreeMap::new();
+            for ControlMachine {
+                machine,
+                workspaces,
+                ..
+            } in machines
+            {
+                let workspaces = Workspaces::from(workspaces);
+                let either = match named.remove(&machine) {
+                    Some(before) => before.union(&workspaces),
+                    None => workspaces,
+                };
+                named.insert(machine, either);
+            }
+            Ok((Holder::Token(name), MachineReach::Named(named)))
+        }
         // A holder of a newer protocol, which the params never read.
         _ => Err(RpcError::new(
             ErrorCode::InvalidParams,
