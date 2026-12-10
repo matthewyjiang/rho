@@ -34,13 +34,14 @@ pub(super) fn login_group_picker(purpose: LoginPurpose) -> UiPicker {
         })
         .collect::<Vec<_>>();
     items.extend(super::custom_provider_login::login_group_items());
-    if purpose == LoginPurpose::AnySignIn {
-        items.extend(
+    match purpose {
+        LoginPurpose::AnySignIn => items.extend(
             super::login_target::external_login_methods()
                 .into_iter()
                 .filter(|method| method.placement == LoginPlacement::OwnRow)
                 .map(external_login_picker_item),
-        );
+        ),
+        LoginPurpose::RhoModels => {}
     }
     sort_items_by_ascii_label(&mut items);
     UiPicker::login_group("Select provider to login", items).with_key_hints(super::PickerKeyHints {
