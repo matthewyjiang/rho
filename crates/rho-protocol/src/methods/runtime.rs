@@ -148,7 +148,8 @@ pub struct RuntimeOption {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The values it takes, in the agent's order.
+    /// The values it offered then, in the agent's order; a session may
+    /// name another, which its first turn checks.
     pub values: Vec<RuntimeOptionValue>,
     /// The value a session opens on when no one sets it.
     pub default: String,

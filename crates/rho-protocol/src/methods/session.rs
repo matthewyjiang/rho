@@ -286,11 +286,14 @@ pub struct SessionNewQuery {
     /// it with [`super::SessionChange::Model`]), or, once the daemon has seen
     /// the runtime's options, one of the agent's model or mode category
     /// (set the mode with [`super::SessionChange::PermissionMode`]) or an
-    /// option or a value its agent does not offer, are
-    /// [`crate::ErrorCode::InvalidParams`], naming the option and the values
-    /// it takes. Before then a turn whose agent does not take one fails
-    /// before its prompt, saying the same, and leaves them to change. A daemon that
-    /// does not name [`super::DaemonFeature::RuntimeOptions`] ignores them.
+    /// option its agent does not offer, are
+    /// [`crate::ErrorCode::InvalidParams`], naming the option. Values are
+    /// the first turn's to check, against what the agent offers then: a
+    /// turn whose agent does not take an option or its value fails before
+    /// its prompt, naming the values it takes when the value is the
+    /// problem, and leaves them to change. A
+    /// daemon that does not name [`super::DaemonFeature::RuntimeOptions`]
+    /// ignores them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runtime_options: BTreeMap<String, String>,
 }

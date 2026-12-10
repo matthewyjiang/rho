@@ -30,9 +30,8 @@ fn options(pairs: &[(&str, &str)]) -> RuntimeOptions {
 // showed the agent's options and after: never on rho's loop, never the
 // option the runtime's model is (Devin's `devin_version` has no category)
 // or one of category model or mode, and, once seen, only an option the
-// agent offers with a value it takes; a refused value names the values
-// taken. An unseen runtime takes anything else, for its first turn to
-// check.
+// agent offers. A value is the first turn's to check, as the agent may
+// offer more than it showed then; so is any option of an unseen runtime.
 // Owner: runtime options (the check every entry point shares).
 #[test]
 fn runtime_options_are_checked_against_what_the_agent_offers() {
@@ -109,16 +108,11 @@ fn runtime_options_are_checked_against_what_the_agent_offers() {
             }),
         ),
         (
-            "a value not offered",
+            "a value not seen, which the turn checks",
             devin,
             options(&[("platform", "solaris")]),
             Some(&offered),
-            Err(RuntimeOptionError::Value {
-                agent: "Devin",
-                id: "platform".into(),
-                value: "solaris".into(),
-                values: "`linux`, `macos`, `windows`".into(),
-            }),
+            Ok(()),
         ),
     ];
     for (case, runtime, options, offered, expected) in cases {

@@ -428,8 +428,8 @@ async fn a_devin_turn_waits_for_the_workspace_to_be_pushed() {
 // Devin on them, also after a daemon restart reopens the session, whose
 // clients see them on attach. Once its first turn started a change is
 // refused, typed, naming the option. The runtime list shows the options
-// Devin offered, without its model's; a value it does not offer is then
-// refused at open, naming the values it takes.
+// Devin offered, without its model's; an option Devin does not offer is
+// then refused at open, naming the ones it does.
 // Owner: daemon sessions' runtime options (sessions/new.rs, configure.rs,
 // acp_turns, the shared advertised-value check in acp_runtime).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -459,8 +459,7 @@ async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn()
                 .map(|option| option.id)
                 .collect::<Vec<_>>()
         });
-    let refused_value =
-        open_on_devin(&sandbox, &client, &environment, &[("platform", "solaris")]).await;
+    let refused_id = open_on_devin(&sandbox, &client, &environment, &[("platfrom", "macos")]).await;
 
     // Killed, as a crash would: the next daemon reopens it from its file.
     drop(client);
@@ -490,7 +489,7 @@ async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn()
             first,
             after,
             listed,
-            refused_value,
+            refused_id,
             second,
             replayed,
             journaled(&journal, "session/set_config_option", Part::Param("configId")),
@@ -510,7 +509,7 @@ async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn()
             ),
             Err((
                 Some(ErrorCode::InvalidParams),
-                "Devin's option `platform` takes `linux`, `macos`, `windows`, not `solaris`".to_owned(),
+                "Devin offers no option `platfrom`; it offers `org_id`, `repos`, `persona_slug`, `platform`".to_owned(),
             )),
             JobState::Completed,
             vec![runtime_options(&[("platform", "macos")])],
@@ -522,8 +521,8 @@ async fn a_devin_session_keeps_the_options_a_person_sets_before_its_first_turn()
     );
 }
 
-// Covers: a value Devin does not offer, set before the daemon saw Devin's
-// options, fails the session's first turn before its prompt, naming the
+// Covers: a value Devin does not offer fails the session's first turn
+// before its prompt, naming the
 // values Devin takes, and leaves the options to change, since Devin never
 // took the prompt; the next turn runs on the value set then.
 // Owner: daemon sessions' runtime options (acp_turns, which marks the
@@ -536,7 +535,7 @@ async fn a_first_turn_devin_refuses_leaves_the_options_to_change() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = open_on_devin(&sandbox, &client, &environment, &[("platform", "solaris")])
         .await
-        .expect("an unseen runtime takes any value");
+        .expect("values are the turn's to check");
     let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     for _ in 0..attached.replay_events {
         follower.read_until(|_| true).await;
@@ -583,4 +582,94 @@ async fn a_first_turn_devin_refuses_leaves_the_options_to_change() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a value Devin offers now but did not when the daemon last saw
+// its options, as a repository added to the org since, passes the open,
+// and the first turn, which checks it against what Devin offers then,
+// sets it. The list the daemon saw would have refused it.
+// Owner: daemon sessions' runtime options (runtime_options::check, which
+// leaves values to the turn).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_value_devin_added_since_its_options_were_seen_reaches_the_turn() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    // A first session shows the daemon Devin's options.
+    let seen = open_on_devin(&sandbox, &client, &environment, &[])
+        .await
+        .expect("the session opens");
+    prompt(&client, &seen, "First.", &environment).await;
+    settled_job(&sandbox, &client, &seen).await;
+    // As if Devin had offered no macOS VM then.
+    let cache = sandbox.isolated.rho_home().join("cache/devin-options.json");
+    let mut offered: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).expect("the first turn saw the options"))
+            .unwrap();
+    drop_value(&mut offered, "macos");
+    std::fs::write(&cache, serde_json::to_vec(&offered).unwrap()).unwrap();
+    let listed_macos = client
+        .request::<RuntimeList>(&RuntimeListParams::new(environment.clone()))
+        .await
+        .unwrap()
+        .runtimes
+        .into_iter()
+        .find(|runtime| runtime.runtime == AgentRuntime::Devin)
+        .and_then(|runtime| runtime.options)
+        .map(|seen| {
+            seen.options
+                .iter()
+                .filter(|option| option.id == "platform")
+                .flat_map(|option| &option.values)
+                .any(|value| value.value == "macos")
+        });
+
+    let session = open_on_devin(&sandbox, &client, &environment, &[("platform", "macos")]).await;
+    let ran = match &session {
+        Ok(session) => {
+            prompt(&client, session, "Second.", &environment).await;
+            Some(settled_job(&sandbox, &client, session).await.state)
+        }
+        Err(_) => None,
+    };
+
+    assert_eq!(
+        (
+            listed_macos,
+            session.map(drop),
+            ran,
+            journaled(
+                &journal(&sandbox),
+                "session/set_config_option",
+                Part::Param("value")
+            ),
+        ),
+        (
+            Some(false),
+            Ok(()),
+            Some(JobState::Completed),
+            vec![serde_json::json!("macos")],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Drops every object that offers `value` from the lists in `json`,
+/// whatever the shape: the cache keeps ACP's grouped and ungrouped selects
+/// as the agent sent them.
+fn drop_value(json: &mut serde_json::Value, value: &str) {
+    match json {
+        serde_json::Value::Array(items) => {
+            items.retain(|item| item.get("value").and_then(|v| v.as_str()) != Some(value));
+            items.iter_mut().for_each(|item| drop_value(item, value));
+        }
+        serde_json::Value::Object(fields) => {
+            fields
+                .values_mut()
+                .for_each(|field| drop_value(field, value));
+        }
+        _ => {}
+    }
 }
