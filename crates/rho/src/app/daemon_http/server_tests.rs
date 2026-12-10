@@ -76,6 +76,7 @@ fn test_options() -> SessionOptions {
             available: vec![ModelChoice {
                 model,
                 label: "model-1".to_owned(),
+                reasoning: None,
             }],
         },
         reasoning: None,

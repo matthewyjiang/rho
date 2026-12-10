@@ -25,10 +25,12 @@ fn resolve_only_unambiguous_advertised_models() {
             ModelChoice {
                 model: first.clone(),
                 label: "Private model".into(),
+                reasoning: None,
             },
             ModelChoice {
                 model: second.clone(),
                 label: "Other model".into(),
+                reasoning: None,
             },
         ],
     };
@@ -124,6 +126,7 @@ fn a_signed_out_first_launch_has_a_model_to_choose_only_from_another_auth() {
             model: "model".into(),
         },
         label: provider.into(),
+        reasoning: None,
     };
     for (signed_out, available, can_choose) in [
         (true, vec![choice("openai")], false),
@@ -154,6 +157,7 @@ fn the_model_picker_lays_offered_models_out_by_pin_and_pending_switch() {
             model: model.into(),
         },
         label: model.to_uppercase(),
+        reasoning: None,
     };
     let rows = |app: &crate::tui::App| {
         let picker = app.daemon_model_picker().expect("daemon options are shown");
@@ -265,6 +269,7 @@ fn a_current_alias_is_the_row_offered_in_its_listed_models_place() {
             .map(|model| ModelChoice {
                 label: model.model.clone(),
                 model,
+                reasoning: None,
             })
             .to_vec();
             app.show_daemon_options(options);

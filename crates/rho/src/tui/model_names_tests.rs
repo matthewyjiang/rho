@@ -40,6 +40,7 @@ pub(in crate::tui) fn offered(provider: &str, model: &str, label: &str) -> Model
             model: model.into(),
         },
         label: label.into(),
+        reasoning: None,
     }
 }
 

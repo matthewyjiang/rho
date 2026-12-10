@@ -97,6 +97,7 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
                     ModelChoice {
                         model: runtime_ref(runtime, model),
                         label: model.to_owned(),
+                        reasoning: None,
                     }
                 })
                 .collect();
@@ -133,6 +134,7 @@ fn last_seen_models(
                 .map(|model| ModelChoice {
                     model: runtime_ref(runtime, &model.model),
                     label: model.name,
+                    reasoning: None,
                 })
                 .collect(),
             default: runtime_ref(runtime, &seen.default),

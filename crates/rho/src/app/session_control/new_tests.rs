@@ -10,6 +10,7 @@ fn choice(provider: &str, model: &str) -> ModelChoice {
             model: model.into(),
         },
         label: model.into(),
+        reasoning: None,
     }
 }
 
