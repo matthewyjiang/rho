@@ -40,12 +40,14 @@ pub(in crate::app::daemon_host) async fn new_session_modes(
         .ok();
     let home = crate::paths::home_dir();
     let environment = SessionEnvironment::new(ambient.clone());
+    // Rho's own loop runs no agent to bind: it takes every mode.
+    let own_loop = || PermissionMode::ALL.to_vec();
     let listed = tokio::task::spawn_blocking(move || {
         AgentRuntime::ALL
             .into_iter()
             .filter_map(|runtime| {
                 let modes = match runtime.session_agent() {
-                    None => PermissionMode::ALL.to_vec(),
+                    None => own_loop(),
                     Some(_) => {
                         let (Some(home), Some(config)) = (&home, &config) else {
                             return None;
@@ -69,7 +71,11 @@ pub(in crate::app::daemon_host) async fn new_session_modes(
     })
     .await;
     listed.unwrap_or_else(|error| {
-        tracing::warn!(error = %error, "could not list the runtimes' modes");
-        BTreeMap::new()
+        tracing::warn!(error = %error, "could not list the runtimes' agents' modes");
+        AgentRuntime::ALL
+            .into_iter()
+            .filter(|runtime| runtime.session_agent().is_none())
+            .map(|runtime| (runtime, PermissionMode::strictest_first(own_loop())))
+            .collect()
     })
 }
