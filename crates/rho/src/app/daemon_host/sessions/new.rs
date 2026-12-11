@@ -140,6 +140,21 @@ impl Opener {
     }
 }
 
+/// The permission mode a new session's `rho/session/new` asks for, and
+/// how it gets it.
+#[derive(Clone, Copy, Debug)]
+enum AskedMode {
+    /// None: it opens in the mode its config or its starter's choice gives
+    /// it.
+    Unasked,
+    /// It opens in this one, as its client may change its mode.
+    OpensIn(crate::permission::PermissionMode),
+    /// It opens as unasked, then is put in this one, which may be no more
+    /// permissive than that ([`Sessions::hold_to_asked`]), as a linked
+    /// machine changes no session's mode.
+    HeldTo(crate::permission::PermissionMode),
+}
+
 /// What on a linked machine starts a session it opens here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum RemoteStarter {
@@ -196,13 +211,14 @@ impl Sessions {
         } = query;
         let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
-        // A linked machine changes no session's mode, so it may ask only
-        // for one no more permissive than the session opens in, which is
-        // known once it opened ([`Self::hold_to_asked`]); any other caller
-        // opens the session in it.
-        let opens_in = match opener {
-            Opener::Client => permission_mode,
-            Opener::LinkedMachine(_) => None,
+        let asked = match (permission_mode, &opener) {
+            (None, _) => AskedMode::Unasked,
+            (Some(mode), Opener::Client) => AskedMode::OpensIn(mode),
+            (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
+        };
+        let opens_in = match asked {
+            AskedMode::OpensIn(mode) => Some(mode),
+            AskedMode::Unasked | AskedMode::HeldTo(_) => None,
         };
         self.refuse_when_stopping()?;
         let workspace = Workspace::parse("cwd", &cwd)?;
@@ -441,11 +457,14 @@ impl Sessions {
             options: added.feed.options(),
             worktree,
         };
-        if let Some(cap) = cap {
-            self.hold_to_cap(&mut opened, cap).await?;
-        }
-        if let (Opener::LinkedMachine(_), Some(asked)) = (&opener, permission_mode) {
-            self.hold_to_asked(&mut opened, asked).await?;
+        match (asked, cap) {
+            // Within the cap already, and a mode no more permissive than
+            // the session opened in, so within it too.
+            (AskedMode::HeldTo(mode), _) => self.hold_to_asked(&mut opened, mode).await?,
+            (AskedMode::Unasked | AskedMode::OpensIn(_), Some(cap)) => {
+                self.hold_to_cap(&mut opened, cap).await?;
+            }
+            (AskedMode::Unasked | AskedMode::OpensIn(_), None) => {}
         }
         Ok(opened)
     }
@@ -579,8 +598,8 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
 
 /// Opens the new session `turns` runs with `options`, checked already, and
 /// in the mode its client `asked` for, which it opened in: each kept with
-/// it, so a reopen runs with them. Neither keeps the agent's defaults and
-/// writes nothing.
+/// it, so a reopen runs with them. With neither, it keeps the agent's
+/// defaults and writes nothing.
 fn open_with(
     turns: &mut super::acp_turns::AcpTurns,
     options: crate::runtime_options::RuntimeOptions,

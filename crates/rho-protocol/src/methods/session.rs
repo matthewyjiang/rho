@@ -309,7 +309,8 @@ pub struct SessionNewQuery {
     /// [`crate::ErrorCode::InvalidParams`]. A linked machine, which changes
     /// no session's mode, opens one only in a mode no more permissive than
     /// the session would open in without it; a looser one is
-    /// [`crate::ErrorCode::InvalidParams`]. A refused open leaves no
+    /// [`crate::ErrorCode::InvalidParams`], and one the session's runtime
+    /// does not take [`crate::ErrorCode::SessionOpenFailed`] here too. A refused open leaves no
     /// session, though a worktree added for it stays. A daemon
     /// that does not name [`super::DaemonFeature::NewSessionPermissionMode`]
     /// ignores it and opens the session in that other mode, which the

@@ -24,57 +24,17 @@ impl Sessions {
         opened: &mut SessionNewResponse,
         cap: ModeCap,
     ) -> Result<(), RpcError> {
-        let unoffered = format!(
-            "could not open the session: it would open in a mode more permissive than {}, the most its grant allows, and offers none within it",
-            cap.0.as_str()
-        );
-        self.lower_within(opened, cap, unoffered).await
-    }
-
-    /// Puts `opened`, a session a linked machine just opened asking for
-    /// `asked`, in it. A linked machine changes no session's mode here, so
-    /// a mode more permissive than the one the session opened in is
-    /// refused, and the session deleted, as is one this rho cannot read.
-    pub(super) async fn hold_to_asked(
-        &self,
-        opened: &mut SessionNewResponse,
-        asked: PermissionMode,
-    ) -> Result<(), RpcError> {
-        let current = PermissionMode::try_from(opened.options.permission_mode.current);
-        let looser = match current {
-            Ok(current) => (!ModeCap(current).allows(asked)).then_some(current.as_str()),
-            Err(_) => Some("mode this rho does not know"),
-        };
-        if let Some(opens_in) = looser {
-            self.discard_opened(opened).await;
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                format!(
-                    "could not open the session in {}: a linked machine may not open one in a more permissive mode than the {opens_in} it opens in here",
-                    asked.as_str(),
-                ),
-            ));
-        }
-        let unoffered = format!(
-            "could not open the session in {}: it offers no mode as strict",
-            asked.as_str()
-        );
-        self.lower_within(opened, ModeCap(asked), unoffered).await
-    }
-
-    /// [`Self::hold_to_cap`] for `cap`, refusing the open with `unoffered`
-    /// when the session offers no mode within it.
-    async fn lower_within(
-        &self,
-        opened: &mut SessionNewResponse,
-        cap: ModeCap,
-        unoffered: String,
-    ) -> Result<(), RpcError> {
         let mode = &opened.options.permission_mode;
         let lowered = match within_cap(mode.current, &mode.available, cap) {
             Ok(None) => return Ok(()),
             Ok(Some(lowered)) => Ok(lowered),
-            Err(Unoffered) => Err(RpcError::new(ErrorCode::SessionOpenFailed, unoffered)),
+            Err(Unoffered) => Err(RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!(
+                    "could not open the session: it would open in a mode more permissive than {}, the most its grant allows, and offers none within it",
+                    cap.0.as_str()
+                ),
+            )),
         };
         let configured = match lowered {
             Ok(mode) => {
@@ -96,6 +56,60 @@ impl Sessions {
                 Err(error)
             }
         }
+    }
+
+    /// Puts `opened`, a session a linked machine just opened asking for
+    /// `asked`, within its grant's cap already ([`refuse_asked`]), in
+    /// exactly `asked`. A linked machine changes no session's mode here, so
+    /// a mode more permissive than the one the session opened in is
+    /// `InvalidParams`, as is any when this rho cannot read that one; one
+    /// the session's runtime does not take is `SessionOpenFailed`, as for
+    /// any caller. A refused session is deleted.
+    pub(super) async fn hold_to_asked(
+        &self,
+        opened: &mut SessionNewResponse,
+        asked: PermissionMode,
+    ) -> Result<(), RpcError> {
+        let current = opened.options.permission_mode.current;
+        let looser = match PermissionMode::try_from(current) {
+            Ok(current) if asked == current => return Ok(()),
+            Ok(current) if asked.restrictiveness_rank() < current.restrictiveness_rank() => None,
+            Ok(current) => Some(format!("the {} it opens in here", current.as_str())),
+            Err(_) => Some("the mode it opens in here, which this rho does not know".to_owned()),
+        };
+        let refused = match looser {
+            Some(opens_in) => RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "could not open the session in {}: a linked machine may not open one in a more permissive mode than {opens_in}",
+                    asked.as_str()
+                ),
+            ),
+            None => match self
+                .configure(SessionConfigureParams {
+                    session: opened.session.clone(),
+                    change: SessionChange::PermissionMode {
+                        mode: asked.into(),
+                    },
+                })
+                .await
+            {
+                Ok(configured) => {
+                    opened.options = configured.options;
+                    return Ok(());
+                }
+                Err(error) => RpcError::new(
+                    ErrorCode::SessionOpenFailed,
+                    format!(
+                        "could not open the session in {}: {}",
+                        asked.as_str(),
+                        error.message
+                    ),
+                ),
+            },
+        };
+        self.discard_opened(opened).await;
+        Err(refused)
     }
 
     /// Deletes `opened`, a session just opened in a mode it may not run in:
