@@ -364,21 +364,13 @@ pub(super) enum HistoryScroll {
     },
 }
 
-/// Whether a command takes input after its name, as its input hint says:
-/// completing one that does leaves the space its input is typed after.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CommandInput {
-    Takes,
-    Bare,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CommandChoiceKind {
     Builtin(&'static CommandSpec),
     BuiltinArgument(&'static commands::CommandArgumentChoice),
     /// A daemon-advertised command, completed verbatim and resolved by its host.
     SessionCommand {
-        input: CommandInput,
+        input: commands::CommandInput,
     },
     /// One value a server suggested for the prompt argument under the cursor.
     /// Carries the char range it fills so picking it settles that argument

@@ -38,37 +38,7 @@ pub(crate) fn available_commands(
     scope: &CommandScope<'_>,
     commands: CommandSet,
 ) -> Vec<wire::SessionCommand> {
-    CommandMenu::of(scope, commands).list(scope.files.home, scope.files.config)
-}
-
-/// The commands a daemon session not opened yet in `cwd`, on the process
-/// config `config`, will list as it opens, before its MCP servers connect:
-/// [`available_commands`] with the tools `capabilities` grants its agent,
-/// none for an agent on another runtime. Reads the files, so not for a
-/// runtime thread.
-pub(crate) fn new_session_commands(
-    cwd: &Path,
-    capabilities: Option<&AgentCapabilities>,
-    config: &Config,
-) -> Vec<wire::SessionCommand> {
-    let home = crate::paths::home_dir();
-    let files = CommandFiles {
-        cwd,
-        home: home.as_deref(),
-        project_trust: ProjectTrusts::of_this_process(),
-        config,
-    };
-    let has_tool = |name: &str| {
-        capabilities.is_some_and(|capabilities| {
-            capabilities.contains(&ToolCapability::parse(name.to_owned()))
-        })
-    };
-    listed(
-        &files,
-        Vec::new(),
-        MenuTools::of(has_tool),
-        crate::app::daemon_host::DAEMON_COMMANDS,
-    )
+    CommandMenu::of(scope, commands).list(scope.files.config)
 }
 
 /// What a session's command menu lists besides its files: the tools that
@@ -77,9 +47,10 @@ pub(crate) fn new_session_commands(
 /// keeps it to list the menu again from the files while a turn holds the
 /// runtime: a prompt template, skill, workflow or agent definition added
 /// since then is listed, and the tools and MCP prompts stay as they were.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct CommandMenu {
     cwd: PathBuf,
+    home: Option<PathBuf>,
     project_trust: ProjectTrusts,
     tools: MenuTools,
     mcp_prompts: Vec<wire::SessionCommand>,
@@ -101,6 +72,7 @@ impl CommandMenu {
             .collect();
         Self {
             cwd: scope.files.cwd.to_path_buf(),
+            home: scope.files.home.map(Path::to_path_buf),
             project_trust: scope.files.project_trust,
             tools: MenuTools::of(|name| scope.tools.contains(name)),
             mcp_prompts,
@@ -108,11 +80,36 @@ impl CommandMenu {
         }
     }
 
-    /// The menu as the files under `home` and `config` list it now.
-    pub(crate) fn list(&self, home: Option<&Path>, config: &Config) -> Vec<wire::SessionCommand> {
+    /// The menu of a session not opened yet in `cwd`, which runs `commands`,
+    /// as it lists them before its MCP servers connect: with the tools
+    /// `capabilities` grants its agent, none for an agent on another
+    /// runtime.
+    pub(crate) fn new_session(
+        cwd: &Path,
+        capabilities: Option<&AgentCapabilities>,
+        commands: CommandSet,
+    ) -> Self {
+        let has_tool = |name: &str| {
+            capabilities.is_some_and(|capabilities| {
+                capabilities.contains(&ToolCapability::parse(name.to_owned()))
+            })
+        };
+        Self {
+            cwd: cwd.to_path_buf(),
+            home: crate::paths::home_dir(),
+            project_trust: ProjectTrusts::of_this_process(),
+            tools: MenuTools::of(has_tool),
+            mcp_prompts: Vec::new(),
+            commands,
+        }
+    }
+
+    /// The menu as its files, and the process config `config`, list it
+    /// now. Reads the files, so not for a runtime thread.
+    pub(crate) fn list(&self, config: &Config) -> Vec<wire::SessionCommand> {
         let files = CommandFiles {
             cwd: &self.cwd,
-            home,
+            home: self.home.as_deref(),
             project_trust: self.project_trust,
             config,
         };
@@ -121,7 +118,7 @@ impl CommandMenu {
 }
 
 /// The tools whose presence decides what a menu lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 struct MenuTools {
     workflow: bool,
     skill: bool,

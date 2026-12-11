@@ -1,8 +1,6 @@
 use super::{
-    command_palette::{complete_slash_command, slash_command_args},
-    event_adapter::ViewModelEvent,
-    paste_burst::normalize_paste,
-    *,
+    command_palette::slash_command_args, event_adapter::ViewModelEvent,
+    paste_burst::normalize_paste, *,
 };
 use crate::tui::composer_buffer::ComposerEditKey;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -449,43 +447,6 @@ fn command_selection_clamps_to_available_matches() {
     app.input_ui.set_cursor(3);
     app.clamp_command_selection();
     assert_eq!(app.input_ui.command_selection(), 0);
-}
-
-// Covers: completing a session command leaves the cursor where its input is
-// typed: after the name for a bare one, after a space for one that takes input.
-// Owner: tui command palette
-#[test]
-fn complete_slash_command_leaves_room_for_input() {
-    let cases = [
-        (
-            "/cav",
-            4,
-            "skill:caveman",
-            CommandInput::Bare,
-            ("/skill:caveman", 14),
-        ),
-        (
-            "/prompt:rev",
-            11,
-            "prompt:review",
-            CommandInput::Takes,
-            ("/prompt:review ", 15),
-        ),
-        (
-            "/prompt:rev a b",
-            4,
-            "prompt:review",
-            CommandInput::Takes,
-            ("/prompt:review a b", 15),
-        ),
-    ];
-    for (input, cursor, name, takes, (completed, completed_cursor)) in cases {
-        assert_eq!(
-            complete_slash_command(input, cursor, name, takes),
-            (completed.to_owned(), completed_cursor),
-            "{input}"
-        );
-    }
 }
 
 // Covers: ephemeral status feedback must not write transcript notices

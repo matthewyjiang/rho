@@ -8,7 +8,7 @@ use rho_sdk::model::Message;
 use tempfile::TempDir;
 
 use super::{
-    opening::opening_feed,
+    opening::{command_menu, opening_feed},
     test_sessions::{load, Load},
     Sessions,
 };
@@ -93,11 +93,13 @@ async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
         .await
         .unwrap();
     let runtime = session.engine.lock().await;
+    let runtime = runtime.as_ref().unwrap().as_rho().unwrap();
     let (reopened, _, _) = opening_feed(
         &sessions.jobs.get(&session.job).unwrap(),
-        runtime.as_ref().unwrap().as_rho().unwrap(),
+        runtime,
         &Config::default(),
         /*auths*/ &[],
+        &command_menu(runtime, &Config::default()),
     );
 
     let attached = reopened.attach(crate::app::daemon_host::sessions::feed::ResumeFrom::default());

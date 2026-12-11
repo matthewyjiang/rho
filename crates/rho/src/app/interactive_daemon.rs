@@ -205,7 +205,11 @@ pub(super) async fn open(
 async fn new_options(launch: &tui::DaemonLaunch) -> crate::app::session_options::DraftOptions {
     use crate::app::session_options::{available_auths, DraftOptions};
 
-    let commands = launch.drafted_commands().await;
+    // A session that lists none still opens, and its daemon lists them.
+    let commands = launch.drafted_commands().await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not list a new session's commands");
+        Vec::new()
+    });
     DraftOptions::new(
         (*launch.config).clone(),
         available_auths(std::sync::Arc::new(

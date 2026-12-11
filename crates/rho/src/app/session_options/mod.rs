@@ -29,7 +29,7 @@ mod draft;
 mod models;
 mod reasoning;
 
-pub(crate) use commands::{available_commands, new_session_commands, CommandMenu};
+pub(crate) use commands::{available_commands, CommandMenu};
 pub(crate) use draft::{
     config_for_new_session, read_config_file, DraftOptions, LaunchFlag, SettingOrigin,
     SettingOrigins,
@@ -52,6 +52,21 @@ pub(crate) fn of(
 ) -> wire::SessionOptions {
     let home = crate::paths::home_dir();
     let scope = CommandScope::of(runtime, home.as_deref(), process_config);
+    listing(
+        runtime,
+        process_config,
+        available_auths,
+        available_commands(&scope, commands),
+    )
+}
+
+/// [`of`], listing `commands`, which the host listed itself.
+pub(crate) fn listing(
+    runtime: &SessionRuntime,
+    process_config: &Config,
+    available_auths: &[String],
+    commands: Vec<wire::SessionCommand>,
+) -> wire::SessionOptions {
     let mut options = build(
         Some(&runtime.current_model()),
         process_config,
@@ -61,7 +76,7 @@ pub(crate) fn of(
             enabled: runtime.fast_mode(),
         },
         runtime.permission_mode(),
-        available_commands(&scope, commands),
+        commands,
     );
     options.added_dirs = runtime.added_dirs().as_slice().to_vec();
     options

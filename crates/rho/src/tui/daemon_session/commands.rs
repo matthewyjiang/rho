@@ -6,14 +6,23 @@
 
 use std::future::Future;
 
-use rho_protocol::{methods::SessionCommandsRefresh, SessionCommand, SessionCommandsRefreshParams};
+use rho_protocol::{
+    methods::SessionCommandsRefresh, ErrorCode, SessionCommand, SessionCommandsRefreshParams,
+};
 
 use super::{DaemonSession, Following, LOST};
-use crate::tui::{daemon_events::DaemonView, daemon_requests::on_attachment};
+use crate::{tools::mcp::prompt_command, tui::daemon_requests::on_attachment};
 
-/// What a refresh of the session's commands answered: the list, or why
-/// there is none.
-pub(in crate::tui) type RefreshedCommands = Result<Vec<SessionCommand>, String>;
+/// What a read of the session's commands answered.
+#[derive(Debug)]
+pub(in crate::tui) enum RefreshedCommands {
+    /// The commands the session lists now.
+    Listed(Vec<SessionCommand>),
+    /// The daemon predates the read, so the list stays as it was.
+    Unsupported,
+    /// Why there is no list.
+    Failed(String),
+}
 
 impl DaemonSession {
     /// Reads the session's commands again, for a task that outlives a borrow
@@ -23,11 +32,27 @@ impl DaemonSession {
     pub(in crate::tui) fn refresh_commands(
         &self,
     ) -> impl Future<Output = RefreshedCommands> + Send + 'static {
-        let draft = matches!(self.following, Following::Draft(_)).then(|| self.launch.clone());
+        let draft = match &self.following {
+            Following::Draft(draft) => {
+                Some((self.launch.clone(), draft.options.options().commands))
+            }
+            Following::Attached(_) => None,
+        };
         let mut target = self.target.subscribe();
         async move {
-            if let Some(launch) = draft {
-                return Ok(launch.drafted_commands().await);
+            if let Some((launch, listed)) = draft {
+                // A draft `/new` opened lists the MCP prompts of the session
+                // it came from, whose servers it starts too; no file holds
+                // them.
+                let carried = listed
+                    .into_iter()
+                    .filter(|command| prompt_command::parse_command(&command.name).is_some());
+                return match launch.drafted_commands().await {
+                    Ok(commands) => {
+                        RefreshedCommands::Listed(commands.into_iter().chain(carried).collect())
+                    }
+                    Err(error) => RefreshedCommands::Failed(error),
+                };
             }
             let answer = on_attachment(&mut target, |link, session| async move {
                 link.request::<SessionCommandsRefresh>(&SessionCommandsRefreshParams::new(session))
@@ -35,22 +60,21 @@ impl DaemonSession {
             })
             .await;
             match answer {
-                Some((_, answer)) => answer
-                    .map(|answer| answer.commands)
-                    .map_err(|error| error.to_string()),
-                None => Err(LOST.to_owned()),
+                Some((_, Ok(answer))) => RefreshedCommands::Listed(answer.commands),
+                Some((_, Err(error))) if error.error_code() == Some(ErrorCode::MethodNotFound) => {
+                    RefreshedCommands::Unsupported
+                }
+                Some((_, Err(error))) => RefreshedCommands::Failed(error.to_string()),
+                None => RefreshedCommands::Failed(LOST.to_owned()),
             }
         }
     }
 
-    /// Lists `commands` in a draft's options; the daemon's session tells its
-    /// clients of its own.
-    pub(in crate::tui) fn commands_refreshed(&mut self, commands: Vec<SessionCommand>) {
+    /// Keeps `commands` as a draft's, which it opens with; the daemon's
+    /// session tells its clients of its own.
+    pub(in crate::tui) fn commands_refreshed(&mut self, commands: &[SessionCommand]) {
         if let Following::Draft(draft) = &mut self.following {
-            if draft.options.set_commands(commands) {
-                self.pending
-                    .push(DaemonView::Options(Box::new(draft.options.options())));
-            }
+            draft.options.set_commands(commands.to_vec());
         }
     }
 }

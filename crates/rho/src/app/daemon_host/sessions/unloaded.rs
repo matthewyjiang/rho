@@ -13,7 +13,7 @@ use super::{
     engine::Engine,
     engine_replay::saved_engine,
     open::open_to_read,
-    opening::opening_feed,
+    opening::{command_menu, opening_feed},
     options::available_auths,
     reopen::{saved_to_read, saved_workspace, ReopenGuard},
     worktree::{Restore, Restored},
@@ -89,6 +89,7 @@ impl Sessions {
             &runtime,
             &opened.config,
             &available_auths(runtime.credentials()).await,
+            &command_menu(&runtime, &opened.config),
         );
         // Unloaded, so nothing of it runs or wakes it: it is settled.
         feed.update_activity(|| false);

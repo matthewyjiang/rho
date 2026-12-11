@@ -19,10 +19,13 @@ use super::{daemon_session::RefreshedCommands, App, ComposerMode, DefaultTermina
 #[derive(Debug, Default)]
 pub(super) struct CommandRefresh {
     /// The one read in flight.
-    pending: Option<JoinHandle<RefreshedCommands>>,
+    pending: Option<Read>,
     /// Whether another read follows the one in flight, which started
     /// before the submit that waits on the list did.
     again: bool,
+    /// How many times the session's options were shown, so a read's answer
+    /// does not replace options shown after it started.
+    options_shown: u64,
     /// Whether the composer's command asked for a read already; cleared once
     /// the composer holds no command.
     palette_asked: bool,
@@ -31,11 +34,25 @@ pub(super) struct CommandRefresh {
     /// The composer text submitted again once the list was read, whose
     /// command the list still lacking is refused.
     refreshed: Option<String>,
+    /// Whether the daemon predates the read, so none is sent again.
+    unsupported: bool,
+}
+
+/// A read in flight, and the options it may replace.
+#[derive(Debug)]
+struct Read {
+    answer: JoinHandle<RefreshedCommands>,
+    options_shown: u64,
 }
 
 impl CommandRefresh {
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// Notes that the session's options were shown.
+    pub(super) fn options_shown(&mut self) {
+        self.options_shown += 1;
     }
 }
 
@@ -47,13 +64,17 @@ impl App {
     pub(super) fn wait_for_command(&mut self, name: &str) -> bool {
         let text = self.input_ui.text().to_owned();
         let refresh = &mut self.command_refresh;
-        if refresh.refreshed.as_ref() == Some(&text) {
+        if refresh.unsupported || refresh.refreshed.as_ref() == Some(&text) {
             return false;
         }
         if refresh.waiting.as_ref() != Some(&text) {
-            refresh.again = refresh.pending.is_some();
             refresh.waiting = Some(text);
-            self.start_command_refresh();
+            // A read in flight may predate the file, so another follows it.
+            if refresh.pending.is_some() {
+                refresh.again = true;
+            } else {
+                self.start_command_refresh();
+            }
         }
         self.set_status(format!("looking for /{name} in the session's commands"));
         true
@@ -61,8 +82,8 @@ impl App {
 
     /// Forgets the reads of the session left behind.
     pub(super) fn reset_command_refresh(&mut self) {
-        if let Some(pending) = self.command_refresh.pending.take() {
-            pending.abort();
+        if let Some(read) = self.command_refresh.pending.take() {
+            read.answer.abort();
         }
         self.command_refresh = CommandRefresh::default();
     }
@@ -80,45 +101,63 @@ impl App {
             self.command_refresh.palette_asked = false;
         } else if !self.command_refresh.palette_asked {
             self.command_refresh.palette_asked = true;
-            if self.command_refresh.pending.is_none() {
+            if self.command_refresh.pending.is_none() && !self.command_refresh.unsupported {
                 self.start_command_refresh();
             }
         }
-        let Some(pending) = self
+        let Some(read) = self
             .command_refresh
             .pending
-            .take_if(|pending| pending.is_finished())
+            .take_if(|read| read.answer.is_finished())
         else {
             return Ok(false);
         };
-        let answer = pending
-            .await
-            .unwrap_or_else(|error| Err(format!("the read stopped: {error}")));
-        if let Ok(commands) = &answer {
-            self.list_commands(commands.clone());
-        }
-        if std::mem::take(&mut self.command_refresh.again) && answer.is_ok() {
+        let answer = read.answer.await.unwrap_or_else(|error| {
+            RefreshedCommands::Failed(format!("the read stopped: {error}"))
+        });
+        let error = match answer {
+            RefreshedCommands::Listed(commands) => {
+                if !self.list_commands(commands, read.options_shown) {
+                    // Options shown since may predate the files, so a
+                    // waiting submit reads them again.
+                    if self.command_refresh.waiting.is_some() {
+                        self.start_command_refresh();
+                    }
+                    return Ok(true);
+                }
+                None
+            }
+            RefreshedCommands::Unsupported => {
+                self.command_refresh.unsupported = true;
+                self.command_refresh.again = false;
+                None
+            }
+            RefreshedCommands::Failed(error) => {
+                self.command_refresh.again = false;
+                Some(error)
+            }
+        };
+        if std::mem::take(&mut self.command_refresh.again) {
             self.start_command_refresh();
             return Ok(true);
         }
         let Some(waiting) = self.command_refresh.waiting.take() else {
-            if let Err(error) = answer {
+            if let Some(error) = error {
                 tracing::warn!(%error, "could not refresh the session's commands");
             }
             return Ok(true);
         };
-        if let Err(error) = answer {
+        if let Some(error) = error {
             let notice = format!("could not refresh the session's commands: {error}");
             self.insert_entry(&Entry::Error(notice.clone()));
             self.set_status(notice);
             return Ok(true);
         }
+        self.set_status_quiet("");
         // The person changed the composer since, so it sends nothing.
         if self.input_ui.text() != waiting {
-            self.set_status_quiet("");
             return Ok(true);
         }
-        self.set_status_quiet("");
         self.command_refresh.refreshed = Some(waiting);
         // A command the session lists is queued during a turn, never sent
         // as a steer.
@@ -132,15 +171,27 @@ impl App {
     }
 
     fn start_command_refresh(&mut self) {
-        let read = self.info.session.daemon.refresh_commands();
-        self.command_refresh.pending = Some(tokio::spawn(read));
+        let answer = tokio::spawn(self.info.session.daemon.refresh_commands());
+        self.command_refresh.pending = Some(Read {
+            answer,
+            options_shown: self.command_refresh.options_shown,
+        });
     }
 
-    /// Lists `commands` as the session's, as read again from their files.
-    fn list_commands(&mut self, commands: Vec<SessionCommand>) {
-        if let Some(options) = &mut self.daemon_options {
-            options.commands.clone_from(&commands);
+    /// Lists `commands`, read as the options shown for the `options_shown`th
+    /// time were, as the session's. Options shown since stand unless they
+    /// list the same; returns whether the session lists `commands`.
+    fn list_commands(&mut self, commands: Vec<SessionCommand>, options_shown: u64) -> bool {
+        if options_shown != self.command_refresh.options_shown {
+            return self
+                .daemon_options
+                .as_ref()
+                .is_some_and(|options| options.commands == commands);
         }
-        self.info.session.daemon.commands_refreshed(commands);
+        self.info.session.daemon.commands_refreshed(&commands);
+        if let Some(options) = &mut self.daemon_options {
+            options.commands = commands;
+        }
+        true
     }
 }

@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::{
     daemon_gate::{command_route, CommandRoute},
     palette::{ActivePalette, DiscoveryCache, PALETTE_CACHE_TTL},
-    App, CommandChoice, CommandChoiceKind, CommandInput,
+    App, CommandChoice, CommandChoiceKind,
 };
 use crate::commands;
 
@@ -95,8 +95,8 @@ impl App {
             description: command.description.clone(),
             kind: CommandChoiceKind::SessionCommand {
                 input: match command.input_hint {
-                    Some(_) => CommandInput::Takes,
-                    None => CommandInput::Bare,
+                    Some(_) => commands::CommandInput::Takes,
+                    None => commands::CommandInput::Bare,
                 },
             },
         };
@@ -296,7 +296,7 @@ impl App {
             CommandChoiceKind::SessionCommand { input } => {
                 self.input_ui
                     .set_submission_mode(super::InputSubmissionMode::ParseCommands);
-                complete_slash_command(
+                commands::complete_command_name(
                     self.input_ui.text(),
                     self.input_ui.cursor(),
                     &choice.name,
@@ -351,40 +351,6 @@ pub(super) fn slash_command_args(input: &str) -> &str {
         .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
         .unwrap_or(input.len());
     input[token_end..].trim_start()
-}
-
-/// `input` with its command token completed to `/name`, and where the
-/// cursor goes: after the space a command that takes input is typed after.
-pub(super) fn complete_slash_command(
-    input: &str,
-    cursor: usize,
-    name: &str,
-    takes: CommandInput,
-) -> (String, usize) {
-    let token_end = input
-        .char_indices()
-        .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
-        .unwrap_or(input.len());
-    let token_len = input[..token_end].chars().count();
-    let args = slash_command_args(input);
-    let completed = match (args.is_empty(), takes) {
-        (true, CommandInput::Bare) => format!("/{name}"),
-        (true, CommandInput::Takes) => format!("/{name} "),
-        (false, _) => format!("/{name} {args}"),
-    };
-    let completed_token_len = match takes {
-        CommandInput::Takes => name.chars().count() + 2,
-        CommandInput::Bare => name.chars().count() + 1,
-    };
-    let new_cursor = if cursor <= token_len {
-        completed_token_len
-    } else {
-        completed
-            .chars()
-            .count()
-            .min(completed_token_len.saturating_add(cursor.saturating_sub(token_len)))
-    };
-    (completed, new_cursor)
 }
 
 #[cfg(test)]

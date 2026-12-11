@@ -30,8 +30,11 @@ pub(crate) struct DaemonLaunch {
 
 impl DaemonLaunch {
     /// Lists, without blocking, the commands a new session of the launch
-    /// lists before it opens, as their files have them now.
-    pub(crate) async fn drafted_commands(&self) -> Vec<rho_protocol::SessionCommand> {
+    /// lists before it opens, as their files have them now; why not when
+    /// the listing failed.
+    pub(crate) async fn drafted_commands(
+        &self,
+    ) -> Result<Vec<rho_protocol::SessionCommand>, String> {
         let cwd = self.cwd.clone();
         let capabilities = self.capabilities.clone();
         let config = std::sync::Arc::clone(&self.config);
@@ -40,10 +43,7 @@ impl DaemonLaunch {
             crate::app::new_session_commands(&cwd, capabilities.as_deref(), &config)
         })
         .await
-        .unwrap_or_else(|error| {
-            tracing::warn!(%error, "could not list a new session's commands");
-            Vec::new()
-        })
+        .map_err(|error| format!("could not list the commands: {error}"))
     }
 
     /// `config.toml` as it is now, which a new session's options are

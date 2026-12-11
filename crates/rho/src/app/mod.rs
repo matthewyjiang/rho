@@ -94,11 +94,11 @@ mod worktrees_cli;
 pub(crate) use agent_binding::relaunch_config;
 pub use automation::{AutomationExit, AutomationInterrupted};
 pub use bootstrap::run;
+pub(crate) use daemon_host::new_session_commands;
 pub(crate) use login::confirms_sign_in;
 pub(crate) use session_events::{row_locations, RESUME_NOTICE};
 pub(crate) use session_options::{
-    available_auths, config_for_new_session, new_session_commands, read_config_file,
-    reasoning_from_wire, DraftOptions, LaunchFlag, ModelIds, OfferedModels, SettingOrigin,
-    SettingOrigins,
+    available_auths, config_for_new_session, read_config_file, reasoning_from_wire, DraftOptions,
+    LaunchFlag, ModelIds, OfferedModels, SettingOrigin, SettingOrigins,
 };
 pub(crate) use session_runtime::SettingChangeError;

@@ -321,6 +321,19 @@ impl DaemonHost {
     }
 }
 
+/// The commands a new daemon session in `cwd`, on the process config
+/// `config`, lists as it opens, before its MCP servers connect: with the
+/// tools `capabilities` grants its agent, none for an agent on another
+/// runtime. Reads the files, so not for a runtime thread.
+pub(crate) fn new_session_commands(
+    cwd: &Path,
+    capabilities: Option<&crate::agent::AgentCapabilities>,
+    config: &crate::config::Config,
+) -> Vec<rho_protocol::SessionCommand> {
+    crate::app::session_options::CommandMenu::new_session(cwd, capabilities, DAEMON_COMMANDS)
+        .list(config)
+}
+
 /// What a restart would cut short besides jobs in progress: logins under
 /// way and sessions with work of their own. An upgrade waits for it, and a
 /// newer client is told of it, so both count it here.
