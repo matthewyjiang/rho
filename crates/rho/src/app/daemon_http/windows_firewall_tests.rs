@@ -47,6 +47,11 @@ fn open_rule() -> Rule {
     }
 }
 
+/// Ports covering only `port`.
+fn port(port: u16) -> Ports {
+    Ports::Only(std::iter::once(port..=port).collect())
+}
+
 fn addresses(low: &str, high: &str) -> std::ops::RangeInclusive<IpAddr> {
     low.parse().unwrap()..=high.parse().unwrap()
 }
@@ -84,17 +89,17 @@ fn the_runners_reading_parses_as_printed() {
                 ..open_rule()
             },
             Rule {
-                ports: only(vec![48766..=48766]),
+                ports: port(48766),
                 narrowed: true,
                 ..open_rule()
             },
             Rule {
-                ports: only(vec![48766..=48766]),
+                ports: port(48766),
                 narrowed: true,
                 ..open_rule()
             },
             Rule {
-                ports: only(vec![48766..=48766]),
+                ports: port(48766),
                 remote: Remote::Only {
                     local_subnet: false,
                     ranges: vec![addresses("100.64.0.0", "100.127.255.255")],
@@ -113,14 +118,14 @@ fn the_runners_reading_parses_as_printed() {
             },
             Rule {
                 profiles: 7,
-                ports: only(vec![3389..=3389]),
+                ports: port(3389),
                 program: Some(PathBuf::from(r"C:\Windows\system32\svchost.exe")),
                 narrowed: true,
                 ..open_rule()
             },
             Rule {
                 tcp: false,
-                ports: only(vec![7235..=7235]),
+                ports: port(7235),
                 remote: Remote::Only {
                     local_subnet: true,
                     ranges: Vec::new(),
@@ -222,7 +227,7 @@ fn the_verdict_follows_windows_rules() {
         ranges,
     };
     let port_rule = Rule {
-        ports: Ports::Only(vec![8766..=8766]),
+        ports: port(8766),
         remote: from(vec![addresses("100.64.0.0", "100.127.255.255")]),
         ..open_rule()
     };
