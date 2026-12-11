@@ -30,7 +30,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 use super::{
     cli::NO_SERVICE_MANAGER,
     self_check::{self, Check, PROBE_TIMEOUT},
-    server::RECHECK_INTERVAL,
+    server::{ws_url, RECHECK_INTERVAL},
     setup_overlay::{find_overlay, Overlay},
     setup_service::{self, Installed, PairWith, ServiceSpec},
     tokens::DaemonTokenSet,
@@ -159,10 +159,6 @@ pub(super) fn plan(
         allow_hosts,
         url,
     })
-}
-
-fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
-    Ok(format!("ws://{listen}/ws").parse()?)
 }
 
 /// The service arguments that run the bridge as `plan` says.

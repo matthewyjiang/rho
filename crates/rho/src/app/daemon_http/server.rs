@@ -15,7 +15,7 @@ use futures_util::FutureExt as _;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use rho_protocol::{ClientEnvironment, DaemonIdentity};
+use rho_protocol::{BridgeUrl, ClientEnvironment, DaemonIdentity};
 use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
@@ -49,6 +49,11 @@ use crate::app::{
 
 /// WebSocket endpoint path served by `rho daemon serve --http`.
 pub(super) const ENDPOINT: &str = "/ws";
+
+/// Where clients reach a bridge that listens on `listen`.
+pub(super) fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
+    Ok(format!("ws://{listen}{ENDPOINT}").parse()?)
+}
 
 /// The longest the server waits, on a stop signal or an in-place upgrade,
 /// for each WebSocket to receive the daemon's answers to requests it already
@@ -384,7 +389,8 @@ pub(crate) async fn serve_http(
     // Before the first connection, so the daemon never pairs or revokes a
     // device in another store, and once listening, so the record says where
     // a bridge that runs serves. A bridge that fails to listen records
-    // nothing.
+    // nothing. Before the line saying where it listens, too: whoever reads
+    // that line, a person or a test, may count the bridge as recorded.
     bridge_store::record(&state_dir, options.recording, local)?;
     eprintln!("rho daemon serve listening on ws://{local}{ENDPOINT}");
     if !own.is_empty() {

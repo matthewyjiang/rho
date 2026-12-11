@@ -60,7 +60,7 @@ use super::{
 use crate::{
     app::{
         daemon_http::{
-            bridge_store,
+            bridge_store, by_hand,
             device_pair::{self, Minting, PairRefused},
             listen::{self, ListenFailed},
         },
@@ -367,7 +367,7 @@ impl MeshService for Mesh {
                 Err(PairRefused::Failed(error)) => {
                     tracing::warn!(
                         error = %format!("{error:#}"),
-                        "could not read where the bridge's setup has it listen"
+                        "could not read where the bridge's record has it listen"
                     );
                     None
                 }
@@ -686,9 +686,7 @@ fn cannot_listen(refusal: &ListenRefusal, this: &str) -> RpcError {
         ListenRefusal::AddressGone { address } => format!(
             "{this}'s bridge was set up on {address}, which {this} no longer has, as when its Tailscale or NetBird is disconnected or gave it another address; reconnect it, or move the bridge with `rho daemon bridge setup` there, with the flags you set it up with"
         ),
-        ListenRefusal::Unsupported => format!(
-            "rho can't run a bridge as a service on {this}'s OS; run `rho daemon serve --http` there as a service by hand"
-        ),
+        ListenRefusal::Unsupported => by_hand::guidance(this),
         ListenRefusal::NotStarted { why } => format!("{this}'s bridge did not start: {why}"),
         _ => format!("{this} can't listen for other machines"),
     };
@@ -712,7 +710,7 @@ async fn link_with(this: DaemonIdentity, params: MeshLinkParams) -> Result<LinkR
     let linking = expected.clone();
     let url = off_workers(move || {
         load_links()?.linking(&linking).map_err(already_linked)?;
-        // Where this machine's own bridge is, if one was set up.
+        // Where this machine's own bridge is, if it has one.
         Ok::<_, RpcError>(device_pair::bridge_url().ok())
     })
     .await??;

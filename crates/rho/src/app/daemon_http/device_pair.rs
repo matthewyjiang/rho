@@ -1,7 +1,8 @@
 //! The bridge's side of `rho/device/pair` and `rho/mesh/link_code`: where
 //! a new device or another machine reaches the bridge, as
-//! `rho daemon bridge setup` recorded it, and minting the one-time code it
-//! redeems there ([`PairingCodeSet`]).
+//! `rho daemon bridge setup` recorded it, or, where setup has no service
+//! manager, as a bridge a person started recorded itself, and minting the
+//! one-time code it redeems there ([`PairingCodeSet`]).
 
 use rho_protocol::{BridgeUrl, CodePairing, DaemonId, DaemonIdentity};
 use rho_providers::credentials::CredentialStore;
@@ -91,7 +92,7 @@ pub(crate) fn pair(
 }
 
 /// Where clients reach the bridge setup installed, as it recorded it.
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     use super::{setup, setup_service::Installed, setup_service::NoPairWith};
 
@@ -107,11 +108,20 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     }
 }
 
-#[cfg(not(unix))]
+/// Where clients reach the bridge a person started by hand, as it
+/// recorded itself ([`super::by_hand::reachable`]), on an OS where setup
+/// has no service manager to install one into.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
-    Err(PairRefused::NoBridge(
-        "`rho daemon bridge setup` does not run on this OS, so no bridge records where devices reach it".to_owned(),
-    ))
+    use super::by_hand;
+
+    let rho_home = crate::daemon::DaemonPaths::of_this_process()
+        .map_err(PairRefused::Failed)?
+        .home;
+    let listen = by_hand::reachable(&rho_home)
+        .map_err(PairRefused::Failed)?
+        .ok_or_else(|| PairRefused::NoBridge(by_hand::guidance("this machine")))?;
+    super::server::ws_url(listen).map_err(PairRefused::Failed)
 }
 
 /// This machine's name, as every pairing string names it and a push's

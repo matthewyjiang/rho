@@ -209,6 +209,11 @@ mod mesh_join;
 #[cfg(unix)]
 #[path = "support/daemon_machines.rs"]
 mod machines;
+// Windows: only where setup has no service manager does a bridge started
+// by hand count as listening; elsewhere `machines` covers listening.
+#[cfg(windows)]
+#[path = "support/daemon_bridge_by_hand.rs"]
+mod bridge_by_hand;
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_started.rs"]

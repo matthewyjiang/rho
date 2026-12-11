@@ -20,7 +20,6 @@ use rho_protocol::{
     PushEnvironment, StatusParams, PAIRING_CODE_TTL_SECS,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest, http::HeaderValue, protocol::frame::coding::CloseCode,
     Message as WsMessage,
@@ -28,6 +27,7 @@ use tokio_tungstenite::tungstenite::{
 
 use super::{
     auth::rpc_error,
+    serve_http::spawn_bridge,
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -591,29 +591,8 @@ pub(super) async fn serve_bridge_at(
     sandbox: &Sandbox,
     address: &str,
 ) -> (tokio::process::Child, String) {
-    let mut bridge = tokio::process::Command::from(sandbox.rho("fixed"));
-    bridge
-        .args(["daemon", "serve", "--http", address])
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut bridge = bridge.spawn().unwrap();
-    let mut stderr = BufReader::new(bridge.stderr.take().unwrap()).lines();
-    let listening = tokio::time::timeout(DEADLINE, stderr.next_line())
-        .await
-        .expect("the bridge says where it listens")
-        .unwrap()
-        .expect("the bridge's stderr stays open");
-    let address = listening
-        .strip_prefix("rho daemon serve listening on ws://")
-        .and_then(|rest| rest.strip_suffix("/ws"))
-        .unwrap_or_else(|| panic!("not where the bridge listens: {listening:?}"))
-        .to_owned();
+    let (bridge, address) = spawn_bridge(sandbox, address).await;
     install_bridge_record(sandbox, &format!("ws://{address}/ws"), &address);
-    tokio::spawn(async move {
-        while let Ok(Some(line)) = stderr.next_line().await {
-            eprintln!("bridge: {line}");
-        }
-    });
     (bridge, address)
 }
 

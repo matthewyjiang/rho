@@ -28,8 +28,10 @@ use super::{bridge_store, peer::MACHINE_ENDPOINT};
 // for the daemon no longer: with a stand-in service manager that starts
 // the bridge at once, the whole setup took 0.23 s (3 runs, one Linux
 // machine).
+#[cfg(unix)]
 pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+#[cfg(unix)]
 pub(super) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// How long this machine waits for a bridge that recorded it serves to
@@ -130,6 +132,7 @@ async fn ask(listen: SocketAddr) -> std::io::Result<()> {
 /// [`check`], until a bridge serves or the address is gone, trying for at
 /// most [`PROBE_TIMEOUT`], which a last try's [`REACH_TIMEOUT`] may
 /// outlast.
+#[cfg(unix)]
 pub(super) async fn wait_serving(rho_home: &Path, listen: SocketAddr) -> anyhow::Result<Check> {
     let started = tokio::time::Instant::now();
     loop {

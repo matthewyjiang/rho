@@ -32,13 +32,14 @@ pub(super) fn open_bridge_store(so: &str) -> Result<Arc<dyn CredentialStore>, Rp
 }
 
 /// Mints a code for `minting` where the running bridge redeems it, at the
-/// address the bridge's setup recorded. Blocking: run it off the workers.
+/// address the bridge's record names (setup's, or a bridge's started by
+/// hand). Blocking: run it off the workers.
 pub(super) fn mint_code(minting: Minting) -> Result<Paired, RpcError> {
     let refused = |refused| match refused {
         PairRefused::NoBridge(why) => RpcError::new(ErrorCode::BridgeNotSetUp, why),
         PairRefused::Failed(error) => store_error(error),
     };
-    // The setup's record first: its refusal says more than the store's.
+    // The bridge's address first: its refusal says more than the store's.
     let url = device_pair::bridge_url().map_err(refused)?;
     let store = open_bridge_store(match minting {
         Minting::Device(_) | Minting::Vouched(_) => "a device could not redeem a pairing code here",

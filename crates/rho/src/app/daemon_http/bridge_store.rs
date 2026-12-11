@@ -91,13 +91,27 @@ impl Recorded {
     }
 
     /// The pid of a bridge that runs and listens on `address`.
-    #[cfg(any(unix, test))]
     pub(super) fn serving(&self, address: SocketAddr) -> Option<u32> {
         self.listening
             .iter()
             .find(|listener| listener.address == address && process_runs(listener.pid))
             .map(|listener| listener.pid)
             .or_else(|| self.earlier.filter(|pid| process_runs(*pid)))
+    }
+
+    /// Where a bridge that runs listens for other machines: the address off
+    /// loopback it recorded, the first where it recorded several. A
+    /// bridge on loopback serves this machine alone, and an earlier rho's
+    /// said nowhere. Only where setup has no service manager does a bridge
+    /// count by its record alone ([`super::by_hand`]).
+    #[cfg(any(not(any(target_os = "linux", target_os = "macos")), test))]
+    pub(super) fn reachable(&self) -> Option<SocketAddr> {
+        self.listening
+            .iter()
+            .find(|listener| {
+                !listener.address.ip().to_canonical().is_loopback() && process_runs(listener.pid)
+            })
+            .map(|listener| listener.address)
     }
 }
 
@@ -220,7 +234,6 @@ fn running(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
 
 /// What the bridges on `rho_home` recorded while one runs; `None` when
 /// none does.
-#[cfg(unix)]
 pub(super) fn running_on(rho_home: &Path) -> anyhow::Result<Option<Recorded>> {
     running(&crate::daemon::state_dir(rho_home))
 }
