@@ -75,13 +75,30 @@ impl Sessions {
             .map(|key| key_digest(&query.params.session, key))
             .transpose()?;
         let Some(session) = self.loaded_session(&query.params.session).await? else {
-            return self
-                .steered_unloaded(&query.params.session, digest, limit)
-                .await;
+            return match digest {
+                Some(digest) => {
+                    self.steered_unloaded(&query.params.session, &digest, limit)
+                        .await
+                }
+                None => Err(not_steerable()),
+            };
         };
         if let Some(limit) = limit {
             limit.admits(&session)?;
         }
+        // A steer sent again answers as the first did, though what the
+        // session takes changed since. The keys stay held while the steer
+        // stages, so one sent again meanwhile waits for it and finds its key.
+        let keyed = match digest {
+            Some(digest) => {
+                let keys = session.steer_keys.lock().await;
+                if let Some(id) = keys.get(&digest) {
+                    return Ok(SessionSteerResponse { id: id.clone() });
+                }
+                Some((keys, digest))
+            }
+            None => None,
+        };
         session.require(SessionCapability::Steer)?;
         if attaches {
             session.require(SessionCapability::Attachments)?;
@@ -89,40 +106,28 @@ impl Sessions {
         let written_by = self
             .prompter(limit, query.from)
             .and_then(|prompter| self.written_by(&prompter, limit));
-        let Some(digest) = digest else {
-            return stage(&session, input, written_by).await;
-        };
-        // Held while the steer stages, so one sent again meanwhile waits
-        // for it and finds its key.
-        let mut keys = session.steer_keys.lock().await;
-        if let Some(id) = keys.get(&digest) {
-            return Ok(SessionSteerResponse { id: id.clone() });
-        }
         let response = stage(&session, input, written_by).await?;
-        let sent = SentSteer {
-            digest,
-            steer: response.id.clone(),
-        };
-        self.jobs.note_steer(&session.job, sent.clone());
-        keys.insert(sent.digest, sent.steer);
+        if let Some((mut keys, digest)) = keyed {
+            keys.insert(digest.clone(), response.id.clone());
+            let steer = response.id.clone();
+            self.jobs
+                .note_steer(&session.job, SentSteer { digest, steer });
+        }
         Ok(response)
     }
 
-    /// What a steer to session `id`, which is not loaded, answers: the
-    /// steer the latest turn of its job took under the key `digest` is of,
-    /// when the steer names a key that turn took, as one sent again after
-    /// the session unloaded; else `NotSteerable`, as no turn runs. A linked
+    /// What a keyed steer to session `id`, which is not loaded, answers:
+    /// the steer the latest turn of its job took under the key `digest` is
+    /// of, when that turn took one, as for a steer sent again after the
+    /// session unloaded; else `NotSteerable`, as no turn runs. A linked
     /// machine's is refused first when the session works outside `limit`'s
     /// folders.
     async fn steered_unloaded(
         &self,
         id: &rho_protocol::SessionId,
-        digest: Option<KeyDigest>,
+        digest: &KeyDigest,
         limit: Option<&SessionLimit>,
     ) -> Result<SessionSteerResponse, RpcError> {
-        let Some(digest) = digest else {
-            return Err(not_steerable());
-        };
         if let Some(limit) = limit {
             self.reached_by(id, limit).await?;
         }
@@ -133,7 +138,7 @@ impl Sessions {
             SessionJob::Busy(job) => self.jobs.get(&job),
             SessionJob::New => None,
         };
-        job.and_then(|job| steer_keys::sent_in(&job, &digest))
+        job.and_then(|job| steer_keys::sent_in(&job, digest))
             .map(|id| SessionSteerResponse { id })
             .ok_or_else(not_steerable)
     }

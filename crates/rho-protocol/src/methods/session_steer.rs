@@ -23,7 +23,7 @@ pub struct SessionSteerParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// `SessionSteerParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
