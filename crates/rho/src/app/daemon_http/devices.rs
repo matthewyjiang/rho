@@ -10,7 +10,9 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use rho_protocol::{check_push_key, DaemonId, Device, DeviceClientId, DeviceKind, PushEnvironment};
+use rho_protocol::{
+    check_push_key, check_push_token, DaemonId, Device, DeviceClientId, DeviceKind, PushEnvironment,
+};
 use rho_providers::credentials::CredentialStore;
 
 use super::{
@@ -170,9 +172,6 @@ pub(crate) fn revoke_client(
     })
 }
 
-/// The longest push token a device may register.
-const PUSH_TOKEN_MAX: usize = 512;
-
 /// Why a device's push registration was refused.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PushRefused {
@@ -197,17 +196,7 @@ pub(crate) fn register_push(
     environment: PushEnvironment,
     key: String,
 ) -> Result<Option<String>, PushRefused> {
-    if token.is_empty()
-        || token.len() > PUSH_TOKEN_MAX
-        // A sender puts it in a URL's path: nothing may change which path.
-        || !token
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
-        return Err(PushRefused::Invalid(format!(
-            "the push token must be 1 to {PUSH_TOKEN_MAX} ASCII letters, digits, '-' or '_'"
-        )));
-    }
+    check_push_token(&token).map_err(|error| PushRefused::Invalid(error.to_string()))?;
     if environment == PushEnvironment::Unknown {
         return Err(PushRefused::Invalid(
             "the push environment must be `sandbox` or `production`".to_owned(),

@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 
-use super::{check_push_key, PushContent, PushKeyError};
+use super::{check_push_key, check_push_token, PushContent, PushKeyError, PushTokenError};
 
 /// The fingerprint of the vector's ask, `Run cargo test` in `/repo`, as the
 /// daemon makes it.
@@ -39,6 +39,36 @@ fn a_push_key_is_32_bytes_of_unpadded_base64url() {
             Err(PushKeyError),
             Err(PushKeyError),
             Err(PushKeyError)
+        ]
+    );
+}
+
+// Covers: a push token is accepted exactly when it is 1 to 512 ASCII
+// letters, digits, `-` or `_`, so it can't change a sender's URL path.
+// Owner: push payload (pure).
+#[test]
+fn a_push_token_is_1_to_512_url_path_safe_bytes() {
+    let longest = "a".repeat(512);
+    assert_eq!(
+        [
+            check_push_token("0f3A-b_9"),
+            check_push_token(&longest),
+            check_push_token(""),
+            check_push_token(&format!("{longest}a")),
+            check_push_token("ab/../cd"),
+            check_push_token("ab%2F"),
+            check_push_token("ab cd"),
+            check_push_token("é"),
+        ],
+        [
+            Ok(()),
+            Ok(()),
+            Err(PushTokenError),
+            Err(PushTokenError),
+            Err(PushTokenError),
+            Err(PushTokenError),
+            Err(PushTokenError),
+            Err(PushTokenError),
         ]
     );
 }

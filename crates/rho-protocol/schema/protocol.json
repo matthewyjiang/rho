@@ -5379,7 +5379,7 @@
           "description": "Which of the push service's environments `token` is for. Not named\n`environment`, which every request that carries one holds the\nclient's environment variables in, and the bridge fills."
         },
         "token": {
-          "description": "The push service's token for the device, as the platform gives it\n(APNs: the device token's hex): at most 512 ASCII letters, digits,\n`-` or `_`.",
+          "description": "The push service's token for the device, as the platform gives it\n(APNs: the device token's hex): at most 512 ASCII letters, digits,\n`-` or `_`, as [`crate::check_push_token`] checks.",
           "type": "string"
         }
       },

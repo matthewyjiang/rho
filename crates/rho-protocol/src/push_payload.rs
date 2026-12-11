@@ -247,6 +247,26 @@ pub fn check_push_key(key: &str) -> Result<(), PushKeyError> {
         .ok_or(PushKeyError)
 }
 
+/// The longest push token a device may register, in bytes.
+const PUSH_TOKEN_MAX_BYTES: usize = 512;
+
+/// Why a push token is not one a device can register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the push token must be 1 to {PUSH_TOKEN_MAX_BYTES} ASCII letters, digits, '-' or '_'")]
+pub struct PushTokenError;
+
+/// Checks `token` is a push token the daemon registers: 1 to 512 ASCII
+/// letters, digits, `-` or `_`. A sender puts it in a URL's path, so
+/// nothing in it may change which path.
+pub fn check_push_token(token: &str) -> Result<(), PushTokenError> {
+    let well_formed = !token.is_empty()
+        && token.len() <= PUSH_TOKEN_MAX_BYTES
+        && token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    well_formed.then_some(()).ok_or(PushTokenError)
+}
+
 #[cfg(feature = "push-seal")]
 mod seal;
 
