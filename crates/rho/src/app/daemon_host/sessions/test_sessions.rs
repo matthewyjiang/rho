@@ -169,7 +169,8 @@ pub(super) async fn opened_waking(sessions: &Sessions, root: &TempDir) -> Loaded
 }
 
 /// An unsaved session loaded in `sessions` as [`load`] loads one, whose job
-/// records `workspace`, canonical, as the folder it works in.
+/// records `workspace` as given (canonical, as `Workspace::parse` records
+/// one) as the folder it works in.
 pub(super) async fn load_unsaved_in(
     sessions: &Sessions,
     root: &TempDir,
@@ -192,15 +193,7 @@ pub(super) async fn load_unsaved_in(
             ..record
         })
         .unwrap();
-    let session = LoadedSession::new(
-        &sessions.jobs.get(&job).unwrap(),
-        Arc::clone(&sessions.jobs),
-        opened,
-        /*auths*/ &[],
-        &sessions.wakes,
-        &sessions.settings,
-    );
-    insert(sessions, session)
+    insert(sessions, recorded(sessions, &job, opened))
 }
 
 /// Adds `session` to `sessions`' loaded sessions, as the daemon adds one,
@@ -242,8 +235,14 @@ async fn opened(
         | Load::Reporting
         | Load::Asking => {}
     }
+    recorded(sessions, &job, opened)
+}
+
+/// `opened` as a loaded session of `sessions` on `job`, which its registry
+/// already records.
+fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
     LoadedSession::new(
-        &sessions.jobs.get(&job).unwrap(),
+        &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),
         opened,
         /*auths*/ &[],

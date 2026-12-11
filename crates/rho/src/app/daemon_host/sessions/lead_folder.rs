@@ -11,8 +11,9 @@ use rho_sdk::SessionId;
 /// The folder in the rho home that holds a folder for each lead.
 const LEADS: &str = "leads";
 
-/// Removes `workspace`, where the discarded unsaved session `id` worked,
-/// when it is a folder directly in `rho_home`'s leads root and is empty.
+/// Removes `workspace`, where the discarded unsaved session `id` worked
+/// and no other job does, when it is a folder directly in `rho_home`'s
+/// leads root and is empty.
 /// Never the root itself, anything elsewhere, a folder that holds anything,
 /// or a symlink's target. Best effort: a failure is logged, not returned.
 pub(super) async fn remove_if_empty(id: &SessionId, rho_home: &Path, workspace: &Path) {
@@ -47,8 +48,9 @@ fn remove_blocking(rho_home: &Path, workspace: &Path) -> io::Result<bool> {
     if workspace.parent() != Some(leads.as_path()) {
         return Ok(false);
     }
-    // A symlink put in its place since is left alone; `remove_dir` would
-    // not follow one either.
+    // Leave a symlink put in its place since alone: `remove_dir` would
+    // delete the link itself on Windows, and fail as not a directory on
+    // Unix.
     if !std::fs::symlink_metadata(workspace).is_ok_and(|metadata| metadata.is_dir()) {
         return Ok(false);
     }

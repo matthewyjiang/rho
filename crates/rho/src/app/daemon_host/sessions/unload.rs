@@ -187,7 +187,13 @@ impl Sessions {
             self.background_history.forget(id);
             let kept = match record {
                 Some(record) => {
-                    lead_folder::remove_if_empty(id, &self.rho_home, &record.workspace).await;
+                    // A folder another job works in, as a saved lead
+                    // unloaded since does, is still remembered.
+                    let shared =
+                        (self.jobs.list().iter()).any(|other| other.workspace == record.workspace);
+                    if !shared {
+                        lead_folder::remove_if_empty(id, &self.rho_home, &record.workspace).await;
+                    }
                     self.prune_worktree(&record, Prune::Now).await
                 }
                 None => None,
