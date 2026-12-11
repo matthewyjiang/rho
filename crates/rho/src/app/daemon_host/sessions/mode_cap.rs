@@ -24,17 +24,57 @@ impl Sessions {
         opened: &mut SessionNewResponse,
         cap: ModeCap,
     ) -> Result<(), RpcError> {
+        let unoffered = format!(
+            "could not open the session: it would open in a mode more permissive than {}, the most its grant allows, and offers none within it",
+            cap.0.as_str()
+        );
+        self.lower_within(opened, cap, unoffered).await
+    }
+
+    /// Puts `opened`, a session a linked machine just opened asking for
+    /// `asked`, in it. A linked machine changes no session's mode here, so
+    /// a mode more permissive than the one the session opened in is
+    /// refused, and the session deleted, as is one this rho cannot read.
+    pub(super) async fn hold_to_asked(
+        &self,
+        opened: &mut SessionNewResponse,
+        asked: PermissionMode,
+    ) -> Result<(), RpcError> {
+        let current = PermissionMode::try_from(opened.options.permission_mode.current);
+        let looser = match current {
+            Ok(current) => (!ModeCap(current).allows(asked)).then_some(current.as_str()),
+            Err(_) => Some("mode this rho does not know"),
+        };
+        if let Some(opens_in) = looser {
+            self.discard_opened(opened).await;
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "could not open the session in {}: a linked machine may not open one in a more permissive mode than the {opens_in} it opens in here",
+                    asked.as_str(),
+                ),
+            ));
+        }
+        let unoffered = format!(
+            "could not open the session in {}: it offers no mode as strict",
+            asked.as_str()
+        );
+        self.lower_within(opened, ModeCap(asked), unoffered).await
+    }
+
+    /// [`Self::hold_to_cap`] for `cap`, refusing the open with `unoffered`
+    /// when the session offers no mode within it.
+    async fn lower_within(
+        &self,
+        opened: &mut SessionNewResponse,
+        cap: ModeCap,
+        unoffered: String,
+    ) -> Result<(), RpcError> {
         let mode = &opened.options.permission_mode;
         let lowered = match within_cap(mode.current, &mode.available, cap) {
             Ok(None) => return Ok(()),
             Ok(Some(lowered)) => Ok(lowered),
-            Err(Unoffered) => Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!(
-                    "could not open the session: it would open in a mode more permissive than {}, the most its grant allows, and offers none within it",
-                    cap.0.as_str()
-                ),
-            )),
+            Err(Unoffered) => Err(RpcError::new(ErrorCode::SessionOpenFailed, unoffered)),
         };
         let configured = match lowered {
             Ok(mode) => {
@@ -52,25 +92,29 @@ impl Sessions {
                 Ok(())
             }
             Err(error) => {
-                // Left loaded, it would run above the cap for a person
-                // here. Nothing has prompted it, but whatever it runs stops
-                // with it.
-                let deleted = self
-                    .delete(SessionDeleteParams {
-                        session: opened.session.clone(),
-                        unless_attached: false,
-                        work: DeleteWork::Stop,
-                    })
-                    .await;
-                if let Err(failed) = deleted {
-                    tracing::warn!(
-                        session = %opened.session,
-                        "could not delete a session that opened above its grant's mode: {}",
-                        failed.message
-                    );
-                }
+                self.discard_opened(opened).await;
                 Err(error)
             }
+        }
+    }
+
+    /// Deletes `opened`, a session just opened in a mode it may not run in:
+    /// left loaded, it would run in it for a person here. Nothing has
+    /// prompted it, but whatever it runs stops with it.
+    async fn discard_opened(&self, opened: &SessionNewResponse) {
+        let deleted = self
+            .delete(SessionDeleteParams {
+                session: opened.session.clone(),
+                unless_attached: false,
+                work: DeleteWork::Stop,
+            })
+            .await;
+        if let Err(failed) = deleted {
+            tracing::warn!(
+                session = %opened.session,
+                "could not delete a session that opened in a mode it may not run in: {}",
+                failed.message
+            );
         }
     }
 }
@@ -99,20 +143,20 @@ pub(super) fn above_cap(session: &LoadedSession, cap: ModeCap, set_by: &str) -> 
 
 /// Refuses `asked`, the mode a new session's `rho/session/new` asks it to
 /// open in, when it is more permissive than `cap`, the cap of the grant it
-/// opens under, if any: no caller opens a session above the cap its line
-/// runs under, as none prompts one there ([`above_cap`]).
-pub(super) fn refuse_asked(asked: PermissionMode, cap: Option<ModeCap>) -> Result<(), RpcError> {
-    match cap {
-        Some(cap) if !cap.allows(asked) => Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            format!(
-                "could not open the session in {}: it is more permissive than the {} its grant allows",
-                asked.as_str(),
-                cap.0.as_str()
-            ),
-        )),
-        Some(_) | None => Ok(()),
+/// opens under: no caller opens a session above the cap its line runs
+/// under, as none prompts one there ([`above_cap`]).
+pub(super) fn refuse_asked(asked: PermissionMode, cap: ModeCap) -> Result<(), RpcError> {
+    if cap.allows(asked) {
+        return Ok(());
     }
+    Err(RpcError::new(
+        ErrorCode::InvalidParams,
+        format!(
+            "could not open the session in {}: it is more permissive than the {} its grant allows",
+            asked.as_str(),
+            cap.0.as_str()
+        ),
+    ))
 }
 
 /// Refuses a turn of `session`, whose turn lock `turn` is, under a grant

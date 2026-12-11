@@ -8,10 +8,10 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionAttach, SessionNew, SessionPrompt},
-    Client, ClientEnvironment, ContentBlock, GrantAccess, GrantWorkspaces, JobListParams,
-    JobSummary, SessionAttachParams, SessionGrant, SessionId, SessionNewParams,
-    SessionPromptParams, SessionSetup,
+    methods::{JobList, SessionAttach, SessionNew, SessionNewQueried, SessionPrompt},
+    Client, ClientEnvironment, ContentBlock, ErrorCode, GrantAccess, GrantWorkspaces,
+    JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionGrant, SessionId,
+    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup,
 };
 use serde_json::{json, Value};
 
@@ -371,17 +371,16 @@ async fn a_reopened_child_session_keeps_its_limit() {
 
 // Covers: the mode a session's new asks for is held to what a mode change
 // on an open session may set, for each caller on this machine: a person's
-// client, under no limit, gets any mode, as a mode change sets any; a
-// caller under a grant capped at a mode, as session control passes down a
-// line of sessions a linked machine started, gets none above the cap,
-// and neither does a session that a capped session starts, which opens
-// under its parent's grant; a mode within the cap opens. A refused open
-// opens nothing.
+// client, under no limit, gets any mode its runtime takes, as a mode
+// change sets any, and one rho's loop does not take, Auto with no
+// classifier model, fails the open; a caller under a grant capped at a
+// mode, as session control passes down a line of sessions a linked machine
+// started, gets none above the cap, and neither does a session that a
+// capped session starts, which opens under its parent's grant; a mode
+// within the cap opens. A refused open opens nothing.
 // Owner: daemon session new (grant mode cap).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
-    use rho_protocol::{methods::SessionNewQueried, PermissionMode, SessionNewQuery};
-
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("supervised");
     let client = sandbox.start_daemon("tool-call").await;
@@ -413,16 +412,37 @@ async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
         &sandbox,
         &client,
         sandbox.client_environment(),
-        None,
+        /*parent*/ None,
         Some(capped.clone()),
     )
     .await;
 
     let opened = [
-        open_in(None, None, PermissionMode::Bypass).await,
-        open_in(None, Some(capped.clone()), PermissionMode::Bypass).await,
-        open_in(None, Some(capped), PermissionMode::AllowEdits).await,
-        open_in(Some(parent), None, PermissionMode::Bypass).await,
+        open_in(
+            /*parent*/ None,
+            /*grant*/ None,
+            PermissionMode::Bypass,
+        )
+        .await,
+        open_in(
+            /*parent*/ None,
+            /*grant*/ None,
+            PermissionMode::Auto,
+        )
+        .await,
+        open_in(
+            /*parent*/ None,
+            Some(capped.clone()),
+            PermissionMode::Bypass,
+        )
+        .await,
+        open_in(
+            /*parent*/ None,
+            Some(capped),
+            PermissionMode::AllowEdits,
+        )
+        .await,
+        open_in(Some(parent), /*grant*/ None, PermissionMode::Bypass).await,
     ];
     let jobs = client
         .request::<JobList>(&JobListParams {})
@@ -431,12 +451,13 @@ async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
         .jobs
         .len();
 
-    let above_the_cap = Err(Some(rho_protocol::ErrorCode::InvalidParams));
+    let above_the_cap = Err(Some(ErrorCode::InvalidParams));
     assert_eq!(
         (opened, jobs),
         (
             [
                 Ok(PermissionMode::Bypass),
+                Err(Some(ErrorCode::SessionOpenFailed)),
                 above_the_cap,
                 Ok(PermissionMode::AllowEdits),
                 above_the_cap,

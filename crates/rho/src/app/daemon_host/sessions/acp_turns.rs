@@ -126,12 +126,10 @@ pub(super) fn open(
             permission_mode,
             ..
         } => {
-            // Checked before the file is written, which names it.
+            // Checked before the file is written, which names it; the
+            // set-up keeps an asked one (`new.rs`).
             let mut agent = agent;
-            match permission_mode {
-                Some(mode) => agent.set_permission_mode(mode)?,
-                None => agent.admits(agent.permission_mode())?,
-            }
+            agent.set_permission_mode(permission_mode.unwrap_or(agent.permission_mode()))?;
             AcpTurns::create(
                 SessionId::new(),
                 workspace,
@@ -142,13 +140,6 @@ pub(super) fn open(
                     started_by: started_by.map(|session| session.to_string()),
                 },
             )
-            .and_then(|mut turns| {
-                // Kept as a mode change keeps it, so a reopen runs in it.
-                if let Some(mode) = permission_mode {
-                    turns.set_permission_mode(mode)?;
-                }
-                Ok(turns)
-            })
         }
         Opening::Saved(file) => {
             let engine = file

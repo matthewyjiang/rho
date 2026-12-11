@@ -40,7 +40,9 @@ use rho_sdk::SessionId;
 
 use super::{
     acp_turns,
-    configure::{set_up_new_session, set_up_started_agent_session, NewModel},
+    configure::{
+        parse_permission_mode, set_up_new_session, set_up_started_agent_session, NewModel,
+    },
     engine::Engine,
     grant, mode_cap,
     open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder, Workspace},
@@ -193,10 +195,15 @@ impl Sessions {
             ..
         } = query;
         let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
-        let permission_mode = permission_mode
-            .map(crate::permission::PermissionMode::try_from)
-            .transpose()
-            .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "unknown permission mode"))?;
+        let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
+        // A linked machine changes no session's mode, so it may ask only
+        // for one no more permissive than the session opens in, which is
+        // known once it opened ([`Self::hold_to_asked`]); any other caller
+        // opens the session in it.
+        let opens_in = match opener {
+            Opener::Client => permission_mode,
+            Opener::LinkedMachine(_) => None,
+        };
         self.refuse_when_stopping()?;
         let workspace = Workspace::parse("cwd", &cwd)?;
         // Resolved before the session opens, so a malformed parent, or
@@ -239,10 +246,11 @@ impl Sessions {
         );
         let with = OpenWith::under(opening, &environment, setup)?;
         // Checked before anything opens, against the cap the session opens
-        // under; its runtime checks it as the session opens (below), as
-        // either checks a mode change.
-        if let Some(mode) = permission_mode {
-            mode_cap::refuse_asked(mode, with.grant.scope.max_mode)?;
+        // under, as a prompt of a session running above it is refused; its
+        // runtime checks it as the session opens (below), as it checks a
+        // mode change.
+        if let (Some(mode), Some(cap)) = (permission_mode, with.grant.scope.max_mode) {
+            mode_cap::refuse_asked(mode, cap)?;
         }
         // Refused now, as `rho/runtime/list` tells the client it would be,
         // whether `runtime` or `agent` chose the runtime, rather than by
@@ -336,7 +344,7 @@ impl Sessions {
                 agent,
                 started_by: starter.map(|starter| starter.session),
                 model: opens_on,
-                permission_mode,
+                permission_mode: opens_in,
             },
             &with,
             &self.subagents,
@@ -384,14 +392,13 @@ impl Sessions {
         let set_up = match (started, &mut opened.engine) {
             (Err(error), _) => Err(error),
             (Ok(started), Engine::Rho(runtime)) => {
-                set_up_new_session(runtime, &opened.config, started, new_model, permission_mode)
-                    .await
+                set_up_new_session(runtime, &opened.config, started, new_model, opens_in).await
             }
             (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
-                set_up_started_agent_session(turns, engine, choosing, chosen, permission_mode)
-                    .and_then(|()| open_with(turns, runtime_options))
+                set_up_started_agent_session(turns, engine, choosing, chosen, opens_in)
+                    .and_then(|()| open_with(turns, runtime_options, opens_in))
             }
-            (Ok(None), Engine::Acp(turns)) => open_with(turns, runtime_options),
+            (Ok(None), Engine::Acp(turns)) => open_with(turns, runtime_options, opens_in),
         };
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
@@ -436,6 +443,9 @@ impl Sessions {
         };
         if let Some(cap) = cap {
             self.hold_to_cap(&mut opened, cap).await?;
+        }
+        if let (Opener::LinkedMachine(_), Some(asked)) = (&opener, permission_mode) {
+            self.hold_to_asked(&mut opened, asked).await?;
         }
         Ok(opened)
     }
@@ -567,19 +577,25 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
     }
 }
 
-/// Opens the new session `turns` runs with `options`, checked already,
-/// kept with it; none keeps the agent's defaults and writes nothing.
+/// Opens the new session `turns` runs with `options`, checked already, and
+/// in the mode its client `asked` for, which it opened in: each kept with
+/// it, so a reopen runs with them. Neither keeps the agent's defaults and
+/// writes nothing.
 fn open_with(
     turns: &mut super::acp_turns::AcpTurns,
     options: crate::runtime_options::RuntimeOptions,
+    asked: Option<crate::permission::PermissionMode>,
 ) -> Result<(), RpcError> {
-    if options.is_empty() {
-        return Ok(());
-    }
-    turns.set_runtime_options(options).map_err(|error| {
+    let kept = match (options.is_empty(), asked) {
+        (true, None) => return Ok(()),
+        // Keeps the mode it runs in with them.
+        (false, _) => turns.set_runtime_options(options),
+        (true, Some(_)) => turns.keep_settings(),
+    };
+    kept.map_err(|error| {
         RpcError::new(
             ErrorCode::InternalError,
-            format!("could not keep the session's runtime options: {error:#}"),
+            format!("could not keep the session's settings: {error:#}"),
         )
     })
 }

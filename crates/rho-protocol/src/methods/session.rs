@@ -227,7 +227,7 @@ pub struct SessionNewParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+/// NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
 ///
 /// `SessionNewParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -306,7 +306,11 @@ pub struct SessionNewQuery {
     /// [`crate::ErrorCode::SessionOpenFailed`], and one more permissive
     /// than its grant allows ([`super::SessionGrant::max_permission_mode`],
     /// as a linked machine's grant caps it) is
-    /// [`crate::ErrorCode::InvalidParams`]; either opens nothing. A daemon
+    /// [`crate::ErrorCode::InvalidParams`]. A linked machine, which changes
+    /// no session's mode, opens one only in a mode no more permissive than
+    /// the session would open in without it; a looser one is
+    /// [`crate::ErrorCode::InvalidParams`]. A refused open leaves no
+    /// session, though a worktree added for it stays. A daemon
     /// that does not name [`super::DaemonFeature::NewSessionPermissionMode`]
     /// ignores it and opens the session in that other mode, which the
     /// answer's options show.

@@ -114,8 +114,13 @@ fn decode_choice(chosen: &wire::StartedSessionDefaults) -> Result<Decoded, &'sta
 enum ChosenBy {
     /// The session that starts it, for the sessions it starts.
     Starter,
-    /// Its client, in [`wire::SessionSetup::model`].
+    /// Its client, in [`wire::SessionSetup::model`], whose refusal keeps
+    /// its code.
     Client,
+    /// Its client, in [`wire::SessionNewQuery::permission_mode`], refused
+    /// as a mode the session's runtime does not take on another runtime
+    /// is: `SessionOpenFailed`.
+    ClientMode,
 }
 
 /// What model a new session opened on, which [`set_up_new_session`] keeps.
@@ -180,6 +185,10 @@ pub(in super::super) async fn set_up_new_session(
                 "could not open the session {part} chosen for the sessions {choosing} starts: {}",
                 error.message
             ),
+        ),
+        (ChosenBy::ClientMode, _) => RpcError::new(
+            ErrorCode::SessionOpenFailed,
+            format!("could not open the session {part}: {}", error.message),
         ),
         (ChosenBy::Client, _) | (ChosenBy::Starter, None) => RpcError {
             message: format!("could not open the session {part}: {}", error.message),
@@ -246,24 +255,22 @@ pub(in super::super) async fn set_up_new_session(
             },
         ));
     }
+    let in_mode = |mode: PermissionMode| format!("in the permission mode {}", mode.as_str());
+    // The mode its client asked for runs in place of the chosen one, which
+    // it keeps for the sessions it starts all the same.
+    let runs_in = match (asked, mode) {
+        (Some(asked), _) => Some((ChosenBy::ClientMode, asked)),
+        (None, chosen) => chosen.map(|mode| (ChosenBy::Starter, mode)),
+    };
+    if let Some((by, mode)) = runs_in {
+        changes.push((in_mode(mode), by, Change::PermissionMode(mode)));
+    }
     if let Some(mode) = mode {
-        let part = format!("in the permission mode {}", mode.as_str());
-        if asked.is_none() {
-            changes.push((
-                part.clone(),
-                ChosenBy::Starter,
-                Change::PermissionMode(mode),
-            ));
-        }
         changes.push((
-            part,
+            in_mode(mode),
             ChosenBy::Starter,
             Change::StartedSessionPermissionMode(Some(mode)),
         ));
-    }
-    if let Some(mode) = asked {
-        let part = format!("in the permission mode {}", mode.as_str());
-        changes.push((part, ChosenBy::Client, Change::PermissionMode(mode)));
     }
     let level_refused = |level, error| {
         refused(

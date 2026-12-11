@@ -394,6 +394,53 @@ async fn a_devin_session_opens_only_in_bypass() {
     );
 }
 
+// Covers: a Devin session that opened in the Bypass its new asked for,
+// under a config in another mode, keeps it: unloaded and reopened, it runs
+// in Bypass, rather than fail to reopen in the config's.
+// Owner: daemon session open on Devin (kept settings).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_session_reopens_in_the_mode_its_new_asked_for() {
+    use rho_protocol::{methods::SessionAttach, SessionAttachParams};
+
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("auto");
+    let client = sandbox
+        .start_daemon_with("tool-call", &super::sessions::UNLOAD_SOON)
+        .await;
+    let query = devin_query(&sandbox, &environment).permission_mode(PermissionMode::Bypass);
+    let (session, _) = open_queried(&client, &query).await.unwrap();
+    sandbox.wait_unloaded(&session, /*times*/ 1).await;
+
+    // Kept attached, so the reopened session stays loaded.
+    let (person, _notifications) = sandbox.connect_following().await;
+    person
+        .request::<SessionAttach>(&SessionAttachParams {
+            session: session.clone(),
+            after: None,
+            environment: environment.clone(),
+            setup: SessionSetup::default(),
+        })
+        .await
+        .unwrap();
+    let reopened = client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session,
+            change: SessionChange::RuntimeOptions {
+                options: BTreeMap::new(),
+            },
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        reopened.options.permission_mode.current,
+        PermissionMode::Bypass,
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: a person can choose Devin and a model of its for the sessions a
 // session starts before any Devin run listed its models, since nothing
 // probes Devin for them; the turn that runs it refuses a model Devin lacks.
