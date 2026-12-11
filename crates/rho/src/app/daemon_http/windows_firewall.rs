@@ -120,11 +120,11 @@ enum Remote {
     Any,
     Only {
         ranges: Vec<RangeInclusive<IpAddr>>,
-        /// It also names machines by a keyword, such as `LocalSubnet` or
-        /// `Internet`, whose reach is not known here: which machines an
-        /// adapter's subnet holds on an overlay, or a routed network, is
-        /// not known.
-        keywords: bool,
+        /// It also names machines this can't place: by a keyword, such as
+        /// `LocalSubnet` or `Internet`, whose reach is not known here
+        /// (which machines an adapter's subnet holds on an overlay, or a
+        /// routed network, is not known), or in an entry not parsed.
+        unknown: bool,
     },
 }
 
@@ -186,14 +186,14 @@ impl Remote {
     /// Whether a rule with `action` from these addresses applies to the
     /// machines on this machine's network at `own`: any address, or a range
     /// holding `own`, as an overlay's or a LAN's machines share its range.
-    /// A keyword's reach is not known, so a block rule naming one counts and
-    /// an allow rule's doesn't: either way the doubt warns.
+    /// Machines it can't place may be those, so a block rule naming some
+    /// counts and an allow rule's doesn't: either way the doubt warns.
     fn covers_network_of(&self, own: IpAddr, action: Action) -> bool {
         match self {
             Self::Any => true,
-            Self::Only { ranges, keywords } => {
+            Self::Only { ranges, unknown } => {
                 ranges.iter().any(|range| range.contains(&own))
-                    || (*keywords && action == Action::Block)
+                    || (*unknown && action == Action::Block)
             }
         }
     }

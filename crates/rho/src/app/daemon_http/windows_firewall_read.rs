@@ -1,6 +1,6 @@
 //! Reading Windows Firewall's state, which needs no admin: what
 //! [`READ_SCRIPT`] prints, and [`parse`], which turns it into the typed
-//! [`Firewall`] the decision in `super` reads.
+//! [`Reading`] the decision in `super` reads.
 
 use std::{
     net::{IpAddr, Ipv4Addr},
@@ -14,7 +14,7 @@ use serde::Deserialize;
 use super::{Action, Firewall, Network, OnProfile, Ports, Profile, Reading, Remote, Rule};
 
 /// What prints the firewall's state as JSON, for [`parse`], as [`script`]
-/// runs it: whether local rules apply, the profiles in the order Domain,
+/// runs it: whether Group Policy overrides local rules, the profiles in the order Domain,
 /// Private, Public, the networks this machine is on with their addresses,
 /// the path of the process `$bridgePid` names, and every enabled inbound
 /// rule.
@@ -62,8 +62,8 @@ pub(super) fn script(bridge_pid: Option<u32>) -> String {
     format!("$bridgePid = {}\n{READ_SCRIPT}", bridge_pid.unwrap_or(0))
 }
 
-/// The firewall [`READ_SCRIPT`] printed; an error when what it printed is
-/// not what was measured.
+/// What [`READ_SCRIPT`] printed; an error when it is not what was
+/// measured.
 pub(super) fn parse(output: &str) -> anyhow::Result<Reading> {
     let reading: Printed =
         serde_json::from_str(output.trim()).context("unrecognized firewall state")?;
@@ -241,18 +241,18 @@ fn parse_remote(addresses: &str) -> Remote {
     if addresses.trim() == "*" {
         return Remote::Any;
     }
-    let (mut ranges, mut keywords) = (Vec::new(), false);
+    let (mut ranges, mut unknown) = (Vec::new(), false);
     for entry in addresses.split(',') {
         match address_range(entry.trim()) {
             Some(range) => ranges.push(range),
-            None => keywords = true,
+            None => unknown = true,
         }
     }
-    Remote::Only { ranges, keywords }
+    Remote::Only { ranges, unknown }
 }
 
 /// The addresses one entry of a rule's remote addresses names; none for a
-/// keyword.
+/// keyword, or an entry not parsed.
 fn address_range(entry: &str) -> Option<RangeInclusive<IpAddr>> {
     if let Some((low, high)) = entry.split_once('-') {
         return Some(low.parse().ok()?..=high.parse().ok()?);

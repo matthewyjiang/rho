@@ -75,8 +75,9 @@ fn on_everywhere() -> Vec<OnProfile> {
 // left out), the bridge's program, ports and addresses in every form
 // Windows printed (a subnet with its mask, a range, a lone address as a
 // range, IPv6 with a prefix, a whole-width one included), a port keyword
-// such as `RPC` left out and an address one such as `LocalSubnet` noted, no ports as any, and a rule limited to
-// a service, an owner, a local address or an interface type as narrowed.
+// such as `RPC` left out and an address one such as `LocalSubnet` noted as
+// unknown, no ports as any, and a rule limited to a service, an owner, a
+// local address or an interface type as narrowed.
 // Owner: Windows Firewall parser (pure).
 #[test]
 fn the_runners_reading_parses_as_printed() {
@@ -108,7 +109,7 @@ fn the_runners_reading_parses_as_printed() {
                 ports: port(48766),
                 remote: Remote::Only {
                     ranges: vec![addresses("100.64.0.0", "100.127.255.255")],
-                    keywords: false,
+                    unknown: false,
                 },
                 ..open_rule()
             },
@@ -134,7 +135,7 @@ fn the_runners_reading_parses_as_printed() {
                 ports: port(7235),
                 remote: Remote::Only {
                     ranges: Vec::new(),
-                    keywords: true,
+                    unknown: true,
                 },
                 program: Some(PathBuf::from(r"C:\Windows\system32\svchost.exe")),
                 narrowed: true,
@@ -144,7 +145,7 @@ fn the_runners_reading_parses_as_printed() {
                 profiles: 6,
                 ports: Ports::Only(vec![8000..=9000, 48767..=48767]),
                 remote: Remote::Only {
-                    keywords: true,
+                    unknown: true,
                     ranges: vec![
                         addresses("10.0.0.0", "10.255.255.255"),
                         addresses("100.75.0.0", "100.75.255.255"),
@@ -267,11 +268,11 @@ fn the_verdict_follows_windows_rules() {
     let svchost = || Some(PathBuf::from(r"C:\Windows\system32\svchost.exe"));
     let from = |ranges| Remote::Only {
         ranges,
-        keywords: false,
+        unknown: false,
     };
     let local_subnet = Remote::Only {
         ranges: Vec::new(),
-        keywords: true,
+        unknown: true,
     };
     let port_rule = Rule {
         ports: port(8766),
@@ -657,9 +658,9 @@ fn each_warning_names_the_commands_that_fix_it() {
 // for the bridge's port, the warning says so, and running the port rule it
 // prints, exactly as printed, clears it; with a block rule for a rho
 // added, it says so, and running the removal it prints clears that; and
-// with "block all" turned on for Public, it says so (Windows reporting it
-// in the modify state too, not as Group Policy), and running the command
-// it prints clears that. The changes are the test's own setup, which needs
+// with "block all" turned on for Public, it says so (the modify state
+// Windows reports then reading as local rules, not Group Policy), and
+// running the command it prints clears that. The changes are the test's own setup, which needs
 // the admin such a runner is, and are undone when the test ends; elsewhere
 // the test only reads.
 // Owner: Windows Firewall probe (Windows CI).
