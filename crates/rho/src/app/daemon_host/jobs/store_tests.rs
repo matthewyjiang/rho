@@ -6,8 +6,8 @@ use tempfile::TempDir;
 use super::JobStore;
 use crate::app::{
     daemon_host::jobs::{
-        HeldBy, JobId, JobRecord, JobState, OwedWord, QuestionState, SavedQuestion, TurnEnd,
-        TurnRecord, Word,
+        HeldBy, JobId, JobRecord, JobState, OwedWord, QuestionState, SavedQuestion, SentSteer,
+        TurnEnd, TurnRecord, Word,
     },
     mesh::addressed::{here, Addressed},
 };
@@ -28,9 +28,9 @@ fn sorted(mut records: Vec<JobRecord>) -> Vec<JobRecord> {
     records
 }
 
-// Covers: a record written and loaded back is the same record, rewriting a
-// record replaces it rather than adding a second, a removed record is gone
-// and removing it again succeeds.
+// Covers: a record written and loaded back is the same record, the keyed
+// steers of its turn among it, rewriting a record replaces it rather than
+// adding a second, a removed record is gone and removing it again succeeds.
 // Owner: daemon job store.
 #[test]
 fn records_round_trip_and_rewrites_replace_them() {
@@ -40,6 +40,13 @@ fn records_round_trip_and_rewrites_replace_them() {
         "provider refused the request".into(),
     )));
     let mut running = record(JobState::Running);
+    running.turn = Some(TurnRecord {
+        steer_keys: vec![SentSteer {
+            digest: serde_json::from_value(serde_json::json!("digest")).unwrap(),
+            steer: rho_protocol::SteerId::new("steer"),
+        }],
+        ..TurnRecord::starting(/*key*/ None)
+    });
     store.write(&failed).unwrap();
     store.write(&running).unwrap();
     running.state = JobState::WaitingForInput;

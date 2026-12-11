@@ -14,7 +14,7 @@ use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
     unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, TurnEnd, TurnRecord,
+    Keeping, SentSteer, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -651,6 +651,20 @@ impl JobRegistry {
                 turn.message = message;
                 persist(&self.store, record);
             }
+        }
+    }
+
+    /// Records that job `id`'s turn under way took `steer` under its
+    /// idempotency key, and writes the record before the steer is answered,
+    /// so a later load knows the key. Does nothing for a job with no turn.
+    pub(in crate::app::daemon_host) fn note_steer(&self, id: &JobId, steer: SentSteer) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if let Some(turn) = record.turn.as_mut() {
+            turn.steer_keys.push(steer);
+            persist(&self.store, record);
         }
     }
 

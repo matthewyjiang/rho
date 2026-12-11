@@ -185,9 +185,9 @@ fn an_event_envelope_adds_its_time_notification_and_origin_beside_the_params() {
     }
 }
 
-// Covers: a prompt's and a steer's sender travels flat beside their params,
-// left out for the person, so a daemon that reads only the params, one that
-// predates `from`, still takes the message.
+// Covers: a prompt's and a steer's sender, and a steer's idempotency key,
+// travel flat beside their params, left out when absent, so a daemon that
+// reads only the params, one that predates them, still takes the message.
 // Owner: protocol wire contract.
 #[test]
 fn a_sessions_prompt_and_steer_name_their_sender_beside_the_params() {
@@ -222,8 +222,10 @@ fn a_sessions_prompt_and_steer_name_their_sender_beside_the_params() {
         serde_json::to_value(&prompt).unwrap()
     );
 
-    let sent = SessionSteerQuery::from(steer.clone()).sent_by(sender);
-    let wire = json!({"session": "s1", "text": "stop", "from": "s0"});
+    let sent = SessionSteerQuery::from(steer.clone())
+        .sent_by(sender)
+        .with_idempotency_key(IdempotencyKey::new("k1"));
+    let wire = json!({"session": "s1", "text": "stop", "from": "s0", "idempotency_key": "k1"});
     assert_eq!(serde_json::to_value(&sent).unwrap(), wire);
     assert_eq!(
         serde_json::from_value::<SessionSteerQuery>(wire.clone()).unwrap(),
@@ -232,5 +234,9 @@ fn a_sessions_prompt_and_steer_name_their_sender_beside_the_params() {
     assert_eq!(
         serde_json::from_value::<SessionSteerParams>(wire).unwrap(),
         steer
+    );
+    assert_eq!(
+        serde_json::to_value(SessionSteerQuery::from(steer.clone())).unwrap(),
+        serde_json::to_value(&steer).unwrap()
     );
 }

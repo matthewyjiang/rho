@@ -24,8 +24,8 @@ use super::{
 };
 use crate::{app::session_events::user_message_id, session::tree::MessageKey};
 
-/// A prompt's idempotency key as the session keeps it: a one-way digest of
-/// the session's id and the key, so a key names nothing in another session
+/// A prompt's or a steer's idempotency key as the session keeps it: a
+/// one-way digest of the session's id and the key, so a key names nothing in another session
 /// and a saved row never reveals it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -196,6 +196,7 @@ impl PromptKeys {
             starter: _,
             report: _,
             prompter: _,
+            steer_keys: _,
         }) = job.turn.clone()
         {
             // A saved row names the turn's message as well as the record.

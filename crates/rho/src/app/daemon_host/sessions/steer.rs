@@ -8,17 +8,22 @@
 //! of another runtime runs takes the steer into its turn's run instead, which
 //! journals it as [`crate::run_artifacts::AttachmentEvent::Steered`] once the
 //! agent took it ([`super::acp_steer`]). Neither request loads a session:
-//! one that is not loaded has no turn to steer.
+//! one that is not loaded has no turn to steer. A steer sent again with the
+//! idempotency key of one the session took stages nothing and answers as
+//! that one did ([`super::steer_keys`]).
 
 use rho_protocol::{
-    ContentBlock, ErrorCode, RpcError, SessionCapability, SessionSteerQuery, SessionSteerResponse,
-    SessionUnsteerParams, SessionUnsteerResponse, UnsteerOutcome,
+    ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, RpcError, SessionCapability,
+    SessionSteerQuery, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse,
+    UnsteerOutcome,
 };
-use rho_sdk::{SteeringId, SteeringRetraction};
+use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
 use super::{
+    super::jobs::{SentSteer, SessionJob},
     acp_steer::{AcpSteerError, STEER_SLOTS},
-    SessionLimit, Sessions,
+    reopen::parse_session,
+    steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
 use crate::{
     agent::AgentRuntime,
@@ -47,7 +52,8 @@ impl Sessions {
     }
 
     /// [`Self::steer`], refused when its session is beyond `limit`, a
-    /// linked machine's.
+    /// linked machine's. A steer naming the idempotency key of one the
+    /// session took answers with that one's id and stages nothing.
     pub(in crate::app::daemon_host) async fn steer_within(
         &self,
         query: SessionSteerQuery,
@@ -63,12 +69,36 @@ impl Sessions {
                 format!("could not read the steer's attachments: {error}"),
             )
         })?;
+        let digest = query
+            .idempotency_key
+            .as_ref()
+            .map(|key| key_digest(&query.params.session, key))
+            .transpose()?;
         let Some(session) = self.loaded_session(&query.params.session).await? else {
-            return Err(not_steerable());
+            return match digest {
+                Some(digest) => {
+                    self.steered_unloaded(&query.params.session, &digest, limit)
+                        .await
+                }
+                None => Err(not_steerable()),
+            };
         };
         if let Some(limit) = limit {
             limit.admits(&session)?;
         }
+        // A steer sent again answers as the first did, though what the
+        // session takes changed since. The keys stay held while the steer
+        // stages, so one sent again meanwhile waits for it and finds its key.
+        let keyed = match digest {
+            Some(digest) => {
+                let keys = session.steer_keys.lock().await;
+                if let Some(id) = keys.get(&digest) {
+                    return Ok(SessionSteerResponse { id: id.clone() });
+                }
+                Some((keys, digest))
+            }
+            None => None,
+        };
         session.require(SessionCapability::Steer)?;
         if attaches {
             session.require(SessionCapability::Attachments)?;
@@ -76,35 +106,41 @@ impl Sessions {
         let written_by = self
             .prompter(limit, query.from)
             .and_then(|prompter| self.written_by(&prompter, limit));
-        match session.runtime {
-            AgentRuntime::Rho => {}
-            // Its agent reads who wrote the steer; its clients see it as
-            // sent, and are not told who wrote it.
-            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
-                let prompt = |input: &rho_sdk::UserInput| {
-                    CliPrompt::from_user_input(input)
-                        .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))
-                };
-                let shown = prompt(&input)?.to_wire_blocks();
-                let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
-                let id = session
-                    .acp_steers
-                    .steer(content, shown)
-                    .map_err(acp_refused)?;
-                return Ok(SessionSteerResponse { id });
-            }
+        let response = stage(&session, input, written_by).await?;
+        if let Some((mut keys, digest)) = keyed {
+            keys.insert(digest.clone(), response.id.clone());
+            let steer = response.id.clone();
+            self.jobs
+                .note_steer(&session.job, SentSteer { digest, steer });
         }
-        let receipt = session
-            .handle
-            .steer(input.clone(), written_by.clone())
-            .map_err(|error| refused(error, "steer session"))?;
-        let id = receipt
-            .await
-            .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
-        session.live().steered(id.clone(), &input, written_by);
-        Ok(SessionSteerResponse {
-            id: steer_to_wire(&id),
-        })
+        Ok(response)
+    }
+
+    /// What a keyed steer to session `id`, which is not loaded, answers:
+    /// the steer the latest turn of its job took under the key `digest` is
+    /// of, when that turn took one, as for a steer sent again after the
+    /// session unloaded; else `NotSteerable`, as no turn runs. A linked
+    /// machine's is refused first when the session works outside `limit`'s
+    /// folders.
+    async fn steered_unloaded(
+        &self,
+        id: &rho_protocol::SessionId,
+        digest: &KeyDigest,
+        limit: Option<&SessionLimit>,
+    ) -> Result<SessionSteerResponse, RpcError> {
+        if let Some(limit) = limit {
+            self.reached_by(id, limit).await?;
+        }
+        // A job under way may be the session's own, one a restart left
+        // running until the daemon reloads the session.
+        let job = match self.jobs.session_job(&parse_session(id)?) {
+            SessionJob::Last(job) => Some(*job),
+            SessionJob::Busy(job) => self.jobs.get(&job),
+            SessionJob::New => None,
+        };
+        job.and_then(|job| steer_keys::sent_in(&job, digest))
+            .map(|id| SessionSteerResponse { id })
+            .ok_or_else(not_steerable)
     }
 
     /// Withdraws a steer the running turn has not applied yet, and answers
@@ -147,6 +183,58 @@ impl Sessions {
         };
         Ok(SessionUnsteerResponse { outcome })
     }
+}
+
+/// Stages `input`, written by `written_by` when the person did not, for the
+/// running turn of `session`, and answers with the id it applies under. A
+/// session an agent of another runtime runs takes it into its turn's run
+/// ([`super::acp_steer`]).
+async fn stage(
+    session: &LoadedSession,
+    input: UserInput,
+    written_by: Option<MessageOrigin>,
+) -> Result<SessionSteerResponse, RpcError> {
+    match session.runtime {
+        AgentRuntime::Rho => {}
+        // Its agent reads who wrote the steer; its clients see it as sent,
+        // and are not told who wrote it.
+        AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            let prompt = |input: &UserInput| {
+                CliPrompt::from_user_input(input)
+                    .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))
+            };
+            let shown = prompt(&input)?.to_wire_blocks();
+            let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
+            let id = session
+                .acp_steers
+                .steer(content, shown)
+                .map_err(acp_refused)?;
+            return Ok(SessionSteerResponse { id });
+        }
+    }
+    let receipt = session
+        .handle
+        .steer(input.clone(), written_by.clone())
+        .map_err(|error| refused(error, "steer session"))?;
+    let id = receipt
+        .await
+        .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
+    session.live().steered(id.clone(), &input, written_by);
+    Ok(SessionSteerResponse {
+        id: steer_to_wire(&id),
+    })
+}
+
+/// The digest a steer of session `id` naming `key` is known by; an empty
+/// key, or an id that names no session, is refused.
+fn key_digest(id: &rho_protocol::SessionId, key: &IdempotencyKey) -> Result<KeyDigest, RpcError> {
+    if key.as_str().is_empty() {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            "the steer's idempotency key is empty",
+        ));
+    }
+    Ok(KeyDigest::of(&parse_session(id)?, key))
 }
 
 /// The error a steer or unsteer answers while no model request is taking

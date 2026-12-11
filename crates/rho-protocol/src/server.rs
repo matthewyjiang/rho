@@ -290,13 +290,13 @@ pub trait Service: SettingsService + Send + Sync {
     /// steer's attachments ([`SessionSteerQuery::attachments`]). By default,
     /// [`Self::steer_session`] for a steer that carries none, and
     /// [`crate::ErrorCode::InvalidParams`] for one that does, which such a
-    /// service does not take, ignoring its sender
-    /// ([`SessionSteerQuery::from`]). A service that takes them names
-    /// [`DaemonFeature::SteerAttachments`] in [`Self::features`].
+    /// service does not take. It ignores [`SessionSteerQuery::from`] and
+    /// [`SessionSteerQuery::idempotency_key`]. A service that takes
+    /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,

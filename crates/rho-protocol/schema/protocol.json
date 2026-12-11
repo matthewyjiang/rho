@@ -4666,6 +4666,11 @@
           "type": "string"
         },
         {
+          "const": "steer_retries",
+          "description": "It takes [`super::SessionSteerQuery::idempotency_key`]: a steer sent\nagain with the key of an earlier steer on the session stages\nnothing and answers with that steer's id. An earlier daemon ignores\nthe key and stages the steer again, so a client sends a steer again\non its own, as after a dropped connection, only to a daemon that\nnames this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerRetries feature gate; every daemon takes a steer's idempotency key.\n\nA daemon of an earlier minor stages a steer sent again twice, so a\nclient tells one that takes the key by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -21731,7 +21736,7 @@
       "type": "object"
     },
     "SessionSteerQuery": {
-      "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
+      "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
       "properties": {
         "attachments": {
           "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`crate::methods::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
@@ -21761,6 +21766,17 @@
             }
           ],
           "description": "The session on another machine whose turn sends the steer, as\n[`crate::methods::SessionPromptQuery::from_address`] names a prompt's.\n\nNEXT_MAJOR(rho-protocol): make SessionSteerQuery::from a SessionAddress and remove from_address."
+        },
+        "idempotency_key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IdempotencyKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The client's name for this steer, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nsteer whose key an earlier steer on the session named stages\nnothing and answers with that steer's id, even after its turn\nended, so it applies once. The daemon compares only the key, never\nthe text. It knows a key while it has the session loaded, and the\nkeys of the session's latest turn across unloads and restarts. A\nsteer and a prompt naming the same key are unrelated. An empty key\nis [`crate::ErrorCode::InvalidParams`]. Send it only to a daemon that\nnames [`crate::methods::DaemonFeature::SteerRetries`]: an earlier one\nignores it and stages a steer sent again a second time."
         },
         "session": {
           "$ref": "#/$defs/SessionId"

@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::SessionId;
-use crate::methods::{ContentBlock, SteerId};
+use crate::methods::{ContentBlock, IdempotencyKey, SteerId};
 
 /// Params of [`SESSION_STEER`](super::SESSION_STEER).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -23,7 +23,7 @@ pub struct SessionSteerParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// `SessionSteerParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -57,6 +57,19 @@ pub struct SessionSteerQuery {
     /// NEXT_MAJOR(rho-protocol): make SessionSteerQuery::from a SessionAddress and remove from_address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_address: Option<crate::methods::SessionAddress>,
+    /// The client's name for this steer, which makes sending it again
+    /// safe, as after a connection that closed before the answer came. A
+    /// steer whose key an earlier steer on the session named stages
+    /// nothing and answers with that steer's id, even after its turn
+    /// ended, so it applies once. The daemon compares only the key, never
+    /// the text. It knows a key while it has the session loaded, and the
+    /// keys of the session's latest turn across unloads and restarts. A
+    /// steer and a prompt naming the same key are unrelated. An empty key
+    /// is [`crate::ErrorCode::InvalidParams`]. Send it only to a daemon that
+    /// names [`crate::methods::DaemonFeature::SteerRetries`]: an earlier one
+    /// ignores it and stages a steer sent again a second time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<IdempotencyKey>,
 }
 
 impl SessionSteerQuery {
@@ -67,6 +80,16 @@ impl SessionSteerQuery {
             attachments,
             from: None,
             from_address: None,
+            idempotency_key: None,
+        }
+    }
+
+    /// The steer, sent again safely under `key` ([`Self::idempotency_key`]).
+    #[must_use]
+    pub fn with_idempotency_key(self, key: IdempotencyKey) -> Self {
+        Self {
+            idempotency_key: Some(key),
+            ..self
         }
     }
 

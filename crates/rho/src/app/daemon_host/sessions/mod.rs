@@ -159,6 +159,7 @@ mod setup;
 mod start;
 mod started_agent;
 mod steer;
+mod steer_keys;
 mod stop;
 mod store;
 mod surfaces;
@@ -298,6 +299,8 @@ struct LoadedSession {
     /// Where a steer reaches the running turn of an agent of another
     /// runtime.
     acp_steers: acp_steer::AcpSteers,
+    /// The steers it took under an idempotency key (see [`steer_keys`]).
+    steer_keys: steer_keys::SteerKeys,
     handle: SessionHandle,
     /// The config the session's turns read: the one it opened with, which
     /// each turn brings up to date (see [`next_turn`]).
@@ -485,6 +488,7 @@ impl LoadedSession {
             config.questionnaire.expiry.duration(),
             job.next_input_request,
         );
+        let steer_keys = steer_keys::SteerKeys::loaded(job);
         let job = job.id.clone();
         let EngineParts {
             wake,
@@ -516,6 +520,7 @@ impl LoadedSession {
             id: engine.session_id().clone(),
             runtime,
             acp_steers: acp_steer::AcpSteers::default(),
+            steer_keys,
             wake,
             idle_wake,
             wake_gave_up: AtomicBool::new(false),

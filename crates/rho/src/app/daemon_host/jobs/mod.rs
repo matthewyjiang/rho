@@ -379,6 +379,21 @@ pub(super) struct TurnRecord {
     /// notice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) prompter: Option<Addressed>,
+    /// The steers sent to the turn under an idempotency key, each written
+    /// before its steer was answered, so a later load, in this daemon or a
+    /// later one, answers a steer sent again with the key as the first was
+    /// answered (see `sessions/steer_keys.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) steer_keys: Vec<SentSteer>,
+}
+
+/// A steer sent to a turn under an idempotency key, as its record keeps
+/// it: the key's digest, never the key, and the id the steer was answered
+/// with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::app::daemon_host) struct SentSteer {
+    pub(in crate::app::daemon_host) digest: KeyDigest,
+    pub(in crate::app::daemon_host) steer: rho_protocol::SteerId,
 }
 
 impl TurnRecord {
@@ -394,6 +409,7 @@ impl TurnRecord {
             starter: None,
             report: None,
             prompter: None,
+            steer_keys: Vec::new(),
         }
     }
 }
