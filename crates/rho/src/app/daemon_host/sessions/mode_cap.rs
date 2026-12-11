@@ -66,8 +66,9 @@ impl Sessions {
     /// exactly `asked`. A linked machine changes no session's mode here, so
     /// a mode more permissive than the one the session opened in is
     /// `InvalidParams`, as is any when this rho cannot read that one; one
-    /// the session's runtime does not take is `SessionOpenFailed`, as for
-    /// any caller. A refused session is deleted.
+    /// the session's runtime does not take is `SessionOpenFailed`, though a
+    /// client's own asked mode gets `PermissionModeUnsupported`
+    /// (`open_failed::ModeUnsupported`). A refused session is deleted.
     pub(super) async fn hold_to_asked(
         &self,
         opened: &mut SessionNewResponse,

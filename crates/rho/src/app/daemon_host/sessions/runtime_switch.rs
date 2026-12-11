@@ -25,6 +25,7 @@ use super::{
     capabilities,
     engine::Engine,
     open::{bind_session_agent, OpenWith},
+    open_failed::{labels, mode_unsupported},
     reopen::FirstTurn,
     setup::{Base, Setup},
     stopping, Held, LoadedSession, Sessions,
@@ -240,9 +241,11 @@ impl Sessions {
         let mode = runtime.permission_mode();
         let admitted = agent.permission_modes();
         let Some(settled) = mode.closest_at_least_as_strict(admitted.iter().copied()) else {
-            let mut available: Vec<_> = admitted;
-            available.sort_by_key(|mode| mode.restrictiveness_rank());
-            return Err(mode_unsupported(to, mode, available));
+            return Err(switch_refused(
+                to,
+                mode,
+                &PermissionMode::strictest_first(admitted),
+            ));
         };
         agent.set_permission_mode(settled).map_err(|error| {
             RpcError::new(
@@ -316,23 +319,16 @@ impl Sessions {
 
 /// The refusal of a switch to `runtime` of a session in `mode`, which takes
 /// only `available`, strictest first, every one looser.
-fn mode_unsupported(
+fn switch_refused(
     runtime: AgentRuntime,
     mode: PermissionMode,
-    available: Vec<PermissionMode>,
+    available: &[PermissionMode],
 ) -> RpcError {
-    let names: Vec<_> = available.iter().map(|mode| mode.label()).collect();
     let message = format!(
         "could not switch to {}: it can't run {} or any stricter mode; it takes {}",
         runtime.display_name(),
         mode.label(),
-        names.join(", ")
+        labels(available)
     );
-    let data = serde_json::to_value(wire::PermissionModeUnsupported::new(
-        runtime.into(),
-        mode.into(),
-        available.into_iter().map(Into::into).collect(),
-    ))
-    .expect("a mode refusal serializes");
-    RpcError::new(ErrorCode::PermissionModeUnsupported, message).with_data(data)
+    mode_unsupported(runtime, mode, available, message)
 }

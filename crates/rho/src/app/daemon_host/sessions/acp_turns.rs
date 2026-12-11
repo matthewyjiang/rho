@@ -49,6 +49,7 @@ use super::{
     engine_replay::publish_journal,
     feed::Feed,
     open::Opening,
+    open_failed::ModeUnsupported,
     turn::{spawn_title, DaemonView, Ran},
     LoadedSession,
 };
@@ -129,7 +130,10 @@ pub(super) fn open(
             // Checked before the file is written, which names it; the
             // set-up keeps an asked one (`new.rs`).
             let mut agent = agent;
-            agent.set_permission_mode(permission_mode.unwrap_or(agent.permission_mode()))?;
+            let mode = permission_mode.unwrap_or(agent.permission_mode());
+            if let Err(refused) = agent.set_permission_mode(mode) {
+                return Err(ModeUnsupported::of(&agent, mode, &refused).into());
+            }
             AcpTurns::create(
                 SessionId::new(),
                 workspace,
@@ -360,7 +364,7 @@ impl AcpTurns {
 
     /// The runtime the agent runs on.
     pub(super) fn runtime(&self) -> crate::agent::AgentRuntime {
-        self.agent.agent().definition().runtime.runtime()
+        self.agent.runtime()
     }
 
     /// The options the session shows: the agent's model, and its mode

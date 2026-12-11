@@ -12,8 +12,9 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{RuntimeList, SessionConfigure, SessionNewQueried},
     AgentRuntime, Client, ClientEnvironment, ClientError, ErrorCode, JobState, ModelRef,
-    PermissionMode, RuntimeListParams, RuntimeModels, SessionChange, SessionConfigureParams,
-    SessionEvent, SessionId, SessionNewParams, SessionNewQuery, SessionSetup, TurnOutcome,
+    PermissionMode, PermissionModeUnsupported, RuntimeListParams, RuntimeModels, SessionChange,
+    SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, SessionNewQuery,
+    SessionSetup, TurnOutcome,
 };
 
 use super::{
@@ -170,6 +171,7 @@ async fn open_on_devin(
     open_queried(client, &query)
         .await
         .map(|(session, _)| session)
+        .map_err(|(code, message, _)| (code, message))
 }
 
 /// A new session on Devin in the sandbox's workspace, from `environment`.
@@ -189,17 +191,17 @@ fn devin_query(sandbox: &Sandbox, environment: &ClientEnvironment) -> SessionNew
 }
 
 /// The session `query` opens, with the mode it opened in, or how the
-/// daemon refused it.
+/// daemon refused it: its code, message and data.
 async fn open_queried(
     client: &Client,
     query: &SessionNewQuery,
-) -> Result<(SessionId, PermissionMode), (Option<ErrorCode>, String)> {
+) -> Result<(SessionId, PermissionMode), (Option<ErrorCode>, String, Option<serde_json::Value>)> {
     client
         .request::<SessionNewQueried>(query)
         .await
         .map(|opened| (opened.session, opened.options.permission_mode.current))
         .map_err(|error| match error {
-            ClientError::Rpc { error, .. } => (error.error_code(), error.message),
+            ClientError::Rpc { error, .. } => (error.error_code(), error.message, error.data),
             error => panic!("the open failed outside the protocol: {error}"),
         })
 }
@@ -348,20 +350,30 @@ async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lac
 
 // Covers: a session on Devin opens only in Bypass: Devin runs every tool
 // on its own VM and asks no permission, so the open refuses another mode,
-// the config's or one its new asks for, and names why, before any Devin
-// process starts. One its new asks to open in Bypass opens there, whatever
-// the config's mode, as a client's draft of a Devin session shows it.
-// Owner: daemon session open on Devin (devin_runtime fence).
+// the config's or one its new asks for, as `PermissionModeUnsupported`
+// naming why and the modes Devin takes, as the runtime list does, before
+// any Devin process starts. One its new asks to open in Bypass opens
+// there, whatever the config's mode, as a client's draft of a Devin
+// session shows it.
+// Owner: daemon session open on Devin (devin_runtime fence, open_failed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_devin_session_opens_only_in_bypass() {
     let sandbox = Sandbox::new();
     let environment = fake_devin(&sandbox);
     sandbox.set_permission_mode("auto");
     let client = sandbox.start_daemon("tool-call").await;
-    let refused = |mode: &str| {
+    let refused = |mode: PermissionMode, label: &str, named: &str| {
         Err((
-            Some(ErrorCode::SessionOpenFailed),
-            format!("could not open session: devin agents run only in Bypass, not {mode}: Devin runs every tool on its own cloud VM and asks no permission, so Rho cannot fence or approve its tool calls"),
+            Some(ErrorCode::PermissionModeUnsupported),
+            format!("could not open session: Devin can't run {label}; it takes Bypass: devin agents run only in Bypass, not {named}: Devin runs every tool on its own cloud VM and asks no permission, so Rho cannot fence or approve its tool calls"),
+            Some(
+                serde_json::to_value(PermissionModeUnsupported::new(
+                    AgentRuntime::Devin,
+                    mode,
+                    vec![PermissionMode::Bypass],
+                ))
+                .unwrap(),
+            ),
         ))
     };
 
@@ -378,15 +390,25 @@ async fn a_devin_session_opens_only_in_bypass() {
         };
         opened.push(open_queried(&client, &query).await.map(|(_, mode)| mode));
     }
+    let listed = client
+        .request::<RuntimeList>(&RuntimeListParams::new(environment.clone()))
+        .await
+        .unwrap()
+        .runtimes
+        .into_iter()
+        .find(|runtime| runtime.runtime == AgentRuntime::Devin)
+        .unwrap()
+        .permission_modes;
 
     assert_eq!(
-        (opened, journal(&sandbox).exists()),
+        (opened, listed, journal(&sandbox).exists()),
         (
             vec![
-                refused("auto"),
-                refused("allow_edits"),
+                refused(PermissionMode::Auto, "Auto", "auto"),
+                refused(PermissionMode::AllowEdits, "Allow edits", "allow_edits"),
                 Ok(PermissionMode::Bypass)
             ],
+            Some(vec![PermissionMode::Bypass]),
             false,
         ),
         "log:\n{}",

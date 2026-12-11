@@ -125,6 +125,14 @@ impl PermissionMode {
         }
     }
 
+    /// `modes`, strictest first, as [`Self::restrictiveness_rank`] ranks
+    /// them: the order the protocol lists a runtime's modes in.
+    pub(crate) fn strictest_first(modes: impl IntoIterator<Item = Self>) -> Vec<Self> {
+        let mut modes: Vec<_> = modes.into_iter().collect();
+        modes.sort_by_key(|mode| mode.restrictiveness_rank());
+        modes
+    }
+
     /// The mode of `admitted` closest to this one that is at least as
     /// strict: this one when admitted, else the least restrictive of the
     /// stricter ones; `None` when `admitted` holds none at least as strict,

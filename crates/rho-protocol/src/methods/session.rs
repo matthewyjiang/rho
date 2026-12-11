@@ -303,14 +303,19 @@ pub struct SessionNewQuery {
     /// that one. Checked as [`super::SessionChange::PermissionMode`] is on
     /// an open session: a mode its runtime does not take, such as one
     /// stricter than Bypass on Devin, is
-    /// [`crate::ErrorCode::SessionOpenFailed`], and one more permissive
+    /// [`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it
+    /// takes ([`super::RuntimeInfo::permission_modes`] lists them first),
+    /// [`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier
+    /// minor, as is the config's mode when it names none, and one more
+    /// permissive
     /// than its grant allows ([`super::SessionGrant::max_permission_mode`],
     /// as a linked machine's grant caps it) is
     /// [`crate::ErrorCode::InvalidParams`]. A linked machine, which changes
     /// no session's mode, opens one only in a mode no more permissive than
     /// the session would open in without it; a looser one is
     /// [`crate::ErrorCode::InvalidParams`], and one the session's runtime
-    /// does not take is [`crate::ErrorCode::SessionOpenFailed`] here too. A
+    /// does not take is [`crate::ErrorCode::SessionOpenFailed`], once the
+    /// session opened in its config's mode, which the runtime must take. A
     /// refused open leaves no session, though a worktree added for it
     /// stays. A daemon that does not name
     /// [`super::DaemonFeature::NewSessionPermissionMode`]
