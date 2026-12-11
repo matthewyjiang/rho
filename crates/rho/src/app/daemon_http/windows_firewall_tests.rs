@@ -234,7 +234,7 @@ fn the_verdict_follows_windows_rules() {
     let rho_block = Rule {
         action: Action::Block,
         program: Some(PathBuf::from(
-            r"C:\Users\me\.rho\daemon\bridge-bin\rho-3.19.0-1a2b.exe",
+            r"C:\Users\me\.rho\daemon\bridge-bin\rho-48211968-1765440000000000000.exe",
         )),
         ..open_rule()
     };
@@ -245,9 +245,8 @@ fn the_verdict_follows_windows_rules() {
             blocks_all,
         }]
     };
-    let check = |on: Vec<OnProfile>, rules: Vec<Rule>, listen| {
-        verdict(&Firewall { on, rules }, listen, |path: &Path| path == rho)
-    };
+    let check =
+        |on: Vec<OnProfile>, rules: Vec<Rule>, listen| verdict(&Firewall { on, rules }, listen);
     // The firewall on everywhere, as on the runners, and the bridge on an
     // overlay address.
     let on = |rules| check(on_everywhere(), rules, overlay);
@@ -328,7 +327,7 @@ fn the_verdict_follows_windows_rules() {
             unallowed(&all),
         ),
         (
-            "an allow rule for this rho",
+            "an allow rule for a rho",
             on(vec![Rule {
                 program: Some(rho.to_path_buf()),
                 ..open_rule()
@@ -408,24 +407,32 @@ fn the_verdict_follows_windows_rules() {
 }
 
 // Covers: a program is named as a rho exactly when the printed removal
-// command's `-like '*\rho*.exe'` matches it: any case, any folder, Scoop's
-// bridge copies, and not a program merely containing "rho".
+// command's `-like '*\rho.exe'` or `-like '*\rho-*-*.exe'` matches it: any
+// case, any folder, the bridge's copies, and, as `*` spans folders, a
+// folder named so; not a program merely containing "rho", nor
+// `install.ps1`'s renamed old rho.
 // Owner: Windows Firewall verdict (pure).
 #[test]
 fn rho_programs_are_those_the_removal_command_matches() {
     let named: Vec<_> = [
         r"C:\Users\me\scoop\apps\rho\current\rho.exe",
-        r"C:\Users\me\.rho\daemon\bridge-bin\rho-3.19.0-1a2b.exe",
+        r"C:\Users\me\.rho\daemon\bridge-bin\rho-48211968-1765440000000000000.exe",
         r"C:\Users\me\AppData\Local\Programs\Rho\RHO.EXE",
+        r"C:\rho-tools\some-tool.exe",
         r"C:\tools\rhombus.exe",
+        r"C:\Users\me\.local\bin\rho.old-1.exe",
         r"C:\Users\me\scoop\apps\rho\current\rho.exe.old",
         r"C:\tools\pyrho.exe",
+        r"C:\tools\rho-1.exe",
         "System",
     ]
     .into_iter()
     .map(|program| names_rho(Path::new(program)))
     .collect();
-    assert_eq!(named, [true, true, true, true, false, false, false]);
+    assert_eq!(
+        named,
+        [true, true, true, true, false, false, false, false, false, false]
+    );
 }
 
 /// The commands a warning holds, as the backticked spans in it.
@@ -452,7 +459,7 @@ fn each_warning_names_the_commands_that_fix_it() {
     let allow = |port: u16, remote: &str| {
         format!("New-NetFirewallRule -DisplayName \"rho bridge\" -Direction Inbound -Protocol TCP -LocalPort {port} -RemoteAddress {remote} -Action Allow -Profile Any")
     };
-    let remove = r"Get-NetFirewallApplicationFilter | Where-Object Program -like '*\rho*.exe' | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule".to_owned();
+    let remove = r"Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\rho.exe' -or $_.Program -like '*\rho-*-*.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule".to_owned();
     let everything = Verdict {
         unallowed: vec![Profile::Public],
         rho_blocked: vec![Profile::Private, Profile::Public],
@@ -534,7 +541,7 @@ async fn the_printed_port_rule_clears_the_warning() {
         let firewall = super::probe::read(PROBE_TEST_TIMEOUT)
             .await
             .expect("the firewall reads");
-        warning(&verdict(&firewall, listen, |_| false), listen)
+        warning(&verdict(&firewall, listen), listen)
     };
     let before = check()
         .await

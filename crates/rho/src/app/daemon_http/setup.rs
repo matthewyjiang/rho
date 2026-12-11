@@ -350,6 +350,10 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     {
         eprintln!("{warning}");
     }
+    #[cfg(windows)]
+    if let Some(warning) = super::windows_firewall::bridge_warning(plan.listen).await {
+        eprintln!("{warning}");
+    }
     let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
     let serving = match self_check::wait_serving(&rho_home, plan.listen).await? {
         Check::Serving(serving) => serving,

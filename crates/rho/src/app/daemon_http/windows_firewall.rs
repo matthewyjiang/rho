@@ -26,8 +26,8 @@
 //!   addresses, profiles and program, and whether it is also limited to a
 //!   service, an app package, a user, an interface or a local address,
 //!   which this doesn't follow: such an allow rule never counts for the
-//!   bridge. Store apps' rules allow any port with no program, limited to
-//!   their package.
+//!   bridge. Store apps' rules allow any port with no program, limited by
+//!   their owner.
 //! - A connection to a loopback address is never filtered, so a bridge on
 //!   loopback, behind a proxy, is never warned about.
 
@@ -170,14 +170,20 @@ impl Rule {
     }
 }
 
-/// Whether `program` is a path the removal command in [`warning`] matches,
-/// as PowerShell's `-like '*\rho*.exe'` does: case-insensitively, a `\rho`
-/// somewhere before a final `.exe`.
+/// Whether `program` is a rho, as the removal command in [`warning`]
+/// matches it with PowerShell's `-like`, case-insensitively: `*\rho.exe`,
+/// or `*\rho-*-*.exe`, the copy an update or Scoop runs the bridge from
+/// (`daemon::executable_copy`).
 fn names_rho(program: &Path) -> bool {
     let program = program.to_string_lossy().to_lowercase();
-    program
-        .strip_suffix(".exe")
-        .is_some_and(|stem| stem.contains("\\rho"))
+    let Some(stem) = program.strip_suffix(".exe") else {
+        return false;
+    };
+    // The first `\rho-` leaves the most after it for `*-*`.
+    stem.ends_with("\\rho")
+        || stem
+            .find("\\rho-")
+            .is_some_and(|start| stem[start + "\\rho-".len()..].contains('-'))
 }
 
 /// What keeps other machines from the bridge, by profile, in the order
@@ -185,17 +191,19 @@ fn names_rho(program: &Path) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Verdict {
     /// Profiles that block a connection no rule allows, with no rule
-    /// allowing the bridge's.
+    /// allowing the bridge's: one for every program or a rho.
     unallowed: Vec<Profile>,
-    /// Profiles with a block rule for a `rho*.exe` that covers the bridge.
+    /// Profiles with a block rule for a rho that covers the bridge.
     rho_blocked: Vec<Profile>,
     /// Profiles that block every connection.
     blocks_all: Vec<Profile>,
 }
 
 /// What `firewall` does with connections from other machines to the bridge
-/// listening on `listen`, run by the program for which `is_program` holds.
-fn verdict(firewall: &Firewall, listen: SocketAddr, is_program: impl Fn(&Path) -> bool) -> Verdict {
+/// listening on `listen`. An allow rule for a program counts when it names
+/// a rho, as [`names_rho`] does: which copy of rho serves changes with each
+/// update, and the printed port rule is what lasts.
+fn verdict(firewall: &Firewall, listen: SocketAddr) -> Verdict {
     let mut verdict = Verdict::default();
     if listen.ip().is_loopback() {
         return verdict;
@@ -209,7 +217,7 @@ fn verdict(firewall: &Firewall, listen: SocketAddr, is_program: impl Fn(&Path) -
         for rule in covering {
             match rule.action {
                 Action::Allow => {
-                    allowed |= !rule.narrowed && rule.program.as_deref().is_none_or(&is_program);
+                    allowed |= !rule.narrowed && rule.program.as_deref().is_none_or(names_rho);
                 }
                 Action::Block => rho_blocked |= rule.program.as_deref().is_some_and(names_rho),
             }
@@ -238,7 +246,7 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
             profiles(&verdict.unallowed)
         ));
         commands.push(format!(
-            "`New-NetFirewallRule -DisplayName \"rho bridge\" -Direction Inbound -Protocol TCP -LocalPort {} -RemoteAddress {} -Action Allow -Profile Any`, a rule for the port rather than for rho, whose path changes with each Scoop update",
+            "`New-NetFirewallRule -DisplayName \"rho bridge\" -Direction Inbound -Protocol TCP -LocalPort {} -RemoteAddress {} -Action Allow -Profile Any`, a rule for the port rather than for rho, whose path an update or Scoop's copy changes",
             listen.port(),
             remote_to_allow(listen.ip())
         ));
@@ -278,9 +286,9 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
     ))
 }
 
-/// The command that removes every block rule whose program the firewall
-/// lists as a `rho*.exe`, the one [`names_rho`] follows.
-const REMOVE_RHO_BLOCK_RULES: &str = "Get-NetFirewallApplicationFilter | Where-Object Program -like '*\\rho*.exe' | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule";
+/// The command that removes every block rule whose program is a rho, as
+/// [`names_rho`] follows it.
+const REMOVE_RHO_BLOCK_RULES: &str = "Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\\rho.exe' -or $_.Program -like '*\\rho-*-*.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule";
 
 /// The remote addresses the printed rule allows: the Tailscale and NetBird
 /// range for a bridge on it, otherwise the local subnet.
@@ -309,7 +317,7 @@ pub(super) use probe::bridge_warning;
 
 #[cfg(windows)]
 mod probe {
-    use std::{net::SocketAddr, path::Path, process::Stdio, time::Duration};
+    use std::{net::SocketAddr, process::Stdio, time::Duration};
 
     use anyhow::Context as _;
     use base64::Engine as _;
@@ -329,9 +337,9 @@ mod probe {
     const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
     /// What to tell a person whose firewall keeps other machines from the
-    /// bridge `program` runs, listening on `listen`; none when it lets them
-    /// through, and none, with a log line, when the firewall cannot be read.
-    pub(crate) async fn bridge_warning(program: &Path, listen: SocketAddr) -> Option<String> {
+    /// bridge listening on `listen`; none when it lets them through, and
+    /// none, with a log line, when the firewall cannot be read.
+    pub(crate) async fn bridge_warning(listen: SocketAddr) -> Option<String> {
         if listen.ip().is_loopback() {
             return None;
         }
@@ -342,10 +350,7 @@ mod probe {
                 return None;
             }
         };
-        let is_program = |rule: &Path| {
-            rule == program || same_file::is_same_file(rule, program).unwrap_or(false)
-        };
-        warning(&verdict(&firewall, listen, is_program), listen)
+        warning(&verdict(&firewall, listen), listen)
     }
 
     /// The firewall as Windows PowerShell reads it, within `timeout`.

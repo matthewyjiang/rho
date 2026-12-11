@@ -32,7 +32,8 @@ const PAIRING_PREFIX: &str = "rho_pair_";
 // (`daemon::executable`), starts its daemon within 5 s (`daemon::spawn`),
 // listens, waiting at most setup's PROBE_TIMEOUT (30 s) for its bridge,
 // on a Mac reads its firewall in two reads of at most READ_TIMEOUT (5 s,
-// `daemon_http::macos_firewall`), and mints a string in milliseconds.
+// `daemon_http::macos_firewall`), or on Windows in one of at most 10 s
+// (`daemon_http::windows_firewall`), and mints a string in milliseconds.
 // 185 s and a fifth is 222 s.
 const SSH_TIMEOUT: Duration = Duration::from_secs(222);
 
