@@ -45,10 +45,10 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
     schtasks(&["/delete", "/tn", &task, "/f"]).map(drop)
 }
 
-/// Registers the task `unit` from `definition` as `registration` says,
-/// replacing one registered under that name or only when none is; and
-/// runs it, which its
-/// `IgnoreNew` makes a no-op while it runs.
+/// Registers the task `unit` from `definition`, always for
+/// [`Registration::Replace`] and only when none is registered for
+/// [`Registration::IfAbsent`], and runs it, which its `IgnoreNew` makes a
+/// no-op while it runs.
 pub(in crate::daemon) fn start_service(
     manager: ServiceManager,
     unit: &str,

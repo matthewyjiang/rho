@@ -509,30 +509,29 @@ pub(super) fn install(
         Installed::Absent => None,
     };
     if let Some(installed) = &replaced {
-        match (stop_bridge(service, Some(installed)), service.manager) {
-            (Ok(()), _) => {}
-            // A task Task Scheduler would not delete is an error, before
-            // the new definition is written: should registering it fail as
-            // well, a rerun would find the file unchanged and only run the
-            // old task it still holds.
-            (Err(StopFailed::Manager(error)), ServiceManager::TaskScheduler) => {
-                return Err(InstallFailed::NotStarted(
-                    error.context(format!("could not replace the task {}", service.unit)),
-                ));
-            }
-            // A bridge the old task left running would serve on unmanaged,
-            // on the old address, or keep the port: the old task runs again
-            // and setup fails, saying why.
-            (Err(StopFailed::LeftRunning(error)), _) => {
-                let _ = service.start();
-                return Err(InstallFailed::NotStarted(error));
-            }
-            // A unit not loaded, as after a reboot without linger, is none.
-            (
-                Err(StopFailed::Manager(error)),
-                ServiceManager::Systemd | ServiceManager::Launchd,
-            ) => {
-                tracing::warn!(error = %format!("{error:#}"), "could not stop the old service");
+        if let Err(error) = stop_bridge(service, Some(installed)) {
+            match service.manager {
+                // Fails before the new definition is written: written while
+                // Task Scheduler still held the old task, a rerun would find
+                // it unchanged and only run the old one, and a bridge left
+                // running would serve on unmanaged. The old task runs again;
+                // its bridge exits quietly if one already serves.
+                ServiceManager::TaskScheduler => {
+                    let restored = match service.start() {
+                        Ok(()) => "the old one runs again".to_owned(),
+                        Err(restore) => format!("nor could the old one start again: {restore}"),
+                    };
+                    return Err(InstallFailed::NotStarted(error.context(format!(
+                        "could not replace the task {}; {restored}",
+                        service.unit
+                    ))));
+                }
+                // A unit not loaded, as after a reboot without linger, is
+                // none. One left running keeps the port, which the check
+                // below reports.
+                ServiceManager::Systemd | ServiceManager::Launchd => {
+                    tracing::warn!(error = %format!("{error:#}"), "could not stop the old service");
+                }
             }
         }
     }
@@ -548,24 +547,12 @@ pub(super) fn install(
         .map_err(InstallFailed::NotStarted)
 }
 
-/// What [`stop_bridge`] could not stop.
-#[derive(Debug, thiserror::Error)]
-enum StopFailed {
-    /// The manager did not stop the service: a task stays registered.
-    #[error(transparent)]
-    Manager(anyhow::Error),
-    /// The manager stopped it, but not a bridge it left running.
-    #[error(transparent)]
-    LeftRunning(anyhow::Error),
-}
-
 /// Stops `service`, and the bridge its manager's stop leaves running where
 /// `installed`, the definition setup wrote, has it listen: Task Scheduler
 /// ends only the process the task started, not a bridge that took over
 /// from it after an update or runs under its `cmd`. Elsewhere the
-/// manager's stop ends it. Tries both; a failed stop is the error when
-/// both fail, and says why the bridge may still run too.
-fn stop_bridge(service: &ServiceFiles, installed: Option<&str>) -> Result<(), StopFailed> {
+/// manager's stop ends it. Tries both, and fails with what failed.
+fn stop_bridge(service: &ServiceFiles, installed: Option<&str>) -> anyhow::Result<()> {
     let stopped = service
         .stop()
         .with_context(|| format!("could not stop {}", service.unit));
@@ -575,9 +562,8 @@ fn stop_bridge(service: &ServiceFiles, installed: Option<&str>) -> Result<(), St
     };
     match (stopped, ended) {
         (Ok(()), Ok(())) => Ok(()),
-        (Err(error), Ok(())) => Err(StopFailed::Manager(error)),
-        (Err(error), Err(ended)) => Err(StopFailed::Manager(error.context(format!("{ended:#}")))),
-        (Ok(()), Err(error)) => Err(StopFailed::LeftRunning(error)),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(error), Err(ended)) => Err(anyhow::anyhow!("{error:#}; {ended:#}")),
     }
 }
 

@@ -203,7 +203,8 @@ impl ServiceFiles {
 
     /// Writes `text` as the service's definition and has its manager start
     /// it now and at every login, from that definition. Stop an earlier
-    /// one first.
+    /// one first: systemd and launchd keep one that runs, where Task
+    /// Scheduler takes the new one in its place.
     pub(crate) fn install(&self, text: &str) -> io::Result<()> {
         if let Some(dir) = self.definition.parent() {
             fs::create_dir_all(dir)?;
