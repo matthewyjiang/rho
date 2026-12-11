@@ -14,7 +14,7 @@
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`release_freed_memory`] |
 //! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
-//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`]; on Unix `start_service`, `reload_services`, `keep_user_services_running` |
+//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
 //!
 //! What each must guarantee:
 //!
@@ -58,7 +58,12 @@
 //!   whether an update restarts the daemon after installing or stops it
 //!   before. [`stop_service`] asks the manager of a saved
 //!   `rho mcp serve --http` service to stop it and not start it again;
-//!   `start_service` to start one now and at every login.
+//!   [`start_service`] to start one now and at every login. On Windows,
+//!   where stopping the bridge's task leaves the bridge that took over from
+//!   the task's process running, [`end_process`] ends it.
+//!   [`current_user_sid`] and [`end_process`] serve only Windows, and
+//!   [`keep_user_services_running`] only systemd; each fails as unsupported
+//!   elsewhere.
 
 #[cfg(unix)]
 mod unix;
@@ -77,17 +82,19 @@ pub(crate) use imp::{
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,
-    relaunch, remove_endpoint, request_stop, running_identity, spawn_detached, stop_service,
-    take_handoff, Listener, MACHINE_VARIABLES,
+    relaunch, reload_services, remove_endpoint, request_stop, running_identity, spawn_detached,
+    start_service, stop_service, take_handoff, Listener, MACHINE_VARIABLES,
 };
 
 #[cfg(test)]
 pub(crate) use imp::test_support::StopTarget;
-// Installing a service, which only systemd and launchd run.
-#[cfg(unix)]
-pub(crate) use imp::keep_user_services_running;
-#[cfg(unix)]
-pub(super) use imp::{reload_services, start_service};
+// Services: keeping systemd's running after logout, which only systemd
+// does; the user a scheduled task runs as, and ending a bridge that took
+// over from the process it started, which only Windows has.
+pub(crate) use imp::{current_user_sid, end_process, keep_user_services_running};
+// The executable a process runs, as Scoop compares it.
+#[cfg(windows)]
+pub(crate) use imp::process_image;
 // Taking over from a process that exits for this one, as an upgraded HTTP
 // server does on Windows.
 #[cfg(windows)]

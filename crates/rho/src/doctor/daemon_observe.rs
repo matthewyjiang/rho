@@ -235,8 +235,9 @@ fn inspect_socket(paths: &DaemonPaths) -> DaemonSocket {
     }
 }
 
-/// The services `docs/daemon.md` has the user save, systemd user units before
-/// LaunchAgents, as their files show them (see [`daemon::find_services`]).
+/// The services `docs/daemon.md` has the user save, systemd user units, then
+/// LaunchAgents, then the bridge's scheduled task, as their files show them
+/// (see [`daemon::find_services`]).
 fn find_service(home: &Path, xdg_config_home: Option<PathBuf>) -> DaemonService {
     let found = daemon::find_services(home, xdg_config_home);
     if found.is_empty() {
@@ -253,6 +254,7 @@ fn find_service(home: &Path, xdg_config_home: Option<PathBuf>) -> DaemonService 
                 ServiceManager::Launchd => InstalledService::Launchd {
                     label: service.unit,
                 },
+                ServiceManager::TaskScheduler => InstalledService::Task { name: service.unit },
             })
             .collect(),
     )

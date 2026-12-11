@@ -28,6 +28,7 @@ use rho_protocol::{BridgeUrl, Pairing};
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
+    bridge_store,
     cli::NO_SERVICE_MANAGER,
     self_check::{self, Check, PROBE_TIMEOUT},
     server::{ws_url, RECHECK_INTERVAL},
@@ -181,6 +182,8 @@ fn this_manager() -> anyhow::Result<ServiceManager> {
         Ok(ServiceManager::Systemd)
     } else if cfg!(target_os = "macos") {
         Ok(ServiceManager::Launchd)
+    } else if cfg!(windows) {
+        Ok(ServiceManager::TaskScheduler)
     } else {
         anyhow::bail!("{NO_SERVICE_MANAGER}")
     }
@@ -199,6 +202,12 @@ fn installed_rho() -> anyhow::Result<PathBuf> {
         return Ok(found);
     }
     let running = crate::daemon::started_path().context("could not find the rho executable")?;
+    // A daemon of a Scoop install runs a copy of rho, which no update
+    // replaces and a later daemon may delete; the service runs the rho
+    // Scoop runs, as setup from a terminal would.
+    if let Some(scoop_rho) = crate::update::scoop_rho_of_copy(&running)? {
+        return Ok(scoop_rho);
+    }
     // A daemon, which `rho/mesh/listen` sets the bridge up from, runs the
     // file its starter resolved; the `rho` on the PATH that is that file,
     // as Homebrew's symlink, is the path an update keeps. A path a person
@@ -218,10 +227,13 @@ fn installed_rho() -> anyhow::Result<PathBuf> {
 /// for setup and the daemon's for `rho/mesh/listen`, which the daemon's own
 /// lookups and the sessions of clients that send no environment look tools
 /// up on (rho-ui and rho-mobile send the machine's login environment), and
-/// which rho home and credential store it serves.
+/// which rho home and credential store it serves. A scheduled task runs
+/// with the user's own environment, `PATH` included, so on Windows it
+/// needs only the other two.
 fn service_environment() -> Vec<(String, String)> {
-    ["PATH", "RHO_HOME", "RHO_CREDENTIAL_STORE"]
-        .into_iter()
+    let path = (!cfg!(windows)).then_some("PATH");
+    path.into_iter()
+        .chain(["RHO_HOME", "RHO_CREDENTIAL_STORE"])
         .filter_map(|name| Some((name.to_owned(), std::env::var(name).ok()?)))
         .collect()
 }
@@ -261,7 +273,8 @@ pub(super) fn service_spec(plan: &Plan, config: Option<&Path>) -> anyhow::Result
 
 /// Whether the bridge keeps running after logout and starts at boot.
 pub(super) enum Linger {
-    /// It does, as it did, or its service manager, launchd, needs nothing.
+    /// It does, as it did, or its service manager needs nothing: launchd,
+    /// or Task Scheduler, whose task starts it at login, as the docs say.
     On,
     /// This call turned systemd linger on for the user.
     TurnedOn,
@@ -287,13 +300,13 @@ impl Linger {
 /// Has systemd keep `service` running after logout and start it at boot
 /// (linger), as it must to answer other machines and devices. Blocking.
 pub(super) fn keep_running_after_logout(service: &ServiceFiles) -> Linger {
-    if service.manager != ServiceManager::Systemd {
-        return Linger::On;
-    }
-    match crate::daemon::keep_user_services_running() {
-        Ok(true) => Linger::On,
-        Ok(false) => Linger::TurnedOn,
-        Err(error) => Linger::Off(error),
+    match service.manager {
+        ServiceManager::Launchd | ServiceManager::TaskScheduler => Linger::On,
+        ServiceManager::Systemd => match crate::daemon::keep_user_services_running() {
+            Ok(true) => Linger::On,
+            Ok(false) => Linger::TurnedOn,
+            Err(error) => Linger::Off(error),
+        },
     }
 }
 
@@ -477,7 +490,8 @@ pub(super) enum InstallFailed {
 
 /// Leaves `service` running `text`. An unchanged definition is only
 /// started; a changed one replaces the old once `listen` is known free,
-/// and the old one keeps running when it is not.
+/// and the old one keeps running when it is not, or, under Task Scheduler,
+/// when it or a bridge it left running could not be stopped.
 pub(super) fn install(
     service: &ServiceFiles,
     text: &str,
@@ -491,15 +505,38 @@ pub(super) fn install(
                 .with_context(|| format!("could not start {}", service.unit))
                 .map_err(InstallFailed::NotStarted)
         }
-        Installed::BySetup(_) => true,
-        Installed::Absent => false,
+        Installed::BySetup(installed) => Some(installed),
+        Installed::Absent => None,
     };
-    if replaced {
-        // Not loaded, as after a reboot without linger, is no error.
-        let _ = service.stop();
+    if let Some(installed) = &replaced {
+        if let Err(error) = stop_bridge(service, Some(installed)) {
+            match service.manager {
+                // Fail before writing the new definition. Were it written
+                // and its registration failed too, a rerun would find the
+                // file unchanged and only run the old task, and a bridge
+                // left running would serve on unmanaged. Restore the old
+                // task; its bridge exits quietly if one already serves.
+                ServiceManager::TaskScheduler => {
+                    let restored = match service.start() {
+                        Ok(()) => "the old one runs again".to_owned(),
+                        Err(restore) => format!("nor could the old one start again: {restore}"),
+                    };
+                    return Err(InstallFailed::NotStarted(anyhow::anyhow!(
+                        "could not replace the task {}: {error:#}; {restored}",
+                        service.unit
+                    )));
+                }
+                // A unit not loaded, as after a reboot without linger, is
+                // none. One still running surfaces as the port taken below,
+                // or, on another address, as no bridge serving the new one.
+                ServiceManager::Systemd | ServiceManager::Launchd => {
+                    tracing::warn!(error = %format!("{error:#}"), "could not stop the old service");
+                }
+            }
+        }
     }
     if let Err(error) = std::net::TcpListener::bind(listen) {
-        if replaced {
+        if replaced.is_some() {
             let _ = service.start();
         }
         return Err(InstallFailed::PortTaken(listen, error));
@@ -508,6 +545,83 @@ pub(super) fn install(
         .install(text)
         .with_context(|| format!("could not install {}", service.definition.display()))
         .map_err(InstallFailed::NotStarted)
+}
+
+/// Stops `service`, and the bridge its manager's stop leaves running where
+/// `installed`, the definition setup wrote, has it listen: Task Scheduler
+/// ends only the process the task started, not a bridge that took over
+/// from it after an update or runs under its `cmd`. Elsewhere the
+/// manager's stop ends it. Tries both, and fails with what failed.
+fn stop_bridge(service: &ServiceFiles, installed: Option<&str>) -> anyhow::Result<()> {
+    let stopped = service
+        .stop()
+        .with_context(|| format!("could not stop {}", service.unit));
+    let ended = match (service.manager, installed) {
+        (ServiceManager::Systemd | ServiceManager::Launchd, _) | (_, None) => Ok(()),
+        (ServiceManager::TaskScheduler, Some(installed)) => end_left_running(installed),
+    };
+    match (stopped, ended) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(error), Err(ended)) => Err(anyhow::anyhow!("{error:#}; {ended:#}")),
+    }
+}
+
+/// Ends each bridge of this rho home recorded as serving where `installed`
+/// has it listen, if it runs a bridge's executable: `rho`, or the copy a
+/// bridge of a Scoop install runs. A recorded pid the OS gave to another
+/// program since is left alone, as is this process.
+fn end_left_running(installed: &str) -> anyhow::Result<()> {
+    let Some(PairWith { listen, .. }) = PairWith::read(installed)? else {
+        return Ok(());
+    };
+    let paths = crate::daemon::DaemonPaths::of_this_process()?;
+    let Some(running) = bridge_store::running_on(&paths.home)? else {
+        return Ok(());
+    };
+    let copies = paths.bridge_copies_dir();
+    let runs_bridge = |image: &Path| {
+        image
+            .file_stem()
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("rho"))
+            || crate::update::is_copy(image, &copies)
+    };
+    // Never this process: a daemon sets the bridge up for `rho/mesh/listen`.
+    let failed: Vec<String> = running
+        .listeners_on(listen)
+        .filter(|pid| *pid != std::process::id())
+        .filter_map(|pid| {
+            crate::daemon::end_process(pid, &runs_bridge)
+                .err()
+                .map(|error| format!("pid {pid}: {error}"))
+        })
+        .collect();
+    if !failed.is_empty() {
+        anyhow::bail!(
+            "could not end the bridge on {listen}: {}",
+            failed.join("; ")
+        );
+    }
+    Ok(())
+}
+
+/// Stops `service`, saved for `rho uninstall` to remove, and the bridge
+/// its manager's stop leaves running ([`stop_bridge`]). The manager stops
+/// it even when its definition can't be read; only ending a bridge Task
+/// Scheduler left running needs it.
+pub(crate) fn stop_for_uninstall(service: &ServiceFiles) -> anyhow::Result<()> {
+    let installed = Installed::of(service);
+    let by_setup = match &installed {
+        Ok(Installed::BySetup(text)) => Some(text.as_str()),
+        Ok(Installed::Absent | Installed::ByHand) | Err(_) => None,
+    };
+    stop_bridge(service, by_setup)?;
+    match service.manager {
+        ServiceManager::Systemd | ServiceManager::Launchd => Ok(()),
+        ServiceManager::TaskScheduler => installed
+            .map(drop)
+            .context("stopped the task, but a bridge it left running may still run"),
+    }
 }
 
 /// `rho daemon bridge remove`: stops and deletes the bridge's service and
@@ -521,14 +635,14 @@ pub(crate) fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
                 "left {}: it was saved by hand, not by setup",
                 service.definition.display()
             );
-            false
+            None
         }
-        Installed::BySetup(_) => true,
-        Installed::Absent => false,
+        Installed::BySetup(installed) => Some(installed),
+        Installed::Absent => None,
     };
-    if installed {
-        if let Err(error) = service.stop() {
-            eprintln!("could not stop {}: {error}", service.unit);
+    if let Some(installed) = &installed {
+        if let Err(error) = stop_bridge(&service, Some(installed)) {
+            eprintln!("{error:#}; stop it yourself");
         }
         service.delete()?;
         if let Err(error) = service.forget() {
@@ -551,7 +665,7 @@ pub(crate) fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     if revoked {
         println!("revoked daemon token {token:?}");
     }
-    if !installed && !revoked {
+    if installed.is_none() && !revoked {
         println!("no bridge service or daemon token {token:?} to remove");
     }
     // Other devices' tokens are left: a bridge run by hand may use them.

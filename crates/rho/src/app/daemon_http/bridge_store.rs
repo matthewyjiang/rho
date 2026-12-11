@@ -90,13 +90,26 @@ impl Recorded {
         self.pids().any(process_runs)
     }
 
-    /// The pid of a bridge that runs and listens on `address`.
+    /// The pid of a bridge that runs and listens on `address`, or of an
+    /// earlier rho's, which said nothing of where it listens.
     pub(super) fn serving(&self, address: SocketAddr) -> Option<u32> {
+        self.listening_on(address)
+            .or_else(|| self.earlier.filter(|pid| process_runs(*pid)))
+    }
+
+    /// The pid of a bridge that runs and said it listens on `address`.
+    pub(super) fn listening_on(&self, address: SocketAddr) -> Option<u32> {
+        self.listeners_on(address).next()
+    }
+
+    /// The pids of every bridge that runs and said it listens on `address`:
+    /// one a stale record names, whose pid the OS gave to another process,
+    /// as well as the bridge that serves there.
+    pub(super) fn listeners_on(&self, address: SocketAddr) -> impl Iterator<Item = u32> + '_ {
         self.listening
             .iter()
-            .find(|listener| listener.address == address && process_runs(listener.pid))
+            .filter(move |listener| listener.address == address && process_runs(listener.pid))
             .map(|listener| listener.pid)
-            .or_else(|| self.earlier.filter(|pid| process_runs(*pid)))
     }
 
     /// Where a bridge that runs listens for other machines: the address off
@@ -104,7 +117,7 @@ impl Recorded {
     /// bridge on loopback serves this machine alone, and an earlier rho's
     /// said nowhere. Only where setup has no service manager does a bridge
     /// count by its record alone ([`super::by_hand`]).
-    #[cfg(any(not(any(target_os = "linux", target_os = "macos")), test))]
+    #[cfg(any(not(any(target_os = "linux", target_os = "macos", windows)), test))]
     pub(super) fn reachable(&self) -> Option<SocketAddr> {
         self.listening
             .iter()

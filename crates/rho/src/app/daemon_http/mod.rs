@@ -39,12 +39,10 @@ pub(super) mod redeem;
 mod refusals;
 mod self_check;
 mod server;
-#[cfg(unix)]
 pub(super) mod setup;
-#[cfg(unix)]
 mod setup_overlay;
-#[cfg(unix)]
 mod setup_service;
+mod setup_task;
 #[cfg(test)]
 mod test_store;
 mod tokens;

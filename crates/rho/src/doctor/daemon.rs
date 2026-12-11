@@ -82,6 +82,9 @@ pub(crate) enum InstalledService {
     Systemd { unit: &'static str, enabled: bool },
     /// A LaunchAgent plist. Only `launchctl` knows whether it is loaded.
     Launchd { label: &'static str },
+    /// The definition of a scheduled task setup registered. Only Task
+    /// Scheduler knows whether it is registered and runs.
+    Task { name: &'static str },
 }
 
 /// Whether the services `docs/daemon.md` documents are installed. The daemon
@@ -247,6 +250,7 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                         enabled: false,
                     } => format!("{unit} installed, not enabled"),
                     InstalledService::Launchd { label } => format!("{label} installed"),
+                    InstalledService::Task { name } => format!("scheduled task {name} installed"),
                 })
                 .collect();
             let disabled: Vec<&str> = services
@@ -257,7 +261,8 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                         enabled: false,
                     } => Some(*unit),
                     InstalledService::Systemd { enabled: true, .. }
-                    | InstalledService::Launchd { .. } => None,
+                    | InstalledService::Launchd { .. }
+                    | InstalledService::Task { .. } => None,
                 })
                 .collect();
             if !disabled.is_empty() {
@@ -280,6 +285,10 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                     }
                     InstalledService::Launchd { label } => format!(
                         "launchd loads it at login; `launchctl print gui/$(id -u)/{label}` shows whether it is loaded now"
+                    ),
+                    InstalledService::Task { name } => format!(
+                        "Task Scheduler starts it at login; `schtasks /query /tn {}{name}` shows whether it runs now",
+                        crate::daemon::TASK_FOLDER
                     ),
                 })
                 .collect();

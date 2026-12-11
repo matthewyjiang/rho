@@ -3,13 +3,19 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 
 use super::{launchd_program, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
+use crate::app::daemon_http::setup_task::scheduled_task;
 use crate::daemon::{ServiceFiles, ServiceManager};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
     ServiceFiles::daemon_http(manager, Path::new("/nonexistent"), None)
 }
 
-fn spec(program: &str, environment: &[(&str, &str)]) -> ServiceSpec {
+/// The bridge's service running `program` with `environment`, on a
+/// NetBird address, as every service file test renders it.
+pub(in crate::app::daemon_http) fn spec(
+    program: &str,
+    environment: &[(&str, &str)],
+) -> ServiceSpec {
     ServiceSpec {
         program: PathBuf::from(program),
         args: [
@@ -89,6 +95,8 @@ WantedBy=default.target
 // characters escaped, and the program it runs reads back unescaped, as the
 // firewall check needs it.
 // Owner: bridge service file (pure).
+// Unix: the log's path joins the home with `/`.
+#[cfg(unix)]
 #[test]
 fn the_launchd_agent_escapes_xml() {
     let program = "/Applications/R&D <\"rho's\">/rho";
@@ -158,8 +166,18 @@ fn the_service_file_records_where_clients_pair() {
         pair_with: pair_with.clone(),
         ..spec("/usr/bin/rho", &[])
     };
-    for manager in [ServiceManager::Systemd, ServiceManager::Launchd] {
-        let text = render(&service(manager), &spec, Path::new("/home/me")).expect("a file");
+    let files = [ServiceManager::Systemd, ServiceManager::Launchd].map(|manager| {
+        (
+            manager,
+            render(&service(manager), &spec, Path::new("/home/me")),
+        )
+    });
+    let task = (
+        ServiceManager::TaskScheduler,
+        scheduled_task(&spec, "S-1-5-21-1-2-3-1001"),
+    );
+    for (manager, text) in files.into_iter().chain([task]) {
+        let text = text.expect("a file");
         let comments_hold_no_double_dash = text.split("<!--").skip(1).all(|rest| {
             !rest
                 .split_once("-->")

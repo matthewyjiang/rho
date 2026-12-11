@@ -1,7 +1,10 @@
 //! The service file `rho daemon bridge setup` writes to keep
 //! `rho daemon serve --http` running across logouts and reboots: a systemd
 //! user unit on Linux, a launchd agent on macOS, as `docs/daemon.md` shows
-//! them. Pure: `daemon::ServiceFiles` installs it.
+//! them, or on Windows the definition of a scheduled task that starts it
+//! at this user's login and, every minute, again when it stopped
+//! (`docs/bridge.md`; its definition is `setup_task`'s). Pure but for the
+//! task's user: `daemon::ServiceFiles` installs it.
 
 use std::{
     fmt::Write as _,
@@ -13,11 +16,12 @@ use anyhow::Context as _;
 use rho_protocol::BridgeUrl;
 use serde::{Deserialize, Serialize};
 
-use crate::daemon::{xml_escape, ServiceFiles, ServiceManager};
+use super::setup_task;
+use crate::daemon::{xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
 
 /// What every file setup writes says first, so setup and remove tell it
 /// from a service saved by hand, which they leave alone.
-const WRITTEN_BY_SETUP: &str =
+pub(super) const WRITTEN_BY_SETUP: &str =
     "Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.";
 
 /// What is saved under the bridge's service name.
@@ -34,7 +38,7 @@ impl Installed {
     /// What is saved at `service`'s definition. A file that cannot be read
     /// is an error, not an absent one.
     pub(super) fn of(service: &ServiceFiles) -> anyhow::Result<Self> {
-        match std::fs::read_to_string(&service.definition) {
+        match service.read() {
             Ok(text) if text.contains(WRITTEN_BY_SETUP) => Ok(Self::BySetup(text)),
             Ok(_) => Ok(Self::ByHand),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::Absent),
@@ -117,7 +121,7 @@ struct PairWithRecord {
 impl PairWith {
     /// The comment's text: JSON with every `-` escaped, so an XML comment,
     /// which may not hold `--`, can carry any address.
-    fn record(&self) -> String {
+    pub(super) fn record(&self) -> String {
         let record = PairWithRecord {
             url: self.url.to_string(),
             listen: self.listen,
@@ -170,6 +174,11 @@ pub(super) fn render(
     match service.manager {
         ServiceManager::Systemd => systemd_unit(spec),
         ServiceManager::Launchd => launchd_plist(service.unit, spec, &launchd_log(home)),
+        ServiceManager::TaskScheduler => setup_task::scheduled_task(
+            spec,
+            &crate::daemon::current_user_sid()
+                .context("could not find this user's SID for the task")?,
+        ),
     }
 }
 
@@ -178,6 +187,11 @@ pub(super) fn log_location(service: &ServiceFiles, home: &Path) -> String {
     match service.manager {
         ServiceManager::Systemd => format!("`journalctl --user -u {}`", service.unit),
         ServiceManager::Launchd => launchd_log(home).display().to_string(),
+        // conhost --headless shows the bridge's output nowhere.
+        ServiceManager::TaskScheduler => format!(
+            "the task's last result, `schtasks /query /tn {TASK_FOLDER}{} /v /fo list`, and for the bridge's own errors run its command in a terminal",
+            service.unit
+        ),
     }
 }
 
@@ -187,6 +201,9 @@ pub(super) fn start_command(service: &ServiceFiles) -> String {
     match service.manager {
         ServiceManager::Systemd => format!("`systemctl --user start {}`", service.unit),
         ServiceManager::Launchd => format!("`launchctl kickstart gui/$UID/{}`", service.unit),
+        ServiceManager::TaskScheduler => {
+            format!("`schtasks /run /tn {TASK_FOLDER}{}`", service.unit)
+        }
     }
 }
 
@@ -206,6 +223,11 @@ pub(super) fn restart_command(service: &ServiceFiles) -> String {
     match service.manager {
         ServiceManager::Systemd => format!("`systemctl --user restart {}`", service.unit),
         ServiceManager::Launchd => format!("`launchctl kickstart -k gui/$UID/{}`", service.unit),
+        // Ending the task leaves a bridge that took over from it running.
+        ServiceManager::TaskScheduler => format!(
+            "`taskkill /f /pid <its pid>` and then `schtasks /run /tn {TASK_FOLDER}{}`",
+            service.unit
+        ),
     }
 }
 
@@ -321,7 +343,7 @@ fn launchd_plist(label: &str, spec: &ServiceSpec, log: &Path) -> anyhow::Result<
     Ok(plist)
 }
 
-fn utf8(path: &Path) -> anyhow::Result<&str> {
+pub(super) fn utf8(path: &Path) -> anyhow::Result<&str> {
     path.to_str().with_context(|| {
         format!(
             "{} is not UTF-8, which a service file cannot hold",
@@ -332,4 +354,4 @@ fn utf8(path: &Path) -> anyhow::Result<&str> {
 
 #[cfg(test)]
 #[path = "setup_service_tests.rs"]
-mod tests;
+pub(super) mod tests;

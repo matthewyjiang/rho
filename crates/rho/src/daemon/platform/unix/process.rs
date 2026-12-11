@@ -163,3 +163,13 @@ pub(crate) fn stderr_is_journal_stream(stream: &OsStr) -> bool {
         .and_then(|fd| std::fs::File::from(fd).metadata())
         .is_ok_and(|stderr| stderr.dev() == device && stderr.ino() == inode)
 }
+
+/// Ending a process by the executable it runs, which only Windows needs:
+/// there stopping the bridge's task leaves running a bridge that took over
+/// from it, where here stopping its service ends it.
+pub(crate) fn end_process(_pid: u32, _ends: &dyn Fn(&std::path::Path) -> bool) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "ending a process by its executable runs only on Windows",
+    ))
+}

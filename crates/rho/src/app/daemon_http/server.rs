@@ -6,7 +6,8 @@
 //! with this one ([`super::peer`]).
 
 use std::{
-    convert::Infallible, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration,
+    convert::Infallible, future::Future, net::SocketAddr, path::Path, pin::Pin, sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Context;
@@ -347,10 +348,42 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
     }
 }
 
+/// Listens on `address`, unless a bridge on this rho home, its record in
+/// `state_dir` says, already serves there reading its tokens from
+/// `backend`, as this one would: the bridge this one would be, as the
+/// bridge's scheduled task starts one every minute its last one stopped,
+/// or a person starts a second. `None` then, said on stderr. One on another
+/// store is not, and this one fails, as it would to record itself beside
+/// it.
+async fn bind_unless_served(
+    address: SocketAddr,
+    backend: rho_providers::credentials::CredentialStoreBackend,
+    state_dir: &Path,
+) -> anyhow::Result<Option<TcpListener>> {
+    let error = match TcpListener::bind(address).await {
+        Ok(listener) => return Ok(Some(listener)),
+        Err(error) => error,
+    };
+    if error.kind() == std::io::ErrorKind::AddrInUse {
+        if let Some(pid) = bridge_store::recorded(state_dir)?
+            .filter(|recorded| recorded.backend == backend)
+            .and_then(|recorded| recorded.listening_on(address))
+        {
+            eprintln!(
+                "rho daemon serve: a bridge on this rho home (pid {pid}) already serves {address}; exiting"
+            );
+            return Ok(None);
+        }
+    }
+    Err(error).with_context(|| format!("could not listen on {address}"))
+}
+
 /// Binds `options.address` (or adopts `options.inherited_listener`) and serves
 /// `rho-protocol` over WebSocket (`GET /ws`), and pairing codes' redeems
 /// (`POST /pair`), until `shutdown` resolves or the
-/// executable is replaced and upgraded in place.
+/// executable is replaced and upgraded in place. Returns at once, as
+/// success, when a bridge on this rho home that reads the same credential
+/// store already serves there.
 pub(crate) async fn serve_http(
     options: HttpOptions,
     environment: ClientEnvironment,
@@ -376,16 +409,21 @@ pub(crate) async fn serve_http(
         .iter()
         .map(|origin| AllowedOrigin::parse(origin))
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let listener = match options.inherited_listener {
-        Some(socket) => adopted_listener(socket, options.address)?,
-        None => TcpListener::bind(options.address)
-            .await
-            .with_context(|| format!("could not listen on {}", options.address))?,
-    };
-    let local = listener.local_addr()?;
     let state_dir = crate::daemon::DaemonPaths::of_this_process()
         .context("could not find the rho home's daemon state")?
         .state_dir;
+    let listener = match options.inherited_listener {
+        Some(socket) => adopted_listener(socket, options.address)?,
+        None => {
+            let Some(listener) =
+                bind_unless_served(options.address, options.recording.backend, &state_dir).await?
+            else {
+                return Ok(());
+            };
+            listener
+        }
+    };
+    let local = listener.local_addr()?;
     // Before the first connection, so the daemon never pairs or revokes a
     // device in another store, and once listening, so the record says where
     // a bridge that runs serves. A bridge that fails to listen records

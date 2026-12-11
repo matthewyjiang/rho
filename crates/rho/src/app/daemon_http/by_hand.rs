@@ -1,6 +1,6 @@
 //! A bridge a person started by hand (`docs/bridge.md`, By hand), the only
 //! bridge there is where `rho daemon bridge setup` has no service manager
-//! to set one up, as on Windows: where other machines reach it, as it
+//! to set one up, as on the BSDs: where other machines reach it, as it
 //! recorded itself ([`super::bridge_store`]), and what a person runs to
 //! start one.
 
@@ -15,7 +15,7 @@ pub(crate) fn guidance(this: &str) -> String {
 /// Where other machines reach the running bridge on `rho_home`, as
 /// [`super::bridge_store::Recorded::reachable`] says; `None` while no
 /// running bridge recorded an address they reach.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(super) fn reachable(
     rho_home: &std::path::Path,
 ) -> anyhow::Result<Option<std::net::SocketAddr>> {

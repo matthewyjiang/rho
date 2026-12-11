@@ -121,65 +121,19 @@ pub(super) fn powershell_args(script: &Path, step: &[&str]) -> Vec<std::ffi::OsS
 /// processes cannot be listed, which leaves the folder's state unknown.
 #[cfg(windows)]
 fn processes_under(dir: &Path) -> Result<Vec<(u32, PathBuf)>, String> {
-    use std::os::windows::ffi::OsStringExt as _;
-
     use windows_sys::Win32::{
         Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
-        System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-                TH32CS_SNAPPROCESS,
-            },
-            Threading::{
-                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-                PROCESS_QUERY_LIMITED_INFORMATION,
-            },
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
         },
     };
-
-    // The longest path Windows names, an extended-length one, in UTF-16
-    // units with its terminator (Naming Files, Paths, and Namespaces).
-    const IMAGE_NAME_MAX_UNITS: usize = 32_768;
 
     let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned());
     let prefix = format!(
         "{}/",
         normalized_scoop_path(&canonical.to_string_lossy()).trim_end_matches('/')
     );
-    let image = |pid: u32| -> Option<PathBuf> {
-        // SAFETY: the call takes no pointers.
-        let process = unsafe {
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION,
-                /*bInheritHandle*/ 0,
-                pid,
-            )
-        };
-        if process.is_null() {
-            // Gone, or another user's, which Scoop's own check cannot
-            // see either.
-            return None;
-        }
-        let mut name = vec![0_u16; IMAGE_NAME_MAX_UNITS];
-        let mut length = u32::try_from(name.len()).unwrap_or(u32::MAX);
-        // SAFETY: `name` holds `length` u16s, which the call fills and
-        // shortens `length` to; `process` is open and closed once, after.
-        let named = unsafe {
-            let named = QueryFullProcessImageNameW(
-                process,
-                PROCESS_NAME_WIN32,
-                name.as_mut_ptr(),
-                &mut length,
-            );
-            CloseHandle(process);
-            named
-        };
-        (named != 0).then(|| {
-            name.truncate(length as usize);
-            PathBuf::from(std::ffi::OsString::from_wide(&name))
-        })
-    };
-
     // SAFETY: the call takes no pointers.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
@@ -198,7 +152,9 @@ fn processes_under(dir: &Path) -> Result<Vec<(u32, PathBuf)>, String> {
     // as the calls require; `snapshot` is open and closed once, after.
     let mut more = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
     while more {
-        if let Some(path) = image(entry.th32ProcessID) {
+        // None for one gone, or another user's, which Scoop's own check
+        // cannot see either.
+        if let Some(path) = crate::daemon::process_image(entry.th32ProcessID) {
             if normalized_scoop_path(&path.to_string_lossy()).starts_with(&prefix) {
                 found.push((entry.th32ProcessID, path));
             }

@@ -1,6 +1,7 @@
 //! The daemon on Windows: a named pipe only the current user can open, a
-//! second pipe as its stop channel, and a restart that stops this process
-//! and starts another, which waits for this one to exit (#1665, #1778).
+//! second pipe as its stop channel, a restart that stops this process and
+//! starts another, which waits for this one to exit (#1665, #1778), and
+//! the bridge's scheduled task (`service`).
 //!
 //! The daemon's files live in the rho home, under the user's profile, and
 //! are private by the profile's access control list: nothing here narrows
@@ -30,13 +31,16 @@ pub(crate) use files::{
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
-pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{
-    login_session, session_of_new_daemon, stderr_is_journal_stream, StopRequests,
+    end_process, login_session, process_image, session_of_new_daemon, stderr_is_journal_stream,
+    StopRequests,
 };
+pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use restart::wait_for_exit;
 pub(in crate::daemon) use restart::{relaunch, take_handoff};
-pub(in crate::daemon) use service::stop_service;
+pub(crate) use security::current_user_sid;
+pub(crate) use service::keep_user_services_running;
+pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
 
 #[cfg(test)]
 pub(crate) mod test_support;

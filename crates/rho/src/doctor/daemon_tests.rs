@@ -140,6 +140,12 @@ fn row_severity_follows_what_was_observed() {
             Ok,
         ),
         (
+            service_check(&DaemonService::Installed(vec![InstalledService::Task {
+                name: crate::daemon::DAEMON_HTTP_TASK,
+            }])),
+            Ok,
+        ),
+        (
             service_check(&DaemonService::Unknown("no home".into())),
             Warn,
         ),

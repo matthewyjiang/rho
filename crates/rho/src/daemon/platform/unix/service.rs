@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::daemon::service::ServiceManager;
+use crate::daemon::service::{Registration, ServiceManager};
 
 /// How long a stop waits for launchd to finish tearing down an agent that
 /// `launchctl bootout` already returned for.
@@ -36,7 +36,22 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
             let target = format!("{}/{unit}", launchd_domain());
             bootout(&target, &|args| run_manager_command("launchctl", args))
         }
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
     }
+}
+
+/// The user a scheduled task runs as, which only Windows has.
+pub(crate) fn current_user_sid() -> io::Result<String> {
+    Err(no_task_scheduler())
+}
+
+/// Why a scheduled task's definition, brought from a Windows machine, has
+/// nothing here to run it.
+fn no_task_scheduler() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Task Scheduler runs only on Windows",
+    )
 }
 
 /// Has launchd stop and unload the agent `target` (`<domain>/<label>`),
@@ -93,15 +108,18 @@ pub(in crate::daemon) fn reload_services(manager: ServiceManager) -> io::Result<
         ServiceManager::Systemd => run_manager_command("systemctl", &["--user", "daemon-reload"]),
         // launchd reads an agent's file as `start_service` loads it.
         ServiceManager::Launchd => Ok(()),
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
     }
 }
 
 /// Starts the saved service `unit`, defined in `definition`, now and at
-/// every login, unless it runs already.
+/// every login, unless it runs already. systemd and launchd read a
+/// definition however recently written, once reloaded or loaded.
 pub(in crate::daemon) fn start_service(
     manager: ServiceManager,
     unit: &str,
     definition: &Path,
+    _registration: Registration,
 ) -> io::Result<()> {
     match manager {
         ServiceManager::Systemd => {
@@ -122,6 +140,7 @@ pub(in crate::daemon) fn start_service(
             })?;
             run_manager_command("launchctl", &["bootstrap", &launchd_domain(), definition])
         }
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
     }
 }
 

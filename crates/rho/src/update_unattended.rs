@@ -357,9 +357,34 @@ impl Probe for Login {
     }
 }
 
+/// The rho Scoop runs, when `executable` is a copy a daemon or a bridge of
+/// a Scoop install runs ([`is_copy`]), which no update replaces; `None`
+/// for any other executable. Fails when Scoop's folder, or its rho, is not
+/// where this process looks.
+pub(crate) fn scoop_rho_of_copy(executable: &Path) -> anyhow::Result<Option<PathBuf>> {
+    let paths = DaemonPaths::of_this_process()?;
+    if ![paths.copies_dir(), paths.bridge_copies_dir()]
+        .iter()
+        .any(|copies| is_copy(executable, copies))
+    {
+        return Ok(None);
+    }
+    let probe = crate::installation::ThisProcess;
+    scoop_root(installed_scoop_scope(&probe), &probe)
+        .map(|root| scoop::current_rho(&root))
+        .filter(|rho| rho.exists())
+        .map(Some)
+        .with_context(|| {
+            format!(
+                "{} is a copy of a Scoop install's rho, and Scoop's own rho could not be found; run rho from a terminal instead",
+                executable.display()
+            )
+        })
+}
+
 /// Whether `executable` is one of the copies in `copies`, the directory
-/// a daemon runs copies of rho from (`daemon::RunFrom::Copy`).
-fn is_copy(executable: &Path, copies: &Path) -> bool {
+/// a daemon or a bridge runs copies of rho from (`daemon::RunFrom::Copy`).
+pub(crate) fn is_copy(executable: &Path, copies: &Path) -> bool {
     let dir = |path: &Path| std::fs::canonicalize(path).ok();
     let copies = dir(copies);
     copies.is_some() && executable.parent().and_then(dir) == copies
