@@ -114,12 +114,10 @@ enum Ports {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Remote {
     Any,
-    /// Only these; keywords other than `LocalSubnet`, such as `Internet`,
-    /// are left out.
-    Only {
-        local_subnet: bool,
-        ranges: Vec<RangeInclusive<IpAddr>>,
-    },
+    /// Only these; a keyword such as `LocalSubnet` or `Internet` is left
+    /// out: which machines an adapter's subnet holds on an overlay, or a
+    /// routed network, is not known.
+    Only(Vec<RangeInclusive<IpAddr>>),
 }
 
 /// An enabled inbound rule.
@@ -151,6 +149,10 @@ struct Network {
 /// [`read::READ_SCRIPT`] read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Firewall {
+    /// Group Policy overrides the local rules this reads, or ignores local
+    /// inbound ones, so neither they nor the rule the warning prints are
+    /// what applies.
+    managed_by_policy: bool,
     /// The profiles it is on for; it lets everything through the others.
     on: Vec<OnProfile>,
     rules: Vec<Rule>,
@@ -170,27 +172,14 @@ impl Ports {
 
 impl Remote {
     /// Whether it lets in the machines on this machine's network at `own`:
-    /// any address, a range holding `own`, as an overlay's machines share
-    /// its range, or, off the overlay, the local subnet. Whether an
-    /// overlay's adapter's subnet holds its machines is not known, so the
-    /// printed rule names the overlay's range, and only that counts there.
+    /// any address, or a range holding `own`, as an overlay's or a LAN's
+    /// machines share its range.
     fn covers_network_of(&self, own: IpAddr) -> bool {
         match self {
             Self::Any => true,
-            Self::Only {
-                local_subnet,
-                ranges,
-            } => {
-                ranges.iter().any(|range| range.contains(&own))
-                    || (*local_subnet && !on_overlay(own))
-            }
+            Self::Only(ranges) => ranges.iter().any(|range| range.contains(&own)),
         }
     }
-}
-
-/// Whether `ip` is in the Tailscale and NetBird range.
-fn on_overlay(ip: IpAddr) -> bool {
-    matches!(ip, IpAddr::V4(ip) if is_shared_address(ip))
 }
 
 impl Rule {
@@ -205,19 +194,26 @@ impl Rule {
 }
 
 /// Whether `program` is a rho, as the removal command in [`warning`]
-/// matches it with PowerShell's `-like`, case-insensitively: `*\rho.exe`,
-/// or `*\rho-*-*.exe`, the copy an update or Scoop runs the bridge from
-/// (`daemon::executable_copy`).
+/// matches it, case-insensitively: a file named `rho.exe`, or
+/// `rho-<length>-<modified time>.exe`, the copy an update or Scoop runs the
+/// bridge from (`daemon::executable_copy`), whose time may be negative.
 fn names_rho(program: &Path) -> bool {
     let program = program.to_string_lossy().to_lowercase();
-    let Some(stem) = program.strip_suffix(".exe") else {
+    let Some(copy) = program
+        .rsplit_once('\\')
+        .and_then(|(_, name)| name.strip_suffix(".exe"))
+        .and_then(|stem| stem.strip_prefix("rho"))
+    else {
         return false;
     };
-    // The first `\rho-` leaves the most after it for `*-*`.
-    stem.ends_with("\\rho")
-        || stem
-            .find("\\rho-")
-            .is_some_and(|start| stem[start + "\\rho-".len()..].contains('-'))
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    copy.is_empty()
+        || copy
+            .strip_prefix('-')
+            .and_then(|copy| copy.split_once('-'))
+            .is_some_and(|(length, time)| {
+                digits(length) && digits(time.strip_prefix('-').unwrap_or(time))
+            })
 }
 
 /// What keeps other machines from the bridge, by profile, in the order
@@ -338,15 +334,23 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
 
 /// The command that removes every inbound block rule whose program is a
 /// rho, as [`names_rho`] follows it.
-const REMOVE_RHO_BLOCK_RULES: &str = "Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\\rho.exe' -or $_.Program -like '*\\rho-*-*.exe' } | Get-NetFirewallRule | Where-Object { $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule";
+const REMOVE_RHO_BLOCK_RULES: &str = r"Get-NetFirewallApplicationFilter | Where-Object Program -match '\\rho(-\d+--?\d+)?\.exe$' | Get-NetFirewallRule | Where-Object { $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule";
 
-/// The remote addresses the printed rule allows: the Tailscale and NetBird
-/// range for a bridge on it, otherwise the local subnet.
+/// The remote addresses the printed rule allows: the private range the
+/// bridge's address is in, which holds its network's machines, as the
+/// Tailscale and NetBird range does theirs.
 fn remote_to_allow(listen: IpAddr) -> &'static str {
-    if on_overlay(listen) {
-        "100.64.0.0/10"
-    } else {
-        "LocalSubnet"
+    match listen.to_canonical() {
+        IpAddr::V4(ip) if is_shared_address(ip) => "100.64.0.0/10",
+        IpAddr::V4(ip) => match ip.octets() {
+            [10, ..] => "10.0.0.0/8",
+            [172, second, ..] if second & 0xf0 == 16 => "172.16.0.0/12",
+            [192, 168, ..] => "192.168.0.0/16",
+            // Setup binds no address outside these but loopback, which
+            // is never checked.
+            _ => "LocalSubnet",
+        },
+        IpAddr::V6(_) => "fc00::/7",
     }
 }
 
@@ -395,6 +399,7 @@ mod probe {
         listen: SocketAddr,
         bridge_pid: Option<u32>,
     ) -> Option<String> {
+        // `verdict` lets loopback in too; this spares starting PowerShell.
         if listen.ip().is_loopback() {
             return None;
         }
@@ -405,6 +410,10 @@ mod probe {
                 return None;
             }
         };
+        if firewall.managed_by_policy {
+            tracing::debug!("Group Policy keeps local Windows Firewall rules from applying; not checking the bridge");
+            return None;
+        }
         warning(&verdict(&firewall, listen), listen)
     }
 
@@ -443,7 +452,7 @@ mod probe {
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         );
-        parse(&String::from_utf8_lossy(&output.stdout)).context("unrecognized firewall state")
+        parse(&String::from_utf8_lossy(&output.stdout))
     }
 }
 

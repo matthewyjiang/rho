@@ -8,6 +8,7 @@ use std::{
     path::PathBuf,
 };
 
+use anyhow::Context as _;
 use serde::Deserialize;
 
 use super::{Action, Firewall, Network, OnProfile, Ports, Profile, Remote, Rule};
@@ -17,10 +18,12 @@ use super::{Action, Firewall, Network, OnProfile, Ports, Profile, Remote, Rule};
 /// Private, Public, the networks this machine is on with their addresses,
 /// the path of the process `$bridgePid` names, and every enabled inbound
 /// rule.
-// Only `script` runs it, on Windows; the docs and tests elsewhere name it.
+// Only `script`, which is Windows-only, uses it, but doc links elsewhere
+// name it on every OS.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) const READ_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $policy = New-Object -ComObject HNetCfg.FwPolicy2
 $profiles = foreach ($type in 1, 2, 4) {
@@ -59,24 +62,20 @@ pub(super) fn script(bridge_pid: Option<u32>) -> String {
     format!("$bridgePid = {}\n{READ_SCRIPT}", bridge_pid.unwrap_or(0))
 }
 
-/// The firewall [`READ_SCRIPT`] printed; none when what it printed is not
-/// what was measured, and none when Group Policy keeps the local rules this
-/// reads, and the rule the warning prints, from applying.
-pub(super) fn parse(output: &str) -> Option<Firewall> {
-    let reading: Reading = serde_json::from_str(output.trim()).ok()?;
-    // `FW_MODIFY_STATE_OK`; Group Policy overriding local rules, or
-    // ignoring local inbound ones, is anything else.
-    if reading.modify_state != 0 {
-        return None;
-    }
+/// The firewall [`READ_SCRIPT`] printed; an error when what it printed is
+/// not what was measured.
+pub(super) fn parse(output: &str) -> anyhow::Result<Firewall> {
+    let reading: Reading =
+        serde_json::from_str(output.trim()).context("unrecognized firewall state")?;
     let mut on = Vec::new();
     for profile in reading.profiles {
         let blocks_unlisted = match profile.default_inbound {
             0 => true,
             1 => false,
-            _ => return None,
+            other => anyhow::bail!("unrecognized default inbound action {other}"),
         };
-        let kind = Profile::of_bit(profile.kind)?;
+        let kind = Profile::of_bit(profile.kind)
+            .with_context(|| format!("unrecognized profile {}", profile.kind))?;
         if profile.enabled {
             on.push(OnProfile {
                 profile: kind,
@@ -89,13 +88,13 @@ pub(super) fn parse(output: &str) -> Option<Firewall> {
         .networks
         .into_iter()
         .map(|network| {
-            Some(Network {
+            Ok(Network {
                 // `MSFT_NetConnectionProfile.NetworkCategory`.
                 profile: match network.category {
                     0 => Profile::Public,
                     1 => Profile::Private,
                     2 => Profile::Domain,
-                    _ => return None,
+                    other => anyhow::bail!("unrecognized network category {other}"),
                 },
                 // A link-local address with its zone, as `fe80::1%12`, never
                 // is the bridge's.
@@ -106,13 +105,16 @@ pub(super) fn parse(output: &str) -> Option<Firewall> {
                     .collect(),
             })
         })
-        .collect::<Option<_>>()?;
+        .collect::<anyhow::Result<_>>()?;
     let rules = reading
         .rules
         .into_iter()
         .map(ReadRule::parse)
-        .collect::<Option<_>>()?;
-    Some(Firewall {
+        .collect::<anyhow::Result<_>>()?;
+    Ok(Firewall {
+        // `FW_MODIFY_STATE_OK`; Group Policy overriding local rules, or
+        // ignoring local inbound ones, is anything else.
+        managed_by_policy: reading.modify_state != 0,
         on,
         rules,
         networks,
@@ -173,11 +175,11 @@ struct ReadRule {
 }
 
 impl ReadRule {
-    fn parse(self) -> Option<Rule> {
+    fn parse(self) -> anyhow::Result<Rule> {
         let action = match self.action {
             0 => Action::Block,
             1 => Action::Allow,
-            _ => return None,
+            other => anyhow::bail!("unrecognized rule action {other}"),
         };
         let set = |field: &Option<String>| field.as_deref().is_some_and(|value| !value.is_empty());
         let narrowed = set(&self.service)
@@ -195,7 +197,7 @@ impl ReadRule {
                 .interface_types
                 .as_deref()
                 .is_some_and(|types| types != "All");
-        Some(Rule {
+        Ok(Rule {
             action,
             profiles: self.profiles,
             tcp: matches!(self.protocol, TCP | ANY_PROTOCOL),
@@ -234,19 +236,12 @@ fn parse_remote(addresses: &str) -> Remote {
     if addresses.trim() == "*" {
         return Remote::Any;
     }
-    let mut local_subnet = false;
-    let mut ranges = Vec::new();
-    for entry in addresses.split(',').map(str::trim) {
-        if entry.eq_ignore_ascii_case("LocalSubnet") {
-            local_subnet = true;
-        } else if let Some(range) = address_range(entry) {
-            ranges.push(range);
-        }
-    }
-    Remote::Only {
-        local_subnet,
-        ranges,
-    }
+    Remote::Only(
+        addresses
+            .split(',')
+            .filter_map(|entry| address_range(entry.trim()))
+            .collect(),
+    )
 }
 
 /// The addresses one entry of a rule's remote addresses names; none for a

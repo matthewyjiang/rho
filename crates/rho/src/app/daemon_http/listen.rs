@@ -63,13 +63,19 @@ async fn firewall_warning() -> Option<String> {
     warning.await
 }
 
-/// The pid of the bridge serving on `listen`, as its record says.
+/// The pid of the bridge serving on `listen`, as its record says; none,
+/// with a debug log, when the record cannot be read.
 #[cfg(windows)]
 fn serving_pid(listen: std::net::SocketAddr) -> Option<u32> {
-    let rho_home = crate::daemon::DaemonPaths::of_this_process().ok()?.home;
-    super::bridge_store::running_on(&rho_home)
-        .ok()??
-        .serving(listen)
+    let recorded = crate::daemon::DaemonPaths::of_this_process()
+        .and_then(|paths| super::bridge_store::running_on(&paths.home));
+    match recorded {
+        Ok(recorded) => recorded?.serving(listen),
+        Err(error) => {
+            tracing::debug!(error = %format!("{error:#}"), "could not read the bridge's record for the firewall check");
+            None
+        }
+    }
 }
 
 /// The answer for the bridge that is `serving`, reached at `url`, as it
