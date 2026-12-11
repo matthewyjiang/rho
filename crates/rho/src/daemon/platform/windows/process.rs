@@ -5,14 +5,27 @@
 use std::{
     ffi::{OsStr, OsString},
     io,
-    os::windows::{io::AsRawHandle, process::CommandExt},
+    os::windows::{
+        ffi::OsStringExt as _,
+        io::{AsRawHandle, FromRawHandle as _, OwnedHandle},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 
 use tokio::signal::windows::{ctrl_break, ctrl_c, CtrlBreak, CtrlC};
 use windows_sys::Win32::{
-    Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT},
-    System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW},
+    Foundation::{
+        SetHandleInformation, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
+        WAIT_TIMEOUT,
+    },
+    System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    },
 };
 
 use super::pipe::{self, Opened, PipeServer};
@@ -200,4 +213,95 @@ impl StopRequests {
 /// Windows has no systemd journal, so stderr is never its stream.
 pub(crate) fn stderr_is_journal_stream(_stream: &OsStr) -> bool {
     false
+}
+
+/// The longest path Windows names, an extended-length one, in UTF-16 units
+/// with its terminator (Naming Files, Paths, and Namespaces).
+const IMAGE_NAME_MAX_UNITS: usize = 32_768;
+
+/// How long [`end_process`] waits for the process it ended to be gone.
+//
+// Tripwire, not measured (no Windows here): `TerminateProcess` only starts
+// the teardown, which takes as long as closing the process's handles.
+const END_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Opens process `pid` with `access`; `None` when no process has that pid.
+fn open_process(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> io::Result<Option<OwnedHandle>> {
+    // SAFETY: the call takes no pointers.
+    let process = unsafe {
+        OpenProcess(access, /*bInheritHandle*/ 0, pid)
+    };
+    if process.is_null() {
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    // SAFETY: `process` is the handle `OpenProcess` just returned, owned
+    // here alone and closed once, on drop.
+    Ok(Some(unsafe { OwnedHandle::from_raw_handle(process) }))
+}
+
+/// The executable `process` runs, by its full path.
+fn image(process: &OwnedHandle) -> io::Result<PathBuf> {
+    let mut name = vec![0_u16; IMAGE_NAME_MAX_UNITS];
+    let mut length = u32::try_from(name.len()).unwrap_or(u32::MAX);
+    // SAFETY: `name` holds `length` u16s, which the call fills and shortens
+    // `length` to; `process` is open with the right to ask.
+    let named = unsafe {
+        QueryFullProcessImageNameW(
+            process.as_raw_handle(),
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    if named == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    name.truncate(length as usize);
+    Ok(PathBuf::from(OsString::from_wide(&name)))
+}
+
+/// The executable process `pid` runs; `None` when it is gone, or another
+/// user's, which this user may not ask about.
+pub(crate) fn process_image(pid: u32) -> Option<PathBuf> {
+    image(&open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()??).ok()
+}
+
+/// Ends process `pid` when `ends` accepts the executable it runs, and waits
+/// until it is gone, so what it held, as a port, is free. Ends nothing when
+/// no process has that pid, or when the one that has it runs another
+/// executable, as a pid the OS gave to another program would. The process
+/// stays open from the check to the end, so its pid cannot pass on between.
+pub(crate) fn end_process(pid: u32, ends: &dyn Fn(&Path) -> bool) -> io::Result<()> {
+    let Some(process) = open_process(
+        pid,
+        PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+    )?
+    else {
+        return Ok(());
+    };
+    if !ends(&image(&process)?) {
+        return Ok(());
+    }
+    // SAFETY: `process` is open with the right to terminate it.
+    if unsafe { TerminateProcess(process.as_raw_handle(), 1) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let started = Instant::now();
+    // SAFETY: as above, with the right to wait for it.
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), END_TIMEOUT.as_millis() as u32) } {
+        WAIT_OBJECT_0 => Ok(()),
+        WAIT_TIMEOUT => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "pid {pid} still ran END_TIMEOUT ({END_TIMEOUT:?}; waited {:?}) after it was ended",
+                started.elapsed()
+            ),
+        )),
+        _ => Err(io::Error::last_os_error()),
+    }
 }

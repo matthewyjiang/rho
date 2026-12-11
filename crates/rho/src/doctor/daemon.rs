@@ -287,7 +287,8 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                         "launchd loads it at login; `launchctl print gui/$(id -u)/{label}` shows whether it is loaded now"
                     ),
                     InstalledService::Task { name } => format!(
-                        "Task Scheduler starts it at login; `schtasks /query /tn \\rho\\{name}` shows whether it runs now"
+                        "Task Scheduler starts it at login; `schtasks /query /tn {}{name}` shows whether it runs now",
+                        crate::daemon::TASK_FOLDER
                     ),
                 })
                 .collect();

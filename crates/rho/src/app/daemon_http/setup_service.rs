@@ -3,8 +3,8 @@
 //! user unit on Linux, a launchd agent on macOS, as `docs/daemon.md` shows
 //! them, or on Windows the definition of a scheduled task that starts it
 //! at this user's login and, every minute, again when it stopped
-//! (`docs/bridge.md`). Pure but for the task's user: `daemon::ServiceFiles`
-//! installs it.
+//! (`docs/bridge.md`; its definition is `setup_task`'s). Pure but for the
+//! task's user: `daemon::ServiceFiles` installs it.
 
 use std::{
     fmt::Write as _,
@@ -16,11 +16,12 @@ use anyhow::Context as _;
 use rho_protocol::BridgeUrl;
 use serde::{Deserialize, Serialize};
 
-use crate::daemon::{xml_escape, ServiceFiles, ServiceManager};
+use super::setup_task;
+use crate::daemon::{xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
 
 /// What every file setup writes says first, so setup and remove tell it
 /// from a service saved by hand, which they leave alone.
-const WRITTEN_BY_SETUP: &str =
+pub(super) const WRITTEN_BY_SETUP: &str =
     "Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.";
 
 /// What is saved under the bridge's service name.
@@ -120,7 +121,7 @@ struct PairWithRecord {
 impl PairWith {
     /// The comment's text: JSON with every `-` escaped, so an XML comment,
     /// which may not hold `--`, can carry any address.
-    fn record(&self) -> String {
+    pub(super) fn record(&self) -> String {
         let record = PairWithRecord {
             url: self.url.to_string(),
             listen: self.listen,
@@ -173,7 +174,11 @@ pub(super) fn render(
     match service.manager {
         ServiceManager::Systemd => systemd_unit(spec),
         ServiceManager::Launchd => launchd_plist(service.unit, spec, &launchd_log(home)),
-        ServiceManager::TaskScheduler => scheduled_task(spec, &task_user()?),
+        ServiceManager::TaskScheduler => setup_task::scheduled_task(
+            spec,
+            &crate::daemon::current_user_sid()
+                .context("could not find this user's SID for the task")?,
+        ),
     }
 }
 
@@ -184,7 +189,7 @@ pub(super) fn log_location(service: &ServiceFiles, home: &Path) -> String {
         ServiceManager::Launchd => launchd_log(home).display().to_string(),
         // conhost --headless shows the bridge's output nowhere.
         ServiceManager::TaskScheduler => format!(
-            "the task's last result, `schtasks /query /tn \\rho\\{} /v /fo list`, and for the bridge's own errors run its command in a terminal",
+            "the task's last result, `schtasks /query /tn {TASK_FOLDER}{} /v /fo list`, and for the bridge's own errors run its command in a terminal",
             service.unit
         ),
     }
@@ -196,7 +201,9 @@ pub(super) fn start_command(service: &ServiceFiles) -> String {
     match service.manager {
         ServiceManager::Systemd => format!("`systemctl --user start {}`", service.unit),
         ServiceManager::Launchd => format!("`launchctl kickstart gui/$UID/{}`", service.unit),
-        ServiceManager::TaskScheduler => format!("`schtasks /run /tn \\rho\\{}`", service.unit),
+        ServiceManager::TaskScheduler => {
+            format!("`schtasks /run /tn {TASK_FOLDER}{}`", service.unit)
+        }
     }
 }
 
@@ -218,7 +225,7 @@ pub(super) fn restart_command(service: &ServiceFiles) -> String {
         ServiceManager::Launchd => format!("`launchctl kickstart -k gui/$UID/{}`", service.unit),
         // Ending the task leaves a bridge that took over from it running.
         ServiceManager::TaskScheduler => format!(
-            "`taskkill /f /pid <its pid>` and then `schtasks /run /tn \\rho\\{}`",
+            "`taskkill /f /pid <its pid>` and then `schtasks /run /tn {TASK_FOLDER}{}`",
             service.unit
         ),
     }
@@ -336,123 +343,7 @@ fn launchd_plist(label: &str, spec: &ServiceSpec, log: &Path) -> anyhow::Result<
     Ok(plist)
 }
 
-/// A scheduled task's definition, as `schtasks /create /xml` reads it,
-/// that runs `spec` as `user`, a SID: at that user's login only, which a
-/// user may register for themselves without elevation, and every minute
-/// after, which restarts a bridge that stopped and, by `IgnoreNew`, starts
-/// nothing while one runs. With their own token at its limited level, so
-/// it reads the credential store they do. Under `conhost --headless`, which
-/// opens no console window, and keeps the task running while a bridge that
-/// took over from the first one, after an update, runs on in its console.
-/// Without a time limit, and on battery too.
-fn scheduled_task(spec: &ServiceSpec, user: &str) -> anyhow::Result<String> {
-    let user = xml_escape(user);
-    let arguments = xml_escape(&format!("--headless {}", task_command_line(spec)?));
-    Ok(format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n\
-         <!-- {WRITTEN_BY_SETUP} -->\n\
-         <!-- {} -->\n\
-         <Task version=\"1.4\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
-         \x20 <RegistrationInfo>\n\
-         \x20   <Description>rho daemon HTTP WebSocket bridge</Description>\n\
-         \x20 </RegistrationInfo>\n\
-         \x20 <Triggers>\n\
-         \x20   <LogonTrigger>\n\
-         \x20     <Enabled>true</Enabled>\n\
-         \x20     <UserId>{user}</UserId>\n\
-         \x20     <Repetition>\n\
-         \x20       <Interval>PT1M</Interval>\n\
-         \x20       <StopAtDurationEnd>false</StopAtDurationEnd>\n\
-         \x20     </Repetition>\n\
-         \x20   </LogonTrigger>\n\
-         \x20 </Triggers>\n\
-         \x20 <Principals>\n\
-         \x20   <Principal id=\"Author\">\n\
-         \x20     <UserId>{user}</UserId>\n\
-         \x20     <LogonType>InteractiveToken</LogonType>\n\
-         \x20     <RunLevel>LeastPrivilege</RunLevel>\n\
-         \x20   </Principal>\n\
-         \x20 </Principals>\n\
-         \x20 <Settings>\n\
-         \x20   <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n\
-         \x20   <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n\
-         \x20   <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n\
-         \x20   <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n\
-         \x20 </Settings>\n\
-         \x20 <Actions Context=\"Author\">\n\
-         \x20   <Exec>\n\
-         \x20     <Command>conhost.exe</Command>\n\
-         \x20     <Arguments>{arguments}</Arguments>\n\
-         \x20   </Exec>\n\
-         \x20 </Actions>\n\
-         </Task>\n",
-        spec.pair_with.record()
-    ))
-}
-
-/// The command line the task's conhost runs: `spec`'s program and
-/// arguments, through `cmd /c set …&&` only when it has variables to set,
-/// as a task sets none of its own.
-fn task_command_line(spec: &ServiceSpec) -> anyhow::Result<String> {
-    let program = utf8(&spec.program)?;
-    let run = std::iter::once(windows_quote(program, /*always*/ true))
-        .chain(
-            spec.args
-                .iter()
-                .map(|arg| windows_quote(arg, /*always*/ false)),
-        )
-        .collect::<Vec<_>>()
-        .join(" ");
-    for value in std::iter::once(program)
-        .chain(spec.args.iter().map(String::as_str))
-        .chain(spec.environment.iter().map(|(_, value)| value.as_str()))
-    {
-        // Task Scheduler expands `%NAME%`, cmd ends a quoted value at a
-        // quote, and neither carries a line break.
-        if value.contains(['"', '%', '\n', '\r']) {
-            anyhow::bail!(
-                "a scheduled task cannot run the bridge with {value:?}, which holds a quote, a percent sign or a line break"
-            );
-        }
-    }
-    if spec.environment.is_empty() {
-        return Ok(run);
-    }
-    // `/s`: cmd runs what is between the outer quotes as it is. A quoted
-    // `set "NAME=value"` sets exactly what is between its quotes.
-    let set: String = spec
-        .environment
-        .iter()
-        .map(|(name, value)| format!("set \"{name}={value}\"&& "))
-        .collect();
-    Ok(format!("cmd.exe /d /s /c \"{set}{run}\""))
-}
-
-/// `arg` as a Windows program reads it back from a command line, quoted
-/// when `always` or when it holds a space or a character cmd would take
-/// as an operator. It holds no quote ([`task_command_line`] refuses one),
-/// so only the backslashes before the closing quote need doubling.
-fn windows_quote(arg: &str, always: bool) -> String {
-    let plain = !arg.is_empty() && !arg.contains([' ', '\t', '&', '|', '<', '>', '^', '(', ')']);
-    if plain && !always {
-        return arg.to_owned();
-    }
-    let trailing = arg.len() - arg.trim_end_matches('\\').len();
-    format!("\"{arg}{}\"", "\\".repeat(trailing))
-}
-
-/// The SID of the user the task runs as: this one.
-#[cfg(windows)]
-fn task_user() -> anyhow::Result<String> {
-    crate::daemon::current_user_sid().context("could not find this user's SID for the task")
-}
-
-#[cfg(not(windows))]
-fn task_user() -> anyhow::Result<String> {
-    anyhow::bail!("Task Scheduler runs only on Windows")
-}
-
-fn utf8(path: &Path) -> anyhow::Result<&str> {
+pub(super) fn utf8(path: &Path) -> anyhow::Result<&str> {
     path.to_str().with_context(|| {
         format!(
             "{} is not UTF-8, which a service file cannot hold",

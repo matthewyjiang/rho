@@ -32,7 +32,9 @@ pub(crate) use check::{run_check, CheckFormat, UpdateCheck};
 pub(crate) use in_place::process_runs;
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
-pub(crate) use unattended::{check_unattended, update_unattended, Lands, Unattended};
+pub(crate) use unattended::{
+    check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
+};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/matthewyjiang/rho/releases";
 // GitHub documents 100 as the maximum releases page size. Use it so old drafts

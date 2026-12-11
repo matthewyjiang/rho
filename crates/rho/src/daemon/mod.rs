@@ -59,9 +59,11 @@ pub(crate) use platform::Stream as RawStream;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]
 pub(crate) use platform::wait_for_exit;
-// For the bridge's scheduled task (`app::daemon_http::setup`).
+// For the bridge's service (`app::daemon_http::setup`).
+pub(crate) use platform::{current_user_sid, end_process, keep_user_services_running};
+// For Scoop's check of what runs from its folder (`update`).
 #[cfg(windows)]
-pub(crate) use platform::{current_user_sid, end_bridge};
+pub(crate) use platform::process_image;
 // Named outside this module only by the Unix tests of what `rho doctor`
 // reports.
 #[cfg(all(test, unix))]
@@ -74,12 +76,9 @@ pub(crate) use platform::{
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};
 pub(crate) use server::{bind, rebind, take_handoff, Served};
-// Lingering, for `rho daemon bridge setup`, which installs a service.
-#[cfg(unix)]
-pub(crate) use platform::keep_user_services_running;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) use service::xml_unescape;
-pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager};
+pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
 #[cfg(test)]
 pub(crate) use service::{
     DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_SYSTEMD_UNIT, DAEMON_HTTP_TASK, LAUNCHD_LABEL,

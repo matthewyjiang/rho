@@ -24,8 +24,10 @@ pub(crate) const DAEMON_HTTP_SYSTEMD_UNIT: &str = "rho-daemon-http.service";
 pub(crate) const LAUNCHD_LABEL: &str = "dev.rho.mcp";
 /// The launchd label of `rho daemon serve --http` on macOS.
 pub(crate) const DAEMON_HTTP_LAUNCHD_LABEL: &str = "dev.rho.daemon-http";
+/// The Task Scheduler folder of rho's scheduled tasks on Windows.
+pub(crate) const TASK_FOLDER: &str = "\\rho\\";
 /// The name of the scheduled task of `rho daemon serve --http` on Windows,
-/// in Task Scheduler's `\rho\` folder.
+/// in [`TASK_FOLDER`].
 pub(crate) const DAEMON_HTTP_TASK: &str = "rho-daemon-http";
 
 const SYSTEMD_UNITS: [&str; 2] = [SYSTEMD_UNIT, DAEMON_HTTP_SYSTEMD_UNIT];
@@ -222,9 +224,11 @@ impl ServiceFiles {
     }
 
     /// Asks the service's manager to stop it and no longer start it, so
-    /// nothing runs a `rho` that is about to be removed. Fails when the
-    /// manager cannot be asked or refuses; the files can be deleted all the
-    /// same, and the error says what is left to do by hand.
+    /// nothing runs a `rho` that is about to be removed. Task Scheduler
+    /// ends only the process the task started, not one that took over from
+    /// it, which the caller ends itself. Fails when the manager cannot be
+    /// asked or refuses; the files can be deleted all the same, and the
+    /// error says what is left to do by hand.
     pub(crate) fn stop(&self) -> io::Result<()> {
         platform::stop_service(self.manager, self.unit)
     }
@@ -264,13 +268,11 @@ fn utf16_text(bytes: &[u8]) -> io::Result<String> {
     let units = bytes
         .strip_prefix(&[0xFF, 0xFE])
         .ok_or_else(|| invalid("not UTF-16 little-endian with a byte order mark"))?;
-    if units.len() % 2 != 0 {
+    let (units, odd) = units.as_chunks::<2>();
+    if !odd.is_empty() {
         return Err(invalid("an odd number of UTF-16 bytes"));
     }
-    let units: Vec<u16> = units
-        .chunks_exact(2)
-        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-        .collect();
+    let units: Vec<u16> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
     String::from_utf16(&units).map_err(|error| invalid(&error.to_string()))
 }
 

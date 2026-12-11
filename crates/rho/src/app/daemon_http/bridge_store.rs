@@ -99,9 +99,16 @@ impl Recorded {
 
     /// The pid of a bridge that runs and said it listens on `address`.
     pub(super) fn listening_on(&self, address: SocketAddr) -> Option<u32> {
+        self.listeners_on(address).next()
+    }
+
+    /// The pids of every bridge that runs and said it listens on `address`:
+    /// one a stale record names, whose pid the OS gave to another process,
+    /// as well as the bridge that serves there.
+    pub(super) fn listeners_on(&self, address: SocketAddr) -> impl Iterator<Item = u32> + '_ {
         self.listening
             .iter()
-            .find(|listener| listener.address == address && process_runs(listener.pid))
+            .filter(move |listener| listener.address == address && process_runs(listener.pid))
             .map(|listener| listener.pid)
     }
 

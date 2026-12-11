@@ -40,6 +40,17 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
     }
 }
 
+/// The user a scheduled task runs as, which only Windows has.
+pub(crate) fn current_user_sid() -> io::Result<String> {
+    Err(no_task_scheduler())
+}
+
+/// Ending a process a scheduled task left running, which only Windows
+/// has: elsewhere stopping the service ends it.
+pub(crate) fn end_process(_pid: u32, _ends: &dyn Fn(&Path) -> bool) -> io::Result<()> {
+    Err(no_task_scheduler())
+}
+
 /// Why a scheduled task's definition, brought from a Windows machine, has
 /// nothing here to run it.
 fn no_task_scheduler() -> io::Error {

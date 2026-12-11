@@ -4,7 +4,9 @@
 //! second machine links with it; an update hands the bridge over while the
 //! task keeps running; setup again ends the bridge the task left running,
 //! and remove deletes the task and ends the bridge. Each machine's tasks
-//! go in a Task Scheduler folder of its own (`RHO_TEST_TASK_FOLDER`).
+//! go in one Task Scheduler folder, `\rho-test\`, under a name of its own
+//! (`RHO_TEST_TASK_FOLDER`), so the tests leave one folder behind, as
+//! `schtasks` deletes no folder.
 
 use std::{
     collections::BTreeSet,
@@ -23,7 +25,14 @@ use serde::Deserialize;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, LPARAM, WAIT_TIMEOUT},
-    System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    System::{
+        RemoteDesktop::ProcessIdToSessionId,
+        Threading::{
+            OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+            PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE,
+        },
+    },
     UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowTextW, IsWindowVisible},
 };
 
@@ -32,7 +41,8 @@ use super::{
     sessions::{Sandbox, DEADLINE},
 };
 
-/// The variable a debug build's rho takes as its Task Scheduler folder.
+/// The variable a debug build's rho takes as the prefix of its tasks'
+/// paths.
 const TASK_FOLDER: &str = "RHO_TEST_TASK_FOLDER";
 
 /// What `rho machines list --json` prints.
@@ -42,9 +52,9 @@ struct Listed {
     machines: Vec<LinkedMachine>,
 }
 
-/// A machine: its sandbox and daemon, and the Task Scheduler folder its
-/// bridge's task goes in. Dropping it deletes the task and ends its
-/// bridges, passed or not, before the sandbox stops the daemon.
+/// A machine: its sandbox and daemon, and the prefix of its bridge's task's
+/// path. Dropping it deletes the task and ends its bridges, passed or
+/// not, before the sandbox stops the daemon.
 struct Machine {
     folder: String,
     sandbox: Sandbox,
@@ -54,7 +64,7 @@ struct Machine {
 impl Machine {
     /// A machine called `name`, its daemon started with its task folder.
     async fn start(name: &str) -> Self {
-        let folder = format!("\\rho-test-{}\\", uuid::Uuid::new_v4());
+        let folder = format!("\\rho-test\\{}-", uuid::Uuid::new_v4());
         let sandbox = Sandbox::new();
         let mut daemon = sandbox.rho("fixed");
         daemon.env(TASK_FOLDER, &folder);
@@ -154,6 +164,17 @@ impl Machine {
             .collect()
     }
 
+    /// The task's next run time and status, as `schtasks` prints them.
+    fn task_row(&self) -> (String, String) {
+        let row = schtasks(&["/query", "/tn", &self.task(), "/fo", "csv", "/nh"])
+            .expect("the task is registered");
+        let fields: Vec<&str> = row.trim().trim_matches('"').split("\",\"").collect();
+        let [_, next_run, status] = fields[..] else {
+            panic!("not a task's row: {row:?}");
+        };
+        (next_run.to_owned(), status.to_owned())
+    }
+
     /// The pid of the running bridge that recorded it listens on `address`.
     fn bridge_on(&self, address: &str) -> Option<u32> {
         let address: SocketAddr = address.parse().unwrap();
@@ -170,7 +191,7 @@ impl Drop for Machine {
         let _ = schtasks(&["/end", "/tn", &task]);
         let _ = schtasks(&["/delete", "/tn", &task, "/f"]);
         for (_, pid) in self.bridges() {
-            super::kill(pid);
+            end_rho(pid);
         }
     }
 }
@@ -196,8 +217,10 @@ fn schtasks(args: &[&str]) -> Option<String> {
         let units: Vec<u16> = bytes
             .strip_prefix(&[0xFF, 0xFE])
             .unwrap_or(&bytes)
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
             .collect();
         String::from_utf16_lossy(&units)
     } else {
@@ -227,6 +250,54 @@ fn runs(pid: u32) -> bool {
         CloseHandle(process);
         waited == WAIT_TIMEOUT
     }
+}
+
+/// Ends process `pid` if it still runs a `rho` executable, not a process
+/// the OS gave an exited bridge's pid to since.
+fn end_rho(pid: u32) {
+    // SAFETY: the call takes no pointers.
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            /*bInheritHandle*/ 0,
+            pid,
+        )
+    };
+    if process.is_null() {
+        return;
+    }
+    // The longest path Windows names, in UTF-16 units.
+    let mut name = vec![0_u16; 32_768];
+    let mut length = name.len() as u32;
+    // SAFETY: `name` holds `length` u16s, which the call fills and shortens
+    // `length` to; `process` is open, with the rights each call needs, and
+    // closed once, last.
+    unsafe {
+        let named =
+            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut length)
+                != 0;
+        let image = PathBuf::from(String::from_utf16_lossy(&name[..length as usize]));
+        let rho = named
+            && image
+                .file_stem()
+                .is_some_and(|stem| stem.eq_ignore_ascii_case("rho"));
+        if rho && WaitForSingleObject(process, 0) == WAIT_TIMEOUT {
+            TerminateProcess(process, 1);
+        }
+        CloseHandle(process);
+    }
+}
+
+/// The Remote Desktop session process `pid` runs in.
+fn session_of(pid: u32) -> u32 {
+    let mut session = 0;
+    // SAFETY: `session` is a u32 the call writes.
+    assert_ne!(
+        unsafe { ProcessIdToSessionId(pid, &mut session) },
+        0,
+        "pid {pid}'s session"
+    );
+    session
 }
 
 /// The visible console and terminal windows: what a console program a
@@ -304,29 +375,36 @@ impl Install {
 }
 
 // Covers: setup registers the bridge as a task of this user's, at login
-// with a one-minute repetition and `IgnoreNew`, and runs it: the bridge
-// takes the token setup printed, and no console window opens for it.
+// and at once, with a one-minute repetition that runs from now on, not
+// from the next login, and `IgnoreNew`, and runs it: the bridge takes the
+// token setup printed, and no console window opens for it on this
+// desktop, the one the bridge runs on.
 // Owner: bridge setup on Windows, through Task Scheduler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn setup_runs_the_bridge_as_a_task_without_a_window() {
     let win = Machine::start("win").await;
     let before = console_windows();
+    let address = format!("127.0.0.1:{}", free_port());
 
-    let pairing = win
-        .set_up(rho(), &format!("127.0.0.1:{}", free_port()))
-        .await;
+    let pairing = win.set_up(rho(), &address).await;
     let status = upgrade_status(&pairing).await;
     let opened: Vec<String> = console_windows()
         .difference(&before)
         .map(|(_, window)| window.clone())
         .collect();
+    let bridge = win.bridge_on(&address).expect("the bridge recorded itself");
+    let own_session = session_of(std::process::id());
     let task = schtasks(&["/query", "/tn", &win.task(), "/xml"]).expect("the task is registered");
+    let (next_run, _) = win.task_row();
 
     assert_eq!(
         (
             status,
             opened,
+            (own_session != 0, session_of(bridge) == own_session),
             element(&task, "Interval"),
+            element(&task, "RegistrationTrigger").is_some(),
+            next_run == "N/A",
             element(&task, "MultipleInstancesPolicy"),
             element(&task, "LogonType"),
             element(&task, "Command"),
@@ -335,7 +413,10 @@ async fn setup_runs_the_bridge_as_a_task_without_a_window() {
         (
             101,
             Vec::<String>::new(),
+            (true, true),
             Some("PT1M"),
+            true,
+            false,
             Some("IgnoreNew"),
             Some("InteractiveToken"),
             Some("conhost.exe"),
@@ -406,8 +487,7 @@ async fn setup_again_and_remove_end_the_bridge_the_task_left() {
         })
         .await;
     let handed_over = upgrade_status(&pairing).await;
-    let task_status = schtasks(&["/query", "/tn", &win.task(), "/fo", "csv", "/nh"])
-        .expect("the task is registered");
+    let (_, task_status) = win.task_row();
 
     let second = format!("127.0.0.1:{}", free_port());
     let again = win.set_up(&install.rho(), &second).await;
@@ -428,12 +508,7 @@ async fn setup_again_and_remove_end_the_bridge_the_task_left() {
     );
 
     assert_eq!(
-        (
-            handed_over,
-            task_status.trim().rsplit(',').next(),
-            set_up_again,
-            removed,
-        ),
-        (101, Some("\"Running\""), (false, 101), (false, false, true))
+        (handed_over, task_status.as_str(), set_up_again, removed,),
+        (101, "Running", (false, 101), (false, false, true))
     );
 }
