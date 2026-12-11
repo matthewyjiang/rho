@@ -20,7 +20,7 @@ pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand,
 };
-pub use machines::MachinesCommand;
+pub use machines::{MachinesCommand, VouchSetting};
 pub use mcp::{
     McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
     McpWebhookCommand,

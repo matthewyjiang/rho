@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 
 use rho_protocol::PermissionMode;
 
@@ -12,6 +12,13 @@ fn parse_permission_mode(value: &str) -> Result<PermissionMode, String> {
         .parse::<crate::permission::PermissionMode>()
         .map(PermissionMode::from)
         .map_err(|error| error.to_string())
+}
+
+/// Whether `rho machines allow-vouched` turns the setting on or off.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VouchSetting {
+    On,
+    Off,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
@@ -41,14 +48,23 @@ pub enum MachinesCommand {
     /// link string to give the other machine, good once within 10
     /// minutes, and waits for it to link. Either way, both machines listen
     /// for each other from then on: linking turns each one's bridge on.
+    ///
+    /// With --all, this machine then links with every machine the other
+    /// is linked with, as the other vouches for it to each. A MACHINE
+    /// already linked with this one is not linked again.
     Link {
-        /// The other machine's ssh host, or the link string it printed.
-        #[arg(value_name = "HOST|STRING")]
+        /// The other machine's ssh host, or the link string it printed;
+        /// with --all, a machine linked with this one already, too.
+        #[arg(value_name = "HOST|STRING|MACHINE")]
         target: Option<String>,
         /// Print one JSON document instead of text. Without HOST or STRING,
         /// prints the link string and when it expires, and does not wait.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "all")]
         json: bool,
+        /// Then link with every machine the other is linked with. Exits
+        /// with an error unless every one of them is linked with this one.
+        #[arg(long, requires = "target")]
+        all: bool,
         /// The `rho` to run on HOST over ssh. A non-interactive ssh shell
         /// often lacks `~/.local/bin` or mise's shims on its `PATH`.
         #[arg(long, value_name = "PATH", default_value = "rho")]
@@ -88,6 +104,10 @@ pub enum MachinesCommand {
         /// Don't ask first.
         #[arg(short = 'y', long)]
         yes: bool,
+        /// Have every machine linked with this one unlink it too, each as
+        /// soon as it is connected; `rho machines` lists those yet to.
+        #[arg(long)]
+        everywhere: bool,
     },
     /// Pair a device, such as a phone, with this machine: prints a QR code
     /// and a pairing string, good once within 10 minutes, and waits for
@@ -99,14 +119,46 @@ pub enum MachinesCommand {
         name: Option<String>,
         /// Print the pairing string and when it expires as one JSON
         /// document, and don't wait.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "all")]
         json: bool,
+        /// Once the device paired, print a pairing string for it from each
+        /// machine linked with this one, as this machine vouches for it
+        /// there, waiting for each asleep or unreachable machine to come
+        /// online. Exits with an error unless every machine gave one.
+        #[arg(long)]
+        all: bool,
     },
     /// Unpair a device: it can no longer reach this machine.
     Unpair {
-        /// The device's name, as `rho machines` lists it.
+        /// The device's name, as `rho machines` lists it; with
+        /// --everywhere, its client id too.
         #[arg(value_name = "DEVICE")]
         device: String,
+        /// Revoke it on every machine linked with this one too, each as
+        /// soon as it is connected; `rho machines` lists those yet to.
+        #[arg(long)]
+        everywhere: bool,
+        /// With --everywhere, don't ask first.
+        #[arg(short = 'y', long, requires = "everywhere")]
+        yes: bool,
+    },
+    /// Turn on or off whether this machine accepts devices, and machines,
+    /// that the machines linked with it vouch for. On until turned off.
+    AllowVouched {
+        #[arg(value_name = "SETTING")]
+        setting: VouchSetting,
+    },
+    /// Stop listing a revoke that never reached a machine unlinked before
+    /// it revoked the device, once the device is revoked there directly.
+    Dismiss {
+        /// The device revoked, by the name `rho machines` lists, or its
+        /// client id.
+        #[arg(value_name = "DEVICE")]
+        device: String,
+        /// The machine unlinked, by the name `rho machines` lists or its
+        /// id.
+        #[arg(value_name = "MACHINE")]
+        machine: String,
     },
     /// Rename this machine. Pairing strings, push alerts and machines it
     /// links with from now on call it by this name.
