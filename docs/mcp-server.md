@@ -249,7 +249,7 @@ Requests with an `Origin` header get `403 Forbidden` unless `--allow-origin` nam
 
 ### Refused requests {#http-refusals}
 
-The server says each request it refuses on stderr, which a service's journal keeps (`journalctl --user -u rho-mcp`): a missing or unknown bearer token, a `Host` or `Origin` it doesn't allow, a request without a session ID, and a session ID it doesn't know. The line names the method, the path, the status and its reason, and, once the token is known, the token's name and the MCP client that used it last:
+The server says the requests it refuses on stderr, which a service's journal keeps (`journalctl --user -u rho-mcp`): a missing or unknown bearer token, a `Host` or `Origin` it doesn't allow, a request without a session ID, and a session ID it doesn't know. The line names the method, the path, the status and its reason, and, once the token is known, the token's name and the MCP client that used it last:
 
 ```text
 rho mcp serve: refused POST /mcp: 400 Bad Request: Session ID is required (token grok, last used by mcp-remote 0.18.1)

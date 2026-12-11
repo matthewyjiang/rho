@@ -15,6 +15,7 @@ fn kind(token: Option<&str>, status: StatusCode) -> Kind {
     Kind {
         token: token.map(|token| Owner(token.to_owned())),
         status,
+        tokenless: None,
     }
 }
 
@@ -116,10 +117,12 @@ async fn a_refusal_reason_is_its_short_text_and_never_the_request_body() {
     );
 }
 
-// Covers: through `observe`, mcp-remote's probe is not said; a refusal is
-// said with the request's session ID cut from its reason; its repeats are
-// summed up as each window ends, once a window while they keep coming;
-// and after a window with none, the next is said at once again.
+// Covers: through `observe`, mcp-remote's probe is not said; without a
+// token, each reason has its own window, so one client's missing token
+// cannot hide another's stale secret; a refusal is said with the request's
+// session ID cut from its reason; its repeats are summed up as each window
+// ends, once a window while they keep coming; and after a window with
+// none, the next is said at once again.
 // Owner: the refusal log's windows on a paused clock.
 #[tokio::test(start_paused = true)]
 async fn refusals_are_said_once_then_summed_up_each_window() {
@@ -130,43 +133,71 @@ async fn refusals_are_said_once_then_summed_up_each_window() {
         windows: Arc::default(),
         say: Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_owned())),
     };
-    let asked = |method: Method, probe: bool| Asked {
-        method,
-        probe,
-        secrets: vec!["sid-123".to_owned()],
-    };
-    let refuse = |method: Method, probe: bool| {
+    let session = "sid-0123456789abcdef";
+    let refuse = |method: Method, probe: bool, status: StatusCode, text: String| {
         let refusals = &refusals;
+        let asked = Asked {
+            method,
+            probe,
+            secrets: vec![session.to_owned()],
+        };
         async move {
-            let refused = response(
-                StatusCode::BAD_REQUEST,
-                None,
-                "Bad Request: Session sid-123 is required",
-            );
-            refusals.observe(asked(method, probe), None, refused).await;
+            let refused = response(status, None, &text);
+            refusals.observe(asked, None, refused).await;
         }
+    };
+    let no_session = || format!("Bad Request: Session {session} is required");
+    let stuck = || {
+        refuse(
+            Method::POST,
+            /*probe*/ false,
+            StatusCode::BAD_REQUEST,
+            no_session(),
+        )
     };
     // Each sleep ends just past a window's end, after the timer has run.
     let past_the_window = WINDOW + Duration::from_millis(1);
 
-    refuse(Method::GET, /*probe*/ true).await;
+    refuse(
+        Method::GET,
+        /*probe*/ true,
+        StatusCode::BAD_REQUEST,
+        no_session(),
+    )
+    .await;
+    for text in ["missing bearer token", "invalid bearer token"] {
+        refuse(
+            Method::POST,
+            /*probe*/ false,
+            StatusCode::UNAUTHORIZED,
+            text.to_owned(),
+        )
+        .await;
+    }
     for _ in 0..3 {
-        refuse(Method::POST, /*probe*/ false).await;
+        stuck().await;
     }
     tokio::time::sleep(past_the_window).await;
-    refuse(Method::POST, /*probe*/ false).await;
+    stuck().await;
     tokio::time::sleep(WINDOW).await;
     tokio::time::sleep(WINDOW).await;
-    refuse(Method::POST, /*probe*/ false).await;
+    stuck().await;
 
     let said = "rho mcp serve: refused POST /mcp: 400 Bad Request: Session <redacted> is required";
+    let more = |count: &str| {
+        format!(
+            "rho mcp serve: refused {count} with 400 Bad Request: Session <redacted> is required in the last 60 s"
+        )
+    };
     assert_eq!(
         *lines.lock().unwrap(),
         [
-            said,
-            "rho mcp serve: refused 2 more requests with 400 in the last 60 s",
-            "rho mcp serve: refused 1 more request with 400 in the last 60 s",
-            said,
+            "rho mcp serve: refused POST /mcp: 401 missing bearer token".to_owned(),
+            "rho mcp serve: refused POST /mcp: 401 invalid bearer token".to_owned(),
+            said.to_owned(),
+            more("2 more requests"),
+            more("1 more request"),
+            said.to_owned(),
         ]
     );
 }

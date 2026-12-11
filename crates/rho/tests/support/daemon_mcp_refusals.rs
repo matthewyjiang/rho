@@ -16,6 +16,7 @@ use super::{http_request, initialize, listening, next_line, rotate, Sandbox};
 // Owner: rho mcp serve --http refusal log, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_says_the_requests_it_refuses() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let sandbox = Sandbox::new();
     let allowed = sandbox.workspace.display().to_string();
     let bearer = format!(

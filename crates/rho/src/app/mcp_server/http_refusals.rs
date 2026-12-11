@@ -57,6 +57,14 @@ const WINDOW: Duration = Duration::from_secs(60);
 // text/event-stream", 79 bytes; this server's own are shorter.
 const MAX_REASON_BYTES: u64 = 128;
 
+/// The fewest characters a value must have to be cut from a reason.
+//
+// rmcp's session IDs are 36-character UUIDs, and this server's secrets are
+// `rho_mcp_` and 64 hex digits (`http_guard::new_secret`). A shorter value
+// sent in their place is neither, and cutting it would only garble the
+// words of a line, as a bearer `token` would `invalid bearer token`.
+const MIN_SECRET_CHARS: usize = 16;
+
 /// What a line may say of a request, taken before it is served.
 pub(super) struct Asked {
     method: Method,
@@ -87,7 +95,7 @@ impl Asked {
             secrets: session
                 .into_iter()
                 .chain(bearer_token(request))
-                .filter(|secret| !secret.is_empty())
+                .filter(|secret| secret.chars().count() >= MIN_SECRET_CHARS)
                 .collect(),
         }
     }
@@ -136,15 +144,23 @@ impl Refused {
 struct Kind {
     token: Option<Owner>,
     status: StatusCode,
+    /// Without a token, the reason too, so a scanner sending none cannot
+    /// hide a host that still sends a secret from before a rotation. Only
+    /// this server's two fixed 401 texts come without a token: rmcp sees a
+    /// request only once its token is known.
+    tokenless: Option<String>,
 }
 
 impl Kind {
     /// The line said as a window that counted `counted` refusals ends.
     fn summary(&self, counted: u64) -> String {
         let requests = if counted == 1 { "request" } else { "requests" };
+        let status = match &self.tokenless {
+            Some(reason) => format!("{} {reason}", self.status.as_u16()),
+            None => self.status.as_u16().to_string(),
+        };
         let mut line = format!(
-            "rho mcp serve: refused {counted} more {requests} with {} in the last {} s",
-            self.status.as_u16(),
+            "rho mcp serve: refused {counted} more {requests} with {status} in the last {} s",
             WINDOW.as_secs()
         );
         if let Some(Owner(token)) = &self.token {
@@ -198,7 +214,7 @@ impl Windows {
 }
 
 /// Where lines go: stderr, but for tests.
-type Say = Arc<dyn Fn(&str) + Send + Sync>;
+type Sink = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Says the server's refusals on stderr: the first of each kind at once,
 /// then how many more each [`WINDOW`].
@@ -206,7 +222,7 @@ pub(super) struct Refusals {
     /// `<rho home>/mcp-serve`, which keeps `token-uses.json`.
     dir: PathBuf,
     windows: Arc<Mutex<Windows>>,
-    say: Say,
+    say: Sink,
 }
 
 impl Refusals {
@@ -233,11 +249,12 @@ impl Refusals {
         let Some(reason) = reason else {
             return response;
         };
+        let reason = asked.redact(reason);
         let kind = Kind {
+            tokenless: token.is_none().then(|| reason.clone()),
             token,
             status: response.status(),
         };
-        let reason = asked.redact(reason);
         self.note(Refused {
             kind,
             method: asked.method,
