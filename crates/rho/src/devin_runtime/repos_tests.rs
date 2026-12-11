@@ -26,7 +26,7 @@ fn meta(value: Value) -> Meta {
 // repository (`host/owner/name`): its `owner/name`, or it whole, in any
 // case, a `.git` ignored, but never another repository; and the refusal
 // for one the org doesn't list, naming the org and at most 20 of the
-// repositories it lists.
+// repositories it lists; no repository when Devin offers no `repos`.
 // Owner: Devin runtime (repos).
 #[test]
 fn the_workspace_repository_is_found_among_devins_values_or_refused() {
@@ -49,6 +49,7 @@ fn the_workspace_repository_is_found_among_devins_values_or_refused() {
             pick("github.com/owner/name", &offered(&["owner/name-ui", "x/y"])),
             pick("github.com/owner/name", &offered(&[])),
             pick("github.com/owner/name", &offered(&many)),
+            pick("github.com/owner/name", std::slice::from_ref(&org)),
         ],
         [
             found("owner/name"),
@@ -62,6 +63,7 @@ fn the_workspace_repository_is_found_among_devins_values_or_refused() {
                 "devin can't reach github.com/owner/name: organization \"Personal\" doesn't list it (it lists: {}, and 2 more); connect it in Devin, or set the repos option to \"\" to run without one",
                 many[..20].join(", ")
             )),
+            Ok(None),
         ]
     );
 }

@@ -43,7 +43,8 @@ pub(super) fn next_page(option: &SessionConfigOption) -> Option<Meta> {
 /// (`host/owner/name`): equal to its `owner/name`, or to it whole, ignoring
 /// case and a trailing `.git`. Devin's values name no host, so a repository
 /// of the same `owner/name` on another forge the org connects matches too.
-/// Otherwise why the run can't reach it.
+/// None when Devin offers no `repos` select, as the session then has no
+/// repository to set; otherwise why the run can't reach it.
 pub(super) fn pick(
     repository: &str,
     options: &[SessionConfigOption],
@@ -52,9 +53,10 @@ pub(super) fn pick(
     let path = wanted
         .split_once('/')
         .map_or(wanted.as_str(), |(_, path)| path);
-    let listed: Vec<String> = select(options, CONFIG_ID)
-        .map(|repos| repos.values.into_iter().map(|value| value.value).collect())
-        .unwrap_or_default();
+    let Some(repos) = select(options, CONFIG_ID) else {
+        return Ok(None);
+    };
+    let listed: Vec<String> = repos.values.into_iter().map(|value| value.value).collect();
     if let Some(value) = listed
         .iter()
         .find(|value| [wanted.as_str(), path].contains(&normalized(value).as_str()))
