@@ -11,6 +11,7 @@ use super::{
     background::SessionBackground,
     cache_warm::KeepWarm,
     child_questions::ChildQuestions,
+    commands_refresh::CommandListing,
     engine::Engine,
     feed::Feed,
     idle_wake::IdleWatch,
@@ -24,8 +25,10 @@ use super::{
 use crate::{
     app::{
         daemon_host::wire::state_event,
+        session_commands::CommandScope,
         session_events::{LiveEvents, SavedTurn},
         session_mcp::SessionMcp,
+        session_options::CommandMenu,
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
     },
     config::Config,
@@ -71,6 +74,7 @@ pub(super) fn opening_feed(
     runtime: &SessionRuntime,
     config: &Config,
     auths: &[String],
+    menu: &CommandMenu,
 ) -> (Feed, LiveEvents, PromptKeys) {
     let mut live = LiveEvents::new(
         runtime.workspace_root(),
@@ -84,7 +88,7 @@ pub(super) fn opening_feed(
         (&last.state).into(),
         last.turn.clone(),
         runtime.stored_title(),
-        options::daemon_options(runtime, config, auths),
+        options::daemon_options(runtime, config, auths, menu),
         runtime.agent_id().to_string(),
     );
     feed.seed_started_session_defaults(options::started_session_defaults(
@@ -133,6 +137,9 @@ pub(super) struct EngineParts {
     pub(super) handle: SessionHandle,
     pub(super) live: LiveEvents,
     pub(super) mcp: SessionMcp,
+    /// What the session's command menu is listed again from, for a session
+    /// of Rho's loop.
+    pub(super) command_menu: Option<CommandListing>,
     pub(super) background: SessionBackground,
     pub(super) feed: Feed,
     pub(super) keys: PromptKeys,
@@ -149,7 +156,8 @@ impl EngineParts {
         auths: &[String],
         wakes: &WakeDir,
     ) -> Self {
-        let (feed, live, keys) = opening_feed(job, &runtime, config, auths);
+        let menu = command_menu(&runtime, config);
+        let (feed, live, keys) = opening_feed(job, &runtime, config, auths, &menu);
         Self {
             wake: T3Wake::of(&runtime, wakes).map(tokio::sync::Mutex::new),
             idle_wake: IdleWatch::of(&runtime),
@@ -160,6 +168,7 @@ impl EngineParts {
             handle: runtime.handle(),
             live,
             mcp: SessionMcp::of(&runtime),
+            command_menu: Some(CommandListing::new(menu)),
             background: SessionBackground::of(&runtime),
             feed,
             keys,
@@ -195,10 +204,22 @@ impl EngineParts {
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
             mcp: SessionMcp::none(config_path.to_path_buf()),
+            // Its agent lists its own commands.
+            command_menu: None,
             background,
             feed: turns.opening_feed(job),
             keys,
             engine: Engine::Acp(turns),
         }
     }
+}
+
+/// What `runtime`'s command menu is listed again from, with the process
+/// config `config`.
+pub(super) fn command_menu(runtime: &SessionRuntime, config: &Config) -> CommandMenu {
+    let home = crate::paths::home_dir();
+    CommandMenu::of(
+        &CommandScope::of(runtime, home.as_deref(), config),
+        super::turn::DAEMON_COMMANDS,
+    )
 }

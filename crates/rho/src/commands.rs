@@ -643,26 +643,46 @@ fn canonicalize_invocation(mut invocation: CommandInvocation) -> CommandInvocati
 }
 
 pub fn complete_command(input: &str, cursor: usize, spec: &CommandSpec) -> (String, usize) {
+    complete_command_name(input, cursor, spec.name, CommandInput::Takes)
+}
+
+/// Whether a command takes input after its name: completing one that does
+/// leaves the space its input is typed after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandInput {
+    Takes,
+    Bare,
+}
+
+/// `input` with its command token completed to `/name`, its arguments kept,
+/// and where the cursor goes: where it was in the arguments, else after the
+/// name, and after the space a command that `takes` input is typed after.
+pub(crate) fn complete_command_name(
+    input: &str,
+    cursor: usize,
+    name: &str,
+    takes: CommandInput,
+) -> (String, usize) {
     let token_end = first_token_end_byte(input);
     let token_len = input[..token_end].chars().count();
     let args = input[token_end..].trim_start();
-    let completed_prefix = format!("/{} ", spec.name);
-    let completed_prefix_len = completed_prefix.chars().count();
-    let completed = if args.is_empty() {
-        completed_prefix
-    } else {
-        format!("{completed_prefix}{args}")
+    let completed = match (args.is_empty(), takes) {
+        (true, CommandInput::Bare) => format!("/{name}"),
+        (true, CommandInput::Takes) => format!("/{name} "),
+        (false, _) => format!("/{name} {args}"),
     };
-
+    let completed_token_len = name.chars().count() + 1;
     let new_cursor = if cursor <= token_len {
-        completed_prefix_len
+        match takes {
+            CommandInput::Takes => completed_token_len + 1,
+            CommandInput::Bare => completed_token_len,
+        }
     } else {
         completed
             .chars()
             .count()
-            .min(completed_prefix_len.saturating_add(cursor.saturating_sub(token_len)))
+            .min(completed_token_len.saturating_add(cursor.saturating_sub(token_len)))
     };
-
     (completed, new_cursor)
 }
 
@@ -853,15 +873,48 @@ mod tests {
         assert_eq!(create_agent_request("create-agent", ""), "");
     }
 
+    // Covers: completing a command keeps its arguments and leaves the cursor
+    // where input goes: after the name for a bare one, after a space for one
+    // that takes input, and in place inside the arguments.
+    // Owner: command completion
     #[test]
-    fn completes_command_and_preserves_args() {
-        let spec = COMMANDS
-            .iter()
-            .find(|command| command.name == "model")
-            .unwrap();
-        let (input, cursor) = complete_command("/m gpt-5.5", 2, spec);
-
-        assert_eq!(input, "/model gpt-5.5");
-        assert_eq!(cursor, 7);
+    fn completes_command_name_and_keeps_args() {
+        let cases = [
+            (
+                "/m gpt-5.5",
+                2,
+                "model",
+                CommandInput::Takes,
+                ("/model gpt-5.5", 7),
+            ),
+            (
+                "/cav",
+                4,
+                "skill:caveman",
+                CommandInput::Bare,
+                ("/skill:caveman", 14),
+            ),
+            (
+                "/prompt:rev",
+                11,
+                "prompt:review",
+                CommandInput::Takes,
+                ("/prompt:review ", 15),
+            ),
+            (
+                "/prompt:rev a b",
+                13,
+                "prompt:review",
+                CommandInput::Takes,
+                ("/prompt:review a b", 16),
+            ),
+        ];
+        for (input, cursor, name, takes, (completed, completed_cursor)) in cases {
+            assert_eq!(
+                complete_command_name(input, cursor, name, takes),
+                (completed.to_owned(), completed_cursor),
+                "{input}"
+            );
+        }
     }
 }

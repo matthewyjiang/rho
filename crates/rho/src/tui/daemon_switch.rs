@@ -83,6 +83,7 @@ impl App {
         self.daemon_title = None;
         self.awaited_daemon_report = None;
         self.reset_daemon_mcp_offers();
+        self.reset_command_refresh();
         // Held for the session left behind.
         self.held_turns.clear();
         self.clear_tool_sources_loading_activity();

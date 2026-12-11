@@ -183,6 +183,7 @@ impl App {
         )
         .map(|(metadata, _)| metadata);
         self.daemon_options = Some(options);
+        self.command_refresh.options_shown();
         self.refresh_open_config_page();
         // First-run setup's model step opened on the model the session had:
         // one it moved to since, as after signing in to another provider,

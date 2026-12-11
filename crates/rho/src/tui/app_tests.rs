@@ -1,8 +1,6 @@
 use super::{
-    command_palette::{complete_slash_command, slash_command_args},
-    event_adapter::ViewModelEvent,
-    paste_burst::normalize_paste,
-    *,
+    command_palette::slash_command_args, event_adapter::ViewModelEvent,
+    paste_burst::normalize_paste, *,
 };
 use crate::tui::composer_buffer::ComposerEditKey;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -449,14 +447,6 @@ fn command_selection_clamps_to_available_matches() {
     app.input_ui.set_cursor(3);
     app.clamp_command_selection();
     assert_eq!(app.input_ui.command_selection(), 0);
-}
-
-#[test]
-fn complete_slash_command_inserts_prefixed_skill_command() {
-    let (input, cursor) = complete_slash_command("/cav", 4, "skill:caveman");
-
-    assert_eq!(input, "/skill:caveman");
-    assert_eq!(cursor, 14);
 }
 
 // Covers: ephemeral status feedback must not write transcript notices

@@ -161,6 +161,7 @@ pub(super) async fn open(
             std::sync::Arc::clone(&config_file),
         ),
         config_file,
+        capabilities: bound.rho_capabilities().cloned().map(std::sync::Arc::new),
     };
 
     // The picker opens over a new session, which opens only if prompted,
@@ -184,7 +185,7 @@ pub(super) async fn open(
         // from; chosen, the first prompt opens the session with them over
         // the config the daemon reads then, and `/new` carries them on.
         StartupSession::Fresh | StartupSession::Picker => {
-            let mut options = new_options(&launch, bound).await;
+            let mut options = new_options(&launch).await;
             options.set_launch_flags(launch.flags.clone());
             return tui::DaemonSession::draft(launch, options).await;
         }
@@ -199,26 +200,16 @@ pub(super) async fn open(
 }
 
 /// The options a new session of `launch` starts with, as its config and
-/// `bound`, its agent, give them: the commands it lists before its MCP
-/// servers connect, as the daemon's would.
-async fn new_options(
-    launch: &tui::DaemonLaunch,
-    bound: &BoundAgent,
-) -> crate::app::session_options::DraftOptions {
-    use crate::app::{
-        daemon_host::DAEMON_COMMANDS,
-        session_commands::CommandFiles,
-        session_options::{available_auths, drafted_commands, DraftOptions},
-    };
+/// its agent give them: the commands it lists before its MCP servers
+/// connect, as the daemon's would.
+async fn new_options(launch: &tui::DaemonLaunch) -> crate::app::session_options::DraftOptions {
+    use crate::app::session_options::{available_auths, DraftOptions};
 
-    let home = crate::paths::home_dir();
-    let files = CommandFiles {
-        cwd: &launch.cwd,
-        home: home.as_deref(),
-        project_trust: crate::workspace::ProjectTrusts::of_this_process(),
-        config: &launch.config,
-    };
-    let commands = drafted_commands(&files, bound.rho_capabilities(), DAEMON_COMMANDS);
+    // A session that lists none still opens, and its daemon lists them.
+    let commands = launch.drafted_commands().await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not list a new session's commands");
+        Vec::new()
+    });
     DraftOptions::new(
         (*launch.config).clone(),
         available_auths(std::sync::Arc::new(

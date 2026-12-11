@@ -271,6 +271,10 @@ impl App {
                 // loads the skill or says why the session cannot.
                 if let Some(skill) = name.strip_prefix("skill:") {
                     if !self.daemon_may_load_skill(skill) {
+                        // The files may hold it since the list was read.
+                        if self.wait_for_command(&name) {
+                            return Ok(());
+                        }
                         self.clear_submitted_input();
                         self.report_unknown_command(&name);
                         return Ok(());
@@ -278,6 +282,10 @@ impl App {
                     turn =
                         TurnPrompt::command(turn.model, turn.display).with_skill(skill.to_owned());
                 } else if !self.daemon_prompt_command_available(&name) {
+                    // The files may hold it since the list was read.
+                    if self.wait_for_command(&name) {
+                        return Ok(());
+                    }
                     self.clear_submitted_input();
                     self.daemon_command_unavailable(&name);
                     return Ok(());

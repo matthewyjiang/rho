@@ -70,6 +70,7 @@ use crate::{
 
 mod attach;
 mod auth;
+mod commands;
 mod draft;
 mod initial_settings;
 mod mcp;
@@ -80,6 +81,7 @@ mod tool_sources;
 mod turn_requests;
 
 use attach::{Attached, Connection};
+pub(in crate::tui) use commands::RefreshedCommands;
 use draft::Draft;
 pub(in crate::tui) use mcp::DaemonMcp;
 use relink::{Reattach, Reattached, Relink, Relinked};
@@ -282,6 +284,7 @@ impl DaemonSession {
                 config: Arc::default(),
                 flags: SettingOrigins::default(),
                 config_file: Arc::default(),
+                capabilities: None,
                 definition: Arc::new(
                     crate::agent::AgentCatalog::discover_with_home(&cwd, /*home*/ None)
                         .and_then(|catalog| {

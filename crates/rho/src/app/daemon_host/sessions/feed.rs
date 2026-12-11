@@ -401,6 +401,21 @@ impl Feed {
         }
     }
 
+    /// Tells attached clients the session's commands are now `commands`,
+    /// its other options as they are, unless they already are.
+    pub(super) fn update_commands(&self, commands: Vec<wire::SessionCommand>) {
+        let mut state = self.state();
+        if state.options.commands != commands {
+            let options = wire::SessionOptions {
+                commands,
+                ..state.options.clone()
+            };
+            state.push(wire::SessionEvent::OptionsChanged {
+                options: Box::new(options),
+            });
+        }
+    }
+
     /// Tells attached clients the session runs as agent `id` now, unless
     /// they already know: an `/agent:` rebind changes it.
     pub(super) fn update_agent(&self, id: &str) {

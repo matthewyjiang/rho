@@ -23,9 +23,29 @@ pub(crate) struct DaemonLaunch {
     pub(crate) flags: crate::app::SettingOrigins,
     /// `config.toml` as the launch read it ([`crate::app::read_config_file`]).
     pub(crate) config_file: std::sync::Arc<crate::config::Config>,
+    /// The tools the launch bound its agent to, which decide the commands a
+    /// new session lists; `None` for an agent on another runtime.
+    pub(crate) capabilities: Option<std::sync::Arc<crate::agent::AgentCapabilities>>,
 }
 
 impl DaemonLaunch {
+    /// Lists, without blocking, the commands a new session of the launch
+    /// lists before it opens, as their files have them now; why not when
+    /// the listing failed.
+    pub(crate) async fn drafted_commands(
+        &self,
+    ) -> Result<Vec<rho_protocol::SessionCommand>, String> {
+        let cwd = self.cwd.clone();
+        let capabilities = self.capabilities.clone();
+        let config = std::sync::Arc::clone(&self.config);
+        // Discovery reads the disk.
+        tokio::task::spawn_blocking(move || {
+            crate::app::new_session_commands(&cwd, capabilities.as_deref(), &config)
+        })
+        .await
+        .map_err(|error| format!("could not list the commands: {error}"))
+    }
+
     /// `config.toml` as it is now, which a new session's options are
     /// built from, as the daemon will read it when the session opens, and
     /// the config it was settled to for the launch's agent. `None` when it

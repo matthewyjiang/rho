@@ -369,7 +369,9 @@ pub(super) enum CommandChoiceKind {
     Builtin(&'static CommandSpec),
     BuiltinArgument(&'static commands::CommandArgumentChoice),
     /// A daemon-advertised command, completed verbatim and resolved by its host.
-    SessionCommand,
+    SessionCommand {
+        input: commands::CommandInput,
+    },
     /// One value a server suggested for the prompt argument under the cursor.
     /// Carries the char range it fills so picking it settles that argument
     /// alone, leaving the command and any other arguments as typed.

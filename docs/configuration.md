@@ -260,7 +260,7 @@ Placeholders put arguments inside the template instead of after it:
 Compare $1 with $2. Focus on: $ARGUMENTS
 ```
 
-A template with any placeholder no longer gets the text appended. Its palette entry lists the arguments it takes, such as `/prompt:compare [$1] [$2] [arguments]`, and Tab completes the command so you can type them first. Template files reload while Rho runs: palette discovery is cached for 2 seconds, while submitting `/prompt:<name>` refreshes the files immediately. Inline `[prompt_templates]` changes apply after a restart.
+A template with any placeholder no longer gets the text appended. Its palette entry lists the arguments it takes, such as `/prompt:compare [$1] [$2] [arguments]`, and Tab completes the command so you can type them first. Template files reload while Rho runs. The session lists its commands in the daemon, so the TUI asks it to read its command files again each time you start typing `/`, and a `/prompt:<name>` the session does not list yet waits for that read before it sends. A file written since then runs without a restart, during a turn too; a name no file holds is refused once the read answers. Skills, workflows, and agent definitions added while Rho runs are listed the same way. Inline `[prompt_templates]` changes apply after a restart.
 
 ## Model aliases
 

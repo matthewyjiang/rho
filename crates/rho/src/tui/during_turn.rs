@@ -199,6 +199,13 @@ impl App {
         }
 
         let parsed = self.parse_input_command();
+        // The files may hold a command the list lacks since it was read;
+        // the composer waits for that, attachments and all.
+        if let Err(commands::CommandParseError::Unknown(name)) = &parsed {
+            if !self.daemon_prompt_command_available(name) && self.wait_for_command(name) {
+                return Ok(());
+            }
+        }
         // What the daemon runs as a prompt, a steer or a follow-up, takes
         // the composer's attachments with it.
         let media = self

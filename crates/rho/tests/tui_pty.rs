@@ -444,6 +444,19 @@ fn mcp_reload_restarts_a_failed_server() {
     assert_pass("mcp_reload");
 }
 
+// Covers: a prompt template written while rho runs is offered and runs
+// without a restart: a submit of a name the session's list lacks waits for
+// the daemon to read the files again, refused while none holds it, and
+// mid-turn the palette lists the new template and Enter queues it as a
+// follow-up.
+// Owner: interactive TUI as a daemon client (#2470)
+#[test]
+fn prompt_templates_reload_while_rho_runs() {
+    for scenario in ["prompt_template_hot_reload", "prompt_template_during_turn"] {
+        assert_pass(scenario);
+    }
+}
+
 // Covers: a resource picked from `@` reaches the model as an attachment,
 // and an MCP prompt command's argument completes from its server. Both come
 // from the daemon session's servers: a TUI that reads only servers of its
