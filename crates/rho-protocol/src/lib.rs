@@ -167,8 +167,8 @@ pub use pairing::{
 };
 pub use pairing_redeem::{PairRequest, PairResponse};
 pub use push_payload::{
-    check_push_key, AskFingerprint, PushContent, PushKeyError, SealedPush, PUSH_CONTENT_MAX_BYTES,
-    PUSH_CONTENT_VERSION, PUSH_INFO,
+    check_push_key, check_push_token, AskFingerprint, PushContent, PushKeyError, PushTokenError,
+    SealedPush, PUSH_CONTENT_MAX_BYTES, PUSH_CONTENT_VERSION, PUSH_INFO,
 };
 #[cfg(feature = "push-seal")]
 pub use push_payload::{open_push, seal_push, PushOpenError, PushSealError};

@@ -441,7 +441,7 @@ pub enum PushEnvironment {
 pub struct DevicePushRegisterParams {
     /// The push service's token for the device, as the platform gives it
     /// (APNs: the device token's hex): at most 512 ASCII letters, digits,
-    /// `-` or `_`.
+    /// `-` or `_`, as [`crate::check_push_token`] checks.
     pub token: String,
     /// Which of the push service's environments `token` is for. Not named
     /// `environment`, which every request that carries one holds the
