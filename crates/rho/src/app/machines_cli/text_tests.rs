@@ -208,7 +208,7 @@ revoking tablet-7 everywhere
   old-nas was unlinked at 01:56 before it revoked tablet-7; revoke it on old-nas directly, then dismiss this with `rho machines dismiss tablet-7 old-nas`
 removing nas from every machine
   waiting for mac, asleep since 01:12
-  lab needs Rho 3.19 to take it; update Rho there
+  lab has not said yet whether it can take it; if this stays, lab needs Rho 3.19 to take it; update Rho there
 "
     );
 }

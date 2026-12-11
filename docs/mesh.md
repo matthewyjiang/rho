@@ -239,7 +239,7 @@ mac$ rho machines allow-vouched off
 this machine doesn't accept devices vouched for by linked machines; turn it on with `rho machines allow-vouched on`
 ```
 
-From the command line, `rho machines pair --all` pairs a device as `rho machines pair` does, then prints a pairing string for it from each machine linked with this one, each good once within 10 minutes, for the device to redeem at that machine. Strings go to stdout, one per line, so a script can read them, and what to do with each goes to stderr. A machine that's asleep, stopped or unreachable gets its string once it's online again, while the command waits; Ctrl+C stops waiting. A machine that refuses says why and what to do instead, and the command then exits with an error:
+From the command line, `rho machines pair --all` pairs a device as `rho machines pair` does, then prints a pairing string for it from each machine linked with this one, each good once within 10 minutes, for the device to redeem at that machine. Strings go to stdout, one per line, so a script can read them, and what to do with each goes to stderr. A machine that's asleep, stopped or unreachable, or that didn't answer in time, gets its string once it's online again, while the command waits; Ctrl+C stops waiting. A machine that refuses says why and what to do instead, and the command then exits with an error:
 
 ```console
 workstation$ rho machines pair --all
@@ -322,7 +322,7 @@ nas lists what came of each machine:
 - **Needs update**: that machine runs a rho from before machines could vouch; update rho there, then try again.
 - **Asleep** or **not connected**: workstation couldn't reach it; try again once it's online.
 
-From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. Named by a machine already linked with this one, it only links with the rest, so you can run it again once a machine that was asleep is online. It exits with an error unless every machine ended up linked with this one. Here lab joins with workstation's link string:
+From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. When the machine it names, or whose string it's given, is already linked with this one, it only links with the rest, so you can run the same command again once a machine that was asleep is online. It exits with an error unless every machine ended up linked with this one. Here lab joins with workstation's link string:
 
 ```console
 lab$ rho machines link rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9f… --all

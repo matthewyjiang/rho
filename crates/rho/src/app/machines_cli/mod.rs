@@ -21,9 +21,9 @@ use rho_protocol::{
         MeshRename, MeshUnlink,
     },
     Client, ClientError, DaemonFeature, DaemonId, Device, DeviceKind, DeviceListParams,
-    DevicePairParams, DeviceRevokeParams, DeviceRevokesParams, ErrorCode, LinkGrantFolders,
-    LinkedMachine, MeshGrantUpdateParams, MeshListParams, MeshListResponse, MeshListenParams,
-    MeshListenResponse, MeshRenameParams, MeshUnlinkParams, PermissionMode,
+    DevicePairParams, DevicePairResponse, DeviceRevokeParams, DeviceRevokesParams, ErrorCode,
+    LinkGrantFolders, LinkedMachine, MeshGrantUpdateParams, MeshListParams, MeshListResponse,
+    MeshListenParams, MeshListenResponse, MeshRenameParams, MeshUnlinkParams, PermissionMode,
 };
 
 use super::daemon_cli::{self, Reach};
@@ -104,10 +104,13 @@ pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow:
             everywhere: true,
         } => everywhere::unlink(client, &machine, yes).await?,
         MachinesCommand::Pair {
-            name,
-            json,
-            all: false,
-        } => drop(pair(client, name, json).await?),
+            name, json: true, ..
+        } => pair_json(client, name).await?,
+        MachinesCommand::Pair {
+            name, all: false, ..
+        } => {
+            pair(client, name).await?;
+        }
         MachinesCommand::Pair {
             name, all: true, ..
         } => join::pair_all(client, name).await?,
@@ -153,7 +156,7 @@ async fn machines(client: &Client, what: &str) -> anyhow::Result<MeshListRespons
 /// machine revoked or removed everywhere that some machines have yet to.
 async fn listing(client: &Client) -> anyhow::Result<Listing> {
     let mesh = machines(client, "list machines").await?;
-    let revokes = if joins_once(client) {
+    let revokes = if has(client, DaemonFeature::JoinOnce) {
         client
             .request::<DeviceRevokes>(&DeviceRevokesParams::default())
             .await
@@ -191,6 +194,11 @@ async fn listing(client: &Client) -> anyhow::Result<Listing> {
     })
 }
 
+/// The machine of `machines` whose daemon id is `id`.
+fn by_id<'a>(machines: &'a [LinkedMachine], id: &DaemonId) -> Option<&'a LinkedMachine> {
+    machines.iter().find(|machine| machine.identity.id == *id)
+}
+
 /// The machine linked as `listed` says whose daemon id is `name`, or else
 /// that this machine calls `name`, as the daemon finds one; or why there
 /// is none.
@@ -225,15 +233,7 @@ async fn allow(
     change: GrantChange,
 ) -> anyhow::Result<()> {
     let what = format!("change what {name} may do");
-    if !client
-        .daemon_features()
-        .contains(&DaemonFeature::GrantUpdates)
-    {
-        return Err(could_not_say(
-            &what,
-            "the rho daemon here is older than this rho; run `rho daemon restart` once its sessions finish, then try again",
-        ));
-    }
+    need(client, DaemonFeature::GrantUpdates, &what)?;
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
     // Only what the person named, so the daemon keeps every other part of
@@ -272,14 +272,11 @@ async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
     let name = &machine.name;
-    if !yes {
-        let question = format!(
-            "unlink {name}? it can no longer start or drive sessions here, and this machine forgets how to reach it [y/N] "
-        );
-        if !confirm(&question).map_err(|why| could_not_say(&what, &why))? {
-            println!("left {name} linked");
-            return Ok(());
-        }
+    let question = format!(
+        "unlink {name}? it can no longer start or drive sessions here, and this machine forgets how to reach it [y/N] "
+    );
+    if !go_ahead(yes, &question, &format!("left {name} linked"), &what)? {
+        return Ok(());
     }
     let unlinked = client
         .request::<MeshUnlink>(&MeshUnlinkParams::new(machine.identity.id.to_string()))
@@ -294,6 +291,19 @@ async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Whether to go ahead with `what`: `yes`, the person's `--yes`, or else
+/// their answer to `question`, printing `left` when it is no.
+fn go_ahead(yes: bool, question: &str, left: &str, what: &str) -> anyhow::Result<bool> {
+    if yes {
+        return Ok(true);
+    }
+    let answer = confirm(question).map_err(|why| could_not_say(what, &why))?;
+    if !answer {
+        println!("{left}");
+    }
+    Ok(answer)
 }
 
 /// Asks `question` at the terminal: whether the person said yes. Without a
@@ -312,16 +322,15 @@ fn confirm(question: &str) -> Result<bool, String> {
     Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
-/// Whether this machine's daemon vouches for devices and machines, and
-/// revokes and removes them everywhere ([`DaemonFeature::JoinOnce`]).
-fn joins_once(client: &Client) -> bool {
-    client.daemon_features().contains(&DaemonFeature::JoinOnce)
+/// Whether this machine's daemon names `feature` in its hello.
+fn has(client: &Client, feature: DaemonFeature) -> bool {
+    client.daemon_features().contains(&feature)
 }
 
-/// `could not {what}` unless this machine's daemon [`joins_once`], saying
-/// what a person does.
-fn need_join_once(client: &Client, what: &str) -> anyhow::Result<()> {
-    if joins_once(client) {
+/// `could not {what}` unless this machine's daemon [`has`] `feature`,
+/// saying what a person does.
+fn need(client: &Client, feature: DaemonFeature, what: &str) -> anyhow::Result<()> {
+    if has(client, feature) {
         return Ok(());
     }
     Err(could_not_say(
@@ -330,26 +339,25 @@ fn need_join_once(client: &Client, what: &str) -> anyhow::Result<()> {
     ))
 }
 
+/// `rho machines pair --json`: has this machine listen, mints a device's
+/// pairing string, and prints it, without waiting for the device.
+async fn pair_json(client: &Client, name: Option<String>) -> anyhow::Result<()> {
+    let what = "pair a device";
+    listen(client, what).await?;
+    let paired = device_pairing(client, name, what).await?;
+    println!("{}", serde_json::to_string_pretty(&paired)?);
+    Ok(())
+}
+
 /// `rho machines pair`: has this machine listen, mints a device's pairing
-/// string, and waits for the device to take it, unless `json`: the device
-/// that paired, if it waited.
-async fn pair(client: &Client, name: Option<String>, json: bool) -> anyhow::Result<Option<Device>> {
+/// string, and waits for the device to take it: the device that paired.
+async fn pair(client: &Client, name: Option<String>) -> anyhow::Result<Device> {
     let what = "pair a device";
     listen(client, what).await?;
     let before = devices(client)
         .await
         .map_err(|error| could_not(what, error))?;
-    let params = name
-        .clone()
-        .map_or_else(DevicePairParams::unnamed, DevicePairParams::named);
-    let paired = client
-        .request::<DevicePair>(&params)
-        .await
-        .map_err(|error| could_not(what, error))?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&paired)?);
-        return Ok(None);
-    }
+    let paired = device_pairing(client, name.clone(), what).await?;
     let until = Clock::local().moment(paired.expires_at);
     eprintln!(
         "scan it in Rho on the phone, or paste the string there; it works once, until {until}"
@@ -378,7 +386,21 @@ async fn pair(client: &Client, name: Option<String>, json: bool) -> anyhow::Resu
         .map(|platform| format!(" ({platform})"))
         .unwrap_or_default();
     println!("paired {}{platform}", device.name);
-    Ok(Some(device))
+    Ok(device)
+}
+
+/// A device's pairing string minted here, for a device `name` unless it
+/// names itself; `could not {what}` otherwise.
+async fn device_pairing(
+    client: &Client,
+    name: Option<String>,
+    what: &str,
+) -> anyhow::Result<DevicePairResponse> {
+    let params = name.map_or_else(DevicePairParams::unnamed, DevicePairParams::named);
+    client
+        .request::<DevicePair>(&params)
+        .await
+        .map_err(|error| could_not(what, error))
 }
 
 /// Asks `poll` every [`WAIT_POLL`] until it finds what is waited for, or

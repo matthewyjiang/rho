@@ -48,7 +48,7 @@ pub(super) async fn run(
     let Some(target) = target else {
         return offer(client, json).await;
     };
-    let linked = link_with(client, &target, rho).await?;
+    let linked = redeem(client, link_string_for(client, &target, rho).await?).await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&linked)?);
     } else {
@@ -57,33 +57,48 @@ pub(super) async fn run(
     Ok(())
 }
 
-/// Links the machine `target` names, an ssh host or a link string it
-/// printed, as the module says, running `rho` there over ssh: the machine
-/// linked.
-pub(super) async fn link_with(
+/// The link string for the machine `target` names: `target` itself, or
+/// one rho mints on the ssh host `target`, run as `rho` there; with this
+/// machine listening, as the module says, ready to [`redeem`] it.
+pub(super) async fn link_string_for(
     client: &Client,
     target: &str,
     rho: &str,
-) -> anyhow::Result<LinkedMachine> {
-    let pairing = if target.starts_with(PAIRING_PREFIX) {
+) -> anyhow::Result<CodePairing> {
+    if target.starts_with(PAIRING_PREFIX) {
         let pairing = link_string(target).map_err(|why| could_not_say("link", &why))?;
         listen(client, &format!("link {}", pairing.name)).await?;
-        pairing
-    } else {
-        let what = format!("link {target}");
-        listen(client, &what).await?;
-        eprintln!("over ssh to {target}, once");
-        let minted = mint_over_ssh(target, rho)
-            .await
-            .map_err(|why| could_not_say(&what, &why))?;
-        link_string(&minted.pairing).map_err(|why| could_not_say(&what, &why))?
-    };
+        return Ok(pairing);
+    }
+    let what = format!("link {target}");
+    listen(client, &what).await?;
+    eprintln!("over ssh to {target}, once");
+    let minted = mint_over_ssh(target, rho)
+        .await
+        .map_err(|why| could_not_say(&what, &why))?;
+    link_string(&minted.pairing).map_err(|why| could_not_say(&what, &why))
+}
+
+/// Links the machine that minted `pairing`: the machine linked.
+pub(super) async fn redeem(client: &Client, pairing: CodePairing) -> anyhow::Result<LinkedMachine> {
     let what = format!("link {}", pairing.name);
     Ok(client
         .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
         .await
         .map_err(|error| could_not(&what, error))?
         .machine)
+}
+
+/// The daemon that minted `pairing`, a link string as [`link_string_for`]
+/// returns.
+pub(super) fn minted_by(pairing: &CodePairing) -> Option<&DaemonId> {
+    match &pairing.intent {
+        PairingIntent::Link { machine, .. } => Some(machine),
+        PairingIntent::Device => None,
+        // `PairingIntent` is non-exhaustive: a newer string's, which
+        // `link_string` refuses.
+        _ => None,
+    }
 }
 
 /// The link string `string` holds; why it is none, as a device's string.

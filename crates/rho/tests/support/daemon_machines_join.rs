@@ -180,10 +180,17 @@ fn stopped(machine: &LinkedMachine) -> bool {
     matches!(machine.state, LinkState::Asleep { .. })
 }
 
+/// How lab joined in [`three`]: the link string workstation minted for
+/// it, and what `rho machines link STRING --all` printed.
+struct Joined {
+    string: String,
+    said: String,
+}
+
 /// workstation, linked with mac by a link string, and lab, linked with
-/// both by `rho machines link STRING --all`, every link online; and what
-/// that printed.
-async fn three() -> (Machine, Machine, Machine, String) {
+/// both by `rho machines link STRING --all`, every link online; and how
+/// lab joined.
+async fn three() -> (Machine, Machine, Machine, Joined) {
     let (workstation, mac, lab) = tokio::join!(
         Machine::listening("workstation"),
         Machine::listening("mac"),
@@ -197,7 +204,11 @@ async fn three() -> (Machine, Machine, Machine, String) {
     mac.said(&["link", &link_string().await]).await;
     wait_state(&workstation, "mac", online).await;
     wait_state(&mac, "workstation", online).await;
-    let joined = said(&lab, "lab", &["link", &link_string().await, "--all"]).await;
+    let string = link_string().await;
+    let joined = Joined {
+        said: said(&lab, "lab", &["link", &string, "--all"]).await,
+        string,
+    };
     for (machine, other) in [(&lab, "mac"), (&lab, "workstation"), (&mac, "lab")] {
         wait_state(machine, other, online).await;
     }
@@ -241,7 +252,8 @@ async fn pair_all(
 // --all` on workstation, while rho is stopped on lab, pairs the device
 // there, prints mac's string for it, says it waits for lab and why, and
 // prints lab's once lab is back: the device redeems each at that
-// machine's own bridge, and each token works. Once mac turns vouches off,
+// machine's own bridge, and each token works. The same `link STRING
+// --all` again only says lab is linked with both. Once mac turns vouches off,
 // the next device gets lab's string and a line naming mac, why and what
 // to do, and the command fails.
 // Owner: the machines CLI's join, through three real daemons and bridges.
@@ -261,6 +273,7 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
     for (machine, token) in [&workstation, &mac, &lab].into_iter().zip(&tokens) {
         answers.push(phone.upgrade(machine, token).await);
     }
+    let joined_again = said(&lab, "lab", &["link", &joined.string, "--all"]).await;
 
     let vouches_off = said(&mac, "mac", &["allow-vouched", "off"]).await;
     let tablet = App::new("matts-tablet-0001", "Tablet");
@@ -269,7 +282,8 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
 
     assert_eq!(
         (
-            joined,
+            joined.said,
+            joined_again,
             paired_all,
             timeless(&said_while_pairing),
             answers,
@@ -282,6 +296,7 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
                 "{}linked lab and mac\neach new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`\n",
                 linked("lab", "workstation")
             ),
+            "lab and workstation were linked already\nlab and mac were linked already\n".to_owned(),
             true,
             "\
 scan it in Rho on the phone, or paste the string there; it works once, until HH:MM
@@ -360,9 +375,14 @@ async fn a_device_and_a_machine_leave_every_machine_from_one() {
     .await;
     workstation
         .sandbox
-        .poll_until("mac and lab to unlink each other", async || {
+        .poll_until("mac and lab to unlink each other, and say so", async || {
             let (on_mac, on_lab) = (listed(&mac).await, listed(&lab).await);
-            (on_mac.iter().all(|machine| machine.name != "lab") && on_lab.is_empty()).then_some(())
+            let listed: serde_json::Value =
+                serde_json::from_str(&workstation.said(&["list", "--json"]).await).unwrap();
+            (on_mac.iter().all(|machine| machine.name != "lab")
+                && on_lab.is_empty()
+                && listed.get("removals").is_none())
+            .then_some(())
         })
         .await;
 
@@ -374,7 +394,11 @@ async fn a_device_and_a_machine_leave_every_machine_from_one() {
             timeless(pending.split_once("\n\n").map_or("", |(_, pending)| pending)),
             at_lab,
             removed,
-            said(&workstation, "workstation", &["list"]).await.contains("lab"),
+            listed(&workstation)
+                .await
+                .into_iter()
+                .map(|machine| machine.name)
+                .collect::<Vec<_>>(),
         ),
         (
             "revoked Phone here; asked lab and mac to revoke it too, each as soon as it is connected; `rho machines` lists those that haven't yet\n".to_owned(),
@@ -383,7 +407,7 @@ async fn a_device_and_a_machine_leave_every_machine_from_one() {
             "revoking Phone everywhere\n  waiting for lab, rho stopped there since HH:MM\n".to_owned(),
             401,
             "unlinked lab; lab forgot this machine too; asked mac to unlink it too, each as soon as it is connected; `rho machines` lists those that haven't yet\n".to_owned(),
-            false,
+            vec!["mac".to_owned()],
         )
     );
 }

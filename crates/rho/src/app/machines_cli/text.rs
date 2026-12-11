@@ -185,9 +185,7 @@ fn pending(listing: &Listing, reader: &Reader) -> String {
                 PendingRevokeState::Waiting { link } => {
                     format!("waiting for {name}, {}", link_state(link, name, &reader.clock))
                 }
-                PendingRevokeState::NeedsUpdate => {
-                    format!("{name} needs Rho 3.19 to take it; update Rho there")
-                }
+                PendingRevokeState::NeedsUpdate => needs_join_once(name),
                 PendingRevokeState::Refused { message } => {
                     format!("{name} refused it: {message}; it is sent again after a wait")
                 }
@@ -208,20 +206,15 @@ fn pending(listing: &Listing, reader: &Reader) -> String {
             removal.machine.name
         ));
         for id in &removal.pending_on {
-            let line = match listing
-                .machines
-                .iter()
-                .find(|machine| machine.identity.id == *id)
-            {
-                // Its rho names no `join_once`: it takes the removal once
-                // it is updated.
+            let line = match super::by_id(&listing.machines, id) {
                 Some(machine)
-                    if machine.vouch_accepted.is_none()
+                    if !reported_join_once(machine)
                         && matches!(machine.state, LinkState::Online { .. }) =>
                 {
                     format!(
-                        "{} needs Rho 3.19 to take it; update Rho there",
-                        machine.name
+                        "{} has not said yet whether it can take it; if this stays, {}",
+                        machine.name,
+                        needs_join_once(&machine.name)
                     )
                 }
                 Some(machine) => format!(
@@ -235,6 +228,20 @@ fn pending(listing: &Listing, reader: &Reader) -> String {
         }
     }
     text
+}
+
+/// That the machine `name` takes what this one does everywhere only once
+/// it runs Rho 3.19, and what a person does.
+fn needs_join_once(name: &str) -> String {
+    format!("{name} needs Rho 3.19 to take it; update Rho there")
+}
+
+/// Whether `machine` said, once connected, that it vouches and joins once,
+/// as each rho of 3.19 or later does: its `vouch_accepted`, which is absent
+/// until it reports, so as much for an older rho as for a newer one that
+/// has not said yet. A connection only tells the two apart in time.
+pub(super) fn reported_join_once(machine: &LinkedMachine) -> bool {
+    machine.vouch_accepted.is_some()
 }
 
 /// One linked machine, as `rho machines show` prints it.
@@ -316,6 +323,7 @@ pub(super) fn grant_sentence(
     }
     let folders = match &grant.folders {
         None => "any folder".to_owned(),
+        Some(folders) if folders.is_empty() => "no folder".to_owned(),
         Some(folders) => and_list(folders.iter().map(|folder| shown_folder(folder, home))),
     };
     format!(
@@ -339,11 +347,11 @@ fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// `a`, `a and b`, `a, b and c`.
+/// `a`, `a and b`, `a, b and c`; empty for no items.
 pub(super) fn and_list(items: impl Iterator<Item = String>) -> String {
     let items: Vec<String> = items.collect();
     match items.as_slice() {
-        [] => "no folder".to_owned(),
+        [] => String::new(),
         [only] => only.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
@@ -411,9 +419,7 @@ fn device_state(device: &Device, machines: &[LinkedMachine], reader: &Reader) ->
     }
     if !device.also_on.is_empty() {
         let names = device.also_on.iter().map(|id| {
-            machines
-                .iter()
-                .find(|machine| machine.identity.id == *id)
+            super::by_id(machines, id)
                 .map_or_else(|| id.to_string(), |machine| machine.name.clone())
         });
         said.push(format!("also on {}", and_list(names)));

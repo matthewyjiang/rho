@@ -10,12 +10,12 @@ use rho_protocol::{
         DeviceRevokeEverywhere, DeviceRevokes, DeviceRevokesDismiss, MeshAcceptVouched,
         MeshRemoveEverywhere,
     },
-    Client, DaemonId, DaemonIdentity, DeviceKind, DeviceRevokeEverywhereParams,
+    Client, DaemonFeature, DaemonId, DaemonIdentity, DeviceKind, DeviceRevokeEverywhereParams,
     DeviceRevokesDismissParams, DeviceRevokesParams, MeshAcceptVouchedParams,
     MeshRemoveEverywhereParams, PendingRevokeState,
 };
 
-use super::{confirm, could_not, could_not_say, devices, linked, machines, need_join_once, text};
+use super::{could_not, could_not_say, devices, go_ahead, linked, machines, need, text};
 use crate::cli::VouchSetting;
 
 /// `rho machines unpair DEVICE --everywhere`: revokes the device on this
@@ -23,7 +23,7 @@ use crate::cli::VouchSetting;
 /// connected, after asking unless `yes`.
 pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::Result<()> {
     let what = format!("revoke {device} everywhere");
-    need_join_once(client, &what)?;
+    need(client, DaemonFeature::JoinOnce, &what)?;
     let paired = devices(client)
         .await
         .map_err(|error| could_not(&what, error))?;
@@ -57,18 +57,14 @@ pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::
         ));
     };
     let listed = machines(client, &what).await?;
-    if !yes {
-        let names: Vec<&str> = std::iter::once(listed.this_machine.name.as_str())
-            .chain(listed.machines.iter().map(|machine| machine.name.as_str()))
-            .collect();
-        let question = format!(
-            "revoke {name} on {}? it can no longer reach any of them [y/N] ",
-            text::and_list(names.into_iter().map(str::to_owned))
-        );
-        if !confirm(&question).map_err(|why| could_not_say(&what, &why))? {
-            println!("left {name} paired");
-            return Ok(());
-        }
+    let everywhere = std::iter::once(listed.this_machine.name.clone())
+        .chain(listed.machines.iter().map(|machine| machine.name.clone()));
+    let question = format!(
+        "revoke {name} on {}? it can no longer reach any of them [y/N] ",
+        text::and_list(everywhere)
+    );
+    if !go_ahead(yes, &question, &format!("left {name} paired"), &what)? {
+        return Ok(());
     }
     let revoked = client
         .request::<DeviceRevokeEverywhere>(&DeviceRevokeEverywhereParams::new(client_id))
@@ -87,29 +83,27 @@ pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::
 /// is connected, after asking unless `yes`.
 pub(super) async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
     let what = format!("remove {name} from every machine");
-    need_join_once(client, &what)?;
+    need(client, DaemonFeature::JoinOnce, &what)?;
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
     let name = &machine.name;
-    if !yes {
-        let others: Vec<String> = listed
+    let others = text::and_list(
+        listed
             .machines
             .iter()
             .filter(|other| other.identity.id != machine.identity.id)
-            .map(|other| other.name.clone())
-            .collect();
-        let also = if others.is_empty() {
-            String::new()
-        } else {
-            format!(" and on {}", text::and_list(others.into_iter()))
-        };
-        let question = format!(
-            "unlink {name} here{also}? it can no longer start or drive sessions on any of them [y/N] "
-        );
-        if !confirm(&question).map_err(|why| could_not_say(&what, &why))? {
-            println!("left {name} linked");
-            return Ok(());
-        }
+            .map(|other| other.name.clone()),
+    );
+    let also = if others.is_empty() {
+        String::new()
+    } else {
+        format!(" and on {others}")
+    };
+    let question = format!(
+        "unlink {name} here{also}? it can no longer start or drive sessions on any of them [y/N] "
+    );
+    if !go_ahead(yes, &question, &format!("left {name} linked"), &what)? {
+        return Ok(());
     }
     let removed = client
         .request::<MeshRemoveEverywhere>(&MeshRemoveEverywhereParams::new(
@@ -145,7 +139,7 @@ fn asked(verb: &str, machines: Vec<DaemonIdentity>) -> String {
 /// before it took.
 pub(super) async fn dismiss(client: &Client, device: &str, machine: &str) -> anyhow::Result<()> {
     let what = format!("dismiss the revoke of {device} on {machine}");
-    need_join_once(client, &what)?;
+    need(client, DaemonFeature::JoinOnce, &what)?;
     let revokes = client
         .request::<DeviceRevokes>(&DeviceRevokesParams::default())
         .await
@@ -202,7 +196,7 @@ pub(super) async fn dismiss(client: &Client, device: &str, machine: &str) -> any
 /// or off, and says what it does now.
 pub(super) async fn allow_vouched(client: &Client, setting: VouchSetting) -> anyhow::Result<()> {
     let what = "change whether this machine accepts vouched devices";
-    need_join_once(client, what)?;
+    need(client, DaemonFeature::JoinOnce, what)?;
     let accept = match setting {
         VouchSetting::On => true,
         VouchSetting::Off => false,
