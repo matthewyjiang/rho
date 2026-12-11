@@ -1,10 +1,14 @@
 //! A grant's mode cap ([`ModeCap`]): the most permissive mode a session
 //! that a line of sessions a linked machine started opens or is prompted
-//! in (`docs/mesh.md`). A session that opens above it is put in the most
-//! permissive mode it offers within it, or deleted when it offers none, so
-//! nothing runs above the cap for a person here. A prompt of a session
-//! running above it is refused before its turn starts
-//! ([`refuse_above`]), as a person here may have raised it since.
+//! in (`docs/mesh.md`). A session asked to open above it is refused
+//! ([`refuse_asked`]); one that would open above it otherwise is put in
+//! the most permissive mode it offers within it, or deleted when it offers
+//! none, so nothing runs above the cap for a person here. A prompt of a
+//! session running above it is refused before its turn starts
+//! ([`refuse_above`]), as a person here may have raised it since. A mode
+//! a linked machine asks a session to open in, within the cap, is held to
+//! the mode the session opens in ([`Sessions::hold_to_asked`]), as a
+//! linked machine changes no session's mode.
 
 use rho_protocol::{
     self as wire, DeleteWork, ErrorCode, RpcError, SessionChange, SessionConfigureParams,
@@ -51,25 +55,83 @@ impl Sessions {
                 Ok(())
             }
             Err(error) => {
-                // Left loaded, it would run above the cap for a person
-                // here. Nothing has prompted it, but whatever it runs stops
-                // with it.
-                let deleted = self
-                    .delete(SessionDeleteParams {
-                        session: opened.session.clone(),
-                        unless_attached: false,
-                        work: DeleteWork::Stop,
-                    })
-                    .await;
-                if let Err(failed) = deleted {
-                    tracing::warn!(
-                        session = %opened.session,
-                        "could not delete a session that opened above its grant's mode: {}",
-                        failed.message
-                    );
-                }
+                self.discard_opened(opened).await;
                 Err(error)
             }
+        }
+    }
+
+    /// Puts `opened`, a session a linked machine just opened asking for
+    /// `asked`, within its grant's cap already ([`refuse_asked`]), in
+    /// exactly `asked`. A linked machine changes no session's mode here, so
+    /// a mode more permissive than the one the session opened in is
+    /// `InvalidParams`, as is any when this rho cannot read that one; one
+    /// the session's runtime does not take is `SessionOpenFailed`, as for
+    /// any caller. A refused session is deleted.
+    pub(super) async fn hold_to_asked(
+        &self,
+        opened: &mut SessionNewResponse,
+        asked: PermissionMode,
+    ) -> Result<(), RpcError> {
+        let current = opened.options.permission_mode.current;
+        let looser = match PermissionMode::try_from(current) {
+            Ok(current) if asked == current => return Ok(()),
+            Ok(current) if asked.restrictiveness_rank() < current.restrictiveness_rank() => None,
+            Ok(current) => Some(format!("the {} it opens in here", current.as_str())),
+            Err(_) => Some("the mode it opens in here, which this rho does not know".to_owned()),
+        };
+        let refused = match looser {
+            Some(opens_in) => RpcError::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "could not open the session in {}: a linked machine may not open one in a more permissive mode than {opens_in}",
+                    asked.as_str()
+                ),
+            ),
+            None => match self
+                .configure(SessionConfigureParams {
+                    session: opened.session.clone(),
+                    change: SessionChange::PermissionMode {
+                        mode: asked.into(),
+                    },
+                })
+                .await
+            {
+                Ok(configured) => {
+                    opened.options = configured.options;
+                    return Ok(());
+                }
+                Err(error) => RpcError::new(
+                    ErrorCode::SessionOpenFailed,
+                    format!(
+                        "could not open the session in {}: {}",
+                        asked.as_str(),
+                        error.message
+                    ),
+                ),
+            },
+        };
+        self.discard_opened(opened).await;
+        Err(refused)
+    }
+
+    /// Deletes `opened`, a session just opened in a mode it may not run in:
+    /// left loaded, it would run in it for a person here. Nothing has
+    /// prompted it, but whatever it runs stops with it.
+    async fn discard_opened(&self, opened: &SessionNewResponse) {
+        let deleted = self
+            .delete(SessionDeleteParams {
+                session: opened.session.clone(),
+                unless_attached: false,
+                work: DeleteWork::Stop,
+            })
+            .await;
+        if let Err(failed) = deleted {
+            tracing::warn!(
+                session = %opened.session,
+                "could not delete a session that opened in a mode it may not run in: {}",
+                failed.message
+            );
         }
     }
 }
@@ -94,6 +156,24 @@ pub(super) fn above_cap(session: &LoadedSession, cap: ModeCap, set_by: &str) -> 
             session.id
         )),
     }
+}
+
+/// Refuses `asked`, the mode a new session's `rho/session/new` asks it to
+/// open in, when it is more permissive than `cap`, the cap of the grant it
+/// opens under: no caller opens a session above the cap its line runs
+/// under, as none prompts one there ([`above_cap`]).
+pub(super) fn refuse_asked(asked: PermissionMode, cap: ModeCap) -> Result<(), RpcError> {
+    if cap.allows(asked) {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        ErrorCode::InvalidParams,
+        format!(
+            "could not open the session in {}: it is more permissive than the {} its grant allows",
+            asked.as_str(),
+            cap.0.as_str()
+        ),
+    ))
 }
 
 /// Refuses a turn of `session`, whose turn lock `turn` is, under a grant

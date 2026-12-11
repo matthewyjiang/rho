@@ -98,6 +98,12 @@ pub struct RuntimeInfo {
     /// checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<SeenRuntimeOptions>,
+    /// Whether the runtime ships as a preview: offered like any other, but
+    /// not yet proven against its live service in this release, which a
+    /// client says beside its name. Absent when it is not, and from a
+    /// daemon of an earlier minor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
 }
 
 impl RuntimeInfo {
@@ -108,7 +114,14 @@ impl RuntimeInfo {
             unavailable,
             models,
             options: None,
+            preview: false,
         }
+    }
+
+    /// It, a preview when `preview` holds ([`Self::preview`]).
+    #[must_use]
+    pub fn with_preview(self, preview: bool) -> Self {
+        Self { preview, ..self }
     }
 
     /// It with the options its agent last offered.

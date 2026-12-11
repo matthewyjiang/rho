@@ -558,6 +558,17 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor lists every option, so a client tells
     /// one that lists only a person's by this name until then.
     PersonRuntimeOptions,
+    /// It opens a session in the permission mode
+    /// [`super::SessionNewQuery::permission_mode`] asks for.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the NewSessionPermissionMode feature gate; every daemon opens a session in the mode its new asks for.
+    ///
+    /// A daemon of an earlier minor ignores the field and opens the session
+    /// in its config's mode, so a client tells one that takes it by this
+    /// name until then.
+    NewSessionPermissionMode,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

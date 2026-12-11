@@ -186,6 +186,13 @@ impl super::AcpTurns {
         self.keep(next)
     }
 
+    /// Keeps the settings the session runs with now in its folder, as a
+    /// new session that opened in a mode its client asked for does, so a
+    /// reopen runs in it.
+    pub(in crate::app::daemon_host::sessions) fn keep_settings(&mut self) -> anyhow::Result<()> {
+        self.keep(self.agent.clone())
+    }
+
     /// Saves `agent`'s mode, model and runtime options in the session's
     /// folder, then runs later turns as it: a setting the folder did not
     /// take never runs.

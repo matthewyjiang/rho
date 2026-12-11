@@ -501,6 +501,43 @@ async fn a_device_lists_itself_through_the_bridge() {
     assert_eq!(local.this_device, None);
 }
 
+// Covers: a device, over the bridge, opens a session in the mode it asks
+// for, Bypass included, as a mode change it sends sets any: what a person's
+// client on this machine gets.
+// Owner: daemon session new, from a paired device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_opens_a_session_in_the_mode_it_asks_for() {
+    use rho_protocol::{
+        methods::SessionNewQueried, PermissionMode, SessionNewParams, SessionNewQuery, SessionSetup,
+    };
+
+    let bridge = Bridge::start().await;
+    let (phone, _, _) = bridge
+        .device(
+            "Test Phone",
+            /*platform*/ None,
+            /*forged*/ "rho-ui",
+        )
+        .await;
+    let query = SessionNewQuery::from(SessionNewParams {
+        cwd: bridge.sandbox.workspace.clone(),
+        environment: bridge.sandbox.client_environment(),
+        agent: None,
+        setup: SessionSetup::default(),
+        parent: None,
+        grant: None,
+        worktree: false,
+    })
+    .permission_mode(PermissionMode::Bypass);
+
+    let opened = phone.request::<SessionNewQueried>(&query).await.unwrap();
+
+    assert_eq!(
+        opened.options.permission_mode.current,
+        PermissionMode::Bypass
+    );
+}
+
 // Covers: a device revoking itself gets the answer, then the bridge closes
 // its WebSocket with `Policy`, and the device is gone from the list.
 // Owner: daemon device revoke.

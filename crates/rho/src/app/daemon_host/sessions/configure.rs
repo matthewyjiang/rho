@@ -482,14 +482,13 @@ impl Change {
                 .map(Self::Reasoning)
                 .ok_or_else(|| invalid("unknown reasoning level")),
             wire::SessionChange::FastMode { enabled } => Ok(Self::FastMode { enabled }),
-            wire::SessionChange::PermissionMode { mode } => PermissionMode::try_from(mode)
-                .map(Self::PermissionMode)
-                .map_err(|_| invalid("unknown permission mode")),
+            wire::SessionChange::PermissionMode { mode } => {
+                parse_permission_mode(mode).map(Self::PermissionMode)
+            }
             wire::SessionChange::StartedSessionPermissionMode { mode } => mode
-                .map(PermissionMode::try_from)
+                .map(parse_permission_mode)
                 .transpose()
-                .map(Self::StartedSessionPermissionMode)
-                .map_err(|_| invalid("unknown permission mode")),
+                .map(Self::StartedSessionPermissionMode),
             wire::SessionChange::StartedSessionModel { model } => Ok(Self::StartedSessionRuntime {
                 runtime: AgentRuntime::Rho,
                 model,
@@ -720,6 +719,14 @@ fn setting_error(error: SettingChangeError) -> RpcError {
             format!("could not change the session's settings: {error:#}"),
         ),
     }
+}
+
+/// `mode`, a mode a client sent, as this rho reads it; one it does not know
+/// is `InvalidParams`.
+pub(super) fn parse_permission_mode(
+    mode: wire::PermissionMode,
+) -> Result<PermissionMode, RpcError> {
+    PermissionMode::try_from(mode).map_err(|_| invalid("unknown permission mode"))
 }
 
 fn invalid(message: impl Into<String>) -> RpcError {

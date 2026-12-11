@@ -99,7 +99,7 @@ Allow it, then link again with a new string.
 Each machine decides what each linked machine may do **on it**, and enforces it. It reads as a sentence: "mac may start sessions here, up to Bypass, in any folder."
 
 - **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, and pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
-- **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one.
+- **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one. A start may ask for a mode, but only one no more permissive than the mode the session would open in; a looser one is refused.
 - **In** folders: any folder, or only the folders you name on this machine, each with everything under it.
 
 A new link may start sessions, up to **Bypass**, in **any folder**, both ways, so a build you start on the other machine never stops for an approval. Lower it on the machine that keeps it:

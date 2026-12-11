@@ -44,9 +44,11 @@ pub struct SessionGrant {
     pub origin: Option<super::DaemonId>,
     /// The most permissive mode a session this turn starts may run in, and
     /// one it prompts may be running in: the mode a linked machine's grant
-    /// allows, carried down the line it started. A session that would open
-    /// above it opens in the most permissive mode it offers within it, and
-    /// a prompt of one running above it is refused. Absent for no limit.
+    /// allows, carried down the line it started. A session asked to open
+    /// above it ([`super::SessionNewQuery::permission_mode`]) is refused,
+    /// one that would open above it otherwise opens in the most permissive
+    /// mode it offers within it, and a prompt of one running above it is
+    /// refused. Absent for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_permission_mode: Option<super::PermissionMode>,
 }

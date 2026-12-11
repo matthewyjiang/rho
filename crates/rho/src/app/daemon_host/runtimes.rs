@@ -42,7 +42,8 @@ pub(super) fn list(params: RuntimeListParams) -> Result<wire::RuntimeListRespons
                 runtime.into(),
                 unavailable(runtime, &ambient),
                 models(runtime),
-            );
+            )
+            .with_preview(runtime.is_preview());
             match options(runtime) {
                 Some(options) => info.with_options(options),
                 None => info,

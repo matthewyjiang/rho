@@ -12,8 +12,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{RuntimeList, SessionConfigure, SessionNewQueried},
     AgentRuntime, Client, ClientEnvironment, ClientError, ErrorCode, JobState, ModelRef,
-    RuntimeListParams, RuntimeModels, SessionChange, SessionConfigureParams, SessionEvent,
-    SessionId, SessionNewParams, SessionNewQuery, SessionSetup, TurnOutcome,
+    PermissionMode, RuntimeListParams, RuntimeModels, SessionChange, SessionConfigureParams,
+    SessionEvent, SessionId, SessionNewParams, SessionNewQuery, SessionSetup, TurnOutcome,
 };
 
 use super::{
@@ -166,7 +166,15 @@ async fn open_on_devin(
     environment: &ClientEnvironment,
     options: &[(&str, &str)],
 ) -> Result<SessionId, (Option<ErrorCode>, String)> {
-    let query = SessionNewQuery::new(
+    let query = devin_query(sandbox, environment).runtime_options(runtime_options(options));
+    open_queried(client, &query)
+        .await
+        .map(|(session, _)| session)
+}
+
+/// A new session on Devin in the sandbox's workspace, from `environment`.
+fn devin_query(sandbox: &Sandbox, environment: &ClientEnvironment) -> SessionNewQuery {
+    SessionNewQuery::new(
         SessionNewParams {
             cwd: sandbox.workspace.clone(),
             environment: environment.clone(),
@@ -178,11 +186,18 @@ async fn open_on_devin(
         },
         Some(AgentRuntime::Devin),
     )
-    .runtime_options(runtime_options(options));
+}
+
+/// The session `query` opens, with the mode it opened in, or how the
+/// daemon refused it.
+async fn open_queried(
+    client: &Client,
+    query: &SessionNewQuery,
+) -> Result<(SessionId, PermissionMode), (Option<ErrorCode>, String)> {
     client
-        .request::<SessionNewQueried>(&query)
+        .request::<SessionNewQueried>(query)
         .await
-        .map(|opened| opened.session)
+        .map(|opened| (opened.session, opened.options.permission_mode.current))
         .map_err(|error| match error {
             ClientError::Rpc { error, .. } => (error.error_code(), error.message),
             error => panic!("the open failed outside the protocol: {error}"),
@@ -332,8 +347,10 @@ async fn a_devin_session_runs_the_model_a_person_picks_and_refuses_one_devin_lac
 }
 
 // Covers: a session on Devin opens only in Bypass: Devin runs every tool
-// on its own VM and asks no permission, so the open refuses another mode
-// and names why, before any Devin process starts.
+// on its own VM and asks no permission, so the open refuses another mode,
+// the config's or one its new asks for, and names why, before any Devin
+// process starts. One its new asks to open in Bypass opens there, whatever
+// the config's mode, as a client's draft of a Devin session shows it.
 // Owner: daemon session open on Devin (devin_runtime fence).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_devin_session_opens_only_in_bypass() {
@@ -341,18 +358,84 @@ async fn a_devin_session_opens_only_in_bypass() {
     let environment = fake_devin(&sandbox);
     sandbox.set_permission_mode("auto");
     let client = sandbox.start_daemon("tool-call").await;
+    let refused = |mode: &str| {
+        Err((
+            Some(ErrorCode::SessionOpenFailed),
+            format!("could not open session: devin agents run only in Bypass, not {mode}: Devin runs every tool on its own cloud VM and asks no permission, so Rho cannot fence or approve its tool calls"),
+        ))
+    };
 
-    let opened = open_on_devin(&sandbox, &client, &environment, &[]).await;
+    let mut opened = Vec::new();
+    for asked in [
+        None,
+        Some(PermissionMode::AllowEdits),
+        Some(PermissionMode::Bypass),
+    ] {
+        let query = devin_query(&sandbox, &environment);
+        let query = match asked {
+            Some(mode) => query.permission_mode(mode),
+            None => query,
+        };
+        opened.push(open_queried(&client, &query).await.map(|(_, mode)| mode));
+    }
 
     assert_eq!(
         (opened, journal(&sandbox).exists()),
         (
-            Err((
-                Some(ErrorCode::SessionOpenFailed),
-                "could not open session: devin agents run only in Bypass, not auto: Devin runs every tool on its own cloud VM and asks no permission, so Rho cannot fence or approve its tool calls".to_owned(),
-            )),
+            vec![
+                refused("auto"),
+                refused("allow_edits"),
+                Ok(PermissionMode::Bypass)
+            ],
             false,
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Devin session that opened in the Bypass its new asked for,
+// under a config in another mode, keeps it: unloaded and reopened, it runs
+// in Bypass, rather than fail to reopen in the config's.
+// Owner: daemon session open on Devin (kept settings).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_session_reopens_in_the_mode_its_new_asked_for() {
+    use rho_protocol::{methods::SessionAttach, SessionAttachParams};
+
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("auto");
+    let client = sandbox
+        .start_daemon_with("tool-call", &super::sessions::UNLOAD_SOON)
+        .await;
+    let query = devin_query(&sandbox, &environment).permission_mode(PermissionMode::Bypass);
+    let (session, _) = open_queried(&client, &query).await.unwrap();
+    sandbox.wait_unloaded(&session, /*times*/ 1).await;
+
+    // Kept attached, so the reopened session stays loaded.
+    let (person, _notifications) = sandbox.connect_following().await;
+    person
+        .request::<SessionAttach>(&SessionAttachParams {
+            session: session.clone(),
+            after: None,
+            environment: environment.clone(),
+            setup: SessionSetup::default(),
+        })
+        .await
+        .unwrap();
+    let reopened = client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session,
+            change: SessionChange::RuntimeOptions {
+                options: BTreeMap::new(),
+            },
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        reopened.options.permission_mode.current,
+        PermissionMode::Bypass,
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
