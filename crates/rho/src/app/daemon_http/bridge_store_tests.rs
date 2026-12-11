@@ -177,3 +177,35 @@ fn a_bridge_serves_where_it_recorded_while_it_runs() {
         )
     );
 }
+
+// Covers: where other machines reach a bridge started by hand, as on
+// Windows, where no setup records it: the first address off loopback that
+// a running bridge recorded. A bridge on loopback alone, one that stopped,
+// and an earlier rho's, which named no address, reach no other machine.
+// Owner: daemon_http::bridge_store.
+#[test]
+fn other_machines_reach_a_running_bridge_off_loopback() {
+    let (live, stopped) = (std::process::id(), exited_pid());
+    let listening = |listeners: &[(u32, SocketAddr)]| Recorded {
+        backend: File,
+        earlier: None,
+        listening: listeners
+            .iter()
+            .map(|&(pid, address)| Listener { pid, address })
+            .collect(),
+    };
+    let cases = [
+        listening(&[(live, loopback())]),
+        listening(&[(stopped, overlay()), (live, loopback())]),
+        listening(&[(live, loopback()), (live, overlay())]),
+        Recorded {
+            backend: File,
+            earlier: Some(live),
+            listening: Vec::new(),
+        },
+    ];
+    assert_eq!(
+        cases.map(|recorded| recorded.reachable()),
+        [None, None, Some(overlay()), None]
+    );
+}

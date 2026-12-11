@@ -230,4 +230,43 @@ This stops and deletes the service, then revokes the `rho-ui` token (`--token` n
 
 ## By hand {#by-hand}
 
-On Windows, setup has no service manager to install into. Run the bridge yourself, as [Over HTTP](/daemon#over-http) describes: `rho daemon token rotate <name>` prints a token, and `rho daemon serve --http <address>` runs the bridge. Add the machine in Rho UI with that address and token. With `install.ps1` or a release archive, NSSM or WinSW can keep the bridge running; restart that service after each update ([Over HTTP](/daemon#over-http) explains why). With Scoop, don't use a service wrapper: the bridge moves onto a copy of `rho.exe` under `~/.rho/daemon/bridge-bin` as it starts, so Scoop can update Rho while it runs, and the wrapper loses track of it. That copy keeps running after `scoop uninstall rho`, and Windows won't let `rho uninstall` delete it while it runs, so stop the bridge before either.
+On Windows, setup has no service manager to install into, so run the bridge yourself on the machine's Tailscale or NetBird address:
+
+```powershell
+rho daemon serve --http <its Tailscale or NetBird address>:8766
+```
+
+A bridge you start this way counts as listening. `rho machines link`, `rho machines pair` and Rho UI's link flow find it from the record it keeps in your rho home, and the pairing strings they print send devices and other machines to it. A bridge on `127.0.0.1` serves only this machine, so linking and pairing refuse it and say what to run. To add the machine in Rho UI without a pairing string, `rho daemon token rotate <name>` prints a token to paste with the bridge's address ([Over HTTP](/daemon#over-http)).
+
+To keep the bridge running, have Task Scheduler start it whenever you log in and again within a minute if it stops. Registering the task needs no admin rights. In PowerShell, with your NetBird or Tailscale address for `<address>`:
+
+```powershell
+$rho = (Get-Command rho).Source
+$me = "$env:USERDOMAIN\$env:USERNAME"
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)).Repetition
+Register-ScheduledTask -TaskPath '\rho\' -TaskName 'rho-daemon-http' -Trigger $trigger `
+  -Action (New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$rho`" daemon serve --http <address>:8766") `
+  -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) `
+  -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)
+Start-ScheduledTask -TaskPath '\rho\' -TaskName 'rho-daemon-http'
+```
+
+- `conhost.exe --headless` keeps the bridge from opening a console window.
+- The task starts it only for your own logon, so it starts after you log in, not at boot. Task Scheduler's own restart-on-failure doesn't restart a program that exits, so the one-minute repetition does it, and `IgnoreNew` skips a repetition while the bridge runs.
+- After an update, and on a Scoop install as it moves onto its copy, the bridge starts its successor and exits ([Over HTTP](/daemon#over-http)). The task keeps running while the successor serves.
+- Stopping or unregistering the task leaves a running bridge alone. To undo it, unregister the task, then stop the `rho.exe daemon serve` process.
+
+Windows Firewall blocks other machines from the bridge until a rule allows it, and only an administrator can add one. In an elevated PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "rho bridge" -Direction Inbound -Protocol TCP -LocalPort 8766 -RemoteAddress 100.64.0.0/10 -Action Allow -Profile Any
+```
+
+The rule names the port rather than the program, since an update or Scoop's copy runs the bridge from another path. If you once declined Windows' prompt to let `rho.exe` listen, it left block rules, which win over any allow rule; remove them in the same elevated PowerShell:
+
+```powershell
+Get-NetFirewallApplicationFilter | Where-Object Program -like '*\rho*.exe' | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
+```
+
+Service wrappers such as NSSM or WinSW lose track of the bridge once it starts its successor, after an update or on a Scoop install, so prefer the task. A Scoop install's bridge keeps running from its copy under `~/.rho/daemon/bridge-bin` after `scoop uninstall rho`, and Windows won't let `rho uninstall` delete that copy while it runs, so stop the bridge before either.

@@ -687,7 +687,7 @@ fn cannot_listen(refusal: &ListenRefusal, this: &str) -> RpcError {
             "{this}'s bridge was set up on {address}, which {this} no longer has, as when its Tailscale or NetBird is disconnected or gave it another address; reconnect it, or move the bridge with `rho daemon bridge setup` there, with the flags you set it up with"
         ),
         ListenRefusal::Unsupported => format!(
-            "rho can't run a bridge as a service on {this}'s OS; run `rho daemon serve --http` there as a service by hand"
+            "no bridge on {this} serves other machines, and rho can't set one up as a service on its OS; on {this}, run `rho daemon serve --http <its Tailscale or NetBird address>:8766` and keep it running, as https://matthewyjiang.github.io/rho/bridge#by-hand says (a bridge on loopback serves {this} alone)"
         ),
         ListenRefusal::NotStarted { why } => format!("{this}'s bridge did not start: {why}"),
         _ => format!("{this} can't listen for other machines"),

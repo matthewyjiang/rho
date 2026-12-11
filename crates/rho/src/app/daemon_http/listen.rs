@@ -16,6 +16,9 @@
 //! machine may not reach its own overlay address at all. When it can't,
 //! the answer carries a note saying so, and the bridge still listens for
 //! the machines that can.
+//!
+//! Where setup has no service manager, as on Windows, nothing is set up:
+//! a bridge a person started counts, as its record says where it listens.
 
 use rho_protocol::ListenRefusal;
 
@@ -67,11 +70,40 @@ impl From<anyhow::Error> for ListenFailed {
     }
 }
 
-/// `rho daemon bridge setup` runs only with systemd or launchd, so there is
-/// no bridge service to turn on.
+/// `rho daemon bridge setup` runs only with systemd or launchd, so here a
+/// bridge listens only if a person started one (`docs/bridge.md`, By
+/// hand): one that recorded an address off loopback, and serves there as
+/// [`super::self_check::check`] tells, counts, as one setup installed
+/// does. Without one, it refuses as [`ListenRefusal::Unsupported`], whose
+/// message says what to run.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) async fn listen() -> Result<rho_protocol::MeshListenResponse, ListenFailed> {
-    Err(ListenFailed::Refused(ListenRefusal::Unsupported))
+    use super::{
+        bridge_store, device_pair,
+        self_check::{self, Check},
+    };
+
+    let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
+    let refused = || ListenFailed::Refused(ListenRefusal::Unsupported);
+    let listen = bridge_store::running_on(&rho_home)?
+        .and_then(|running| running.reachable())
+        .ok_or_else(refused)?;
+    match self_check::check(&rho_home, listen).await? {
+        Check::Serving(serving) => {
+            tracing::debug!(
+                pid = serving.pid,
+                credential_store = serving.backend.as_str(),
+                %listen,
+                "a bridge started by hand listens for other machines"
+            );
+            let url = device_pair::ws_url(listen)?;
+            let notes = serving.unreached.map(|unreached| unreached.to_string());
+            Ok(rho_protocol::MeshListenResponse::already(url.to_string())
+                .with_notes(notes.into_iter().collect()))
+        }
+        // Its record is stale, or its address went: no bridge serves.
+        Check::NotServing | Check::AddressGone => Err(refused()),
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

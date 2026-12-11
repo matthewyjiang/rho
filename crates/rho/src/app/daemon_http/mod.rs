@@ -36,7 +36,6 @@ pub(crate) mod peer;
 mod push_registrations;
 pub(super) mod redeem;
 mod refusals;
-#[cfg(unix)]
 mod self_check;
 mod server;
 #[cfg(unix)]
