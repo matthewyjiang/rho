@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.20.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.19.0...rho-protocol-v1.20.0) (2026-12-11)
+
+
+### Features
+
+* **daemon:** make a resent steer apply once ([#2507](https://github.com/matthewyjiang/rho/issues/2507)) ([5b0942e](https://github.com/matthewyjiang/rho/commit/5b0942e563e89820df6db2a2e9011078da7a5c96))
+* **protocol:** add check_push_token beside check_push_key ([#2508](https://github.com/matthewyjiang/rho/issues/2508)) ([55ca176](https://github.com/matthewyjiang/rho/commit/55ca17695e2c8d094a4d5ad848aa1c4d2fa0b31a))
+* **protocol:** check a push's fingerprint when answering from the lock screen ([#2505](https://github.com/matthewyjiang/rho/issues/2505)) ([993f878](https://github.com/matthewyjiang/rho/commit/993f878ece3927ad35023c30b233dd769f72fb97))
+* **protocol:** list the permission modes each runtime takes ([#2509](https://github.com/matthewyjiang/rho/issues/2509)) ([35b40be](https://github.com/matthewyjiang/rho/commit/35b40beedec24cb16e4f3f26fc7985655ddf3f9b))
+
 ## [1.19.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.18.0...rho-protocol-v1.19.0) (2026-12-11)
 
 
