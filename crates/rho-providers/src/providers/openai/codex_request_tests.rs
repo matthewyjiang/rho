@@ -76,6 +76,7 @@ fn codex_model_switch_preserves_native_context_on_repeated_sends() {
 #[tokio::test]
 async fn priority_service_tier_is_sent_only_for_fast_capable_codex_models() {
     for (model, expected) in [
+        ("gpt-6.3-astra", Some("priority")),
         ("gpt-6.2-astra", Some("priority")),
         ("gpt-6.2-sol", Some("priority")),
         ("gpt-6-astra", Some("priority")),
