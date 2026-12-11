@@ -520,7 +520,7 @@ impl Inputs {
             Err(RpcError::new(
                 ErrorCode::FingerprintMismatch,
                 format!(
-                    "input request {id} asks something other than the notification answered: it took nothing; answer the open request in the app"
+                    "input request {id} asks something other than the notification showed, so it took nothing; show the session's open requests instead"
                 ),
             ))
         }
