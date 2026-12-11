@@ -190,7 +190,8 @@ async fn set<P: AcpAgentPolicy>(
     let shown = |options: &[v1::SessionConfigOption]| handshake::offers(options, &choice);
     let read = pages::read_until(session, options, &choice.id, shown, policy, updates).await?;
     let options = read.options;
-    if read.cut && !handshake::offers(&options, &choice) {
+    // Cut only once `shown` failed, so the value is on no page read.
+    if read.cut {
         return Err(error(format!(
             "acp: {}: value `{}` is not on the first {} pages of values, the most rho reads",
             handshake::config_step(&choice),

@@ -43,8 +43,9 @@ fn grouped(groups: &[(&str, &[&str])], cursor: &str) -> SessionConfigOption {
 }
 
 // Covers: a later page's values join the option's after its own, once
-// each, grouped or not (a group the option has gets its values), and the option then says where the pages read so
-// far end (the page's `_meta`); a page of another shape merges nothing.
+// each, grouped or not (a group the option has gets its values), and the
+// option then says where the pages read so far end (the page's `_meta`);
+// a page of another shape merges nothing.
 // Owner: ACP v2 setup (paged select options).
 #[test]
 fn a_later_page_adds_its_new_values_and_its_cursor() {
