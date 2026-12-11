@@ -4652,6 +4652,11 @@
           "type": "string"
         },
         {
+          "const": "new_session_permission_mode",
+          "description": "It opens a session in the permission mode\n[`super::SessionNewQuery::permission_mode`] asks for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the NewSessionPermissionMode feature gate; every daemon opens a session in the mode its new asks for.\n\nA daemon of an earlier minor ignores the field and opens the session\nin its config's mode, so a client tells one that takes it by this\nname until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -16264,6 +16269,10 @@
           ],
           "description": "The options a person chooses for a session on it\n([`super::SessionNewQuery::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still\nname the agent's others. A daemon that\ndoes not name [`super::DaemonFeature::PersonRuntimeOptions`] lists\nevery option its agent offered. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
         },
+        "preview": {
+          "description": "Whether the runtime ships as a preview: offered like any other, but\nnot yet proven against its live service in this release, which a\nclient says beside its name. Absent when it is not, and from a\ndaemon of an earlier minor.",
+          "type": "boolean"
+        },
         "runtime": {
           "$ref": "#/$defs/AgentRuntime"
         },
@@ -19035,7 +19044,7 @@
               "type": "null"
             }
           ],
-          "description": "The most permissive mode a session this turn starts may run in, and\none it prompts may be running in: the mode a linked machine's grant\nallows, carried down the line it started. A session that would open\nabove it opens in the most permissive mode it offers within it, and\na prompt of one running above it is refused. Absent for no limit."
+          "description": "The most permissive mode a session this turn starts may run in, and\none it prompts may be running in: the mode a linked machine's grant\nallows, carried down the line it started. A session asked to open\nabove it ([`super::SessionNewQuery::permission_mode`]) is refused,\none that would open above it otherwise opens in the most permissive\nmode it offers within it, and a prompt of one running above it is\nrefused. Absent for no limit."
         },
         "origin": {
           "anyOf": [
@@ -20091,6 +20100,17 @@
             }
           ],
           "description": "The session whose turn starts this one, such as the session of an\nagent that starts a peer through session control (#1714). The daemon\nrecords the job writing that session as the new session's job's\n[`super::JobSummary::parent`], and the new session's turns then wait\nfor capacity in the daemon-wide agent budget, as subagent runs do\n([`super::JobState::Queued`]). The new session saves, as\n[`super::DetailedSessionSummary::parent`], that session, or, when a\nsubagent run or workflow node writes it, the session whose turn runs\nthat run or workflow. A session no job of the daemon writes, such as\none an in-process rho runs, records no parent, in the job or the\nsaved session, but the new session's turns still share the budget.\nThe new session also opens in the permission mode, on the runtime\nand model, and at the reasoning level, a person chose for the\nsessions the nearest session a person or session control opened\nstarts: `parent` itself, or the session whose turn runs the subagent\nor workflow node writing it ([`super::SessionChange::StartedSessionPermissionMode`],\n[`super::SessionChange::StartedSessionModel`],\n[`super::SessionChange::StartedSessionRuntime`],\n[`super::SessionChange::StartedSessionReasoning`])."
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::SessionOpenFailed`], and one more permissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]; either opens nothing. A daemon\nthat does not name [`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
         },
         "runtime": {
           "anyOf": [

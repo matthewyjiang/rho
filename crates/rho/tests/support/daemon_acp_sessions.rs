@@ -1420,8 +1420,9 @@ async fn a_claude_session_is_titled_from_its_first_prompt() {
 }
 
 // Covers: the runtime list says which runtimes the client's machine can
-// run a session on, with why not, and where each one's models come from,
-// found on the client's `PATH`: here one with `agy` and no Claude adapter.
+// run a session on, with why not, where each one's models come from,
+// found on the client's `PATH`: here one with `agy` and no Claude adapter,
+// and which ship as a preview: Devin alone.
 // Owner: daemon runtime list (runtimes.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_runtime_list_says_what_the_clients_machine_runs() {
@@ -1457,6 +1458,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 runtime.unavailable.is_none(),
                 source,
                 default,
+                runtime.preview,
             )
         })
         .collect();
@@ -1464,7 +1466,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
     assert_eq!(
         shown,
         vec![
-            (AgentRuntime::Rho, true, "model_list".into(), None),
+            (AgentRuntime::Rho, true, "model_list".into(), None, false),
             (
                 AgentRuntime::ClaudeCli,
                 false,
@@ -1473,9 +1475,16 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                     provider: "claude-code".to_owned(),
                     model: "default".to_owned(),
                 }),
+                false,
             ),
-            (AgentRuntime::Antigravity, true, "unlisted".into(), None),
-            (AgentRuntime::Devin, false, "unlisted".into(), None),
+            (
+                AgentRuntime::Antigravity,
+                true,
+                "unlisted".into(),
+                None,
+                false
+            ),
+            (AgentRuntime::Devin, false, "unlisted".into(), None, true),
         ]
     );
 }

@@ -1,9 +1,10 @@
 //! A grant's mode cap ([`ModeCap`]): the most permissive mode a session
 //! that a line of sessions a linked machine started opens or is prompted
-//! in (`docs/mesh.md`). A session that opens above it is put in the most
-//! permissive mode it offers within it, or deleted when it offers none, so
-//! nothing runs above the cap for a person here. A prompt of a session
-//! running above it is refused before its turn starts
+//! in (`docs/mesh.md`). A session asked to open above it is refused
+//! ([`refuse_asked`]); one that would open above it otherwise is put in
+//! the most permissive mode it offers within it, or deleted when it offers
+//! none, so nothing runs above the cap for a person here. A prompt of a
+//! session running above it is refused before its turn starts
 //! ([`refuse_above`]), as a person here may have raised it since.
 
 use rho_protocol::{
@@ -93,6 +94,24 @@ pub(super) fn above_cap(session: &LoadedSession, cap: ModeCap, set_by: &str) -> 
             "session {} runs in a permission mode this rho does not know",
             session.id
         )),
+    }
+}
+
+/// Refuses `asked`, the mode a new session's `rho/session/new` asks it to
+/// open in, when it is more permissive than `cap`, the cap of the grant it
+/// opens under, if any: no caller opens a session above the cap its line
+/// runs under, as none prompts one there ([`above_cap`]).
+pub(super) fn refuse_asked(asked: PermissionMode, cap: Option<ModeCap>) -> Result<(), RpcError> {
+    match cap {
+        Some(cap) if !cap.allows(asked) => Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            format!(
+                "could not open the session in {}: it is more permissive than the {} its grant allows",
+                asked.as_str(),
+                cap.0.as_str()
+            ),
+        )),
+        Some(_) | None => Ok(()),
     }
 }
 

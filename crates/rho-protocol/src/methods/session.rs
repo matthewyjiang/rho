@@ -297,6 +297,21 @@ pub struct SessionNewQuery {
     /// ignores them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runtime_options: BTreeMap<String, String>,
+    /// The permission mode the session opens in, in place of the one its
+    /// config or its starter's choice would give it
+    /// ([`super::SessionChange::StartedSessionPermissionMode`]); absent,
+    /// that one. Checked as [`super::SessionChange::PermissionMode`] is on
+    /// an open session: a mode its runtime does not take, such as one
+    /// stricter than Bypass on Devin, is
+    /// [`crate::ErrorCode::SessionOpenFailed`], and one more permissive
+    /// than its grant allows ([`super::SessionGrant::max_permission_mode`],
+    /// as a linked machine's grant caps it) is
+    /// [`crate::ErrorCode::InvalidParams`]; either opens nothing. A daemon
+    /// that does not name [`super::DaemonFeature::NewSessionPermissionMode`]
+    /// ignores it and opens the session in that other mode, which the
+    /// answer's options show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<super::PermissionMode>,
 }
 
 impl SessionNewQuery {
@@ -308,6 +323,16 @@ impl SessionNewQuery {
             started_by: None,
             started_by_machine: None,
             runtime_options: BTreeMap::new(),
+            permission_mode: None,
+        }
+    }
+
+    /// The query, opening the session in `mode` ([`Self::permission_mode`]).
+    #[must_use]
+    pub fn permission_mode(self, mode: super::PermissionMode) -> Self {
+        Self {
+            permission_mode: Some(mode),
+            ..self
         }
     }
 

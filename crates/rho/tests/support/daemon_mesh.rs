@@ -11,15 +11,15 @@ use std::path::PathBuf;
 use rho_protocol::{
     methods::{
         DeviceList, DevicePair, JobList, MeshAway, MeshGrantGet, MeshGrantSet, MeshGrantUpdate,
-        MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew, Status,
-        MESH_GRANT_UPDATE,
+        MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew,
+        SessionNewQueried, Status, MESH_GRANT_UPDATE,
     },
     AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
     DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders,
     LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse,
     MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
     MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
-    SessionId, SessionNewParams, SessionSetup, StatusParams,
+    SessionId, SessionNewParams, SessionNewQuery, SessionSetup, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{
@@ -700,7 +700,8 @@ fn new_session(cwd: PathBuf, sandbox: &Sandbox) -> SessionNewParams {
 // the token the link gave it, as a linked machine whatever its hello
 // claims: an agent calling session control alone, listed among the
 // devices there as a connected peer. A session it starts opens in no more
-// permissive a mode than its grant allows, in the grant's folders only,
+// permissive a mode than its grant allows, refused when it asks for one
+// above it, in the grant's folders only,
 // and a session a person there raised above that mode, until lowered, or
 // gave a directory outside the folders, is out of its reach. A grant without sessions refuses its starts, and
 // unlinking closes its connection.
@@ -730,6 +731,13 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
         peer.request::<SessionNew>(&new_session(std::env::temp_dir(), &there.sandbox))
             .await,
     );
+    let asked_above = refused(
+        peer.request::<SessionNewQueried>(
+            &SessionNewQuery::from(new_session(workspace.clone(), &there.sandbox))
+                .permission_mode(PermissionMode::Bypass),
+        )
+        .await,
+    );
     let opened = peer
         .request::<SessionNew>(&new_session(workspace.clone(), &there.sandbox))
         .await
@@ -746,6 +754,7 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
             pair,
             jobs,
             outside,
+            asked_above,
             opened.options.permission_mode.current,
         ),
         (
@@ -753,6 +762,7 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
             not_for_linked,
             Ok(()),
             not_for_linked,
+            Err(Some(ErrorCode::InvalidParams)),
             PermissionMode::Plan,
         )
     );

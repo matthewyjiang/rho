@@ -42,7 +42,7 @@ use super::{
     acp_turns,
     configure::{set_up_new_session, set_up_started_agent_session, NewModel},
     engine::Engine,
-    grant,
+    grant, mode_cap,
     open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder, Workspace},
     options, reopen,
     reopen::FirstTurn,
@@ -189,9 +189,14 @@ impl Sessions {
                 },
             runtime,
             runtime_options,
+            permission_mode,
             ..
         } = query;
         let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
+        let permission_mode = permission_mode
+            .map(crate::permission::PermissionMode::try_from)
+            .transpose()
+            .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "unknown permission mode"))?;
         self.refuse_when_stopping()?;
         let workspace = Workspace::parse("cwd", &cwd)?;
         // Resolved before the session opens, so a malformed parent, or
@@ -233,6 +238,12 @@ impl Sessions {
             starter.as_ref().map(|starter| &starter.grant),
         );
         let with = OpenWith::under(opening, &environment, setup)?;
+        // Checked before anything opens, against the cap the session opens
+        // under; its runtime checks it as the session opens (below), as
+        // either checks a mode change.
+        if let Some(mode) = permission_mode {
+            mode_cap::refuse_asked(mode, with.grant.scope.max_mode)?;
+        }
         // Refused now, as `rho/runtime/list` tells the client it would be,
         // whether `runtime` or `agent` chose the runtime, rather than by
         // the session's first turn, which may wait for a slot first; and
@@ -325,6 +336,7 @@ impl Sessions {
                 agent,
                 started_by: starter.map(|starter| starter.session),
                 model: opens_on,
+                permission_mode,
             },
             &with,
             &self.subagents,
@@ -372,10 +384,11 @@ impl Sessions {
         let set_up = match (started, &mut opened.engine) {
             (Err(error), _) => Err(error),
             (Ok(started), Engine::Rho(runtime)) => {
-                set_up_new_session(runtime, &opened.config, started, new_model).await
+                set_up_new_session(runtime, &opened.config, started, new_model, permission_mode)
+                    .await
             }
             (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
-                set_up_started_agent_session(turns, engine, choosing, chosen)
+                set_up_started_agent_session(turns, engine, choosing, chosen, permission_mode)
                     .and_then(|()| open_with(turns, runtime_options))
             }
             (Ok(None), Engine::Acp(turns)) => open_with(turns, runtime_options),

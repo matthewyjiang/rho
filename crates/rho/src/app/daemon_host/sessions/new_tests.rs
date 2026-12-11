@@ -119,6 +119,7 @@ async fn a_saved_choice_this_rho_cannot_use_refuses_new_and_survives_a_save() {
             &Config::default(),
             Some((&choosing.id, chosen)),
             NewModel::Chosen,
+            /*asked*/ None,
         )
         .await
         .map_err(|error| error.code);
@@ -187,6 +188,7 @@ async fn a_chosen_level_applies_unless_the_session_reasons_as_its_starter() {
             &Config::default(),
             Some((&choosing.id, chosen)),
             new_model,
+            /*asked*/ None,
         )
         .await
         .unwrap();

@@ -86,6 +86,7 @@ use crate::{
     browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
+    permission::PermissionMode,
     session::{SavedAgent, SavedRoot, Session as StoredSession},
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
@@ -137,12 +138,16 @@ pub(super) enum Opening {
     /// Nothing yet: a new session in `workspace`, running as agent `agent`,
     /// the default agent when `None`, which session `started_by` started
     /// through session control, if one did, on `model` in place of the
-    /// conversation model when one names it.
+    /// conversation model when one names it. A session an agent of another
+    /// runtime runs opens in `permission_mode` in place of the mode its
+    /// agent was bound in when its client asked for one; rho's loop takes
+    /// it once the session opened (see `set_up_new_session`).
     New {
         workspace: Workspace,
         agent: Option<String>,
         started_by: Option<rho_sdk::SessionId>,
         model: Option<OpensOn>,
+        permission_mode: Option<PermissionMode>,
     },
     /// The session saved here, opened in its own workspace as the agent it
     /// was saved as.

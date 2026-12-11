@@ -28,12 +28,15 @@ use crate::{
 /// is kept only for the sessions it starts. A part the agent's runtime
 /// refuses, as Supervised in a session nobody attends, or one this rho
 /// cannot read, fails the open rather than run looser or on another model.
-/// The agent checks the model as its first turn starts.
+/// The agent checks the model as its first turn starts. A session its
+/// client `asked` to open in a mode opened in it, which replaces the chosen
+/// one; the choice is still kept.
 pub(in super::super) fn set_up_started_agent_session(
     turns: &mut AcpTurns,
     engine: AgentRuntime,
     choosing: &rho_sdk::SessionId,
     chosen: wire::StartedSessionDefaults,
+    asked: Option<PermissionMode>,
 ) -> Result<(), RpcError> {
     let refused = |part: &str, message: String| {
         RpcError::new(
@@ -54,7 +57,7 @@ pub(in super::super) fn set_up_started_agent_session(
             .set_model(model.model.clone())
             .map_err(|error| refused(&part, format!("{error:#}")))?;
     }
-    if let Some(mode) = mode {
+    if let (Some(mode), None) = (mode, asked) {
         turns
             .set_permission_mode(mode)
             .map_err(|error| refused("in the permission mode", format!("{error:#}")))?;
@@ -143,7 +146,8 @@ pub(in super::super) enum NewModel<'a> {
 /// resolving it here. `new_model` says which model it runs on: one its
 /// client asked for or its starter's own, as an agent with `session_model:
 /// starter` opens on, replaces the chosen one, which it keeps only for the
-/// sessions it starts. When a part
+/// sessions it starts. A mode its client `asked` for likewise replaces the
+/// chosen one, as a [`Change::PermissionMode`]. When a part
 /// changed its own settings, it keeps them, so a reopen restores them. A
 /// part it cannot take fails the open, naming it, rather than leave the
 /// session on the config's: the mode a person chose may be stricter. With
@@ -154,13 +158,14 @@ pub(in super::super) async fn set_up_new_session(
     config: &Config,
     started: Option<(&rho_sdk::SessionId, wire::StartedSessionDefaults)>,
     new_model: NewModel<'_>,
+    asked: Option<PermissionMode>,
 ) -> Result<(), RpcError> {
     let (choosing, chosen) = match started {
         Some((choosing, chosen)) => (Some(choosing), chosen),
         None => (None, wire::StartedSessionDefaults::default()),
     };
     let nothing_to_set = match new_model {
-        NewModel::Chosen => chosen == wire::StartedSessionDefaults::default(),
+        NewModel::Chosen => chosen == wire::StartedSessionDefaults::default() && asked.is_none(),
         NewModel::Asked(_) | NewModel::Starters => false,
     };
     if nothing_to_set {
@@ -243,16 +248,22 @@ pub(in super::super) async fn set_up_new_session(
     }
     if let Some(mode) = mode {
         let part = format!("in the permission mode {}", mode.as_str());
-        changes.push((
-            part.clone(),
-            ChosenBy::Starter,
-            Change::PermissionMode(mode),
-        ));
+        if asked.is_none() {
+            changes.push((
+                part.clone(),
+                ChosenBy::Starter,
+                Change::PermissionMode(mode),
+            ));
+        }
         changes.push((
             part,
             ChosenBy::Starter,
             Change::StartedSessionPermissionMode(Some(mode)),
         ));
+    }
+    if let Some(mode) = asked {
+        let part = format!("in the permission mode {}", mode.as_str());
+        changes.push((part, ChosenBy::Client, Change::PermissionMode(mode)));
     }
     let level_refused = |level, error| {
         refused(

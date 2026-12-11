@@ -368,3 +368,82 @@ async fn a_reopened_child_session_keeps_its_limit() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: the mode a session's new asks for is held to what a mode change
+// on an open session may set, for each caller on this machine: a person's
+// client, under no limit, gets any mode, as a mode change sets any; a
+// caller under a grant capped at a mode, as session control passes down a
+// line of sessions a linked machine started, gets none above the cap,
+// and neither does a session that a capped session starts, which opens
+// under its parent's grant; a mode within the cap opens. A refused open
+// opens nothing.
+// Owner: daemon session new (grant mode cap).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
+    use rho_protocol::{methods::SessionNewQueried, PermissionMode, SessionNewQuery};
+
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let capped = SessionGrant {
+        max_permission_mode: Some(PermissionMode::AllowEdits),
+        ..limited_to_the_workspace(&sandbox, 0)
+    };
+    let open_in = |parent: Option<SessionId>, grant: Option<SessionGrant>, mode| {
+        let query = SessionNewQuery::from(SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment: sandbox.client_environment(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent,
+            grant,
+            worktree: false,
+        })
+        .permission_mode(mode);
+        let client = &client;
+        async move {
+            client
+                .request::<SessionNewQueried>(&query)
+                .await
+                .map(|opened| opened.options.permission_mode.current)
+                .map_err(|error| error.error_code())
+        }
+    };
+    let parent = open(
+        &sandbox,
+        &client,
+        sandbox.client_environment(),
+        None,
+        Some(capped.clone()),
+    )
+    .await;
+
+    let opened = [
+        open_in(None, None, PermissionMode::Bypass).await,
+        open_in(None, Some(capped.clone()), PermissionMode::Bypass).await,
+        open_in(None, Some(capped), PermissionMode::AllowEdits).await,
+        open_in(Some(parent), None, PermissionMode::Bypass).await,
+    ];
+    let jobs = client
+        .request::<JobList>(&JobListParams {})
+        .await
+        .unwrap()
+        .jobs
+        .len();
+
+    let above_the_cap = Err(Some(rho_protocol::ErrorCode::InvalidParams));
+    assert_eq!(
+        (opened, jobs),
+        (
+            [
+                Ok(PermissionMode::Bypass),
+                above_the_cap,
+                Ok(PermissionMode::AllowEdits),
+                above_the_cap,
+            ],
+            3,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

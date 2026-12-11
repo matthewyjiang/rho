@@ -109,8 +109,9 @@ impl Opener {
 /// Opens what runs the turns of the session `opening` names, which `agent`,
 /// on an external runtime, runs, as `opener` opens it, serving the agent
 /// the tools `tools` sets up: a new session's file is written now. A mode
-/// the agent's runtime refuses, the one it was bound in or one the session
-/// keeps, is refused here, not as each turn starts.
+/// the agent's runtime refuses, the one it was bound in, the one a new
+/// session's client asked for in its place, or one the session keeps, is
+/// refused here, not as each turn starts.
 pub(super) fn open(
     opening: Opening,
     agent: ExternalAgent,
@@ -120,8 +121,17 @@ pub(super) fn open(
     let agent = agent.attended_as(attendance(opening.starter()?.is_some(), opener));
     let workspace = opening.cwd().to_path_buf();
     let mut turns = match opening {
-        Opening::New { started_by, .. } => {
-            agent.admits(agent.permission_mode())?;
+        Opening::New {
+            started_by,
+            permission_mode,
+            ..
+        } => {
+            // Checked before the file is written, which names it.
+            let mut agent = agent;
+            match permission_mode {
+                Some(mode) => agent.set_permission_mode(mode)?,
+                None => agent.admits(agent.permission_mode())?,
+            }
             AcpTurns::create(
                 SessionId::new(),
                 workspace,
@@ -132,6 +142,13 @@ pub(super) fn open(
                     started_by: started_by.map(|session| session.to_string()),
                 },
             )
+            .and_then(|mut turns| {
+                // Kept as a mode change keeps it, so a reopen runs in it.
+                if let Some(mode) = permission_mode {
+                    turns.set_permission_mode(mode)?;
+                }
+                Ok(turns)
+            })
         }
         Opening::Saved(file) => {
             let engine = file
