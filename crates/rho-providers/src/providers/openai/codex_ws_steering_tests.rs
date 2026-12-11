@@ -1,9 +1,9 @@
+use super::super::persistent::TurnReasoning;
 use super::codex_ws_test_support::{
     body, immediate, read_request_frame, request_body, send_completion, tokens, ws_server,
 };
 use super::*;
 use crate::model::{ContentBlock, Message as ModelMessage, ModelResponse};
-use crate::provider_backend::stream_timeout::STREAM_IDLE_TIMEOUT;
 use serde_json::json;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::net::TcpListener;
@@ -110,7 +110,7 @@ async fn steer_reuses_auto_continuation_when_completion_precedes_ack() {
         let turn = transport.send_responses_turn_steerable(
             body,
             &tokens,
-            STREAM_IDLE_TIMEOUT,
+            TurnReasoning::Effort,
             &mut on_event,
             &mut steering,
         );
@@ -162,7 +162,7 @@ async fn steer_reuses_auto_continuation_when_completion_precedes_ack() {
             ModelMessage::model_context("checklist"),
         ]),
         &tokens(),
-        STREAM_IDLE_TIMEOUT,
+        TurnReasoning::Effort,
         &mut on_event,
         &mut steering,
     ))
@@ -196,7 +196,7 @@ async fn steer_is_released_when_unforwardable_or_failed() {
     let turn = immediate(transport.send_responses_turn_steerable(
         body(vec![json!({"role":"user","content":"one"})]),
         &tokens(),
-        STREAM_IDLE_TIMEOUT,
+        TurnReasoning::Effort,
         &mut on_event,
         &mut steering,
     ))
@@ -280,7 +280,7 @@ async fn queued_steer_sends_after_prior_acknowledgement() {
     let turn = transport.send_responses_turn_steerable(
         body,
         &tokens,
-        STREAM_IDLE_TIMEOUT,
+        TurnReasoning::Effort,
         &mut on_event,
         &mut steering,
     );
@@ -393,7 +393,7 @@ async fn steer_during_reused_continuation_is_reused_again() {
         let turn = transport.send_responses_turn_steerable(
             body,
             &tokens,
-            STREAM_IDLE_TIMEOUT,
+            TurnReasoning::Effort,
             &mut on_event,
             &mut steering,
         );
@@ -432,7 +432,7 @@ async fn steer_during_reused_continuation_is_reused_again() {
         let turn = transport.send_responses_turn_steerable(
             body,
             &tokens,
-            STREAM_IDLE_TIMEOUT,
+            TurnReasoning::Effort,
             &mut on_event,
             &mut steering,
         );
@@ -463,7 +463,7 @@ async fn steer_during_reused_continuation_is_reused_again() {
             json!({"role":"user","content":[{"type":"input_text","text":"S2"}]}),
         ]),
         &tokens(),
-        STREAM_IDLE_TIMEOUT,
+        TurnReasoning::Effort,
         &mut on_event,
         &mut no_steering,
     ))

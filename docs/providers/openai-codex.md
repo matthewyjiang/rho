@@ -106,7 +106,7 @@ Steering is queued in the TUI as today. When the backend accepts it mid-turn, th
 
 ## Persistent reasoning (`gpt-6.3-astra`, unverified)
 
-Persistent reasoning works as described for the [OpenAI provider](/providers/openai). OpenAI documents it for the API. The ChatGPT desktop app offers it through Codex sign-in, but Rho has not yet confirmed that the Codex endpoint accepts the same request.
+The SDK can send the [OpenAI persistent reasoning beta](/providers/openai) request over the Codex WebSocket and its HTTP fallback. OpenAI documents this contract for API keys. **Codex endpoint acceptance is unverified.** Rho does not silently switch to fixed effort if the endpoint rejects it.
 
 ## Async tool calling (GPT-6)
 

@@ -21,8 +21,10 @@ use super::codex_steer::{
     is_steer_pending_required_input, steer_event_type, steer_frame, steer_items, PendingSteer,
     SteerMatch, SteerMode,
 };
+use super::persistent::TurnReasoning;
 use crate::protocol::openai_responses::{
-    handle_codex_sse_value, is_codex_turn_complete, CodexSseResponse, CodexSseState, CodexTransport,
+    handle_codex_sse_value, is_codex_turn_complete, CodexSseResponse, CodexSseState,
+    CodexTransport, REASONING_DEADLINE_EXCEEDED,
 };
 
 /// WebSocket transport for Codex Responses turns.
@@ -196,17 +198,23 @@ impl CodexWsTransport {
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
     ) -> Result<CodexWsTurn, ModelError> {
         let mut steering = None;
-        self.send_responses_turn_steerable(body, tokens, self.idle_timeout, on_event, &mut steering)
-            .await
+        self.send_responses_turn_steerable(
+            body,
+            tokens,
+            TurnReasoning::Effort,
+            on_event,
+            &mut steering,
+        )
+        .await
     }
 
-    /// Sends one streamed turn; the socket fails the turn when it stays
-    /// silent for `idle_timeout`.
+    /// Sends one streamed turn. `turn` sets how long the response stream may
+    /// stay silent; connecting and sending keep the transport's own timeout.
     pub(super) async fn send_responses_turn_steerable(
         &self,
         body: Value,
         tokens: &CodexTokens,
-        idle_timeout: std::time::Duration,
+        turn: TurnReasoning,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
     ) -> Result<CodexWsTurn, ModelError> {
@@ -220,7 +228,7 @@ impl CodexWsTransport {
         match pending_match {
             Some(SteerMatch::Reuse) => {
                 let output = state
-                    .read_open_socket(idle_timeout, on_event, steering, &candidate)
+                    .read_open_socket(self.idle_timeout, turn, on_event, steering, &candidate)
                     .await;
                 return finish_ws_turn(&mut state, candidate, body, output, /*reuse*/ true);
             }
@@ -230,20 +238,21 @@ impl CodexWsTransport {
             }
             None => {}
         }
-        let turn = CodexWsFrame::new(&mut state.continuation, &candidate, body);
+        let frame = CodexWsFrame::new(&mut state.continuation, &candidate, body);
 
         let output = state
             .send_frame(
                 &self.ws_url,
                 tokens,
-                &turn.frame,
-                idle_timeout,
+                &frame.frame,
+                self.idle_timeout,
+                turn,
                 on_event,
                 steering,
                 Some(&candidate),
             )
             .await;
-        finish_ws_turn(&mut state, candidate, turn.into_full_body(), output, false)
+        finish_ws_turn(&mut state, candidate, frame.into_full_body(), output, false)
     }
 
     pub(super) async fn send_responses_turn_silent(
@@ -315,15 +324,16 @@ impl CodexWsState {
         ws_url: &str,
         tokens: &CodexTokens,
         frame: &Value,
-        idle_timeout: std::time::Duration,
+        send_timeout: std::time::Duration,
+        turn: TurnReasoning,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
         candidate: Option<&CodexContinuationCandidate>,
     ) -> Result<CodexWsCompleted, CodexWsFailure> {
         let socket = self
-            .send_on_routed_socket(ws_url, tokens, frame, idle_timeout)
+            .send_on_routed_socket(ws_url, tokens, frame, send_timeout)
             .await?;
-        collect_codex_ws_response(socket, idle_timeout, on_event, steering, candidate).await
+        collect_codex_ws_response(socket, send_timeout, turn, on_event, steering, candidate).await
     }
 
     async fn send_on_routed_socket(
@@ -372,7 +382,8 @@ impl CodexWsState {
 
     async fn read_open_socket(
         &mut self,
-        idle_timeout: std::time::Duration,
+        send_timeout: std::time::Duration,
+        turn: TurnReasoning,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
         candidate: &CodexContinuationCandidate,
@@ -384,7 +395,15 @@ impl CodexWsState {
                 _message: "steered continuation reused a closed websocket".into(),
             })?
             .socket;
-        collect_codex_ws_response(socket, idle_timeout, on_event, steering, Some(candidate)).await
+        collect_codex_ws_response(
+            socket,
+            send_timeout,
+            turn,
+            on_event,
+            steering,
+            Some(candidate),
+        )
+        .await
     }
 
     async fn send_frame_silent(
@@ -451,25 +470,25 @@ async fn connect_codex_ws(
     Ok(socket)
 }
 
+/// Reads one turn's events. Steer sends wait at most `send_timeout`; the
+/// stream may stay silent for `turn`'s idle limit.
 async fn collect_codex_ws_response(
     socket: &mut CodexSocket,
-    idle_timeout: std::time::Duration,
+    send_timeout: std::time::Duration,
+    turn: TurnReasoning,
     on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
     steering: &mut Option<ProviderSteeringReceiver>,
     candidate: Option<&CodexContinuationCandidate>,
 ) -> Result<CodexWsCompleted, CodexWsFailure> {
-    let mut state = CodexSseState::default();
+    let mut state = CodexSseState::for_turn(turn.deadline());
     let mut server_output_items = Vec::new();
     let mut events_emitted = false;
-    let mut idle_deadline = StreamIdleDeadline::with_timeout(idle_timeout);
+    let mut idle_deadline = StreamIdleDeadline::with_timeout(turn.stream_idle_timeout());
     let mut session = SteerCollect::default();
     loop {
         tokio::select! {
             message = idle_deadline.wait_for(socket.next()) => {
-                let Some(message) = message.map_err(|err| CodexWsFailure::Transport {
-                    message: err.to_string(),
-                    events_emitted,
-                })?
+                let Some(message) = message.map_err(|err| idle_failure(turn, err, events_emitted))?
                 else {
                     break;
                 };
@@ -502,25 +521,28 @@ async fn collect_codex_ws_response(
                 if let Some(event_type) = steer_event_type(&payload) {
                     session.handle_ack(event_type, &payload);
                     idle_deadline.record_activity();
-                    session.flush_held(socket, idle_timeout, &state).await?;
+                    session.flush_held(socket, send_timeout, &state).await?;
                     continue;
                 }
                 collect_server_output_item(&payload, &mut server_output_items);
                 let (completed, activity) =
                     handle_codex_ws_value(&payload, &mut state, on_event, &mut events_emitted)?;
                 if completed {
+                    if let Some(output) = payload["response"]["output"].as_array().filter(|items| turn.deadline().is_some() && !items.is_empty()) {
+                        server_output_items.clone_from(output);
+                    }
                     return session.finish(state, server_output_items, events_emitted, candidate);
                 }
                 if activity {
                     idle_deadline.record_activity();
-                    session.flush_held(socket, idle_timeout, &state).await?;
+                    session.flush_held(socket, send_timeout, &state).await?;
                 }
             }
             request = recv_steering(steering), if steering.is_some() => {
                 match request {
                     Some(request) => {
                         session.held.push(request);
-                        session.flush_held(socket, idle_timeout, &state).await?;
+                        session.flush_held(socket, send_timeout, &state).await?;
                     }
                     None => *steering = None,
                 }
@@ -531,6 +553,17 @@ async fn collect_codex_ws_response(
         message: "websocket ended before response.completed".into(),
         events_emitted,
     })
+}
+
+/// Deadline expiry must never fall through to SSE.
+fn idle_failure(turn: TurnReasoning, error: ModelError, events_emitted: bool) -> CodexWsFailure {
+    match turn {
+        TurnReasoning::Effort => CodexWsFailure::Transport {
+            message: error.to_string(),
+            events_emitted,
+        },
+        TurnReasoning::Persistent(_) => CodexWsFailure::Model(super::persistent::expired()),
+    }
 }
 
 async fn recv_steering(
@@ -819,6 +852,13 @@ fn classify_model_error(error: ModelError, events_emitted: bool) -> CodexWsFailu
     // existing FullSseFallback path can resubmit the full Responses body over
     // SSE. After output, the SDK decides whether to retry the turn.
     match error {
+        // A persistent turn that ran out of time fails as itself: retrying
+        // would renew the deadline without the person asking.
+        ModelError::ProviderReported { ref error_type, .. }
+            if error_type == REASONING_DEADLINE_EXCEEDED =>
+        {
+            CodexWsFailure::Model(error)
+        }
         ModelError::InvalidResponse(message)
         | ModelError::RetryableInvalidResponse { message, .. }
             if !events_emitted =>
@@ -942,6 +982,10 @@ mod context_tests;
 #[cfg(test)]
 #[path = "codex_ws_steering_tests.rs"]
 mod steering_tests;
+
+#[cfg(test)]
+#[path = "codex_ws_persistent_tests.rs"]
+mod persistent_tests;
 #[cfg(test)]
 #[path = "codex_ws_tests.rs"]
 mod tests;

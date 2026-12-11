@@ -371,7 +371,13 @@ fn append_codex_history_message(
             let target = target.unwrap_or(&fallback_target);
             // Aborted tool calls lower to text, so no function_call item
             // carries an async flag.
-            let prepared = prepare_assistant(enriched, target);
+            let mut prepared = prepare_assistant(enriched, target);
+            prepared.replay_context.retain(|block| {
+                !matches!(
+                    block.data["type"].as_str(),
+                    Some("message" | "function_call")
+                )
+            });
             append_codex_prepared_assistant(input, prepared, &BTreeSet::new())?;
         }
         WireMessage::ToolResult(result) => {
@@ -482,6 +488,34 @@ fn merge_replay_items(
     // Positionless items sort to the tail, so a single position-ordered pass
     // handles both: positioned items merge in, positionless items trail.
     replay_items.sort_by_key(|(sequence, block)| (block.position.unwrap_or(usize::MAX), *sequence));
+    // Persistent output retains message boundaries, phases and raw arguments.
+    // Replace portable counterparts only for the exact replay target. Aborted
+    // calls have no portable partner and must remain non-executable.
+    let mut native_message = false;
+    replay_items.retain(|(_, block)| {
+        let item = &block.data;
+        match item["type"].as_str() {
+            Some("message") => {
+                native_message = true;
+                true
+            }
+            Some("function_call") => {
+                let Some(index) = assistant_items.iter().position(|call| {
+                    call["type"] == "function_call"
+                        && call["call_id"] == item["call_id"]
+                        && call["name"] == item["name"]
+                }) else {
+                    return false;
+                };
+                assistant_items.remove(index);
+                true
+            }
+            _ => true,
+        }
+    });
+    if native_message {
+        assistant_items.retain(|item| item["role"] != "assistant");
+    }
     // `position` is the item's index in the provider's original `output`
     // array, and the lowered portable items already sit in original relative
     // order (one lowered item per original item). Emitting each replay item

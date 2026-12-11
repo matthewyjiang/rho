@@ -13,8 +13,9 @@ enum Kept {
 }
 
 // Covers: a persistent turn's timing items are kept for replay with their
-// output positions, a completed-only timing item is kept too, and each hosted
-// clock check shows once even when response.completed restates it
+// output positions, including a completed-only item at its index in the
+// completed output, and each hosted clock check shows once even when
+// response.completed restates it
 // Owner: openai Responses SSE parse
 #[test]
 fn persistent_timing_items_are_kept_for_replay_and_clock_checks_show_once() {
@@ -60,7 +61,7 @@ fn persistent_timing_items_are_kept_for_replay_and_clock_checks_show_once() {
             Kept::Replay(Some(1), clock_call),
             Kept::Replay(Some(2), clock_output),
             Kept::Activity("clock".into(), "2026-12-08T14:20:00Z".into()),
-            Kept::Replay(None, reminder),
+            Kept::Replay(Some(3), reminder),
         ]
     );
 }

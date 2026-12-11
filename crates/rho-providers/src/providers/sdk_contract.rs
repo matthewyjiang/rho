@@ -90,6 +90,8 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         {
             context_overflow_error(&body)
         }
+        ModelError::ProviderReported { error_type, .. }
+            if error_type == crate::protocol::openai_responses::REASONING_DEADLINE_EXCEEDED => persistent_timeout(),
         ModelError::ProviderReported {
             kind,
             error_type,
@@ -173,6 +175,14 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             Retryability::Retryable,
         ),
     }
+}
+
+pub(crate) fn persistent_timeout() -> ProviderError {
+    ProviderError::new(
+        ProviderErrorKind::Timeout,
+        "persistent reasoning reached its deadline (up to 24 hours); send a message to continue",
+        Retryability::Permanent,
+    )
 }
 
 fn context_overflow_error(diagnostic: &str) -> ProviderError {
@@ -513,11 +523,23 @@ macro_rules! impl_sdk_model_provider {
     // returned future first polls.
     (@send_turn_stream $self:ident, $request:ident, $context:ident, [$($options:tt)*], [@steerable]) => {{
         let ::rho_sdk::provider::ProviderTurnContext {
-            events, options, steering, ..
+            events, options, steering, persistent_reasoning, ..
         } = $context;
-        $crate::impl_sdk_model_provider!(
-            @stream_turn $self, $request, events, stream_turn_steerable, [options, steering]
-        )
+        let persistent_reasoning = persistent_reasoning.or_else(|| options.persistent_reasoning().map(Into::into));
+        let guard = persistent_reasoning.clone();
+        let stream = $crate::impl_sdk_model_provider!(
+            @stream_turn $self, $request, events, stream_turn_steerable, [options, steering, persistent_reasoning]
+        );
+        match guard {
+            None => stream,
+            Some(turn) => ::std::boxed::Box::pin(async move {
+                ::tokio::select! {
+                    biased;
+                    _ = turn.expired() => Err($crate::providers::sdk_contract::persistent_timeout()),
+                    result = stream => result,
+                }
+            }),
+        }
     }};
     (@send_turn_stream $self:ident, $request:ident, $context:ident, [@request_options $($cap:tt)*], []) => {{
         let ::rho_sdk::provider::ProviderTurnContext { events, options, .. } = $context;

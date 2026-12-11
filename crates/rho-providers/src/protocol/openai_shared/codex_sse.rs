@@ -118,7 +118,7 @@ fn codex_terminal_failure(
                 REASONING_DEADLINE_EXCEEDED => Some((
                     REASONING_DEADLINE_EXCEEDED.to_string(),
                     "persistent reasoning reached its deadline before the model finished; \
-                     send a message to continue with a new 24-hour deadline"
+                     send a message to continue"
                         .to_string(),
                 )),
                 reason => Some((
@@ -149,26 +149,10 @@ pub(crate) fn provider_reported_kind(error_type: &str) -> ProviderReportedErrorK
     }
 }
 
-/// `incomplete_details.reason` when a persistent reasoning turn runs out of
-/// time before the model starts its next step.
-const REASONING_DEADLINE_EXCEEDED: &str = "reasoning_deadline_exceeded";
-
-/// Output item types replayed verbatim on later requests: encrypted reasoning,
-/// and the timing items of a persistent reasoning turn, which a storeless
-/// request must send back in order.
-const REPLAYED_OUTPUT_ITEM_TYPES: &[&str] = &[
-    "reasoning",
-    "reasoning_deadline",
-    "current_time_reminder",
-    "clock_call",
-    "clock_call_output",
-];
-
-fn is_replayed_output_item(item: &serde_json::Value) -> bool {
-    item.get("type")
-        .and_then(|value| value.as_str())
-        .is_some_and(|kind| REPLAYED_OUTPUT_ITEM_TYPES.contains(&kind))
-}
+#[path = "codex_sse_persistent.rs"]
+mod persistent;
+use persistent::{emit_clock_activity, is_replayed_output_item};
+pub(crate) use persistent::{REASONING_DEADLINE_EXCEEDED, REASONING_DEADLINE_ITEM};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CodexSseResponse {
@@ -200,10 +184,14 @@ pub(crate) fn is_codex_turn_complete(value: &serde_json::Value) -> bool {
 /// `idle_timeout`.
 pub(crate) async fn collect_codex_sse_response(
     response: reqwest::Response,
-    idle_timeout: std::time::Duration,
+    deadline: Option<rho_sdk::provider::PersistentReasoningDeadline>,
     on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
 ) -> Result<CodexSseResponse, ModelError> {
-    let mut state = CodexSseState::default();
+    let mut state = CodexSseState::for_turn(deadline);
+    let idle_timeout = deadline.map_or(
+        crate::provider_backend::stream_timeout::STREAM_IDLE_TIMEOUT,
+        |deadline| deadline.remaining(),
+    );
     collect_line_stream_within(response, idle_timeout, line_decode_error, |line| {
         handle_codex_sse_line(line, &mut state, on_event)
     })
@@ -242,6 +230,7 @@ fn is_reasoning_summary_event(event_type: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct CodexSseState {
+    persistent: Option<rho_sdk::provider::PersistentReasoningDeadline>,
     pub(crate) text: String,
     pub(crate) completed_text: Option<String>,
     pub(crate) tool_calls: Vec<ToolCall>,
@@ -283,6 +272,24 @@ pub(crate) struct CodexSseState {
 }
 
 impl CodexSseState {
+    pub(crate) fn for_turn(
+        persistent: Option<rho_sdk::provider::PersistentReasoningDeadline>,
+    ) -> Self {
+        Self {
+            persistent,
+            ..Self::default()
+        }
+    }
+
+    fn replay_item(&self, item: &serde_json::Value) -> bool {
+        is_replayed_output_item(item)
+            || self.persistent.is_some()
+                && matches!(
+                    item["type"].as_str(),
+                    Some("message" | "function_call" | "web_search_call")
+                )
+    }
+
     pub(crate) fn into_response(self) -> Result<CodexSseResponse, ModelError> {
         let has_text = !self.text.is_empty()
             || self
@@ -492,31 +499,6 @@ fn emit_image_generation_activity(
         item,
         ModelEvent::HostedToolActivity {
             name: "image_generation".into(),
-            detail,
-        },
-        state,
-        on_event,
-    )
-}
-
-/// Shows a persistent turn's hosted clock check, with the time it read.
-fn emit_clock_activity(
-    item: &serde_json::Value,
-    state: &mut CodexSseState,
-    on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
-) -> Result<(), ModelError> {
-    if item.get("type").and_then(|value| value.as_str()) != Some("clock_call_output") {
-        return Ok(());
-    }
-    let detail = item
-        .get("output")
-        .and_then(|value| value.as_str())
-        .unwrap_or_default()
-        .to_owned();
-    emit_hosted_activity(
-        item,
-        ModelEvent::HostedToolActivity {
-            name: "clock".into(),
             detail,
         },
         state,
@@ -855,12 +837,15 @@ pub(crate) fn handle_codex_sse_value(
         }
     } else if event_type == "response.output_item.done" {
         let item = value.get("item").unwrap_or(value);
+        if state.persistent.is_some() && codex_output_item_was_processed(state, item) {
+            return Ok(true);
+        }
         state.output_items.push(item.clone());
         let position = value
             .get("output_index")
             .and_then(|value| value.as_u64())
             .and_then(|value| usize::try_from(value).ok());
-        if is_replayed_output_item(item) {
+        if state.replay_item(item) {
             emit_output_item_replay(item.clone(), position, on_event)?;
         }
         emit_codex_search_activity(item, state, on_event)?;
@@ -932,7 +917,7 @@ pub(crate) fn handle_codex_sse_value(
             .and_then(|response| response.get("output"))
             .and_then(|output| output.as_array())
         {
-            for item in output {
+            for (position, item) in output.iter().enumerate() {
                 emit_codex_search_activity(item, state, on_event)?;
                 emit_clock_activity(item, state, on_event)?;
                 emit_image_generation_activity(item, state, on_event)?;
@@ -942,8 +927,8 @@ pub(crate) fn handle_codex_sse_value(
                 }
                 persist_image_generation_item(item, None, state, on_event)?;
                 state.output_items.push(item.clone());
-                if is_replayed_output_item(item) {
-                    emit_output_item_replay(item.clone(), None, on_event)?;
+                if state.replay_item(item) {
+                    emit_output_item_replay(item.clone(), Some(position), on_event)?;
                 }
                 if let Some(call) = extract_codex_function_call(item)? {
                     state.tool_calls.push(call);

@@ -74,7 +74,6 @@ fn create_body(model: &str, messages: &[Message], level: ReasoningLevel) -> Resp
         &rho_sdk::provider::ModelRequestOptions::default(),
         /*hosted_web_search*/ true,
         &std::collections::BTreeSet::new(),
-        chrono::Utc::now(),
     )
     .expect("create body")
 }
@@ -434,7 +433,6 @@ fn api_key_gpt6_create_body_emits_configuration_update() {
         &rho_sdk::provider::ModelRequestOptions::default(),
         /*hosted_web_search*/ true,
         &std::collections::BTreeSet::new(),
-        chrono::Utc::now(),
     )
     .unwrap();
     assert_eq!(body.body["reasoning"]["effort"], "medium");

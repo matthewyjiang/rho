@@ -256,7 +256,16 @@ impl CodexContinuationState {
             return None;
         }
 
-        let local_output_items = snapshot.local_output_items.as_deref()?;
+        // Persistent turns replay the native output verbatim, not the
+        // portable canonicalization used for ordinary tool continuations.
+        let local_output_items = if candidate.request_properties["reasoning"]["experimental"]
+            .get("persistent")
+            .is_some()
+        {
+            snapshot.server_output_items.as_slice()
+        } else {
+            snapshot.local_output_items.as_deref()?
+        };
         let prefix_length = snapshot.request_input.len() + local_output_items.len();
         let history_input = candidate.history_input();
         if candidate.input.len() <= prefix_length

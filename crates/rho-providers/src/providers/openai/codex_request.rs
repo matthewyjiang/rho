@@ -168,28 +168,36 @@ struct ResponsesLowered {
     in_force_effort: Option<String>,
 }
 
-/// Create-body plus the effort actually in force for the upcoming assistant turn.
+/// Create-body plus how the upcoming assistant turn reasons: the effort in
+/// force, and whether the turn is persistent.
 pub(super) struct ResponsesCreateBody {
     pub(super) body: Value,
     pub(super) in_force_effort: Option<String>,
+    pub(super) turn: TurnReasoning,
+}
+
+/// How a lowered request carries reasoning.
+#[derive(Clone, Copy)]
+enum LoweredReasoning {
+    /// `reasoning.effort`, with mid-conversation changes handled per policy.
+    Effort(ReasoningUpdatePolicy),
+    /// A persistent deadline. No effort is sent, so none is recorded and no
+    /// effort `configuration_update` items are inserted.
+    Persistent,
 }
 
 /// Lowers request history into common Responses fields.
-///
-/// A [`TurnReasoning::Persistent`] turn sends no effort, so it neither
-/// records one nor inserts effort `configuration_update` items.
 fn lower_responses_request(
     profile: &ResponsesProfile,
     reasoning_profile: &OpenAiReasoningProfile,
     request: ModelRequest<'_>,
-    update_policy: ReasoningUpdatePolicy,
-    turn: TurnReasoning,
+    lowered: LoweredReasoning,
 ) -> Result<ResponsesLowered, ModelError> {
     let reasoning =
         reasoning_profile.config(profile.provider(), profile.model(), request.reasoning_level)?;
-    let (effort, update_policy) = match turn {
-        TurnReasoning::Effort => (reasoning.effort.as_deref(), update_policy),
-        TurnReasoning::Persistent => (None, ReasoningUpdatePolicy::CurrentLevel),
+    let (effort, update_policy) = match lowered {
+        LoweredReasoning::Effort(policy) => (reasoning.effort.as_deref(), policy),
+        LoweredReasoning::Persistent => (None, ReasoningUpdatePolicy::CurrentLevel),
     };
     let mut instructions = Vec::new();
     let LoweredResponsesInput {
@@ -203,11 +211,11 @@ fn lower_responses_request(
         effort,
         update_policy,
     )?;
-    let reasoning = match turn {
-        TurnReasoning::Effort => {
+    let reasoning = match lowered {
+        LoweredReasoning::Effort(_) => {
             codex_reasoning_param(request_effort.as_deref(), reasoning.summary.as_deref())
         }
-        TurnReasoning::Persistent => {
+        LoweredReasoning::Persistent => {
             Some(persistent::reasoning_param(reasoning.summary.as_deref()))
         }
     };
@@ -241,8 +249,6 @@ fn attach_prompt_cache_and_reasoning(
 }
 
 /// Builds a streaming Responses create body for one model turn.
-///
-/// `now` decides whether a persistent turn's deadline needs renewing.
 pub(super) fn build_responses_create_body(
     profile: &ResponsesProfile,
     reasoning_profile: &OpenAiReasoningProfile,
@@ -250,16 +256,9 @@ pub(super) fn build_responses_create_body(
     options: &ModelRequestOptions,
     hosted_web_search: bool,
     async_tools: &BTreeSet<String>,
-    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<ResponsesCreateBody, ModelError> {
     let contract = profile.contract();
-    let turn = TurnReasoning::for_request(profile.provider(), profile.model(), options);
-    let renewal = match turn {
-        TurnReasoning::Effort => None,
-        TurnReasoning::Persistent => {
-            persistent::renewal_item(request.messages, profile.identity(), now)
-        }
-    };
+    let turn = TurnReasoning::for_request(profile.identity(), options)?;
     let mut tools = request
         .tools
         .iter()
@@ -274,23 +273,20 @@ pub(super) fn build_responses_create_body(
             contract.serialize_tool(tool, hosted_web_search, async_mode)
         })
         .collect::<Vec<_>>();
-    if turn == TurnReasoning::Persistent {
-        tools.push(persistent::clock_tool());
-    }
+    let lowered = match turn {
+        TurnReasoning::Effort => LoweredReasoning::Effort(ReasoningUpdatePolicy::PreservePrefix),
+        TurnReasoning::Persistent(_) => LoweredReasoning::Persistent,
+    };
     let ResponsesLowered {
         instructions,
-        mut input,
+        input,
         prompt_cache_key,
         reasoning,
         in_force_effort,
-    } = lower_responses_request(
-        profile,
-        reasoning_profile,
-        request,
-        ReasoningUpdatePolicy::PreservePrefix,
-        turn,
-    )?;
-    input.extend(renewal);
+    } = lower_responses_request(profile, reasoning_profile, request, lowered)?;
+    if matches!(turn, TurnReasoning::Persistent(_)) {
+        tools.push(json!({ "type": "clock" }));
+    }
 
     let mut body = base_responses_body(profile);
     body["stream"] = json!(true);
@@ -319,6 +315,7 @@ pub(super) fn build_responses_create_body(
     Ok(ResponsesCreateBody {
         body,
         in_force_effort,
+        turn,
     })
 }
 
@@ -351,8 +348,7 @@ pub(super) fn build_responses_compact_body(
         profile,
         reasoning_profile,
         request,
-        ReasoningUpdatePolicy::CurrentLevel,
-        TurnReasoning::Effort,
+        LoweredReasoning::Effort(ReasoningUpdatePolicy::CurrentLevel),
     )?;
     let mut body = base_responses_body(profile);
     body["instructions"] = Value::String(instructions);
@@ -419,7 +415,6 @@ fn build_codex_responses_body_with_tier(
         &options,
         hosted_web_search,
         &BTreeSet::new(),
-        chrono::Utc::now(),
     )?
     .body)
 }

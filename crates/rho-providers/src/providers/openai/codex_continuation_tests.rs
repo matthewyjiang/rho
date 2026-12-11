@@ -240,7 +240,6 @@ fn gpt6_reasoning_change_keeps_request_properties_and_deltas_update_item() {
         &rho_sdk::provider::ModelRequestOptions::default(),
         /*hosted_web_search*/ true,
         &std::collections::BTreeSet::new(),
-        chrono::Utc::now(),
     )
     .unwrap()
     .body;
@@ -273,7 +272,6 @@ fn gpt6_reasoning_change_keeps_request_properties_and_deltas_update_item() {
         &rho_sdk::provider::ModelRequestOptions::default(),
         /*hosted_web_search*/ true,
         &std::collections::BTreeSet::new(),
-        chrono::Utc::now(),
     )
     .unwrap()
     .body;

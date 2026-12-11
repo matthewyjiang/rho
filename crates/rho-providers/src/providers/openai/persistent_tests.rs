@@ -1,27 +1,22 @@
+use super::super::{http_test_support::read_http_request, OpenAiProvider};
+use crate::model::{ModelResponse, ToolResult};
+use rho_sdk::provider::{provider_event_channel, ModelProvider, ProviderTurnContext};
+use tokio::{io::AsyncWriteExt, net::TcpListener};
+
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
 use pretty_assertions::assert_eq;
 use rho_sdk::provider::ModelRequestOptions;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::model::{
-    AssistantMessage, ContentBlock, Message, ModelRequest, ProviderContextBlock, ReplayScope,
-    ToolCall, ToolResult,
-};
+use crate::model::{AssistantMessage, Message, ModelRequest, ProviderContextBlock};
 
 use super::super::auth::Auth;
 use super::super::codex_request::{build_responses_create_body, codex_test_auth, ResponsesProfile};
 use super::super::reasoning::OpenAiReasoningProfile;
 
 const ASTRA: &str = "gpt-6.3-astra";
-
-fn now() -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-12-08T14:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc)
-}
 
 fn profile(auth: &Auth, model: &str) -> ResponsesProfile {
     ResponsesProfile::from_auth(auth, model)
@@ -41,229 +36,394 @@ fn body(profile: &ResponsesProfile, messages: &[Message], options: ModelRequestO
         &options,
         /*hosted_web_search*/ false,
         &BTreeSet::new(),
-        now(),
     )
     .unwrap()
     .body
 }
 
-fn output_item(profile: &ResponsesProfile, position: usize, data: Value) -> ProviderContextBlock {
-    ProviderContextBlock {
-        identity: profile.identity().clone(),
-        kind: COMPACTION_OUTPUT_ITEM_KIND.into(),
-        position: Some(position),
-        data,
-        replay: ReplayScope::ExactModel,
-    }
-}
-
-/// An assistant turn that called `read` after the server reported `deadline`.
-fn tool_call_turn(profile: &ResponsesProfile, deadline: Option<&str>) -> Message {
-    Message::assistant(AssistantMessage {
-        content: vec![ContentBlock::ToolCall(ToolCall::new(
-            "call_1".into(),
-            "read".into(),
-            json!({}),
-        ))],
-        provenance: Some(profile.identity().clone()),
-        reasoning_summary: None,
-        provider_context: deadline
-            .map(|deadline| {
-                output_item(
-                    profile,
-                    0,
-                    json!({"type": "reasoning_deadline", "id": "rd_1", "deadline": deadline, "reason": "activated"}),
-                )
-            })
-            .into_iter()
-            .collect(),
-    })
-}
-
-fn renewal() -> Value {
-    json!({
-        "type": "configuration_update",
-        "reasoning": { "experimental": { "persistent": { "deadline": "24h" } } },
-    })
-}
-
-// Covers: a persistent turn sends the deadline and the hosted clock instead of
-// an effort, on both OpenAI providers, and only for a model that takes it;
-// everything else keeps its effort and no clock
-// Owner: Responses create body
-#[test]
-fn persistent_turn_swaps_effort_for_deadline_and_clock() {
-    let persistent = json!({
-        "experimental": { "persistent": { "deadline": "24h" } },
-        "summary": "auto",
+// Covers: a quiet Codex stream must last beyond 120s but not outlive this turn.
+// Owner: OpenAI SDK transport
+#[tokio::test]
+async fn persistent_websocket_uses_only_time_remaining() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::time::{advance, pause};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = local(&listener, codex_test_auth());
+    let options = ModelRequestOptions::default().with_persistent_reasoning();
+    let (events, mut rx) = provider_event_channel(16.try_into().unwrap());
+    let task = tokio::spawn(async move {
+        provider
+            .send_turn_stream(
+                request(&[Message::user_text("go")]),
+                ProviderTurnContext::new(events).with_options(options),
+            )
+            .await
     });
-    let effort = json!({ "effort": "medium", "summary": "auto" });
-    let clock = vec![json!({ "type": "clock" })];
-    let cases = [
-        (
-            "api key, asked",
-            Auth::ApiKey("key".into()),
-            ASTRA,
-            true,
-            &persistent,
-            Some(&clock),
-        ),
-        (
-            "codex, asked",
-            codex_test_auth(),
-            ASTRA,
-            true,
-            &persistent,
-            Some(&clock),
-        ),
-        ("not asked", codex_test_auth(), ASTRA, false, &effort, None),
-        (
-            "model without it",
-            codex_test_auth(),
-            "gpt-6.2-astra",
-            true,
-            &effort,
-            None,
-        ),
-    ];
-    for (case, auth, model, asked, expected_reasoning, expected_tools) in cases {
-        let options = if asked {
-            ModelRequestOptions::default().with_persistent_reasoning()
-        } else {
-            ModelRequestOptions::default()
-        };
-        let body = body(&profile(&auth, model), &[Message::user_text("go")], options);
-        assert_eq!(
-            (
-                body.get("reasoning"),
-                body.get("tools").and_then(Value::as_array)
-            ),
-            (Some(expected_reasoning), expected_tools),
-            "{case}"
-        );
-    }
-}
-
-// Covers: a persistent turn renews its deadline only when it continues a turn
-// with tool results after the reported deadline passed; a new user turn, an
-// unexpired deadline, or no reported deadline sends no renewal
-// Owner: Responses create body
-#[test]
-fn deadline_renews_only_when_a_tool_result_arrives_after_it() {
-    let profile = profile(&codex_test_auth(), ASTRA);
-    let tool_result = || Message::ToolResult(ToolResult::succeeded("call_1", "contents").into());
-    let cases = [
-        (
-            "tool result after deadline",
-            Some("2026-12-08T13:59:59Z"),
-            tool_result(),
-            true,
-        ),
-        (
-            "tool result at deadline",
-            Some("2026-12-08T14:00:00Z"),
-            tool_result(),
-            true,
-        ),
-        (
-            "tool result before deadline",
-            Some("2026-12-08T14:00:01Z"),
-            tool_result(),
-            false,
-        ),
-        (
-            "new user turn after deadline",
-            Some("2026-12-08T13:00:00Z"),
-            Message::user_text("next"),
-            false,
-        ),
-        ("no reported deadline", None, tool_result(), false),
-    ];
-    for (case, deadline, trailing, expect_renewal) in cases {
-        let messages = [
-            Message::user_text("read it"),
-            tool_call_turn(&profile, deadline),
-            trailing,
-        ];
-        let body = body(
-            &profile,
-            &messages,
-            ModelRequestOptions::default().with_persistent_reasoning(),
-        );
-        let input = body["input"].as_array().unwrap();
-        assert_eq!(input.last() == Some(&renewal()), expect_renewal, "{case}");
-    }
-}
-
-// Covers: the timing items a persistent turn returned replay to the same model
-// in their original output order around the portable assistant items
-// Owner: Responses create body (history lowering)
-#[test]
-fn timing_items_replay_in_output_order() {
-    let profile = profile(&Auth::ApiKey("key".into()), ASTRA);
-    let deadline = json!({"type": "reasoning_deadline", "id": "rd_1", "deadline": "2026-12-09T14:00:00Z", "reason": "activated"});
-    let reminder = json!({"type": "current_time_reminder", "id": "ctr_1", "current_time": "2026-12-08T14:00:00Z"});
-    let clock_call = json!({"type": "clock_call", "id": "cc_1", "call_id": "call_c"});
-    let clock_output = json!({"type": "clock_call_output", "id": "cco_1", "call_id": "call_c", "output": "2026-12-08T14:20:00Z"});
-    let assistant = Message::assistant(AssistantMessage {
-        content: vec![ContentBlock::Text("done".into())],
-        provenance: Some(profile.identity().clone()),
-        reasoning_summary: None,
-        provider_context: vec![
-            output_item(&profile, 0, deadline.clone()),
-            output_item(&profile, 1, reminder.clone()),
-            output_item(&profile, 2, clock_call.clone()),
-            output_item(&profile, 3, clock_output.clone()),
-        ],
-    });
-    let messages = [
-        Message::user_text("go"),
-        assistant,
-        Message::user_text("next"),
-    ];
-
-    let body = body(
-        &profile,
-        &messages,
-        ModelRequestOptions::default().with_persistent_reasoning(),
-    );
-
+    let mut socket = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    let frame = socket.next().await.unwrap().unwrap().into_text().unwrap();
+    let frame: Value = serde_json::from_str(&frame).unwrap();
     assert_eq!(
-        body["input"],
-        json!([
-            {"role": "user", "content": [{"type": "input_text", "text": "go"}]},
-            deadline,
-            reminder,
-            clock_call,
-            clock_output,
-            {"role": "assistant", "content": "done"},
-            {"role": "user", "content": [{"type": "input_text", "text": "next"}]},
-        ])
+        frame["reasoning"]["experimental"]["persistent"]["deadline"],
+        "24h"
     );
+    socket
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            json!({"type":"response.output_text.delta","delta":"go"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    rx.recv().await.unwrap();
+    pause();
+    advance(Duration::from_secs(23 * 3600)).await;
+    tokio::task::yield_now().await;
+    assert!(!task.is_finished());
+    advance(Duration::from_secs(3600)).await;
+    let err = tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(!err.is_retryable());
+    assert_eq!(err.kind(), rho_sdk::ProviderErrorKind::Timeout);
 }
 
-// Covers: an idle timeout on a persistent turn names Rho's persistent idle
-// limit; other turns keep the plain stream idle timeout
-// Owner: OpenAI provider error mapping
-#[test]
-fn idle_timeout_names_the_persistent_limit_only_on_persistent_turns() {
-    let idle = || ModelError::StreamIdleTimeout {
-        timeout: PERSISTENT_STREAM_IDLE_LIMIT,
+fn request(messages: &[Message]) -> ModelRequest<'_> {
+    ModelRequest {
+        messages,
+        tools: &[],
+        cancellation: Default::default(),
+        reasoning_level: Default::default(),
+        prompt_cache_key: None,
+    }
+}
+
+async fn serve(listener: &TcpListener, events: &[Value]) -> Value {
+    let mut stream = listener.accept().await.unwrap().0;
+    let raw = String::from_utf8(read_http_request(&mut stream).await).unwrap();
+    let (_, data) = raw.split_once("\r\n\r\n").unwrap();
+    stream
+        .write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    for event in events {
+        stream
+            .write_all(format!("data: {event}\n\n").as_bytes())
+            .await
+            .unwrap();
+    }
+    serde_json::from_str(data).unwrap()
+}
+
+fn local(listener: &TcpListener, auth: Auth) -> OpenAiProvider {
+    OpenAiProvider::new_with_transport(
+        ASTRA.into(),
+        auth,
+        super::super::provider_client(),
+        Some(format!("http://{}", listener.local_addr().unwrap())),
+        /*hosted_web_search*/ false,
+        BTreeSet::new(),
+    )
+}
+
+// Covers: storeless continuation needs every native item once, in order, without
+// losing phase, re-encoding tool calls or renewing when a tool returns.
+// Owner: OpenAI Responses SDK stream to next HTTP request
+#[tokio::test]
+async fn persistent_sse_replays_native_output_in_order() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = local(&listener, Auth::ApiKey("key".into()));
+    let turn = PersistentReasoningTurn::start();
+    let cutoff = chrono::Utc::now() + chrono::TimeDelta::hours(1);
+    let output = json!([
+    {"type":"reasoning_deadline","id":"rd","deadline":cutoff.to_rfc3339()},
+    {"type":"reasoning","id":"r","encrypted_content":"sealed","summary":[]},
+    {"type":"message","id":"msg","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"looking"}]},
+    {"type":"clock_call","id":"cc","call_id":"clock1"},
+    {"type":"clock_call_output","id":"co","call_id":"clock1","output":"2026-12-11T20:10:00Z"},
+    {"type":"current_time_reminder","id":"ctr","current_time":"2026-12-11T20:11:00Z"},
+    {"type":"function_call","id":"fc","name":"read","arguments":"{ }","call_id":"a"}
+    ]);
+    let done = json!({"type":"response.output_item.done","output_index":4,"item":output[4]});
+    let events = [
+        done.clone(),
+        done,
+        json!({"type":"response.completed","response":{"id":"resp","output":output}}),
+    ];
+    let mut history = vec![Message::user_text("go")];
+    let (tx, mut rx) = provider_event_channel(32.try_into().unwrap());
+    let (first, response) = tokio::join!(
+        serve(&listener, &events),
+        provider.send_turn_stream(
+            request(&history),
+            ProviderTurnContext::new(tx).with_persistent_reasoning(turn.clone())
+        )
+    );
+    let ModelResponse::Assistant(content) = response.unwrap();
+    let mut context = Vec::new();
+    let mut activity = Vec::new();
+    while let Some(event) = rx.recv().await {
+        match event {
+            ModelEvent::ProviderContext {
+                kind,
+                position,
+                replay,
+                data,
+            } => context.push(ProviderContextBlock {
+                identity: provider.identity(),
+                kind,
+                position,
+                replay,
+                data,
+            }),
+            ModelEvent::HostedToolActivity { name, detail } => activity.push((name, detail)),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        activity,
+        [("clock".to_string(), "2026-12-11T20:10:00Z".to_string())]
+    );
+    assert_eq!(turn.deadline().cutoff(), SystemTime::from(cutoff));
+    history.push(Message::assistant(AssistantMessage {
+        content,
+        provenance: Some(provider.identity()),
+        reasoning_summary: None,
+        provider_context: context,
+    }));
+    history.push(Message::ToolResult(ToolResult::succeeded("a", "ok").into()));
+    let (tx, _rx) = provider_event_channel(16.try_into().unwrap());
+    let events = [json!({"type":"response.completed","response":{"output_text":"done"}})];
+    let (next, response) = tokio::join!(
+        serve(&listener, &events),
+        provider.send_turn_stream(
+            request(&history),
+            ProviderTurnContext::new(tx).with_persistent_reasoning(turn.clone())
+        )
+    );
+    response.unwrap();
+    for body in [&first, &next] {
+        assert_eq!(body["store"], false);
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(
+            body["reasoning"],
+            json!({"experimental":{"persistent":{"deadline":"24h"}},"summary":"auto"})
+        );
+        assert_eq!(body["tools"], json!([{"type":"clock"}]));
+    }
+    let mut expected = first["input"].as_array().unwrap().clone();
+    expected.extend(output.as_array().unwrap().clone());
+    expected.push(json!({"type":"function_call_output","call_id":"a","output":"ok"}));
+    assert_eq!(next["input"], json!(expected));
+    let normal = body(
+        &profile(&Auth::ApiKey("key".into()), ASTRA),
+        &history,
+        ModelRequestOptions::default(),
+    );
+    assert!(normal["reasoning"]["effort"].is_string());
+    assert!(normal.get("tools").is_none());
+    let foreign = body(
+        &profile(&codex_test_auth(), ASTRA),
+        &history,
+        ModelRequestOptions::default(),
+    );
+    assert!(foreign["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v.get("encrypted_content").is_none() && v.get("deadline").is_none()));
+}
+
+// Covers: a stale previous_response_id falls back with the full persistent body;
+// cancelling the live SSE attempt releases it without waiting for its deadline.
+// Owner: Codex SDK transport
+#[tokio::test]
+async fn persistent_codex_fallback_keeps_mode_and_cancels() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message as Frame;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = local(&listener, codex_test_auth());
+    let (events, mut rx) = provider_event_channel(16.try_into().unwrap());
+    let turn = PersistentReasoningTurn::start();
+    let messages = [Message::user_text("go")];
+    let call =
+        json!({"type":"function_call","id":"fc","name":"read","arguments":"{}","call_id":"a"});
+    let server = async {
+        let mut socket = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let _first = socket.next().await.unwrap().unwrap();
+        socket
+            .send(Frame::Text(
+                json!({"type":"response.completed","response":{"id":"resp","output":[call]}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        socket
     };
-
-    let named = TurnReasoning::Persistent.name_idle_timeout(idle());
-    let plain = TurnReasoning::Effort.name_idle_timeout(idle());
-
-    assert!(
-        matches!(
-            &named,
-            ModelError::ProviderReported { kind: ProviderReportedErrorKind::Timeout, error_type, .. }
-                if error_type == PERSISTENT_IDLE_LIMIT_ERROR
-        ),
-        "{named:?}"
+    let (mut socket, response) = tokio::join!(
+        server,
+        provider.send_turn_stream(
+            request(&messages),
+            ProviderTurnContext::new(events).with_persistent_reasoning(turn.clone())
+        )
     );
-    assert!(
-        matches!(plain, ModelError::StreamIdleTimeout { .. }),
-        "{plain:?}"
+    let ModelResponse::Assistant(content) = response.unwrap();
+    let ModelEvent::ProviderContext {
+        kind,
+        data,
+        replay,
+        position,
+    } = rx.recv().await.unwrap()
+    else {
+        panic!("missing native call")
+    };
+    let history = [
+        Message::user_text("go"),
+        Message::assistant(AssistantMessage {
+            content,
+            provenance: Some(provider.identity()),
+            reasoning_summary: None,
+            provider_context: vec![ProviderContextBlock {
+                identity: provider.identity(),
+                kind,
+                data,
+                replay,
+                position,
+            }],
+        }),
+        Message::ToolResult(ToolResult::succeeded("a", "ok").into()),
+    ];
+    let (events, mut rx) = provider_event_channel(16.try_into().unwrap());
+    let cancellation = rho_sdk::CancellationToken::default();
+    let token = cancellation.clone();
+    let task = tokio::spawn(async move {
+        let mut request = request(&history);
+        request.cancellation = token;
+        provider
+            .send_turn_stream(
+                request,
+                ProviderTurnContext::new(events).with_persistent_reasoning(turn),
+            )
+            .await
+    });
+    let mut frame: Value =
+        serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
+    socket
+        .send(Frame::Text(
+            json!({"type":"error","code":"previous_response_not_found"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let mut http = listener.accept().await.unwrap().0;
+    let raw = String::from_utf8(read_http_request(&mut http).await).unwrap();
+    let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+    frame.as_object_mut().unwrap().remove("type");
+    assert_eq!(
+        frame
+            .as_object_mut()
+            .unwrap()
+            .remove("previous_response_id"),
+        Some(json!("resp"))
     );
+    assert_eq!(frame["input"].as_array().unwrap().len(), 1);
+    assert_eq!(body["input"][1], call);
+    assert_eq!(body["input"][2], frame["input"][0]);
+    assert!(body.get("previous_response_id").is_none());
+    assert_eq!(body["tools"], json!([{"type":"clock"}]));
+    assert_eq!(
+        body["reasoning"]["experimental"]["persistent"]["deadline"],
+        "24h"
+    );
+    http.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n").await.unwrap();
+    rx.recv().await.unwrap();
+    cancellation.cancel();
+    assert_eq!(
+        task.await.unwrap().unwrap_err().kind(),
+        rho_sdk::ProviderErrorKind::Interrupted
+    );
+}
+// Covers: a new attempt cannot reset the clock after a tool wait, a retry or
+// replacement history. An expired recovery must fail before any network I/O.
+// Owner: OpenAI SDK request boundary
+#[tokio::test(start_paused = true)]
+async fn persistent_expiry_survives_retries_and_reload() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = local(&listener, Auth::ApiKey("key".into()));
+    let turn = PersistentReasoningTurn::start();
+    let first = turn.deadline();
+    turn.shorten_to(SystemTime::now() + Duration::from_secs(600));
+    let earlier = turn.deadline();
+    turn.shorten_to(first.cutoff());
+    tokio::time::advance(Duration::from_secs(600)).await;
+    assert_eq!(turn.deadline(), earlier);
+    for handle in [
+        turn,
+        PersistentReasoningTurn::resume(SystemTime::UNIX_EPOCH),
+    ] {
+        let (tx, _rx) = provider_event_channel(16.try_into().unwrap());
+        let err = provider
+            .send_turn_stream(
+                request(&[Message::user_text("compacted")]),
+                ProviderTurnContext::new(tx).with_persistent_reasoning(handle),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), rho_sdk::ProviderErrorKind::Timeout);
+        assert!(!err.is_retryable());
+    }
+}
+// Covers: a server cutoff arriving midstream must interrupt a quiet read;
+// stream activity cannot restart the clock. Ordinary requests keep 120s.
+// Owner: OpenAI Responses HTTP transport
+#[tokio::test]
+async fn persistent_sse_honors_earlier_server_cutoff() {
+    for persistent in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let provider = local(&listener, Auth::ApiKey("key".into()));
+        let (events, mut rx) = provider_event_channel(16.try_into().unwrap());
+        let mut context = ProviderTurnContext::new(events);
+        if persistent {
+            context = context.with_persistent_reasoning(PersistentReasoningTurn::start());
+        }
+        let task = tokio::spawn(async move {
+            provider
+                .send_turn_stream(request(&[Message::user_text("go")]), context)
+                .await
+        });
+        let mut stream = listener.accept().await.unwrap().0;
+        read_http_request(&mut stream).await;
+        let cutoff = chrono::Utc::now() + chrono::TimeDelta::seconds(600);
+        let event = if persistent {
+            json!({"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning_deadline","deadline":cutoff.to_rfc3339()}})
+        } else {
+            json!({"type":"response.output_text.delta","delta":"test"})
+        };
+        stream.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {event}\n\n").as_bytes()).await.unwrap();
+        rx.recv().await.unwrap();
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(121)).await;
+        if persistent {
+            tokio::task::yield_now().await;
+            assert!(!task.is_finished());
+            tokio::time::advance(Duration::from_secs(480)).await;
+        }
+        let err = tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.kind(), rho_sdk::ProviderErrorKind::Timeout);
+        assert_eq!(err.is_retryable(), !persistent);
+        tokio::time::resume();
+    }
 }

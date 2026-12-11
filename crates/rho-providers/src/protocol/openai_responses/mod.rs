@@ -7,6 +7,7 @@ pub(crate) use super::openai_shared::{
     codex_sse::{
         collect_codex_sse_response, handle_codex_sse_line, handle_codex_sse_value,
         is_codex_turn_complete, CodexSseResponse, CodexSseState, CodexTransport,
+        REASONING_DEADLINE_EXCEEDED, REASONING_DEADLINE_ITEM,
     },
     compact::{
         output_item_replay_scope, parse_compact_response, replacement_from_compact_output,

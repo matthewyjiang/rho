@@ -421,6 +421,15 @@ fn maps_model_errors_to_sanitized_provider_errors() {
             true,
         ),
         (
+            ModelError::ProviderReported {
+                kind: crate::model::ProviderReportedErrorKind::InvalidResponse,
+                error_type: "reasoning_deadline_exceeded".into(),
+                message: "persistent reasoning reached its deadline".into(),
+            },
+            ProviderErrorKind::Timeout,
+            false,
+        ),
+        (
             ModelError::StreamFailedAfterOutput {
                 message: "truncated stream".into(),
             },

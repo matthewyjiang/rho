@@ -50,7 +50,7 @@ fn error_events_map_provider_fields_or_transport_fallbacks() {
             CodexTransport::HttpSse,
             ProviderReportedErrorKind::InvalidResponse,
             "reasoning_deadline_exceeded",
-            "persistent reasoning reached its deadline before the model finished; send a message to continue with a new 24-hour deadline",
+            "persistent reasoning reached its deadline before the model finished; send a message to continue",
         ),
     ];
 

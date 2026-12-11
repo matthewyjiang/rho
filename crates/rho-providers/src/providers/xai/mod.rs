@@ -220,13 +220,9 @@ impl XaiProvider {
             .send_request(request, options, on_request_event)
             .await?;
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
-        collect_codex_sse_response(
-            response,
-            crate::provider_backend::stream_timeout::STREAM_IDLE_TIMEOUT,
-            &mut on_event,
-        )
-        .await
-        .map(|output| output.response)
+        collect_codex_sse_response(response, /*deadline*/ None, &mut on_event)
+            .await
+            .map(|output| output.response)
     }
 
     pub(crate) fn model_identity(&self) -> ModelIdentity {
