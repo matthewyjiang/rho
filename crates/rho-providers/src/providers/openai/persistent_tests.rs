@@ -50,7 +50,8 @@ async fn persistent_websocket_uses_only_time_remaining() {
     use futures_util::{SinkExt, StreamExt};
     use tokio::time::{advance, pause};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let provider = local(&listener, codex_test_auth());
+    let session = std::sync::Arc::new(local(&listener, codex_test_auth()));
+    let provider = session.clone();
     let options = ModelRequestOptions::default().with_persistent_reasoning();
     let (events, mut rx) = provider_event_channel(16.try_into().unwrap());
     let task = tokio::spawn(async move {
@@ -91,6 +92,12 @@ async fn persistent_websocket_uses_only_time_remaining() {
         .unwrap_err();
     assert!(!err.is_retryable());
     assert_eq!(err.kind(), rho_sdk::ProviderErrorKind::Timeout);
+    tokio::time::resume();
+    let end = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("expired request left a live socket");
+    assert!(!matches!(end, Some(Ok(_))));
+    drop(session);
 }
 
 fn request(messages: &[Message]) -> ModelRequest<'_> {

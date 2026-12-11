@@ -42,35 +42,11 @@ pub(super) struct CodexWsTransport {
     state: Mutex<CodexWsState>,
 }
 
+#[derive(Default)]
 struct CodexWsState {
     continuation: CodexContinuationState,
     connection: Option<CodexConnection>,
     pending_steer: Option<PendingSteer>,
-    /// Set while a turn is in flight, cleared when that turn records a result.
-    ///
-    /// A cancelled turn is dropped part way through an await, and dropping
-    /// cannot run the async cleanup that clearing this state needs. Such a turn
-    /// therefore leaves the flag set, and [`CodexWsState::open_turn`] treats
-    /// that as a signal to discard the socket and continuation it left behind.
-    turn_open: bool,
-}
-
-impl CodexWsState {
-    /// Starts a turn, discarding anything an abandoned turn left cached.
-    fn open_turn(&mut self) {
-        if self.turn_open {
-            self.discard();
-        }
-        self.turn_open = true;
-    }
-
-    /// Drops the cached socket and continuation snapshot.
-    fn discard(&mut self) {
-        self.connection = None;
-        self.continuation.reset();
-        self.pending_steer = None;
-        self.turn_open = false;
-    }
 }
 
 type CodexSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -181,12 +157,7 @@ impl CodexWsTransport {
         Self {
             ws_url,
             idle_timeout: crate::provider_backend::stream_timeout::STREAM_IDLE_TIMEOUT,
-            state: Mutex::new(CodexWsState {
-                continuation: CodexContinuationState::default(),
-                connection: None,
-                pending_steer: None,
-                turn_open: false,
-            }),
+            state: Mutex::default(),
         }
     }
 
@@ -213,8 +184,10 @@ impl CodexWsTransport {
         steering: &mut Option<ProviderSteeringReceiver>,
     ) -> Result<CodexWsTurn, ModelError> {
         let candidate = CodexContinuationCandidate::from_responses_body(&body)?;
-        let mut state = self.state.lock().await;
-        state.open_turn();
+        let mut cache = self.state.lock().await;
+        // The future owns the active socket. Cancellation or expiry drops it
+        // immediately; only a successful turn returns it to the cache.
+        let mut state = std::mem::take(&mut *cache);
         let pending_match = state
             .pending_steer
             .as_ref()
@@ -224,11 +197,12 @@ impl CodexWsTransport {
                 let output = state
                     .read_open_socket(self.idle_timeout, turn, on_event, steering, &candidate)
                     .await;
-                return finish_ws_turn(&mut state, candidate, body, output, /*reuse*/ true);
+                return finish_ws_turn(
+                    &mut cache, state, candidate, body, output, /*reuse*/ true,
+                );
             }
             Some(SteerMatch::FullReplay) => {
-                state.discard();
-                state.open_turn();
+                state = CodexWsState::default();
             }
             None => {}
         }
@@ -246,7 +220,14 @@ impl CodexWsTransport {
                 Some(&candidate),
             )
             .await;
-        finish_ws_turn(&mut state, candidate, frame.into_full_body(), output, false)
+        finish_ws_turn(
+            &mut cache,
+            state,
+            candidate,
+            frame.into_full_body(),
+            output,
+            false,
+        )
     }
 
     pub(super) async fn send_responses_turn_silent(
@@ -255,8 +236,10 @@ impl CodexWsTransport {
         tokens: &CodexTokens,
     ) -> Result<CodexWsTurn, ModelError> {
         let candidate = CodexContinuationCandidate::from_responses_body(&body)?;
-        let mut state = self.state.lock().await;
-        state.open_turn();
+        let mut cache = self.state.lock().await;
+        // The future owns the active socket. Cancellation or expiry drops it
+        // immediately; only a successful turn returns it to the cache.
+        let mut state = std::mem::take(&mut *cache);
         let turn = CodexWsFrame::new(&mut state.continuation, &candidate, body);
 
         match state
@@ -277,13 +260,10 @@ impl CodexWsTransport {
                 state
                     .continuation
                     .record_success(candidate, continuation_response);
-                state.turn_open = false;
+                *cache = state;
                 Ok(CodexWsTurn::Completed(response))
             }
-            Err(failure) => {
-                state.discard();
-                failure.into_turn(turn.into_full_body())
-            }
+            Err(failure) => failure.into_turn(turn.into_full_body()),
         }
     }
 
@@ -302,12 +282,11 @@ impl CodexWsTransport {
         state
             .continuation
             .record_success(candidate, continuation_response);
-        state.turn_open = false;
         Ok(())
     }
 
     pub(super) async fn reset(&self) {
-        self.state.lock().await.discard();
+        *self.state.lock().await = CodexWsState::default();
     }
 }
 
@@ -730,7 +709,8 @@ fn pending_from_collect(
 }
 
 fn finish_ws_turn(
-    state: &mut CodexWsState,
+    cache: &mut CodexWsState,
+    mut state: CodexWsState,
     candidate: CodexContinuationCandidate,
     body: Value,
     output: Result<CodexWsCompleted, CodexWsFailure>,
@@ -771,13 +751,10 @@ fn finish_ws_turn(
             } else {
                 pending_steer.or(state.pending_steer.take())
             };
-            state.turn_open = false;
+            *cache = state;
             Ok(CodexWsTurn::Completed(response))
         }
-        Err(failure) => {
-            state.discard();
-            failure.into_turn(body)
-        }
+        Err(failure) => failure.into_turn(body),
     }
 }
 
