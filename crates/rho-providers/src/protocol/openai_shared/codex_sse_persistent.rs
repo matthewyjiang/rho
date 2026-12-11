@@ -65,25 +65,67 @@ pub(crate) fn expired() -> ModelError {
     }
 }
 
-/// Observe the earliest server time independently of replay deduplication.
-pub(super) fn observe(turn: &PersistentReasoningTurn, frame: &Value) -> Result<(), ModelError> {
-    let items = frame
-        .get("item")
-        .into_iter()
-        .chain(frame["response"]["output"].as_array().into_iter().flatten());
-    for item in items.filter(|item| item["type"] == REASONING_DEADLINE_ITEM) {
-        if frame["type"] == "response.output_item.added" && item["deadline"].is_null() {
-            continue;
+/// The first observed time is binding immediately, but the replay item can
+/// be corrected by a later frame. Publish it once at completion.
+#[derive(Default)]
+pub(super) struct Deadlines(Vec<(SystemTime, Option<usize>, Value)>);
+
+impl Deadlines {
+    pub(super) fn observe(
+        &mut self,
+        turn: &PersistentReasoningTurn,
+        frame: &Value,
+    ) -> Result<(), ModelError> {
+        let index = frame["output_index"]
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok());
+        let items = frame
+            .get("item")
+            .map(|item| (index, item))
+            .into_iter()
+            .chain(
+                frame["response"]["output"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, item)| (Some(i), item)),
+            );
+        for (position, item) in items.filter(|(_, item)| item["type"] == REASONING_DEADLINE_ITEM) {
+            if frame["type"] == "response.output_item.added" && item["deadline"].is_null() {
+                continue;
+            }
+            let cutoff = item["deadline"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(SystemTime::from)
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            turn.shorten_to(cutoff);
+            match self
+                .0
+                .iter_mut()
+                .find(|(_, _, seen)| seen["id"] == item["id"])
+            {
+                Some(entry) if cutoff <= entry.0 => {
+                    *entry = (cutoff, position.or(entry.1), item.clone())
+                }
+                Some(_) => {}
+                None => self.0.push((cutoff, position, item.clone())),
+            }
         }
-        let cutoff = item["deadline"]
-            .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(SystemTime::from)
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        turn.shorten_to(cutoff);
+        if turn.deadline().remaining().is_zero() {
+            return Err(expired());
+        }
+        Ok(())
     }
-    if turn.deadline().remaining().is_zero() {
-        return Err(expired());
+
+    pub(super) fn publish(
+        &mut self,
+        on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
+    ) -> Result<(), ModelError> {
+        for (_, position, item) in self.0.drain(..) {
+            super::emit_output_item_replay(item, position, on_event)?;
+        }
+        Ok(())
     }
-    Ok(())
 }

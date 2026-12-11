@@ -152,19 +152,21 @@ async fn persistent_sse_replays_native_output_in_order() {
     {"type":"function_call","id":"fc","name":"read","arguments":"{ }","call_id":"a"}
     ]);
     let done = json!({"type":"response.output_item.done","output_index":4,"item":output[4]});
+    let mut stale = output[0].clone();
+    stale["deadline"] = json!((cutoff + chrono::TimeDelta::hours(1)).to_rfc3339());
     let events = [
+        json!({"type":"response.output_item.done","output_index":0,"item":stale}),
         done.clone(),
         done,
         json!({"type":"response.completed","response":{"id":"resp","output":output}}),
     ];
     let mut history = vec![Message::user_text("go")];
     let (tx, mut rx) = provider_event_channel(32.try_into().unwrap());
+    let mut context = ProviderTurnContext::new(tx).with_persistent_reasoning(turn.clone());
+    context.options = ModelRequestOptions::default();
     let (first, response) = tokio::join!(
         serve(&listener, &events),
-        provider.send_turn_stream(
-            request(&history),
-            ProviderTurnContext::new(tx).with_persistent_reasoning(turn.clone())
-        )
+        provider.send_turn_stream(request(&history), context)
     );
     let ModelResponse::Assistant(content) = response.unwrap();
     let mut context = Vec::new();
@@ -438,6 +440,14 @@ async fn persistent_sse_honors_earlier_server_cutoff() {
             json!({"type":"response.output_text.delta","delta":"test"})
         };
         stream.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {event}\n\n").as_bytes()).await.unwrap();
+        if persistent {
+            stream
+                .write_all(
+                    b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"busy\"}\n\n",
+                )
+                .await
+                .unwrap();
+        }
         rx.recv().await.unwrap();
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(121)).await;
@@ -478,11 +488,11 @@ async fn persistent_failed_attempt_retains_earliest_cutoff() {
             deadline("response.output_item.done", 0),
         ],
         vec![
-            json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"reasoning_deadline_exceeded"}}}),
+            json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"reasoning_deadline_exceeded"},"usage":{"input_tokens":10,"output_tokens":2},"output":[{"type":"reasoning_deadline","deadline":"2020-01-01T00:00:00Z"}]}}),
         ],
     ] {
         let turn = PersistentReasoningTurn::start();
-        let (tx, _rx) = provider_event_channel(8.try_into().unwrap());
+        let (tx, mut rx) = provider_event_channel(8.try_into().unwrap());
         let (_, response) = tokio::join!(
             serve(&listener, &events),
             provider.send_turn_stream(
@@ -490,6 +500,15 @@ async fn persistent_failed_attempt_retains_earliest_cutoff() {
                 ProviderTurnContext::new(tx).with_persistent_reasoning(turn.clone())
             )
         );
+        if turn.deadline().remaining().is_zero() {
+            let mut billed = Vec::new();
+            while let Some(event) = rx.recv().await {
+                if let ModelEvent::Usage(usage) = event {
+                    billed.push(usage);
+                }
+            }
+            assert_eq!(billed.len(), 1);
+        }
         observed.push((
             response.is_err(),
             turn.deadline().cutoff() <= SystemTime::from(cutoff),

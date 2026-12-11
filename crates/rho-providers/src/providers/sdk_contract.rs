@@ -534,9 +534,14 @@ macro_rules! impl_sdk_model_provider {
         )
     }};
     (@send_turn_stream $self:ident, $request:ident, $context:ident, [$($options:tt)*], [@persistent]) => {{
+        let context = $context;
+        let context = match context.persistent_reasoning.clone() {
+            Some(turn) => context.with_persistent_reasoning(turn),
+            None => context,
+        };
         let ::rho_sdk::provider::ProviderTurnContext {
             events, options, steering, persistent_reasoning, ..
-        } = $context;
+        } = context;
         let persistent_reasoning = persistent_reasoning.or_else(|| options.persistent_reasoning().map(Into::into));
         let guard = persistent_reasoning.clone();
         let stream = $crate::impl_sdk_model_provider!(

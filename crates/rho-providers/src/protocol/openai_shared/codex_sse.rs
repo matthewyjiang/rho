@@ -235,6 +235,7 @@ fn is_reasoning_summary_event(event_type: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct CodexSseState {
+    deadlines: persistent::Deadlines,
     persistent: Option<rho_sdk::provider::PersistentReasoningTurn>,
     pub(crate) text: String,
     pub(crate) completed_text: Option<String>,
@@ -287,6 +288,9 @@ impl CodexSseState {
     }
 
     fn replay_item(&self, item: &serde_json::Value) -> bool {
+        if self.persistent.is_some() && item["type"] == persistent::REASONING_DEADLINE_ITEM {
+            return false;
+        }
         is_replayed_output_item(item)
             || self.persistent.is_some()
                 && matches!(
@@ -740,7 +744,12 @@ pub(crate) fn handle_codex_sse_value(
         state.event_types.insert(event_type.to_owned());
     }
     if let Some(turn) = &state.persistent {
-        persistent::observe(turn, value)?;
+        if let Err(expiry) = state.deadlines.observe(turn, value) {
+            if matches!(event_type, "response.completed" | "response.incomplete") {
+                emit_terminal_usage(value, state, on_event)?;
+            }
+            return Err(expiry);
+        }
     }
     // A stream that starts normally and then fails must surface the provider's
     // error, not fall through to the empty-content diagnostic at stream end.
@@ -898,6 +907,7 @@ pub(crate) fn handle_codex_sse_value(
         }
     } else if event_type == "response.completed" || is_steered_incomplete(value) {
         state.completed = true;
+        state.deadlines.publish(on_event)?;
         state.steered = is_steered_incomplete(value);
         state.service_tier = value
             .get("response")
