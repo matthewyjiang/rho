@@ -4,7 +4,7 @@
 //! `rho machines link` links two machines and `rho machines pair` pairs a
 //! device, through the real binary and two daemons in sandboxed homes,
 //! each with its own credential store and by-hand bridge. Without one, or
-//! with one on loopback alone, both refuse, saying what to run.
+//! with one on loopback alone, the daemon refuses to listen or mint.
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -13,13 +13,18 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::MeshRename, AnyPairing, DaemonIdentity, Device, DevicePairResponse, LinkedMachine,
-    MeshLinkCodeResponse, MeshRenameParams, PairRequest, PairResponse,
+    methods::{DevicePair, MeshListen, MeshRename},
+    AnyPairing, Client, DaemonIdentity, Device, DevicePairParams, DevicePairResponse, ErrorCode,
+    LinkedMachine, ListenRefusal, MeshLinkCodeResponse, MeshListenParams, MeshRenameParams,
+    PairRequest, PairResponse,
 };
 use serde::Deserialize;
-use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::sessions::{Sandbox, DEADLINE};
+use super::{
+    auth::rpc_error,
+    serve_http::spawn_bridge,
+    sessions::{Sandbox, DEADLINE},
+};
 
 /// What `rho machines list --json` prints.
 #[derive(Debug, Deserialize)]
@@ -31,10 +36,13 @@ struct Listed {
     devices: Option<Vec<Device>>,
 }
 
-/// A machine: its sandbox and daemon, and its bridge once it serves one.
+/// A machine: its bridge once it serves one, its sandbox and daemon, and a
+/// client connected to that daemon. The bridge comes first, so it stops
+/// before the sandbox stops the daemon and removes the home it serves.
 struct Machine {
-    sandbox: Sandbox,
     _bridge: Option<tokio::process::Child>,
+    sandbox: Sandbox,
+    client: Client,
 }
 
 impl Machine {
@@ -48,8 +56,9 @@ impl Machine {
             .unwrap();
         let _ = rustls::crypto::ring::default_provider().install_default();
         Self {
-            sandbox,
             _bridge: None,
+            sandbox,
+            client,
         }
     }
 
@@ -62,53 +71,10 @@ impl Machine {
     }
 
     /// Starts `rho daemon serve --http` on a free port of `ip`, as a person
-    /// does, and waits until the bridge recorded where it listens, as it
-    /// does once it listens: where it listens.
-    async fn serve(&mut self, ip: IpAddr) -> SocketAddr {
-        let mut bridge = tokio::process::Command::from(self.sandbox.rho("fixed"));
-        bridge
-            .args([
-                "daemon",
-                "serve",
-                "--http",
-                &SocketAddr::new(ip, 0).to_string(),
-            ])
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let mut bridge = bridge.spawn().unwrap();
-        let mut stderr = BufReader::new(bridge.stderr.take().unwrap()).lines();
-        let listening = tokio::time::timeout(DEADLINE, stderr.next_line())
-            .await
-            .expect("the bridge says where it listens")
-            .unwrap()
-            .expect("the bridge's stderr stays open");
-        let address: SocketAddr = listening
-            .strip_prefix("rho daemon serve listening on ws://")
-            .and_then(|rest| rest.strip_suffix("/ws"))
-            .unwrap_or_else(|| panic!("not where the bridge listens: {listening:?}"))
-            .parse()
-            .unwrap();
-        tokio::spawn(async move {
-            while let Ok(Some(line)) = stderr.next_line().await {
-                eprintln!("bridge: {line}");
-            }
-        });
-        let record = self
-            .sandbox
-            .isolated
-            .rho_home()
-            .join("daemon")
-            .join("bridge-store.json");
-        let quoted = format!("\"{address}\"");
-        self.sandbox
-            .poll_until("the bridge to record where it listens", async || {
-                std::fs::read_to_string(&record)
-                    .is_ok_and(|text| text.contains(&quoted))
-                    .then_some(())
-            })
-            .await;
+    /// does.
+    async fn serve(&mut self, ip: IpAddr) {
+        let (bridge, _) = spawn_bridge(&self.sandbox, &SocketAddr::new(ip, 0).to_string()).await;
         self._bridge = Some(bridge);
-        address
     }
 
     /// Runs `rho machines ARGS` in this machine's sandbox to its end.
@@ -228,35 +194,37 @@ async fn bridges_started_by_hand_link_machines_and_pair_devices() {
         )
     );
 }
-
-// Covers: on an OS with no service manager, linking and pairing refuse
-// before a bridge serves other machines, with none started and with one
-// on loopback alone, which serves this machine only, and the refusal
-// says what to run there.
-// Owner: daemon mesh listen without setup, through the machines CLI.
+// Covers: on an OS with no service manager, the daemon neither listens
+// for other machines nor mints a device's pairing code before a bridge
+// serves them, with none started and with one on loopback alone, which
+// serves this machine only: listening refuses as `unsupported`, whose
+// message says what to run, and pairing as `BridgeNotSetUp`.
+// Owner: daemon mesh listen and code minting without setup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_a_bridge_off_loopback_linking_and_pairing_say_what_to_run() {
+async fn without_a_bridge_off_loopback_the_daemon_neither_listens_nor_mints() {
     let mut win = Machine::start("win").await;
-    let none = win.rho(&["pair"]).await;
+    let refusals = async |win: &Machine| {
+        let listen = win
+            .client
+            .request::<MeshListen>(&MeshListenParams::default())
+            .await
+            .map_err(rpc_error)
+            .unwrap_err();
+        let pair = win
+            .client
+            .request::<DevicePair>(&DevicePairParams::unnamed())
+            .await
+            .map_err(rpc_error)
+            .unwrap_err();
+        (ListenRefusal::of(&listen), pair.code)
+    };
+    let none = refusals(&win).await;
     win.serve(IpAddr::V4(Ipv4Addr::LOCALHOST)).await;
-    let loopback = win.rho(&["link"]).await;
+    let loopback = refusals(&win).await;
 
-    let refusal = |what: &str| {
-        format!(
-            "Error: could not {what}: no bridge on win serves other machines, and rho can't set one up as a service on its OS; on win, run `rho daemon serve --http <its Tailscale or NetBird address>:8766` and keep it running, as https://matthewyjiang.github.io/rho/bridge#by-hand says (a bridge on loopback serves win alone)\n"
-        )
-    };
-    let said = |output: &Output| {
-        (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
-    };
-    assert_eq!(
-        [said(&none), said(&loopback)],
-        [
-            (false, refusal("pair a device")),
-            (false, refusal("offer a link"))
-        ]
+    let refused = (
+        Some(ListenRefusal::Unsupported),
+        ErrorCode::BridgeNotSetUp.code(),
     );
+    assert_eq!([none, loopback], [refused.clone(), refused]);
 }

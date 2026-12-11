@@ -15,7 +15,7 @@ use futures_util::FutureExt as _;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use rho_protocol::{ClientEnvironment, DaemonIdentity};
+use rho_protocol::{BridgeUrl, ClientEnvironment, DaemonIdentity};
 use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
@@ -49,6 +49,11 @@ use crate::app::{
 
 /// WebSocket endpoint path served by `rho daemon serve --http`.
 pub(super) const ENDPOINT: &str = "/ws";
+
+/// Where clients reach a bridge that listens on `listen`.
+pub(super) fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
+    Ok(format!("ws://{listen}{ENDPOINT}").parse()?)
+}
 
 /// The longest the server waits, on a stop signal or an in-place upgrade,
 /// for each WebSocket to receive the daemon's answers to requests it already

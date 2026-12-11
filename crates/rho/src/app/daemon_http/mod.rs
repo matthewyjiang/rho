@@ -22,6 +22,7 @@
 
 mod bridge;
 pub(super) mod bridge_store;
+pub(super) mod by_hand;
 pub(super) mod cli;
 pub(super) mod device_origins;
 pub(super) mod device_pair;

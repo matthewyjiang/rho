@@ -109,27 +109,19 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
 }
 
 /// Where clients reach the bridge a person started by hand, as it
-/// recorded itself ([`super::bridge_store::Recorded::reachable`]), on an
-/// OS where setup has no service manager to install one into.
+/// recorded itself ([`super::by_hand::reachable`]), on an OS where setup
+/// has no service manager to install one into.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
+    use super::by_hand;
+
     let rho_home = crate::daemon::DaemonPaths::of_this_process()
         .map_err(PairRefused::Failed)?
         .home;
-    let listen = super::bridge_store::running_on(&rho_home)
+    let listen = by_hand::reachable(&rho_home)
         .map_err(PairRefused::Failed)?
-        .and_then(|running| running.reachable())
-        .ok_or_else(|| {
-            PairRefused::NoBridge(
-                "no bridge serves other machines here, and `rho daemon bridge setup` has no service manager to set one up on this OS; run `rho daemon serve --http <this machine's Tailscale or NetBird address>:8766`, as https://matthewyjiang.github.io/rho/bridge#by-hand says (a bridge on loopback serves this machine alone)".to_owned(),
-            )
-        })?;
-    ws_url(listen).map_err(PairRefused::Failed)
-}
-
-/// Where clients reach a bridge that listens on `listen`.
-pub(super) fn ws_url(listen: std::net::SocketAddr) -> anyhow::Result<BridgeUrl> {
-    Ok(format!("ws://{listen}/ws").parse()?)
+        .ok_or_else(|| PairRefused::NoBridge(by_hand::guidance("this machine")))?;
+    super::server::ws_url(listen).map_err(PairRefused::Failed)
 }
 
 /// This machine's name, as every pairing string names it and a push's

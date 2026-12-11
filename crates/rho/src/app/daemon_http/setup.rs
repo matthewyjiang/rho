@@ -29,9 +29,8 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
     cli::NO_SERVICE_MANAGER,
-    device_pair::ws_url,
     self_check::{self, Check, PROBE_TIMEOUT},
-    server::RECHECK_INTERVAL,
+    server::{ws_url, RECHECK_INTERVAL},
     setup_overlay::{find_overlay, Overlay},
     setup_service::{self, Installed, PairWith, ServiceSpec},
     tokens::DaemonTokenSet,

@@ -263,10 +263,10 @@ Windows Firewall blocks other machines from the bridge until a rule allows it, a
 New-NetFirewallRule -DisplayName "rho bridge" -Direction Inbound -Protocol TCP -LocalPort 8766 -RemoteAddress 100.64.0.0/10 -Action Allow -Profile Any
 ```
 
-The rule names the port rather than the program, since an update or Scoop's copy runs the bridge from another path. If you once declined Windows' prompt to let `rho.exe` listen, it left block rules, which win over any allow rule; remove them in the same elevated PowerShell:
+The rule names the port rather than the program, since an update or Scoop's copy runs the bridge from another path. If you once declined Windows' prompt to let rho listen, it left block rules on `rho.exe`, or on the copy an update or Scoop runs it from (`rho-<size>-<time>.exe`), and they win over any allow rule; remove them in the same elevated PowerShell:
 
 ```powershell
-Get-NetFirewallApplicationFilter | Where-Object Program -like '*\rho*.exe' | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
+Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\rho.exe' -or $_.Program -like '*\rho-*-*.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
 ```
 
 Service wrappers such as NSSM or WinSW lose track of the bridge once it starts its successor, after an update or on a Scoop install, so prefer the task. A Scoop install's bridge keeps running from its copy under `~/.rho/daemon/bridge-bin` after `scoop uninstall rho`, and Windows won't let `rho uninstall` delete that copy while it runs, so stop the bridge before either.

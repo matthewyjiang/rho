@@ -2,11 +2,11 @@
 //! executable share: a free address, the server's stderr lines, and the pid
 //! a server on Windows names once it started another in its place.
 
-use std::{fs, path::Path, time::SystemTime};
+use std::{fs, path::Path, process::Stdio, time::SystemTime};
 
-use tokio::io::BufReader;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::sessions::DEADLINE;
+use super::sessions::{Sandbox, DEADLINE};
 
 /// The server's stderr, line by line.
 pub(super) type Lines = tokio::io::Lines<BufReader<tokio::process::ChildStderr>>;
@@ -23,6 +23,36 @@ pub(super) fn free_port() -> u16 {
         .local_addr()
         .unwrap()
         .port()
+}
+
+/// Starts `rho daemon serve --http address` in `sandbox`, as a person
+/// does: the bridge, and where it says it listens (`host:port`), once it
+/// recorded that in the rho home. Its later stderr goes to the test's.
+/// Port 0 picks a free port the bridge then says, so nothing can take it
+/// between choosing and binding.
+pub(super) async fn spawn_bridge(
+    sandbox: &Sandbox,
+    address: &str,
+) -> (tokio::process::Child, String) {
+    let mut bridge = tokio::process::Command::from(sandbox.rho("fixed"));
+    bridge
+        .args(["daemon", "serve", "--http", address])
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut bridge = bridge.spawn().unwrap();
+    let mut stderr = BufReader::new(bridge.stderr.take().unwrap()).lines();
+    let listening = next_line(&mut stderr).await;
+    let address = listening
+        .strip_prefix("rho daemon serve listening on ws://")
+        .and_then(|rest| rest.strip_suffix("/ws"))
+        .unwrap_or_else(|| panic!("not where the bridge listens: {listening:?}"))
+        .to_owned();
+    tokio::spawn(async move {
+        while let Ok(Some(line)) = stderr.next_line().await {
+            eprintln!("bridge: {line}");
+        }
+    });
+    (bridge, address)
 }
 
 /// The next line on `lines`, within [`DEADLINE`].

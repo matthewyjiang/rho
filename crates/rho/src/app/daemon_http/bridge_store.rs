@@ -99,13 +99,18 @@ impl Recorded {
             .or_else(|| self.earlier.filter(|pid| process_runs(*pid)))
     }
 
-    /// Where a bridge that runs listens for other machines: the first
-    /// address off loopback it recorded. A bridge on loopback serves this
-    /// machine alone, and an earlier rho's said nowhere.
+    /// Where a bridge that runs listens for other machines: the address off
+    /// loopback it recorded, the first where it recorded several. A
+    /// bridge on loopback serves this machine alone, and an earlier rho's
+    /// said nowhere. Only where setup has no service manager does a bridge
+    /// count by its record alone ([`super::by_hand`]).
+    #[cfg(any(not(any(target_os = "linux", target_os = "macos")), test))]
     pub(super) fn reachable(&self) -> Option<SocketAddr> {
         self.listening
             .iter()
-            .find(|listener| !listener.address.ip().is_loopback() && process_runs(listener.pid))
+            .find(|listener| {
+                !listener.address.ip().to_canonical().is_loopback() && process_runs(listener.pid)
+            })
             .map(|listener| listener.address)
     }
 }

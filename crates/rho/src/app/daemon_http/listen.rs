@@ -20,12 +20,14 @@
 //! Where setup has no service manager, as on Windows, nothing is set up:
 //! a bridge a person started counts, as its record says where it listens.
 
-use rho_protocol::ListenRefusal;
+use rho_protocol::{BridgeUrl, ListenRefusal, MeshListenResponse};
+
+use super::self_check::Serving;
 
 /// Has this machine's bridge listen, as the module says, with a note
 /// when the macOS firewall keeps other machines from it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) async fn listen() -> Result<rho_protocol::MeshListenResponse, ListenFailed> {
+pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
     let listening = with_service_manager::listen().await?;
     #[cfg(target_os = "macos")]
     let listening = {
@@ -55,6 +57,13 @@ async fn firewall_warning() -> Option<String> {
     super::macos_firewall::bridge_warning(&program, listen.ip()).await
 }
 
+/// The answer for the bridge that is `serving`, reached at `url`, as it
+/// did before the call: whether this machine reaches it.
+fn already(url: BridgeUrl, serving: Serving) -> MeshListenResponse {
+    let notes = serving.unreached.map(|unreached| unreached.to_string());
+    MeshListenResponse::already(url.to_string()).with_notes(notes.into_iter().collect())
+}
+
 /// Why the bridge was not turned on.
 #[derive(Debug)]
 pub(crate) enum ListenFailed {
@@ -77,17 +86,16 @@ impl From<anyhow::Error> for ListenFailed {
 /// does. Without one, it refuses as [`ListenRefusal::Unsupported`], whose
 /// message says what to run.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn listen() -> Result<rho_protocol::MeshListenResponse, ListenFailed> {
+pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
     use super::{
-        bridge_store, device_pair,
+        by_hand,
         self_check::{self, Check},
+        server::ws_url,
     };
 
     let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
     let refused = || ListenFailed::Refused(ListenRefusal::Unsupported);
-    let listen = bridge_store::running_on(&rho_home)?
-        .and_then(|running| running.reachable())
-        .ok_or_else(refused)?;
+    let listen = by_hand::reachable(&rho_home)?.ok_or_else(refused)?;
     match self_check::check(&rho_home, listen).await? {
         Check::Serving(serving) => {
             tracing::debug!(
@@ -96,10 +104,7 @@ pub(crate) async fn listen() -> Result<rho_protocol::MeshListenResponse, ListenF
                 %listen,
                 "a bridge started by hand listens for other machines"
             );
-            let url = device_pair::ws_url(listen)?;
-            let notes = serving.unreached.map(|unreached| unreached.to_string());
-            Ok(rho_protocol::MeshListenResponse::already(url.to_string())
-                .with_notes(notes.into_iter().collect()))
+            Ok(already(ws_url(listen)?, serving))
         }
         // Its record is stale, or its address went: no bridge serves.
         Check::NotServing | Check::AddressGone => Err(refused()),
@@ -112,7 +117,7 @@ mod with_service_manager {
 
     use rho_protocol::{BridgeUrl, ListenRefusal, MeshListenResponse};
 
-    use super::ListenFailed;
+    use super::{already, ListenFailed};
     use crate::{
         app::daemon_http::{
             self_check::{self, Check, Serving, PROBE_TIMEOUT},
@@ -222,13 +227,6 @@ mod with_service_manager {
         })
         .await?;
         once_started(service, home, rho_home, plan.listen, plan.url).await
-    }
-
-    /// The answer for the bridge that is `serving`, reached at `url`, as it
-    /// did before the call: whether this machine reaches it.
-    fn already(url: BridgeUrl, serving: Serving) -> MeshListenResponse {
-        let notes = serving.unreached.map(|unreached| unreached.to_string());
-        MeshListenResponse::already(url.to_string()).with_notes(notes.into_iter().collect())
     }
 
     /// The answer once the service manager started the bridge `service`,
