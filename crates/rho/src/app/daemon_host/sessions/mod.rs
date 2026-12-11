@@ -122,6 +122,7 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod lead_folder;
 mod limit;
 mod line;
 mod locate;

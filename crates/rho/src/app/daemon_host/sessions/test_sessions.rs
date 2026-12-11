@@ -168,6 +168,41 @@ pub(super) async fn opened_waking(sessions: &Sessions, root: &TempDir) -> Loaded
     opened(sessions, root, Load::Waking, provider, /*parent*/ None).await
 }
 
+/// An unsaved session loaded in `sessions` as [`load`] loads one, whose job
+/// records `workspace`, canonical, as the folder it works in.
+pub(super) async fn load_unsaved_in(
+    sessions: &Sessions,
+    root: &TempDir,
+    workspace: PathBuf,
+) -> Arc<LoadedSession> {
+    let provider = Arc::new(HangUntilCancel);
+    let (record, opened) = opened_unadded(
+        sessions,
+        root,
+        Load::Unsaved,
+        provider,
+        /*parent*/ None,
+    )
+    .await;
+    let job = record.id.clone();
+    sessions
+        .jobs
+        .register(JobRecord {
+            workspace,
+            ..record
+        })
+        .unwrap();
+    let session = LoadedSession::new(
+        &sessions.jobs.get(&job).unwrap(),
+        Arc::clone(&sessions.jobs),
+        opened,
+        /*auths*/ &[],
+        &sessions.wakes,
+        &sessions.settings,
+    );
+    insert(sessions, session)
+}
+
 /// Adds `session` to `sessions`' loaded sessions, as the daemon adds one,
 /// without the watchers it starts.
 pub(super) fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedSession> {
