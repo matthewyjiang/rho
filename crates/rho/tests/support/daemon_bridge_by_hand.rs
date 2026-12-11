@@ -8,7 +8,7 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    process::{Output, Stdio},
+    process::Stdio,
 };
 
 use pretty_assertions::assert_eq;
@@ -77,8 +77,9 @@ impl Machine {
         self._bridge = Some(bridge);
     }
 
-    /// Runs `rho machines ARGS` in this machine's sandbox to its end.
-    async fn rho(&self, args: &[&str]) -> Output {
+    /// What `rho machines ARGS`, run in this machine's sandbox to its end,
+    /// printed on stdout, which it must succeed.
+    async fn said(&self, args: &[&str]) -> String {
         let mut command = tokio::process::Command::from(self.sandbox.rho("fixed"));
         command
             .arg("machines")
@@ -86,15 +87,10 @@ impl Machine {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        tokio::time::timeout(DEADLINE, command.output())
+        let output = tokio::time::timeout(DEADLINE, command.output())
             .await
             .expect("rho machines ends")
-            .unwrap()
-    }
-
-    /// What `rho machines ARGS` printed on stdout, which it must succeed.
-    async fn said(&self, args: &[&str]) -> String {
-        let output = self.rho(args).await;
+            .unwrap();
         assert!(
             output.status.success(),
             "rho machines {args:?} failed: {}",

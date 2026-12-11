@@ -196,6 +196,7 @@ fn other_machines_reach_a_running_bridge_off_loopback() {
     };
     let cases = [
         listening(&[(live, loopback())]),
+        listening(&[(live, "[::ffff:127.0.0.1]:8766".parse().unwrap())]),
         listening(&[(stopped, overlay()), (live, loopback())]),
         listening(&[(live, loopback()), (live, overlay())]),
         Recorded {
@@ -206,6 +207,6 @@ fn other_machines_reach_a_running_bridge_off_loopback() {
     ];
     assert_eq!(
         cases.map(|recorded| recorded.reachable()),
-        [None, None, Some(overlay()), None]
+        [None, None, None, Some(overlay()), None]
     );
 }

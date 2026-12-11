@@ -1,6 +1,7 @@
-//! What the tests of `rho daemon serve --http` moving onto another
-//! executable share: a free address, the server's stderr lines, and the pid
-//! a server on Windows names once it started another in its place.
+//! What the tests of `rho daemon serve --http` share: starting a bridge
+//! where it says it listens, and, for its moving onto another executable,
+//! a free address, the server's stderr lines, and the pid a server on
+//! Windows names once it started another in its place.
 
 use std::{fs, path::Path, process::Stdio, time::SystemTime};
 

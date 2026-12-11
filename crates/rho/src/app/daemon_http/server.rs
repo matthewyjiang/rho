@@ -389,7 +389,8 @@ pub(crate) async fn serve_http(
     // Before the first connection, so the daemon never pairs or revokes a
     // device in another store, and once listening, so the record says where
     // a bridge that runs serves. A bridge that fails to listen records
-    // nothing.
+    // nothing. Before the line saying where it listens, too: whoever reads
+    // that line, a person or a test, may count the bridge as recorded.
     bridge_store::record(&state_dir, options.recording, local)?;
     eprintln!("rho daemon serve listening on ws://{local}{ENDPOINT}");
     if !own.is_empty() {
