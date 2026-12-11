@@ -11,15 +11,15 @@
 //! signed in. Rho reads that line alone: the rest names the account.
 
 use std::{
-    collections::HashMap,
+    collections::VecDeque,
     path::PathBuf,
-    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
-use tokio::task::JoinHandle;
-
+use futures_util::FutureExt;
 use thiserror::Error;
+use tokio::task::JoinHandle;
 
 use crate::cli_runtime::{run_bounded_probe, run_bounded_probe_in, CliExecutable, ProbeError};
 use crate::session_environment::Ambient;
@@ -123,57 +123,92 @@ pub(crate) async fn refusal(environment: &Ambient) -> Option<String> {
 const NOT_SIGNED_IN: &str =
     "devin is not signed in: run /login devin, or `rho login devin` in a shell";
 
-/// Why a session on Devin from `environment`, running `devin`, would refuse
-/// its first turn, as the last `devin auth status` of that sign-in said:
-/// rho's text when nobody was signed in; `None` when someone was, when the
-/// status could not be read, or before it was read. Never waits on the
-/// probe: it starts one on the Tokio runtime, unless one of that sign-in is
-/// under way, so a later call reads it. The probe is `devin auth status`,
-/// which starts no cloud session.
+/// The last sign-in hint, without waiting for the CLI. Only the list
+/// consumes completed probes; a turn always checks for itself.
 pub(crate) fn signed_out(devin: &CliExecutable, environment: &Ambient) -> Option<String> {
+    static SIGN_INS: Mutex<VecDeque<SignIn>> = Mutex::new(VecDeque::new());
     let key = SignInKey {
         devin: devin.path().to_path_buf(),
         home: environment.read("HOME"),
         xdg_data_home: environment.read("XDG_DATA_HOME"),
     };
-    let mut known = sign_ins();
-    let sign_in = known.entry(key.clone()).or_default();
-    if sign_in.probe.as_ref().is_none_or(JoinHandle::is_finished) {
-        let (devin, environment) = (devin.clone(), environment.clone());
-        sign_in.probe = Some(tokio::spawn(async move {
-            let signed_in = signed_in(&devin, &environment).await.ok();
-            if let Some(sign_in) = sign_ins().get_mut(&key) {
-                sign_in.signed_in = signed_in;
-            }
-        }));
+    let mut cache = SIGN_INS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(index) = cache.iter().position(|entry| entry.key == key) {
+        let mut entry = cache.remove(index)?;
+        let hint = entry.refresh(devin, environment);
+        cache.push_back(entry);
+        return hint;
     }
-    (sign_in.signed_in == Some(false)).then(|| NOT_SIGNED_IN.to_owned())
+    // One sign-in normally serves every client of a daemon. Keep room for
+    // separate homes, but never queue work or evict a running probe.
+    const MAX_SIGN_INS: usize = 4;
+    if cache.len() == MAX_SIGN_INS {
+        let Some(oldest) = cache.iter().position(|entry| !entry.running()) else {
+            tracing::warn!(
+                limit = MAX_SIGN_INS,
+                requested = cache.len() + 1,
+                "Devin sign-in probe limit reached"
+            );
+            return None;
+        };
+        cache.remove(oldest);
+    }
+    cache.push_back(SignIn::start(key, devin, environment));
+    None
 }
 
-/// One sign-in of the Devin CLI: a `devin`, and the variables it finds its
-/// sign-in by, `$XDG_DATA_HOME/devin/credentials.toml`, under
-/// `$HOME/.local/share` when unset (Devin CLI 3000.16.16).
-#[derive(Clone, PartialEq, Eq, Hash)]
+/// Devin CLI 3000.16.16 looks under `$XDG_DATA_HOME/devin`, falling back
+/// to `$HOME/.local/share/devin`. Never retain the client's full environment.
+#[derive(PartialEq, Eq)]
 struct SignInKey {
     devin: PathBuf,
     home: Option<String>,
     xdg_data_home: Option<String>,
 }
 
-/// What the last [`signed_out`] probe of one sign-in said.
-#[derive(Default)]
 struct SignIn {
-    /// `None` before the first probe ended, or when the last could not read
-    /// the status.
-    signed_in: Option<bool>,
-    /// The probe under way, or the last, which a panic also finishes.
-    probe: Option<JoinHandle<()>>,
+    key: SignInKey,
+    started: Instant,
+    probe: Option<JoinHandle<bool>>,
+    signed_out_at: Option<Instant>,
 }
 
-fn sign_ins() -> MutexGuard<'static, HashMap<SignInKey, SignIn>> {
-    static SIGN_INS: LazyLock<Mutex<HashMap<SignInKey, SignIn>>> = LazyLock::new(Mutex::default);
-    // Each write replaces one field whole.
-    SIGN_INS.lock().unwrap_or_else(PoisonError::into_inner)
+impl SignIn {
+    fn start(key: SignInKey, devin: &CliExecutable, environment: &Ambient) -> Self {
+        Self {
+            key,
+            started: Instant::now(),
+            probe: Some(Self::probe(devin, environment)),
+            signed_out_at: None,
+        }
+    }
+
+    fn probe(devin: &CliExecutable, environment: &Ambient) -> JoinHandle<bool> {
+        let (devin, environment) = (devin.clone(), environment.clone());
+        tokio::spawn(async move { matches!(signed_in(&devin, &environment).await, Ok(false)) })
+    }
+
+    fn running(&self) -> bool {
+        self.probe
+            .as_ref()
+            .is_some_and(|probe| !probe.is_finished())
+    }
+
+    fn refresh(&mut self, devin: &CliExecutable, environment: &Ambient) -> Option<String> {
+        if let Some(result) = self.probe.as_mut().and_then(FutureExt::now_or_never) {
+            self.signed_out_at = matches!(result, Ok(true)).then_some(self.started);
+            self.probe = None;
+        }
+        // Space starts by at least one warm CLI round trip (up to 0.89 s,
+        // see `refusal`). Refreshing must not extend an old hint's lifetime.
+        if self.probe.is_none() && self.started.elapsed() >= Duration::from_secs(1) {
+            self.started = Instant::now();
+            self.probe = Some(Self::probe(devin, environment));
+        }
+        self.signed_out_at
+            .filter(|at| at.elapsed() < PROBE_TIMEOUT)
+            .map(|_| NOT_SIGNED_IN.to_owned())
+    }
 }
 
 /// `rho login devin`: hand this terminal to `devin auth login` in `flow`.

@@ -31,7 +31,9 @@ flowchart TD
 
 A run whose `devin` is signed out fails before Devin starts, with ``devin is not signed in: run /login devin, or `rho login devin` in a shell, then try again``. A workflow node, which runs only the `devin` its plan recorded, skips that check and meets the Devin CLI's own error instead.
 
-A daemon client learns it before opening a session: `rho/runtime/list` gives Devin a `signed_out` reason, ``devin is not signed in: run /login devin, or `rho login devin` in a shell``, while the last `devin auth status` it ran for the client's `devin` and sign-in said so ([session runtimes](/protocol#session-runtimes)). The list never waits for that probe, which starts no cloud session: it starts one in the background, one at a time for each `devin` and sign-in, and a later list carries the answer. A signed-out Devin is not `unavailable`: a session on it still opens, and its first turn says how to sign in.
+A [daemon frontend](/protocol#session-runtimes) can check before opening a session. With `probe_sign_in: true`, `rho/runtime/list` returns the last `signed_out` reason and starts a background `devin auth status` when due. This costs no cloud session. A signed-out Devin is not `unavailable`: the session still opens.
+
+Repeat the request to see a fresh result. The daemon checks at most once per second per cached sign-in (the executable, `HOME` and `XDG_DATA_HOME`), never twice at once. It keeps up to four sign-ins and skips new checks while all four are busy. After ten seconds a hint expires. The first turn checks again even if the list had no hint.
 
 ## What a run needs
 

@@ -165,15 +165,17 @@ impl Connection {
                         .map(|params| Route::Stream(StreamRequest::BrowserWatch(params))),
                     method => {
                         let call = ServiceCall::decode(method, params)?;
-                        let setup = match &call {
-                            ServiceCall::NewSession(query) => Some(&query.params.setup),
-                            ServiceCall::ForkSession(SessionForkParams { setup, .. }) => {
-                                Some(setup)
+                        match &call {
+                            ServiceCall::NewSession(query) => {
+                                declared.permit_setup(&query.params.setup)?
                             }
-                            _ => None,
-                        };
-                        if let Some(setup) = setup {
-                            declared.permit_setup(setup)?;
+                            ServiceCall::ForkSession(params) => {
+                                declared.permit_setup(&params.setup)?
+                            }
+                            ServiceCall::ListRuntimes(params) => {
+                                declared.permit_runtime_list(params)?
+                            }
+                            _ => {}
                         }
                         Ok(Route::Call(Box::new(call), caller.for_call()))
                     }

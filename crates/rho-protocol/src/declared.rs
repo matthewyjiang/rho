@@ -119,6 +119,18 @@ impl Declared {
 }
 
 impl Declared {
+    /// A plain runtime list only looks up programs. Running one on the
+    /// client's behalf needs a person's frontend, as a host call does.
+    pub(crate) fn permit_runtime_list(&self, params: &RuntimeListParams) -> Result<(), RpcError> {
+        if params.probe_sign_in && !self.capabilities.contains(&ClientCapability::Answer) {
+            return Err(RpcError::new(
+                ErrorCode::CapabilityRequired,
+                format!("{RUNTIME_LIST} with `probe_sign_in` needs capability `answer`"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuses a setup that asks for surfaces from a connection that cannot
     /// act on one: `surfaces: drawn` promises the client sends what the user
     /// does with [`SESSION_SURFACE_ACTION`], which needs `answer`, so a `ui`

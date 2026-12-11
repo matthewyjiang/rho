@@ -53,7 +53,12 @@ pub(super) async fn list(
                 .remove(&runtime)
                 .map(|modes| modes.into_iter().map(Into::into).collect());
             let program = executable(runtime, &ambient);
-            let signed_out = signed_out(runtime, program.as_ref(), &ambient);
+            let signed_out = match &program {
+                Some(Ok(devin)) if runtime == AgentRuntime::Devin && params.probe_sign_in => {
+                    crate::devin_runtime::auth::signed_out(devin, &ambient)
+                }
+                _ => None,
+            };
             let info = wire::RuntimeInfo::new(
                 runtime.into(),
                 program.and_then(Result::err),
@@ -73,27 +78,10 @@ pub(super) async fn list(
 
 /// Why `ambient`'s machine cannot run a session on `runtime`: its program
 /// is not on the `PATH`. Signed out is not a reason: the agent signs in
-/// itself, or its first turn says how ([`signed_out`]), and the session
+/// itself, or its first turn says how, and the session
 /// still opens.
 pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
     executable(runtime, ambient)?.err()
-}
-
-/// Why a session on `runtime`, running `program` from `ambient`, would
-/// refuse its turns until a person signs in, as last seen without waiting:
-/// only Devin's, whose CLI signs in only through rho's TUI or a shell.
-/// Claude Code and Antigravity sign in from their own first turn.
-fn signed_out(
-    runtime: AgentRuntime,
-    program: Option<&Result<CliExecutable, String>>,
-    ambient: &Ambient,
-) -> Option<String> {
-    match runtime {
-        AgentRuntime::Devin => {
-            crate::devin_runtime::auth::signed_out(program?.as_ref().ok()?, ambient)
-        }
-        AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => None,
-    }
 }
 
 /// What the ACP adapter a session on `runtime` runs from `ambient` said,
