@@ -622,6 +622,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HOOKS_RELOAD)
     }
 
+    /// Handles `rho/session/commands/refresh`: list the loaded session's
+    /// commands again from their files, without waiting for its turn.
+    fn refresh_session_commands(
+        &self,
+        params: SessionCommandsRefreshParams,
+    ) -> impl Future<Output = Result<SessionCommandsRefreshResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_COMMANDS_REFRESH)
+    }
+
     /// Handles `rho/session/attach`: subscribe this connection to the
     /// session's events (see [`crate::subscription()`]). The connection sends
     /// the response, then forwards the subscription's events until the

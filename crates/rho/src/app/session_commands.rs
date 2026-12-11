@@ -70,7 +70,7 @@ impl BuiltInCommand {
 /// MCP prompts, and `$skill` mentions; built-ins it does not list, workflows
 /// and `/agent:` when it does not run them, and the TUI's own commands are
 /// rejected. A host's menu (`session_options`) lists what this set runs.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommandSet {
     /// The built-ins this host runs.
     pub(crate) built_ins: &'static [BuiltInCommand],

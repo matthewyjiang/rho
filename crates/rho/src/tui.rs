@@ -28,6 +28,7 @@ mod codemode_command;
 mod command_actions;
 mod command_block;
 mod command_palette;
+mod command_refresh;
 mod compaction_display;
 mod composer;
 mod composer_attachments;
@@ -688,6 +689,7 @@ struct App {
     /// What the session's MCP servers offer, read from the daemon for palette
     /// matching.
     daemon_mcp_offers: mcp_source::DaemonMcpOffers,
+    command_refresh: command_refresh::CommandRefresh,
     /// In-memory `/side` aside. Survives overlay close until `/new` or resume.
     side_chat: Option<side_chat::SideChat>,
     /// What Herdr last heard about the session, so idle changes are re-sent.

@@ -55,8 +55,15 @@ impl LoadedSession {
             .update_started_session_defaults(started_session_defaults(
                 runtime.started_session_defaults(),
             ));
-        let options = daemon_options(runtime, &self.config(), auths);
-        self.feed.update_options(options.clone());
+        let config = self.config();
+        let options = daemon_options(runtime, &config, auths);
+        let mut menu = self
+            .command_menu
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *menu = Some(super::opening::command_menu(runtime, &config));
+        self.feed.update_options(options);
+        drop(menu);
         self.feed.options()
     }
 }

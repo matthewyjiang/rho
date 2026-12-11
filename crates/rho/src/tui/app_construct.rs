@@ -133,6 +133,7 @@ impl App {
             mcp_argument_completions:
                 super::mcp_argument_completion::McpArgumentCompletions::default(),
             daemon_mcp_offers: super::mcp_source::DaemonMcpOffers::default(),
+            command_refresh: super::command_refresh::CommandRefresh::default(),
             side_chat: None,
             herdr_sync: Default::default(),
             notifier,

@@ -406,6 +406,13 @@ impl DraftOptions {
         options
     }
 
+    /// Lists `commands`; whether that changed the list.
+    pub(crate) fn set_commands(&mut self, commands: Vec<wire::SessionCommand>) -> bool {
+        let changed = self.commands != commands;
+        self.commands = commands;
+        changed
+    }
+
     /// The model someone chose or carried here, for a setup's `model`;
     /// `None` while the draft runs on the one its config names.
     pub(crate) fn picked_model(&self) -> Option<wire::SetupModel> {

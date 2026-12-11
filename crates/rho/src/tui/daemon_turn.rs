@@ -240,6 +240,7 @@ impl App {
             needs_redraw |= self.reconcile_overlays().await?;
             needs_redraw |= self.poll_sessions_task()?;
             needs_redraw |= self.finish_completed_inline_shells().await?;
+            needs_redraw |= self.poll_command_refresh(terminal).await?;
             if needs_redraw {
                 self.draw_running_frame(terminal, &mut frame_scheduler)?;
             }

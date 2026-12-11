@@ -20,7 +20,6 @@
 
 use std::{
     collections::BTreeSet,
-    io,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -38,7 +37,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
     app::{mesh::identity::ThisMachine, pull_requests::unix_ms},
-    daemon::{DaemonLock, Ending, Shutdown},
+    daemon::{Ending, Shutdown},
 };
 
 mod agents;
@@ -53,6 +52,7 @@ mod hooks_config;
 mod hooks_file;
 mod hooks_store;
 mod job_feed;
+mod job_records;
 mod jobs;
 mod logins;
 mod machine;
@@ -82,7 +82,8 @@ mod upgrade;
 mod wire;
 
 use job_feed::JobFeed;
-use jobs::{JobRegistry, JobStore};
+pub(super) use job_records::{JobRecords, Startup};
+use jobs::JobRegistry;
 use logins::Logins;
 use machine_update::Daemon;
 use sessions::{Pass, Prune, Sessions};
@@ -105,50 +106,6 @@ const WORKTREE_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 // have. The daemon's pass skips sessions used within the last day, so
 // waiting a minute delays nothing it would remove.
 const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
-
-/// How the daemon process started, which decides whether it continues the
-/// turns its predecessor's restart interrupted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Startup {
-    /// Anew: after a stop, a crash, or a restart that exited instead of
-    /// re-executing, as one whose turns did not save in time does.
-    Fresh,
-    /// Run by its predecessor's restart in place, `rho daemon restart` or
-    /// an upgrade, which handed it the daemon lock (`--exec-handoff`).
-    RestartedInPlace,
-}
-
-/// The daemon's job records, opened before the daemon binds its socket, so
-/// a daemon that cannot keep records stops before any client reaches it.
-pub(super) struct JobRecords {
-    jobs: Arc<JobRegistry>,
-    /// The sessions whose turn the restart that ran this daemon interrupted,
-    /// which it continues; none for a [`Startup::Fresh`] daemon.
-    interrupted_by_restart: Vec<rho_sdk::SessionId>,
-}
-
-impl JobRecords {
-    /// Opens the records in the daemon's `state_dir`, for a daemon that
-    /// started as `startup` says. Opening rewrites the records of turns an
-    /// earlier daemon left open, and clears the marks of the turns a restart
-    /// interrupted, so it takes the daemon lock, which guards that
-    /// directory, as proof the caller holds it.
-    pub(super) fn open(_held: &DaemonLock, state_dir: &Path, startup: Startup) -> io::Result<Self> {
-        let store = JobStore::open(state_dir)?;
-        let jobs = JobRegistry::open(store);
-        // Taken at every start, so only the daemon a restart re-executed
-        // continues what that restart interrupted, and only once.
-        let marked = jobs.take_restart_interrupted();
-        let interrupted_by_restart = match startup {
-            Startup::Fresh => Vec::new(),
-            Startup::RestartedInPlace => marked,
-        };
-        Ok(Self {
-            jobs: Arc::new(jobs),
-            interrupted_by_restart,
-        })
-    }
-}
 
 /// The daemon's protocol service.
 pub(super) struct DaemonHost {
@@ -734,6 +691,13 @@ impl Service for DaemonHost {
         params: rho_protocol::SessionRewindParams,
     ) -> Result<rho_protocol::SessionRewindResponse, RpcError> {
         self.sessions.rewind(params).await
+    }
+
+    async fn refresh_session_commands(
+        &self,
+        params: rho_protocol::SessionCommandsRefreshParams,
+    ) -> Result<rho_protocol::SessionCommandsRefreshResponse, RpcError> {
+        self.sessions.refresh_commands(params).await
     }
 
     async fn reload_session_hooks(

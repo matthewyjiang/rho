@@ -79,6 +79,7 @@
 //! | [`SESSION_REWIND_PREVIEW`] | [`SessionRewindPreviewParams`] | [`SessionRewindPreviewResponse`] |
 //! | [`SESSION_REWIND`] | [`SessionRewindParams`] | [`SessionRewindResponse`] |
 //! | [`SESSION_HOOKS_RELOAD`] | [`SessionHooksReloadParams`] | [`SessionHooksReloadResponse`] |
+//! | [`SESSION_COMMANDS_REFRESH`] | [`SessionCommandsRefreshParams`] | [`SessionCommandsRefreshResponse`] |
 //! | [`SESSION_CONFIGURE`] | [`SessionConfigureParams`] | [`SessionConfigureResponse`] |
 //! | [`SESSION_LIST`] | [`SessionListParams`] | [`SessionListResponse`] |
 //! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
@@ -227,6 +228,7 @@ mod runtime;
 mod seen;
 mod session;
 mod session_address;
+mod session_commands;
 mod session_control;
 mod session_hooks;
 mod setup;
@@ -294,6 +296,7 @@ pub use runtime::*;
 pub use seen::*;
 pub use session::*;
 pub use session_address::*;
+pub use session_commands::*;
 pub use session_control::*;
 pub use session_hooks::*;
 pub use setup::*;
@@ -680,6 +683,7 @@ protocol! {
         SessionRewindPreview = SESSION_REWIND_PREVIEW: SessionRewindPreviewParams => SessionRewindPreviewResponse,
         SessionRewind = SESSION_REWIND: SessionRewindParams => SessionRewindResponse,
         SessionHooksReload = SESSION_HOOKS_RELOAD: SessionHooksReloadParams => SessionHooksReloadResponse,
+        SessionCommandsRefresh = SESSION_COMMANDS_REFRESH: SessionCommandsRefreshParams => SessionCommandsRefreshResponse,
         SessionList = SESSION_LIST: SessionListParams => SessionListResponse,
         SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
         SessionOwned = SESSION_OWNED: SessionOwnedParams => SessionOwnedResponse,

@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::{
     daemon_gate::{command_route, CommandRoute},
     palette::{ActivePalette, DiscoveryCache, PALETTE_CACHE_TTL},
-    App, CommandChoice, CommandChoiceKind,
+    App, CommandChoice, CommandChoiceKind, CommandInput,
 };
 use crate::commands;
 
@@ -93,7 +93,12 @@ impl App {
                 None => format!("/{}", command.name),
             },
             description: command.description.clone(),
-            kind: CommandChoiceKind::SessionCommand,
+            kind: CommandChoiceKind::SessionCommand {
+                input: match command.input_hint {
+                    Some(_) => CommandInput::Takes,
+                    None => CommandInput::Bare,
+                },
+            },
         };
         let mut builtins = commands::matching_commands(&prefix);
         builtins.retain(|command| context.is_discoverable(command.id));
@@ -255,7 +260,7 @@ impl App {
     /// blind Enter must not spend that offer on the first row.
     pub(super) fn enter_completes_choice(&self, choice: &CommandChoice) -> bool {
         match choice.kind {
-            CommandChoiceKind::Builtin(_) | CommandChoiceKind::SessionCommand => true,
+            CommandChoiceKind::Builtin(_) | CommandChoiceKind::SessionCommand { .. } => true,
             CommandChoiceKind::BuiltinArgument(_) => self.input_ui.command_selection_explicit(),
             CommandChoiceKind::McpPromptArgument { .. } => {
                 self.input_ui.command_selection_explicit()
@@ -288,10 +293,15 @@ impl App {
             }
             // A session command completes to its slash token, which the
             // daemon resolves on submit.
-            CommandChoiceKind::SessionCommand => {
+            CommandChoiceKind::SessionCommand { input } => {
                 self.input_ui
                     .set_submission_mode(super::InputSubmissionMode::ParseCommands);
-                complete_slash_command(self.input_ui.text(), self.input_ui.cursor(), &choice.name)
+                complete_slash_command(
+                    self.input_ui.text(),
+                    self.input_ui.cursor(),
+                    &choice.name,
+                    *input,
+                )
             }
             // Only the argument's own range is rewritten: the command and every
             // other argument already typed stay exactly as they are.
@@ -343,19 +353,29 @@ pub(super) fn slash_command_args(input: &str) -> &str {
     input[token_end..].trim_start()
 }
 
-pub(super) fn complete_slash_command(input: &str, cursor: usize, name: &str) -> (String, usize) {
+/// `input` with its command token completed to `/name`, and where the
+/// cursor goes: after the space a command that takes input is typed after.
+pub(super) fn complete_slash_command(
+    input: &str,
+    cursor: usize,
+    name: &str,
+    takes: CommandInput,
+) -> (String, usize) {
     let token_end = input
         .char_indices()
         .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
         .unwrap_or(input.len());
     let token_len = input[..token_end].chars().count();
     let args = slash_command_args(input);
-    let completed = if args.is_empty() {
-        format!("/{name}")
-    } else {
-        format!("/{name} {args}")
+    let completed = match (args.is_empty(), takes) {
+        (true, CommandInput::Bare) => format!("/{name}"),
+        (true, CommandInput::Takes) => format!("/{name} "),
+        (false, _) => format!("/{name} {args}"),
     };
-    let completed_token_len = name.chars().count() + 1;
+    let completed_token_len = match takes {
+        CommandInput::Takes => name.chars().count() + 2,
+        CommandInput::Bare => name.chars().count() + 1,
+    };
     let new_cursor = if cursor <= token_len {
         completed_token_len
     } else {

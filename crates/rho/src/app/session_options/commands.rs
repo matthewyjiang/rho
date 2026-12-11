@@ -5,6 +5,8 @@
 //! arrives; this module only lists them, and says which hosts' menus show
 //! each one.
 
+use std::path::{Path, PathBuf};
+
 use rho_protocol as wire;
 
 use crate::{
@@ -14,12 +16,14 @@ use crate::{
         workflow_cli::discover as workflows,
     },
     commands::COMMANDS,
+    config::Config,
     prompt_templates,
     skills::{
         mention::{self, SKILL_TOOL},
         Skill,
     },
     tools::workflow as workflow_tool,
+    workspace::ProjectTrusts,
 };
 
 /// Every command `scope`'s session can run that `commands` runs, in menu
@@ -34,50 +38,110 @@ pub(crate) fn available_commands(
     scope: &CommandScope<'_>,
     commands: CommandSet,
 ) -> Vec<wire::SessionCommand> {
-    let mcp_prompts = scope
-        .tools
-        .mcp_catalog()
-        .prompts()
-        .into_iter()
-        .map(|prompt| {
-            let description = prompt.description.as_deref().unwrap_or(prompt.label());
-            slash(prompt.command_name(), description, &prompt.usage())
+    CommandMenu::of(scope, commands).list(scope.files.home, scope.files.config)
+}
+
+/// The commands a daemon session not opened yet in `cwd`, on the process
+/// config `config`, will list as it opens, before its MCP servers connect:
+/// [`available_commands`] with the tools `capabilities` grants its agent,
+/// none for an agent on another runtime. Reads the files, so not for a
+/// runtime thread.
+pub(crate) fn new_session_commands(
+    cwd: &Path,
+    capabilities: Option<&AgentCapabilities>,
+    config: &Config,
+) -> Vec<wire::SessionCommand> {
+    let home = crate::paths::home_dir();
+    let files = CommandFiles {
+        cwd,
+        home: home.as_deref(),
+        project_trust: ProjectTrusts::of_this_process(),
+        config,
+    };
+    let has_tool = |name: &str| {
+        capabilities.is_some_and(|capabilities| {
+            capabilities.contains(&ToolCapability::parse(name.to_owned()))
         })
-        .collect();
+    };
     listed(
-        &scope.files,
-        mcp_prompts,
-        |name| scope.tools.contains(name),
-        commands,
+        &files,
+        Vec::new(),
+        MenuTools::of(has_tool),
+        crate::app::daemon_host::DAEMON_COMMANDS,
     )
 }
 
-/// The commands a session not opened yet will list as it opens, before its
-/// MCP servers connect: [`available_commands`] with the tools `capabilities`
-/// grants its agent, none for an agent on another runtime.
-pub(crate) fn drafted_commands(
-    files: &CommandFiles<'_>,
-    capabilities: Option<&AgentCapabilities>,
+/// What a session's command menu lists besides its files: the tools that
+/// decide whether workflows and skills are listed, and its MCP prompts, as
+/// the session's runtime had them, with where its files are found. A host
+/// keeps it to list the menu again from the files while a turn holds the
+/// runtime: a prompt template, skill, workflow or agent definition added
+/// since then is listed, and the tools and MCP prompts stay as they were.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CommandMenu {
+    cwd: PathBuf,
+    project_trust: ProjectTrusts,
+    tools: MenuTools,
+    mcp_prompts: Vec<wire::SessionCommand>,
     commands: CommandSet,
-) -> Vec<wire::SessionCommand> {
-    listed(
-        files,
-        Vec::new(),
-        |name| {
-            capabilities.is_some_and(|capabilities| {
-                capabilities.contains(&ToolCapability::parse(name.to_owned()))
+}
+
+impl CommandMenu {
+    /// The menu of `scope`'s session, which runs `commands`.
+    pub(crate) fn of(scope: &CommandScope<'_>, commands: CommandSet) -> Self {
+        let mcp_prompts = scope
+            .tools
+            .mcp_catalog()
+            .prompts()
+            .into_iter()
+            .map(|prompt| {
+                let description = prompt.description.as_deref().unwrap_or(prompt.label());
+                slash(prompt.command_name(), description, &prompt.usage())
             })
-        },
-        commands,
-    )
+            .collect();
+        Self {
+            cwd: scope.files.cwd.to_path_buf(),
+            project_trust: scope.files.project_trust,
+            tools: MenuTools::of(|name| scope.tools.contains(name)),
+            mcp_prompts,
+            commands,
+        }
+    }
+
+    /// The menu as the files under `home` and `config` list it now.
+    pub(crate) fn list(&self, home: Option<&Path>, config: &Config) -> Vec<wire::SessionCommand> {
+        let files = CommandFiles {
+            cwd: &self.cwd,
+            home,
+            project_trust: self.project_trust,
+            config,
+        };
+        listed(&files, self.mcp_prompts.clone(), self.tools, self.commands)
+    }
+}
+
+/// The tools whose presence decides what a menu lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MenuTools {
+    workflow: bool,
+    skill: bool,
+}
+
+impl MenuTools {
+    fn of(has_tool: impl Fn(&str) -> bool) -> Self {
+        Self {
+            workflow: has_tool(workflow_tool::NAME),
+            skill: has_tool(SKILL_TOOL),
+        }
+    }
 }
 
 /// The menu of a session whose definitions `files` finds, with
-/// `mcp_prompts`, and the tools `has_tool` says it offers.
+/// `mcp_prompts`, and the `tools` it offers.
 fn listed(
     files: &CommandFiles<'_>,
     mcp_prompts: Vec<wire::SessionCommand>,
-    has_tool: impl Fn(&str) -> bool,
+    tools: MenuTools,
     commands: CommandSet,
 ) -> Vec<wire::SessionCommand> {
     let built_in = COMMANDS
@@ -94,7 +158,7 @@ fn listed(
         .chain(mcp_prompts)
         .collect::<Vec<_>>();
     match commands.workflows {
-        Hosting::Runs if has_tool(workflow_tool::NAME) => listed.extend(
+        Hosting::Runs if tools.workflow => listed.extend(
             workflows::command_workflows(files.cwd)
                 .into_iter()
                 .filter_map(|workflow| {
@@ -107,7 +171,7 @@ fn listed(
         ),
         Hosting::Runs | Hosting::Refused => {}
     }
-    if has_tool(SKILL_TOOL) {
+    if tools.skill {
         listed.extend(skill_commands(&files.skills()));
     }
     match commands.agents {

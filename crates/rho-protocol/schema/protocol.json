@@ -17826,6 +17826,34 @@
       ],
       "type": "object"
     },
+    "SessionCommandsRefreshParams": {
+      "description": "Params of [`SESSION_COMMANDS_REFRESH`].",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "SessionCommandsRefreshResponse": {
+      "description": "Result of [`SESSION_COMMANDS_REFRESH`].",
+      "properties": {
+        "commands": {
+          "description": "The commands the session lists now, as\n[`super::SessionOptions::commands`] has them.",
+          "items": {
+            "$ref": "#/$defs/SessionCommand"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "type": "object"
+    },
     "SessionCompactionReport": {
       "description": "The session's compaction settings against its context, and what its\ncompactions did. \"Local\" counts come from rho's own estimator; the\nothers are calibrated against what a provider reported, when one did.",
       "properties": {
@@ -25903,6 +25931,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionCancelResponse"
+      }
+    },
+    "rho/session/commands/refresh": {
+      "params": {
+        "$ref": "#/$defs/SessionCommandsRefreshParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionCommandsRefreshResponse"
       }
     },
     "rho/session/configure": {

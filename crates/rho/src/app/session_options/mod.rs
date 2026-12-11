@@ -29,7 +29,7 @@ mod draft;
 mod models;
 mod reasoning;
 
-pub(crate) use commands::{available_commands, drafted_commands};
+pub(crate) use commands::{available_commands, new_session_commands, CommandMenu};
 pub(crate) use draft::{
     config_for_new_session, read_config_file, DraftOptions, LaunchFlag, SettingOrigin,
     SettingOrigins,

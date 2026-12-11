@@ -451,12 +451,41 @@ fn command_selection_clamps_to_available_matches() {
     assert_eq!(app.input_ui.command_selection(), 0);
 }
 
+// Covers: completing a session command leaves the cursor where its input is
+// typed: after the name for a bare one, after a space for one that takes input.
+// Owner: tui command palette
 #[test]
-fn complete_slash_command_inserts_prefixed_skill_command() {
-    let (input, cursor) = complete_slash_command("/cav", 4, "skill:caveman");
-
-    assert_eq!(input, "/skill:caveman");
-    assert_eq!(cursor, 14);
+fn complete_slash_command_leaves_room_for_input() {
+    let cases = [
+        (
+            "/cav",
+            4,
+            "skill:caveman",
+            CommandInput::Bare,
+            ("/skill:caveman", 14),
+        ),
+        (
+            "/prompt:rev",
+            11,
+            "prompt:review",
+            CommandInput::Takes,
+            ("/prompt:review ", 15),
+        ),
+        (
+            "/prompt:rev a b",
+            4,
+            "prompt:review",
+            CommandInput::Takes,
+            ("/prompt:review a b", 15),
+        ),
+    ];
+    for (input, cursor, name, takes, (completed, completed_cursor)) in cases {
+        assert_eq!(
+            complete_slash_command(input, cursor, name, takes),
+            (completed.to_owned(), completed_cursor),
+            "{input}"
+        );
+    }
 }
 
 // Covers: ephemeral status feedback must not write transcript notices

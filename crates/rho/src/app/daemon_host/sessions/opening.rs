@@ -24,8 +24,10 @@ use super::{
 use crate::{
     app::{
         daemon_host::wire::state_event,
+        session_commands::CommandScope,
         session_events::{LiveEvents, SavedTurn},
         session_mcp::SessionMcp,
+        session_options::CommandMenu,
         session_runtime::{SavedHistory, SessionHandle, SessionRuntime},
     },
     config::Config,
@@ -133,6 +135,9 @@ pub(super) struct EngineParts {
     pub(super) handle: SessionHandle,
     pub(super) live: LiveEvents,
     pub(super) mcp: SessionMcp,
+    /// What the session's command menu is listed again from, for a session
+    /// of Rho's loop.
+    pub(super) command_menu: Option<CommandMenu>,
     pub(super) background: SessionBackground,
     pub(super) feed: Feed,
     pub(super) keys: PromptKeys,
@@ -160,6 +165,7 @@ impl EngineParts {
             handle: runtime.handle(),
             live,
             mcp: SessionMcp::of(&runtime),
+            command_menu: Some(command_menu(&runtime, config)),
             background: SessionBackground::of(&runtime),
             feed,
             keys,
@@ -195,10 +201,22 @@ impl EngineParts {
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
             mcp: SessionMcp::none(config_path.to_path_buf()),
+            // Its agent lists its own commands.
+            command_menu: None,
             background,
             feed: turns.opening_feed(job),
             keys,
             engine: Engine::Acp(turns),
         }
     }
+}
+
+/// What `runtime`'s command menu is listed again from, with the process
+/// config `config`.
+pub(super) fn command_menu(runtime: &SessionRuntime, config: &Config) -> CommandMenu {
+    let home = crate::paths::home_dir();
+    CommandMenu::of(
+        &CommandScope::of(runtime, home.as_deref(), config),
+        super::turn::DAEMON_COMMANDS,
+    )
 }

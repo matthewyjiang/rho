@@ -100,6 +100,7 @@ mod capabilities;
 mod catalog;
 mod child_feeds;
 mod child_questions;
+mod commands_refresh;
 mod configure;
 mod cost;
 mod engine;
@@ -327,6 +328,11 @@ struct LoadedSession {
     model_slot: Arc<budget::ModelSlot>,
     /// Shared inventory handles; reads never wait for the active turn.
     mcp: Mutex<crate::app::session_mcp::SessionMcp>,
+    /// What the command menu is listed again from without the runtime
+    /// (see [`commands_refresh`]); `None` for an agent of another runtime,
+    /// which lists its own. Locked while the feed takes a menu listed from
+    /// it, so a menu listed from an older one never replaces a newer.
+    command_menu: Mutex<Option<crate::app::session_options::CommandMenu>>,
     /// The session's background processes, workflow runs and subagents;
     /// reads never wait for the active turn (see [`background`]).
     background: SessionBackground,
@@ -490,6 +496,7 @@ impl LoadedSession {
             handle,
             live,
             mcp,
+            command_menu,
             background,
             feed,
             keys,
@@ -525,6 +532,7 @@ impl LoadedSession {
             workspace: engine.workspace_root().to_path_buf(),
             live: Mutex::new(live),
             mcp: Mutex::new(mcp),
+            command_menu: Mutex::new(command_menu),
             background,
             feed,
             browser,

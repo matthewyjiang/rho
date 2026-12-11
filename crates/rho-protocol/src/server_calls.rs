@@ -63,6 +63,7 @@ pub(crate) enum ServiceCall {
     PreviewSessionRewind(SessionRewindPreviewParams),
     RewindSession(SessionRewindParams),
     ReloadSessionHooks(SessionHooksReloadParams),
+    RefreshSessionCommands(SessionCommandsRefreshParams),
     ListSessions(SessionListParams),
     ListSessionsDetailed(SessionListParams),
     ListOwnedSessions(SessionOwnedParams),
@@ -228,6 +229,9 @@ impl ServiceCall {
             SESSION_HOOKS_RELOAD => {
                 decode_params::<SessionHooksReload>(params).map(Self::ReloadSessionHooks)
             }
+            SESSION_COMMANDS_REFRESH => {
+                decode_params::<SessionCommandsRefresh>(params).map(Self::RefreshSessionCommands)
+            }
             SESSION_LIST => decode_params::<SessionList>(params).map(Self::ListSessions),
             SESSION_LIST_DETAILED => {
                 decode_params::<SessionListDetailed>(params).map(Self::ListSessionsDetailed)
@@ -328,6 +332,7 @@ impl ServiceCall {
             | Self::PreviewSessionRewind(SessionRewindPreviewParams { session, .. })
             | Self::RewindSession(SessionRewindParams { session, .. })
             | Self::ReloadSessionHooks(SessionHooksReloadParams { session, .. })
+            | Self::RefreshSessionCommands(SessionCommandsRefreshParams { session, .. })
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
             | Self::RenameSession(SessionRenameParams { session, .. })
             | Self::MarkSession(SessionMarkParams { session, .. }) => Some(session),
@@ -452,6 +457,8 @@ impl ServiceCall {
             // Reads the tree between turns; changes nothing.
             | Self::PreviewSessionRewind(_)
             | Self::ReloadSessionHooks(_)
+            // Answers mid-turn, so a prompt can wait on it.
+            | Self::RefreshSessionCommands(_)
             | Self::ListSessions(_)
             | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
@@ -642,6 +649,9 @@ impl ServiceCall {
             Self::ReloadSessionHooks(params) => {
                 encode_result::<SessionHooksReload>(&service.reload_session_hooks(params).await?)
             }
+            Self::RefreshSessionCommands(params) => encode_result::<SessionCommandsRefresh>(
+                &service.refresh_session_commands(params).await?,
+            ),
             Self::ListSessions(params) => {
                 encode_result::<SessionList>(&service.list_sessions(params).await?)
             }
