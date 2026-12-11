@@ -1,5 +1,29 @@
 # Changelog
 
+## [3.19.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.18.0...rho-coding-agent-v3.19.0) (2026-12-11)
+
+
+### Features
+
+* **daemon:** let a linked machine vouch for a device, so it pairs once for all ([#2474](https://github.com/matthewyjiang/rho/issues/2474)) ([9b911ae](https://github.com/matthewyjiang/rho/commit/9b911aef5d44bdb5340cc9d349b93276c6361904))
+* **daemon:** link a new machine with all of them ([#2485](https://github.com/matthewyjiang/rho/issues/2485)) ([00d828b](https://github.com/matthewyjiang/rho/commit/00d828b802cef0f07255f96675339a1cc31d81e9))
+* **daemon:** revoke a device everywhere ([#2489](https://github.com/matthewyjiang/rho/issues/2489)) ([2b20d59](https://github.com/matthewyjiang/rho/commit/2b20d5939c467f34b3c469c4aef054cc27400e6a))
+* **daemon:** set the bridge up as a scheduled task on Windows ([#2496](https://github.com/matthewyjiang/rho/issues/2496)) ([71bdd70](https://github.com/matthewyjiang/rho/commit/71bdd70be28ec026affde019bfc6a339eb2a9f6a))
+* **devin:** open a new session on the workspace's repository ([#2487](https://github.com/matthewyjiang/rho/issues/2487)) ([1daaf0c](https://github.com/matthewyjiang/rho/commit/1daaf0c83be78d2ce9debd9bc47fecea32c1800f))
+* **mcp:** sign MCP servers in with OAuth from a client ([#2491](https://github.com/matthewyjiang/rho/issues/2491)) ([41c8745](https://github.com/matthewyjiang/rho/commit/41c87458391b9611510df98152e40789e10548f5))
+* **protocol:** list only the runtime options a person chooses ([#2483](https://github.com/matthewyjiang/rho/issues/2483)) ([3e0ba5e](https://github.com/matthewyjiang/rho/commit/3e0ba5e3e3e05e17a08db06c18a15ccc14b4a179))
+* **protocol:** open a session in the permission mode its new asks for ([#2492](https://github.com/matthewyjiang/rho/issues/2492)) ([a1fb21d](https://github.com/matthewyjiang/rho/commit/a1fb21de15429a31f2358bec9116b63c6726a312))
+* **tui:** pick up prompt templates added while rho runs ([#2488](https://github.com/matthewyjiang/rho/issues/2488)) ([9b84bd5](https://github.com/matthewyjiang/rho/commit/9b84bd56b0d353b8ea577c51e1a2c46bb7269a24))
+* **tui:** sign an MCP server in with /mcp login ([#2495](https://github.com/matthewyjiang/rho/issues/2495)) ([bf01b39](https://github.com/matthewyjiang/rho/commit/bf01b395e98feda9948542c6a5fcfe3080378834))
+
+
+### Bug Fixes
+
+* **browser:** hold the browser for a person who took it over ([#2477](https://github.com/matthewyjiang/rho/issues/2477)) ([502bf8c](https://github.com/matthewyjiang/rho/commit/502bf8c26f1545afd807ac25b02c457d5850459b))
+* **daemon:** count a running bridge on every OS ([#2490](https://github.com/matthewyjiang/rho/issues/2490)) ([11b0d04](https://github.com/matthewyjiang/rho/commit/11b0d04174fbc5a7059bf9f8a1678d3f13a858dd))
+* **mcp:** log the requests rho mcp serve rejects ([#2486](https://github.com/matthewyjiang/rho/issues/2486)) ([e18858f](https://github.com/matthewyjiang/rho/commit/e18858fd875e0e5e7090bcf9509d9c23b1d15e39))
+* **tui:** /permissions auto asks for a classifier model in daemon sessions ([#2481](https://github.com/matthewyjiang/rho/issues/2481)) ([ce589cd](https://github.com/matthewyjiang/rho/commit/ce589cd7c88a3345c98399670b37b738c68bbd62))
+
 ## [3.18.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.17.0...rho-coding-agent-v3.18.0) (2026-12-10)
 
 

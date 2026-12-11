@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.19.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.18.0...rho-protocol-v1.19.0) (2026-12-11)
+
+
+### Features
+
+* **daemon:** let a linked machine vouch for a device, so it pairs once for all ([#2474](https://github.com/matthewyjiang/rho/issues/2474)) ([9b911ae](https://github.com/matthewyjiang/rho/commit/9b911aef5d44bdb5340cc9d349b93276c6361904))
+* **daemon:** link a new machine with all of them ([#2485](https://github.com/matthewyjiang/rho/issues/2485)) ([00d828b](https://github.com/matthewyjiang/rho/commit/00d828b802cef0f07255f96675339a1cc31d81e9))
+* **daemon:** revoke a device everywhere ([#2489](https://github.com/matthewyjiang/rho/issues/2489)) ([2b20d59](https://github.com/matthewyjiang/rho/commit/2b20d5939c467f34b3c469c4aef054cc27400e6a))
+* **mcp:** sign MCP servers in with OAuth from a client ([#2491](https://github.com/matthewyjiang/rho/issues/2491)) ([41c8745](https://github.com/matthewyjiang/rho/commit/41c87458391b9611510df98152e40789e10548f5))
+* **protocol:** list only the runtime options a person chooses ([#2483](https://github.com/matthewyjiang/rho/issues/2483)) ([3e0ba5e](https://github.com/matthewyjiang/rho/commit/3e0ba5e3e3e05e17a08db06c18a15ccc14b4a179))
+* **protocol:** open a session in the permission mode its new asks for ([#2492](https://github.com/matthewyjiang/rho/issues/2492)) ([a1fb21d](https://github.com/matthewyjiang/rho/commit/a1fb21de15429a31f2358bec9116b63c6726a312))
+* **tui:** pick up prompt templates added while rho runs ([#2488](https://github.com/matthewyjiang/rho/issues/2488)) ([9b84bd5](https://github.com/matthewyjiang/rho/commit/9b84bd56b0d353b8ea577c51e1a2c46bb7269a24))
+
 ## [1.18.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.17.0...rho-protocol-v1.18.0) (2026-12-10)
 
 
