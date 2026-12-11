@@ -46,3 +46,7 @@ mod setup_task;
 #[cfg(test)]
 mod test_store;
 mod tokens;
+// Nothing calls it on Windows until setup and listen run there.
+#[cfg(any(windows, test))]
+#[cfg_attr(windows, allow(dead_code, unused_imports))]
+mod windows_firewall;

@@ -101,6 +101,25 @@ sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v 
 
 A rho update can make macOS block the bridge again. If linked machines stop answering after one, run `rho machines link` or `rho machines pair` to check again, and allow it again if they say so. Rho never runs `sudo` itself. When the firewall can't be read, it says nothing.
 
+## Windows Firewall
+
+Windows Firewall drops a blocked connection before the bridge sees it, so to other machines a blocked bridge looks like a machine that's off. The first time `rho` listens, Windows asks whether it may accept connections. Declining, or answering as a standard user, leaves block rules for that `rho.exe`, and a block rule beats every allow rule. With notifications off, nothing asks and the bridge stays blocked.
+
+Setup, `rho machines link` and `rho machines pair` read the firewall each time they run, which needs no admin. When it blocks the bridge, they say so and print what to run in an **elevated** PowerShell (Run as administrator). For a bridge on port 8766 on a Tailscale or NetBird address, that's:
+
+```powershell
+New-NetFirewallRule -DisplayName "rho bridge" -Direction Inbound -Protocol TCP -LocalPort 8766 -RemoteAddress 100.64.0.0/10 -Action Allow -Profile Any
+Get-NetFirewallApplicationFilter | Where-Object Program -like '*\rho*.exe' | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
+```
+
+- **The first line** allows TCP to the bridge's port from `100.64.0.0/10`, the range Tailscale and NetBird hand out, in every profile. It's a rule for the port rather than for `rho.exe` because each Scoop update runs the bridge from a new path, which a rule for the old one doesn't cover. For a bridge on another private address, the printed rule allows `LocalSubnet` instead.
+- **The second line** removes the block rules a declined prompt left. Rho prints it only when it finds one.
+- **Block all.** With "Blocks all incoming connections, including those in the list of allowed apps" on for a network profile (Windows Security > Firewall & network protection), Windows drops even allowed connections, and rho prints `Set-NetFirewallProfile -Profile <profile> -AllowInboundRules True` to turn it off.
+
+A rule allows the bridge when it's an enabled inbound allow rule for TCP or any protocol, on the bridge's port, for every program or the `rho.exe` the bridge runs, from any address, the local subnet, or a range holding the bridge's address. It has to apply in each profile the firewall is on for. A rule that is also limited to a service, an app, a user, an interface or a local address doesn't count.
+
+Until you allow it, other machines can't dial in to this machine and devices can't pair with it. It can still link with a machine it reaches, if it's the one that dials: run `rho machines link` here, with the other machine's name or a string it prints, and the two stay connected as this machine dials ([Staying connected](/mesh#staying-connected)). Rho never changes the firewall itself, and when it can't read it, it says nothing.
+
 ## Running it again
 
 Running setup again is safe, and it always prints a new pairing string. Only the token's hash is kept, so the old string can't be shown again. Re-pair Rho UI with the new string: the old one stops working within 5 seconds.

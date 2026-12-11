@@ -46,7 +46,7 @@ linked mac and workstation
 
 ### Both machines listen
 
-Either machine reaches the other on its [bridge](/bridge), so linking turns the bridge on on every machine it runs on, the one that prints the string and the one that redeems it, unless it already listens. It sets the bridge up as `rho daemon bridge setup` does: on the machine's Tailscale or NetBird address, port 8766, as a service that survives reboots. That needs no token and prints nothing more, but the first time it says where other machines now reach the machine, and anything that keeps the bridge from running after a logout or a reboot, such as systemd linger it could not turn on, or, on macOS, a [firewall that blocks the bridge](/bridge#the-macos-firewall), which it checks every time. When something on a machine has to be enabled first, linking stops and says what:
+Either machine reaches the other on its [bridge](/bridge), so linking turns the bridge on on every machine it runs on, the one that prints the string and the one that redeems it, unless it already listens. It sets the bridge up as `rho daemon bridge setup` does: on the machine's Tailscale or NetBird address, port 8766, as a service that survives reboots. That needs no token and prints nothing more, but the first time it says where other machines now reach the machine, and anything that keeps the bridge from running after a logout or a reboot, such as systemd linger it could not turn on, or a firewall that blocks the bridge, on macOS ([The macOS firewall](/bridge#the-macos-firewall)) or Windows ([Windows Firewall](/bridge#windows-firewall)), which it checks every time. When something on a machine has to be enabled first, linking stops and says what:
 
 ```console
 mac$ rho machines link workstation
@@ -84,6 +84,8 @@ When the other machine takes no connection, it's off, asleep, or not on the netw
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
 Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it took no connection within CONNECT_TIMEOUT (10s; waited 10.0s); check that the machine is on, awake and on this network
 ```
+
+A Windows machine whose firewall blocks its bridge looks the same, because Windows Firewall drops the connection without a word. `rho machines link` on that machine says whether it does, and what to allow ([Windows Firewall](/bridge#windows-firewall)). The two can still link if the Windows machine is the one that dials: run `rho machines link` there, with this machine's name or a string this machine prints.
 
 When it takes the connection and then answers nothing, something on that machine drops what reaches its bridge, most often a firewall. On macOS, the application firewall does this to a rho it hasn't been told to allow, even over Tailscale or NetBird ([The macOS firewall](/bridge#the-macos-firewall)):
 
