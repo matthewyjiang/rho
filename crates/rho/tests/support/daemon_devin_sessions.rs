@@ -841,8 +841,9 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
 // rho's words, apart from `unavailable`, once the probe the list starts in
 // the background has read `devin auth status`, and stops saying so once the
 // person signed in with `rho login devin`; the probe starts no cloud
-// session, signed out or in. Kills: a list that marks a signed-out Devin unavailable, never
-// refreshes after a sign-in, or runs `devin acp --cloud` to tell.
+// session, signed out or in. Kills: a list that marks a signed-out Devin
+// unavailable, never refreshes after a sign-in, or runs `devin acp --cloud`
+// to tell.
 // Owner: daemon runtime list (runtimes.rs) over Devin's sign-in state
 // (devin_runtime auth).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
