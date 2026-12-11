@@ -66,7 +66,8 @@ fn due(event: &wire::SessionEvent) -> Due {
 }
 
 // Covers: the push a spell's request makes names it, its kind, a one-line
-// question from its first line, the lock-screen choices for its kind, and
+// question from its first line, the lock-screen choices for its kind (an
+// approval's alone: a plan approval needs a mode the push can't name), and
 // a fingerprint of its ask that differs for another ask.
 // Owner: push trigger (pure).
 #[test]
@@ -85,12 +86,16 @@ fn a_spells_request_becomes_its_push() {
     );
     assert!(first.fingerprint.is_some());
     assert_ne!(first.fingerprint, due(&approval(1, "rm -rf /")).fingerprint);
+    let plan = wire::Ask::PlanApproval(wire::PlanApprovalAsk {
+        plan: "Ship it\nmore".to_owned(),
+        modes: vec![wire::PermissionMode::Auto],
+    });
     assert_eq!(
-        (
-            due(&question(2, None)).category,
-            due(&question(2, None)).choices
-        ),
-        (Category::Question, None)
+        [question(2, None), requested(3, plan, /*held_by*/ None)].map(|event| {
+            let due = due(&event);
+            (due.category, due.choices)
+        }),
+        [(Category::Question, None), (Category::Plan, None)]
     );
 }
 

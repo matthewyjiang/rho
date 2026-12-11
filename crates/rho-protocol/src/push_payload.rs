@@ -69,8 +69,9 @@ pub struct PushContent {
     pub title: String,
     /// What the request asks, cut to fit.
     pub question: String,
-    /// The answers the notification may offer, in order, for an approval;
-    /// absent for a request a person answers in the app.
+    /// The answers the notification may offer, in order, for a tool
+    /// approval; absent for a request a person answers in the app, as a
+    /// plan approval is, whose answer names a permission mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choices: Option<Vec<String>>,
 }

@@ -75,11 +75,9 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
             operation(&approval.operation),
             Some(vec!["Allow once".to_owned(), "Deny".to_owned()]),
         ),
-        wire::Ask::PlanApproval(plan) => (
-            Category::Plan,
-            first_line(&plan.plan),
-            Some(vec!["Approve".to_owned(), "Keep planning".to_owned()]),
-        ),
+        // No lock-screen choices: approving a plan names the permission
+        // mode to carry it out in, which the person picks in the app.
+        wire::Ask::PlanApproval(plan) => (Category::Plan, first_line(&plan.plan), None),
         wire::Ask::Question(question) => (
             Category::Question,
             std::iter::once(&question.title)

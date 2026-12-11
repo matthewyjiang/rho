@@ -87,7 +87,7 @@ The daemon sends one notification per waiting spell of a session, when it needs 
   | Category | Request | Actions |
   | --- | --- | --- |
   | `rho.approval` | A tool asks to use a capability | The sealed `choices`, such as Allow once and Deny |
-  | `rho.plan` | Leaving plan mode | The sealed `choices` |
+  | `rho.plan` | Leaving plan mode | None: open the app, where the person picks the permission mode to carry the plan out in |
   | `rho.question` | Questions for you | None: open the app |
   | `rho.secret` | A secret an MCP server reads | None: open the app |
 
@@ -121,7 +121,7 @@ The request carries these headers:
 | `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and a daemon with the `answer_fingerprints` feature refuses one that no longer matches with `FingerprintMismatch`. Don't compute it. |
 | `title` | The session's title, cut to fit. |
 | `question` | What the request asks, cut to fit: the command a tool would run, the plan's summary, or the first question. |
-| `choices` | The answers the notification offers, in order; absent when the request is answered in the app. |
+| `choices` | The answers the notification offers, in order: a tool approval's Allow once and Deny. Absent for any other request, which is answered in the app. |
 
 Later versions may add fields; a device ignores ones it doesn't know.
 
