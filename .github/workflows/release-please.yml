@@ -507,6 +507,9 @@ jobs:
             fi
             if [[ "$archive" == "tar.gz" ]]; then
               tar -xzf "$asset"
+            elif [[ "$os" == "windows" ]]; then
+              # Git Bash on windows-latest may lack unzip.
+              7z x -y "$asset"
             else
               unzip -qo "$asset"
             fi
@@ -522,7 +525,12 @@ jobs:
             exit 1
           fi
 
-          echo "$bin_dir" >> "$GITHUB_PATH"
+          # The Windows runner reads GITHUB_PATH outside Git Bash.
+          if [[ "$os" == "windows" ]]; then
+            cygpath -w "$bin_dir" >> "$GITHUB_PATH"
+          else
+            echo "$bin_dir" >> "$GITHUB_PATH"
+          fi
           export PATH="${bin_dir}:${PATH}"
           installed="$(gh_version_line)"
           if [[ "$installed" != "gh version ${GH_CLI_VERSION}"* ]]; then
