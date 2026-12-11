@@ -360,6 +360,14 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
             setup_service::log_location(&service, &home)
         ),
     };
+    // Once it serves, as the program it runs and whatever Windows' prompt
+    // made of it are what the firewall's rules name.
+    #[cfg(windows)]
+    if let Some(warning) =
+        super::windows_firewall::bridge_warning(plan.listen, Some(serving.pid)).await
+    {
+        eprintln!("{warning}");
+    }
     let bridge = accepting(serving, store, &service, "rho daemon bridge setup")?;
     issue_pairing(&bridge, &spec.pair_with, &args.token)?;
     eprintln!(

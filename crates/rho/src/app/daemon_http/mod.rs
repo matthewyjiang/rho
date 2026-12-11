@@ -46,3 +46,5 @@ mod setup_task;
 #[cfg(test)]
 mod test_store;
 mod tokens;
+#[cfg(any(windows, test))]
+mod windows_firewall;

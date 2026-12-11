@@ -25,11 +25,11 @@ use rho_protocol::{BridgeUrl, ListenRefusal, MeshListenResponse};
 use super::self_check::Serving;
 
 /// Has this machine's bridge listen, as the module says, with a note
-/// when the macOS firewall keeps other machines from it.
+/// when the macOS or Windows firewall keeps other machines from it.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
     let listening = with_service_manager::listen().await?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let listening = {
         let mut listening = listening;
         listening.notes.extend(firewall_warning().await);
@@ -38,10 +38,11 @@ pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
     Ok(listening)
 }
 
-/// What the macOS firewall does to the bridge setup installed, as
-/// [`super::macos_firewall::bridge_warning`] says; none, with a debug log,
-/// when the installed bridge cannot be read.
-#[cfg(target_os = "macos")]
+/// What the firewall does to the bridge setup installed, as
+/// [`super::macos_firewall::bridge_warning`] or
+/// [`super::windows_firewall::bridge_warning`] says; none, with a debug
+/// log, when the installed bridge cannot be read.
+#[cfg(any(target_os = "macos", windows))]
 async fn firewall_warning() -> Option<String> {
     use super::{setup::bridge_service, setup_service::Installed};
 
@@ -52,9 +53,29 @@ async fn firewall_warning() -> Option<String> {
             return None;
         }
     };
-    let program = installed.program()?;
     let listen = installed.pair_with().ok()?.listen;
-    super::macos_firewall::bridge_warning(&program, listen.ip()).await
+    #[cfg(target_os = "macos")]
+    let program = installed.program()?;
+    #[cfg(target_os = "macos")]
+    let warning = super::macos_firewall::bridge_warning(&program, listen.ip());
+    #[cfg(windows)]
+    let warning = super::windows_firewall::bridge_warning(listen, serving_pid(listen));
+    warning.await
+}
+
+/// The pid of the bridge serving on `listen`, as its record says; none,
+/// with a debug log, when the record cannot be read.
+#[cfg(windows)]
+fn serving_pid(listen: std::net::SocketAddr) -> Option<u32> {
+    let recorded = crate::daemon::DaemonPaths::of_this_process()
+        .and_then(|paths| super::bridge_store::running_on(&paths.home));
+    match recorded {
+        Ok(recorded) => recorded?.serving(listen),
+        Err(error) => {
+            tracing::debug!(error = %format!("{error:#}"), "could not read the bridge's record for the firewall check");
+            None
+        }
+    }
 }
 
 /// The answer for the bridge that is `serving`, reached at `url`, as it

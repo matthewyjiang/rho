@@ -2,7 +2,7 @@
 //! `rho daemon serve --http`: private-network bind checks, `Host` and `Origin`
 //! validation, bearer token extraction, and token secret/hash helpers.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv6Addr};
 
 use hyper::{header, Request, StatusCode};
 use sha2::{Digest, Sha256};
@@ -13,24 +13,29 @@ pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 /// Random bytes in a generated bearer token secret (256 bits).
 const SECRET_BYTES: usize = 32;
 
-/// Whether `ip` is loopback or on a private network (RFC 1918, RFC 6598
-/// shared space used by Tailscale/NetBird, or IPv6 ULA). Link-local and
-/// unspecified addresses are excluded.
+/// Whether `ip`, or the IPv4 address it maps, is loopback or on a private
+/// network ([`private_range`]). Link-local and unspecified addresses are
+/// excluded.
 pub(crate) fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => is_private_v4(ip),
-        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
-            Some(mapped) => is_private_v4(mapped),
-            None => ip.is_loopback() || is_unique_local(ip),
-        },
-    }
+    let ip = ip.to_canonical();
+    ip.is_loopback() || private_range(ip).is_some()
 }
 
-fn is_private_v4(ip: Ipv4Addr) -> bool {
-    let [first, second, ..] = ip.octets();
-    // RFC 6598 shared address space, 100.64.0.0/10.
-    let shared = first == 100 && (second & 0b1100_0000) == 64;
-    ip.is_loopback() || ip.is_private() || shared
+/// The private network range `ip` is in, as `address/prefix`: RFC 1918,
+/// RFC 6598 shared space, where Tailscale and NetBird give their machines
+/// addresses, or IPv6 ULA; none for any other address, an IPv4-mapped one
+/// included.
+pub(crate) fn private_range(ip: IpAddr) -> Option<&'static str> {
+    match ip {
+        IpAddr::V4(ip) => match ip.octets() {
+            [10, ..] => Some("10.0.0.0/8"),
+            [100, second, ..] if second & 0b1100_0000 == 64 => Some("100.64.0.0/10"),
+            [172, second, ..] if second & 0b1111_0000 == 16 => Some("172.16.0.0/12"),
+            [192, 168, ..] => Some("192.168.0.0/16"),
+            _ => None,
+        },
+        IpAddr::V6(ip) => is_unique_local(ip).then_some("fc00::/7"),
+    }
 }
 
 /// RFC 4193 unique local addresses, fc00::/7.

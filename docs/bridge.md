@@ -101,6 +101,27 @@ sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v 
 
 A rho update can make macOS block the bridge again. If linked machines stop answering after one, run `rho machines link` or `rho machines pair` to check again, and allow it again if they say so. Rho never runs `sudo` itself. When the firewall can't be read, it says nothing.
 
+## Windows Firewall
+
+Windows Firewall drops a blocked connection before the bridge sees it, so to other machines a blocked bridge looks like a machine that's off. The first time `rho` listens, Windows asks whether it may accept connections. Declining, or answering as a standard user, leaves block rules for that `rho.exe`, and a block rule beats every allow rule. With notifications off, nothing asks and the bridge stays blocked.
+
+Setup, `rho machines link` and `rho machines pair` read the firewall each time they run, which needs no admin. When it blocks the bridge, they say so and print what to run in an **elevated** PowerShell (Run as administrator). For a bridge on port 8766 on a Tailscale or NetBird address, that's:
+
+```powershell
+New-NetFirewallRule -DisplayName "rho bridge" -Direction Inbound -Protocol TCP -LocalPort 8766 -RemoteAddress 100.64.0.0/10 -Action Allow -Profile Any
+Get-NetFirewallApplicationFilter | Where-Object Program -match '\\rho(-\d+--?\d+)?\.exe$' | Get-NetFirewallRule | Where-Object { $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule
+```
+
+- **The first line** allows TCP to the bridge's port from `100.64.0.0/10`, the range Tailscale and NetBird hand out, in every profile. It's a rule for the port rather than for `rho.exe` because an update, or Scoop's copy, runs the bridge from a new path, which a rule for the old one doesn't cover. For a bridge on another private address, the printed rule allows the private range that address is in, such as `192.168.0.0/16`.
+- **The second line** removes the inbound block rules a declined prompt left, on `rho.exe` or on the copy an update or Scoop runs it from (`rho-<size>-<time>.exe`). Rho prints it only when one applies to the bridge.
+- **Block all.** With "Blocks all incoming connections, including those in the list of allowed apps" on for a network profile (Windows Security > Firewall & network protection), Windows drops even allowed connections, and rho prints `Set-NetFirewallProfile -Profile <profile> -AllowInboundRules True` to turn it off.
+
+To check again after running them, run `rho machines link` or `rho machines pair` from a normal terminal, not the elevated one. As an elevated administrator, listing the rules can take longer than the 10 seconds rho waits, and then it says nothing. Both check from the daemon, which is elevated if an elevated terminal started it; if one did, run `rho daemon stop` and let a normal terminal start it again.
+
+Rho checks the profile of the network the bridge's address is on, such as Private for a Tailscale network Windows calls private, so a rule Windows' prompt made for that profile counts and the other profiles don't. When no network holds the address, it checks every profile the firewall is on for. A rule allows the bridge when it's an enabled inbound allow rule for TCP or any protocol, on the bridge's port, for every program or for the program the bridge runs now, from any address or a range holding the bridge's address. A rule naming its addresses by a keyword such as `LocalSubnet` doesn't count, since which machines an adapter's subnet holds on an overlay or a routed network isn't known, though a block rule for rho naming one does. A rule that is also limited to a service, an app, a user, an interface or a local address doesn't count. Where Group Policy overrides local rules, rho says nothing.
+
+Until you allow it, other machines can't dial in to this machine and devices can't pair with it. It can still link with a machine it reaches, if it's the one that dials: run `rho machines link` here, with the other machine's name or a string it prints, and the two stay connected as this machine dials ([Staying connected](/mesh#staying-connected)). Rho never changes the firewall itself, and when it can't read it, it says nothing.
+
 ## Running it again
 
 Running setup again is safe, and it always prints a new pairing string. Only the token's hash is kept, so the old string can't be shown again. Re-pair Rho UI with the new string: the old one stops working within 5 seconds.
@@ -244,17 +265,7 @@ Setup's scheduled task differs from a systemd or launchd service in what it cost
 
 After an update, and on a Scoop install as it moves onto its copy, the bridge starts its successor in the same console and exits. The task keeps running while the successor serves, so its one-minute check starts nothing more. Should a second bridge start on its address anyway, as when you start one by hand with the same rho home and credential store, it finds the first serving there and exits without an error.
 
-Windows Firewall blocks other machines from the bridge until a rule allows it, and only an administrator can add one. In an elevated PowerShell:
-
-```powershell
-New-NetFirewallRule -DisplayName "rho bridge" -Direction Inbound -Protocol TCP -LocalPort 8766 -RemoteAddress 100.64.0.0/10 -Action Allow -Profile Any
-```
-
-The rule names the port rather than the program, since an update or Scoop's copy runs the bridge from another path. If you once declined Windows' prompt to let rho listen, it left block rules on `rho.exe`, or on the copy an update or Scoop runs it from (`rho-<size>-<time>.exe`), and they win over any allow rule; remove them in the same elevated PowerShell:
-
-```powershell
-Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\rho.exe' -or $_.Program -like '*\rho-*-*.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule
-```
+Windows Firewall blocks other machines from the bridge until a rule allows it, and only an administrator can add one. Setup says so and prints the commands to run ([Windows Firewall](#windows-firewall)).
 
 Service wrappers such as NSSM or WinSW lose track of the bridge once it starts its successor, after an update or on a Scoop install, so use setup's task instead. A Scoop install's bridge keeps running from its copy under `~/.rho/daemon/bridge-bin` after `scoop uninstall rho`, and Windows won't let `rho uninstall` delete that copy while it runs, so run `rho daemon bridge remove` before either.
 
