@@ -261,8 +261,8 @@ fn profiles_and_policy_read_as_printed_and_unknown_values_as_errors() {
 // such as a Store app's, never counts; a rule limited to local addresses
 // applies when they hold the bridge's, as NetBird's and Tailscale's own
 // rules for their address do, and not when they don't, a block rule
-// included; only the profile of the bridge's network counts, as with the
-// rules Windows' prompt leaves, or every profile when no network holds its
+// included; only the profile of the bridge's network counts, as with rules
+// Windows' prompt leaves, or every profile when no network holds its
 // address; an address keyword such as `LocalSubnet`, whose reach is not
 // known, never allows and always blocks, among remote or local addresses;
 // and a bridge on loopback, which no firewall filters, is let in.
@@ -321,7 +321,8 @@ fn the_verdict_follows_windows_rules() {
         ..Verdict::default()
     };
     let all = [Profile::Domain, Profile::Private, Profile::Public];
-    // What Windows' prompt leaves when allowed for Private only.
+    // An allow rule for Private and a block rule for Public, as answers to
+    // Windows' prompt on networks of each kind can leave.
     let prompted = vec![
         for_program(Action::Allow, 2, &bridge),
         for_program(Action::Block, 4, &bridge),
@@ -556,7 +557,7 @@ fn the_verdict_follows_windows_rules() {
             Verdict::default(),
         ),
         (
-            "the prompt's rules, the bridge's network Private",
+            "Private allowed and Public blocked, the bridge's network Private",
             verdict(
                 &firewall(
                     on_everywhere(),
@@ -571,7 +572,7 @@ fn the_verdict_follows_windows_rules() {
             Verdict::default(),
         ),
         (
-            "the prompt's rules, the bridge's network Public",
+            "Private allowed and Public blocked, the bridge's network Public",
             verdict(
                 &firewall(
                     on_everywhere(),

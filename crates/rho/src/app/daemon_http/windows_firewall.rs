@@ -9,11 +9,11 @@
 //! writes block rules for that program at once and asks an admin whether
 //! to allow it instead; a standard user isn't asked and keeps the block
 //! rules. A block rule beats every allow rule. With notifications off
-//! nothing is written or asked and the profile's default, block, applies.
-//! Either way the connection is dropped before it is taken, so a blocked
-//! bridge looks like a machine that is off. NetBird and Tailscale add a
-//! rule of their own that allows connections to their address, which is
-//! the bridge's, so on them none of this happens.
+//! nothing is asked and the profile's default, block, applies. Either way
+//! the connection is dropped before it is taken, so a blocked bridge looks
+//! like a machine that is off. NetBird and Tailscale each add a rule of
+//! their own allowing connections to their address, which is the bridge's;
+//! `docs/bridge.md` says on which profiles, and when they don't.
 //!
 //! What it reads is the COM `HNetCfg.FwPolicy2` and this machine's network
 //! profiles, through Windows PowerShell, as [`read::READ_SCRIPT`] prints
@@ -40,8 +40,7 @@
 //!   doesn't follow: such an allow rule never counts for the bridge. Store
 //!   apps' rules allow any port with no program, limited by their owner.
 //!   A rule limited to local addresses applies to the bridge when they hold
-//!   its address, as NetBird's own rule does: it lets anything in to
-//!   NetBird's address, which is the one the bridge listens on.
+//!   its address, as the rules NetBird and Tailscale add for theirs do.
 //!
 //! A connection to a loopback address is never filtered, so a bridge on
 //! loopback, behind a proxy, is never warned about; setup binds no other
