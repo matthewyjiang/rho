@@ -5,12 +5,15 @@
 //! firewall: adding or removing a rule needs elevation, reading them does
 //! not.
 //!
-//! Windows asks the first time a program listens with no rule allowing it.
-//! An admin who declines, or any standard user, leaves block rules for that
-//! program, and a block rule beats every allow rule. With notifications off
-//! nothing is asked and the profile's default, block, applies. Either way
-//! the connection is dropped before it is taken, so a blocked bridge looks
-//! like a machine that is off.
+//! The first time a program listens with no rule allowing it, Windows
+//! writes block rules for that program at once and asks an admin whether
+//! to allow it instead; a standard user isn't asked and keeps the block
+//! rules. A block rule beats every allow rule. With notifications off
+//! nothing is written or asked and the profile's default, block, applies.
+//! Either way the connection is dropped before it is taken, so a blocked
+//! bridge looks like a machine that is off. NetBird and Tailscale add a
+//! rule of their own that allows connections to their address, which is
+//! the bridge's, so on them none of this happens.
 //!
 //! What it reads is the COM `HNetCfg.FwPolicy2` and this machine's network
 //! profiles, through Windows PowerShell, as [`read::READ_SCRIPT`] prints
@@ -139,6 +142,7 @@ struct Rule {
     /// It covers TCP: its protocol is TCP or any.
     tcp: bool,
     ports: Ports,
+    /// The addresses of other machines it applies to.
     remote: Addresses,
     /// The addresses of this machine it applies to.
     local: Addresses,
@@ -320,7 +324,7 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
     }
     if !verdict.rho_blocked.is_empty() {
         causes.push(format!(
-            "a block rule for rho, which declining Windows' prompt leaves, applies in {} and beats any allow rule",
+            "a block rule for rho, which Windows writes when rho first listens with no rule allowing it, applies in {} and beats any allow rule",
             profiles(&verdict.rho_blocked)
         ));
         commands.push(format!(

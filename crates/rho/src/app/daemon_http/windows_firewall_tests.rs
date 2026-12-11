@@ -253,19 +253,19 @@ fn profiles_and_policy_read_as_printed_and_unknown_values_as_errors() {
     );
 }
 
-// Covers: the verdict follows Windows' rules: off lets everything in; on,
-// a connection needs an allow rule covering TCP to the bridge's port from
-// its network, for every program or the bridge's own, unless the profile
-// lets in what no rule names; a block rule for the bridge's program beats
-// any allow; "block all" drops even allowed connections; a narrowed allow
-// rule, such as a Store app's, never counts; a rule limited to local
-// addresses applies when they hold the bridge's, as NetBird's own rule
-// for its address does, and a block rule for the bridge's program still
-// beats it; only the profile of the
-// bridge's network counts, as with the rules Windows' prompt leaves, or
-// every profile when no network holds its address; an address keyword
-// such as `LocalSubnet`, whose reach is not known, never allows and always
-// blocks, among remote or local addresses; and a bridge on loopback, which no firewall filters, is let in.
+// Covers: the verdict follows Windows' rules: off lets everything in; on, a
+// connection needs an allow rule covering TCP to the bridge's port from its
+// network, for every program or the bridge's own, unless the profile lets
+// in what no rule names; a block rule for the bridge's program beats any
+// allow; "block all" drops even allowed connections; a narrowed allow rule,
+// such as a Store app's, never counts; a rule limited to local addresses
+// applies when they hold the bridge's, as NetBird's and Tailscale's own
+// rules for their address do, and not when they don't, a block rule
+// included; only the profile of the bridge's network counts, as with the
+// rules Windows' prompt leaves, or every profile when no network holds its
+// address; an address keyword such as `LocalSubnet`, whose reach is not
+// known, never allows and always blocks, among remote or local addresses;
+// and a bridge on loopback, which no firewall filters, is let in.
 // Owner: Windows Firewall verdict (pure).
 #[test]
 fn the_verdict_follows_windows_rules() {
@@ -460,27 +460,20 @@ fn the_verdict_follows_windows_rules() {
             unallowed(&all),
         ),
         (
-            "NetBird's rule, also limited to an interface type",
-            on(vec![Rule {
-                local: only(vec![addresses("100.75.1.2", "100.75.1.2")]),
-                narrowed: true,
-                ..open_rule()
-            }]),
-            unallowed(&all),
-        ),
-        (
-            "a block rule for the bridge's program beats NetBird's rule",
-            on(vec![
-                Rule {
-                    local: only(vec![addresses("100.75.1.2", "100.75.1.2")]),
-                    ..open_rule()
-                },
-                bridge_block.clone(),
-            ]),
-            Verdict {
-                rho_blocked: all.to_vec(),
-                ..Verdict::default()
-            },
+            "Tailscale's rule: local address the bridge's, Private and Domain, its network Private",
+            verdict(
+                &firewall(
+                    on_everywhere(),
+                    vec![Rule {
+                        profiles: 3,
+                        local: only(vec![addresses("100.75.1.2", "100.75.1.2")]),
+                        ..open_rule()
+                    }],
+                    vec![network(Profile::Private, overlay)],
+                ),
+                overlay,
+            ),
+            Verdict::default(),
         ),
         (
             "a block rule for the bridge's program on another local address",
@@ -741,20 +734,20 @@ fn each_warning_names_the_commands_that_fix_it() {
 }
 
 // Covers: this Windows' firewall and networks read, as the user the tests
-// run as, with the program of the process named (this test's), so the
-// check works on the Windows the tests run on, not only on the captured
-// text. Then, on a GitHub-hosted runner, whose firewall is on with no rule
-// for the bridge's port, the warning says so; a rule as NetBird adds for
-// its own address (any program, port and profile, limited to the local
-// address the bridge listens on), added as NetBird does, reads as such and
-// clears it; and running the port rule it
-// prints, exactly as printed, clears it; with a block rule for a rho
-// added, it says so, and running the removal it prints clears that; and
-// with "block all" turned on for Public, it says so (the modify state
-// Windows reports then reading as local rules, not Group Policy), and
-// running the command it prints clears that. The changes are the test's own setup, which needs
-// the admin such a runner is, and are undone when the test ends; elsewhere
-// the test only reads.
+// run as, with the program of the process named (this test's), so the check
+// works on the Windows the tests run on, not only on the captured text.
+// Then, on a GitHub-hosted runner, whose firewall is on with no rule for
+// the bridge's port, the warning says so; a rule as NetBird adds for its
+// own address (any program, port and profile, limited to the local address
+// the bridge listens on), added as NetBird does, reads as such and clears
+// it, and removed, leaves it as before; and running the port rule it
+// prints, exactly as printed, clears it; with a block rule for a rho added,
+// it says so, and running the removal it prints clears that; and with
+// "block all" turned on for Public, it says so (the modify state Windows
+// reports then reading as local rules, not Group Policy), and running the
+// command it prints clears that. The changes are the test's own setup,
+// which needs the admin such a runner is, and are undone when the test
+// ends; elsewhere the test only reads.
 // Owner: Windows Firewall probe (Windows CI).
 #[cfg(windows)]
 #[tokio::test]
@@ -814,6 +807,11 @@ async fn this_windows_firewall_reads_and_each_printed_command_clears_its_warning
     );
     assert_eq!(warning(&verdict(&with_netbird, listen), listen), None);
     drop(netbird);
+    // Gone again, so it can't make what follows pass.
+    assert_eq!(
+        warning(&verdict(&read(None).await, listen), listen),
+        Some(before.clone())
+    );
 
     let [allow] = commands(&before)
         .try_into()
@@ -825,8 +823,8 @@ async fn this_windows_firewall_reads_and_each_printed_command_clears_its_warning
     powershell(&allow).expect("the printed rule is added");
     assert_eq!(warning(&verdict(&read(None).await, listen), listen), None);
 
-    // As a declined prompt leaves, for a copy of rho; with the bridge's
-    // program unknown, as for any rho.
+    // As Windows writes at a first unallowed listen, for a copy of rho;
+    // with the bridge's program unknown, as for any rho.
     let block = r"C:\rho-test\rho-1-2.exe";
     let _block = Undo(format!(
         "Get-NetFirewallApplicationFilter | Where-Object Program -eq '{block}' | Get-NetFirewallRule | Remove-NetFirewallRule"
