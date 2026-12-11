@@ -215,7 +215,7 @@ After a session sits idle for 60 seconds, the daemon unloads it. It stops the se
 
 A session is not idle while a turn, subagent, workflow run, or background process of its own is running, or while a client follows it. That includes the work a Claude Code session started through the tools Rho serves it; results of that work no turn has delivered yet count only when the daemon will wake the session to deliver them (`idle_wake: turn`), and stop counting once it gives up waking for them, as for a Rho session.
 
-A session that never saved anything is discarded instead of unloaded, and can't be reopened.
+A session that never saved anything is discarded instead of unloaded, and can't be reopened. A discarded session whose working directory is a folder directly in your Rho home's `leads`, as Rho UI makes for a new lead, takes that folder with it if the folder is still empty and no other session works there. A folder with anything in it stays.
 
 A reopened session reads the current `config.toml`. It keeps the model, reasoning level, fast mode, and permission mode you chose for it. Approvals you granted for the session reset.
 

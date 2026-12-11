@@ -6,12 +6,12 @@ use tempfile::TempDir;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobRecord, JobRegistry, JobStore},
+            jobs::{JobId, JobRecord, JobRegistry, JobStore},
             sessions::{
                 engine::Engine,
                 feed::ResumeFrom,
                 pull_request_wake::watch_for_tests,
-                test_sessions::{load, Load},
+                test_sessions::{load, load_unsaved_in, Load},
                 LoadedSession, Sessions,
             },
         },
@@ -183,4 +183,68 @@ async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade()
         (waiting, given_up, rearmed),
         ((true, true), (false, false), (true, true))
     );
+}
+
+// Covers: discarding an unsaved session whose folder is a lead's own, made
+// in the rho home's `leads` before a first prompt that never arrived,
+// removes that folder while it is empty and leaves one that holds a file,
+// an empty one another job still works in (a saved lead, unloaded), the
+// leads root itself (where a lead's draft works), a folder outside it, and
+// a symlink put in a lead folder's place, with its target. Kills: a
+// discarded lead leaving its empty folder behind, and a removal that
+// reaches anything but an empty lead folder no one else remembers.
+// Owner: daemon idle session unload.
+#[tokio::test]
+async fn a_discarded_lead_takes_its_empty_folder_and_nothing_else() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let home_path = crate::paths::canonicalize(home.path()).unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home_path).unwrap()));
+    let sessions = Sessions::new(jobs, &home_path, ScriptedForge::new());
+    let leads = home_path.join("leads");
+    let elsewhere = home_path.join("scratch").join("empty");
+    let (empty, holding) = (leads.join("fix-the-parser"), leads.join("ship-it"));
+    let shared = leads.join("coordinate");
+    for folder in [&empty, &holding, &shared, &elsewhere] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(holding.join("brief.md"), "# Goal\n").unwrap();
+    let saved_lead =
+        JobRecord::new_session(JobId::generate(), shared.clone(), rho_sdk::SessionId::new());
+    sessions.jobs.register(saved_lead).unwrap();
+    // (the folder the session works in, the path checked after the
+    // discard, whether it is there)
+    let mut cases = vec![
+        (empty.clone(), empty, false),
+        (holding.clone(), holding.join("brief.md"), true),
+        (shared.clone(), shared, true),
+        (leads.clone(), leads.clone(), true),
+        (elsewhere.clone(), elsewhere.clone(), true),
+    ];
+    #[cfg(unix)]
+    {
+        // Recorded as a folder at the open, a symlink to an empty folder
+        // elsewhere by the discard.
+        let swapped = leads.join("swapped");
+        std::os::unix::fs::symlink(&elsewhere, &swapped).unwrap();
+        cases.push((swapped.clone(), swapped, true));
+    }
+    for (workspace, _, _) in &cases {
+        load_unsaved_in(&sessions, &root, workspace.clone()).await;
+    }
+
+    sessions.sweep(GRACE).await;
+    tokio::time::pause();
+    tokio::time::advance(GRACE).await;
+    tokio::time::resume();
+    sessions.sweep(GRACE).await;
+
+    let there: Vec<_> = cases
+        .iter()
+        .map(|(_, checked, _)| (checked.clone(), checked.symlink_metadata().is_ok()))
+        .collect();
+    let expected: Vec<_> = cases
+        .into_iter()
+        .map(|(_, checked, there)| (checked, there))
+        .collect();
+    assert_eq!((sessions.loaded().is_empty(), there), (true, expected));
 }

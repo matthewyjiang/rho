@@ -32,7 +32,8 @@ use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{
-    engine::Engine, self_questions::OwnQuestions, worktree::Prune, LoadedSession, Sessions,
+    engine::Engine, lead_folder, self_questions::OwnQuestions, worktree::Prune, LoadedSession,
+    Sessions,
 };
 use crate::app::{
     background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
@@ -177,14 +178,24 @@ impl Sessions {
             );
         } else {
             // Nothing on disk could reopen a session that saved nothing, so
-            // its job goes with it, and its worktree when cleanup may
-            // remove it: nothing would remember it after.
+            // its job goes with it, its worktree when cleanup may remove it,
+            // and a lead's folder while empty: nothing would remember them
+            // after.
             let record = self.jobs.get(&session.job);
             self.jobs.remove(&session.job);
             self.pull_requests.forget(id);
             self.background_history.forget(id);
             let kept = match record {
-                Some(record) => self.prune_worktree(&record, Prune::Now).await,
+                Some(record) => {
+                    // A folder another job works in, as a saved lead
+                    // unloaded since does, is still remembered.
+                    let shared =
+                        (self.jobs.list().iter()).any(|other| other.workspace == record.workspace);
+                    if !shared {
+                        lead_folder::remove_if_empty(id, &self.rho_home, &record.workspace).await;
+                    }
+                    self.prune_worktree(&record, Prune::Now).await
+                }
                 None => None,
             };
             // No record names it now, so nothing flags it stale later;
