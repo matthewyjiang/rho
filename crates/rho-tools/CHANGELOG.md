@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.18.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.17.0...rho-agent-tools-v2.18.0) (2026-12-11)
+
+
+### Features
+
+* **daemon:** let a linked machine vouch for a device, so it pairs once for all ([#2474](https://github.com/matthewyjiang/rho/issues/2474)) ([9b911ae](https://github.com/matthewyjiang/rho/commit/9b911aef5d44bdb5340cc9d349b93276c6361904))
+
 ## [2.17.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.16.0...rho-agent-tools-v2.17.0) (2026-12-10)
 
 
