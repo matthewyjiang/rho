@@ -15,7 +15,9 @@
 //! a person chooses among those its agent offered its last new session, by
 //! any run, unlisted before one; a session may name any its agent offers.
 //! The permission modes it lists for each are a person's new session's
-//! ([`super::sessions::new_session_modes`]).
+//! ([`super::sessions::new_session_modes`]). Devin's sign-in is the one
+//! the last background `devin auth status` saw
+//! ([`crate::devin_runtime::auth::signed_out`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
@@ -50,13 +52,15 @@ pub(super) async fn list(
             let permission_modes = modes
                 .remove(&runtime)
                 .map(|modes| modes.into_iter().map(Into::into).collect());
+            let program = executable(runtime, &ambient);
+            let signed_out = signed_out(runtime, program.as_ref(), &ambient);
             let info = wire::RuntimeInfo::new(
                 runtime.into(),
-                unavailable(runtime, &ambient),
+                program.and_then(Result::err),
                 models(runtime),
             )
             .with_preview(runtime.is_preview())
-            .with_signed_out(signed_out(runtime, &ambient))
+            .with_signed_out(signed_out)
             .with_permission_modes(permission_modes);
             match options(runtime) {
                 Some(options) => info.with_options(options),
@@ -75,13 +79,19 @@ pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<St
     executable(runtime, ambient)?.err()
 }
 
-/// Why a session on `runtime` from `ambient` would refuse its turns until a
-/// person signs in, as last seen without waiting: only Devin's, whose CLI
-/// signs in only through rho's TUI or a shell. Claude Code and Antigravity
-/// sign in from their own first turn.
-fn signed_out(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
+/// Why a session on `runtime`, running `program` from `ambient`, would
+/// refuse its turns until a person signs in, as last seen without waiting:
+/// only Devin's, whose CLI signs in only through rho's TUI or a shell.
+/// Claude Code and Antigravity sign in from their own first turn.
+fn signed_out(
+    runtime: AgentRuntime,
+    program: Option<&Result<CliExecutable, String>>,
+    ambient: &Ambient,
+) -> Option<String> {
     match runtime {
-        AgentRuntime::Devin => crate::devin_runtime::auth::signed_out(ambient),
+        AgentRuntime::Devin => {
+            crate::devin_runtime::auth::signed_out(program?.as_ref().ok()?, ambient)
+        }
         AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => None,
     }
 }

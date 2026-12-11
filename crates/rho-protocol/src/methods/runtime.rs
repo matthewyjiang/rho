@@ -86,13 +86,10 @@ pub struct RuntimeInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
     /// Why a session on it would refuse its turns until a person signs in,
-    /// in rho's words, which say how: Devin's CLI, which signs in only
-    /// through rho's TUI or a shell, when it was last seen signed out.
-    /// Absent when it was not, before the daemon has checked, which a list
-    /// starts without waiting for so a later list carries it, and from a
-    /// daemon of an earlier minor. Kept apart from [`Self::unavailable`]: a
-    /// session on it still opens, and a client may offer to sign in rather
-    /// than set the runtime aside.
+    /// and how, in rho's words. Absent when it is not known to be signed
+    /// out: before the daemon's first check, which a list starts without
+    /// waiting, so a later list carries it, and from a daemon of an earlier
+    /// minor. Unlike [`Self::unavailable`], a session on it still opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_out: Option<String>,
     /// The models a session on it may run.

@@ -1,6 +1,7 @@
 //! Devin CLI install and sign-in state, as `/login devin`, `/doctor` and
 //! `/info` report it, as each Devin run checks before it starts
-//! ([`refusal`]), and as `rho/runtime/list` last saw it ([`signed_out`]).
+//! ([`refusal`]), and as `rho/runtime/list` last saw it, without waiting
+//! ([`signed_out`]).
 //!
 //! The Devin CLI owns its sign-in (`devin auth login`, which `/login devin`
 //! and `rho login devin` hand the terminal to), which `devin acp --cloud`
@@ -12,9 +13,11 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{LazyLock, Mutex, PoisonError},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
+
+use tokio::task::JoinHandle;
 
 use thiserror::Error;
 
@@ -110,15 +113,9 @@ pub(crate) async fn query() -> Result<DevinStatus, DevinProbeError> {
 /// in), against the 1.7 s Devin took to take a new session's first prompt.
 pub(crate) async fn refusal(environment: &Ambient) -> Option<String> {
     let devin = executable::resolve(environment).ok()?;
-    let signed_in = signed_in(&devin, environment).await.ok();
-    seen(|seen| {
-        seen.entry(devin.path().to_path_buf())
-            .or_default()
-            .signed_in = signed_in
-    });
-    match signed_in {
-        Some(false) => Some(format!("{NOT_SIGNED_IN}, then try again")),
-        Some(true) | None => None,
+    match signed_in(&devin, environment).await {
+        Ok(false) => Some(format!("{NOT_SIGNED_IN}, then try again")),
+        Ok(true) | Err(_) => None,
     }
 }
 
@@ -126,51 +123,57 @@ pub(crate) async fn refusal(environment: &Ambient) -> Option<String> {
 const NOT_SIGNED_IN: &str =
     "devin is not signed in: run /login devin, or `rho login devin` in a shell";
 
-/// What the last `devin auth status` said of each `devin`, by its path:
-/// `rho/runtime/list`'s answer, which never waits on a probe.
-static SEEN: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(Mutex::default);
+/// Why a session on Devin from `environment`, running `devin`, would refuse
+/// its first turn, as the last `devin auth status` of that sign-in said:
+/// rho's text when nobody was signed in; `None` when someone was, when the
+/// status could not be read, or before it was read. Never waits on the
+/// probe: it starts one on the Tokio runtime, unless one of that sign-in is
+/// under way, so a later call reads it. The probe is `devin auth status`,
+/// which starts no cloud session.
+pub(crate) fn signed_out(devin: &CliExecutable, environment: &Ambient) -> Option<String> {
+    let key = SignInKey {
+        devin: devin.path().to_path_buf(),
+        home: environment.read("HOME"),
+        xdg_data_home: environment.read("XDG_DATA_HOME"),
+    };
+    let mut known = sign_ins();
+    let sign_in = known.entry(key.clone()).or_default();
+    if sign_in.probe.as_ref().is_none_or(JoinHandle::is_finished) {
+        let (devin, environment) = (devin.clone(), environment.clone());
+        sign_in.probe = Some(tokio::spawn(async move {
+            let signed_in = signed_in(&devin, &environment).await.ok();
+            if let Some(sign_in) = sign_ins().get_mut(&key) {
+                sign_in.signed_in = signed_in;
+            }
+        }));
+    }
+    (sign_in.signed_in == Some(false)).then(|| NOT_SIGNED_IN.to_owned())
+}
 
-/// What the last probe of one `devin` said, and whether one is under way.
+/// One sign-in of the Devin CLI: a `devin`, and the variables it finds its
+/// sign-in by, `$XDG_DATA_HOME/devin/credentials.toml`, under
+/// `$HOME/.local/share` when unset (Devin CLI 3000.16.16).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SignInKey {
+    devin: PathBuf,
+    home: Option<String>,
+    xdg_data_home: Option<String>,
+}
+
+/// What the last [`signed_out`] probe of one sign-in said.
 #[derive(Default)]
-struct Seen {
+struct SignIn {
     /// `None` before the first probe ended, or when the last could not read
     /// the status.
     signed_in: Option<bool>,
-    probing: bool,
+    /// The probe under way, or the last, which a panic also finishes.
+    probe: Option<JoinHandle<()>>,
 }
 
-fn seen<T>(read: impl FnOnce(&mut HashMap<PathBuf, Seen>) -> T) -> T {
-    // Only ever replaced field by field.
-    read(&mut SEEN.lock().unwrap_or_else(PoisonError::into_inner))
-}
-
-/// Why a session on Devin from `environment` would refuse its first turn,
-/// as the last `devin auth status` of its `devin` said: rho's text when
-/// nobody was signed in; `None` when someone was, when the status could
-/// not be read, or before it was read. Never waits on the probe: it starts
-/// one in the background, unless one of that `devin` is under way, so a
-/// later call reads it, and a run's own check ([`refusal`]) updates it too.
-/// The probe is `devin auth status`, which starts no cloud session.
-pub(crate) fn signed_out(environment: &Ambient) -> Option<String> {
-    let devin = executable::resolve(environment).ok()?;
-    let path = devin.path().to_path_buf();
-    let (last, probe) = seen(|seen| {
-        let entry = seen.entry(path.clone()).or_default();
-        let probe = !std::mem::replace(&mut entry.probing, true);
-        (entry.signed_in, probe)
-    });
-    if probe {
-        let environment = environment.clone();
-        tokio::spawn(async move {
-            let signed_in = signed_in(&devin, &environment).await.ok();
-            seen(|seen| {
-                let entry = seen.entry(path).or_default();
-                entry.signed_in = signed_in;
-                entry.probing = false;
-            });
-        });
-    }
-    (last == Some(false)).then(|| NOT_SIGNED_IN.to_owned())
+fn sign_ins() -> MutexGuard<'static, HashMap<SignInKey, SignIn>> {
+    static SIGN_INS: LazyLock<Mutex<HashMap<SignInKey, SignIn>>> = LazyLock::new(Mutex::default);
+    // Each write replaces one field whole.
+    SIGN_INS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `rho login devin`: hand this terminal to `devin auth login` in `flow`.

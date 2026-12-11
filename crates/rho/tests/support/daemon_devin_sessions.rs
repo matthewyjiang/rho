@@ -841,7 +841,7 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
 // rho's words, apart from `unavailable`, once the probe the list starts in
 // the background has read `devin auth status`, and stops saying so once the
 // person signed in with `rho login devin`; the probe starts no cloud
-// session. Kills: a list that marks a signed-out Devin unavailable, never
+// session, signed out or in. Kills: a list that marks a signed-out Devin unavailable, never
 // refreshes after a sign-in, or runs `devin acp --cloud` to tell.
 // Owner: daemon runtime list (runtimes.rs) over Devin's sign-in state
 // (devin_runtime auth).
@@ -866,8 +866,8 @@ async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
 
     let signed_out_seen = sandbox
         .poll_until("the list to say devin is signed out", async || {
-            let listed = devin().await;
-            listed.1.is_some().then_some(listed)
+            let (unavailable, signed_out) = devin().await;
+            signed_out.is_some().then_some((unavailable, signed_out))
         })
         .await;
     let logged_in = sandbox
@@ -879,8 +879,8 @@ async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
         .success();
     let signed_in_seen = sandbox
         .poll_until("the list to stop saying devin is signed out", async || {
-            let listed = devin().await;
-            listed.1.is_none().then_some(listed)
+            let (unavailable, signed_out) = devin().await;
+            signed_out.is_none().then_some((unavailable, signed_out))
         })
         .await;
 
@@ -889,7 +889,8 @@ async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
             signed_out_seen,
             logged_in,
             signed_in_seen,
-            journal(&sandbox).exists()
+            signed_out(&sandbox).with_extension("relayed").exists(),
+            journal(&sandbox).exists(),
         ),
         (
             (
@@ -901,6 +902,7 @@ async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
             ),
             true,
             (None, None),
+            false,
             false,
         ),
         "log:\n{}",
