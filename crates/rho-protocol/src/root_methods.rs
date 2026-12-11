@@ -560,6 +560,7 @@ pub use crate::methods::Seq;
 pub use crate::methods::SessionActivity;
 pub use crate::methods::SessionAddress;
 pub use crate::methods::SessionAnswerParams;
+pub use crate::methods::SessionAnswerQuery;
 pub use crate::methods::SessionAnswerQuestionByAgentParams;
 pub use crate::methods::SessionAnswerQuestionByAgentResponse;
 pub use crate::methods::SessionAnswerQuestionParams;

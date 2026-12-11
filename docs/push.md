@@ -87,11 +87,11 @@ The daemon sends one notification per waiting spell of a session, when it needs 
   | Category | Request | Actions |
   | --- | --- | --- |
   | `rho.approval` | A tool asks to use a capability | The sealed `choices`, such as Allow once and Deny |
-  | `rho.plan` | Leaving plan mode | The sealed `choices` |
+  | `rho.plan` | Leaving plan mode | None: open the app, where the person picks the permission mode to carry the plan out in |
   | `rho.question` | Questions for you | None: open the app |
   | `rho.secret` | A secret an MCP server reads | None: open the app |
 
-  Actions that answer from the lock screen are marked to need the device unlocked (`.authenticationRequired`), and answer with `rho/session/answer` through the bridge, with the `session` and `request` the sealed content names, and its `fingerprint` echoed. A notification can sit on the lock screen while its request closes and the daemon reloads the session or restarts. A daemon that names the `unique_input_ids` feature never gives a request's number to another request of the session, so such an answer gets `InputNotOpen` rather than approve a different request, and the app opens instead. The daemon also refuses an answer whose `fingerprint` no longer matches what the request asks. The app never computes a fingerprint: it echoes the one it got. (The answer's `fingerprint` and its check arrive with the follow-up to this format; until then, don't offer lock-screen actions.)
+  Actions that answer from the lock screen are marked to need the device unlocked (`.authenticationRequired`), and answer with `rho/session/answer` through the bridge, with the `session` and `request` the sealed content names, and its `fingerprint` echoed. A notification can sit on the lock screen while its request closes and the daemon reloads the session or restarts. A daemon that names the `unique_input_ids` feature never gives a request's number to another request of the session, so such an answer gets `InputNotOpen` rather than approve a different request, and the app opens instead. A daemon that names the `answer_fingerprints` feature also refuses an answer whose `fingerprint` isn't what the open request asks, with `FingerprintMismatch`, and leaves that request open; the app opens instead then too ([answering from a notification](/protocol#answering-from-a-notification)). The app never computes a fingerprint: it echoes the one it got. An earlier daemon ignores `fingerprint`, so the app answers from the lock screen only on a connection whose hello names `answer_fingerprints`, and otherwise opens.
 - **`thread-id`** groups a session's notifications: the session's id, or its SHA-256 when over 64 bytes. It's opaque, but it is in the clear.
 - **`rho`** is the sealed content, below.
 
@@ -118,10 +118,10 @@ The request carries these headers:
 | `v` | `1`. A device that reads another version shows the clear alert alone. |
 | `session` | The session's id, which tapping opens and an answer names. |
 | `request` | The open request's number, which an answer names. A daemon with the `unique_input_ids` feature never gives it to another of the session's requests; an earlier one starts the numbers over when it restarts or reloads the session. |
-| `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and the daemon refuses one that no longer matches. Don't compute it. |
+| `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and a daemon with the `answer_fingerprints` feature refuses one that no longer matches with `FingerprintMismatch`. Don't compute it. |
 | `title` | The session's title, cut to fit. |
 | `question` | What the request asks, cut to fit: the command a tool would run, the plan's summary, or the first question. |
-| `choices` | The answers the notification offers, in order; absent when the request is answered in the app. |
+| `choices` | The answers the notification offers, in order: a tool approval's Allow once and Deny. Absent for any other request, which is answered in the app. |
 
 Later versions may add fields; a device ignores ones it doesn't know.
 

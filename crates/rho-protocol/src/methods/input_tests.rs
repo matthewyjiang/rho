@@ -3,8 +3,9 @@ use serde_json::json;
 
 use super::{
     Ask, InputAnswer, InputAsker, InputRequest, InputRequestId, Question, QuestionAsk, Selection,
+    SessionAnswerParams, SessionAnswerQuery,
 };
-use crate::{PermissionMode, SessionId, SubagentRef};
+use crate::{AskFingerprint, PermissionMode, SessionId, SubagentRef};
 
 // Covers: a plan approval's answer without feedback is on the wire as it
 // was before answers could carry any, so a client and a daemon on either
@@ -168,4 +169,46 @@ fn a_question_a_session_holds_is_not_a_persons() {
         let read = serde_json::from_value::<InputRequest>(wire).unwrap();
         assert_eq!((read.for_person(), read), (for_person, request));
     }
+}
+
+// Covers: an answer's fingerprint rides flat beside its params, and is left
+// out of an unchecked answer, so a daemon that reads only the params, one
+// that predates the check, still reads the answer, and an unchecked answer
+// is on the wire as it was before.
+// Owner: protocol wire contract.
+#[test]
+fn an_answers_fingerprint_rides_beside_its_params() {
+    let params = SessionAnswerParams {
+        session: SessionId::new("s1"),
+        request: InputRequestId(7),
+        answer: InputAnswer::AllowOnce,
+    };
+    let checked = SessionAnswerQuery::from(params.clone())
+        .checked(AskFingerprint::new("EcYTbjOkUQSGXUGCQXDDTg"));
+    let wire = json!({
+        "session": "s1",
+        "request": 7,
+        "answer": {"kind": "allow_once"},
+        "fingerprint": "EcYTbjOkUQSGXUGCQXDDTg",
+    });
+
+    assert_eq!(
+        (
+            serde_json::to_value(&checked).unwrap(),
+            serde_json::from_value::<SessionAnswerQuery>(wire.clone()).unwrap(),
+            serde_json::from_value::<SessionAnswerParams>(wire).unwrap(),
+            serde_json::to_value(SessionAnswerQuery::from(params.clone())).unwrap(),
+        ),
+        (
+            json!({
+                "session": "s1",
+                "request": 7,
+                "answer": {"kind": "allow_once"},
+                "fingerprint": "EcYTbjOkUQSGXUGCQXDDTg",
+            }),
+            checked,
+            params.clone(),
+            serde_json::to_value(&params).unwrap(),
+        )
+    );
 }

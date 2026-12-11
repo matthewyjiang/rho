@@ -104,6 +104,9 @@ struct Open {
     /// What the turn gets if the request times out; `None` when it has no
     /// timeout or a client held it.
     timeout: Option<Timeout>,
+    /// What clients were told it asks, which an answer's fingerprint is
+    /// checked against ([`Inputs::check_fingerprint`]).
+    ask: wire::Ask,
 }
 
 /// Whose request it is, which says what ends it unanswered.
@@ -374,6 +377,7 @@ impl Inputs {
                 asker,
                 waiting,
                 timeout,
+                ask: ask.clone(),
             },
         );
         self.events.push(wire::SessionEvent::InputRequested {
@@ -493,14 +497,46 @@ impl Inputs {
         Ok(())
     }
 
+    /// Refuses an answer to request `id` that echoes `fingerprint`, the one
+    /// a push carried for it, unless the request is open and still asks
+    /// what that fingerprint names ([`crate::app::push::fingerprint`]): one
+    /// that closed is not open, and an id a lost record let a later request
+    /// take is a mismatch, which leaves that request as it is. An answer
+    /// without a fingerprint, as from a client that saw the request, is not
+    /// checked. Only the methods that take an answer call it, so nothing
+    /// opens or closes between the check and the answer.
+    fn check_fingerprint(
+        &self,
+        id: InputRequestId,
+        fingerprint: Option<&wire::AskFingerprint>,
+    ) -> Result<(), RpcError> {
+        let Some(fingerprint) = fingerprint else {
+            return Ok(());
+        };
+        let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
+        if crate::app::push::fingerprint::of(&open.ask).as_ref() == Some(fingerprint) {
+            Ok(())
+        } else {
+            Err(RpcError::new(
+                ErrorCode::FingerprintMismatch,
+                format!(
+                    "input request {id} asks something other than the notification showed, so it took nothing; show the session's open requests instead"
+                ),
+            ))
+        }
+    }
+
     /// Takes request `id` out with `answer`, for [`Self::send_answers`]
     /// to hand to the turn that waits for it. An answer the request does
-    /// not take leaves it open.
+    /// not take, or one echoing a `fingerprint` the request does not ask
+    /// ([`Self::check_fingerprint`]), leaves it open.
     pub(super) fn answer(
         &mut self,
         id: InputRequestId,
         answer: InputAnswer,
+        fingerprint: Option<&wire::AskFingerprint>,
     ) -> Result<(), RpcError> {
+        self.check_fingerprint(id, fingerprint)?;
         let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
         if matches!(&open.waiting, Waiting::Secret(asked) if asked.storing) {
             return Err(storing(id));
@@ -544,8 +580,14 @@ impl Inputs {
     /// caller puts where the returned target says, then ends with
     /// [`Self::end_secret`]. It stays open meanwhile, refusing other
     /// answers, so it resolves only once the value is stored. Any other
-    /// request is refused and left as it was.
-    pub(super) fn begin_secret(&mut self, id: InputRequestId) -> Result<SecretTarget, RpcError> {
+    /// request, or one echoing a `fingerprint` the ask does not have
+    /// ([`Self::check_fingerprint`]), is refused and left as it was.
+    pub(super) fn begin_secret(
+        &mut self,
+        id: InputRequestId,
+        fingerprint: Option<&wire::AskFingerprint>,
+    ) -> Result<SecretTarget, RpcError> {
+        self.check_fingerprint(id, fingerprint)?;
         let open = self.open.get_mut(&id).ok_or_else(|| not_open(id))?;
         let Waiting::Secret(asked) = &mut open.waiting else {
             return Err(invalid(format!(

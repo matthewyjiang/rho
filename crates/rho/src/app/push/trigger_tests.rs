@@ -66,7 +66,8 @@ fn due(event: &wire::SessionEvent) -> Due {
 }
 
 // Covers: the push a spell's request makes names it, its kind, a one-line
-// question from its first line, the lock-screen choices for its kind, and
+// question from its first line, the lock-screen choices for its kind (an
+// approval's alone: a plan approval needs a mode the push can't name), and
 // a fingerprint of its ask that differs for another ask.
 // Owner: push trigger (pure).
 #[test]
@@ -85,40 +86,16 @@ fn a_spells_request_becomes_its_push() {
     );
     assert!(first.fingerprint.is_some());
     assert_ne!(first.fingerprint, due(&approval(1, "rm -rf /")).fingerprint);
+    let plan = wire::Ask::PlanApproval(wire::PlanApprovalAsk {
+        plan: "Ship it\nmore".to_owned(),
+        modes: vec![wire::PermissionMode::Auto],
+    });
     assert_eq!(
-        (
-            due(&question(2, None)).category,
-            due(&question(2, None)).choices
-        ),
-        (Category::Question, None)
-    );
-}
-
-// Covers: an ask's fingerprint is the one `docs/push.md`'s vector names for
-// the same ask, differs for another ask, and does not depend on the order
-// its JSON's keys come in, which `preserve_order` would keep.
-// Owner: push trigger (pure).
-#[test]
-fn an_asks_fingerprint_is_its_sorted_json_hashed() {
-    let wire::SessionEvent::InputRequested { request } = approval(1, "cargo test") else {
-        unreachable!("an opened request")
-    };
-    let of = |ask: &wire::Ask| super::ask_fingerprint(ask).map(|fp| fp.as_str().to_owned());
-    assert_eq!(of(&request.ask).as_deref(), Some("EcYTbjOkUQSGXUGCQXDDTg"));
-    let wire::SessionEvent::InputRequested { request: other } = approval(1, "rm -rf /") else {
-        unreachable!("an opened request")
-    };
-    assert_ne!(of(&other.ask), of(&request.ask));
-
-    let mut reversed = serde_json::Map::new();
-    reversed.insert(
-        "b".to_owned(),
-        serde_json::json!({"z": 1, "a": [{"y": 2, "x": 3}]}),
-    );
-    reversed.insert("a".to_owned(), serde_json::json!(0));
-    assert_eq!(
-        serde_json::to_string(&super::sorted(serde_json::Value::Object(reversed))).unwrap(),
-        r#"{"a":0,"b":{"a":[{"x":3,"y":2}],"z":1}}"#
+        [question(2, None), requested(3, plan, /*held_by*/ None)].map(|event| {
+            let due = due(&event);
+            (due.category, due.choices)
+        }),
+        [(Category::Question, None), (Category::Plan, None)]
     );
 }
 

@@ -670,6 +670,75 @@ pub struct SessionAnswerParams {
     pub answer: InputAnswer,
 }
 
+/// What [`SESSION_ANSWER`]'s params carry: [`SessionAnswerParams`], flat,
+/// and what that struct cannot take in a protocol minor. A client that
+/// sends only [`SessionAnswerParams`] answers unchecked; one that sends
+/// this type asks with [`super::SessionAnswerQueried`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
+///
+/// `SessionAnswerParams` has only public fields and is not
+/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
+/// publishes [`SESSION_ANSWER`]'s params as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionAnswerQuery {
+    #[serde(flatten)]
+    pub params: SessionAnswerParams,
+    /// The fingerprint a push notification carried for the request
+    /// ([`crate::PushContent::fingerprint`]), echoed as it came. The
+    /// daemon refuses the answer as [`crate::ErrorCode::FingerprintMismatch`]
+    /// when the open request asks something else, leaving that request
+    /// open; a request no longer open is still
+    /// [`crate::ErrorCode::InputNotOpen`]. Send it only on a connection
+    /// whose hello named [`super::DaemonFeature::AnswerFingerprints`]: an
+    /// earlier daemon ignores it and takes the answer unchecked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<crate::AskFingerprint>,
+}
+
+impl SessionAnswerQuery {
+    /// `params`, unchecked.
+    pub fn new(params: SessionAnswerParams) -> Self {
+        Self {
+            params,
+            fingerprint: None,
+        }
+    }
+
+    /// The answer, taken only while its request still asks what
+    /// `fingerprint` names ([`Self::fingerprint`]).
+    #[must_use]
+    pub fn checked(self, fingerprint: crate::AskFingerprint) -> Self {
+        Self {
+            fingerprint: Some(fingerprint),
+            ..self
+        }
+    }
+
+    /// The answer as a service that does not check fingerprints serves it:
+    /// its params, or [`crate::ErrorCode::InvalidParams`] when it carries a
+    /// fingerprint, which such a service would otherwise ignore, taking
+    /// the answer unchecked.
+    pub(crate) fn params_alone(self) -> Result<SessionAnswerParams, crate::RpcError> {
+        match self.fingerprint {
+            None => Ok(self.params),
+            Some(_) => Err(crate::RpcError::new(
+                crate::ErrorCode::InvalidParams,
+                "this daemon does not check an answer's fingerprint",
+            )),
+        }
+    }
+}
+
+impl From<SessionAnswerParams> for SessionAnswerQuery {
+    fn from(params: SessionAnswerParams) -> Self {
+        Self::new(params)
+    }
+}
+
 /// An answer to an input request. Each [`Ask`] lists the answers it takes;
 /// any other is [`crate::ErrorCode::InvalidParams`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

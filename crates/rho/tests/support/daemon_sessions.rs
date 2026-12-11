@@ -3065,12 +3065,22 @@ pub(super) async fn answer(
     request: InputRequestId,
     answer: InputAnswer,
 ) -> Result<(), Option<ErrorCode>> {
+    let params = SessionAnswerParams {
+        session: session.clone(),
+        request,
+        answer,
+    };
+    answer_query(client, &params.into()).await
+}
+
+/// Sends `query`, an answer that may echo a push's fingerprint, and returns
+/// the error code a refusal carries.
+pub(super) async fn answer_query(
+    client: &Client,
+    query: &rho_protocol::SessionAnswerQuery,
+) -> Result<(), Option<ErrorCode>> {
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: session.clone(),
-            request,
-            answer,
-        })
+        .request::<rho_protocol::methods::SessionAnswerQueried>(query)
         .await
         .map(|_| ())
         .map_err(|error| match error {

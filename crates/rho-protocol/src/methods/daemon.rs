@@ -573,6 +573,21 @@ pub enum DaemonFeature {
     /// in its config's mode, so a client tells one that takes it by this
     /// name until then.
     NewSessionPermissionMode,
+    /// It checks the fingerprint an answer echoes
+    /// ([`super::SessionAnswerQuery::fingerprint`]) against the open
+    /// request, refusing a mismatch as
+    /// [`crate::ErrorCode::FingerprintMismatch`]. An earlier daemon ignores
+    /// the field and takes the answer unchecked, so a client sends an
+    /// answer from a push notification only on a connection whose hello
+    /// names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the AnswerFingerprints feature gate; every daemon checks an answer's fingerprint.
+    ///
+    /// A daemon of an earlier minor takes a fingerprinted answer unchecked,
+    /// so a client tells one that checks it by this name until then.
+    AnswerFingerprints,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
