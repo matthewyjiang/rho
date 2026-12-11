@@ -149,6 +149,8 @@ async fn persistent_sse_replays_native_output_in_order() {
     {"type":"clock_call","id":"cc","call_id":"clock1"},
     {"type":"clock_call_output","id":"co","call_id":"clock1","output":"2026-12-11T20:10:00Z"},
     {"type":"current_time_reminder","id":"ctr","current_time":"2026-12-11T20:11:00Z"},
+    {"type":"reasoning_deadline","deadline":cutoff.to_rfc3339(),"reason":"activated"},
+    {"type":"reasoning_deadline","deadline":cutoff.to_rfc3339(),"reason":"turn_start"},
     {"type":"function_call","id":"fc","name":"read","arguments":"{ }","call_id":"a"}
     ]);
     let done = json!({"type":"response.output_item.done","output_index":4,"item":output[4]});

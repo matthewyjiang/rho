@@ -101,11 +101,18 @@ impl Deadlines {
                 .map(SystemTime::from)
                 .unwrap_or(SystemTime::UNIX_EPOCH);
             turn.shorten_to(cutoff);
-            match self
-                .0
-                .iter_mut()
-                .find(|(_, _, seen)| seen["id"] == item["id"])
-            {
+            match self.0.iter_mut().find(|(_, index, seen)| {
+                fn id(item: &Value) -> Option<&str> {
+                    item["id"].as_str().filter(|id| !id.is_empty())
+                }
+                match (id(seen), id(item)) {
+                    (Some(left), Some(right)) => left == right,
+                    _ => match (*index, position) {
+                        (Some(left), Some(right)) => left == right,
+                        _ => seen == item,
+                    },
+                }
+            }) {
                 Some(entry) if cutoff <= entry.0 => {
                     *entry = (cutoff, position.or(entry.1), item.clone())
                 }
