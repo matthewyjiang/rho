@@ -10,7 +10,12 @@ fn service(manager: ServiceManager) -> ServiceFiles {
     ServiceFiles::daemon_http(manager, Path::new("/nonexistent"), None)
 }
 
-fn spec(program: &str, environment: &[(&str, &str)]) -> ServiceSpec {
+/// The bridge's service running `program` with `environment`, on a
+/// NetBird address, as every service file test renders it.
+pub(in crate::app::daemon_http) fn spec(
+    program: &str,
+    environment: &[(&str, &str)],
+) -> ServiceSpec {
     ServiceSpec {
         program: PathBuf::from(program),
         args: [

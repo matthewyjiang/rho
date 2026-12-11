@@ -18,8 +18,8 @@ use std::{
 use tokio::signal::windows::{ctrl_break, ctrl_c, CtrlBreak, CtrlC};
 use windows_sys::Win32::{
     Foundation::{
-        SetHandleInformation, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
-        WAIT_TIMEOUT,
+        SetHandleInformation, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HANDLE,
+        HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
@@ -244,6 +244,13 @@ fn open_process(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> io::Result<Option<Ow
     Ok(Some(unsafe { OwnedHandle::from_raw_handle(process) }))
 }
 
+/// Whether `process`, open with the right to wait for it, has exited.
+fn exited(process: &OwnedHandle) -> bool {
+    // SAFETY: `process` is open with the right to wait for it; the wait
+    // returns at once.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+}
+
 /// The executable `process` runs, by its full path.
 fn image(process: &OwnedHandle) -> io::Result<PathBuf> {
     let mut name = vec![0_u16; IMAGE_NAME_MAX_UNITS];
@@ -273,26 +280,41 @@ pub(crate) fn process_image(pid: u32) -> Option<PathBuf> {
 
 /// Ends process `pid` when `ends` accepts the executable it runs, and waits
 /// until it is gone, so what it held, as a port, is free. Ends nothing when
-/// no process has that pid, or when the one that has it runs another
-/// executable, as a pid the OS gave to another program would. The process
-/// stays open from the check to the end, so its pid cannot pass on between.
+/// no process has that pid, it has exited, this user may not even ask what
+/// it runs (another user's or the system's), or it runs an executable
+/// `ends` refuses, as a pid the OS gave to another program would. The first
+/// handle stays open to the end, so the pid cannot pass on in between and
+/// the second open, to end it, reaches the same process.
 pub(crate) fn end_process(pid: u32, ends: &dyn Fn(&Path) -> bool) -> io::Result<()> {
-    let Some(process) = open_process(
-        pid,
-        PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
-    )?
-    else {
-        return Ok(());
+    let process = match open_process(pid, PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION) {
+        Ok(Some(process)) => process,
+        Ok(None) => return Ok(()),
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(()),
+        Err(error) => return Err(error),
     };
-    if !ends(&image(&process)?) {
+    if exited(&process) {
         return Ok(());
     }
-    // SAFETY: `process` is open with the right to terminate it.
-    if unsafe { TerminateProcess(process.as_raw_handle(), 1) } == 0 {
-        return Err(io::Error::last_os_error());
+    let image = match image(&process) {
+        Ok(image) => image,
+        Err(_) if exited(&process) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !ends(&image) {
+        return Ok(());
+    }
+    if let Some(terminate) = open_process(pid, PROCESS_TERMINATE)? {
+        // SAFETY: `terminate` is open with the right to terminate it.
+        if unsafe { TerminateProcess(terminate.as_raw_handle(), 1) } == 0 {
+            let error = io::Error::last_os_error();
+            // Refused only because it exited meanwhile is what was asked.
+            if !exited(&process) {
+                return Err(error);
+            }
+        }
     }
     let started = Instant::now();
-    // SAFETY: as above, with the right to wait for it.
+    // SAFETY: `process` is open with the right to wait for it.
     match unsafe { WaitForSingleObject(process.as_raw_handle(), END_TIMEOUT.as_millis() as u32) } {
         WAIT_OBJECT_0 => Ok(()),
         WAIT_TIMEOUT => Err(io::Error::new(

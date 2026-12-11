@@ -13,7 +13,7 @@ use std::{
 
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use crate::daemon::service::{ServiceManager, TASK_FOLDER};
+use crate::daemon::service::{Definition, ServiceManager, TASK_FOLDER};
 
 /// What a debug build takes as the prefix of a task's path in place of
 /// [`TASK_FOLDER`], so each test registers its tasks under a name of its
@@ -45,18 +45,23 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
     schtasks(&["/delete", "/tn", &task, "/f"]).map(drop)
 }
 
-/// Registers the task `unit` from `definition` unless it is registered,
-/// and runs it, which its `IgnoreNew` makes a no-op while it runs. A
-/// definition written since must be unregistered by [`stop_service`]
-/// first.
+/// Registers the task `unit` from `definition`, when it was just
+/// [`Written`](Definition::Written), replacing one registered under that
+/// name, or else unless it is registered; and runs it, which its
+/// `IgnoreNew` makes a no-op while it runs.
 pub(in crate::daemon) fn start_service(
     manager: ServiceManager,
     unit: &str,
     definition: &Path,
+    state: Definition,
 ) -> io::Result<()> {
     not_here(manager)?;
     let task = task_path(unit);
-    if !registered(&task)? {
+    let register = match state {
+        Definition::Written => true,
+        Definition::Saved => !registered(&task)?,
+    };
+    if register {
         let definition = definition.to_str().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,

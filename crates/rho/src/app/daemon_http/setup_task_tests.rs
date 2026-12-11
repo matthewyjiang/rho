@@ -1,42 +1,15 @@
-use std::path::PathBuf;
-
 use pretty_assertions::assert_eq;
 
 use super::scheduled_task;
-use crate::app::daemon_http::setup_service::{PairWith, ServiceSpec};
-
-fn spec(program: &str, environment: &[(&str, &str)]) -> ServiceSpec {
-    ServiceSpec {
-        program: PathBuf::from(program),
-        args: [
-            "daemon",
-            "serve",
-            "--http",
-            "100.101.102.103:8766",
-            "--allow-host",
-            "devbox",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
-        environment: environment
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect(),
-        pair_with: PairWith {
-            url: "ws://100.101.102.103:8766/ws"
-                .parse()
-                .expect("a bridge URL"),
-            listen: "100.101.102.103:8766".parse().expect("an address"),
-        },
-    }
-}
+use crate::app::daemon_http::setup_service::tests::spec;
 
 // Covers: the scheduled task runs the bridge as `docs/bridge.md` documents
 // it: at this user's login and from its registration, again every minute
-// while it stopped, never a second one, at normal priority, under `conhost --headless` so no console window opens, with
-// the program quoted as Windows reads it back; with variables to set, it
-// sets them through `cmd /c`, as a task sets none. A value Task Scheduler
-// would expand or cmd would cut short is refused.
+// while it stopped, never a second one, at normal priority, under
+// `conhost --headless` so no console window opens, with the program
+// quoted as Windows reads it back; with variables to set, it sets them
+// through `cmd /c`, as a task sets none. A value Task Scheduler would
+// expand or cmd would cut short is refused.
 // Owner: bridge scheduled task (pure).
 #[test]
 fn the_scheduled_task_runs_the_bridge_at_login_under_a_hidden_console() {

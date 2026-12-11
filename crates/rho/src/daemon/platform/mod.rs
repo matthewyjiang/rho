@@ -60,9 +60,10 @@
 //!   `rho mcp serve --http` service to stop it and not start it again;
 //!   [`start_service`] to start one now and at every login. On Windows,
 //!   where stopping the bridge's task leaves the bridge that took over from
-//!   the task's process running, [`end_process`] ends it. [`current_user_sid`] and
-//!   [`end_process`] serve only Windows, and [`keep_user_services_running`]
-//!   only systemd; each fails as unsupported elsewhere.
+//!   the task's process running, [`end_process`] ends it.
+//!   [`current_user_sid`] and [`end_process`] serve only Windows, and
+//!   [`keep_user_services_running`] only systemd; each fails as unsupported
+//!   elsewhere.
 
 #[cfg(unix)]
 mod unix;

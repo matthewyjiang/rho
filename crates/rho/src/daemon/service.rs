@@ -30,6 +30,15 @@ pub(crate) const TASK_FOLDER: &str = "\\rho\\";
 /// in [`TASK_FOLDER`].
 pub(crate) const DAEMON_HTTP_TASK: &str = "rho-daemon-http";
 
+/// Whether a definition a manager starts was just written, so a manager
+/// that keeps its own copy, as Task Scheduler does, must take it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::daemon) enum Definition {
+    Written,
+    /// As saved before, which the manager may already hold.
+    Saved,
+}
+
 const SYSTEMD_UNITS: [&str; 2] = [SYSTEMD_UNIT, DAEMON_HTTP_SYSTEMD_UNIT];
 const LAUNCHD_LABELS: [&str; 2] = [LAUNCHD_LABEL, DAEMON_HTTP_LAUNCHD_LABEL];
 
@@ -192,7 +201,8 @@ impl ServiceFiles {
     }
 
     /// Writes `text` as the service's definition and has its manager start
-    /// it now and at every login. Stop an earlier definition first.
+    /// it now and at every login, from that definition. Stop an earlier
+    /// one first.
     pub(crate) fn install(&self, text: &str) -> io::Result<()> {
         if let Some(dir) = self.definition.parent() {
             fs::create_dir_all(dir)?;
@@ -204,7 +214,13 @@ impl ServiceFiles {
             ServiceManager::TaskScheduler => utf16_bytes(text),
         };
         fs::write(&self.definition, bytes)?;
-        self.start()
+        platform::reload_services(self.manager)?;
+        platform::start_service(
+            self.manager,
+            self.unit,
+            &self.definition,
+            Definition::Written,
+        )
     }
 
     /// Has the manager read the saved service's definition again, in case
@@ -212,7 +228,7 @@ impl ServiceFiles {
     /// login, unless it runs already.
     pub(crate) fn start(&self) -> io::Result<()> {
         platform::reload_services(self.manager)?;
-        platform::start_service(self.manager, self.unit, &self.definition)
+        platform::start_service(self.manager, self.unit, &self.definition, Definition::Saved)
     }
 
     /// Every file of the service, the links before what they point to.

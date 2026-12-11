@@ -354,4 +354,4 @@ pub(super) fn utf8(path: &Path) -> anyhow::Result<&str> {
 
 #[cfg(test)]
 #[path = "setup_service_tests.rs"]
-mod tests;
+pub(super) mod tests;

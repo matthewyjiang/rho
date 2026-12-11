@@ -43,7 +43,7 @@ use super::{
 
 /// The variable a debug build's rho takes as the prefix of its tasks'
 /// paths.
-const TASK_FOLDER: &str = "RHO_TEST_TASK_FOLDER";
+const TASK_FOLDER_VARIABLE: &str = "RHO_TEST_TASK_FOLDER";
 
 /// What `rho machines list --json` prints.
 #[derive(Debug, Deserialize)]
@@ -67,7 +67,7 @@ impl Machine {
         let folder = format!("\\rho-test\\{}-", uuid::Uuid::new_v4());
         let sandbox = Sandbox::new();
         let mut daemon = sandbox.rho("fixed");
-        daemon.env(TASK_FOLDER, &folder);
+        daemon.env(TASK_FOLDER_VARIABLE, &folder);
         let (_, client) = sandbox.spawn_daemon(daemon, &[]).await;
         client
             .request::<MeshRename>(&MeshRenameParams::new(name))
@@ -91,7 +91,7 @@ impl Machine {
     async fn run(&self, program: &Path, args: &[&str]) -> Output {
         let mut command = tokio::process::Command::from(self.sandbox.rho_at(program, "fixed"));
         command
-            .env(TASK_FOLDER, &self.folder)
+            .env(TASK_FOLDER_VARIABLE, &self.folder)
             .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

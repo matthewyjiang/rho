@@ -375,7 +375,15 @@ pub(crate) fn scoop_rho_of_copy(executable: &Path) -> anyhow::Result<Option<Path
             executable.display()
         )
     })?;
-    Ok(Some(scoop::current_rho(&root)))
+    let rho = scoop::current_rho(&root);
+    if !rho.exists() {
+        anyhow::bail!(
+            "{} is a copy of a Scoop install's rho, and Scoop has no rho at {}; run rho from a terminal instead",
+            executable.display(),
+            rho.display()
+        );
+    }
+    Ok(Some(rho))
 }
 
 /// Whether `executable` is one of the copies in `copies`, the directory

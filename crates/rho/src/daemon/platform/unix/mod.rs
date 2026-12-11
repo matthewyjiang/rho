@@ -29,9 +29,10 @@ pub(crate) use handoff::{adopt, reap_exited_children, set_close_on_exec};
 pub(in crate::daemon) use handoff::{relaunch, take_handoff};
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
+pub(crate) use process::end_process;
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use process::{stderr_is_journal_stream, StopRequests};
-pub(crate) use service::{current_user_sid, end_process, keep_user_services_running};
+pub(crate) use service::{current_user_sid, keep_user_services_running};
 pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
 
 #[cfg(test)]

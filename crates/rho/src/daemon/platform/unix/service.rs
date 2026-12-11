@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::daemon::service::ServiceManager;
+use crate::daemon::service::{Definition, ServiceManager};
 
 /// How long a stop waits for launchd to finish tearing down an agent that
 /// `launchctl bootout` already returned for.
@@ -42,12 +42,6 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
 
 /// The user a scheduled task runs as, which only Windows has.
 pub(crate) fn current_user_sid() -> io::Result<String> {
-    Err(no_task_scheduler())
-}
-
-/// Ending a process a scheduled task left running, which only Windows
-/// has: elsewhere stopping the service ends it.
-pub(crate) fn end_process(_pid: u32, _ends: &dyn Fn(&Path) -> bool) -> io::Result<()> {
     Err(no_task_scheduler())
 }
 
@@ -119,11 +113,13 @@ pub(in crate::daemon) fn reload_services(manager: ServiceManager) -> io::Result<
 }
 
 /// Starts the saved service `unit`, defined in `definition`, now and at
-/// every login, unless it runs already.
+/// every login, unless it runs already. systemd and launchd read a
+/// definition however recently written, once reloaded or loaded.
 pub(in crate::daemon) fn start_service(
     manager: ServiceManager,
     unit: &str,
     definition: &Path,
+    _state: Definition,
 ) -> io::Result<()> {
     match manager {
         ServiceManager::Systemd => {

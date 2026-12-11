@@ -7,9 +7,9 @@ use super::setup_service::{utf8, ServiceSpec, WRITTEN_BY_SETUP};
 use crate::daemon::xml_escape;
 
 /// How often the task starts the bridge again while none runs, which is
-/// also how long a bridge that stopped waits for it: Task Scheduler's
-/// shortest repetition (`Interval` in its schema), which restarted a
-/// killed bridge within 59 s on a runner (the design's run R3).
+/// also how long a bridge that stopped waits for it: the shortest
+/// repetition Task Scheduler takes (`Interval`, at least one minute, in
+/// its task schema).
 const REPETITION: &str = "<Repetition>\n\
      \x20       <Interval>PT1M</Interval>\n\
      \x20       <StopAtDurationEnd>false</StopAtDurationEnd>\n\
