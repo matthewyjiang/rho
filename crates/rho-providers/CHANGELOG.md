@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.13.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.12.0...rho-providers-v3.13.0) (2026-12-11)
+
+
+### Features
+
+* **providers:** add gpt-6.3-astra ([#2511](https://github.com/matthewyjiang/rho/issues/2511)) ([ece3ada](https://github.com/matthewyjiang/rho/commit/ece3ada6805e8b8fee8fd00cd44a2ace6c611a39))
+
 ## [3.12.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.11.0...rho-providers-v3.12.0) (2026-12-10)
 
 

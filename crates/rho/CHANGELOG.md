@@ -1,5 +1,30 @@
 # Changelog
 
+## [3.20.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.19.0...rho-coding-agent-v3.20.0) (2026-12-11)
+
+
+### Features
+
+* **cli:** join once ([#2499](https://github.com/matthewyjiang/rho/issues/2499)) ([11ed293](https://github.com/matthewyjiang/rho/commit/11ed293bc0cfeda10bb1657a00f911c5fc7ee35a))
+* **daemon:** make a resent steer apply once ([#2507](https://github.com/matthewyjiang/rho/issues/2507)) ([5b0942e](https://github.com/matthewyjiang/rho/commit/5b0942e563e89820df6db2a2e9011078da7a5c96))
+* **daemon:** warn when Windows Firewall blocks the bridge ([#2493](https://github.com/matthewyjiang/rho/issues/2493)) ([7a5359a](https://github.com/matthewyjiang/rho/commit/7a5359a52af5158d365d1532970e59087a35fb06))
+* **protocol:** add check_push_token beside check_push_key ([#2508](https://github.com/matthewyjiang/rho/issues/2508)) ([55ca176](https://github.com/matthewyjiang/rho/commit/55ca17695e2c8d094a4d5ad848aa1c4d2fa0b31a))
+* **protocol:** check a push's fingerprint when answering from the lock screen ([#2505](https://github.com/matthewyjiang/rho/issues/2505)) ([993f878](https://github.com/matthewyjiang/rho/commit/993f878ece3927ad35023c30b233dd769f72fb97))
+* **protocol:** list the permission modes each runtime takes ([#2509](https://github.com/matthewyjiang/rho/issues/2509)) ([35b40be](https://github.com/matthewyjiang/rho/commit/35b40beedec24cb16e4f3f26fc7985655ddf3f9b))
+
+
+### Bug Fixes
+
+* **daemon:** count an allow rule for the bridge's own address ([#2506](https://github.com/matthewyjiang/rho/issues/2506)) ([367738e](https://github.com/matthewyjiang/rho/commit/367738e40fd37a34dc0094c314808dd777d6c607))
+* **daemon:** remove a discarded unsaved lead's empty folder ([#2510](https://github.com/matthewyjiang/rho/issues/2510)) ([53e17c3](https://github.com/matthewyjiang/rho/commit/53e17c340963686b21137ca492fb81356b222639))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.12.0 to 3.13.0
+
 ## [3.19.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.18.0...rho-coding-agent-v3.19.0) (2026-12-11)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.19.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.18.0...rho-agent-tools-v2.19.0) (2026-12-11)
+
+
+### Features
+
+* **protocol:** check a push's fingerprint when answering from the lock screen ([#2505](https://github.com/matthewyjiang/rho/issues/2505)) ([993f878](https://github.com/matthewyjiang/rho/commit/993f878ece3927ad35023c30b233dd769f72fb97))
+
 ## [2.18.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.17.0...rho-agent-tools-v2.18.0) (2026-12-11)
 
 
