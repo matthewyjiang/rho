@@ -1,10 +1,12 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{DaemonId, DaemonIdentity, MeshNoticeEvent, SessionAddress, SessionId};
+use rho_protocol::{
+    DaemonFeature, DaemonId, DaemonIdentity, MeshNoticeEvent, SessionAddress, SessionId,
+};
 
-use super::{Outbox, Owed};
-use crate::app::mesh::received::Received;
+use super::{Outbox, Owed, PeerCommand};
+use crate::app::mesh::{received::Received, store::LinkId};
 
 fn mac() -> DaemonId {
     DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap()
@@ -90,6 +92,130 @@ fn notices_for_a_machine_no_longer_linked_are_dropped() {
             handed
         ),
         (vec![], vec![(1, "lab's".to_owned())], false, true)
+    );
+}
+
+// Covers: a command owed to linked machines, as removing a machine from
+// every machine owes, is kept once for each across a restart, beside the
+// notices, whose numbers it does not take, and dropped with the notices of
+// a machine no longer linked.
+// Owner: mesh::outbox.
+#[test]
+fn a_command_is_kept_once_per_machine_until_it_is_unlinked() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::load(dir.path());
+    let nas = DaemonIdentity::new(
+        DaemonId::new("0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d").unwrap(),
+        "nas",
+    );
+    let unlink_nas = PeerCommand::UnlinkPeer {
+        machine: nas,
+        removed_at: 100,
+        link: LinkId::new("1a2b3c4d5e6f7a8b"),
+    };
+    outbox.command(&[mac(), lab()], &unlink_nas).unwrap();
+    outbox.append(&mac(), owed("notice"), || {});
+    let restarted = Outbox::load(dir.path());
+    restarted.command(&[mac()], &unlink_nas).unwrap();
+    let kept = restarted.commands();
+    restarted.keep_only(HashSet::from([lab()]));
+
+    assert_eq!(
+        (
+            kept,
+            pending(&restarted, &mac()),
+            Outbox::load(dir.path()).commands()
+        ),
+        (
+            vec![(lab(), unlink_nas.clone()), (mac(), unlink_nas.clone())],
+            vec![],
+            vec![(lab(), unlink_nas)],
+        )
+    );
+}
+
+// Covers: removing a machine again keeps one command for it, the later;
+// a removal this machine took back by linking the machine again, so it
+// keeps another link with it than the one removed, is dropped, while one
+// whose removed link it still keeps, as when the unlink here failed,
+// stays.
+// Owner: mesh::outbox.
+#[test]
+fn a_removal_is_taken_back_by_linking_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::load(dir.path());
+    let removal = |id: &str, link: &str| PeerCommand::UnlinkPeer {
+        machine: DaemonIdentity::new(DaemonId::new(id).unwrap(), "removed"),
+        removed_at: 100,
+        link: LinkId::new(link),
+    };
+    let (relinked, kept) = (
+        "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d",
+        "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a",
+    );
+    outbox
+        .command(&[mac()], &removal(relinked, "first"))
+        .unwrap();
+    outbox
+        .command(&[mac()], &removal(relinked, "second"))
+        .unwrap();
+    outbox.command(&[mac()], &removal(kept, "only")).unwrap();
+    let removed_twice = outbox.commands();
+    outbox.drop_taken_back(&HashMap::from([
+        (DaemonId::new(relinked).unwrap(), LinkId::new("third")),
+        (DaemonId::new(kept).unwrap(), LinkId::new("only")),
+    ]));
+
+    assert_eq!(
+        (removed_twice, Outbox::load(dir.path()).commands()),
+        (
+            vec![
+                (mac(), removal(relinked, "second")),
+                (mac(), removal(kept, "only"))
+            ],
+            vec![(mac(), removal(kept, "only"))],
+        )
+    );
+}
+
+// Covers: a command a later rho kept, which this rho does not know, stays
+// in the file as it was when this rho saves it, beside one it keeps, and
+// is neither listed nor sent.
+// Owner: mesh::outbox.
+#[test]
+fn a_command_a_later_rho_kept_stays_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(super::FILE);
+    let later = serde_json::json!({"kind": "a_later_command", "machine": "nas"});
+    let file =
+        serde_json::json!({ lab().to_string(): {"next": 1, "pending": [], "commands": [later]} });
+    std::fs::write(&path, file.to_string()).unwrap();
+    let outbox = Outbox::load(dir.path());
+    let nas = DaemonIdentity::new(
+        DaemonId::new("0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d").unwrap(),
+        "nas",
+    );
+    let unlink_nas = PeerCommand::UnlinkPeer {
+        machine: nas,
+        removed_at: 100,
+        link: LinkId::new("1a2b3c4d5e6f7a8b"),
+    };
+    outbox.command(&[lab()], &unlink_nas).unwrap();
+    let every_feature = BTreeSet::from([DaemonFeature::JoinOnce]);
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+
+    assert_eq!(
+        (
+            outbox.commands(),
+            outbox.next_command(&lab(), &every_feature, &[]),
+            saved[lab().to_string()]["commands"].clone(),
+        ),
+        (
+            vec![(lab(), unlink_nas.clone())],
+            Some(unlink_nas.clone()),
+            serde_json::json!([later, serde_json::to_value(&unlink_nas).unwrap()]),
+        )
     );
 }
 

@@ -102,6 +102,30 @@ pub(crate) struct LinkRecord {
     pub(crate) linked_at: u64,
 }
 
+/// What came of [`LinkSet::unlink_unless`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unlink {
+    /// The link was removed.
+    Removed,
+    /// The link stays, as the caller said to keep it.
+    Kept,
+    /// No link, finished or not, to that machine.
+    NotLinked,
+}
+
+/// What names one link apart from any other with the same machine
+/// ([`LinkRecord::link_id`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct LinkId(String);
+
+#[cfg(test)]
+impl LinkId {
+    pub(crate) fn new(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
+
 /// How far a link got.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
@@ -280,11 +304,28 @@ impl LinkSet {
     /// Removes the link to `machine`, finished or not, revoking the token
     /// it reaches this one with; whether there was one.
     pub(crate) fn unlink(&mut self, machine: &str) -> bool {
+        self.unlink_unless(machine, |_| false) == Unlink::Removed
+    }
+
+    /// [`Self::unlink`], unless `keep` says to keep the link.
+    pub(crate) fn unlink_unless(
+        &mut self,
+        machine: &str,
+        keep: impl FnOnce(&LinkRecord) -> bool,
+    ) -> Unlink {
         let Ok(index) = self.position(machine) else {
-            return false;
+            return Unlink::NotLinked;
         };
+        if keep(&self.links[index]) {
+            return Unlink::Kept;
+        }
         self.links.remove(index);
-        true
+        Unlink::Removed
+    }
+
+    /// The link to `machine`, by name or daemon id, finished or not.
+    pub(crate) fn record(&self, machine: &str) -> Option<&LinkRecord> {
+        self.position(machine).ok().map(|index| &self.links[index])
     }
 
     /// What finished link `machine` may do here, to change.
@@ -390,6 +431,17 @@ impl LinkRecord {
             LinkStage::Redeemed => false,
             LinkStage::Finished { .. } => true,
         }
+    }
+
+    /// What names this link apart from any other with the same machine, as
+    /// one made after an unlink: a prefix of the hash of the token it
+    /// reaches this machine with, which each link draws anew.
+    //
+    // 16 hex digits, 64 bits: links with one machine number a handful in a
+    // machine's life, so two never collide, and the prefix keeps the
+    // token's verifier itself out of files that keep the id.
+    pub(crate) fn link_id(&self) -> LinkId {
+        LinkId(self.token_sha256.chars().take(16).collect())
     }
 
     /// The token this machine reaches it with, once the link is finished.

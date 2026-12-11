@@ -1,7 +1,8 @@
-//! The notices this machine owes the sessions of each linked machine
-//! (`rho/mesh/notices`, `docs/mesh.md`): how a turn of a session here that
-//! a session there started or prompted ended, a question it may answer, a
-//! session that stopped without the report it owed.
+//! What this machine owes each linked machine: the notices it owes that
+//! machine's sessions (`rho/mesh/notices`, `docs/mesh.md`), how a turn of
+//! a session here that a session there started or prompted ended, a
+//! question it may answer, a session that stopped without the report it
+//! owed; and the commands it owes that machine itself ([`PeerCommand`]).
 //!
 //! A session's job records whom each turn owes, as for a starter on this
 //! machine (`daemon_host::jobs`); when that is another machine's session,
@@ -19,29 +20,41 @@
 //! keeping it here and the job letting go, is kept once, by what it is of
 //! ([`Outbox::append`]'s key).
 //!
-//! The notices live in one file in the daemon's state directory, rewritten
-//! whole on each change. They are bounded by the link, not by a count:
-//! notices of a machine no longer linked are dropped, and logged, as the
-//! links are read ([`Outbox::keep_only`]), and none are kept for one. Its
+//! It also keeps the commands this machine owes each linked machine
+//! ([`PeerCommand`]), such as unlinking a machine this one removed from
+//! every machine ([`Outbox::command`]): each is sent once that machine is
+//! connected and its rho takes it, again after a refusal or no answer, and
+//! dropped once it answers. A command changes nothing sent twice, so it
+//! needs no number. Commands go beside the notices, each at its own pace,
+//! so a command refused holds up no notice, nor a notice a command.
+//!
+//! Notices and commands live in one file in the daemon's state directory,
+//! rewritten whole on each change. They are bounded by the link, not by a
+//! count: those of a machine no longer linked are dropped, and logged, as
+//! the links are read ([`Outbox::keep_only`]), and none are kept for one. Its
 //! numbers go on rising should the two link again, so a far machine that
 //! missed the unlink, and kept the last number it took, still takes the
 //! next; only numbers used up to the highest start over.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use rho_protocol::{
-    methods::MeshNotices, Client, ClientError, DaemonId, MeshNotice, MeshNoticeEvent,
-    MeshNoticesParams, SessionId,
+    methods::MeshNotices, Client, ClientError, DaemonFeature, DaemonId, ErrorCode, MeshNotice,
+    MeshNoticeEvent, MeshNoticesParams, SessionId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use super::state_file;
+use super::{
+    peer_command::{PeerCommand, COMMAND_TIMEOUT},
+    state_file,
+    store::LinkId,
+};
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "mesh-outbox.json";
@@ -55,25 +68,26 @@ const FILE: &str = "mesh-outbox.json";
 // a few hundred.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The first wait before sending a notice the far machine refused again,
-/// doubled after each refusal up to [`MAX_RETRY`].
+/// The first wait before sending a notice or command the far machine
+/// refused again, doubled after each refusal up to [`MAX_RETRY`].
 //
 // The supervisor's dial backoff (`supervisor::MIN_BACKOFF`): a refusal is
 // the far daemon failing to save, which a moment may fix.
 const MIN_RETRY: Duration = Duration::from_secs(2);
 
-/// The longest wait between two sends of a refused notice
+/// The longest wait between two sends of a refused notice or command
 /// (`supervisor::MAX_BACKOFF`).
 const MAX_RETRY: Duration = Duration::from_secs(60);
 
-/// The notices owed to every linked machine. Cloning shares them.
+/// The notices and commands owed to every linked machine. Cloning shares
+/// them.
 #[derive(Clone)]
 pub(crate) struct Outbox(Arc<Inner>);
 
 struct Inner {
     path: PathBuf,
     state: Mutex<State>,
-    /// Told whenever a notice becomes ready to send.
+    /// Told whenever a notice becomes ready to send, or a command is kept.
     ready: Notify,
 }
 
@@ -86,13 +100,36 @@ struct State {
     linked: Option<HashSet<DaemonId>>,
 }
 
-/// One machine's notices, as the file keeps them.
+/// One machine's notices and commands, as the file keeps them.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct PeerBox {
     /// The number the next notice takes, from 1.
     next: u64,
     /// The notices it has yet to keep, in order.
     pending: Vec<Entry>,
+    /// The commands it has yet to answer. A file an earlier rho wrote has
+    /// none, and one that reads this file leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<StoredCommand>,
+}
+
+/// A command as the file keeps it: one a later rho wrote, which this one
+/// does not know, is kept as it is, never sent, until its machine is
+/// unlinked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredCommand {
+    Known(PeerCommand),
+    Other(serde_json::Value),
+}
+
+impl StoredCommand {
+    fn known(&self) -> Option<&PeerCommand> {
+        match self {
+            Self::Known(command) => Some(command),
+            Self::Other(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -124,18 +161,18 @@ pub(crate) struct Owed {
 }
 
 impl Outbox {
-    /// The notices kept in `state_dir`, read now. A file that cannot be
-    /// read is logged and set aside, rather than stop the daemon: the
-    /// notices it held are lost, and the next turns' are kept anew.
+    /// The notices and commands kept in `state_dir`, read now. A file that
+    /// cannot be read is logged and set aside, rather than stop the daemon:
+    /// what it held is lost, and the next turns' notices are kept anew.
     pub(crate) fn load(state_dir: &Path) -> Self {
         let path = state_dir.join(FILE);
-        let boxes = match state_file::read(&path, "the notices owed to machines") {
+        let boxes = match state_file::read(&path, "what is owed to machines") {
             Ok(boxes) => boxes,
             Err(error) => {
                 tracing::warn!(
                     error = %format!("{error:#}"),
                     path = %path.display(),
-                    "could not read the notices owed to linked machines; owing none"
+                    "could not read the notices and commands owed to linked machines; owing none"
                 );
                 BTreeMap::new()
             }
@@ -214,6 +251,73 @@ impl Outbox {
         true
     }
 
+    /// Keeps `command` for each of `machines`, in place of the same command
+    /// ([`PeerCommand::same_as`]) waiting for one already, to send once
+    /// each is connected. Nothing is kept unless all of it was saved.
+    pub(crate) fn command(
+        &self,
+        machines: &[DaemonId],
+        command: &PeerCommand,
+    ) -> anyhow::Result<()> {
+        let mut state = self.state();
+        let before = state.boxes.clone();
+        for machine in machines {
+            let peer = state.boxes.entry(machine.clone()).or_default();
+            peer.commands
+                .retain(|kept| !kept.known().is_some_and(|kept| kept.same_as(command)));
+            peer.commands.push(StoredCommand::Known(command.clone()));
+        }
+        if let Err(error) = self.save(&state) {
+            state.boxes = before;
+            return Err(error);
+        }
+        drop(state);
+        self.0.ready.notify_waiters();
+        Ok(())
+    }
+
+    /// Every command this rho knows that a linked machine has yet to
+    /// answer, by machine.
+    pub(crate) fn commands(&self) -> Vec<(DaemonId, PeerCommand)> {
+        self.state()
+            .boxes
+            .iter()
+            .flat_map(|(machine, peer)| {
+                peer.commands
+                    .iter()
+                    .filter_map(StoredCommand::known)
+                    .map(|command| (machine.clone(), command.clone()))
+            })
+            .collect()
+    }
+
+    /// Drops each command this machine took back by linking again since
+    /// ([`PeerCommand::taken_back`]), as `links` names the link kept with
+    /// each machine linked here now, logging each.
+    pub(crate) fn drop_taken_back(&self, links: &HashMap<DaemonId, LinkId>) {
+        let mut state = self.state();
+        let mut changed = false;
+        for (machine, peer) in &mut state.boxes {
+            peer.commands.retain(|kept| {
+                let Some(command) = kept.known() else {
+                    return true;
+                };
+                let taken_back = command.taken_back(links);
+                if taken_back {
+                    tracing::info!(daemon = %machine, ?command, "dropped a command owed to a linked machine, as this machine linked again since");
+                    changed = true;
+                }
+                !taken_back
+            });
+        }
+        if !changed {
+            return;
+        }
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), "could not save the commands owed to linked machines");
+        }
+    }
+
     /// Keeps notices only for `linked`, the machines linked now, dropping
     /// and logging those of every other: from then on, a notice for a
     /// machine not among them is dropped as it comes. Each machine's
@@ -232,6 +336,11 @@ impl Outbox {
                 tracing::info!(daemon = %machine, dropped, "dropped the notices owed to a machine no longer linked");
                 changed = true;
             }
+            if !peer.commands.is_empty() {
+                let dropped = std::mem::take(&mut peer.commands);
+                tracing::info!(daemon = %machine, ?dropped, "dropped the commands owed to a machine no longer linked");
+                changed = true;
+            }
             let used_up = peer.next == u64::MAX;
             changed |= used_up;
             !used_up
@@ -245,11 +354,21 @@ impl Outbox {
         }
     }
 
-    /// Pushes machine `machine`'s notices over `client`, its live link, in
-    /// order, as they come, dropping each once the machine kept it; returns
-    /// only once the connection ends. A notice the machine refuses, or does
-    /// not answer, is sent again after a wait.
+    /// Pushes machine `machine`'s notices and commands over `client`, its
+    /// live link, as they come, dropping each once the machine answered;
+    /// returns only once the connection ends.
     pub(crate) async fn drain(&self, machine: DaemonId, client: Arc<Client>) {
+        tokio::select! {
+            () = self.drain_notices(&machine, &client) => {}
+            () = self.drain_commands(&machine, &client) => {}
+        }
+    }
+
+    /// Pushes machine `machine`'s notices over `client`, in order, dropping
+    /// each once the machine kept it; returns once the connection ends. A
+    /// notice the machine refuses, or does not answer, is sent again after
+    /// a wait.
+    async fn drain_notices(&self, machine: &DaemonId, client: &Client) {
         let mut retry = MIN_RETRY;
         // Whether the last answer had the notices numbered again, which an
         // honest machine never needs twice in a row.
@@ -258,7 +377,7 @@ impl Outbox {
             let ready = self.0.ready.notified();
             tokio::pin!(ready);
             ready.as_mut().enable();
-            let Some(notice) = self.next(&machine) else {
+            let Some(notice) = self.next(machine) else {
                 ready.await;
                 continue;
             };
@@ -270,7 +389,7 @@ impl Outbox {
                 // step, as after this file was lost, and the notices still
                 // owed go again past it.
                 Ok(Ok(answer)) if answer.through > seq => {
-                    if !renumbered && self.renumber(&machine, answer.through) {
+                    if !renumbered && self.renumber(machine, answer.through) {
                         renumbered = true;
                         continue;
                     }
@@ -279,7 +398,7 @@ impl Outbox {
                 Ok(Ok(_)) => {
                     renumbered = false;
                     retry = MIN_RETRY;
-                    self.kept(&machine, seq);
+                    self.kept(machine, seq);
                     continue;
                 }
                 Ok(Err(error @ ClientError::Rpc { .. })) => {
@@ -296,11 +415,98 @@ impl Outbox {
         }
     }
 
+    /// Sends machine `machine` the commands its rho takes over `client`,
+    /// dropping each once the machine did it; returns once the connection
+    /// ends. A command the machine refuses, or does not answer, is sent
+    /// again after a wait; one its rho turns out not to know waits for the
+    /// next connection, as rho there may be updated by then.
+    async fn drain_commands(&self, machine: &DaemonId, client: &Client) {
+        let mut retry = MIN_RETRY;
+        let mut unknown_there: Vec<PeerCommand> = Vec::new();
+        loop {
+            let ready = self.0.ready.notified();
+            tokio::pin!(ready);
+            ready.as_mut().enable();
+            let Some(command) =
+                self.next_command(machine, client.daemon_features(), &unknown_there)
+            else {
+                ready.await;
+                continue;
+            };
+            let sent = command.send(client);
+            match tokio::time::timeout(COMMAND_TIMEOUT, sent).await {
+                // Done there, though a later rho there may answer it in a
+                // form this one can't read.
+                Ok(Ok(()) | Err(ClientError::DecodeResult { .. })) => {
+                    retry = MIN_RETRY;
+                    self.command_done(machine, &command);
+                    continue;
+                }
+                Ok(Err(ClientError::Rpc { error, .. }))
+                    if matches!(
+                        error.error_code(),
+                        Some(ErrorCode::MethodNotFound | ErrorCode::NotForLinkedMachines)
+                    ) =>
+                {
+                    tracing::info!(daemon = %machine, %error, ?command, "a linked machine's rho does not take a command it named; sending it on the next connection");
+                    unknown_there.push(command);
+                    continue;
+                }
+                Ok(Err(error @ ClientError::Rpc { .. })) => {
+                    tracing::info!(daemon = %machine, %error, ?command, "a linked machine refused a command; sending it again after a wait");
+                }
+                // The connection ended, or will: the next one sends it.
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    tracing::info!(daemon = %machine, ?command, "a linked machine did not answer a command within COMMAND_TIMEOUT ({COMMAND_TIMEOUT:?}); sending it again after a wait");
+                }
+            }
+            tokio::time::sleep(retry).await;
+            retry = (retry * 2).min(MAX_RETRY);
+        }
+    }
+
     /// Machine `machine`'s first notice ready to send.
     fn next(&self, machine: &DaemonId) -> Option<MeshNotice> {
         let state = self.state();
         let first = state.boxes.get(machine)?.pending.first()?;
         first.ready.then(|| first.notice.clone())
+    }
+
+    /// Machine `machine`'s first command its rho, which names `features`,
+    /// takes, but those in `skipped`.
+    fn next_command(
+        &self,
+        machine: &DaemonId,
+        features: &BTreeSet<DaemonFeature>,
+        skipped: &[PeerCommand],
+    ) -> Option<PeerCommand> {
+        let state = self.state();
+        state
+            .boxes
+            .get(machine)?
+            .commands
+            .iter()
+            .filter_map(StoredCommand::known)
+            .find(|command| command.taken_by(features) && !skipped.contains(command))
+            .cloned()
+    }
+
+    /// Machine `machine` answered `command`.
+    fn command_done(&self, machine: &DaemonId, command: &PeerCommand) {
+        let mut state = self.state();
+        let Some(peer) = state.boxes.get_mut(machine) else {
+            return;
+        };
+        let before = peer.commands.len();
+        peer.commands.retain(|kept| kept.known() != Some(command));
+        if peer.commands.len() == before {
+            return;
+        }
+        tracing::info!(daemon = %machine, ?command, "a linked machine did a command it was owed");
+        if let Err(error) = self.save(&state) {
+            tracing::warn!(error = %format!("{error:#}"), daemon = %machine, "could not save that a linked machine did a command; it is sent again, which changes nothing");
+        }
     }
 
     /// Numbers machine `machine`'s notices from past `through`, the highest

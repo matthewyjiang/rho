@@ -527,6 +527,10 @@ pub enum DaemonFeature {
     /// It vouches for a device paired with it to the machines linked with
     /// it, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],
     /// [`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],
+    /// links a machine with every machine one is linked with and removes one
+    /// from every machine ([`super::MESH_LINK_ALL`],
+    /// [`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],
+    /// [`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),
     /// keeps the client id a device sends when it redeems its code
     /// ([`crate::PairRequest::client_id`]), and reports
     /// [`super::LinkedMachine::vouch_accepted`]. A machine asks a linked

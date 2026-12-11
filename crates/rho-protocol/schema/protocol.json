@@ -4643,7 +4643,7 @@
         },
         {
           "const": "join_once",
-          "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. A machine asks a linked\nmachine to mint only once that machine's link hello names this; an\nearlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
+          "description": "It vouches for a device paired with it to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. A machine asks a linked\nmachine to mint only once that machine's link hello names this; an\nearlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
           "type": "string"
         },
         {
@@ -9406,6 +9406,97 @@
       ],
       "type": "object"
     },
+    "JoinOutcome": {
+      "anyOf": [
+        {
+          "description": "The two are linked now, as [`super::MESH_LIST`] lists `link`.",
+          "properties": {
+            "kind": {
+              "const": "linked",
+              "type": "string"
+            },
+            "link": {
+              "$ref": "#/$defs/LinkedMachine"
+            }
+          },
+          "required": [
+            "kind",
+            "link"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The machine made no link code, as `refusal` says, worded for a\nperson in `message`: it is linked with this one already\n([`VouchRefusal::AlreadyLinked`]), doesn't accept vouches, needs\nrho updated, or is asleep.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "refusal": {
+              "$ref": "#/$defs/VouchRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "refusal",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The machine made a link code, but redeeming it failed, as `message`\nsays, such as when its bridge can't be reached from here.",
+          "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How linking with one machine in [`MESH_LINK_ALL`] ended. Nothing of a\nlink is made but in [`Self::Linked`]. Protocol minors may add outcomes."
+    },
+    "JoinedMachine": {
+      "description": "What came of linking with one machine in [`MESH_LINK_ALL`].",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The machine, as it names itself."
+        },
+        "outcome": {
+          "$ref": "#/$defs/JoinOutcome",
+          "description": "The link made with it, or why there is none."
+        }
+      },
+      "required": [
+        "machine",
+        "outcome"
+      ],
+      "type": "object"
+    },
     "LinkGrant": {
       "description": "What a linked machine may do on the machine that keeps the grant, which\nenforces it. A new link may start sessions, up to\n[`PermissionMode::Bypass`], in any folder ([`Self::default`]); the\nmachine that keeps it may lower it ([`super::MESH_GRANT_UPDATE`]). Protocol minors\nmay add fields, which a reader that does not know them ignores where it\nonly shows a grant. Where a grant is set or reported, a field it does\nnot know is refused instead ([`Self::from_value_strictly`]), and a kept\ngrant it cannot read allows nothing, as a newer rho's narrowing field\nmust never be dropped and leave a wider grant.",
       "properties": {
@@ -11570,6 +11661,50 @@
       ],
       "type": "object"
     },
+    "MeshLinkAllParams": {
+      "description": "Params of [`MESH_LINK_ALL`].",
+      "properties": {
+        "machine": {
+          "description": "The linked machine whose links to join, by\n[`super::LinkedMachine::name`] or its daemon's id. One not linked\nis [`crate::ErrorCode::MachineNotLinked`].",
+          "type": "string"
+        },
+        "only": {
+          "description": "Only these of its links, by daemon id; every one when absent.",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "MeshLinkAllResponse": {
+      "description": "Result of [`MESH_LINK_ALL`]. Protocol minors may add optional fields.",
+      "properties": {
+        "machines": {
+          "description": "What came of each machine it is linked with, but this one, by its\nown name.",
+          "items": {
+            "$ref": "#/$defs/JoinedMachine"
+          },
+          "type": "array"
+        },
+        "via": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The linked machine that vouched for this one."
+        }
+      },
+      "required": [
+        "via",
+        "machines"
+      ],
+      "type": "object"
+    },
     "MeshLinkCodeParams": {
       "description": "Params of [`MESH_LINK_CODE`].",
       "type": "object"
@@ -11591,6 +11726,19 @@
       "required": [
         "pairing",
         "expires_at"
+      ],
+      "type": "object"
+    },
+    "MeshLinkMintParams": {
+      "description": "Params of [`MESH_LINK_MINT`].",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The machine the caller vouches for, as it named itself to the\ncaller: only a machine of its id redeems the code."
+        }
+      },
+      "required": [
+        "machine"
       ],
       "type": "object"
     },
@@ -11631,6 +11779,13 @@
           "description": "Every machine linked with this one, by [`LinkedMachine::name`].",
           "items": {
             "$ref": "#/$defs/LinkedMachine"
+          },
+          "type": "array"
+        },
+        "removals": {
+          "description": "Each machine this one removed from every machine\n([`super::MESH_REMOVE_EVERYWHERE`]) that some linked machines have\nyet to unlink. Absent when none waits.",
+          "items": {
+            "$ref": "#/$defs/PendingRemoval"
           },
           "type": "array"
         },
@@ -11946,6 +12101,44 @@
       "description": "Result of [`MESH_PING`]. Protocol minors may add optional fields.",
       "type": "object"
     },
+    "MeshRemoveEverywhereParams": {
+      "description": "Params of [`MESH_REMOVE_EVERYWHERE`].",
+      "properties": {
+        "machine": {
+          "description": "The linked machine to remove, by [`super::LinkedMachine::name`] or\nits daemon's id. One not linked is\n[`crate::ErrorCode::MachineNotLinked`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "type": "object"
+    },
+    "MeshRemoveEverywhereResponse": {
+      "description": "Result of [`MESH_REMOVE_EVERYWHERE`]. Protocol minors may add optional\nfields.",
+      "properties": {
+        "removed": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The machine removed, unlinked here now."
+        },
+        "told": {
+          "description": "Each machine linked with this one, which is to unlink it too, by\nwhat this machine calls it; [`super::MeshListResponse::removals`]\nlists those that have not yet.",
+          "items": {
+            "$ref": "#/$defs/DaemonIdentity"
+          },
+          "type": "array"
+        },
+        "unlinked_there": {
+          "description": "It heard of it over the two machines' live link and forgot this one\ntoo, as [`super::MeshUnlinkResponse::unlinked_there`] says.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed",
+        "told"
+      ],
+      "type": "object"
+    },
     "MeshRenameParams": {
       "description": "Params of [`MESH_RENAME`].",
       "properties": {
@@ -12010,6 +12203,26 @@
       ],
       "type": "object"
     },
+    "MeshUnlinkPeerParams": {
+      "description": "Params of [`MESH_UNLINK_PEER`]. Its result is a\n[`super::MeshUnlinkedResponse`]: whether this machine unlinked it now.",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonId",
+          "description": "The machine the caller removed from every machine, by daemon id."
+        },
+        "removed_secs_ago": {
+          "description": "How many seconds ago the caller removed it, as of sending. A link\nthe answering machine made with it since is a new one, which the\nremoval does not reach. Seconds ago rather than a time, so the two\nmachines' clocks need not agree.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "machine",
+        "removed_secs_ago"
+      ],
+      "type": "object"
+    },
     "MeshUnlinkResponse": {
       "description": "Result of [`MESH_UNLINK`].",
       "properties": {
@@ -12041,6 +12254,38 @@
       },
       "required": [
         "unlinked"
+      ],
+      "type": "object"
+    },
+    "MeshVouchLinkParams": {
+      "description": "Params of [`MESH_VOUCH_LINK`].",
+      "properties": {
+        "only": {
+          "description": "Only these of this machine's links, by daemon id; every one but the\ncaller when absent.",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MeshVouchLinkResponse": {
+      "description": "Result of [`MESH_VOUCH_LINK`]. Protocol minors may add optional fields.",
+      "properties": {
+        "machines": {
+          "description": "What each machine asked answered.",
+          "items": {
+            "$ref": "#/$defs/VouchedLink"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machines"
       ],
       "type": "object"
     },
@@ -13342,6 +13587,27 @@
         }
       ],
       "description": "How a machine spells paths, which a client needs to join and show the\npaths host calls take and answer."
+    },
+    "PendingRemoval": {
+      "description": "A machine this one removed from every machine\n([`MESH_REMOVE_EVERYWHERE`]), which some linked machines have yet to\nunlink, as [`super::MeshListResponse::removals`] lists it.",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The machine removed, as it named itself."
+        },
+        "pending_on": {
+          "description": "The linked machines that have not unlinked it yet, by daemon id, as\n[`super::MeshListResponse::machines`] lists each, with its state:\neach is told once it is online, and one whose rho does not take it\n([`super::LinkedMachine::vouch_accepted`] absent) once it is\nupdated.",
+          "items": {
+            "$ref": "#/$defs/DaemonId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "machine",
+        "pending_on"
+      ],
+      "type": "object"
     },
     "PendingUpgrade": {
       "description": "A replaced executable the daemon re-executes once it is idle.",
@@ -24167,6 +24433,19 @@
           "type": "object"
         },
         {
+          "description": "The machine is linked with the machine vouched for already\n([`super::MESH_LINK_MINT`]), so it mints no link code for it.",
+          "properties": {
+            "kind": {
+              "const": "already_linked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -24180,7 +24459,95 @@
           "x-rho-other": true
         }
       ],
-      "description": "Why a vouch made no pairing: the `data` of\n[`crate::ErrorCode::VouchRefused`]. A client tells a person to pair\ndirectly on the machine for [`Self::NotAccepted`] and\n[`Self::GrantLowered`], to update rho there for [`Self::NeedsUpdate`],\nand asks again once it is online for [`Self::Unavailable`] and\n[`Self::NoAnswer`]. Protocol minors may add reasons."
+      "description": "Why a vouch made no pairing, or no link: the `data` of\n[`crate::ErrorCode::VouchRefused`], and the reason a machine in\n[`super::MESH_LINK_ALL`] made no link. A client tells a person to pair\nor link directly on the machine for [`Self::NotAccepted`] and\n[`Self::GrantLowered`], to update rho there for [`Self::NeedsUpdate`],\nand asks again once it is online for [`Self::Unavailable`] and\n[`Self::NoAnswer`]. Protocol minors may add reasons."
+    },
+    "VouchedLink": {
+      "description": "What one machine answered in [`MESH_VOUCH_LINK`].",
+      "properties": {
+        "machine": {
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "The machine asked, as it names itself."
+        },
+        "outcome": {
+          "$ref": "#/$defs/VouchedLinkOutcome",
+          "description": "Its link code, or why it made none."
+        }
+      },
+      "required": [
+        "machine",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "VouchedLinkOutcome": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeshLinkCodeResponse",
+          "description": "Its one-time link code, as [`MESH_LINK_MINT`] answered it, which\nthe caller redeems with [`super::MESH_LINK`]: a secret until then.",
+          "properties": {
+            "kind": {
+              "const": "minted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It made no link code, as `refusal` says, worded for a person in\n`message`.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "refusal": {
+              "$ref": "#/$defs/VouchRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "refusal",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Asking it failed otherwise, as `message` says.",
+          "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What one machine asked in [`MESH_VOUCH_LINK`] answered. Protocol minors\nmay add outcomes."
     },
     "VouchedPairing": {
       "description": "Result of [`DEVICE_VOUCH`] and [`MESH_DEVICE_MINT`]: a pairing with the\nmachine vouched to. Protocol minors may add optional fields. `Debug`\nleaves the pairing string out, as it carries the code.",
@@ -25290,6 +25657,22 @@
         "$ref": "#/$defs/MeshLinkResponse"
       }
     },
+    "rho/mesh/link/mint": {
+      "params": {
+        "$ref": "#/$defs/MeshLinkMintParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshLinkCodeResponse"
+      }
+    },
+    "rho/mesh/link_all": {
+      "params": {
+        "$ref": "#/$defs/MeshLinkAllParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshLinkAllResponse"
+      }
+    },
     "rho/mesh/link_code": {
       "params": {
         "$ref": "#/$defs/MeshLinkCodeParams"
@@ -25330,6 +25713,14 @@
         "$ref": "#/$defs/MeshPingResponse"
       }
     },
+    "rho/mesh/remove_everywhere": {
+      "params": {
+        "$ref": "#/$defs/MeshRemoveEverywhereParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshRemoveEverywhereResponse"
+      }
+    },
     "rho/mesh/rename": {
       "params": {
         "$ref": "#/$defs/MeshRenameParams"
@@ -25346,12 +25737,28 @@
         "$ref": "#/$defs/MeshUnlinkResponse"
       }
     },
+    "rho/mesh/unlink_peer": {
+      "params": {
+        "$ref": "#/$defs/MeshUnlinkPeerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshUnlinkedResponse"
+      }
+    },
     "rho/mesh/unlinked": {
       "params": {
         "$ref": "#/$defs/MeshUnlinkedParams"
       },
       "result": {
         "$ref": "#/$defs/MeshUnlinkedResponse"
+      }
+    },
+    "rho/mesh/vouch_link": {
+      "params": {
+        "$ref": "#/$defs/MeshVouchLinkParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MeshVouchLinkResponse"
       }
     },
     "rho/model/list": {

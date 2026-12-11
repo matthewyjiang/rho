@@ -122,9 +122,12 @@ impl Caller {
     /// request that came over a link, so the daemon never forwards one
     /// onto another link. Trusted as [`Self::bridge_device`] is: the bridge
     /// sets it, but any process of the same user could. It narrows what a
-    /// connection may do, but for one call it opens:
-    /// [`crate::methods::MESH_DEVICE_MINT`], which a daemon answers only
-    /// for a linked machine's connection, within its own vouch rules.
+    /// connection may do, but for the calls it opens:
+    /// [`crate::methods::MESH_DEVICE_MINT`],
+    /// [`crate::methods::MESH_VOUCH_LINK`] and
+    /// [`crate::methods::MESH_LINK_MINT`], which a daemon answers only for a
+    /// linked machine's connection, within its own vouch rules, and
+    /// [`crate::methods::MESH_UNLINK_PEER`], which only takes access away.
     pub fn bridge_peer(&self) -> Option<&DaemonIdentity> {
         match &self.bridged {
             Some(Bridged::Peer(peer)) => Some(peer),

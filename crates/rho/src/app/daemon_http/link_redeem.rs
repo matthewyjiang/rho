@@ -6,7 +6,8 @@
 //! same guards: a machine whose rho can't link with this one, as it names
 //! no [`rho_protocol::DaemonFeature::Mesh`], is refused (`426`) before its
 //! code is taken; the code dies on its first use, whatever follows; a code
-//! minted for a device is refused; the store work shares the redeems'
+//! minted for a device is refused, and so is one minted for another
+//! machine a linked machine vouched for; the store work shares the redeems'
 //! limit and drain; refusals are logged with the peer's address, never a
 //! secret. A machine already linked is refused (`409`): a daemon's id is
 //! no secret, so whoever holds a code must not take over another's link.
@@ -61,7 +62,7 @@ fn redeem_link(
     now: u64,
 ) -> Result<LinkResponse, LinkRefused> {
     redeemer_accounts
-        .update(|codes: &mut PairingCodeSet| Ok(codes.take_link(code, now)))
+        .update(|codes: &mut PairingCodeSet| Ok(codes.take_link(code, &machine.id, now)))
         .map_err(LinkRefused::Failed)?
         .map_err(LinkRefused::Code)?;
     // After the code, which dies whatever follows.

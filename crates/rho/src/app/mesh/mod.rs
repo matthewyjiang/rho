@@ -9,10 +9,10 @@
 //! what session control reaches other machines with (`reach.rs`), the
 //! sessions it started there among it (`children.rs`).
 //! How a turn of a session here tells a session there how it ended: the
-//! notices this machine owes each machine (`outbox.rs`), those it was told
-//! (`received.rs`), and the turns there its sessions still expect to hear
-//! of (`expected.rs`). Whether this machine accepts a device a linked
-//! machine vouches for (`vouch.rs`).
+//! notices and commands this machine owes each machine (`outbox.rs`), the
+//! notices it was told (`received.rs`), and the turns there its sessions
+//! still expect to hear of (`expected.rs`). Whether this machine accepts a
+//! device or a machine a linked machine vouches for (`vouch.rs`).
 
 pub(crate) mod addressed;
 pub(crate) mod children;
@@ -23,6 +23,7 @@ pub(super) mod grants;
 pub(super) mod identity;
 pub(super) mod link;
 pub(crate) mod outbox;
+pub(crate) mod peer_command;
 pub(super) mod power;
 pub(crate) mod reach;
 pub(crate) mod received;

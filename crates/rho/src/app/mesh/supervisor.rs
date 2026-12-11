@@ -29,8 +29,9 @@
 //!   ([`rho_protocol::methods::MESH_GRANT_REPORT`]), with whether it takes
 //!   the other's vouches for devices (`vouch.rs`), and again whenever
 //!   either changes, so the other side's copy keeps up, even with a change made
-//!   while the two were apart; and pushes the notices it owes the other's
-//!   sessions, in order ([`Outbox::drain`]).
+//!   while the two were apart; and pushes the commands it owes the other,
+//!   and the notices it owes the other's sessions, in order
+//!   ([`Outbox::drain`]).
 //! - A machine no longer linked, or whose bridge refuses this one's token
 //!   as it unlinked this machine, is owed no notices ([`Outbox::keep_only`]),
 //!   the highest of its notices taken here is forgotten
@@ -293,7 +294,7 @@ pub(crate) struct PeerLink {
     pub(crate) routes: Arc<SessionRoutes>,
 }
 
-fn unix_now() -> u64 {
+pub(super) fn unix_now() -> u64 {
     unix_ms() / 1000
 }
 
@@ -606,6 +607,11 @@ impl Links {
         let linked = owed_notices(&peers);
         self.0.received.keep_only(&linked);
         self.0.outbox.keep_only(linked);
+        let link_ids = links
+            .kept()
+            .map(|link| (link.peer.id.clone(), link.link_id()))
+            .collect();
+        self.0.outbox.drop_taken_back(&link_ids);
         drop(peers);
         for identity in gone {
             (self.0.gone)(identity, Unlinker::ThisMachine);

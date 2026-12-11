@@ -208,6 +208,71 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_ACCEPT_VOUCHED)
     }
+
+    /// Answers `rho/mesh/link_all`: links this machine with every machine
+    /// the linked machine the params name is linked with, as each allows,
+    /// asking that machine with `rho/mesh/vouch_link` and redeeming each
+    /// link code it hands back directly with its machine, and answers what
+    /// came of each.
+    fn link_all(
+        &self,
+        caller: Caller,
+        params: MeshLinkAllParams,
+    ) -> impl Future<Output = Result<MeshLinkAllResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_LINK_ALL)
+    }
+
+    /// Answers `rho/mesh/vouch_link`: asks each machine linked with this one
+    /// but the one that opened the caller's connection
+    /// ([`Caller::bridge_peer`]) for a link code for it, with
+    /// `rho/mesh/link/mint`, and answers what each said.
+    fn vouch_link(
+        &self,
+        caller: Caller,
+        params: MeshVouchLinkParams,
+    ) -> impl Future<Output = Result<MeshVouchLinkResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_VOUCH_LINK)
+    }
+
+    /// Answers `rho/mesh/link/mint`: mints a one-time link code for the
+    /// machine the linked machine that opened the caller's connection
+    /// vouches for, as this machine's rules for vouches allow, refusing
+    /// each other with [`ErrorCode::VouchRefused`]. Mints only here, never
+    /// on another machine.
+    fn link_mint(
+        &self,
+        caller: Caller,
+        params: MeshLinkMintParams,
+    ) -> impl Future<Output = Result<MeshLinkCodeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_LINK_MINT)
+    }
+
+    /// Answers `rho/mesh/remove_everywhere`: unlinks a machine here and has
+    /// every machine linked with this one unlink it too, with
+    /// `rho/mesh/unlink_peer`, once each is reached.
+    fn remove_everywhere(
+        &self,
+        caller: Caller,
+        params: MeshRemoveEverywhereParams,
+    ) -> impl Future<Output = Result<MeshRemoveEverywhereResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_REMOVE_EVERYWHERE)
+    }
+
+    /// Answers `rho/mesh/unlink_peer`: unlinks the machine the params name,
+    /// which the linked machine that opened the caller's connection removed
+    /// from every machine.
+    fn unlink_peer(
+        &self,
+        caller: Caller,
+        params: MeshUnlinkPeerParams,
+    ) -> impl Future<Output = Result<MeshUnlinkedResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_UNLINK_PEER)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -228,6 +293,11 @@ pub(crate) enum MeshCall {
     Notices(MeshNoticesParams),
     DeviceMint(MeshDeviceMintParams),
     AcceptVouched(MeshAcceptVouchedParams),
+    LinkAll(MeshLinkAllParams),
+    VouchLink(MeshVouchLinkParams),
+    LinkMint(MeshLinkMintParams),
+    RemoveEverywhere(MeshRemoveEverywhereParams),
+    UnlinkPeer(MeshUnlinkPeerParams),
 }
 
 impl MeshCall {
@@ -256,6 +326,13 @@ impl MeshCall {
             MESH_ACCEPT_VOUCHED => {
                 decode_params::<MeshAcceptVouched>(params).map(Self::AcceptVouched)
             }
+            MESH_LINK_ALL => decode_params::<MeshLinkAll>(params).map(Self::LinkAll),
+            MESH_VOUCH_LINK => decode_params::<MeshVouchLink>(params).map(Self::VouchLink),
+            MESH_LINK_MINT => decode_params::<MeshLinkMint>(params).map(Self::LinkMint),
+            MESH_REMOVE_EVERYWHERE => {
+                decode_params::<MeshRemoveEverywhere>(params).map(Self::RemoveEverywhere)
+            }
+            MESH_UNLINK_PEER => decode_params::<MeshUnlinkPeer>(params).map(Self::UnlinkPeer),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -302,6 +379,21 @@ impl MeshCall {
             }
             Self::AcceptVouched(params) => {
                 call.answer::<MeshAcceptVouched>(mesh.accept_vouched(caller, params).await)
+            }
+            Self::LinkAll(params) => {
+                call.answer::<MeshLinkAll>(mesh.link_all(caller, params).await)
+            }
+            Self::VouchLink(params) => {
+                call.answer::<MeshVouchLink>(mesh.vouch_link(caller, params).await)
+            }
+            Self::LinkMint(params) => {
+                call.answer::<MeshLinkMint>(mesh.link_mint(caller, params).await)
+            }
+            Self::RemoveEverywhere(params) => {
+                call.answer::<MeshRemoveEverywhere>(mesh.remove_everywhere(caller, params).await)
+            }
+            Self::UnlinkPeer(params) => {
+                call.answer::<MeshUnlinkPeer>(mesh.unlink_peer(caller, params).await)
             }
         }
     }

@@ -21,12 +21,17 @@
 //! the other side's word of its own, and the notices each owes the
 //! other's sessions (`rho/mesh/notices`, see `sessions::remote_notices`).
 //! Vouching for a device to a linked machine, and minting a code for one a
-//! linked machine vouches for, are in [`vouch`].
+//! linked machine vouches for, are in [`vouch`]; linking a new machine
+//! with every machine one is linked with, in [`join`]; removing a machine
+//! from every machine, in [`remove`].
 //! An unlink on either side, or a token the other side refuses, tells the
 //! sessions here that nothing more will be heard of theirs there.
 
+mod join;
 mod linked;
+mod remove;
 pub(super) mod vouch;
+mod vouching;
 
 use std::sync::{Arc, Weak};
 
@@ -34,11 +39,14 @@ use rho_protocol::{
     Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshAcceptVouchedParams,
     MeshAcceptVouchedResponse, MeshAwayParams, MeshAwayResponse, MeshDeviceMintParams,
     MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse, MeshGrantResponse,
-    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkCodeResponse,
-    MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse, MeshListenParams,
-    MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams, MeshPingResponse,
-    MeshRenameParams, MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkResponse,
-    MeshUnlinkedParams, MeshUnlinkedResponse, RpcError, SessionAddress, SessionId, VouchedPairing,
+    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkAllResponse,
+    MeshLinkCodeParams, MeshLinkCodeResponse, MeshLinkMintParams, MeshLinkParams, MeshLinkResponse,
+    MeshListParams, MeshListResponse, MeshListenParams, MeshListenResponse, MeshNoticesParams,
+    MeshNoticesResponse, MeshPingParams, MeshPingResponse, MeshRemoveEverywhereParams,
+    MeshRemoveEverywhereResponse, MeshRenameParams, MeshRenameResponse, MeshService,
+    MeshUnlinkParams, MeshUnlinkPeerParams, MeshUnlinkResponse, MeshUnlinkedParams,
+    MeshUnlinkedResponse, MeshVouchLinkParams, MeshVouchLinkResponse, RpcError, SessionAddress,
+    SessionId, VouchedPairing,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -66,7 +74,7 @@ use crate::{
             outbox::Outbox,
             reach::{HopCount, MeshReach, RemoteHops},
             received::Received,
-            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlinker},
+            store::{AlreadyLinked, LinkRecord, LinkSet, NotLinked, Unlink, Unlinker},
             supervisor::{Gone, Links, LoadLinks, Loaded},
             vouch as vouch_setting,
         },
@@ -92,6 +100,9 @@ struct ThisDaemon {
     sessions: Arc<Sessions>,
     /// The links it keeps up.
     links: Links,
+    /// What it owes each linked machine, the removals it has yet to take
+    /// among it.
+    outbox: Outbox,
 }
 
 impl Mesh {
@@ -137,7 +148,7 @@ impl Mesh {
             links: links.clone(),
             children,
             hops: Arc::new(SessionHops(Arc::downgrade(&sessions))),
-            outbox,
+            outbox: outbox.clone(),
             received,
             expected: ExpectedTurns::default(),
         }
@@ -148,6 +159,7 @@ impl Mesh {
                 machine: this_machine,
                 sessions,
                 links,
+                outbox,
             }),
         }
     }
@@ -155,6 +167,27 @@ impl Mesh {
     /// The links this daemon keeps up; none for a test's machine.
     pub(super) fn links(&self) -> Option<&Links> {
         self.this.as_ref().map(|this| &this.links)
+    }
+
+    /// The links this daemon keeps up, for a call that needs them.
+    fn kept_links(&self) -> Result<&Links, RpcError> {
+        self.links().ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                "this daemon keeps no links to other machines",
+            )
+        })
+    }
+
+    /// What this daemon owes its linked machines, for a call that adds to
+    /// it.
+    fn outbox(&self) -> Result<&Outbox, RpcError> {
+        self.this.as_ref().map(|this| &this.outbox).ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                "this daemon keeps nothing for linked machines",
+            )
+        })
     }
 
     /// `link` as `rho/mesh/list` lists it, with whether the two are
@@ -175,7 +208,7 @@ impl Mesh {
     }
 
     /// The linked machine whose connection `caller` is, for the calls only
-    /// it makes about its own link.
+    /// a linked machine makes.
     fn calling_machine<'a>(
         caller: &'a Caller,
         method: &str,
@@ -183,7 +216,7 @@ impl Mesh {
         caller.bridge_peer().ok_or_else(|| {
             RpcError::new(
                 ErrorCode::MachineNotLinked,
-                format!("only a linked machine's connection calls {method}, about its own link"),
+                format!("only a linked machine's own connection calls {method}"),
             )
         })
     }
@@ -220,6 +253,66 @@ impl Mesh {
             this.sessions.machine_gone(machine, by);
         }
     }
+
+    /// Unlinks `machine`, by name or daemon id, on this machine's behalf,
+    /// telling it first over the live link, which the unlink then closes:
+    /// a machine not told learns the next time it reaches this one, as its
+    /// token is refused. A link `keep` says to keep, as read and again as
+    /// the unlink is written, stays, untold.
+    async fn unlink_here(
+        &self,
+        machine: &str,
+        keep: impl Fn(&LinkRecord) -> bool + Clone + Send + 'static,
+    ) -> Result<UnlinkedHere, RpcError> {
+        let links = off_workers(load_links).await??;
+        if links.record(machine).is_some_and(keep.clone()) {
+            return Ok(UnlinkedHere {
+                outcome: Unlink::Kept,
+                unlinked_there: false,
+            });
+        }
+        let peer_identity = links
+            .find(machine)
+            .ok()
+            .map(|link| DaemonIdentity::new(link.peer.id.clone(), link.name.clone()));
+        let unlinked_there = match (&peer_identity, self.links()) {
+            (Some(peer), Some(links)) => links.tell_unlinked(&peer.id).await,
+            _ => false,
+        };
+        let unlinking = machine.to_owned();
+        let unlinked =
+            off_workers(move || update_links(|links| Ok(links.unlink_unless(&unlinking, keep))))
+                .await?;
+        if let (Some(identity), Ok(Unlink::Removed)) = (&peer_identity, &unlinked) {
+            self.machine_gone(identity, Unlinker::ThisMachine);
+        }
+        if let Some(links) = self.links() {
+            links.refresh();
+        }
+        match unlinked {
+            Ok(outcome) => Ok(UnlinkedHere {
+                outcome,
+                unlinked_there,
+            }),
+            Err(mut error) => {
+                if unlinked_there {
+                    error.message = format!(
+                        "{}; {machine} forgot this machine already, so unlink it here again",
+                        error.message
+                    );
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+/// What [`Mesh::unlink_here`] did.
+struct UnlinkedHere {
+    /// Whether the link was removed, kept as the caller said, or not there.
+    outcome: Unlink,
+    /// It heard over the live link, and forgot this machine too.
+    unlinked_there: bool,
 }
 
 impl MeshService for Mesh {
@@ -287,7 +380,8 @@ impl MeshService for Mesh {
         machines.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(MeshListResponse::new(this, machines)
             .with_url(url.map(|url| url.to_string()))
-            .with_vouch_accepted(vouches))
+            .with_vouch_accepted(vouches)
+            .with_removals(self.pending_removals()))
     }
 
     async fn unlink(
@@ -296,47 +390,29 @@ impl MeshService for Mesh {
         params: MeshUnlinkParams,
     ) -> Result<MeshUnlinkResponse, RpcError> {
         let machine = params.machine;
-        // Told first, over the live link, which the unlink then closes; a
-        // machine not told learns the next time it reaches this one, as its
-        // token is refused.
-        let peer_identity = off_workers(load_links)
-            .await??
-            .find(&machine)
-            .ok()
-            .map(|link| DaemonIdentity::new(link.peer.id.clone(), link.name.clone()));
-        let told = match (&peer_identity, self.links()) {
-            (Some(peer), Some(links)) => links.tell_unlinked(&peer.id).await,
-            _ => false,
+        let UnlinkedHere {
+            outcome,
+            unlinked_there,
+        } = log_failure(
+            &caller,
+            "unlink a machine",
+            self.unlink_here(&machine, |_| false).await,
+        )?;
+        // `|_| false` keeps no link.
+        let unlinked = match outcome {
+            Unlink::Removed => true,
+            Unlink::Kept | Unlink::NotLinked => false,
         };
-        let unlinking = machine.clone();
-        let unlinked =
-            off_workers(move || update_links(|links| Ok(links.unlink(&unlinking)))).await?;
-        if let (Some(identity), Ok(true)) = (&peer_identity, &unlinked) {
-            self.machine_gone(identity, Unlinker::ThisMachine);
-        }
-        if let Some(links) = self.links() {
-            links.refresh();
-        }
-        let unlinked = unlinked.map_err(|mut error| {
-            if told {
-                error.message = format!(
-                    "{}; {machine} forgot this machine already, so unlink it here again",
-                    error.message
-                );
-            }
-            error
-        });
-        let unlinked = log_failure(&caller, "unlink a machine", unlinked)?;
         tracing::info!(
             connection = ?caller.connection,
             client = ?caller.client.name,
             machine = %machine,
             unlinked,
-            told,
+            unlinked_there,
             "unlinked a machine"
         );
         Ok(if unlinked {
-            MeshUnlinkResponse::unlinked().with_unlinked_there(told)
+            MeshUnlinkResponse::unlinked().with_unlinked_there(unlinked_there)
         } else {
             MeshUnlinkResponse::was_not_linked()
         })
@@ -529,6 +605,46 @@ impl MeshService for Mesh {
         params: MeshAcceptVouchedParams,
     ) -> Result<MeshAcceptVouchedResponse, RpcError> {
         self.set_accept_vouched(caller, params).await
+    }
+
+    async fn link_all(
+        &self,
+        caller: Caller,
+        params: MeshLinkAllParams,
+    ) -> Result<MeshLinkAllResponse, RpcError> {
+        self.link_with_all(caller, params).await
+    }
+
+    async fn vouch_link(
+        &self,
+        caller: Caller,
+        params: MeshVouchLinkParams,
+    ) -> Result<MeshVouchLinkResponse, RpcError> {
+        self.vouch_for_link(caller, params).await
+    }
+
+    async fn link_mint(
+        &self,
+        caller: Caller,
+        params: MeshLinkMintParams,
+    ) -> Result<MeshLinkCodeResponse, RpcError> {
+        self.mint_vouched_link(caller, params).await
+    }
+
+    async fn remove_everywhere(
+        &self,
+        caller: Caller,
+        params: MeshRemoveEverywhereParams,
+    ) -> Result<MeshRemoveEverywhereResponse, RpcError> {
+        self.remove_from_all(caller, params).await
+    }
+
+    async fn unlink_peer(
+        &self,
+        caller: Caller,
+        params: MeshUnlinkPeerParams,
+    ) -> Result<MeshUnlinkedResponse, RpcError> {
+        self.unlink_for_peer(caller, params).await
     }
 }
 

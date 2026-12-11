@@ -256,6 +256,11 @@ pub struct MeshListResponse {
     /// ([`super::DaemonFeature::JoinOnce`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vouch_accepted: Option<bool>,
+    /// Each machine this one removed from every machine
+    /// ([`super::MESH_REMOVE_EVERYWHERE`]) that some linked machines have
+    /// yet to unlink. Absent when none waits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removals: Vec<super::PendingRemoval>,
 }
 
 impl MeshListResponse {
@@ -267,6 +272,7 @@ impl MeshListResponse {
             url: None,
             machines,
             vouch_accepted: None,
+            removals: Vec::new(),
         }
     }
 
@@ -281,6 +287,11 @@ impl MeshListResponse {
             vouch_accepted: Some(accepted),
             ..self
         }
+    }
+
+    /// The list, with the removals linked machines have yet to take.
+    pub fn with_removals(self, removals: Vec<super::PendingRemoval>) -> Self {
+        Self { removals, ..self }
     }
 }
 
