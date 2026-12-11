@@ -25,7 +25,7 @@ mod uses;
 
 pub(crate) use record::{RecordedTransport, Registration};
 pub(crate) use report::read;
-pub(crate) use uses::{forget, UseRecorder, UsedBy};
+pub(crate) use uses::{forget, last_client, UseRecorder, UsedBy};
 
 /// Records this process as server `id`, serving on `transport`, in `dir`,
 /// `<rho home>/mcp-serve`, until the registration drops. A server that

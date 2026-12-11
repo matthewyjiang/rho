@@ -205,7 +205,7 @@ On a private network address the server speaks plain HTTP, and says so on stderr
 
 ### Updates {#http-updates}
 
-When you update Rho, the HTTP server notices the new executable within a second, as the [daemon](/daemon#upgrading-in-place) does, and switches to it on the same address: on macOS and Linux as the same process, and on Windows as a new process with the same arguments, in the same console (see [the daemon's bridge](/daemon#over-http) for what that means in a terminal or under a service wrapper). First it stops taking new connections and lets the calls under way finish, waiting at most 90 seconds, then cuts the rest short. A host that connects meanwhile waits until the new version answers, except on Windows, where it is refused for that moment and calls again. The hosts' MCP sessions end with the switch, so each host starts a new one, as MCP hosts do for a session the server no longer knows. Watches carry over, and news that came during the switch is sent; a webhook POST under way at the moment of the switch may be sent twice, as after a crash. If calls still run after 90 seconds, or the new file is not rho, the server says so on stderr. Rolling back to an older version works the same way, except that the server closes its address while it switches and the older version opens it again, so a host that connects in that moment is refused and calls again; on Windows every switch works this way. A server started over stdio keeps running its version until its host starts it again. If you install with mise or Homebrew, the new version lands at a different path, and the server can't see it; restart the service.
+When you update Rho, the HTTP server notices the new executable within a second, as the [daemon](/daemon#upgrading-in-place) does, and switches to it on the same address: on macOS and Linux as the same process, and on Windows as a new process with the same arguments, in the same console (see [the daemon's bridge](/daemon#over-http) for what that means in a terminal or under a service wrapper). First it stops taking new connections and lets the calls under way finish, waiting at most 90 seconds, then cuts the rest short. A host that connects meanwhile waits until the new version answers, except on Windows, where it is refused for that moment and calls again. The hosts' MCP sessions end with the switch, so each host starts a new one, as MCP hosts do for a session the server no longer knows. A host that doesn't, and keeps calling without its session, fails every call with `400 Bad Request: Session ID is required`: reconnect it, which starts a new session. The server logs those requests ([Refused requests](#http-refusals)). Watches carry over, and news that came during the switch is sent; a webhook POST under way at the moment of the switch may be sent twice, as after a crash. If calls still run after 90 seconds, or the new file is not rho, the server says so on stderr. Rolling back to an older version works the same way, except that the server closes its address while it switches and the older version opens it again, so a host that connects in that moment is refused and calls again; on Windows every switch works this way. A server started over stdio keeps running its version until its host starts it again. If you install with mise or Homebrew, the new version lands at a different path, and the server can't see it; restart the service.
 
 The server sends every call through this machine's daemon, and the daemon [switches later](/daemon#upgrading-in-place): only once nothing runs on it. When you update from a Rho older than 3.18, calls fail until it has switched, with "the rho daemon predates this server". While it waits, `rho daemon status` shows `upgrade pending`. Calls work again by themselves once it switches. `rho daemon restart` switches it right away, but interrupts running turns. With mise or Homebrew, the daemon doesn't switch by itself, so restart it once your work is done.
 
@@ -246,6 +246,22 @@ rho mcp serve --http 127.0.0.1:8765 --allow-host mcp.example.com
 ```
 
 Requests with an `Origin` header get `403 Forbidden` unless `--allow-origin` names the origin, so a web page cannot drive the server. Non-browser MCP hosts send no `Origin`. Both flags can be repeated.
+
+### Refused requests {#http-refusals}
+
+The server says the requests it refuses on stderr, which a service's journal keeps (`journalctl --user -u rho-mcp`): a missing or unknown bearer token, a `Host` or `Origin` it doesn't allow, a request without a session ID, and a session ID it doesn't know. The line names the method, the path, the status and its reason, and, once the token is known, the token's name and the MCP client that used it last:
+
+```text
+rho mcp serve: refused POST /mcp: 400 Bad Request: Session ID is required (token grok, last used by mcp-remote 0.18.1)
+```
+
+It never names a token's secret, the session ID, or a request's body. A host that is stuck repeats the same refusal with every call, so the first of each token and status is said at once, and the rest within a minute are counted in one line as the minute ends; a count still open when the server stops or updates is lost:
+
+```text
+rho mcp serve: refused 49 more requests with 400 in the last 60 s (token grok)
+```
+
+A host that still sends its old session ID gets `404 Not Found: Session not found` instead. A JSON-RPC error, such as an unknown tool, is an answer the host reads, and is not said here, nor is the `GET` without a session ID that `mcp-remote` sends before it initializes.
 
 ### Registering by URL
 

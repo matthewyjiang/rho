@@ -11,7 +11,8 @@
 //! in [`act`]; a token driving a session a person opened is in [`reach`];
 //! webhook watches are in
 //! [`webhooks`]; a hub driving another machine's server is in [`remotes`];
-//! an HTTP server upgrading in place is in [`upgrade`].
+//! an HTTP server upgrading in place is in [`upgrade`]; the HTTP server
+//! saying the requests it refuses is in [`refusals`].
 
 use std::{path::PathBuf, process::Stdio};
 
@@ -45,6 +46,9 @@ mod native;
 
 #[path = "daemon_mcp_reach.rs"]
 mod reach;
+
+#[path = "daemon_mcp_refusals.rs"]
+mod refusals;
 
 #[path = "daemon_mcp_remotes.rs"]
 mod remotes;
