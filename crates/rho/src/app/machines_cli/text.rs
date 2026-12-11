@@ -208,7 +208,7 @@ fn pending(listing: &Listing, reader: &Reader) -> String {
         for id in &removal.pending_on {
             let line = match super::by_id(&listing.machines, id) {
                 Some(machine)
-                    if !reported_join_once(machine)
+                    if !super::reported_join_once(machine)
                         && matches!(machine.state, LinkState::Online { .. }) =>
                 {
                     format!(
@@ -234,14 +234,6 @@ fn pending(listing: &Listing, reader: &Reader) -> String {
 /// it runs Rho 3.19, and what a person does.
 fn needs_join_once(name: &str) -> String {
     format!("{name} needs Rho 3.19 to take it; update Rho there")
-}
-
-/// Whether `machine` said, once connected, that it vouches and joins once,
-/// as each rho of 3.19 or later does: its `vouch_accepted`, which is absent
-/// until it reports, so as much for an older rho as for a newer one that
-/// has not said yet. A connection only tells the two apart in time.
-pub(super) fn reported_join_once(machine: &LinkedMachine) -> bool {
-    machine.vouch_accepted.is_some()
 }
 
 /// One linked machine, as `rho machines show` prints it.

@@ -199,6 +199,14 @@ fn by_id<'a>(machines: &'a [LinkedMachine], id: &DaemonId) -> Option<&'a LinkedM
     machines.iter().find(|machine| machine.identity.id == *id)
 }
 
+/// Whether `machine` said, once connected, that it vouches and joins once,
+/// as each rho of 3.19 or later does: its `vouch_accepted`, which is absent
+/// until it reports, so as much for an older rho as for a newer one that
+/// has not said yet. A connection only tells the two apart in time.
+fn reported_join_once(machine: &LinkedMachine) -> bool {
+    machine.vouch_accepted.is_some()
+}
+
 /// The machine linked as `listed` says whose daemon id is `name`, or else
 /// that this machine calls `name`, as the daemon finds one; or why there
 /// is none.

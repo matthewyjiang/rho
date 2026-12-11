@@ -28,7 +28,8 @@ use rho_protocol::{
 };
 
 use super::{
-    by_id, could_not, could_not_say, link, machines, need, pair, qr, text, Clock, Reader, WAIT_POLL,
+    by_id, could_not, could_not_say, link, machines, need, pair, qr, reported_join_once, text,
+    Clock, Reader, WAIT_POLL,
 };
 
 /// The longest `link --all` waits for the machine it joins through to
@@ -100,11 +101,17 @@ pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::R
                 refused.push(name);
                 continue;
             };
-            // Asked again once online; in a state it won't leave alone,
-            // asked now, for this machine's daemon to say why not.
-            if !matches!(machine.state, LinkState::Online { .. }) && comes_online(&machine.state) {
-                still.push((id, name));
-                continue;
+            match &machine.state {
+                // Asked again once online.
+                LinkState::Connecting
+                | LinkState::Asleep { .. }
+                | LinkState::Unreachable { .. } => {
+                    still.push((id, name));
+                    continue;
+                }
+                // Online, asked now; in a state it won't leave alone, asked
+                // now too, for this machine's daemon to say why not.
+                _ => {}
             }
             match add(client, &device, &client_id, machine).await? {
                 Added::Handed => {}
@@ -165,7 +172,7 @@ async fn add(
             text::link_state(&state, name, &Clock::local())
         )),
         Some(VouchRefusal::NoAnswer) => Some(format!(
-            "{name} did not answer in time; asking it again once it is online"
+            "{name} did not answer in time; asking it again until it does"
         )),
         _ => None,
     };
@@ -313,7 +320,7 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
         let again = format!("run `rho machines link {name} --all`");
         let waited = started.elapsed() >= JOIN_WAIT;
         let why = match &machine.state {
-            LinkState::Online { .. } if text::reported_join_once(machine) || waited => {
+            LinkState::Online { .. } if reported_join_once(machine) || waited => {
                 return Ok(());
             }
             LinkState::Online { .. } => None,
@@ -326,7 +333,7 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
                 state()
             )),
             LinkState::Asleep { .. } => Some(format!(
-                "{name} is {}; once it is online, {again}",
+                "{name} is not online ({}); once it is, {again}",
                 state()
             )),
             LinkState::NeedsUpdate { version } => Some(format!(
