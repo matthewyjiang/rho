@@ -588,6 +588,20 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor takes a fingerprinted answer unchecked,
     /// so a client tells one that checks it by this name until then.
     AnswerFingerprints,
+    /// It takes [`super::SessionSteerQuery::idempotency_key`]: a steer sent
+    /// again with the key of an earlier steer on the session stages
+    /// nothing and answers with that steer's id. An earlier daemon ignores
+    /// the key and stages the steer again, so a client sends a steer again
+    /// on its own, as after a dropped connection, only to a daemon that
+    /// names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SteerRetries feature gate; every daemon takes a steer's idempotency key.
+    ///
+    /// A daemon of an earlier minor stages a steer sent again twice, so a
+    /// client tells one that takes the key by this name until then.
+    SteerRetries,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

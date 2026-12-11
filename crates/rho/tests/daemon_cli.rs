@@ -105,6 +105,11 @@ mod seen;
 #[path = "support/daemon_message_origins.rs"]
 mod message_origins;
 
+// Unix: the turn blocks in a shell command for the steers.
+#[cfg(unix)]
+#[path = "support/daemon_steer_retries.rs"]
+mod steer_retries;
+
 #[path = "support/git_repo.rs"]
 mod git_repo;
 
