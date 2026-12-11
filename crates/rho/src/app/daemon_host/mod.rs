@@ -463,7 +463,7 @@ impl Service for DaemonHost {
         &self,
         params: rho_protocol::RuntimeListParams,
     ) -> Result<rho_protocol::RuntimeListResponse, RpcError> {
-        runtimes::list(params, &self.sessions).await
+        runtimes::list(params, self.sessions.settings()).await
     }
 
     async fn list_providers(

@@ -254,3 +254,38 @@ async fn a_detached_worktree_run_outside_git_is_refused() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: `rho run --detach` on a runtime that does not take the config's
+// permission mode, here Devin under Auto, opens no session and exits as a
+// configuration error, exit 2, as the daemon's `PermissionModeUnsupported`
+// refusal is one.
+// Owner: rho run --detach CLI (process contract).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_detached_run_in_a_mode_its_runtime_refuses_is_a_configuration_error() {
+    let sandbox = Sandbox::new();
+    let environment = super::devin_sessions::fake_devin(&sandbox);
+    sandbox.set_permission_mode("auto");
+    let _client = sandbox.start_daemon("fixed").await;
+    let refused = sandbox
+        .rho("fixed")
+        .envs(environment.iter())
+        .args(["run", "--detach", "--agent", "devin", "hello"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        (
+            refused.status.code(),
+            String::from_utf8(refused.stderr)
+                .unwrap()
+                .trim_end()
+                .ends_with("(code -32085)"),
+        ),
+        (Some(2), true),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

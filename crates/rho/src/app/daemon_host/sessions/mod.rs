@@ -205,6 +205,7 @@ use reopen::FirstTurn;
 use reopen::ReopenLocks;
 use restart_notice::RestartNotices;
 use restart_resume::RestartResumes;
+pub(super) use runtime_modes::new_session_modes;
 use self_questions::OwnQuestions;
 use start::Entered;
 use t3_wake::{T3Wake, WakeDir};

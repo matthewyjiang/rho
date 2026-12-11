@@ -1481,7 +1481,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 "model_list".into(),
                 None,
                 false,
-                every_mode
+                Some(every_mode)
             ),
             (
                 AgentRuntime::ClaudeCli,
@@ -1492,11 +1492,11 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                     model: "default".to_owned(),
                 }),
                 false,
-                vec![
+                Some(vec![
                     PermissionMode::Plan,
                     PermissionMode::Supervised,
                     PermissionMode::Bypass
-                ],
+                ]),
             ),
             (
                 AgentRuntime::Antigravity,
@@ -1504,7 +1504,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 "unlisted".into(),
                 None,
                 false,
-                vec![PermissionMode::Plan, PermissionMode::Bypass],
+                Some(vec![PermissionMode::Plan, PermissionMode::Bypass]),
             ),
             (
                 AgentRuntime::Devin,
@@ -1512,7 +1512,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 "unlisted".into(),
                 None,
                 true,
-                vec![PermissionMode::Bypass],
+                Some(vec![PermissionMode::Bypass]),
             ),
         ]
     );

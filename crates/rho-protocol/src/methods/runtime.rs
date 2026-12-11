@@ -104,17 +104,20 @@ pub struct RuntimeInfo {
     /// daemon of an earlier minor.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preview: bool,
-    /// The permission modes a session a person opens on it takes, strictest
-    /// first, in the order [`super::PermissionModeChange`] ranks them: every
-    /// mode for rho's own loop, and for another runtime those its built-in
-    /// agent takes, as the daemon's config binds it outside any project. A
-    /// project's own agents or config may take fewer, and a
-    /// [`super::SESSION_NEW`] in a mode its runtime does not take is refused
-    /// with [`crate::ErrorCode::PermissionModeUnsupported`]. Empty when the
-    /// daemon cannot tell, as when its config does not load, and from a
-    /// daemon of an earlier minor.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub permission_modes: Vec<PermissionMode>,
+    /// The permission modes a session a person opens on it takes, with no
+    /// `parent` and no grant that limits it, strictest first, in the order
+    /// [`super::PermissionModeChange`] ranks them: every mode for rho's own
+    /// loop, and for another runtime those its built-in agent takes. A
+    /// session nobody attends, one another session starts or one opened
+    /// under such a grant, may take fewer: Claude Code's takes no
+    /// Supervised. A [`super::SESSION_NEW`] in a mode its runtime does not
+    /// take is refused with
+    /// [`crate::ErrorCode::PermissionModeUnsupported`]. Empty for a runtime
+    /// that takes none. Absent for a runtime the daemon cannot tell, as
+    /// when its config does not load, and from a daemon of an earlier
+    /// minor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_modes: Option<Vec<PermissionMode>>,
 }
 
 impl RuntimeInfo {
@@ -127,14 +130,14 @@ impl RuntimeInfo {
             models,
             options: None,
             preview: false,
-            permission_modes: Vec::new(),
+            permission_modes: None,
         }
     }
 
-    /// It, with the permission modes a person's session on it takes
-    /// ([`Self::permission_modes`]).
+    /// It, with the permission modes a person's session on it takes, when
+    /// the daemon can tell ([`Self::permission_modes`]).
     #[must_use]
-    pub fn with_permission_modes(self, permission_modes: Vec<PermissionMode>) -> Self {
+    pub fn with_permission_modes(self, permission_modes: Option<Vec<PermissionMode>>) -> Self {
         Self {
             permission_modes,
             ..self

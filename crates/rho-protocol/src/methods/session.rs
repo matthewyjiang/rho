@@ -306,7 +306,8 @@ pub struct SessionNewQuery {
     /// [`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it
     /// takes ([`super::RuntimeInfo::permission_modes`] lists them first),
     /// [`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier
-    /// minor, and one more permissive
+    /// minor, as is the config's mode when it names none, and one more
+    /// permissive
     /// than its grant allows ([`super::SessionGrant::max_permission_mode`],
     /// as a linked machine's grant caps it) is
     /// [`crate::ErrorCode::InvalidParams`]. A linked machine, which changes

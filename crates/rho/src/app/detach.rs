@@ -187,13 +187,14 @@ async fn start(
     let opened = client.request::<SessionNew>(&new).await.map_err(|error| {
         let message = format!("could not open a daemon session: {error}");
         match error.error_code() {
-            // An agent or setup the session cannot open with, or an
+            // An agent, mode or setup the session cannot open with, or an
             // environment or cwd the daemon refuses.
             Some(
                 ErrorCode::SessionOpenFailed
                 | ErrorCode::InvalidParams
                 | ErrorCode::AgentNotForSessions
-                | ErrorCode::ModelRequired,
+                | ErrorCode::ModelRequired
+                | ErrorCode::PermissionModeUnsupported,
             ) => AutomationExit::configuration(message),
             // As a turn that failed on its credentials exits.
             Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),

@@ -364,7 +364,7 @@ impl AcpTurns {
 
     /// The runtime the agent runs on.
     pub(super) fn runtime(&self) -> crate::agent::AgentRuntime {
-        self.agent.agent().definition().runtime.runtime()
+        self.agent.runtime()
     }
 
     /// The options the session shows: the agent's model, and its mode

@@ -16,16 +16,12 @@ use crate::{
 /// full cause only in the daemon's log, else `SessionOpenFailed`.
 pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
     if let Some(refused) = error.downcast_ref::<ModeUnsupported>() {
-        let data = rho_protocol::PermissionModeUnsupported::new(
-            refused.runtime.into(),
-            refused.mode.into(),
-            refused.available.iter().map(|&mode| mode.into()).collect(),
-        );
-        return RpcError::new(
-            ErrorCode::PermissionModeUnsupported,
+        return mode_unsupported(
+            refused.runtime,
+            refused.mode,
+            &refused.available,
             format!("could not open session: {refused}"),
-        )
-        .with_data(serde_json::to_value(data).expect("a mode refusal serializes"));
+        );
     }
     if let Some(required) = error.downcast_ref::<crate::config::ModelRequired>() {
         return RpcError::new(
@@ -81,7 +77,12 @@ pub(super) struct NotForSessions {
 /// its config's, which its runtime does not take: why, and the modes it
 /// takes, strictest first.
 #[derive(Debug, thiserror::Error)]
-#[error("{reason}; {} takes {}", runtime.display_name(), labels(available))]
+#[error(
+    "{} can't run {}; it takes {}: {reason}",
+    runtime.display_name(),
+    mode.label(),
+    labels(available)
+)]
 pub(super) struct ModeUnsupported {
     runtime: AgentRuntime,
     mode: PermissionMode,
@@ -92,19 +93,36 @@ pub(super) struct ModeUnsupported {
 impl ModeUnsupported {
     /// `agent` refusing to run in `mode`, as `refused` says.
     pub(super) fn of(agent: &ExternalAgent, mode: PermissionMode, refused: &anyhow::Error) -> Self {
-        let mut available = agent.permission_modes();
-        available.sort_by_key(|mode| mode.restrictiveness_rank());
         Self {
             runtime: agent.runtime(),
             mode,
-            available,
-            reason: format!("{refused:#}"),
+            available: PermissionMode::strictest_first(agent.permission_modes()),
+            reason: format!("{refused:#}").trim_end_matches('.').to_owned(),
         }
     }
 }
 
+/// The `PermissionModeUnsupported` error saying `message`, whose data names
+/// `runtime`, which does not take `mode`, and the modes it takes,
+/// `available`, strictest first: a new session's refusal, or a runtime
+/// switch's.
+pub(super) fn mode_unsupported(
+    runtime: AgentRuntime,
+    mode: PermissionMode,
+    available: &[PermissionMode],
+    message: String,
+) -> RpcError {
+    let data = rho_protocol::PermissionModeUnsupported::new(
+        runtime.into(),
+        mode.into(),
+        available.iter().map(|&mode| mode.into()).collect(),
+    );
+    RpcError::new(ErrorCode::PermissionModeUnsupported, message)
+        .with_data(serde_json::to_value(data).expect("a mode refusal serializes"))
+}
+
 /// `modes` as a person reads them, or "no mode".
-fn labels(modes: &[PermissionMode]) -> String {
+pub(super) fn labels(modes: &[PermissionMode]) -> String {
     match modes {
         [] => "no mode".to_owned(),
         modes => modes
