@@ -104,7 +104,7 @@ impl Machine {
         sessions: std::sync::Arc<super::sessions::Sessions>,
     ) -> Self {
         self.mesh = Mesh::of(this_machine, sessions);
-        self.devices.vouch_over(self.mesh.links().cloned());
+        self.devices.reach_mesh(self.mesh.reach());
         self
     }
 

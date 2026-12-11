@@ -23,13 +23,15 @@
 //! Vouching for a device to a linked machine, and minting a code for one a
 //! linked machine vouches for, are in [`vouch`]; linking a new machine
 //! with every machine one is linked with, in [`join`]; removing a machine
-//! from every machine, in [`remove`].
+//! from every machine, in [`remove`]; revoking a device everywhere, and on
+//! a linked machine's word, in [`revoke`].
 //! An unlink on either side, or a token the other side refuses, tells the
 //! sessions here that nothing more will be heard of theirs there.
 
 mod join;
 mod linked;
 mod remove;
+pub(super) mod revoke;
 pub(super) mod vouch;
 mod vouching;
 
@@ -38,15 +40,15 @@ use std::sync::{Arc, Weak};
 use rho_protocol::{
     Caller, DaemonIdentity, ErrorCode, LinkedMachine, ListenRefusal, MeshAcceptVouchedParams,
     MeshAcceptVouchedResponse, MeshAwayParams, MeshAwayResponse, MeshDeviceMintParams,
-    MeshGrantGetParams, MeshGrantReportParams, MeshGrantReportResponse, MeshGrantResponse,
-    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkAllParams, MeshLinkAllResponse,
-    MeshLinkCodeParams, MeshLinkCodeResponse, MeshLinkMintParams, MeshLinkParams, MeshLinkResponse,
-    MeshListParams, MeshListResponse, MeshListenParams, MeshListenResponse, MeshNoticesParams,
-    MeshNoticesResponse, MeshPingParams, MeshPingResponse, MeshRemoveEverywhereParams,
-    MeshRemoveEverywhereResponse, MeshRenameParams, MeshRenameResponse, MeshService,
-    MeshUnlinkParams, MeshUnlinkPeerParams, MeshUnlinkResponse, MeshUnlinkedParams,
-    MeshUnlinkedResponse, MeshVouchLinkParams, MeshVouchLinkResponse, RpcError, SessionAddress,
-    SessionId, VouchedPairing,
+    MeshDeviceRevokeParams, MeshDeviceRevokeResponse, MeshGrantGetParams, MeshGrantReportParams,
+    MeshGrantReportResponse, MeshGrantResponse, MeshGrantSetParams, MeshGrantUpdateParams,
+    MeshLinkAllParams, MeshLinkAllResponse, MeshLinkCodeParams, MeshLinkCodeResponse,
+    MeshLinkMintParams, MeshLinkParams, MeshLinkResponse, MeshListParams, MeshListResponse,
+    MeshListenParams, MeshListenResponse, MeshNoticesParams, MeshNoticesResponse, MeshPingParams,
+    MeshPingResponse, MeshRemoveEverywhereParams, MeshRemoveEverywhereResponse, MeshRenameParams,
+    MeshRenameResponse, MeshService, MeshUnlinkParams, MeshUnlinkPeerParams, MeshUnlinkResponse,
+    MeshUnlinkedParams, MeshUnlinkedResponse, MeshVouchLinkParams, MeshVouchLinkResponse, RpcError,
+    SessionAddress, SessionId, VouchedPairing,
 };
 use rho_providers::credentials::CredentialStore;
 
@@ -100,9 +102,17 @@ struct ThisDaemon {
     sessions: Arc<Sessions>,
     /// The links it keeps up.
     links: Links,
-    /// What it owes each linked machine, the removals it has yet to take
-    /// among it.
+    /// What it owes each linked machine: notices, and commands, such as
+    /// the removals and revokes it has yet to take there.
     outbox: Outbox,
+}
+
+/// What vouching for and revoking a device reach the linked machines
+/// with: the links this daemon keeps up, and the commands it owes them.
+#[derive(Clone)]
+pub(super) struct Reach {
+    pub(super) links: Links,
+    pub(super) outbox: Outbox,
 }
 
 impl Mesh {
@@ -190,6 +200,15 @@ impl Mesh {
         })
     }
 
+    /// What vouching for and revoking a device reach linked machines
+    /// with; none for a test's machine.
+    pub(super) fn reach(&self) -> Option<Reach> {
+        self.this.as_ref().map(|this| Reach {
+            links: this.links.clone(),
+            outbox: this.outbox.clone(),
+        })
+    }
+
     /// `link` as `rho/mesh/list` lists it, with whether the two are
     /// connected now.
     fn listed(&self, link: &LinkRecord) -> LinkedMachine {
@@ -207,8 +226,8 @@ impl Mesh {
         }
     }
 
-    /// The linked machine whose connection `caller` is, for the calls only
-    /// a linked machine makes.
+    /// The linked machine whose own connection `caller` is, for the calls
+    /// only a linked machine makes.
     fn calling_machine<'a>(
         caller: &'a Caller,
         method: &str,
@@ -645,6 +664,14 @@ impl MeshService for Mesh {
         params: MeshUnlinkPeerParams,
     ) -> Result<MeshUnlinkedResponse, RpcError> {
         self.unlink_for_peer(caller, params).await
+    }
+
+    async fn device_revoke(
+        &self,
+        caller: Caller,
+        params: MeshDeviceRevokeParams,
+    ) -> Result<MeshDeviceRevokeResponse, RpcError> {
+        self.revoke_for_peer(caller, params).await
     }
 }
 

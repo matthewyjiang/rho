@@ -6,7 +6,10 @@
 //! another machine. Presented for the other, it is refused, and dies all
 //! the same, so a link code never becomes a device's full-access token. A
 //! link code minted for a machine a linked machine vouched for
-//! (`rho/mesh/link/mint`) links only a machine of that daemon id.
+//! (`rho/mesh/link/mint`) links only a machine of that daemon id, and a
+//! device's code a linked machine vouched for says so, so it pairs only
+//! as long as its vouch is kept (`device_origins`), never as a device a
+//! person paired here.
 //!
 //! A code is 128 random bits, kept only as its SHA-256, good once and for
 //! [`PAIRING_CODE_TTL_SECS`]. Being that long, it needs no limit on
@@ -60,8 +63,25 @@ struct PairingCodeRecord {
     // the code, which only the machine vouched for was handed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     for_machine: Option<DaemonId>,
+    /// Whether a linked machine vouched for the device it pairs; a code
+    /// that was not saves none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    vouched: bool,
     /// Unix seconds; the code is good while the time is before it.
     expires_at: u64,
+}
+
+/// What a code is minted to pair, which its record keeps in the fields an
+/// earlier rho reads.
+enum Pairs {
+    /// A device a person pairs here, named as the name says, or as it
+    /// names itself.
+    Device(Option<String>),
+    /// A device a linked machine vouched for, which names itself.
+    VouchedDevice,
+    /// Another machine, to link with: only the one of the daemon id,
+    /// when a linked machine vouched for it.
+    Link(Option<DaemonId>),
 }
 
 /// What a code was minted for.
@@ -106,6 +126,16 @@ impl DeviceName {
     }
 }
 
+/// What a device's code, taken, pairs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TakenCode {
+    /// A device a person paired here, named as it says.
+    Direct(DeviceName),
+    /// A device a linked machine vouched for, which names itself: only
+    /// while its vouch is kept, as [`super::device_origins`] says.
+    Vouched,
+}
+
 /// A code just minted, shown once.
 #[derive(Debug)]
 pub(crate) struct MintedCode {
@@ -146,18 +176,19 @@ impl PairingCodeSet {
             DeviceName::Chosen(name) => Some(name),
             DeviceName::FromDevice => None,
         };
-        self.mint_for(CodeIntent::Device, name, /*for_machine*/ None, now)
+        self.mint_for(Pairs::Device(name), now)
+    }
+
+    /// Mints a code that pairs a device a linked machine vouched for,
+    /// which names itself, good as any device's is.
+    pub(crate) fn mint_vouched(&mut self, now: u64) -> anyhow::Result<MintedCode> {
+        self.mint_for(Pairs::VouchedDevice, now)
     }
 
     /// Mints a code that links another machine with this one, good as a
     /// device's is.
     pub(crate) fn mint_link(&mut self, now: u64) -> anyhow::Result<MintedCode> {
-        self.mint_for(
-            CodeIntent::Link,
-            /*name*/ None,
-            /*for_machine*/ None,
-            now,
-        )
+        self.mint_for(Pairs::Link(/*for_machine*/ None), now)
     }
 
     /// Mints a link code, as [`Self::mint_link`] does, that links only the
@@ -167,16 +198,15 @@ impl PairingCodeSet {
         machine: DaemonId,
         now: u64,
     ) -> anyhow::Result<MintedCode> {
-        self.mint_for(CodeIntent::Link, /*name*/ None, Some(machine), now)
+        self.mint_for(Pairs::Link(Some(machine)), now)
     }
 
-    fn mint_for(
-        &mut self,
-        intent: CodeIntent,
-        name: Option<String>,
-        for_machine: Option<DaemonId>,
-        now: u64,
-    ) -> anyhow::Result<MintedCode> {
+    fn mint_for(&mut self, pairs: Pairs, now: u64) -> anyhow::Result<MintedCode> {
+        let (intent, name, vouched, for_machine) = match pairs {
+            Pairs::Device(name) => (CodeIntent::Device, name, false, None),
+            Pairs::VouchedDevice => (CodeIntent::Device, None, true, None),
+            Pairs::Link(for_machine) => (CodeIntent::Link, None, false, for_machine),
+        };
         let pruned = self.prune(now);
         let code: PairingCode = format!(
             "{}{}",
@@ -191,6 +221,7 @@ impl PairingCodeSet {
             name,
             intent,
             for_machine,
+            vouched,
             expires_at,
         });
         Ok(MintedCode {
@@ -210,11 +241,16 @@ impl PairingCodeSet {
         &mut self,
         presented: &PairingCode,
         now: u64,
-    ) -> Result<DeviceName, CodeRefused> {
+    ) -> Result<TakenCode, CodeRefused> {
         let taken = self.take_for(CodeIntent::Device, presented, now)?;
-        Ok(taken
-            .name
-            .map_or(DeviceName::FromDevice, DeviceName::Chosen))
+        if taken.vouched {
+            return Ok(TakenCode::Vouched);
+        }
+        Ok(TakenCode::Direct(
+            taken
+                .name
+                .map_or(DeviceName::FromDevice, DeviceName::Chosen),
+        ))
     }
 
     /// Takes link code `presented`, which the machine of daemon id
@@ -254,6 +290,12 @@ impl PairingCodeSet {
             });
         }
         Ok(taken)
+    }
+
+    /// Removes the codes whose secret's hex SHA-256 is one of `sha256s`,
+    /// so none redeems.
+    pub(crate) fn forget(&mut self, sha256s: &[String]) {
+        self.codes.retain(|code| !sha256s.contains(&code.sha256));
     }
 
     /// Removes the codes expired at `now`; returns how many.

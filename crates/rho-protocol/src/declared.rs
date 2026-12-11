@@ -260,13 +260,14 @@ const NEEDS_ANSWER: &[&str] = &[
 
 /// The methods a linked machine's connection may call, in name order: session
 /// control, as the `sessions` tool makes it, what it reads, what keeps
-/// the link itself, vouched devices' and machines' codes, and the removal
-/// of a machine. No terminal, file, setting, secret, pairing of its own
-/// choosing or sync: a link lets another machine run and talk to sessions
-/// here, vouch for a device or a machine as this machine allows, and take
-/// a link away, nothing more. The calls that start or drive a session run
-/// through [`crate::LinkedService`], which holds each to the link's grant
-/// here; the mints are held to this machine's vouch rules
+/// the link itself, vouched devices' and machines' codes, the removal of a
+/// machine and a device's revoke. No terminal, file, setting, secret,
+/// pairing of its own choosing or sync: a link lets another machine run
+/// and talk to sessions here, vouch for a device or a machine as this
+/// machine allows, and take a link or a device away, nothing more. The
+/// calls that start or drive a session run through
+/// [`crate::LinkedService`], which holds each to the link's grant here;
+/// the mints are held to this machine's vouch rules
 /// ([`crate::MeshService::device_mint`], [`crate::MeshService::link_mint`]);
 /// the rest read, or take access away.
 const FOR_LINKED_MACHINES: &[&str] = &[
@@ -277,6 +278,9 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     // A device's code for a device the caller vouches for, which this
     // machine mints only as its own rules allow, to that caller alone.
     MESH_DEVICE_MINT,
+    // A device the caller revoked everywhere, which this machine revokes
+    // too: taking access away only narrows what any device may do.
+    MESH_DEVICE_REVOKE,
     // The rest of what two linked machines say over their live link.
     MESH_GRANT_REPORT,
     // A link code for a machine the caller vouches for, which this machine

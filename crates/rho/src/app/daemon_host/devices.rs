@@ -4,14 +4,17 @@
 //! of its own. Listing reads the tokens, and the machines linked with this
 //! one, and marks those connected now; revoking deletes a device's token,
 //! never a link. Vouching for a device to a linked machine asks that
-//! machine for a code over the link (`mesh::vouch`).
+//! machine for a code over the link (`mesh::vouch`), and revoking one
+//! everywhere owes each linked machine the revoke (`mesh::revoke`).
 //!
 //! Each acts on the credential store the bridge reads its tokens from, as
 //! the bridge recorded it ([`bridge_store`]), never the daemon's own, which
 //! may be another: a revoke there would answer `revoked` while the bridge
 //! still accepted the token. A push registration is kept beside its
-//! device's token. With no bridge's record, each is refused as
-//! [`ErrorCode::BridgeNotSetUp`] and changes nothing.
+//! device's token. With no running bridge's record, each is refused as
+//! [`ErrorCode::BridgeNotSetUp`] and changes nothing, save revoking a
+//! device everywhere, which acts on the store the last bridge to start
+//! read, so a stopped bridge holds no revoke back (`mesh::revoke`).
 //!
 //! Each call is logged with who made it, never with the code it mints, and
 //! a failure is logged with why, as a pairing that did not happen leaves
@@ -23,21 +26,20 @@ use super::{
     auth::off_workers,
     bridge_calls::{log_call, log_failure, mint_code, open_bridge_store},
     mcp_secrets::{open_store, store_error},
-    mesh::vouch,
+    mesh::{revoke, vouch, Reach},
 };
-use crate::app::{
-    daemon_http::{
-        device_pair::Minting,
-        devices::{self, Connected, PushRefused},
-        pairing_codes::DeviceName,
-    },
-    mesh::supervisor::Links,
+use crate::app::daemon_http::{
+    device_pair::Minting,
+    devices::{self, Connected, PushRefused},
+    pairing_codes::DeviceName,
 };
 use rho_protocol::{
     Caller, ConnectionId, DaemonId, DeviceListParams, DeviceListResponse, DevicePairParams,
     DevicePairResponse, DevicePushRegisterParams, DevicePushRegisterResponse,
     DevicePushReloadParams, DevicePushReloadResponse, DevicePushUnregisterParams,
-    DevicePushUnregisterResponse, DeviceRevokeParams, DeviceRevokeResponse, DeviceService,
+    DevicePushUnregisterResponse, DeviceRevokeEverywhereParams, DeviceRevokeEverywhereResponse,
+    DeviceRevokeParams, DeviceRevokeResponse, DeviceRevokesDismissParams,
+    DeviceRevokesDismissResponse, DeviceRevokesParams, DeviceRevokesResponse, DeviceService,
     DeviceVouchParams, ErrorCode, RpcError, VouchedPairing,
 };
 
@@ -48,9 +50,10 @@ pub(super) struct Devices {
     bridged: Mutex<HashMap<ConnectionId, Bridged>>,
     /// Push notifications, which `rho/device/push/reload` turns on and off.
     push: std::sync::Arc<crate::app::push::Push>,
-    /// The links `rho/device/vouch` asks linked machines over; none for a
-    /// test's machine, which links nothing.
-    links: Option<Links>,
+    /// What `rho/device/vouch` and revoking a device everywhere reach
+    /// linked machines with; none for a test's machine, which links
+    /// nothing.
+    mesh: Option<Reach>,
 }
 
 impl Devices {
@@ -61,7 +64,7 @@ impl Devices {
         Self {
             bridged: Mutex::default(),
             push,
-            links: None,
+            mesh: None,
         }
     }
 
@@ -70,9 +73,9 @@ impl Devices {
         self.push = push;
     }
 
-    /// Vouches for devices over `links`, the links the daemon keeps up.
-    pub(super) fn vouch_over(&mut self, links: Option<Links>) {
-        self.links = links;
+    /// Vouches for devices, and revokes them everywhere, through `mesh`.
+    pub(super) fn reach_mesh(&mut self, mesh: Option<Reach>) {
+        self.mesh = mesh;
     }
 
     /// The devices and linked machines with a connection open now.
@@ -297,7 +300,35 @@ impl DeviceService for Devices {
         caller: Caller,
         params: DeviceVouchParams,
     ) -> Result<VouchedPairing, RpcError> {
-        vouch::vouch(self.links.as_ref(), &caller, params).await
+        vouch::vouch(self.mesh.as_ref().map(|mesh| &mesh.links), &caller, params).await
+    }
+
+    async fn revoke_everywhere(
+        &self,
+        caller: Caller,
+        params: DeviceRevokeEverywhereParams,
+    ) -> Result<DeviceRevokeEverywhereResponse, RpcError> {
+        revoke::revoke_everywhere(self.mesh.as_ref(), &caller, params).await
+    }
+
+    async fn revokes(
+        &self,
+        caller: Caller,
+        _: DeviceRevokesParams,
+    ) -> Result<DeviceRevokesResponse, RpcError> {
+        log_failure(
+            &caller,
+            "list the revokes owed",
+            revoke::revokes(self.mesh.as_ref()),
+        )
+    }
+
+    async fn dismiss_revoke(
+        &self,
+        caller: Caller,
+        params: DeviceRevokesDismissParams,
+    ) -> Result<DeviceRevokesDismissResponse, RpcError> {
+        revoke::dismiss(self.mesh.as_ref(), &caller, params).await
     }
 }
 

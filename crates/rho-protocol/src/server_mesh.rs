@@ -273,6 +273,20 @@ pub trait MeshService: Send + Sync {
         let _ = (caller, params);
         unsupported(MESH_UNLINK_PEER)
     }
+
+    /// Answers `rho/mesh/device/revoke`: revokes every device of the client
+    /// the params name here, as the linked machine that opened the
+    /// caller's connection ([`Caller::bridge_peer`]) asks, whichever
+    /// machine that is: taking access away only narrows what a device may
+    /// do. Any other connection is refused.
+    fn device_revoke(
+        &self,
+        caller: Caller,
+        params: MeshDeviceRevokeParams,
+    ) -> impl Future<Output = Result<MeshDeviceRevokeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(MESH_DEVICE_REVOKE)
+    }
 }
 
 /// A `rho/mesh/*` call whose params decoded.
@@ -298,6 +312,7 @@ pub(crate) enum MeshCall {
     LinkMint(MeshLinkMintParams),
     RemoveEverywhere(MeshRemoveEverywhereParams),
     UnlinkPeer(MeshUnlinkPeerParams),
+    DeviceRevoke(MeshDeviceRevokeParams),
 }
 
 impl MeshCall {
@@ -333,6 +348,7 @@ impl MeshCall {
                 decode_params::<MeshRemoveEverywhere>(params).map(Self::RemoveEverywhere)
             }
             MESH_UNLINK_PEER => decode_params::<MeshUnlinkPeer>(params).map(Self::UnlinkPeer),
+            MESH_DEVICE_REVOKE => decode_params::<MeshDeviceRevoke>(params).map(Self::DeviceRevoke),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -394,6 +410,9 @@ impl MeshCall {
             }
             Self::UnlinkPeer(params) => {
                 call.answer::<MeshUnlinkPeer>(mesh.unlink_peer(caller, params).await)
+            }
+            Self::DeviceRevoke(params) => {
+                call.answer::<MeshDeviceRevoke>(mesh.device_revoke(caller, params).await)
             }
         }
     }

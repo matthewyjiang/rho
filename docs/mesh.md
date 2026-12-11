@@ -238,7 +238,24 @@ Each machine decides for itself, with **Accept devices vouched for by linked mac
 - **No chains.** workstation vouches only for a device a person paired with it directly, never for one vouched for to it, and mac never passes a vouch on. Only workstation's own link to mac can ask mac for a code. This keeps the ordinary path one hop; it doesn't fence in a device that already controls workstation, which could pair itself again there, as any device could.
 - **One person, once.** Someone still pairs the device with one machine, as a person, and vouching is a person's call there: an agent's session can't ask for it.
 
-Revoking a device still acts on one machine: revoke it on each machine it joined.
+## Revoking a device everywhere
+
+A device that joined several machines is revoked on all of them at once, from any one (`rho/device/revoke_everywhere`). The machine you ask revokes it at once, then asks each machine it's linked with to revoke it too, over their link. A machine that's online revokes it within moments; one that's asleep or unreachable revokes it as soon as the two are connected again, even after either restarts.
+
+Until each machine has, the machine you asked lists what's still pending, and why (`rho/device/revokes`). Nothing is dropped silently:
+
+- **Pending on mac (asleep since 01:12)**, or unreachable since a time: it waits for mac.
+- **Needs Rho 3.19 on mac**: mac's rho doesn't take a revoke from another machine. Update rho there, and it revokes the device once the two connect.
+- **mac refused it**, with why, as when its keyring is locked: mac is connected but couldn't revoke the device. It's sent again after a wait, up to a minute.
+- **mac was unlinked before it revoked Matt's iPhone; revoke it on mac directly.** Unlinking mac, on either side, means the revoke can never reach it, and mac may still let the device in. This stays until you dismiss it, after revoking the device on mac yourself.
+
+The revokes still owed are kept with the notices this machine owes its linked machines. Rho before 3.19 doesn't know them: downgrading this machine drops them as it next saves the notices, so revoke the device again after you upgrade, or on each machine directly.
+
+Any linked machine takes a revoke from any other, whichever paired or vouched for the device: taking access away only narrows what a device may do. A machine never passes a revoke on, so only the machines linked with the one you asked hear it; revoke it on any other from a machine it's linked with.
+
+The machines tell it's the same device by the **client id** its app sends when it pairs. A device whose app sends none, as an older app, can't be revoked everywhere: its row says so, and you revoke it on each machine by itself. A device's row also says where else it is, as far as this machine can tell: "also on mac" for the machine that vouched for it here, and for each machine this one vouched for it to. A machine you paired it with directly isn't known here, but a revoke everywhere reaches it anyway.
+
+Revoking on one machine only (`rho/device/revoke`) still works as before.
 
 ## Linking a new machine with all of them
 

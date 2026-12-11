@@ -62,7 +62,7 @@ pub(crate) fn pair(
 ) -> Result<Paired, PairRefused> {
     let minted = token_store::update_in(store, |codes: &mut PairingCodeSet| match &minting {
         Minting::Device(name) => codes.mint(name.clone(), now),
-        Minting::Vouched(_) => codes.mint(DeviceName::FromDevice, now),
+        Minting::Vouched(_) => codes.mint_vouched(now),
         Minting::Link(_) => codes.mint_link(now),
         Minting::VouchedLink { machine, .. } => codes.mint_link_for(machine.clone(), now),
     })

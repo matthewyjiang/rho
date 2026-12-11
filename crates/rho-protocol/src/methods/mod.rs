@@ -21,6 +21,9 @@
 //! | [`DEVICE_PUSH_UNREGISTER`] | [`DevicePushUnregisterParams`] | [`DevicePushUnregisterResponse`] |
 //! | [`DEVICE_PUSH_RELOAD`] | [`DevicePushReloadParams`] | [`DevicePushReloadResponse`] |
 //! | [`DEVICE_VOUCH`] | [`DeviceVouchParams`] | [`VouchedPairing`] |
+//! | [`DEVICE_REVOKE_EVERYWHERE`] | [`DeviceRevokeEverywhereParams`] | [`DeviceRevokeEverywhereResponse`] |
+//! | [`DEVICE_REVOKES`] | [`DeviceRevokesParams`] | [`DeviceRevokesResponse`] |
+//! | [`DEVICE_REVOKES_DISMISS`] | [`DeviceRevokesDismissParams`] | [`DeviceRevokesDismissResponse`] |
 //! | [`MESH_LINK_CODE`] | [`MeshLinkCodeParams`] | [`MeshLinkCodeResponse`] |
 //! | [`MESH_LINK`] | [`MeshLinkParams`] | [`MeshLinkResponse`] |
 //! | [`MESH_LIST`] | [`MeshListParams`] | [`MeshListResponse`] |
@@ -42,6 +45,7 @@
 //! | [`MESH_LINK_MINT`] | [`MeshLinkMintParams`] | [`MeshLinkCodeResponse`] |
 //! | [`MESH_REMOVE_EVERYWHERE`] | [`MeshRemoveEverywhereParams`] | [`MeshRemoveEverywhereResponse`] |
 //! | [`MESH_UNLINK_PEER`] | [`MeshUnlinkPeerParams`] | [`MeshUnlinkedResponse`] |
+//! | [`MESH_DEVICE_REVOKE`] | [`MeshDeviceRevokeParams`] | [`MeshDeviceRevokeResponse`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -185,6 +189,7 @@ mod daemon;
 mod daemon_update;
 mod device;
 mod device_join;
+mod device_revoke;
 mod entries;
 mod event;
 mod forge;
@@ -254,6 +259,7 @@ pub use daemon::*;
 pub use daemon_update::*;
 pub use device::*;
 pub use device_join::*;
+pub use device_revoke::*;
 pub use entries::*;
 pub use event::*;
 pub use forge::*;
@@ -617,6 +623,9 @@ protocol! {
         DevicePushUnregister = DEVICE_PUSH_UNREGISTER: DevicePushUnregisterParams => DevicePushUnregisterResponse,
         DevicePushReload = DEVICE_PUSH_RELOAD: DevicePushReloadParams => DevicePushReloadResponse,
         DeviceVouch = DEVICE_VOUCH: DeviceVouchParams => VouchedPairing,
+        DeviceRevokeEverywhere = DEVICE_REVOKE_EVERYWHERE: DeviceRevokeEverywhereParams => DeviceRevokeEverywhereResponse,
+        DeviceRevokes = DEVICE_REVOKES: DeviceRevokesParams => DeviceRevokesResponse,
+        DeviceRevokesDismiss = DEVICE_REVOKES_DISMISS: DeviceRevokesDismissParams => DeviceRevokesDismissResponse,
         MeshLinkCode = MESH_LINK_CODE: MeshLinkCodeParams => MeshLinkCodeResponse,
         MeshLink = MESH_LINK: MeshLinkParams => MeshLinkResponse,
         MeshList = MESH_LIST: MeshListParams => MeshListResponse,
@@ -638,6 +647,7 @@ protocol! {
         MeshLinkMint = MESH_LINK_MINT: MeshLinkMintParams => MeshLinkCodeResponse,
         MeshRemoveEverywhere = MESH_REMOVE_EVERYWHERE: MeshRemoveEverywhereParams => MeshRemoveEverywhereResponse,
         MeshUnlinkPeer = MESH_UNLINK_PEER: MeshUnlinkPeerParams => MeshUnlinkedResponse,
+        MeshDeviceRevoke = MESH_DEVICE_REVOKE: MeshDeviceRevokeParams => MeshDeviceRevokeResponse,
         // NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
