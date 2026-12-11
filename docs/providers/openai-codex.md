@@ -98,7 +98,7 @@ Supported GPT-5.6 and GPT-6 Codex models can use OpenAI's faster priority tier a
 
 ## Mid-turn steering (`gpt-6-astra`)
 
-Steering is not yet enabled on `gpt-6.2-*` or `gpt-6.3-*` models, including the default `gpt-6.3-astra`; their steering is applied at the turn boundary.
+Mid-turn steering is enabled only on `gpt-6-astra`. On other models, including the default `gpt-6.3-astra`, steering is applied at the turn boundary.
 
 On `gpt-6-astra` over the Codex websocket, steering entered during a model turn is forwarded as `response.steer`. The original response ends `incomplete` with reason `steered` (or completes if it finished first). The server then continues automatically with the steer prepended; Rho reuses that continuation instead of sending another `response.create`. Already-streamed text is not rewritten. If the original turn ended waiting for a client tool result, Rho replays a full next request so the server does not prepend an orphaned steer.
 
