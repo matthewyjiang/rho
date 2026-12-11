@@ -98,21 +98,16 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
     .await
 }
 
-/// Why `rho daemon bridge` refuses on an OS without systemd or launchd.
-pub(super) const NO_SERVICE_MANAGER: &str = "rho daemon bridge installs a systemd or launchd service, which this OS has neither of; run the bridge as a service by hand: https://matthewyjiang.github.io/rho/bridge#by-hand";
+/// Why `rho daemon bridge` refuses on an OS without systemd, launchd or
+/// Task Scheduler.
+pub(super) const NO_SERVICE_MANAGER: &str = "rho daemon bridge installs a systemd, launchd or Task Scheduler service, which this OS has none of; run the bridge as a service by hand: https://matthewyjiang.github.io/rho/bridge#by-hand";
 
 /// `rho daemon bridge`: sets this machine up for the bridge, or undoes it.
 pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::Result<()> {
-    #[cfg(unix)]
     match command {
         DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli).await,
         DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli).await,
         DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli),
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (command, cli);
-        anyhow::bail!("{NO_SERVICE_MANAGER}")
     }
 }
 

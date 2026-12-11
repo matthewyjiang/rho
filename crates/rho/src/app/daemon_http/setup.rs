@@ -28,6 +28,7 @@ use rho_protocol::{BridgeUrl, Pairing};
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
+    bridge_store,
     cli::NO_SERVICE_MANAGER,
     self_check::{self, Check, PROBE_TIMEOUT},
     server::{ws_url, RECHECK_INTERVAL},
@@ -181,6 +182,8 @@ fn this_manager() -> anyhow::Result<ServiceManager> {
         Ok(ServiceManager::Systemd)
     } else if cfg!(target_os = "macos") {
         Ok(ServiceManager::Launchd)
+    } else if cfg!(windows) {
+        Ok(ServiceManager::TaskScheduler)
     } else {
         anyhow::bail!("{NO_SERVICE_MANAGER}")
     }
@@ -218,10 +221,13 @@ fn installed_rho() -> anyhow::Result<PathBuf> {
 /// for setup and the daemon's for `rho/mesh/listen`, which the daemon's own
 /// lookups and the sessions of clients that send no environment look tools
 /// up on (rho-ui and rho-mobile send the machine's login environment), and
-/// which rho home and credential store it serves.
+/// which rho home and credential store it serves. A scheduled task runs
+/// with the user's own environment, `PATH` included, so on Windows it
+/// needs only the other two.
 fn service_environment() -> Vec<(String, String)> {
-    ["PATH", "RHO_HOME", "RHO_CREDENTIAL_STORE"]
-        .into_iter()
+    let path = (!cfg!(windows)).then_some("PATH");
+    path.into_iter()
+        .chain(["RHO_HOME", "RHO_CREDENTIAL_STORE"])
         .filter_map(|name| Some((name.to_owned(), std::env::var(name).ok()?)))
         .collect()
 }
@@ -261,7 +267,8 @@ pub(super) fn service_spec(plan: &Plan, config: Option<&Path>) -> anyhow::Result
 
 /// Whether the bridge keeps running after logout and starts at boot.
 pub(super) enum Linger {
-    /// It does, as it did, or its service manager, launchd, needs nothing.
+    /// It does, as it did, or its service manager needs nothing: launchd,
+    /// or Task Scheduler, whose task starts it at login, as the docs say.
     On,
     /// This call turned systemd linger on for the user.
     TurnedOn,
@@ -287,13 +294,17 @@ impl Linger {
 /// Has systemd keep `service` running after logout and start it at boot
 /// (linger), as it must to answer other machines and devices. Blocking.
 pub(super) fn keep_running_after_logout(service: &ServiceFiles) -> Linger {
-    if service.manager != ServiceManager::Systemd {
-        return Linger::On;
-    }
-    match crate::daemon::keep_user_services_running() {
-        Ok(true) => Linger::On,
-        Ok(false) => Linger::TurnedOn,
-        Err(error) => Linger::Off(error),
+    match service.manager {
+        ServiceManager::Launchd | ServiceManager::TaskScheduler => Linger::On,
+        #[cfg(unix)]
+        ServiceManager::Systemd => match crate::daemon::keep_user_services_running() {
+            Ok(true) => Linger::On,
+            Ok(false) => Linger::TurnedOn,
+            Err(error) => Linger::Off(error),
+        },
+        // Setup installs no systemd unit where systemd can't run.
+        #[cfg(not(unix))]
+        ServiceManager::Systemd => Linger::On,
     }
 }
 
@@ -491,15 +502,19 @@ pub(super) fn install(
                 .with_context(|| format!("could not start {}", service.unit))
                 .map_err(InstallFailed::NotStarted)
         }
-        Installed::BySetup(_) => true,
-        Installed::Absent => false,
+        Installed::BySetup(installed) => Some(installed),
+        Installed::Absent => None,
     };
-    if replaced {
+    if let Some(installed) = &replaced {
         // Not loaded, as after a reboot without linger, is no error.
         let _ = service.stop();
+        // One left running keeps the port, which the check below reports.
+        if let Err(error) = end_left_running(service, installed) {
+            tracing::warn!(error = %format!("{error:#}"), "could not end the bridge the old service ran");
+        }
     }
     if let Err(error) = std::net::TcpListener::bind(listen) {
-        if replaced {
+        if replaced.is_some() {
             let _ = service.start();
         }
         return Err(InstallFailed::PortTaken(listen, error));
@@ -508,6 +523,46 @@ pub(super) fn install(
         .install(text)
         .with_context(|| format!("could not install {}", service.definition.display()))
         .map_err(InstallFailed::NotStarted)
+}
+
+/// Ends the bridge that serves where `installed`, the definition setup
+/// wrote, has it listen, once its manager stopped the service, when that
+/// leaves it running: Task Scheduler ends only the process the task
+/// started, not a bridge that took over from it after an update or runs
+/// under its `cmd`. Elsewhere the manager's stop ended it.
+fn end_left_running(service: &ServiceFiles, installed: &str) -> anyhow::Result<()> {
+    if service.manager != ServiceManager::TaskScheduler {
+        return Ok(());
+    }
+    let Some(PairWith { listen, .. }) = PairWith::read(installed)? else {
+        return Ok(());
+    };
+    let rho_home = crate::daemon::DaemonPaths::of_this_process()?.home;
+    match bridge_store::running_on(&rho_home)?.and_then(|running| running.serving(listen)) {
+        Some(pid) => end_bridge(pid),
+        None => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+fn end_bridge(pid: u32) -> anyhow::Result<()> {
+    crate::daemon::end_bridge(pid).with_context(|| format!("could not end the bridge (pid {pid})"))
+}
+
+#[cfg(not(windows))]
+fn end_bridge(_pid: u32) -> anyhow::Result<()> {
+    anyhow::bail!("Task Scheduler runs only on Windows")
+}
+
+/// Stops `service`, saved for `rho uninstall` to remove, and the bridge
+/// its manager's stop leaves running ([`end_left_running`]).
+pub(crate) fn stop_for_uninstall(service: &ServiceFiles) -> anyhow::Result<()> {
+    let installed = Installed::of(service)?;
+    service.stop()?;
+    match installed {
+        Installed::BySetup(installed) => end_left_running(service, &installed),
+        Installed::Absent | Installed::ByHand => Ok(()),
+    }
 }
 
 /// `rho daemon bridge remove`: stops and deletes the bridge's service and
@@ -521,14 +576,17 @@ pub(crate) fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
                 "left {}: it was saved by hand, not by setup",
                 service.definition.display()
             );
-            false
+            None
         }
-        Installed::BySetup(_) => true,
-        Installed::Absent => false,
+        Installed::BySetup(installed) => Some(installed),
+        Installed::Absent => None,
     };
-    if installed {
+    if let Some(installed) = &installed {
         if let Err(error) = service.stop() {
             eprintln!("could not stop {}: {error}", service.unit);
+        }
+        if let Err(error) = end_left_running(&service, installed) {
+            eprintln!("{error:#}; stop it yourself");
         }
         service.delete()?;
         if let Err(error) = service.forget() {
@@ -551,7 +609,7 @@ pub(crate) fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     if revoked {
         println!("revoked daemon token {token:?}");
     }
-    if !installed && !revoked {
+    if installed.is_none() && !revoked {
         println!("no bridge service or daemon token {token:?} to remove");
     }
     // Other devices' tokens are left: a bridge run by hand may use them.

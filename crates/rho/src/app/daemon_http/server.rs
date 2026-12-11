@@ -347,10 +347,28 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
     }
 }
 
+/// The pid of a bridge on this rho home that runs, said it listens on
+/// `address`, and reads its tokens from `backend`, as this one would: the
+/// bridge this one would be. One on another store is not, and this one
+/// fails, as it would to record itself beside it.
+fn serving_already(
+    address: SocketAddr,
+    backend: rho_providers::credentials::CredentialStoreBackend,
+) -> anyhow::Result<Option<u32>> {
+    let state_dir = crate::daemon::DaemonPaths::of_this_process()
+        .context("could not find the rho home's daemon state")?
+        .state_dir;
+    Ok(bridge_store::recorded(&state_dir)?
+        .filter(|recorded| recorded.backend == backend)
+        .and_then(|recorded| recorded.listening_on(address)))
+}
+
 /// Binds `options.address` (or adopts `options.inherited_listener`) and serves
 /// `rho-protocol` over WebSocket (`GET /ws`), and pairing codes' redeems
 /// (`POST /pair`), until `shutdown` resolves or the
-/// executable is replaced and upgraded in place.
+/// executable is replaced and upgraded in place. Returns at once, as
+/// success, when a bridge on this rho home that reads the same credential
+/// store already serves there.
 pub(crate) async fn serve_http(
     options: HttpOptions,
     environment: ClientEnvironment,
@@ -378,9 +396,25 @@ pub(crate) async fn serve_http(
         .collect::<anyhow::Result<Vec<_>>>()?;
     let listener = match options.inherited_listener {
         Some(socket) => adopted_listener(socket, options.address)?,
-        None => TcpListener::bind(options.address)
-            .await
-            .with_context(|| format!("could not listen on {}", options.address))?,
+        None => match TcpListener::bind(options.address).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                // As the bridge's scheduled task starts one every minute
+                // that its last one stopped, or a person starts a second.
+                if error.kind() == std::io::ErrorKind::AddrInUse {
+                    if let Some(pid) = serving_already(options.address, options.recording.backend)?
+                    {
+                        eprintln!(
+                            "rho daemon serve: a bridge on this rho home (pid {pid}) already serves {}; exiting",
+                            options.address
+                        );
+                        return Ok(());
+                    }
+                }
+                return Err(error)
+                    .with_context(|| format!("could not listen on {}", options.address));
+            }
+        },
     };
     let local = listener.local_addr()?;
     let state_dir = crate::daemon::DaemonPaths::of_this_process()

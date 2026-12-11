@@ -91,6 +91,12 @@ impl CurrentUser {
     }
 }
 
+/// The SID of the user this process runs as, in its string form, as a
+/// scheduled task names the user it runs as.
+pub(crate) fn current_user_sid() -> io::Result<String> {
+    CurrentUser::query()?.sid_string()
+}
+
 /// A security descriptor that makes a pipe the current user's alone: owned
 /// by that user, with full access for that user and none for anyone else.
 pub(super) struct OwnerOnly {

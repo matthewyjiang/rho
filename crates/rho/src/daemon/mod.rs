@@ -59,6 +59,9 @@ pub(crate) use platform::Stream as RawStream;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]
 pub(crate) use platform::wait_for_exit;
+// For the bridge's scheduled task (`app::daemon_http::setup`).
+#[cfg(windows)]
+pub(crate) use platform::{current_user_sid, end_bridge};
 // Named outside this module only by the Unix tests of what `rho doctor`
 // reports.
 #[cfg(all(test, unix))]
@@ -74,12 +77,13 @@ pub(crate) use server::{bind, rebind, take_handoff, Served};
 // Lingering, for `rho daemon bridge setup`, which installs a service.
 #[cfg(unix)]
 pub(crate) use platform::keep_user_services_running;
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) use service::xml_unescape;
 pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager};
 #[cfg(test)]
 pub(crate) use service::{
-    DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_SYSTEMD_UNIT, LAUNCHD_LABEL, SYSTEMD_UNIT,
+    DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_SYSTEMD_UNIT, DAEMON_HTTP_TASK, LAUNCHD_LABEL,
+    SYSTEMD_UNIT,
 };
 pub(crate) use shutdown::{Ending, Shutdown};
 pub(crate) use spawn::{

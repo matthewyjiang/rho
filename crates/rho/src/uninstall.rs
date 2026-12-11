@@ -2,7 +2,10 @@
 //! The running daemon is stopped, and a saved `rho mcp serve --http` service
 //! is stopped and its files removed, before anything they run from goes.
 
-use crate::app::daemon_install::{self, RunningDaemon};
+use crate::app::{
+    daemon_install::{self, RunningDaemon},
+    stop_for_uninstall,
+};
 use crate::daemon::{find_services, ServiceFiles, ServiceManager};
 use crate::installation::{ManagedInstallation, ScoopInstallScope};
 use anyhow::{bail, Context, Result};
@@ -79,15 +82,16 @@ pub(crate) async fn run(purge: bool, dry_run: bool) -> Result<()> {
     })
 }
 
-/// Stops each saved service through its manager, then deletes its files. A
-/// manager that could not be asked does not keep the files: the note says
-/// what may still run.
+/// Stops each saved service through its manager, and a bridge its
+/// scheduled task leaves running, then deletes its files. A manager that
+/// could not be asked does not keep the files: the note says what may
+/// still run.
 fn remove_services(services: &[ServiceFiles], output: &mut impl Write) -> Result<()> {
     for service in services {
-        if let Err(error) = service.stop() {
+        if let Err(error) = stop_for_uninstall(service) {
             writeln!(
                 output,
-                "note: could not stop the service {:?} ({error}); stop it yourself if it still runs",
+                "note: could not stop the service {:?} ({error:#}); stop it yourself if it still runs",
                 service.definition
             )?;
         }
@@ -196,6 +200,7 @@ fn review(
         let manager = match service.manager {
             ServiceManager::Systemd => "systemd user unit",
             ServiceManager::Launchd => "launchd agent",
+            ServiceManager::TaskScheduler => "scheduled task's definition",
         };
         for link in &service.enabled_by {
             writeln!(output, "  {link:?} (link that enables the {manager})")?;

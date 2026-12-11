@@ -36,7 +36,17 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
             let target = format!("{}/{unit}", launchd_domain());
             bootout(&target, &|args| run_manager_command("launchctl", args))
         }
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
     }
+}
+
+/// Why a scheduled task's definition, brought from a Windows machine, has
+/// nothing here to run it.
+fn no_task_scheduler() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Task Scheduler runs only on Windows",
+    )
 }
 
 /// Has launchd stop and unload the agent `target` (`<domain>/<label>`),
@@ -93,6 +103,7 @@ pub(in crate::daemon) fn reload_services(manager: ServiceManager) -> io::Result<
         ServiceManager::Systemd => run_manager_command("systemctl", &["--user", "daemon-reload"]),
         // launchd reads an agent's file as `start_service` loads it.
         ServiceManager::Launchd => Ok(()),
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
     }
 }
 
@@ -122,6 +133,7 @@ pub(in crate::daemon) fn start_service(
             })?;
             run_manager_command("launchctl", &["bootstrap", &launchd_domain(), definition])
         }
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
     }
 }
 

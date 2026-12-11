@@ -92,7 +92,7 @@ pub(crate) fn pair(
 }
 
 /// Where clients reach the bridge setup installed, as it recorded it.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     use super::{setup, setup_service::Installed, setup_service::NoPairWith};
 
@@ -111,7 +111,7 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
 /// Where clients reach the bridge a person started by hand, as it
 /// recorded itself ([`super::by_hand::reachable`]), on an OS where setup
 /// has no service manager to install one into.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
     use super::by_hand;
 
@@ -120,7 +120,7 @@ pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
         .home;
     let listen = by_hand::reachable(&rho_home)
         .map_err(PairRefused::Failed)?
-        .ok_or_else(|| PairRefused::NoBridge(by_hand::guidance("this machine")))?;
+        .ok_or_else(|| PairRefused::NoBridge(by_hand::guidance(&machine_name())))?;
     super::server::ws_url(listen).map_err(PairRefused::Failed)
 }
 

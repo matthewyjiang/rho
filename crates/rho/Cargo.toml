@@ -183,7 +183,12 @@ pretty_assertions = "1"
 hyper = { version = "1", features = ["http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "http2"] }
 termwiz = "0.23.3"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 rho-tui-pty = { path = "../rho-tui-pty" }
 tokio = { version = "1", features = ["full", "test-util"] }
 

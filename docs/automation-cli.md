@@ -426,11 +426,13 @@ data purge fails, the executable remains available to retry.
 Uninstall also stops this Rho home's running [daemon](/daemon), which
 interrupts any turns in progress. It also stops and disables any saved services for
 [`rho mcp serve --http` or `rho daemon serve --http`](/daemon#running-as-a-service), then deletes their files
-(`rho-mcp.service`, `rho-daemon-http.service`, `dev.rho.mcp.plist`, or
-`dev.rho.daemon-http.plist`). Both steps run after you confirm and
+(`rho-mcp.service`, `rho-daemon-http.service`, `dev.rho.mcp.plist`,
+`dev.rho.daemon-http.plist`, or on Windows the scheduled task
+`\rho\rho-daemon-http` and its `rho-daemon-http.xml`, whose bridge it ends
+too). Both steps run after you confirm and
 before anything else is removed, also for package-managed installs. The preview
-lists them. If Rho can't reach systemd or launchd, it still deletes the files
-and tells you to stop the service yourself.
+lists them. If Rho can't reach systemd, launchd or Task Scheduler, it still
+deletes the files and tells you to stop the service yourself.
 
 OS keyring entries, environment credentials, shell/PATH edits, shared `~/.agents`,
 project files, and data outside `~/.rho` remain untouched. This includes a custom

@@ -17,7 +17,7 @@
 //! the answer carries a note saying so, and the bridge still listens for
 //! the machines that can.
 //!
-//! Where setup has no service manager, as on Windows, nothing is set up:
+//! Where setup has no service manager, as on the BSDs, nothing is set up:
 //! a bridge a person started counts, as its record says where it listens.
 
 use rho_protocol::{BridgeUrl, ListenRefusal, MeshListenResponse};
@@ -26,7 +26,7 @@ use super::self_check::Serving;
 
 /// Has this machine's bridge listen, as the module says, with a note
 /// when the macOS firewall keeps other machines from it.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
     let listening = with_service_manager::listen().await?;
     #[cfg(target_os = "macos")]
@@ -79,13 +79,14 @@ impl From<anyhow::Error> for ListenFailed {
     }
 }
 
-/// `rho daemon bridge setup` runs only with systemd or launchd, so here a
+/// `rho daemon bridge setup` runs only with systemd, launchd or Task
+/// Scheduler, so here a
 /// bridge listens only if a person started one (`docs/bridge.md`, By
 /// hand): one that recorded an address off loopback, and serves there as
 /// [`super::self_check::check`] tells, counts, as one setup installed
 /// does. Without one, it refuses as [`ListenRefusal::Unsupported`], whose
 /// message says what to run.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
     use super::{
         by_hand,
@@ -111,7 +112,7 @@ pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod with_service_manager {
     use std::{net::SocketAddr, path::Path};
 

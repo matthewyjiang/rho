@@ -2,7 +2,8 @@
 //! `rho mcp serve --http` and `rho daemon serve --http`, the processes that
 //! need a service: the daemon itself has no unit of its own, and no install
 //! method writes one. `rho doctor` reports them and `rho uninstall` removes
-//! them (#1666).
+//! them (#1666). On Windows the file is the task definition
+//! `rho daemon bridge setup` registers the bridge's scheduled task from.
 //!
 //! Finding them reads files only, so it also answers where no user service
 //! manager can be asked, as in an SSH login without a session bus. Each is
@@ -23,11 +24,15 @@ pub(crate) const DAEMON_HTTP_SYSTEMD_UNIT: &str = "rho-daemon-http.service";
 pub(crate) const LAUNCHD_LABEL: &str = "dev.rho.mcp";
 /// The launchd label of `rho daemon serve --http` on macOS.
 pub(crate) const DAEMON_HTTP_LAUNCHD_LABEL: &str = "dev.rho.daemon-http";
+/// The name of the scheduled task of `rho daemon serve --http` on Windows,
+/// in Task Scheduler's `\rho\` folder.
+pub(crate) const DAEMON_HTTP_TASK: &str = "rho-daemon-http";
 
 const SYSTEMD_UNITS: [&str; 2] = [SYSTEMD_UNIT, DAEMON_HTTP_SYSTEMD_UNIT];
 const LAUNCHD_LABELS: [&str; 2] = [LAUNCHD_LABEL, DAEMON_HTTP_LAUNCHD_LABEL];
 
-/// Escapes `value` for a launchd property list's `<string>` or `<key>`.
+/// Escapes `value` for XML text: a launchd property list's `<string>` or
+/// `<key>`, or a task definition's.
 pub(crate) fn xml_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for c in value.chars() {
@@ -44,7 +49,7 @@ pub(crate) fn xml_escape(value: &str) -> String {
 }
 
 /// Undoes [`xml_escape`], `&amp;` last so it makes no new escapes.
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn xml_unescape(value: &str) -> String {
     value
         .replace("&lt;", "<")
@@ -59,32 +64,41 @@ pub(crate) fn xml_unescape(value: &str) -> String {
 pub(crate) enum ServiceManager {
     Systemd,
     Launchd,
+    /// Windows' Task Scheduler, which runs a task this user registered
+    /// from its definition file, as a logon task of their own.
+    TaskScheduler,
 }
 
 /// One saved service, under the name the docs give it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ServiceFiles {
     pub(crate) manager: ServiceManager,
-    /// Unit name (`rho-mcp.service`, `rho-daemon-http.service`) or launchd
-    /// label (`dev.rho.mcp`, `dev.rho.daemon-http`).
+    /// Unit name (`rho-mcp.service`, `rho-daemon-http.service`), launchd
+    /// label (`dev.rho.mcp`, `dev.rho.daemon-http`), or task name
+    /// (`rho-daemon-http`).
     pub(crate) unit: &'static str,
-    /// The unit or the agent's property list.
+    /// The unit, the agent's property list, or the task's definition.
     pub(crate) definition: PathBuf,
     /// The links that make a target start the unit, which
-    /// `systemctl --user enable` creates. launchd has none.
+    /// `systemctl --user enable` creates. launchd and Task Scheduler have
+    /// none.
     pub(crate) enabled_by: Vec<PathBuf>,
 }
 
-/// The services saved in `home`, systemd units before launchd agents.
+/// The services saved in `home`, systemd units, then launchd agents, then
+/// scheduled tasks.
 /// `xdg_config_home` is `XDG_CONFIG_HOME`; a relative value is invalid there
 /// and is ignored.
 pub(crate) fn find_services(home: &Path, xdg_config_home: Option<PathBuf>) -> Vec<ServiceFiles> {
     let xdg_config_home = xdg_config_home.as_deref();
     let systemd = SYSTEMD_UNITS.map(|unit| (ServiceManager::Systemd, unit));
     let launchd = LAUNCHD_LABELS.map(|label| (ServiceManager::Launchd, label));
+    // `rho mcp serve --http` has no task: the docs save none for it.
+    let task = (ServiceManager::TaskScheduler, DAEMON_HTTP_TASK);
     systemd
         .into_iter()
         .chain(launchd)
+        .chain([task])
         .map(|(manager, unit)| ServiceFiles::locate(manager, unit, home, xdg_config_home))
         .filter(|service| service.definition.exists())
         .collect()
@@ -134,6 +148,13 @@ impl ServiceFiles {
                     .join(format!("{unit}.plist")),
                 Vec::new(),
             ),
+            ServiceManager::TaskScheduler => (
+                home.join("AppData")
+                    .join("Local")
+                    .join("rho")
+                    .join(format!("{unit}.xml")),
+                Vec::new(),
+            ),
         };
         Self {
             manager,
@@ -145,7 +166,6 @@ impl ServiceFiles {
 
     /// The service of `rho daemon serve --http` under `manager`, saved or
     /// not, as `rho daemon bridge setup` installs it.
-    #[cfg(unix)]
     pub(crate) fn daemon_http(
         manager: ServiceManager,
         home: &Path,
@@ -154,25 +174,40 @@ impl ServiceFiles {
         let unit = match manager {
             ServiceManager::Systemd => DAEMON_HTTP_SYSTEMD_UNIT,
             ServiceManager::Launchd => DAEMON_HTTP_LAUNCHD_LABEL,
+            ServiceManager::TaskScheduler => DAEMON_HTTP_TASK,
         };
         Self::locate(manager, unit, home, xdg_config_home)
     }
 
+    /// The saved definition's text; `NotFound` when none is saved.
+    pub(crate) fn read(&self) -> io::Result<String> {
+        let bytes = fs::read(&self.definition)?;
+        match self.manager {
+            ServiceManager::Systemd | ServiceManager::Launchd => String::from_utf8(bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            ServiceManager::TaskScheduler => utf16_text(&bytes),
+        }
+    }
+
     /// Writes `text` as the service's definition and has its manager start
     /// it now and at every login. Stop an earlier definition first.
-    #[cfg(unix)]
     pub(crate) fn install(&self, text: &str) -> io::Result<()> {
         if let Some(dir) = self.definition.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(&self.definition, text)?;
+        let bytes = match self.manager {
+            ServiceManager::Systemd | ServiceManager::Launchd => text.as_bytes().to_vec(),
+            // What `schtasks /create /xml` reads, as its own `/query /xml`
+            // writes it.
+            ServiceManager::TaskScheduler => utf16_bytes(text),
+        };
+        fs::write(&self.definition, bytes)?;
         self.start()
     }
 
     /// Has the manager read the saved service's definition again, in case
     /// an earlier write was never loaded, and start it, now and at every
     /// login, unless it runs already.
-    #[cfg(unix)]
     pub(crate) fn start(&self) -> io::Result<()> {
         platform::reload_services(self.manager)?;
         platform::start_service(self.manager, self.unit, &self.definition)
@@ -196,7 +231,6 @@ impl ServiceFiles {
 
     /// Has the manager forget the service once its files are deleted, so it
     /// is not left listed as `not-found`.
-    #[cfg(unix)]
     pub(crate) fn forget(&self) -> io::Result<()> {
         platform::reload_services(self.manager)
     }
@@ -214,3 +248,32 @@ impl ServiceFiles {
         Ok(())
     }
 }
+
+/// `text` as UTF-16 little-endian with a byte order mark.
+fn utf16_bytes(text: &str) -> Vec<u8> {
+    [0xFEFF_u16]
+        .into_iter()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// What [`utf16_bytes`] wrote.
+fn utf16_text(bytes: &[u8]) -> io::Result<String> {
+    let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
+    let units = bytes
+        .strip_prefix(&[0xFF, 0xFE])
+        .ok_or_else(|| invalid("not UTF-16 little-endian with a byte order mark"))?;
+    if units.len() % 2 != 0 {
+        return Err(invalid("an odd number of UTF-16 bytes"));
+    }
+    let units: Vec<u16> = units
+        .chunks_exact(2)
+        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+        .collect();
+    String::from_utf16(&units).map_err(|error| invalid(&error.to_string()))
+}
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;

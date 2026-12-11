@@ -1,6 +1,7 @@
 //! The daemon on Windows: a named pipe only the current user can open, a
-//! second pipe as its stop channel, and a restart that stops this process
-//! and starts another, which waits for this one to exit (#1665, #1778).
+//! second pipe as its stop channel, a restart that stops this process and
+//! starts another, which waits for this one to exit (#1665, #1778), and
+//! the bridge's scheduled task (`service`).
 //!
 //! The daemon's files live in the rho home, under the user's profile, and
 //! are private by the profile's access control list: nothing here narrows
@@ -36,7 +37,9 @@ pub(crate) use process::{
 };
 pub(crate) use restart::wait_for_exit;
 pub(in crate::daemon) use restart::{relaunch, take_handoff};
-pub(in crate::daemon) use service::stop_service;
+pub(crate) use security::current_user_sid;
+pub(crate) use service::end_bridge;
+pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
 
 #[cfg(test)]
 pub(crate) mod test_support;

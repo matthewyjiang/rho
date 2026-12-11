@@ -209,11 +209,11 @@ mod mesh_join;
 #[cfg(unix)]
 #[path = "support/daemon_machines.rs"]
 mod machines;
-// Windows: only where setup has no service manager does a bridge started
-// by hand count as listening; elsewhere `machines` covers listening.
+// Windows: setup registers the bridge as a task there, through the real
+// Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]
-#[path = "support/daemon_bridge_by_hand.rs"]
-mod bridge_by_hand;
+#[path = "support/daemon_bridge_task.rs"]
+mod bridge_task;
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_started.rs"]
@@ -232,6 +232,9 @@ mod serve_relaunch;
 
 #[path = "support/daemon_serve_copy.rs"]
 mod serve_copy;
+
+#[path = "support/daemon_serve_again.rs"]
+mod serve_again;
 
 #[path = "support/serve_http.rs"]
 mod serve_http;
