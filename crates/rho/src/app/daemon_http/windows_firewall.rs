@@ -18,8 +18,8 @@
 //! Server 2025 and Windows 11 printed on GitHub's runners, as admin and as
 //! a standard user (the receipt is in the pull request that added this
 //! module):
-//! - whether local rules apply at all; where Group Policy overrides them,
-//!   it says nothing;
+//! - whether Group Policy overrides local rules, under which it says
+//!   nothing;
 //! - per profile (domain, private, public), whether the firewall is on,
 //!   whether it blocks a connection no rule names (`DefaultInboundAction`),
 //!   and whether it blocks every connection, allowed or not
@@ -39,15 +39,19 @@
 //!   their owner.
 //!
 //! A connection to a loopback address is never filtered, so a bridge on
-//! loopback, behind a proxy, is never warned about.
+//! loopback, behind a proxy, is never warned about; setup binds no other
+//! address outside a private range (`http_guard::private_range`).
 
 use std::{
     net::{IpAddr, SocketAddr},
     ops::RangeInclusive,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
-use crate::app::http_guard::is_shared_address;
+use regex::{Regex, RegexBuilder};
+
+use crate::app::http_guard::private_range;
 
 #[path = "windows_firewall_read.rs"]
 mod read;
@@ -114,10 +118,14 @@ enum Ports {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Remote {
     Any,
-    /// Only these; a keyword such as `LocalSubnet` or `Internet` is left
-    /// out: which machines an adapter's subnet holds on an overlay, or a
-    /// routed network, is not known.
-    Only(Vec<RangeInclusive<IpAddr>>),
+    Only {
+        ranges: Vec<RangeInclusive<IpAddr>>,
+        /// It also names machines by a keyword, such as `LocalSubnet` or
+        /// `Internet`, whose reach is not known here: which machines an
+        /// adapter's subnet holds on an overlay, or a routed network, is
+        /// not known.
+        keywords: bool,
+    },
 }
 
 /// An enabled inbound rule.
@@ -145,14 +153,18 @@ struct Network {
     addresses: Vec<IpAddr>,
 }
 
-/// What the firewall does, and what of this machine it applies to, as
-/// [`read::READ_SCRIPT`] read it.
+/// What [`read::READ_SCRIPT`] read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Reading {
+    /// Group Policy overrides the local rules, so neither they nor the
+    /// rule a warning prints are what applies.
+    ManagedByPolicy,
+    Local(Firewall),
+}
+
+/// What the firewall does, and what of this machine it applies to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Firewall {
-    /// Group Policy overrides the local rules this reads, or ignores local
-    /// inbound ones, so neither they nor the rule the warning prints are
-    /// what applies.
-    managed_by_policy: bool,
     /// The profiles it is on for; it lets everything through the others.
     on: Vec<OnProfile>,
     rules: Vec<Rule>,
@@ -171,13 +183,18 @@ impl Ports {
 }
 
 impl Remote {
-    /// Whether it lets in the machines on this machine's network at `own`:
-    /// any address, or a range holding `own`, as an overlay's or a LAN's
-    /// machines share its range.
-    fn covers_network_of(&self, own: IpAddr) -> bool {
+    /// Whether a rule with `action` from these addresses applies to the
+    /// machines on this machine's network at `own`: any address, or a range
+    /// holding `own`, as an overlay's or a LAN's machines share its range.
+    /// A keyword's reach is not known, so a block rule naming one counts and
+    /// an allow rule's doesn't: either way the doubt warns.
+    fn covers_network_of(&self, own: IpAddr, action: Action) -> bool {
         match self {
             Self::Any => true,
-            Self::Only(ranges) => ranges.iter().any(|range| range.contains(&own)),
+            Self::Only { ranges, keywords } => {
+                ranges.iter().any(|range| range.contains(&own))
+                    || (*keywords && action == Action::Block)
+            }
         }
     }
 }
@@ -189,31 +206,25 @@ impl Rule {
         self.profiles & profile.bit() != 0
             && self.tcp
             && self.ports.covers(listen.port())
-            && self.remote.covers_network_of(listen.ip())
+            && self.remote.covers_network_of(listen.ip(), self.action)
     }
 }
 
-/// Whether `program` is a rho, as the removal command in [`warning`]
-/// matches it, case-insensitively: a file named `rho.exe`, or
+/// A rho's program, as the removal command in [`warning`] matches it with
+/// PowerShell's case-insensitive `-match`: a file named `rho.exe`, or
 /// `rho-<length>-<modified time>.exe`, the copy an update or Scoop runs the
 /// bridge from (`daemon::executable_copy`), whose time may be negative.
+const RHO_PROGRAM: &str = r"\\rho(-\d+--?\d+)?\.exe$";
+
+/// Whether `program` is a rho, as [`RHO_PROGRAM`] matches it.
 fn names_rho(program: &Path) -> bool {
-    let program = program.to_string_lossy().to_lowercase();
-    let Some(copy) = program
-        .rsplit_once('\\')
-        .and_then(|(_, name)| name.strip_suffix(".exe"))
-        .and_then(|stem| stem.strip_prefix("rho"))
-    else {
-        return false;
-    };
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    copy.is_empty()
-        || copy
-            .strip_prefix('-')
-            .and_then(|copy| copy.split_once('-'))
-            .is_some_and(|(length, time)| {
-                digits(length) && digits(time.strip_prefix('-').unwrap_or(time))
-            })
+    static RHO: LazyLock<Regex> = LazyLock::new(|| {
+        RegexBuilder::new(RHO_PROGRAM)
+            .case_insensitive(true)
+            .build()
+            .expect("RHO_PROGRAM is a valid regex")
+    });
+    RHO.is_match(&program.to_string_lossy())
 }
 
 /// What keeps other machines from the bridge, by profile, in the order
@@ -231,12 +242,13 @@ struct Verdict {
 
 /// What `firewall` does with connections from other machines to the bridge
 /// listening on `listen`, in the profile of the network holding its
-/// address, or in every profile when no network this machine is on does.
+/// address, or in every profile when no network this machine is on does;
+/// nothing for an address in no private range, such as loopback.
 /// A rule for a program counts when it names the program the bridge runs,
 /// or, when that is not known, a rho, as [`names_rho`] matches it.
 fn verdict(firewall: &Firewall, listen: SocketAddr) -> Verdict {
     let mut verdict = Verdict::default();
-    if listen.ip().is_loopback() {
+    if private_range(listen.ip()).is_none() {
         return verdict;
     }
     let bridge_profile = firewall
@@ -284,6 +296,9 @@ fn verdict(firewall: &Firewall, listen: SocketAddr) -> Verdict {
 /// What to tell a person whose firewall does `verdict` to the bridge on
 /// `listen`; none when it lets other machines in.
 fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
+    // The machines on its network share the range, as the overlay's do.
+    // [`verdict`] finds nothing for an address in none.
+    let allow_from = private_range(listen.ip())?;
     let mut causes = Vec::new();
     let mut commands = Vec::new();
     if !verdict.unallowed.is_empty() {
@@ -294,7 +309,7 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
         commands.push(format!(
             "`New-NetFirewallRule -DisplayName \"rho bridge\" -Direction Inbound -Protocol TCP -LocalPort {} -RemoteAddress {} -Action Allow -Profile Any`, a rule for the port rather than for rho, whose path an update or Scoop's copy changes",
             listen.port(),
-            remote_to_allow(listen.ip())
+            allow_from
         ));
     }
     if !verdict.rho_blocked.is_empty() {
@@ -303,7 +318,7 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
             profiles(&verdict.rho_blocked)
         ));
         commands.push(format!(
-            "`{REMOVE_RHO_BLOCK_RULES}`, which removes rho's block rules"
+            "`Get-NetFirewallApplicationFilter | Where-Object Program -match '{RHO_PROGRAM}' | Get-NetFirewallRule | Where-Object {{ $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' }} | Remove-NetFirewallRule`, which removes rho's block rules"
         ));
     }
     if !verdict.blocks_all.is_empty() {
@@ -332,28 +347,6 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
     ))
 }
 
-/// The command that removes every inbound block rule whose program is a
-/// rho, as [`names_rho`] follows it.
-const REMOVE_RHO_BLOCK_RULES: &str = r"Get-NetFirewallApplicationFilter | Where-Object Program -match '\\rho(-\d+--?\d+)?\.exe$' | Get-NetFirewallRule | Where-Object { $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule";
-
-/// The remote addresses the printed rule allows: the private range the
-/// bridge's address is in, which holds its network's machines, as the
-/// Tailscale and NetBird range does theirs.
-fn remote_to_allow(listen: IpAddr) -> &'static str {
-    match listen.to_canonical() {
-        IpAddr::V4(ip) if is_shared_address(ip) => "100.64.0.0/10",
-        IpAddr::V4(ip) => match ip.octets() {
-            [10, ..] => "10.0.0.0/8",
-            [172, second, ..] if second & 0xf0 == 16 => "172.16.0.0/12",
-            [192, 168, ..] => "192.168.0.0/16",
-            // Setup binds no address outside these but loopback, which
-            // is never checked.
-            _ => "LocalSubnet",
-        },
-        IpAddr::V6(_) => "fc00::/7",
-    }
-}
-
 /// `profiles` named as a sentence: "the Public profile", "the Private and
 /// Public profiles".
 fn profiles(profiles: &[Profile]) -> String {
@@ -377,7 +370,7 @@ mod probe {
 
     use super::{
         read::{parse, script},
-        verdict, warning, Firewall,
+        verdict, warning, Reading,
     };
 
     /// How long reading the firewall may take.
@@ -399,22 +392,24 @@ mod probe {
         listen: SocketAddr,
         bridge_pid: Option<u32>,
     ) -> Option<String> {
-        // `verdict` lets loopback in too; this spares starting PowerShell.
-        if listen.ip().is_loopback() {
-            return None;
-        }
-        let firewall = match read(bridge_pid, READ_TIMEOUT).await {
-            Ok(firewall) => firewall,
+        // As the networks list it: a mapped IPv4 address as IPv4.
+        let listen = SocketAddr::new(listen.ip().to_canonical(), listen.port());
+        // `verdict` finds nothing for an address in no private range,
+        // loopback included; this spares starting PowerShell.
+        super::private_range(listen.ip())?;
+        match read(bridge_pid, READ_TIMEOUT).await {
+            Ok(Reading::Local(firewall)) => warning(&verdict(&firewall, listen), listen),
+            Ok(Reading::ManagedByPolicy) => {
+                tracing::debug!(
+                    "Group Policy overrides local Windows Firewall rules; not checking the bridge"
+                );
+                None
+            }
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "could not read Windows Firewall's state");
-                return None;
+                None
             }
-        };
-        if firewall.managed_by_policy {
-            tracing::debug!("Group Policy keeps local Windows Firewall rules from applying; not checking the bridge");
-            return None;
         }
-        warning(&verdict(&firewall, listen), listen)
     }
 
     /// The firewall as Windows PowerShell reads it, with the program of
@@ -422,7 +417,7 @@ mod probe {
     pub(super) async fn read(
         bridge_pid: Option<u32>,
         timeout: Duration,
-    ) -> anyhow::Result<Firewall> {
+    ) -> anyhow::Result<Reading> {
         let script: Vec<u8> = script(bridge_pid)
             .encode_utf16()
             .flat_map(u16::to_le_bytes)

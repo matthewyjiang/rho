@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 
 use super::{
     names_rho, read::parse, verdict, warning, Action, Firewall, Network, OnProfile, Ports, Profile,
-    Remote, Rule, Verdict,
+    Reading, Remote, Rule, Verdict,
 };
 
 // What `READ_SCRIPT` printed on GitHub's Windows Server 2025 runner, as
@@ -74,14 +74,13 @@ fn on_everywhere() -> Vec<OnProfile> {
 // profile, each network with its addresses (a link-local one with its zone
 // left out), the bridge's program, ports and addresses in every form
 // Windows printed (a subnet with its mask, a range, a lone address as a
-// range, IPv6 with a prefix, a whole-width one included), keywords such as
-// `RPC` and `LocalSubnet` left out, no ports as any, and a rule limited to
+// range, IPv6 with a prefix, a whole-width one included), a port keyword
+// such as `RPC` left out and an address one such as `LocalSubnet` noted, no ports as any, and a rule limited to
 // a service, an owner, a local address or an interface type as narrowed.
 // Owner: Windows Firewall parser (pure).
 #[test]
 fn the_runners_reading_parses_as_printed() {
     let expected = Firewall {
-        managed_by_policy: false,
         on: on_everywhere(),
         networks: vec![Network {
             profile: Profile::Public,
@@ -107,7 +106,10 @@ fn the_runners_reading_parses_as_printed() {
             },
             Rule {
                 ports: port(48766),
-                remote: Remote::Only(vec![addresses("100.64.0.0", "100.127.255.255")]),
+                remote: Remote::Only {
+                    ranges: vec![addresses("100.64.0.0", "100.127.255.255")],
+                    keywords: false,
+                },
                 ..open_rule()
             },
             Rule {
@@ -130,7 +132,10 @@ fn the_runners_reading_parses_as_printed() {
             Rule {
                 tcp: false,
                 ports: port(7235),
-                remote: Remote::Only(Vec::new()),
+                remote: Remote::Only {
+                    ranges: Vec::new(),
+                    keywords: true,
+                },
                 program: Some(PathBuf::from(r"C:\Windows\system32\svchost.exe")),
                 narrowed: true,
                 ..open_rule()
@@ -138,29 +143,34 @@ fn the_runners_reading_parses_as_printed() {
             Rule {
                 profiles: 6,
                 ports: Ports::Only(vec![8000..=9000, 48767..=48767]),
-                remote: Remote::Only(vec![
-                    addresses("10.0.0.0", "10.255.255.255"),
-                    addresses("100.75.0.0", "100.75.255.255"),
-                    addresses("192.168.1.1", "192.168.1.20"),
-                    addresses("172.16.5.4", "172.16.5.4"),
-                    addresses(
-                        "fd7a:115c:a1e0::",
-                        "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff",
-                    ),
-                    addresses("fd7a:115c:a1e0::1", "fd7a:115c:a1e0::1"),
-                ]),
+                remote: Remote::Only {
+                    keywords: true,
+                    ranges: vec![
+                        addresses("10.0.0.0", "10.255.255.255"),
+                        addresses("100.75.0.0", "100.75.255.255"),
+                        addresses("192.168.1.1", "192.168.1.20"),
+                        addresses("172.16.5.4", "172.16.5.4"),
+                        addresses(
+                            "fd7a:115c:a1e0::",
+                            "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff",
+                        ),
+                        addresses("fd7a:115c:a1e0::1", "fd7a:115c:a1e0::1"),
+                    ],
+                },
                 ..open_rule()
             },
         ],
     };
-    assert_eq!(parse(READING).ok(), Some(expected));
+    assert_eq!(parse(READING).ok(), Some(Reading::Local(expected)));
 }
 
 // Covers: the profile settings the runner printed after turning on "block
 // all" for Domain, a default of allow for Private and the firewall off for
 // Public read as such; a value never measured reads as unrecognized rather
-// than as letting connections in; and Group Policy overriding local rules,
-// under which the printed rule would not apply, reads as such.
+// than as letting connections in; Group Policy overriding local rules,
+// under which the printed rule would not apply, reads as such; and "block
+// all" on for a current profile, which Windows also reports in the modify
+// state, reads as local rules.
 // Owner: Windows Firewall parser (pure).
 #[test]
 fn profiles_and_policy_read_as_printed_and_unknown_values_as_errors() {
@@ -172,7 +182,6 @@ fn profiles_and_policy_read_as_printed_and_unknown_values_as_errors() {
     let toggled = r#"[{"default_inbound":0,"block_all":true,"type":1,"enabled":true},{"default_inbound":1,"block_all":false,"type":2,"enabled":true},{"default_inbound":0,"block_all":false,"type":4,"enabled":false}]"#;
     let block_rule = r#"[{"action":0,"protocol":6,"local_ports":"*","remote_addresses":"*","profiles":4,"program":null,"service":null,"package":null,"local_addresses":"*","interface_types":"All","interfaces":false,"user_owner":null,"local_users":null,"remote_users":null,"remote_machines":null}]"#;
     let toggled_firewall = Firewall {
-        managed_by_policy: false,
         on: vec![
             OnProfile {
                 profile: Profile::Domain,
@@ -211,14 +220,29 @@ fn profiles_and_policy_read_as_printed_and_unknown_values_as_errors() {
             parse("Get-NetFirewallProfile : Access is denied."),
         ]
         .map(Result::ok),
-        [Some(toggled_firewall.clone()), None, None, None, None, None,]
+        [
+            Some(Reading::Local(toggled_firewall.clone())),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
     );
+    let modify_state =
+        |state| parse(&reading(toggled, "[]").replace(r#""modify_state":0"#, state)).ok();
     assert_eq!(
-        parse(&reading(toggled, "[]").replace(r#""modify_state":0"#, r#""modify_state":1"#)).ok(),
-        Some(Firewall {
-            managed_by_policy: true,
-            ..toggled_firewall
-        })
+        [
+            r#""modify_state":1"#,
+            r#""modify_state":2"#,
+            r#""modify_state":3"#
+        ]
+        .map(modify_state),
+        [
+            Some(Reading::ManagedByPolicy),
+            Some(Reading::Local(toggled_firewall)),
+            None,
+        ]
     );
 }
 
@@ -229,9 +253,9 @@ fn profiles_and_policy_read_as_printed_and_unknown_values_as_errors() {
 // any allow; "block all" drops even allowed connections; a narrowed allow
 // rule, such as a Store app's, never counts; only the profile of the
 // bridge's network counts, as with the rules Windows' prompt leaves, or
-// every profile when no network holds its address; the local subnet
-// counts off the overlay only; and a bridge on loopback, which no firewall
-// filters, is let in.
+// every profile when no network holds its address; an address keyword
+// such as `LocalSubnet`, whose reach is not known, never allows and always
+// blocks; and a bridge on loopback, which no firewall filters, is let in.
 // Owner: Windows Firewall verdict (pure).
 #[test]
 fn the_verdict_follows_windows_rules() {
@@ -241,7 +265,14 @@ fn the_verdict_follows_windows_rules() {
     let bridge = copy("rho-48211968-1765440000000000000.exe");
     let earlier = copy("rho-48100352-1764000000000000000.exe");
     let svchost = || Some(PathBuf::from(r"C:\Windows\system32\svchost.exe"));
-    let from = Remote::Only;
+    let from = |ranges| Remote::Only {
+        ranges,
+        keywords: false,
+    };
+    let local_subnet = Remote::Only {
+        ranges: Vec::new(),
+        keywords: true,
+    };
     let port_rule = Rule {
         ports: port(8766),
         remote: from(vec![addresses("100.64.0.0", "100.127.255.255")]),
@@ -266,7 +297,6 @@ fn the_verdict_follows_windows_rules() {
         }]
     };
     let firewall = |on, rules, networks| Firewall {
-        managed_by_policy: false,
         on,
         rules,
         networks,
@@ -342,12 +372,26 @@ fn the_verdict_follows_windows_rules() {
             unallowed(&all),
         ),
         (
-            "only the local subnet",
+            "an allow rule from only the local subnet",
             on(vec![Rule {
-                remote: from(Vec::new()),
+                remote: local_subnet.clone(),
                 ..port_rule.clone()
             }]),
             unallowed(&all),
+        ),
+        (
+            "a block rule for the bridge's program from only the local subnet",
+            on(vec![
+                port_rule.clone(),
+                Rule {
+                    remote: local_subnet.clone(),
+                    ..bridge_block.clone()
+                },
+            ]),
+            Verdict {
+                rho_blocked: all.to_vec(),
+                ..Verdict::default()
+            },
         ),
         (
             "the printed rule for a LAN",
@@ -612,17 +656,24 @@ fn each_warning_names_the_commands_that_fix_it() {
 // text. Then, on a GitHub-hosted runner, whose firewall is on with no rule
 // for the bridge's port, the warning says so, and running the port rule it
 // prints, exactly as printed, clears it; with a block rule for a rho
-// added, it says so, and running the removal it prints clears that too.
-// The rules are the test's own setup, which needs the admin such a runner
-// is, and are removed when the test ends; elsewhere the test only reads.
+// added, it says so, and running the removal it prints clears that; and
+// with "block all" turned on for Public, it says so (Windows reporting it
+// in the modify state too, not as Group Policy), and running the command
+// it prints clears that. The changes are the test's own setup, which needs
+// the admin such a runner is, and are undone when the test ends; elsewhere
+// the test only reads.
 // Owner: Windows Firewall probe (Windows CI).
 #[cfg(windows)]
 #[tokio::test]
-async fn this_windows_firewall_reads_and_the_printed_port_rule_clears_its_warning() {
+async fn this_windows_firewall_reads_and_each_printed_command_clears_its_warning() {
     let read = |bridge_pid| async move {
-        super::probe::read(bridge_pid, PROBE_TEST_TIMEOUT)
+        match super::probe::read(bridge_pid, PROBE_TEST_TIMEOUT)
             .await
             .expect("the firewall reads")
+        {
+            Reading::Local(firewall) => firewall,
+            Reading::ManagedByPolicy => panic!("no Group Policy manages the firewall here"),
+        }
     };
     let firewall = read(Some(std::process::id())).await;
     let this_test = std::env::current_exe().expect("this test's path");
@@ -649,8 +700,8 @@ async fn this_windows_firewall_reads_and_the_printed_port_rule_clears_its_warnin
     let [allow] = commands(&before)
         .try_into()
         .expect("only the port rule is printed");
-    let _rule = TestRule(format!(
-        "Get-NetFirewallRule -DisplayName 'rho bridge' | Where-Object {{ ($_ | Get-NetFirewallPortFilter).LocalPort -eq '{}' }}",
+    let _rule = Undo(format!(
+        "Get-NetFirewallRule -DisplayName 'rho bridge' | Where-Object {{ ($_ | Get-NetFirewallPortFilter).LocalPort -eq '{}' }} | Remove-NetFirewallRule",
         listen.port()
     ));
     powershell(&allow).expect("the printed rule is added");
@@ -659,8 +710,8 @@ async fn this_windows_firewall_reads_and_the_printed_port_rule_clears_its_warnin
     // As a declined prompt leaves, for a copy of rho; with the bridge's
     // program unknown, as for any rho.
     let block = r"C:\rho-test\rho-1-2.exe";
-    let _block = TestRule(format!(
-        "Get-NetFirewallApplicationFilter | Where-Object Program -eq '{block}' | Get-NetFirewallRule"
+    let _block = Undo(format!(
+        "Get-NetFirewallApplicationFilter | Where-Object Program -eq '{block}' | Get-NetFirewallRule | Remove-NetFirewallRule"
     ));
     powershell(&format!(
         "New-NetFirewallRule -DisplayName 'rho test block' -Direction Inbound -Program '{block}' -Action Block | Out-Null"
@@ -673,6 +724,20 @@ async fn this_windows_firewall_reads_and_the_printed_port_rule_clears_its_warnin
         .expect("only the removal is printed");
     powershell(&remove).expect("the printed removal runs");
     assert_eq!(warning(&verdict(&read(None).await, listen), listen), None);
+
+    // Fresh Windows leaves it not configured, which lets allowed
+    // connections in.
+    let _block_all =
+        Undo("Set-NetFirewallProfile -Profile Public -AllowInboundRules NotConfigured".to_owned());
+    powershell("Set-NetFirewallProfile -Profile Public -AllowInboundRules False")
+        .expect("block all is turned on");
+    let blocks_all = warning(&verdict(&read(None).await, listen), listen)
+        .expect("block all beats the port rule");
+    let [allow_rules] = commands(&blocks_all)
+        .try_into()
+        .expect("only turning block all off is printed");
+    powershell(&allow_rules).expect("the printed command runs");
+    assert_eq!(warning(&verdict(&read(None).await, listen), listen), None);
 }
 
 /// How long a test's read may take, longer than the product's tripwire:
@@ -680,17 +745,18 @@ async fn this_windows_firewall_reads_and_the_printed_port_rule_clears_its_warnin
 #[cfg(windows)]
 const PROBE_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Removes the rules its PowerShell pipeline finds when dropped.
+/// Runs its PowerShell command, which undoes a change the test made to
+/// the firewall, when dropped.
 #[cfg(windows)]
-struct TestRule(String);
+struct Undo(String);
 
 #[cfg(windows)]
-impl Drop for TestRule {
+impl Drop for Undo {
     fn drop(&mut self) {
         // No panic here: one while a failed assertion unwinds aborts the
         // whole test binary.
-        if let Err(error) = powershell(&format!("{} | Remove-NetFirewallRule", self.0)) {
-            eprintln!("could not remove the test's firewall rule: {error}");
+        if let Err(error) = powershell(&self.0) {
+            eprintln!("could not undo the test's firewall change: {error}");
         }
     }
 }

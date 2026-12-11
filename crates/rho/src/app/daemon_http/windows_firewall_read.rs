@@ -11,7 +11,7 @@ use std::{
 use anyhow::Context as _;
 use serde::Deserialize;
 
-use super::{Action, Firewall, Network, OnProfile, Ports, Profile, Remote, Rule};
+use super::{Action, Firewall, Network, OnProfile, Ports, Profile, Reading, Remote, Rule};
 
 /// What prints the firewall's state as JSON, for [`parse`], as [`script`]
 /// runs it: whether local rules apply, the profiles in the order Domain,
@@ -64,9 +64,17 @@ pub(super) fn script(bridge_pid: Option<u32>) -> String {
 
 /// The firewall [`READ_SCRIPT`] printed; an error when what it printed is
 /// not what was measured.
-pub(super) fn parse(output: &str) -> anyhow::Result<Firewall> {
-    let reading: Reading =
+pub(super) fn parse(output: &str) -> anyhow::Result<Reading> {
+    let reading: Printed =
         serde_json::from_str(output.trim()).context("unrecognized firewall state")?;
+    match reading.modify_state {
+        // `NET_FW_MODIFY_STATE_OK`, and `_INBOUND_BLOCKED`: "block all" on
+        // for a current profile, which `block_all` reads per profile.
+        0 | 2 => {}
+        // `_GP_OVERRIDE`.
+        1 => return Ok(Reading::ManagedByPolicy),
+        other => anyhow::bail!("unrecognized modify state {other}"),
+    }
     let mut on = Vec::new();
     for profile in reading.profiles {
         let blocks_unlisted = match profile.default_inbound {
@@ -111,20 +119,17 @@ pub(super) fn parse(output: &str) -> anyhow::Result<Firewall> {
         .into_iter()
         .map(ReadRule::parse)
         .collect::<anyhow::Result<_>>()?;
-    Ok(Firewall {
-        // `FW_MODIFY_STATE_OK`; Group Policy overriding local rules, or
-        // ignoring local inbound ones, is anything else.
-        managed_by_policy: reading.modify_state != 0,
+    Ok(Reading::Local(Firewall {
         on,
         rules,
         networks,
         bridge_program: reading.bridge_program.map(PathBuf::from),
-    })
+    }))
 }
 
 /// What [`READ_SCRIPT`] prints.
 #[derive(Deserialize)]
-struct Reading {
+struct Printed {
     /// `NET_FW_MODIFY_STATE`.
     modify_state: u32,
     profiles: Vec<ReadProfile>,
@@ -236,12 +241,14 @@ fn parse_remote(addresses: &str) -> Remote {
     if addresses.trim() == "*" {
         return Remote::Any;
     }
-    Remote::Only(
-        addresses
-            .split(',')
-            .filter_map(|entry| address_range(entry.trim()))
-            .collect(),
-    )
+    let (mut ranges, mut keywords) = (Vec::new(), false);
+    for entry in addresses.split(',') {
+        match address_range(entry.trim()) {
+            Some(range) => ranges.push(range),
+            None => keywords = true,
+        }
+    }
+    Remote::Only { ranges, keywords }
 }
 
 /// The addresses one entry of a rule's remote addresses names; none for a
