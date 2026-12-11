@@ -10,7 +10,9 @@ use rho_sdk::provider::ModelRequestOptions;
 use serde_json::{json, Value};
 
 use super::*;
+use crate::model::ModelEvent;
 use crate::model::{AssistantMessage, Message, ModelRequest, ProviderContextBlock};
+use std::time::{Duration, SystemTime};
 
 use super::super::auth::Auth;
 use super::super::codex_request::{build_responses_create_body, codex_test_auth, ResponsesProfile};
@@ -260,7 +262,7 @@ async fn persistent_codex_fallback_keeps_mode_and_cancels() {
         let _first = socket.next().await.unwrap().unwrap();
         socket
             .send(Frame::Text(
-                json!({"type":"response.completed","response":{"id":"resp","output":[call]}})
+                json!({"type":"response.completed","response":{"id":"resp","output":[call,{"type":"reasoning","id":"rs","encrypted_content":"sealed"}]}})
                     .to_string()
                     .into(),
             ))
@@ -285,22 +287,49 @@ async fn persistent_codex_fallback_keeps_mode_and_cancels() {
     else {
         panic!("missing native call")
     };
+    let call_block = ProviderContextBlock {
+        identity: provider.identity(),
+        kind,
+        data,
+        replay,
+        position,
+    };
+    let ModelEvent::ProviderContext {
+        kind,
+        data,
+        replay,
+        position,
+    } = rx.recv().await.unwrap()
+    else {
+        panic!("missing reasoning")
+    };
+    let encrypted = ProviderContextBlock {
+        identity: provider.identity(),
+        kind,
+        data,
+        replay,
+        position,
+    };
     let history = [
         Message::user_text("go"),
         Message::assistant(AssistantMessage {
             content,
             provenance: Some(provider.identity()),
             reasoning_summary: None,
-            provider_context: vec![ProviderContextBlock {
-                identity: provider.identity(),
-                kind,
-                data,
-                replay,
-                position,
-            }],
+            provider_context: vec![call_block, encrypted],
         }),
         Message::ToolResult(ToolResult::succeeded("a", "ok").into()),
     ];
+    let foreign = body(
+        &profile(&codex_test_auth(), "gpt-6.2-astra"),
+        &history,
+        ModelRequestOptions::default(),
+    );
+    assert!(foreign["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v.get("encrypted_content").is_none()));
     let (events, mut rx) = provider_event_channel(16.try_into().unwrap());
     let cancellation = rho_sdk::CancellationToken::default();
     let token = cancellation.clone();
@@ -337,7 +366,7 @@ async fn persistent_codex_fallback_keeps_mode_and_cancels() {
     );
     assert_eq!(frame["input"].as_array().unwrap().len(), 1);
     assert_eq!(body["input"][1], call);
-    assert_eq!(body["input"][2], frame["input"][0]);
+    assert_eq!(body["input"][3], frame["input"][0]);
     assert!(body.get("previous_response_id").is_none());
     assert_eq!(body["tools"], json!([{"type":"clock"}]));
     assert_eq!(
@@ -426,4 +455,49 @@ async fn persistent_sse_honors_earlier_server_cutoff() {
         assert_eq!(err.is_retryable(), !persistent);
         tokio::time::resume();
     }
+}
+
+// Covers: transport EOF is not a successful persistent response. Earlier cutoffs
+// in added/repeated items and explicit expiry survive the failed attempt.
+// Owner: OpenAI SDK HTTP transport
+#[tokio::test]
+async fn persistent_failed_attempt_retains_earliest_cutoff() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = local(&listener, Auth::ApiKey("key".into()));
+    let messages = [Message::user_text("go")];
+    let cutoff = chrono::Utc::now() + chrono::TimeDelta::minutes(10);
+    let deadline = |event: &str, hours| json!({"type":event,"output_index":0,"item":{"type":"reasoning_deadline","id":"rd","deadline":(cutoff+chrono::TimeDelta::hours(hours)).to_rfc3339()}});
+    let mut observed = Vec::new();
+    for events in [
+        vec![
+            deadline("response.output_item.added", 0),
+            json!({"type":"response.output_text.delta","delta":"partial"}),
+        ],
+        vec![
+            deadline("response.output_item.done", 1),
+            deadline("response.output_item.done", 0),
+        ],
+        vec![
+            json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"reasoning_deadline_exceeded"}}}),
+        ],
+    ] {
+        let turn = PersistentReasoningTurn::start();
+        let (tx, _rx) = provider_event_channel(8.try_into().unwrap());
+        let (_, response) = tokio::join!(
+            serve(&listener, &events),
+            provider.send_turn_stream(
+                request(&messages),
+                ProviderTurnContext::new(tx).with_persistent_reasoning(turn.clone())
+            )
+        );
+        observed.push((
+            response.is_err(),
+            turn.deadline().cutoff() <= SystemTime::from(cutoff),
+            turn.deadline().remaining().is_zero(),
+        ));
+    }
+    assert_eq!(
+        observed,
+        [(true, true, false), (true, true, false), (true, true, true)]
+    );
 }

@@ -51,3 +51,39 @@ pub(super) fn emit_clock_activity(
         on_event,
     )
 }
+
+use rho_sdk::provider::PersistentReasoningTurn;
+use serde_json::Value;
+use std::time::SystemTime;
+
+// NEXT_MAJOR(rho-providers): add a typed reasoning-deadline error to ModelError.
+pub(crate) fn expired() -> ModelError {
+    ModelError::ProviderReported {
+        kind: crate::model::ProviderReportedErrorKind::Timeout,
+        error_type: REASONING_DEADLINE_EXCEEDED.into(),
+        message: "persistent reasoning deadline reached; send a message to continue".into(),
+    }
+}
+
+/// Observe the earliest server time independently of replay deduplication.
+pub(super) fn observe(turn: &PersistentReasoningTurn, frame: &Value) -> Result<(), ModelError> {
+    let items = frame
+        .get("item")
+        .into_iter()
+        .chain(frame["response"]["output"].as_array().into_iter().flatten());
+    for item in items.filter(|item| item["type"] == REASONING_DEADLINE_ITEM) {
+        if frame["type"] == "response.output_item.added" && item["deadline"].is_null() {
+            continue;
+        }
+        let cutoff = item["deadline"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(SystemTime::from)
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        turn.shorten_to(cutoff);
+    }
+    if turn.deadline().remaining().is_zero() {
+        return Err(expired());
+    }
+    Ok(())
+}

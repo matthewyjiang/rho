@@ -152,7 +152,7 @@ pub(crate) fn provider_reported_kind(error_type: &str) -> ProviderReportedErrorK
 #[path = "codex_sse_persistent.rs"]
 mod persistent;
 use persistent::{emit_clock_activity, is_replayed_output_item};
-pub(crate) use persistent::{REASONING_DEADLINE_EXCEEDED, REASONING_DEADLINE_ITEM};
+pub(crate) use persistent::{expired, REASONING_DEADLINE_EXCEEDED};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CodexSseResponse {
@@ -184,18 +184,23 @@ pub(crate) fn is_codex_turn_complete(value: &serde_json::Value) -> bool {
 /// `idle_timeout`.
 pub(crate) async fn collect_codex_sse_response(
     response: reqwest::Response,
-    deadline: Option<rho_sdk::provider::PersistentReasoningDeadline>,
+    turn: Option<&rho_sdk::provider::PersistentReasoningTurn>,
     on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
 ) -> Result<CodexSseResponse, ModelError> {
-    let mut state = CodexSseState::for_turn(deadline);
-    let idle_timeout = deadline.map_or(
+    let mut state = CodexSseState::for_turn(turn);
+    let idle_timeout = turn.map_or(
         crate::provider_backend::stream_timeout::STREAM_IDLE_TIMEOUT,
-        |deadline| deadline.remaining(),
+        |turn| turn.deadline().remaining(),
     );
     collect_line_stream_within(response, idle_timeout, line_decode_error, |line| {
         handle_codex_sse_line(line, &mut state, on_event)
     })
     .await?;
+    if turn.is_some() && !state.completed {
+        return Err(ModelError::InvalidResponse(
+            "persistent stream ended before response.completed".into(),
+        ));
+    }
     state.into_response()
 }
 
@@ -230,7 +235,7 @@ fn is_reasoning_summary_event(event_type: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct CodexSseState {
-    persistent: Option<rho_sdk::provider::PersistentReasoningDeadline>,
+    persistent: Option<rho_sdk::provider::PersistentReasoningTurn>,
     pub(crate) text: String,
     pub(crate) completed_text: Option<String>,
     pub(crate) tool_calls: Vec<ToolCall>,
@@ -273,10 +278,10 @@ pub(crate) struct CodexSseState {
 
 impl CodexSseState {
     pub(crate) fn for_turn(
-        persistent: Option<rho_sdk::provider::PersistentReasoningDeadline>,
+        persistent: Option<&rho_sdk::provider::PersistentReasoningTurn>,
     ) -> Self {
         Self {
-            persistent,
+            persistent: persistent.cloned(),
             ..Self::default()
         }
     }
@@ -734,9 +739,17 @@ pub(crate) fn handle_codex_sse_value(
     if !event_type.is_empty() && !state.event_types.contains(event_type) {
         state.event_types.insert(event_type.to_owned());
     }
+    if let Some(turn) = &state.persistent {
+        persistent::observe(turn, value)?;
+    }
     // A stream that starts normally and then fails must surface the provider's
     // error, not fall through to the empty-content diagnostic at stream end.
     if let Some((error_type, message)) = codex_terminal_failure(value, transport) {
+        if error_type == REASONING_DEADLINE_EXCEEDED {
+            if let Some(turn) = &state.persistent {
+                turn.shorten_to(std::time::SystemTime::UNIX_EPOCH);
+            }
+        }
         // An incomplete response (for example one that hit `max_output_tokens`)
         // was still billed, so report its usage before failing the turn.
         if event_type == "response.incomplete" {

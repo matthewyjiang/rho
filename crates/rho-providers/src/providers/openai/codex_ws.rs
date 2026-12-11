@@ -21,11 +21,11 @@ use super::codex_steer::{
     is_steer_pending_required_input, steer_event_type, steer_frame, steer_items, PendingSteer,
     SteerMatch, SteerMode,
 };
-use super::persistent::TurnReasoning;
 use crate::protocol::openai_responses::{
     handle_codex_sse_value, is_codex_turn_complete, CodexSseResponse, CodexSseState,
     CodexTransport, REASONING_DEADLINE_EXCEEDED,
 };
+use rho_sdk::provider::PersistentReasoningTurn;
 
 /// WebSocket transport for Codex Responses turns.
 ///
@@ -198,14 +198,8 @@ impl CodexWsTransport {
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
     ) -> Result<CodexWsTurn, ModelError> {
         let mut steering = None;
-        self.send_responses_turn_steerable(
-            body,
-            tokens,
-            TurnReasoning::Effort,
-            on_event,
-            &mut steering,
-        )
-        .await
+        self.send_responses_turn_steerable(body, tokens, None, on_event, &mut steering)
+            .await
     }
 
     /// Sends one streamed turn. `turn` sets how long the response stream may
@@ -214,7 +208,7 @@ impl CodexWsTransport {
         &self,
         body: Value,
         tokens: &CodexTokens,
-        turn: TurnReasoning,
+        turn: Option<&PersistentReasoningTurn>,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
     ) -> Result<CodexWsTurn, ModelError> {
@@ -325,7 +319,7 @@ impl CodexWsState {
         tokens: &CodexTokens,
         frame: &Value,
         send_timeout: std::time::Duration,
-        turn: TurnReasoning,
+        turn: Option<&PersistentReasoningTurn>,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
         candidate: Option<&CodexContinuationCandidate>,
@@ -383,7 +377,7 @@ impl CodexWsState {
     async fn read_open_socket(
         &mut self,
         send_timeout: std::time::Duration,
-        turn: TurnReasoning,
+        turn: Option<&PersistentReasoningTurn>,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
         candidate: &CodexContinuationCandidate,
@@ -475,15 +469,17 @@ async fn connect_codex_ws(
 async fn collect_codex_ws_response(
     socket: &mut CodexSocket,
     send_timeout: std::time::Duration,
-    turn: TurnReasoning,
+    turn: Option<&PersistentReasoningTurn>,
     on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
     steering: &mut Option<ProviderSteeringReceiver>,
     candidate: Option<&CodexContinuationCandidate>,
 ) -> Result<CodexWsCompleted, CodexWsFailure> {
-    let mut state = CodexSseState::for_turn(turn.deadline());
+    let mut state = CodexSseState::for_turn(turn);
     let mut server_output_items = Vec::new();
     let mut events_emitted = false;
-    let mut idle_deadline = StreamIdleDeadline::with_timeout(turn.stream_idle_timeout());
+    let mut idle_deadline = StreamIdleDeadline::with_timeout(
+        turn.map_or(send_timeout, |turn| turn.deadline().remaining()),
+    );
     let mut session = SteerCollect::default();
     loop {
         tokio::select! {
@@ -528,7 +524,7 @@ async fn collect_codex_ws_response(
                 let (completed, activity) =
                     handle_codex_ws_value(&payload, &mut state, on_event, &mut events_emitted)?;
                 if completed {
-                    if let Some(output) = payload["response"]["output"].as_array().filter(|items| turn.deadline().is_some() && !items.is_empty()) {
+                    if let Some(output) = payload["response"]["output"].as_array().filter(|items| turn.is_some() && !items.is_empty()) {
                         server_output_items.clone_from(output);
                     }
                     return session.finish(state, server_output_items, events_emitted, candidate);
@@ -556,13 +552,17 @@ async fn collect_codex_ws_response(
 }
 
 /// Deadline expiry must never fall through to SSE.
-fn idle_failure(turn: TurnReasoning, error: ModelError, events_emitted: bool) -> CodexWsFailure {
+fn idle_failure(
+    turn: Option<&PersistentReasoningTurn>,
+    error: ModelError,
+    events_emitted: bool,
+) -> CodexWsFailure {
     match turn {
-        TurnReasoning::Effort => CodexWsFailure::Transport {
+        None => CodexWsFailure::Transport {
             message: error.to_string(),
             events_emitted,
         },
-        TurnReasoning::Persistent(_) => CodexWsFailure::Model(super::persistent::expired()),
+        Some(_) => CodexWsFailure::Model(crate::protocol::openai_responses::expired()),
     }
 }
 

@@ -14,7 +14,7 @@ use super::auth::Auth;
 use super::configuration_update::{
     lower_responses_input, LoweredResponsesInput, ReasoningUpdatePolicy,
 };
-use super::persistent::{self, TurnReasoning};
+use super::persistent;
 use super::reasoning::OpenAiReasoningProfile;
 
 /// Complete wire policy for one OpenAI Responses endpoint variant.
@@ -173,7 +173,6 @@ struct ResponsesLowered {
 pub(super) struct ResponsesCreateBody {
     pub(super) body: Value,
     pub(super) in_force_effort: Option<String>,
-    pub(super) turn: TurnReasoning,
 }
 
 /// How a lowered request carries reasoning.
@@ -258,7 +257,7 @@ pub(super) fn build_responses_create_body(
     async_tools: &BTreeSet<String>,
 ) -> Result<ResponsesCreateBody, ModelError> {
     let contract = profile.contract();
-    let turn = TurnReasoning::for_request(profile.identity(), options)?;
+
     let mut tools = request
         .tools
         .iter()
@@ -273,9 +272,16 @@ pub(super) fn build_responses_create_body(
             contract.serialize_tool(tool, hosted_web_search, async_mode)
         })
         .collect::<Vec<_>>();
-    let lowered = match turn {
-        TurnReasoning::Effort => LoweredReasoning::Effort(ReasoningUpdatePolicy::PreservePrefix),
-        TurnReasoning::Persistent(_) => LoweredReasoning::Persistent,
+    let lowered = if options.persistent_reasoning().is_some() {
+        if !persistent::supports_persistent_reasoning(profile.identity()) {
+            return Err(ModelError::InvalidResponse(
+                "persistent reasoning requires OpenAI or Codex GPT-6.3 Astra".into(),
+            ));
+        }
+        tools.push(json!({"type":"clock"}));
+        LoweredReasoning::Persistent
+    } else {
+        LoweredReasoning::Effort(ReasoningUpdatePolicy::PreservePrefix)
     };
     let ResponsesLowered {
         instructions,
@@ -284,10 +290,6 @@ pub(super) fn build_responses_create_body(
         reasoning,
         in_force_effort,
     } = lower_responses_request(profile, reasoning_profile, request, lowered)?;
-    if matches!(turn, TurnReasoning::Persistent(_)) {
-        tools.push(json!({ "type": "clock" }));
-    }
-
     let mut body = base_responses_body(profile);
     body["stream"] = json!(true);
     if options.service_tier() == Some(ServiceTier::Priority)
@@ -315,7 +317,6 @@ pub(super) fn build_responses_create_body(
     Ok(ResponsesCreateBody {
         body,
         in_force_effort,
-        turn,
     })
 }
 

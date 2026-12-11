@@ -177,7 +177,8 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
     }
 }
 
-pub(crate) fn persistent_timeout() -> ProviderError {
+#[doc(hidden)]
+pub fn persistent_timeout() -> ProviderError {
     ProviderError::new(
         ProviderErrorKind::Timeout,
         "persistent reasoning reached its deadline (up to 24 hours); send a message to continue",
@@ -474,6 +475,9 @@ macro_rules! impl_sdk_model_provider {
     ($provider:ty, native_compact, request_options(max_output_tokens = $cap:path), steerable) => {
         $crate::impl_sdk_model_provider!(@impl $provider, [@native_compact], [@request_options @max_output_tokens($cap)], [@steerable]);
     };
+    ($provider:ty, native_compact, request_options(max_output_tokens = $cap:path), steerable, persistent_reasoning) => {
+        $crate::impl_sdk_model_provider!(@impl $provider, [@native_compact], [@request_options @max_output_tokens($cap)], [@persistent]);
+    };
     (@impl $provider:ty, [$($native:tt)*], [$($options:tt)*], [$($steer:tt)*]) => {
         impl ::rho_sdk::provider::ModelProvider for $provider {
             fn cancellation_mode(&self) -> ::rho_sdk::provider::ProviderCancellationMode {
@@ -522,6 +526,14 @@ macro_rules! impl_sdk_model_provider {
     // Unbound context fields, including the steering port, drop before the
     // returned future first polls.
     (@send_turn_stream $self:ident, $request:ident, $context:ident, [$($options:tt)*], [@steerable]) => {{
+        let ::rho_sdk::provider::ProviderTurnContext {
+            events, options, steering, ..
+        } = $context;
+        $crate::impl_sdk_model_provider!(
+            @stream_turn $self, $request, events, stream_turn_steerable, [options, steering]
+        )
+    }};
+    (@send_turn_stream $self:ident, $request:ident, $context:ident, [$($options:tt)*], [@persistent]) => {{
         let ::rho_sdk::provider::ProviderTurnContext {
             events, options, steering, persistent_reasoning, ..
         } = $context;
