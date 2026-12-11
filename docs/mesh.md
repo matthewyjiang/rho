@@ -239,7 +239,7 @@ mac$ rho machines allow-vouched off
 this machine doesn't accept devices vouched for by linked machines; turn it on with `rho machines allow-vouched on`
 ```
 
-From the command line, `rho machines pair --all` pairs a device as `rho machines pair` does, then prints a pairing string for it from each machine linked with this one, each good once within 10 minutes, for the device to redeem at that machine. Strings go to stdout, one per line, so a script can read them, and what to do with each goes to stderr. A machine that's asleep, stopped or unreachable, or that didn't answer in time, gets its string once it's online again, while the command waits; Ctrl+C stops waiting. A machine that refuses says why and what to do instead, and the command then exits with an error:
+From the command line, `rho machines pair --all` pairs a device as `rho machines pair` does, then prints a pairing string for it from each machine linked with this one, each good once within 10 minutes, for the device to redeem at that machine. Its stdout carries, one per line, this machine's pairing string, `paired <device>` once the device took it, then each other machine's string, so a script can read them; what to do with each goes to stderr. A machine that's asleep, stopped or unreachable, or that didn't answer in time, gets its string once it's online again, while the command waits; Ctrl+C stops waiting. A machine that refuses says why and what to do instead, and the command then exits with an error:
 
 ```console
 workstation$ rho machines pair --all
