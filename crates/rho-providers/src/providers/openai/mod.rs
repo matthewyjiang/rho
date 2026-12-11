@@ -24,6 +24,7 @@ pub fn supports_fast_mode(provider: &str, model: &str) -> bool {
         && (matches!(
             model,
             "gpt-5.6"
+                | "gpt-6.3-astra"
                 | "gpt-6.2-astra"
                 | "gpt-6.2-sol"
                 | "gpt-6-astra"
