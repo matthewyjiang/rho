@@ -134,6 +134,12 @@ pub(crate) fn load(dir: &Path) -> TokenUses {
     })
 }
 
+/// The client that used token `token` last, as `dir` records it: none
+/// until a client that named itself used it.
+pub(crate) fn last_client(dir: &Path, token: &str) -> Option<UsedBy> {
+    load(dir).0.remove(token).and_then(|use_| use_.client)
+}
+
 /// Changes the file in `dir` with `change`, under its lock.
 fn update(dir: &Path, change: impl FnOnce(&mut TokenUses)) -> anyhow::Result<()> {
     crate::daemon::create_private_dir(dir)

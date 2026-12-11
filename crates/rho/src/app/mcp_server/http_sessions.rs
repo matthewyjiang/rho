@@ -12,7 +12,7 @@ use rmcp::{
 };
 
 /// A token name is a principal across secret rotation, not a cached grant or secret.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct Owner(pub(super) String);
 
 #[derive(Default)]

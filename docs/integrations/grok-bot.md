@@ -166,7 +166,7 @@ In the Grok Bot desktop app, open **Connect apps**, then **Add a custom connecto
 
 Type the secret into the form. Don't paste it into a chat, where the Bot would see it.
 
-When the hub restarts or [updates](/mcp-server#http-updates), the Bot's MCP session ends with it, and a request with the old `Mcp-Session-Id` gets `404 Not Found`. MCP clients answer that by initializing a new session, as the protocol has them do; nothing changes on the hub. If the Bot's calls keep failing after a restart, reconnect the connector.
+When the hub restarts or [updates](/mcp-server#http-updates), the Bot's MCP session ends with it, and a request with the old `Mcp-Session-Id` gets `404 Not Found`. MCP clients answer that by initializing a new session, as the protocol has them do; nothing changes on the hub. If the Bot's calls keep failing after a restart, often with `400 Bad Request: Session ID is required`, the connector kept going without its session: reconnect it. The hub says each of those requests in its journal ([Refused requests](/mcp-server#http-refusals)). With the bridged server of [A hub that isn't public](#private-hub), reconnecting means restarting that server.
 
 ### 6. Create the routine that hears from Rho
 
@@ -304,6 +304,8 @@ The public HTTPS URL is for a Bot that reaches the hub from the cloud. If the co
    Give it the environment variable `RHO_AUTH` with the value `Bearer <secret from step 3>`. The Bot keeps it on the server entry. If you give it the value in the chat, the Bot sees the secret, which the remote connector's form avoids, so keep that token's workspaces narrow.
 
 The Bot starts the bridge on its own computer, and the bridge speaks to the hub over the private network. Webhooks still work: the hub posts to the routine's URL from its side, which needs only outbound internet access. The rest of the steps stay the same.
+
+A hub on a private address, such as a NetBird one, uses this bridged server, not the remote connector, so "reconnect" in step 5 means restarting it: `npx mcp-remote` then starts again and initializes a new session with the hub. mcp-remote re-initializes by itself when the hub answers its old session with `404 Not Found` (version 0.18.1 does), so after a hub restart it usually recovers alone. If the Bot's calls keep failing with `400 Bad Request: Session ID is required`, ask the Bot to restart the custom MCP server called rho, or to remove it and add it again as above. After you rotate the token (step 3), update `RHO_AUTH` on the server entry to `Bearer <new secret>` before it restarts.
 
 ## Questions and approvals {#approvals-stay-with-you}
 

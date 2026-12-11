@@ -16,6 +16,8 @@
 //!   `--allow-host`) and refuses any `Origin` that is not an
 //!   `--allow-origin`, so a web page cannot drive it from a browser.
 //!
+//! Each request it refuses, it says on stderr (`http_refusals.rs`).
+//!
 //! Once bound, it records itself for its daemon (`status/`), takes the rho
 //! home's webhook watches (`watch/`) and resumes them. Once `rho update`
 //! replaced its executable, it upgrades in place (`app::http_upgrade`).
@@ -34,10 +36,10 @@ use std::{
 use anyhow::Context;
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
-use hyper::{body::Incoming, header, Request, Response, StatusCode};
+use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rmcp::transport::{
-    common::http_header::HEADER_SESSION_ID,
+    common::http_header::{HEADER_MCP_PROTOCOL_VERSION, HEADER_SESSION_ID},
     streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService},
 };
 
@@ -64,6 +66,10 @@ const DRAIN_TIMEOUT: Duration = CALL_TIMEOUT.saturating_add(Duration::from_secs(
 #[path = "http_sessions.rs"]
 mod sessions;
 
+#[path = "http_refusals.rs"]
+mod refusals;
+
+use refusals::{Refusals, Refused};
 use sessions::{Owner, Sessions};
 
 /// The path the MCP endpoint answers on.
@@ -102,6 +108,7 @@ type Service = StreamableHttpService<SessionTools, Sessions>;
 struct HttpServer {
     service: Service,
     sessions: Arc<Sessions>,
+    refusals: Refusals,
 }
 
 /// Serves the tools on `options.address` until the process is stopped,
@@ -133,6 +140,7 @@ pub(crate) async fn serve_http(
         RecordedTransport::Http { url: url.clone() },
     );
     let uses = UseRecorder::start(options.dir.clone());
+    let refusals = Refusals::new(options.dir.clone());
     let servers = Servers::new(options.name.clone());
     let limits = options.limits;
     let watches = Watches::open(
@@ -168,7 +176,11 @@ pub(crate) async fn serve_http(
         Arc::clone(&sessions),
         config,
     );
-    let server = Arc::new(HttpServer { service, sessions });
+    let server = Arc::new(HttpServer {
+        service,
+        sessions,
+        refusals,
+    });
     eprintln!("rho mcp serve listening on {url}");
     if !own_hosts.is_empty() {
         eprintln!(
@@ -254,13 +266,48 @@ impl LastPost {
     }
 }
 
-/// Authenticates `request` and hands it to rmcp with its token's grant.
-async fn handle(server: &HttpServer, mut request: Request<Incoming>) -> Response<Body> {
+/// Serves `request` on the endpoint, and says on stderr when it refuses
+/// it. Any other path is not found, unsaid: an MCP client asks for its
+/// OAuth discovery documents there each time it starts.
+async fn handle(server: &HttpServer, request: Request<Incoming>) -> Response<Body> {
     if request.uri().path() != ENDPOINT {
         return refusal(StatusCode::NOT_FOUND, "not found");
     }
+    let method = request.method().clone();
+    // mcp-remote starts with a GET before it initializes, so without a
+    // protocol version, to learn whether the server wants OAuth, which rmcp
+    // answers 400. A host that lost its session sends the version it
+    // negotiated.
+    let probe =
+        method == Method::GET && !request.headers().contains_key(HEADER_MCP_PROTOCOL_VERSION);
+    let (response, token) = authenticated(server, request).await;
+    if probe && response.status() == StatusCode::BAD_REQUEST {
+        return response;
+    }
+    let (response, reason) = refusals::refusal_reason(response).await;
+    if let Some(reason) = reason {
+        let status = response.status();
+        server
+            .refusals
+            .note(Refused {
+                method,
+                status,
+                reason,
+                token,
+            })
+            .await;
+    }
+    response
+}
+
+/// Authenticates `request` and hands it to rmcp with its token's grant;
+/// with the answer, the token, once the request is found to carry one.
+async fn authenticated(
+    server: &HttpServer,
+    mut request: Request<Incoming>,
+) -> (Response<Body>, Option<Owner>) {
     let Some(presented) = bearer_token(&request) else {
-        return unauthorized("missing bearer token");
+        return (unauthorized("missing bearer token"), None);
     };
     // Read past the OS store's per-process cache, so a rotation or revoke
     // another process saved applies to the next request.
@@ -268,14 +315,15 @@ async fn handle(server: &HttpServer, mut request: Request<Incoming>) -> Response
         Ok(tokens) => tokens,
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "could not read the MCP server tokens");
-            return refusal(
+            let response = refusal(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "could not read the server's tokens",
             );
+            return (response, None);
         }
     };
     let Some(token) = tokens.authenticate(&presented) else {
-        return unauthorized("invalid bearer token");
+        return (unauthorized("invalid bearer token"), None);
     };
     let owner = Owner(token.name.clone());
     if request
@@ -283,12 +331,14 @@ async fn handle(server: &HttpServer, mut request: Request<Incoming>) -> Response
         .get(HEADER_SESSION_ID)
         .is_some_and(|id| !server.sessions.owns(id, &owner))
     {
-        // Do not disclose whether a session exists for a different principal.
-        return refusal(StatusCode::NOT_FOUND, "not found");
+        // Do not disclose whether a session exists for a different
+        // principal: rmcp's text for a session it does not know.
+        let response = refusal(StatusCode::NOT_FOUND, "Not Found: Session not found");
+        return (response, Some(owner));
     }
-    request.extensions_mut().insert(owner);
+    request.extensions_mut().insert(owner.clone());
     request.extensions_mut().insert(token.grant());
-    server.service.handle(request).await
+    (server.service.handle(request).await, Some(owner))
 }
 
 fn unauthorized(message: &str) -> Response<Body> {
