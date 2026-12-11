@@ -212,9 +212,10 @@ pub(crate) struct SessionDefault {
 }
 
 /// Picks a [`SessionDefault`]'s value from the session's options, this
-/// one's values read so far among them: `Ok(None)` leaves it. An `Err`,
-/// once every page is read, fails the run before its prompt, its message
-/// for people reported as it is.
+/// one's values read so far among them: `Ok(None)` leaves it, once every
+/// page is read, as only `Ok(Some)` stops the reading. An `Err` on the last
+/// page fails the run before its prompt, its message for people reported
+/// as it is.
 pub(crate) type PickDefault = Box<
     dyn Fn(&[SessionConfigOption]) -> Result<Option<SessionConfigValueId>, String> + Send + Sync,
 >;

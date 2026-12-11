@@ -33,7 +33,8 @@ pub(super) fn error(message: impl Into<String>) -> Error {
 }
 
 /// The `data` key that marks an error for people, whose message a run
-/// reports as it is ([`refusal`]).
+/// reports as it is ([`refusal`]). Set in process; an agent's error could
+/// carry it too, which only drops the `acp:` prefix from its message.
 const REFUSAL: &str = "rho/refusal";
 
 /// An error that tells people why the run can't start and what to do, as a

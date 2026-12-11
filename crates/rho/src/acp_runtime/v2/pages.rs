@@ -24,13 +24,22 @@ use std::sync::Mutex;
 /// The most pages of one option a setup reads. Receipt: the one paged
 /// option seen, Devin's `repos` on a Pro login with 122 repositories, took
 /// 2 pages of at most 100 values (2026-12-10); 50 pages is 5000 values, a
-/// tripwire for an agent that never says it holds the last.
+/// tripwire for an agent that never says it holds the last, and named in
+/// the errors it cuts short.
 pub(super) const PAGE_BUDGET: usize = 50;
+
+/// What [`read_until`] read: the options, and whether it stopped at
+/// [`PAGE_BUDGET`] with pages left, so what it looked for may be on one.
+pub(super) struct Read {
+    pub(super) options: Vec<v1::SessionConfigOption>,
+    pub(super) cut: bool,
+}
 
 /// `options`, the agent's select options, with the values of option `id`
 /// on its later pages merged in, in the order the agent gives them, read
-/// until `found` holds for the options so far or the agent holds no more;
-/// as they were when the agent pages none, or offers no such select.
+/// until `found` holds for the options so far, the agent holds no more, or
+/// [`PAGE_BUDGET`] pages are read; as they were when the agent pages none,
+/// or offers no such select.
 pub(super) async fn read_until<P: AcpAgentPolicy>(
     session: &ActiveSession<Agent>,
     mut options: Vec<v1::SessionConfigOption>,
@@ -38,26 +47,31 @@ pub(super) async fn read_until<P: AcpAgentPolicy>(
     found: impl Fn(&[v1::SessionConfigOption]) -> bool,
     policy: &Mutex<P>,
     updates: &mut Updates,
-) -> Result<Vec<v1::SessionConfigOption>, Error> {
+) -> Result<Read, Error> {
+    let done = |options, cut| Ok(Read { options, cut });
     let Some(index) = options.iter().position(|option| option.id == *id) else {
-        return Ok(options);
+        return done(options, false);
     };
     let v1::SessionConfigKind::Select(select) = &options[index].kind else {
-        return Ok(options);
+        return done(options, false);
     };
     let current = select.current_value.to_string();
     let step = format!("session/set_config_option `{id}` (next page)");
-    for _ in 0..PAGE_BUDGET {
+    let mut read = 1;
+    loop {
         if found(&options) {
-            return Ok(options);
+            return done(options, false);
         }
         let Some(after) = policy
             .lock()
             .expect("ACP policy")
             .next_page(&options[index])
         else {
-            return Ok(options);
+            return done(options, false);
         };
+        if read == PAGE_BUDGET {
+            return done(options, true);
+        }
         let request = v2::SetSessionConfigOptionRequest::new(
             session.session_id().clone(),
             id.to_string(),
@@ -80,10 +94,8 @@ pub(super) async fn read_until<P: AcpAgentPolicy>(
                 "acp: {step}: the page is not a select of the same shape"
             ))
         })?;
+        read += 1;
     }
-    Err(error(format!(
-        "acp: `{id}` has more than {PAGE_BUDGET} pages of values, the most rho reads"
-    )))
 }
 
 /// `option` with the values of `page`, a later page of it, that it lacks
@@ -112,19 +124,23 @@ pub(super) fn merged(
             v1::SessionConfigSelectOptions::Grouped(have),
             v1::SessionConfigSelectOptions::Grouped(more),
         ) => {
-            let seen: Vec<_> = have
-                .iter()
-                .flat_map(|group| group.options.clone())
-                .collect();
-            have.iter()
-                .cloned()
-                .chain(more.iter().map(|group| {
-                    let mut group = group.clone();
-                    group.options = new_values(&seen, &group.options).cloned().collect();
-                    group
-                }))
-                .collect::<Vec<_>>()
-                .into()
+            let mut groups = have.clone();
+            for group in more {
+                let seen: Vec<_> = groups
+                    .iter()
+                    .flat_map(|group| group.options.clone())
+                    .collect();
+                let added: Vec<_> = new_values(&seen, &group.options).cloned().collect();
+                match groups.iter_mut().find(|had| had.group == group.group) {
+                    Some(had) => had.options.extend(added),
+                    None => {
+                        let mut group = group.clone();
+                        group.options = added;
+                        groups.push(group);
+                    }
+                }
+            }
+            groups.into()
         }
         _ => return None,
     };

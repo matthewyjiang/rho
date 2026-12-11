@@ -36,7 +36,7 @@ A run whose `devin` is signed out fails before Devin starts, with ``devin is not
 - **Bypass only.** Devin runs every tool on its own VM and asks no permission, so a Devin agent or session runs only in Bypass; any other mode is refused. Rho serves it none of its tools, and a definition takes no `tools:` list.
 - **A pushed branch.** Devin's VM sees only what your workspace has pushed, so a run starts only on a clean checkout of a branch whose commit is on a remote branch Devin can fetch. Otherwise it fails before Devin starts and says what to push.
 - **Models.** `model:` sets the session's `devin_version` option. Omit it to run Devin's own default. Optional `options:` sets Devin's other session options, such as `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)). See [Models](#models).
-- **Your repository.** A new Devin session opens on the repository your branch is pushed to, which Devin's `repos` option names `owner/name` (for `github.com/owner/name`). Rho reads every page of the repositories Devin lists, 100 at a time, to find it. If your Devin organization doesn't list it, the run fails before its prompt, so it costs no quota:
+- **Your repository.** A new Devin session opens on the repository your branch is pushed to, which Devin's `repos` option names `owner/name` (for `github.com/owner/name`). Rho reads the repositories Devin lists, 100 at a time, until it finds it. If your Devin organization doesn't list it, the run fails before its prompt, so it costs no quota:
 
   ```text
   devin can't reach github.com/owner/name: organization "Personal" doesn't list it (it lists: owner/other, …); connect it in Devin, or set the repos option to "" to run without one

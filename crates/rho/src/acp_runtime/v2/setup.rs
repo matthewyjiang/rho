@@ -149,8 +149,16 @@ pub(super) async fn require_mode_and_config<P: AcpAgentPolicy>(
         }
         let picks =
             |options: &[v1::SessionConfigOption]| matches!((default.pick)(options), Ok(Some(_)));
-        options = pages::read_until(session, options, &default.id, picks, policy, updates).await?;
-        if let Some(value) = (default.pick)(&options).map_err(handshake::refusal)? {
+        let read = pages::read_until(session, options, &default.id, picks, policy, updates).await?;
+        options = read.options;
+        let picked = (default.pick)(&options).map_err(|refusal| match read.cut {
+            true => format!(
+                "{refusal}; rho read only the first {} pages of `{id}`",
+                pages::PAGE_BUDGET
+            ),
+            false => refusal,
+        });
+        if let Some(value) = picked.map_err(handshake::refusal)? {
             let choice = SessionConfigChoice {
                 id: default.id,
                 value,
@@ -180,7 +188,16 @@ async fn set<P: AcpAgentPolicy>(
     updates: &mut Updates,
 ) -> Result<Vec<v1::SessionConfigOption>, Error> {
     let shown = |options: &[v1::SessionConfigOption]| handshake::offers(options, &choice);
-    let options = pages::read_until(session, options, &choice.id, shown, policy, updates).await?;
+    let read = pages::read_until(session, options, &choice.id, shown, policy, updates).await?;
+    let options = read.options;
+    if read.cut && !handshake::offers(&options, &choice) {
+        return Err(error(format!(
+            "acp: {}: value `{}` is not on the first {} pages of values, the most rho reads",
+            handshake::config_step(&choice),
+            choice.value,
+            pages::PAGE_BUDGET
+        )));
+    }
     if !needs_setting(&options, &choice)? {
         return Ok(options);
     }
