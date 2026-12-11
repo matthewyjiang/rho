@@ -311,6 +311,7 @@ pub enum ProviderCancellationMode {
 pub struct ModelRequestOptions {
     service_tier: Option<ServiceTier>,
     max_output_tokens: Option<std::num::NonZeroU32>,
+    persistent_reasoning: bool,
 }
 
 impl ModelRequestOptions {
@@ -339,6 +340,21 @@ impl ModelRequestOptions {
     /// Returns the requested output cap, if any.
     pub fn max_output_tokens(&self) -> Option<std::num::NonZeroU32> {
         self.max_output_tokens
+    }
+
+    /// Asks the model to keep working on this turn until a provider-set
+    /// deadline instead of reasoning at a fixed effort.
+    ///
+    /// Only providers that offer it for the current model apply it, as with
+    /// [`Self::with_service_tier`]; others ignore it.
+    pub fn with_persistent_reasoning(mut self) -> Self {
+        self.persistent_reasoning = true;
+        self
+    }
+
+    /// Returns whether this turn asked for persistent reasoning.
+    pub fn persistent_reasoning(&self) -> bool {
+        self.persistent_reasoning
     }
 }
 

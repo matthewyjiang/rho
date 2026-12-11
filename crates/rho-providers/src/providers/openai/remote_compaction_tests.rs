@@ -102,6 +102,7 @@ fn astra_compaction_preserves_reasoning_baseline() {
         &rho_sdk::provider::ModelRequestOptions::default(),
         /*hosted_web_search*/ true,
         /*async_tools*/ &Default::default(),
+        chrono::Utc::now(),
     )
     .unwrap();
 

@@ -68,6 +68,21 @@ kind = "decision"
 
 `kind = "decision"` is required: an OpenAI entry without it is asked as a text model. The Decisions API bills input tokens only.
 
+## Persistent reasoning (GPT-6.3 Astra, beta)
+
+`gpt-6.3-astra` can run a [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning) turn. Instead of reasoning at a fixed effort, the model gets up to 24 hours to keep working on one request, checking a hosted clock as it goes. OpenAI marks it beta and may change it.
+
+When persistent reasoning is on:
+
+- Rho sends `reasoning.experimental.persistent.deadline: "24h"` and the hosted `clock` tool in place of the reasoning effort.
+- The deadline and clock items the server returns stay in history, so later requests send them back. Each clock check shows as a `clock` activity.
+- If a tool result comes back after the deadline, Rho renews the deadline in the same request. A new message from you renews it on its own.
+- A turn that runs out of time stops with `reasoning_deadline_exceeded`. Send a message to continue with a new 24-hour deadline.
+- Rho waits up to 30 minutes for the next stream event instead of the usual 120 seconds. That limit is a placeholder until real silences are measured. A turn that hits it stops with `persistent_stream_idle_limit`.
+- A persistent turn can use far more tokens than a normal one.
+
+Compaction and other models are unaffected: Rho compacts at the usual reasoning effort, and switching models drops the deadline items.
+
 ## Notes
 
 - OpenAI API-key requests use the Chat Completions API and do not currently send a [reasoning](/configuration#reasoning-options) configuration.

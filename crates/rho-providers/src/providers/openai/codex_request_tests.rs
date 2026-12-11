@@ -126,6 +126,7 @@ async fn priority_service_tier_is_limited_to_codex_auth() {
         &ModelRequestOptions::default().with_service_tier(ServiceTier::Priority),
         /*hosted_web_search*/ true,
         &BTreeSet::new(),
+        chrono::Utc::now(),
     )
     .unwrap()
     .body;
@@ -294,6 +295,7 @@ async fn standard_create_wire_contract_is_auth_flavor_specific() {
             &ModelRequestOptions::default(),
             /*hosted_web_search*/ true,
             &BTreeSet::new(),
+            chrono::Utc::now(),
         )
         .unwrap()
         .body;
@@ -466,6 +468,7 @@ fn async_tools_are_advertised_only_when_supported_and_declared() {
             &ModelRequestOptions::default(),
             case.hosted_web_search,
             &case.async_tools,
+            chrono::Utc::now(),
         )
         .unwrap()
         .body;

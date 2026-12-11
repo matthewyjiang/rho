@@ -30,10 +30,6 @@ pub(crate) struct StreamIdleDeadline {
 }
 
 impl StreamIdleDeadline {
-    pub(crate) fn new() -> Self {
-        Self::with_timeout(STREAM_IDLE_TIMEOUT)
-    }
-
     pub(crate) fn with_timeout(timeout: Duration) -> Self {
         Self {
             timeout,

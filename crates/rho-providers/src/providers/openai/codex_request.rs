@@ -14,6 +14,7 @@ use super::auth::Auth;
 use super::configuration_update::{
     lower_responses_input, LoweredResponsesInput, ReasoningUpdatePolicy,
 };
+use super::persistent::{self, TurnReasoning};
 use super::reasoning::OpenAiReasoningProfile;
 
 /// Complete wire policy for one OpenAI Responses endpoint variant.
@@ -174,14 +175,22 @@ pub(super) struct ResponsesCreateBody {
 }
 
 /// Lowers request history into common Responses fields.
+///
+/// A [`TurnReasoning::Persistent`] turn sends no effort, so it neither
+/// records one nor inserts effort `configuration_update` items.
 fn lower_responses_request(
     profile: &ResponsesProfile,
     reasoning_profile: &OpenAiReasoningProfile,
     request: ModelRequest<'_>,
     update_policy: ReasoningUpdatePolicy,
+    turn: TurnReasoning,
 ) -> Result<ResponsesLowered, ModelError> {
     let reasoning =
         reasoning_profile.config(profile.provider(), profile.model(), request.reasoning_level)?;
+    let (effort, update_policy) = match turn {
+        TurnReasoning::Effort => (reasoning.effort.as_deref(), update_policy),
+        TurnReasoning::Persistent => (None, ReasoningUpdatePolicy::CurrentLevel),
+    };
     let mut instructions = Vec::new();
     let LoweredResponsesInput {
         input,
@@ -191,10 +200,17 @@ fn lower_responses_request(
         request.messages,
         &mut instructions,
         profile.identity(),
-        reasoning.effort.as_deref(),
+        effort,
         update_policy,
     )?;
-    let reasoning = codex_reasoning_param(request_effort.as_deref(), reasoning.summary.as_deref());
+    let reasoning = match turn {
+        TurnReasoning::Effort => {
+            codex_reasoning_param(request_effort.as_deref(), reasoning.summary.as_deref())
+        }
+        TurnReasoning::Persistent => {
+            Some(persistent::reasoning_param(reasoning.summary.as_deref()))
+        }
+    };
     Ok(ResponsesLowered {
         instructions: instructions.join("\n\n"),
         input,
@@ -225,6 +241,8 @@ fn attach_prompt_cache_and_reasoning(
 }
 
 /// Builds a streaming Responses create body for one model turn.
+///
+/// `now` decides whether a persistent turn's deadline needs renewing.
 pub(super) fn build_responses_create_body(
     profile: &ResponsesProfile,
     reasoning_profile: &OpenAiReasoningProfile,
@@ -232,9 +250,17 @@ pub(super) fn build_responses_create_body(
     options: &ModelRequestOptions,
     hosted_web_search: bool,
     async_tools: &BTreeSet<String>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<ResponsesCreateBody, ModelError> {
     let contract = profile.contract();
-    let tools = request
+    let turn = TurnReasoning::for_request(profile.provider(), profile.model(), options);
+    let renewal = match turn {
+        TurnReasoning::Effort => None,
+        TurnReasoning::Persistent => {
+            persistent::renewal_item(request.messages, profile.identity(), now)
+        }
+    };
+    let mut tools = request
         .tools
         .iter()
         .map(|tool| {
@@ -248,9 +274,12 @@ pub(super) fn build_responses_create_body(
             contract.serialize_tool(tool, hosted_web_search, async_mode)
         })
         .collect::<Vec<_>>();
+    if turn == TurnReasoning::Persistent {
+        tools.push(persistent::clock_tool());
+    }
     let ResponsesLowered {
         instructions,
-        input,
+        mut input,
         prompt_cache_key,
         reasoning,
         in_force_effort,
@@ -259,7 +288,9 @@ pub(super) fn build_responses_create_body(
         reasoning_profile,
         request,
         ReasoningUpdatePolicy::PreservePrefix,
+        turn,
     )?;
+    input.extend(renewal);
 
     let mut body = base_responses_body(profile);
     body["stream"] = json!(true);
@@ -321,6 +352,7 @@ pub(super) fn build_responses_compact_body(
         reasoning_profile,
         request,
         ReasoningUpdatePolicy::CurrentLevel,
+        TurnReasoning::Effort,
     )?;
     let mut body = base_responses_body(profile);
     body["instructions"] = Value::String(instructions);
@@ -387,6 +419,7 @@ fn build_codex_responses_body_with_tier(
         &options,
         hosted_web_search,
         &BTreeSet::new(),
+        chrono::Utc::now(),
     )?
     .body)
 }

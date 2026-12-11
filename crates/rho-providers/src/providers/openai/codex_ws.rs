@@ -196,14 +196,17 @@ impl CodexWsTransport {
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
     ) -> Result<CodexWsTurn, ModelError> {
         let mut steering = None;
-        self.send_responses_turn_steerable(body, tokens, on_event, &mut steering)
+        self.send_responses_turn_steerable(body, tokens, self.idle_timeout, on_event, &mut steering)
             .await
     }
 
+    /// Sends one streamed turn; the socket fails the turn when it stays
+    /// silent for `idle_timeout`.
     pub(super) async fn send_responses_turn_steerable(
         &self,
         body: Value,
         tokens: &CodexTokens,
+        idle_timeout: std::time::Duration,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
         steering: &mut Option<ProviderSteeringReceiver>,
     ) -> Result<CodexWsTurn, ModelError> {
@@ -217,7 +220,7 @@ impl CodexWsTransport {
         match pending_match {
             Some(SteerMatch::Reuse) => {
                 let output = state
-                    .read_open_socket(self.idle_timeout, on_event, steering, &candidate)
+                    .read_open_socket(idle_timeout, on_event, steering, &candidate)
                     .await;
                 return finish_ws_turn(&mut state, candidate, body, output, /*reuse*/ true);
             }
@@ -234,7 +237,7 @@ impl CodexWsTransport {
                 &self.ws_url,
                 tokens,
                 &turn.frame,
-                self.idle_timeout,
+                idle_timeout,
                 on_event,
                 steering,
                 Some(&candidate),

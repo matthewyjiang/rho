@@ -12,7 +12,7 @@ use crate::{
         ContentBlock, ImageContent, ModelError, ModelEvent, ModelResponse,
         ProviderReportedErrorKind,
     },
-    provider_backend::line_stream::collect_line_stream,
+    provider_backend::line_stream::collect_line_stream_within,
 };
 use rho_sdk::model::ToolCall;
 
@@ -114,11 +114,18 @@ fn codex_terminal_failure(
             ))
         }
         "response.incomplete" if !is_steered_incomplete(value) => {
-            let reason = incomplete_reason(value).unwrap_or("unknown");
-            Some((
-                "response_incomplete".to_string(),
-                format!("incomplete response returned, reason: {reason}"),
-            ))
+            match incomplete_reason(value).unwrap_or("unknown") {
+                REASONING_DEADLINE_EXCEEDED => Some((
+                    REASONING_DEADLINE_EXCEEDED.to_string(),
+                    "persistent reasoning reached its deadline before the model finished; \
+                     send a message to continue with a new 24-hour deadline"
+                        .to_string(),
+                )),
+                reason => Some((
+                    "response_incomplete".to_string(),
+                    format!("incomplete response returned, reason: {reason}"),
+                )),
+            }
         }
         _ => None,
     }
@@ -140,6 +147,27 @@ pub(crate) fn provider_reported_kind(error_type: &str) -> ProviderReportedErrorK
         "timeout" | "request_timeout" => ProviderReportedErrorKind::Timeout,
         _ => ProviderReportedErrorKind::InvalidResponse,
     }
+}
+
+/// `incomplete_details.reason` when a persistent reasoning turn runs out of
+/// time before the model starts its next step.
+const REASONING_DEADLINE_EXCEEDED: &str = "reasoning_deadline_exceeded";
+
+/// Output item types replayed verbatim on later requests: encrypted reasoning,
+/// and the timing items of a persistent reasoning turn, which a storeless
+/// request must send back in order.
+const REPLAYED_OUTPUT_ITEM_TYPES: &[&str] = &[
+    "reasoning",
+    "reasoning_deadline",
+    "current_time_reminder",
+    "clock_call",
+    "clock_call_output",
+];
+
+fn is_replayed_output_item(item: &serde_json::Value) -> bool {
+    item.get("type")
+        .and_then(|value| value.as_str())
+        .is_some_and(|kind| REPLAYED_OUTPUT_ITEM_TYPES.contains(&kind))
 }
 
 #[derive(Debug, PartialEq)]
@@ -168,12 +196,15 @@ pub(crate) fn is_codex_turn_complete(value: &serde_json::Value) -> bool {
         || is_steered_incomplete(value)
 }
 
+/// Collects one Responses SSE stream, failing when it stays silent for
+/// `idle_timeout`.
 pub(crate) async fn collect_codex_sse_response(
     response: reqwest::Response,
+    idle_timeout: std::time::Duration,
     on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
 ) -> Result<CodexSseResponse, ModelError> {
     let mut state = CodexSseState::default();
-    collect_line_stream(response, line_decode_error, |line| {
+    collect_line_stream_within(response, idle_timeout, line_decode_error, |line| {
         handle_codex_sse_line(line, &mut state, on_event)
     })
     .await?;
@@ -461,6 +492,31 @@ fn emit_image_generation_activity(
         item,
         ModelEvent::HostedToolActivity {
             name: "image_generation".into(),
+            detail,
+        },
+        state,
+        on_event,
+    )
+}
+
+/// Shows a persistent turn's hosted clock check, with the time it read.
+fn emit_clock_activity(
+    item: &serde_json::Value,
+    state: &mut CodexSseState,
+    on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
+) -> Result<(), ModelError> {
+    if item.get("type").and_then(|value| value.as_str()) != Some("clock_call_output") {
+        return Ok(());
+    }
+    let detail = item
+        .get("output")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    emit_hosted_activity(
+        item,
+        ModelEvent::HostedToolActivity {
+            name: "clock".into(),
             detail,
         },
         state,
@@ -804,10 +860,11 @@ pub(crate) fn handle_codex_sse_value(
             .get("output_index")
             .and_then(|value| value.as_u64())
             .and_then(|value| usize::try_from(value).ok());
-        if item.get("type").and_then(|value| value.as_str()) == Some("reasoning") {
+        if is_replayed_output_item(item) {
             emit_output_item_replay(item.clone(), position, on_event)?;
         }
         emit_codex_search_activity(item, state, on_event)?;
+        emit_clock_activity(item, state, on_event)?;
         emit_image_generation_activity(item, state, on_event)?;
         persist_image_generation_item(item, position, state, on_event)?;
         if let Some(call) = extract_codex_function_call(item)? {
@@ -877,6 +934,7 @@ pub(crate) fn handle_codex_sse_value(
         {
             for item in output {
                 emit_codex_search_activity(item, state, on_event)?;
+                emit_clock_activity(item, state, on_event)?;
                 emit_image_generation_activity(item, state, on_event)?;
                 emit_async_tool_call_accepted(item, state, on_event)?;
                 if codex_output_item_was_processed(state, item) {
@@ -884,7 +942,7 @@ pub(crate) fn handle_codex_sse_value(
                 }
                 persist_image_generation_item(item, None, state, on_event)?;
                 state.output_items.push(item.clone());
-                if item.get("type").and_then(|value| value.as_str()) == Some("reasoning") {
+                if is_replayed_output_item(item) {
                     emit_output_item_replay(item.clone(), None, on_event)?;
                 }
                 if let Some(call) = extract_codex_function_call(item)? {
@@ -919,3 +977,7 @@ mod terminal_tests;
 #[cfg(test)]
 #[path = "codex_sse_async_tests.rs"]
 mod async_tests;
+
+#[cfg(test)]
+#[path = "codex_sse_persistent_tests.rs"]
+mod persistent_tests;

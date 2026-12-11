@@ -3,6 +3,7 @@ use super::codex_ws_test_support::{
 };
 use super::*;
 use crate::model::{ContentBlock, Message as ModelMessage, ModelResponse};
+use crate::provider_backend::stream_timeout::STREAM_IDLE_TIMEOUT;
 use serde_json::json;
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::net::TcpListener;
@@ -106,8 +107,13 @@ async fn steer_reuses_auto_continuation_when_completion_precedes_ack() {
             ModelMessage::model_context("checklist"),
         ]);
         let tokens = tokens();
-        let turn =
-            transport.send_responses_turn_steerable(body, &tokens, &mut on_event, &mut steering);
+        let turn = transport.send_responses_turn_steerable(
+            body,
+            &tokens,
+            STREAM_IDLE_TIMEOUT,
+            &mut on_event,
+            &mut steering,
+        );
         tokio::pin!(turn);
         let mut offered = false;
         loop {
@@ -156,6 +162,7 @@ async fn steer_reuses_auto_continuation_when_completion_precedes_ack() {
             ModelMessage::model_context("checklist"),
         ]),
         &tokens(),
+        STREAM_IDLE_TIMEOUT,
         &mut on_event,
         &mut steering,
     ))
@@ -189,6 +196,7 @@ async fn steer_is_released_when_unforwardable_or_failed() {
     let turn = immediate(transport.send_responses_turn_steerable(
         body(vec![json!({"role":"user","content":"one"})]),
         &tokens(),
+        STREAM_IDLE_TIMEOUT,
         &mut on_event,
         &mut steering,
     ))
@@ -269,7 +277,13 @@ async fn queued_steer_sends_after_prior_acknowledgement() {
     let body = body(vec![json!({"role":"user","content":"one"})]);
     let tokens = tokens();
     let mut steer_outcomes = Vec::new();
-    let turn = transport.send_responses_turn_steerable(body, &tokens, &mut on_event, &mut steering);
+    let turn = transport.send_responses_turn_steerable(
+        body,
+        &tokens,
+        STREAM_IDLE_TIMEOUT,
+        &mut on_event,
+        &mut steering,
+    );
     tokio::pin!(turn);
     let result = loop {
         tokio::select! {
@@ -376,8 +390,13 @@ async fn steer_during_reused_continuation_is_reused_again() {
     let first = {
         let body = body(vec![json!({"role":"user","content":"one"})]);
         let tokens = tokens();
-        let turn =
-            transport.send_responses_turn_steerable(body, &tokens, &mut on_event, &mut steering);
+        let turn = transport.send_responses_turn_steerable(
+            body,
+            &tokens,
+            STREAM_IDLE_TIMEOUT,
+            &mut on_event,
+            &mut steering,
+        );
         tokio::pin!(turn);
         loop {
             tokio::select! {
@@ -410,8 +429,13 @@ async fn steer_during_reused_continuation_is_reused_again() {
             json!({"role":"user","content":[{"type":"input_text","text":"S1"}]}),
         ]);
         let tokens = tokens();
-        let turn =
-            transport.send_responses_turn_steerable(body, &tokens, &mut on_event, &mut steering);
+        let turn = transport.send_responses_turn_steerable(
+            body,
+            &tokens,
+            STREAM_IDLE_TIMEOUT,
+            &mut on_event,
+            &mut steering,
+        );
         tokio::pin!(turn);
         loop {
             tokio::select! {
@@ -439,6 +463,7 @@ async fn steer_during_reused_continuation_is_reused_again() {
             json!({"role":"user","content":[{"type":"input_text","text":"S2"}]}),
         ]),
         &tokens(),
+        STREAM_IDLE_TIMEOUT,
         &mut on_event,
         &mut no_steering,
     ))

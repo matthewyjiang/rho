@@ -104,6 +104,10 @@ On `gpt-6-astra` over the Codex websocket, steering entered during a model turn 
 
 Steering is queued in the TUI as today. When the backend accepts it mid-turn, the pending-input row shows `delivered` until the steer is applied at the turn boundary. Disconnecting the websocket drops any unacked steer; Rho then applies it locally on the next step.
 
+## Persistent reasoning (`gpt-6.3-astra`, unverified)
+
+Persistent reasoning works as described for the [OpenAI provider](/providers/openai). OpenAI documents it for the API. The ChatGPT desktop app offers it through Codex sign-in, but Rho has not yet confirmed that the Codex endpoint accepts the same request.
+
 ## Async tool calling (GPT-6)
 
 On GPT-6 models (`gpt-6-*` and point releases such as `gpt-6.1-*`, OpenAI API and Codex), Rho advertises `"async": true` on function tools that declare async execution. The model may keep working after issuing that call; Rho delivers `function_call_output` later on the original `call_id`. Hosted built-in tools never get the flag. v1 only marks the `agent` tool.

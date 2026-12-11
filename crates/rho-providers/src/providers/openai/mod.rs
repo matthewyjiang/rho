@@ -9,11 +9,13 @@ mod codex_request;
 mod codex_steer;
 mod codex_ws;
 mod configuration_update;
+mod persistent;
 mod reasoning;
 mod remote_compaction;
 pub(crate) mod responses_post;
 
 pub use cache::prompt_cache_key_from_session_id;
+pub use persistent::supports_persistent_reasoning;
 
 /// Returns whether a Codex model offers OpenAI's faster priority tier.
 ///
@@ -83,6 +85,7 @@ use auth::Auth;
 use codex_request::build_codex_responses_body;
 use codex_request::{build_responses_create_body, ResponsesCreateBody, ResponsesProfile};
 use codex_ws::{CodexWsTransport, CodexWsTurn};
+use persistent::TurnReasoning;
 use reasoning::OpenAiReasoningProfile;
 
 use rho_sdk::provider::{ModelRequestOptions, ProviderSteeringReceiver};
@@ -239,6 +242,7 @@ impl OpenAiProvider {
             &options,
             self.hosted_web_search,
             &self.async_tools,
+            chrono::Utc::now(),
         )
     }
 
@@ -287,13 +291,18 @@ impl OpenAiProvider {
         on_request_event: &mut (dyn FnMut(rho_sdk::provider::ProviderRequestEvent) -> Result<(), ModelError>
                   + Send),
     ) -> Result<ModelResponse, ModelError> {
-        if self.profile.contract().uses_codex_websocket() {
+        let result = if self.profile.contract().uses_codex_websocket() {
             self.send_codex_responses_stream(request, options, on_event, on_request_event)
                 .await
         } else {
             self.send_openai_api_responses_stream(request, options, on_event)
                 .await
-        }
+        };
+        result.map_err(|error| self.turn_reasoning(&options).name_idle_timeout(error))
+    }
+
+    fn turn_reasoning(&self, options: &ModelRequestOptions) -> TurnReasoning {
+        TurnReasoning::for_request(self.profile.provider(), self.profile.model(), options)
     }
 
     fn forward_turn_event(
@@ -363,6 +372,7 @@ impl OpenAiProvider {
                 steering,
             )
             .await
+            .map_err(|error| self.turn_reasoning(&options).name_idle_timeout(error))
         } else {
             drop(steering);
             self.stream_turn_with_options(request, options, on_event, on_request_event)
@@ -450,6 +460,7 @@ impl OpenAiProvider {
             body,
             in_force_effort,
         } = self.create_body(request, options)?;
+        let idle_timeout = self.turn_reasoning(&options).stream_idle_timeout();
         let tokens = Auth::codex_tokens_for_auth(self.auth.as_ref())?;
         let mut reasoning_effort_emitted = false;
         let has_event_sink = on_event.is_some();
@@ -466,7 +477,13 @@ impl OpenAiProvider {
                 &mut forward as &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
             );
             self.codex_ws
-                .send_responses_turn_steerable(body, &tokens, &mut ws_events, &mut steering)
+                .send_responses_turn_steerable(
+                    body,
+                    &tokens,
+                    idle_timeout,
+                    &mut ws_events,
+                    &mut steering,
+                )
                 .await?
         };
         let body = match ws_turn {
@@ -523,6 +540,7 @@ impl OpenAiProvider {
         }
         self.collect_codex_sse_response(
             response,
+            idle_timeout,
             options.service_tier(),
             in_force_effort.as_deref(),
             &mut reasoning_effort_emitted,
@@ -535,6 +553,7 @@ impl OpenAiProvider {
     async fn collect_codex_sse_response(
         &self,
         response: reqwest::Response,
+        idle_timeout: std::time::Duration,
         requested_service_tier: Option<rho_sdk::model::ServiceTier>,
         in_force_effort: Option<&str>,
         reasoning_effort_emitted: &mut bool,
@@ -549,7 +568,7 @@ impl OpenAiProvider {
             let mut response_events = has_event_sink.then_some(
                 &mut forward as &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
             );
-            collect_codex_sse_response(response, &mut response_events).await
+            collect_codex_sse_response(response, idle_timeout, &mut response_events).await
         };
         match collected {
             Ok(output) => {
@@ -649,6 +668,7 @@ impl OpenAiProvider {
             body,
             in_force_effort,
         } = self.create_body(request, options)?;
+        let idle_timeout = self.turn_reasoning(&options).stream_idle_timeout();
         let http_result = self
             .post_responses(ResponsesEndpoint::Create, &body, Some(&cancellation))
             .await;
@@ -669,7 +689,7 @@ impl OpenAiProvider {
             };
             let mut response_events =
                 Some(&mut forward as &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send));
-            collect_codex_sse_response(response, &mut response_events).await?
+            collect_codex_sse_response(response, idle_timeout, &mut response_events).await?
         };
         if !reasoning_effort_emitted {
             self.emit_turn_reasoning_effort(in_force_effort.as_deref(), &mut on_event)?;

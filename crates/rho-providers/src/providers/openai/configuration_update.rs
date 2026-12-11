@@ -65,7 +65,7 @@ fn recorded_effort<'a>(message: &'a Message, identity: &ModelIdentity) -> Option
     })
 }
 
-fn assistant_context(message: &Message) -> Option<&[ProviderContextBlock]> {
+pub(super) fn assistant_context(message: &Message) -> Option<&[ProviderContextBlock]> {
     match message {
         Message::EnrichedAssistant(message) => Some(&message.provider_context),
         Message::AbortedAssistant(message) => Some(&message.provider_context),
@@ -92,7 +92,7 @@ fn effort_from_block<'a>(
         .filter(|effort| !effort.is_empty())
 }
 
-fn is_assistant_turn(message: &Message) -> bool {
+pub(super) fn is_assistant_turn(message: &Message) -> bool {
     matches!(
         message,
         Message::Assistant(_) | Message::EnrichedAssistant(_) | Message::AbortedAssistant(_)
