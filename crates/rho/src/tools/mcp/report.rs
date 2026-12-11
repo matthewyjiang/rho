@@ -89,6 +89,7 @@ pub(crate) enum McpServerStatus {
     TimedOut,
     NotLoaded,
     NeedsSecret,
+    NeedsLogin,
 }
 
 impl McpServerStatus {
@@ -102,6 +103,7 @@ impl McpServerStatus {
             Self::TimedOut => "timeout",
             Self::NotLoaded => "not loaded",
             Self::NeedsSecret => "needs secret",
+            Self::NeedsLogin => "needs sign-in",
         }
     }
 }
@@ -175,6 +177,11 @@ enum McpServerState {
         error: McpServerError,
         missing: Vec<McpSecretSlot>,
     },
+    /// It signs in with OAuth and no stored tokens let it connect, so it was
+    /// not started.
+    NeedsLogin {
+        error: McpServerError,
+    },
 }
 
 /// Why a server is not usable, as every report shows it: on one line, since
@@ -200,6 +207,7 @@ impl McpServerState {
             Self::TimedOut { .. } => McpServerStatus::TimedOut,
             Self::NotLoaded => McpServerStatus::NotLoaded,
             Self::NeedsSecrets { .. } => McpServerStatus::NeedsSecret,
+            Self::NeedsLogin { .. } => McpServerStatus::NeedsLogin,
         }
     }
 
@@ -210,7 +218,8 @@ impl McpServerState {
             | Self::Failed { .. }
             | Self::TimedOut { .. }
             | Self::NotLoaded
-            | Self::NeedsSecrets { .. } => true,
+            | Self::NeedsSecrets { .. }
+            | Self::NeedsLogin { .. } => true,
             Self::Disabled | Self::InvalidConfig { .. } => false,
         }
     }
@@ -220,7 +229,8 @@ impl McpServerState {
             Self::InvalidConfig { error }
             | Self::Failed { error }
             | Self::TimedOut { error, .. }
-            | Self::NeedsSecrets { error, .. } => Some(&error.0),
+            | Self::NeedsSecrets { error, .. }
+            | Self::NeedsLogin { error } => Some(&error.0),
             Self::Connected { .. } | Self::Connecting | Self::Disabled | Self::NotLoaded => None,
         }
     }
@@ -234,7 +244,8 @@ impl McpServerState {
             | Self::InvalidConfig { .. }
             | Self::Failed { .. }
             | Self::TimedOut { .. }
-            | Self::NotLoaded => &[],
+            | Self::NotLoaded
+            | Self::NeedsLogin { .. } => &[],
         }
     }
 
@@ -247,7 +258,8 @@ impl McpServerState {
             | Self::Failed { .. }
             | Self::TimedOut { .. }
             | Self::NotLoaded
-            | Self::NeedsSecrets { .. } => &[],
+            | Self::NeedsSecrets { .. }
+            | Self::NeedsLogin { .. } => &[],
         }
     }
 
@@ -262,7 +274,8 @@ impl McpServerState {
             | Self::Failed { .. }
             | Self::TimedOut { .. }
             | Self::NotLoaded
-            | Self::NeedsSecrets { .. } => 0,
+            | Self::NeedsSecrets { .. }
+            | Self::NeedsLogin { .. } => 0,
         }
     }
 
@@ -278,7 +291,8 @@ impl McpServerState {
             | Self::Failed { .. }
             | Self::TimedOut { .. }
             | Self::NotLoaded
-            | Self::NeedsSecrets { .. } => 0,
+            | Self::NeedsSecrets { .. }
+            | Self::NeedsLogin { .. } => 0,
         }
     }
 
@@ -291,7 +305,8 @@ impl McpServerState {
             | Self::Failed { .. }
             | Self::TimedOut { .. }
             | Self::NotLoaded
-            | Self::NeedsSecrets { .. } => None,
+            | Self::NeedsSecrets { .. }
+            | Self::NeedsLogin { .. } => None,
         }
     }
 
@@ -304,7 +319,8 @@ impl McpServerState {
             | Self::Failed { .. }
             | Self::TimedOut { .. }
             | Self::NotLoaded
-            | Self::NeedsSecrets { .. } => LiveServerFacts::default(),
+            | Self::NeedsSecrets { .. }
+            | Self::NeedsLogin { .. } => LiveServerFacts::default(),
         }
     }
 }
@@ -454,6 +470,22 @@ impl McpServerReport {
         }
     }
 
+    /// A server not started because it signs in with OAuth and no stored
+    /// tokens let it connect.
+    pub(crate) fn needs_login(
+        identity: impl Into<String>,
+        transport: McpTransportSummary,
+        error: impl AsRef<str>,
+    ) -> Self {
+        Self {
+            identity: identity.into(),
+            transport: Some(transport),
+            state: McpServerState::NeedsLogin {
+                error: McpServerError::new(error.as_ref()),
+            },
+        }
+    }
+
     pub(crate) fn failed(
         identity: impl Into<String>,
         transport: McpTransportSummary,
@@ -520,6 +552,7 @@ impl McpServerReport {
             McpServerState::NeedsSecrets { missing, .. } => Some(McpSeenOutcome::NeedsSecret {
                 missing: missing.clone(),
             }),
+            McpServerState::NeedsLogin { .. } => Some(McpSeenOutcome::NeedsLogin),
             McpServerState::Connecting
             | McpServerState::Disabled
             | McpServerState::InvalidConfig { .. }
@@ -596,7 +629,8 @@ impl McpServerReport {
             McpServerStatus::InvalidConfig
             | McpServerStatus::Failed
             | McpServerStatus::TimedOut
-            | McpServerStatus::NeedsSecret => {}
+            | McpServerStatus::NeedsSecret
+            | McpServerStatus::NeedsLogin => {}
         }
         if self.filtered_out_count() > 0 {
             lines.push(format!(
@@ -676,7 +710,8 @@ impl McpSessionSummary {
             McpServerStatus::InvalidConfig
             | McpServerStatus::Failed
             | McpServerStatus::TimedOut
-            | McpServerStatus::NeedsSecret => {
+            | McpServerStatus::NeedsSecret
+            | McpServerStatus::NeedsLogin => {
                 self.problems += 1;
             }
             McpServerStatus::Disabled | McpServerStatus::NotLoaded => {}
@@ -703,6 +738,7 @@ impl McpSessionSummary {
                 SessionMcpStatus::TimedOut => McpServerStatus::TimedOut,
                 SessionMcpStatus::NotLoaded => McpServerStatus::NotLoaded,
                 SessionMcpStatus::NeedsSecret => McpServerStatus::NeedsSecret,
+                SessionMcpStatus::NeedsLogin => McpServerStatus::NeedsLogin,
                 // A status a newer daemon sends counts as a problem, as in
                 // `/mcp`, so the row points there.
                 _ => McpServerStatus::Failed,

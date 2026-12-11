@@ -42,7 +42,7 @@ fn a_probe_hides_the_values_each_transport_is_given() {
                 headers: map(&[("X-Literal", "http-literal")]),
                 headers_from_env: map(&[("X-From", "HTTP_VAR")]),
                 headers_from_secret: vec!["Authorization".to_owned()],
-                oauth: None,
+                oauth: crate::tools::mcp::config::McpOAuth::Discover,
                 allow_insecure_http: false,
             },
             vec!["http-literal", "http-from-env"],

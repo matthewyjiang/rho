@@ -137,6 +137,17 @@ fn reloaded_text(
             .to_owned(),
         );
     }
+    if started.iter().any(|identity| {
+        report
+            .find(identity)
+            .is_some_and(|server| server.status() == McpServerStatus::NeedsLogin)
+    }) {
+        lines.push(
+            "A server that needs a sign-in starts once the user signs in to it in their browser, \
+             which only they can start, as the server's error says; then call mcp_reload again."
+                .to_owned(),
+        );
+    }
     lines.join("\n")
 }
 

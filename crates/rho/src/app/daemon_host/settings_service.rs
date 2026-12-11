@@ -221,6 +221,26 @@ impl SettingsService for DaemonHost {
         mcp_probe::probe(params, self.sessions.settings()).await
     }
 
+    async fn mcp_login(
+        &self,
+        params: McpLoginParams,
+    ) -> Result<(McpLoginResponse, LoginStream), RpcError> {
+        mcp_logins::start(
+            &self.logins,
+            params,
+            self.sessions.settings(),
+            Arc::clone(&self.sessions),
+        )
+        .await
+    }
+
+    async fn complete_mcp_login(
+        &self,
+        params: McpLoginCompleteParams,
+    ) -> Result<McpLoginCompleteResponse, RpcError> {
+        self.logins.complete(params)
+    }
+
     async fn mcp_secret_delete(
         &self,
         params: McpSecretDeleteParams,

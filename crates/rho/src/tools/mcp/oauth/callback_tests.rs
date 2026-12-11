@@ -67,7 +67,7 @@ fn only_the_callback_path_with_matching_state_is_accepted() {
 
 // Failure mode: the loopback filter and rmcp disagree on which `state` value
 // the redirect carries (first vs last, or raw vs form-decoded), so the listener
-// accepts a callback that handle_callback_url later rejects - or rejects the
+// accepts a callback that the token exchange later rejects - or rejects the
 // one that would succeed.
 // Owner layer: callback query parsing aligned with rmcp AuthorizationCallback.
 #[test]

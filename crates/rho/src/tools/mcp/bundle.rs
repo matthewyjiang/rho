@@ -301,6 +301,15 @@ async fn start(
                 ));
                 continue;
             }
+            ConnectResult::NeedsLogin { error } => {
+                tracing::info!(server = %identity, "MCP server needs a sign-in");
+                servers.push(McpServerReport::needs_login(
+                    identity,
+                    transport,
+                    error.to_string(),
+                ));
+                continue;
+            }
             ConnectResult::NeedsSecrets { missing } => {
                 tracing::warn!(server = %identity, missing = ?missing, "MCP server needs stored secrets");
                 servers.push(McpServerReport::needs_secrets(identity, transport, missing));

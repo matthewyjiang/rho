@@ -10154,7 +10154,7 @@
       ]
     },
     "LoginId": {
-      "description": "One login the daemon runs, unique across the daemon's life and\nunguessable, so only the client that started it can name it.",
+      "description": "One login the daemon runs, a provider's or an MCP server's, unique\nacross the daemon's life and unguessable, so only the client that\nstarted it can name it.",
       "type": "string"
     },
     "LoginOutcome": {
@@ -10425,6 +10425,64 @@
       ],
       "type": "object"
     },
+    "McpLoginCompleteParams": {
+      "description": "Params of [`MCP_LOGIN_COMPLETE`].",
+      "properties": {
+        "callback_url": {
+          "description": "The whole URL the browser was sent back to, query included: the\nlogin's `redirect_uri` with its `code`, `state` and any `iss`.",
+          "type": "string"
+        },
+        "login": {
+          "$ref": "#/$defs/LoginId",
+          "description": "A login started with a `redirect_uri`."
+        }
+      },
+      "required": [
+        "login",
+        "callback_url"
+      ],
+      "type": "object"
+    },
+    "McpLoginCompleteResponse": {
+      "description": "Result of [`MCP_LOGIN_COMPLETE`]: the daemon took the redirect and\nexchanges its code; how that ends follows as the login's\n[`super::AUTH_LOGIN_FINISHED`]. A redirect to another address or path\nthan the login's `redirect_uri`, or with another `state`, is refused\nwith [`crate::ErrorCode::InvalidParams`], and the login keeps waiting\nfor the right one. An id that names no login under way, a login started\nwithout a `redirect_uri`, or one that already took its redirect, is\nrefused with [`crate::ErrorCode::LoginNotFound`].",
+      "type": "object"
+    },
+    "McpLoginParams": {
+      "description": "Params of [`MCP_LOGIN`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment, whose credential store the tokens\nare saved to, as the sessions that client opens read them, and\nwhose variables fill the server's `headers_from_env`."
+        },
+        "identity": {
+          "description": "The server, as `config.toml`'s `[mcp.servers]` names it. A plugin's\nserver, a stdio one, and one whose config sends its own\n`Authorization` header are refused with\n[`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        },
+        "redirect_uri": {
+          "description": "Where the browser comes back to: `http://127.0.0.1:<port>/oauth/callback`\nor `http://[::1]:<port>/oauth/callback`, a listener the client runs on\nits own machine, which hands the redirect to [`MCP_LOGIN_COMPLETE`].\nAbsent, the daemon listens on its own loopback. Any other address is\nrefused with [`crate::ErrorCode::InvalidParams`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "identity"
+      ],
+      "type": "object"
+    },
+    "McpLoginResponse": {
+      "description": "Result of [`MCP_LOGIN`]: the login started. Its prompt and its end\nfollow as notifications on this connection, never before this response.\nA second login to a server with one under way, from any client, is\nrefused with [`crate::ErrorCode::LoginBusy`].",
+      "properties": {
+        "login": {
+          "$ref": "#/$defs/LoginId"
+        }
+      },
+      "required": [
+        "login"
+      ],
+      "type": "object"
+    },
     "McpProbeDraft": {
       "description": "A server not saved yet.",
       "properties": {
@@ -10521,7 +10579,7 @@
           "type": "object"
         },
         {
-          "description": "It needs an OAuth login, which a probe cannot open; a session that\ncan show a person a browser logs in when it first starts it.",
+          "description": "It signs in with OAuth and no tokens are stored for it, which a\nprobe does not ask for; [`crate::MCP_LOGIN`] signs it in, as a\nperson chooses to. A draft named after a saved server with the\nsaved `url` and `oauth` reads that server's tokens.",
           "properties": {
             "error": {
               "type": "string"
@@ -10911,6 +10969,19 @@
           "required": [
             "type",
             "missing"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It was not started because it signs in with OAuth and no tokens\nare stored for it; [`crate::MCP_LOGIN`] signs it in.",
+          "properties": {
+            "type": {
+              "const": "needs_login",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         },
@@ -19974,7 +20045,7 @@
           "type": "boolean"
         },
         "error": {
-          "description": "Why the server failed, timed out, needs a secret, or has an invalid configuration, in\none line of plain text, for a client to lead with; `detail` also\nshows it. Absent for every other status, when rho has no words for\nit, and from a daemon that predates it.",
+          "description": "Why the server failed, timed out, needs a secret or a sign-in, or has an invalid configuration, in\none line of plain text, for a client to lead with; `detail` also\nshows it. Absent for every other status, when rho has no words for\nit, and from a daemon that predates it.",
           "type": [
             "string",
             "null"
@@ -20051,6 +20122,11 @@
         {
           "const": "needs_secret",
           "description": "Not started because stored secrets it reads hold no value;\n[`super::SessionMcpServerAnswer::missing_secrets`] names them, and\n`error` says so as display text. [`crate::MCP_SECRET_SET`] stores one.",
+          "type": "string"
+        },
+        {
+          "const": "needs_login",
+          "description": "Not started because it signs in with OAuth and no tokens are stored\nfor it, or they no longer refresh; `error` says so as display text.\nA session never opens the browser itself: [`crate::MCP_LOGIN`] signs\nit in, after which the session starts it again.",
           "type": "string"
         },
         {
@@ -25615,6 +25691,22 @@
       },
       "result": {
         "$ref": "#/$defs/McpListResponse"
+      }
+    },
+    "rho/mcp/login": {
+      "params": {
+        "$ref": "#/$defs/McpLoginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/McpLoginResponse"
+      }
+    },
+    "rho/mcp/login/complete": {
+      "params": {
+        "$ref": "#/$defs/McpLoginCompleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/McpLoginCompleteResponse"
       }
     },
     "rho/mcp/probe": {

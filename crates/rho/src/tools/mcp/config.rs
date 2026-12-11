@@ -132,11 +132,59 @@ pub(crate) enum McpSamplingPolicy {
     Ask,
 }
 
-/// OAuth 2.1 authorization for one Streamable HTTP server.
-///
-/// The table's presence is the opt-in, so an empty `[mcp.servers.<id>.oauth]`
-/// asks for full discovery with dynamic client registration. Nothing secret
-/// belongs here: tokens live in the credential store, never in config.
+/// Whether, and how, one Streamable HTTP server signs in with OAuth 2.1.
+/// No default: `Off` is the boundary a package's server must not cross, so
+/// every server names its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum McpOAuth {
+    /// A server of the user's config with no `oauth` table: it signs in
+    /// with full discovery and dynamic client registration when its 401
+    /// points at OAuth metadata, and connects as configured otherwise.
+    Discover,
+    /// A server of the user's config with an `oauth` table.
+    Configured(McpOAuthConfig),
+    /// A server a plugin or an ACP host declared: OAuth is the user's
+    /// decision in their own config, not something a package can ask for.
+    Off,
+}
+
+impl McpOAuth {
+    /// The settings a sign-in runs with, `None` for a server that never
+    /// signs in.
+    pub(crate) fn config(&self) -> Option<std::borrow::Cow<'_, McpOAuthConfig>> {
+        match self {
+            Self::Discover => Some(std::borrow::Cow::Owned(McpOAuthConfig::default())),
+            Self::Configured(config) => Some(std::borrow::Cow::Borrowed(config)),
+            Self::Off => None,
+        }
+    }
+
+    /// The `oauth` table config holds for it, if any.
+    fn table(&self) -> Option<&McpOAuthConfig> {
+        match self {
+            Self::Configured(config) => Some(config),
+            Self::Discover | Self::Off => None,
+        }
+    }
+
+    /// Whether config holds no `oauth` table for it.
+    fn is_unconfigured(&self) -> bool {
+        self.table().is_none()
+    }
+}
+
+/// Only a configured table is written back: the other two are what a
+/// missing table means where the server comes from.
+impl Serialize for McpOAuth {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.table().serialize(serializer)
+    }
+}
+
+/// The `oauth` table of one Streamable HTTP server: optional tuning of a
+/// sign-in. An empty table asks for what no table does, full discovery with
+/// dynamic client registration. Nothing secret belongs here: tokens live in
+/// the credential store, never in config.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct McpOAuthConfig {
@@ -282,6 +330,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                         super::validate_oauth_client(oauth.client_id.as_deref(), &oauth.scopes)
                             .map_err(serde::de::Error::custom)?;
                     }
+                    let oauth = oauth.map_or(McpOAuth::Discover, McpOAuth::Configured);
                     (
                         enabled,
                         tools,
@@ -340,11 +389,10 @@ pub(crate) enum McpTransport {
         /// ([`super::secrets`]), each under its own name.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         headers_from_secret: Vec<String>,
-        /// OAuth 2.1 authorization, opted into by declaring the table. A
-        /// configured `Authorization` header suppresses it: the user already
-        /// said which credential to send.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        oauth: Option<McpOAuthConfig>,
+        /// OAuth 2.1 authorization. A configured `Authorization` header
+        /// suppresses it: the user already said which credential to send.
+        #[serde(skip_serializing_if = "McpOAuth::is_unconfigured")]
+        oauth: McpOAuth,
         /// User opt-in for cleartext HTTP to a non-loopback host. Plugins
         /// cannot set this. OAuth discovery still requires HTTPS or loopback.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -352,7 +400,66 @@ pub(crate) enum McpTransport {
     },
 }
 
+/// Why a server cannot be signed in with Rho's OAuth.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum NoSignIn {
+    #[error("it runs a command, which signs in as it chooses")]
+    Stdio,
+    #[error("its plugin or host decides how it signs in")]
+    NotOffered,
+    #[error("its config sends an Authorization header, which Rho sends instead")]
+    OwnAuthorization,
+}
+
+/// A server a person may sign in with Rho's OAuth, with what its sign-in
+/// reads: [`McpTransport::sign_in`] is the only way to get one.
+#[derive(Clone, Debug)]
+pub(crate) struct McpSignIn {
+    pub(crate) url: String,
+    pub(crate) headers: BTreeMap<String, String>,
+    pub(crate) headers_from_env: BTreeMap<String, String>,
+    pub(crate) headers_from_secret: Vec<String>,
+    pub(crate) allow_insecure_http: bool,
+    pub(crate) config: McpOAuthConfig,
+}
+
 impl McpTransport {
+    /// Whether a person may sign this server in with Rho's OAuth: a
+    /// Streamable HTTP server of the user's config that names no
+    /// `Authorization` header of its own.
+    pub(crate) fn sign_in(&self) -> Result<McpSignIn, NoSignIn> {
+        let Self::StreamableHttp {
+            url,
+            headers,
+            headers_from_env,
+            headers_from_secret,
+            oauth,
+            allow_insecure_http,
+        } = self
+        else {
+            return Err(NoSignIn::Stdio);
+        };
+        let config = oauth.config().ok_or(NoSignIn::NotOffered)?;
+        let named = headers
+            .keys()
+            .chain(headers_from_env.keys())
+            .chain(headers_from_secret);
+        if named
+            .into_iter()
+            .any(|name| name.eq_ignore_ascii_case("authorization"))
+        {
+            return Err(NoSignIn::OwnAuthorization);
+        }
+        Ok(McpSignIn {
+            url: url.clone(),
+            headers: headers.clone(),
+            headers_from_env: headers_from_env.clone(),
+            headers_from_secret: headers_from_secret.clone(),
+            allow_insecure_http: *allow_insecure_http,
+            config: config.into_owned(),
+        })
+    }
+
     /// The stored secrets ([`super::secrets`]) the server reads when it
     /// connects: a stdio server's `env_from_secret`, a Streamable HTTP
     /// server's `headers_from_secret`.
@@ -414,3 +521,7 @@ impl McpToolFilter {
             && !self.deny.iter().any(|denied| denied == name)
     }
 }
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

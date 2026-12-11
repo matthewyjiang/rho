@@ -932,7 +932,7 @@ fn translates_streamable_http_server_with_literal_headers() {
             headers,
             headers_from_env,
             headers_from_secret,
-            oauth: None,
+            oauth: crate::tools::mcp::config::McpOAuth::Off,
             allow_insecure_http: false,
         } => {
             assert!(headers_from_secret.is_empty());
