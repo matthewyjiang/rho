@@ -139,6 +139,11 @@ mod mcp_probe;
 #[path = "support/daemon_mcp_seen.rs"]
 mod mcp_seen;
 
+// Unix: its OAuth MCP server is a Python script run through `python3`.
+#[cfg(unix)]
+#[path = "support/daemon_mcp_login.rs"]
+mod mcp_login;
+
 #[path = "support/daemon_auth.rs"]
 mod auth;
 

@@ -222,9 +222,13 @@ const NEEDS_ANSWER: &[&str] = &[
     HOOKS_FILE_SET,
     // A put may keep a server's secret while pointing the server elsewhere,
     // and the revision of a put that fills a guessed secret tells whether
-    // the guess was right. A probe starts a saved server with its stored
-    // secrets.
+    // the guess was right.
     MCP_CONFIG_SET,
+    // A sign-in acts for the person whose browser approves it, and its
+    // completion carries the code that signs the server in.
+    MCP_LOGIN,
+    MCP_LOGIN_COMPLETE,
+    // A probe starts a saved server with its stored secrets.
     MCP_PROBE,
     // Accepting vouched devices lets a linked machine hand out a device's
     // full control of this one; only a person decides that.

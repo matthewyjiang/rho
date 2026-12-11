@@ -207,6 +207,7 @@ mod mcp;
 mod mcp_answer;
 mod mcp_config;
 mod mcp_list;
+mod mcp_login;
 mod mcp_probe;
 mod mcp_secret;
 mod mcp_status;
@@ -275,6 +276,7 @@ pub use mcp::*;
 pub use mcp_answer::*;
 pub use mcp_config::*;
 pub use mcp_list::*;
+pub use mcp_login::*;
 pub use mcp_probe::*;
 pub use mcp_secret::*;
 pub use mcp_status::*;
@@ -717,6 +719,8 @@ protocol! {
         McpConfigSet = MCP_CONFIG_SET: McpConfigSetParams => McpConfigSetResponse,
         McpSecretSet = MCP_SECRET_SET: McpSecretSetParams => McpSecretSetResponse,
         McpProbe = MCP_PROBE: McpProbeParams => McpProbeResponse,
+        McpLogin = MCP_LOGIN: McpLoginParams => McpLoginResponse,
+        McpLoginComplete = MCP_LOGIN_COMPLETE: McpLoginCompleteParams => McpLoginCompleteResponse,
         McpSecretDelete = MCP_SECRET_DELETE: McpSecretDeleteParams => McpSecretDeleteResponse,
         HooksList = HOOKS_LIST: HooksListParams => HooksListResponse,
         HooksFileGet = HOOKS_FILE_GET: HooksFileGetParams => HooksFileGetResponse,

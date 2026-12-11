@@ -101,6 +101,7 @@ pub(crate) enum ServiceCall {
     SetPluginEnabled(PluginsSetEnabledParams),
     RemovePlugin(PluginsRemoveParams),
     CancelLogin(AuthLoginCancelParams),
+    CompleteMcpLogin(McpLoginCompleteParams),
     ChooseStore(AuthChooseStoreParams),
     ConfigSchema,
     RegisterConfig(ConfigRegisterParams),
@@ -277,6 +278,9 @@ impl ServiceCall {
             }
             PLUGINS_REMOVE => decode_params::<PluginsRemove>(params).map(Self::RemovePlugin),
             AUTH_LOGIN_CANCEL => decode_params::<AuthLoginCancel>(params).map(Self::CancelLogin),
+            MCP_LOGIN_COMPLETE => {
+                decode_params::<McpLoginComplete>(params).map(Self::CompleteMcpLogin)
+            }
             AUTH_CHOOSE_STORE => decode_params::<AuthChooseStore>(params).map(Self::ChooseStore),
             CONFIG_SCHEMA => decode_params::<ConfigSchemaMethod>(params)
                 .map(|ConfigSchemaParams {}| Self::ConfigSchema),
@@ -380,6 +384,7 @@ impl ServiceCall {
             | Self::SetPluginEnabled(_)
             | Self::RemovePlugin(_)
             | Self::CancelLogin(_)
+            | Self::CompleteMcpLogin(_)
             | Self::ChooseStore(_)
             | Self::ConfigSchema
             | Self::RegisterConfig(_)
@@ -496,6 +501,7 @@ impl ServiceCall {
             | Self::SetPluginEnabled(_)
             | Self::RemovePlugin(_)
             | Self::CancelLogin(_)
+            | Self::CompleteMcpLogin(_)
             | Self::ChooseStore(_)
             | Self::ConfigSchema
             | Self::RegisterConfig(_)
@@ -747,6 +753,9 @@ impl ServiceCall {
             }
             Self::CancelLogin(params) => {
                 encode_result::<AuthLoginCancel>(&service.cancel_login(params).await?)
+            }
+            Self::CompleteMcpLogin(params) => {
+                encode_result::<McpLoginComplete>(&service.complete_mcp_login(params).await?)
             }
             Self::ChooseStore(params) => {
                 encode_result::<AuthChooseStore>(&service.choose_store(params).await?)

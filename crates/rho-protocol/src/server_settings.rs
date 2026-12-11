@@ -15,13 +15,14 @@ use std::{future::Future, sync::Arc};
 use crate::methods::*;
 use crate::{
     forward::{ConfigWatch, Forwarders, ModelWatch},
+    login_relay::LoginStream,
     server_codec::{encode_result, unsupported},
     server_outbox::Responder,
     RpcError,
 };
 
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
-/// `rho/mcp/config/*`, `rho/hooks/list`, `rho/hooks/file/*`,
+/// `rho/mcp/config/*`, `rho/mcp/secret/*`, `rho/mcp/probe`, `rho/mcp/login*`, `rho/hooks/list`, `rho/hooks/file/*`,
 /// `rho/hooks/config/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`,
 /// which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
@@ -375,6 +376,28 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<McpProbeResponse, RpcError>> + Send {
         let _ = params;
         unsupported(MCP_PROBE)
+    }
+
+    /// Handles `rho/mcp/login`: start an MCP server's OAuth sign-in in a
+    /// task the service owns, which sends its prompt and end through the
+    /// [`crate::LoginRelay`] whose [`crate::LoginStream`] this returns, as
+    /// [`crate::Service::login`] does. `rho/auth/login_cancel` stops it.
+    fn mcp_login(
+        &self,
+        params: McpLoginParams,
+    ) -> impl Future<Output = Result<(McpLoginResponse, LoginStream), RpcError>> + Send {
+        let _ = params;
+        unsupported(MCP_LOGIN)
+    }
+
+    /// Handles `rho/mcp/login/complete`: hand a login the redirect its
+    /// client's listener received, without waiting for the exchange.
+    fn complete_mcp_login(
+        &self,
+        params: McpLoginCompleteParams,
+    ) -> impl Future<Output = Result<McpLoginCompleteResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MCP_LOGIN_COMPLETE)
     }
 
     /// Handles `rho/mcp/secret/delete`: delete a server's stored secret.

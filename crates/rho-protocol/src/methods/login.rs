@@ -8,6 +8,10 @@
 //! [`AUTH_LOGIN_FINISHED`] once the login ended, on the connection that
 //! started it. A login belongs to that connection: when it closes, the
 //! daemon cancels the login.
+//!
+//! An MCP server's OAuth sign-in ([`super::MCP_LOGIN`]) sends the same two
+//! notifications and stops with the same [`AUTH_LOGIN_CANCEL`]; its prompt
+//! has no code, and its end refreshes no model list.
 
 use std::fmt;
 
@@ -25,8 +29,9 @@ pub const AUTH_LOGIN_PROMPT: &str = "rho/auth/login_prompt";
 /// A login ended.
 pub const AUTH_LOGIN_FINISHED: &str = "rho/auth/login_finished";
 
-/// One login the daemon runs, unique across the daemon's life and
-/// unguessable, so only the client that started it can name it.
+/// One login the daemon runs, a provider's or an MCP server's, unique
+/// across the daemon's life and unguessable, so only the client that
+/// started it can name it.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]

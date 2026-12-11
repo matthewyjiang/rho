@@ -38,7 +38,7 @@ pub(super) async fn probe(
         .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
     let (identity, server, secrets) = match params.server {
         McpProbeServer::Saved { identity } => {
-            let server = saved(&config.mcp, &identity)?;
+            let server = saved_server(&config.mcp, &identity)?;
             let secrets = McpProbeSecrets {
                 unsaved: BTreeMap::new(),
                 stored: McpProbeStoredSecrets::Read,
@@ -59,7 +59,10 @@ pub(super) async fn probe(
 }
 
 /// Server `identity` of `config`, which must hold it and load it.
-fn saved(config: &McpConfig, identity: &str) -> Result<McpServerConfig, RpcError> {
+pub(super) fn saved_server(
+    config: &McpConfig,
+    identity: &str,
+) -> Result<McpServerConfig, RpcError> {
     if let Some(server) = config.servers.get(identity) {
         return Ok(server.clone());
     }

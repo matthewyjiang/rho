@@ -151,6 +151,8 @@ impl Connection {
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
                     AUTH_LOGIN => decode_params::<AuthLogin>(params)
                         .map(|params| Route::Stream(StreamRequest::Login(params))),
+                    MCP_LOGIN => decode_params::<McpLogin>(params)
+                        .map(|params| Route::Stream(StreamRequest::McpLogin(params))),
                     CONFIG_GET => decode_params::<ConfigGet>(params).map(|params| {
                         Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
                     }),

@@ -4,8 +4,14 @@
 //! authorization server metadata, RFC 7591 dynamic client registration,
 //! PKCE with S256, the RFC 8707 `resource` indicator, issuer binding, and
 //! refresh. This module owns the parts that are Rho's: when authorization
-//! applies at all, where the tokens live, whether a browser may be opened,
-//! and the budgets that keep a stalled login from hanging session startup.
+//! applies at all, where the tokens live, which scopes to ask for, and the
+//! budgets that keep a stalled login from hanging anything.
+//!
+//! A server's start never opens a browser on its own, with one exception: a
+//! server with an `oauth` table, started by `rho run` in a terminal, logs in
+//! there as it always has. Everywhere else a server with no stored tokens
+//! fails as [`McpLoginRequired`], and a person signs it in with
+//! [`login::McpLogin`], which the daemon runs for `rho/mcp/login`.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -13,22 +19,20 @@ use anyhow::{bail, Context};
 use http::{HeaderName, HeaderValue};
 use rmcp::transport::auth::{
     AuthClient, AuthorizationManager, AuthorizationMetadata, AuthorizationMetadataSource,
-    AuthorizationRequest, AuthorizationSession,
 };
 
-use super::{config::McpOAuthConfig, validate};
+use super::{
+    config::{McpOAuth, McpOAuthConfig},
+    validate,
+};
 
 pub(crate) mod callback;
+pub(crate) mod login;
 pub(crate) mod store;
 
-/// Client name offered during dynamic client registration.
-const CLIENT_NAME: &str = "Rho";
 /// Discovery, stored-credential load, and refresh are machine-to-machine work.
 /// A minute is generous for them and still bounds an unresponsive server.
 const DISCOVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
-/// A browser login involves a person. Five minutes is the usual grant window;
-/// past that the session start fails rather than waiting forever.
-const LOGIN_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Whether this process may hand the user a browser login.
 ///
@@ -38,17 +42,15 @@ const LOGIN_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
 pub(crate) enum McpAuthorizationMode {
     /// A person is at the terminal and can finish a browser login.
     Interactive,
-    /// Batch, CI, or inventory context: refuse rather than block.
+    /// Batch, CI, inventory, or daemon context: refuse rather than block.
     NonInteractive,
 }
 
-/// A server needs a browser login, which a non-interactive context cannot
-/// open, and has no stored OAuth credentials to use instead.
+/// A server signs in with OAuth and no stored tokens let it connect. Only
+/// a person's sign-in fixes it, which no server start opens by itself.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "no stored OAuth credentials and this context cannot open a browser. \
-     Start Rho interactively in a terminal to authorize `{identity}`, \
-     then rerun this command."
+    "`{identity}` needs a sign-in: no usable OAuth tokens are stored for it; sign it in from Rho UI, or give it an `oauth` table and start it once with `rho run` in a terminal"
 )]
 pub(crate) struct McpLoginRequired {
     identity: String,
@@ -153,12 +155,43 @@ impl AuthorizationPrompt {
     }
 }
 
+/// Why OAuth applies to a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OptIn {
+    /// The user's config has an `oauth` table for it.
+    Configured,
+    /// The user's config has none, so it applies once the server's 401
+    /// points at OAuth metadata.
+    Discovered,
+}
+
+/// How hard discovery looks for a server's OAuth metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lookup {
+    /// The server signs in with OAuth: look at the well-known paths whatever
+    /// its unauthenticated request answered, and fail when nothing is there.
+    Always,
+    /// The server may: only a 401 that leads to vetted metadata makes it
+    /// sign in, and anything else, a timeout included, connects it plain.
+    IfChallenged,
+}
+
+impl OptIn {
+    fn lookup(self) -> Lookup {
+        match self {
+            Self::Configured => Lookup::Always,
+            Self::Discovered => Lookup::IfChallenged,
+        }
+    }
+}
+
 /// Whether OAuth applies to one Streamable HTTP server.
 #[derive(Debug, PartialEq, Eq)]
 enum AuthorizationPlan<'a> {
-    /// No `oauth` table, or the user already named the credential to send.
+    /// A plugin's or a host's server, or the user already named the
+    /// credential to send.
     Skip,
-    Run(&'a McpOAuthConfig),
+    Run(std::borrow::Cow<'a, McpOAuthConfig>, OptIn),
 }
 
 /// Decide whether to authorize, and say why when the answer is no.
@@ -168,49 +201,74 @@ enum AuthorizationPlan<'a> {
 /// mint a second one they never asked for.
 fn authorization_plan<'a>(
     identity: &str,
-    oauth: Option<&'a McpOAuthConfig>,
+    oauth: &'a McpOAuth,
     headers: &HashMap<HeaderName, HeaderValue>,
 ) -> AuthorizationPlan<'a> {
-    let Some(oauth) = oauth else {
-        return AuthorizationPlan::Skip;
+    let opt_in = match oauth {
+        McpOAuth::Off => return AuthorizationPlan::Skip,
+        McpOAuth::Discover => OptIn::Discovered,
+        McpOAuth::Configured(_) => OptIn::Configured,
     };
     if headers.contains_key(&http::header::AUTHORIZATION) {
-        tracing::info!(
-            server = %identity,
-            "MCP server has a configured Authorization header; its OAuth configuration is unused"
-        );
+        if opt_in == OptIn::Configured {
+            tracing::info!(
+                server = %identity,
+                "MCP server has a configured Authorization header; its OAuth configuration is unused"
+            );
+        }
         return AuthorizationPlan::Skip;
     }
-    AuthorizationPlan::Run(oauth)
+    match oauth.config() {
+        Some(config) => AuthorizationPlan::Run(config, opt_in),
+        None => AuthorizationPlan::Skip,
+    }
+}
+
+/// Whether authorizing a server may wait on a person's browser login: only
+/// one with an `oauth` table, started where a person can finish one.
+/// Everything else authorizing does is machine-to-machine, so a server's
+/// start counts it inside its startup budget.
+pub(super) fn may_wait_for_a_person(oauth: &McpOAuth, mode: McpAuthorizationMode) -> bool {
+    matches!(
+        (oauth, mode),
+        (McpOAuth::Configured(_), McpAuthorizationMode::Interactive)
+    )
+}
+
+/// What a server's start runs on once authorization settled.
+#[derive(Debug)]
+pub(super) enum Prepared {
+    Client(McpHttpClient),
+    /// It signs in with OAuth and no stored tokens let it connect.
+    NeedsLogin(McpLoginRequired),
 }
 
 /// Resolve the HTTP client for one Streamable HTTP server before its session
-/// starts, running the OAuth flow when the server is configured for it. Its
-/// tokens are kept in `tokens`, the credentials of the session the server
-/// belongs to, whose writes rebuild no provider.
+/// starts: its stored OAuth tokens when it signs in with OAuth, and a plain
+/// client otherwise. Its tokens are kept in `tokens`, the credentials of the
+/// session the server belongs to, whose writes rebuild no provider.
 pub(super) async fn prepare_http_client(
     identity: &str,
     url: &str,
-    oauth: Option<&McpOAuthConfig>,
+    oauth: &McpOAuth,
     headers: &HashMap<HeaderName, HeaderValue>,
     mode: McpAuthorizationMode,
     tokens: Arc<dyn rho_providers::credentials::CredentialStore>,
-) -> anyhow::Result<McpHttpClient> {
-    let oauth = match authorization_plan(identity, oauth, headers) {
-        AuthorizationPlan::Skip => return Ok(McpHttpClient::Default),
-        AuthorizationPlan::Run(oauth) => oauth,
+) -> anyhow::Result<Prepared> {
+    let (config, opt_in) = match authorization_plan(identity, oauth, headers) {
+        AuthorizationPlan::Skip => return Ok(Prepared::Client(McpHttpClient::Default)),
+        AuthorizationPlan::Run(config, opt_in) => (config, opt_in),
     };
-    authorize(
+    let server = login::McpServerAuth {
         identity,
         url,
-        oauth,
+        config: &config,
         headers,
-        mode,
         tokens,
-        AuthorizationPrompt::DesktopBrowser,
-    )
-    .await
-    .with_context(|| format!("MCP server `{identity}` could not be authorized"))
+    };
+    authorize(&server, opt_in, mode, AuthorizationPrompt::DesktopBrowser)
+        .await
+        .with_context(|| format!("MCP server `{identity}` could not be authorized"))
 }
 
 /// Drive discovery, reuse, and login for one server.
@@ -218,60 +276,83 @@ pub(super) async fn prepare_http_client(
 /// Split from `prepare_http_client` so tests can supply their own credential
 /// store and browser stand-in instead of the process-wide ones.
 async fn authorize(
-    identity: &str,
-    url: &str,
-    oauth: &McpOAuthConfig,
-    headers: &HashMap<HeaderName, HeaderValue>,
+    server: &login::McpServerAuth<'_>,
+    opt_in: OptIn,
     mode: McpAuthorizationMode,
-    credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
     prompt: AuthorizationPrompt,
-) -> anyhow::Result<McpHttpClient> {
-    let store = store::McpOAuthCredentialStore::new(identity, credentials);
-    let mut manager = tokio::time::timeout(
-        DISCOVERY_BUDGET,
-        discover(identity, url, headers, store.clone()),
-    )
-    .await
-    .with_context(|| {
-        format!(
-            "OAuth discovery exceeded {} seconds",
-            DISCOVERY_BUDGET.as_secs()
-        )
-    })??;
-
-    let reusable = tokio::time::timeout(DISCOVERY_BUDGET, manager.initialize_from_store())
+) -> anyhow::Result<Prepared> {
+    let Discovery::Found {
+        mut manager,
+        challenge,
+        scopes_supported,
+    } = discover_server(server, opt_in.lookup()).await?
+    else {
+        return Ok(Prepared::Client(McpHttpClient::Default));
+    };
+    let needs_login = || {
+        Prepared::NeedsLogin(McpLoginRequired {
+            identity: server.identity.to_owned(),
+        })
+    };
+    let stored = tokio::time::timeout(DISCOVERY_BUDGET, stored_tokens(&mut manager))
         .await
         .with_context(|| {
             format!(
-                "reading stored OAuth credentials exceeded {} seconds",
+                "reading or refreshing stored OAuth credentials exceeded {} seconds",
                 DISCOVERY_BUDGET.as_secs()
             )
-        })?
-        .context("stored OAuth credentials could not be reused")?;
-    if reusable {
-        tracing::debug!(server = %identity, "reusing stored MCP OAuth credentials");
-        return authorized_client(manager);
+        })??;
+    match stored {
+        StoredTokens::Usable => {
+            tracing::debug!(server = %server.identity, "reusing stored MCP OAuth credentials");
+            return Ok(Prepared::Client(authorized_client(*manager)?));
+        }
+        StoredTokens::None => {}
     }
-
-    match mode {
-        McpAuthorizationMode::Interactive => {}
-        McpAuthorizationMode::NonInteractive => {
-            return Err(McpLoginRequired {
-                identity: identity.to_owned(),
-            }
-            .into())
+    // Only an `oauth` table the user wrote, in a terminal, logs in on its
+    // own: a discovered server waits for a person to choose to sign in.
+    match (mode, opt_in) {
+        (McpAuthorizationMode::Interactive, OptIn::Configured) => {}
+        (McpAuthorizationMode::NonInteractive, _) | (_, OptIn::Discovered) => {
+            return Ok(needs_login())
         }
     }
+    let found = login::Found {
+        manager: *manager,
+        challenge: challenge.as_deref(),
+        scopes_supported: scopes_supported.as_deref(),
+    };
+    let pending = login::McpLogin::begin(server, found, login::Redirect::Loopback).await?;
+    prompt.present(pending.url())?;
+    let manager = pending.finish().await?;
+    Ok(Prepared::Client(authorized_client(manager)?))
+}
 
-    let manager = tokio::time::timeout(LOGIN_BUDGET, log_in(identity, manager, oauth, prompt))
+/// Whether the store holds tokens a session can start with.
+enum StoredTokens {
+    Usable,
+    /// None, or an expired access token that no longer refreshes.
+    None,
+}
+
+/// Loads the stored tokens into `manager` and makes sure the access token
+/// works now, refreshing an expired one, so a login that lapsed reads as
+/// needing a sign-in rather than as a failed start.
+async fn stored_tokens(manager: &mut AuthorizationManager) -> anyhow::Result<StoredTokens> {
+    let loaded = manager
+        .initialize_from_store()
         .await
-        .with_context(|| {
-            format!(
-                "browser authorization exceeded {} seconds",
-                LOGIN_BUDGET.as_secs()
-            )
-        })??;
-    authorized_client(manager)
+        .context("stored OAuth credentials could not be reused")?;
+    if !loaded {
+        return Ok(StoredTokens::None);
+    }
+    match manager.get_access_token().await {
+        Ok(_) => Ok(StoredTokens::Usable),
+        Err(rmcp::transport::auth::AuthError::AuthorizationRequired) => Ok(StoredTokens::None),
+        Err(error) => {
+            Err(anyhow::anyhow!(error)).context("stored OAuth credentials could not be refreshed")
+        }
+    }
 }
 
 fn authorized_client(manager: AuthorizationManager) -> anyhow::Result<McpHttpClient> {
@@ -293,14 +374,89 @@ pub(super) fn transport_http_client() -> anyhow::Result<reqwest::Client> {
         .context("reqwest client with static settings could not build")
 }
 
-/// Learn where to authorize: ask the server, read its 401 challenge, then
-/// resolve and vet the authorization server metadata.
+/// What discovery found for one server.
+enum Discovery {
+    /// It signs in with OAuth: `manager` knows its vetted metadata,
+    /// `challenge` is its 401's `WWW-Authenticate`, if it sent one, and
+    /// `scopes_supported` what its authorization server lists.
+    Found {
+        /// Boxed: it is large, and most servers are `Plain`.
+        manager: Box<AuthorizationManager>,
+        challenge: Option<String>,
+        scopes_supported: Option<Vec<String>>,
+    },
+    /// A server whose config has no `oauth` table let an unauthenticated
+    /// request in, or could not be asked: it connects as configured.
+    Plain,
+}
+
+/// Ask the server one unauthenticated question, then discover its
+/// authorization server from the answer, within [`DISCOVERY_BUDGET`].
+/// [`Lookup::IfChallenged`] turns every way of not finding OAuth into
+/// [`Discovery::Plain`]; [`Lookup::Always`] fails instead.
+async fn discover_server(
+    server: &login::McpServerAuth<'_>,
+    lookup: Lookup,
+) -> anyhow::Result<Discovery> {
+    let found = tokio::time::timeout(DISCOVERY_BUDGET, find_metadata(server, lookup)).await;
+    match (found, lookup) {
+        (Ok(Ok(discovery)), _) => Ok(discovery),
+        (Ok(Err(error)), Lookup::Always) => Err(error),
+        (Err(_), Lookup::Always) => bail!(
+            "OAuth discovery exceeded DISCOVERY_BUDGET ({} seconds)",
+            DISCOVERY_BUDGET.as_secs()
+        ),
+        // A server that only might sign in connects as configured, and
+        // fails there with its own reason.
+        (Ok(Err(error)), Lookup::IfChallenged) => {
+            tracing::debug!(
+                server = %server.identity,
+                error = %format!("{error:#}"),
+                "MCP server's 401 points at no usable OAuth metadata; connecting without OAuth"
+            );
+            Ok(Discovery::Plain)
+        }
+        (Err(_), Lookup::IfChallenged) => {
+            tracing::info!(
+                server = %server.identity,
+                budget_secs = DISCOVERY_BUDGET.as_secs(),
+                "MCP server's OAuth check exceeded DISCOVERY_BUDGET; connecting without OAuth"
+            );
+            Ok(Discovery::Plain)
+        }
+    }
+}
+
+async fn find_metadata(
+    server: &login::McpServerAuth<'_>,
+    lookup: Lookup,
+) -> anyhow::Result<Discovery> {
+    let challenge = match (
+        protected_resource_challenge(server.url, server.headers).await,
+        lookup,
+    ) {
+        (Challenge::NotUnauthorized, Lookup::IfChallenged) => return Ok(Discovery::Plain),
+        (Challenge::NotUnauthorized, Lookup::Always) => None,
+        (Challenge::Unauthorized(header), _) => header,
+    };
+    let store = store::McpOAuthCredentialStore::new(server.identity, Arc::clone(&server.tokens));
+    let (manager, scopes_supported) =
+        discover(server.identity, server.url, challenge.as_deref(), store).await?;
+    Ok(Discovery::Found {
+        manager: Box::new(manager),
+        challenge,
+        scopes_supported,
+    })
+}
+
+/// Learn where to authorize from the 401 challenge, then resolve and vet
+/// the authorization server metadata. Also gives the scopes it lists.
 async fn discover(
     identity: &str,
     url: &str,
-    headers: &HashMap<HeaderName, HeaderValue>,
+    challenge: Option<&str>,
     store: store::McpOAuthCredentialStore,
-) -> anyhow::Result<AuthorizationManager> {
+) -> anyhow::Result<(AuthorizationManager, Option<Vec<String>>)> {
     // rmcp builds its own reqwest client here; install the TLS provider first.
     rho_providers::ensure_rustls_ring_provider();
     let mut manager = AuthorizationManager::new(url)
@@ -308,9 +464,8 @@ async fn discover(
         .context("could not start OAuth discovery")?;
     manager.set_credential_store(store);
 
-    let challenge = protected_resource_challenge(url, headers).await;
     let resolution = manager
-        .resolve_metadata_from_challenge(challenge.as_deref())
+        .resolve_metadata_from_challenge(challenge)
         .await
         .context("authorization server metadata could not be read")?;
     match resolution.source {
@@ -330,8 +485,9 @@ async fn discover(
         issuer = resolution.metadata.issuer.as_deref().unwrap_or("-"),
         "resolved MCP authorization server metadata"
     );
+    let scopes_supported = resolution.metadata.scopes_supported.clone();
     manager.set_metadata(resolution.metadata);
-    Ok(manager)
+    Ok((manager, scopes_supported))
 }
 
 /// Every OAuth endpoint must clear the same bar as the MCP URL itself.
@@ -350,17 +506,25 @@ fn validate_metadata(metadata: &AuthorizationMetadata) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What one unauthenticated request to the MCP endpoint answered.
+#[derive(Debug, PartialEq, Eq)]
+enum Challenge {
+    /// 401, with its `WWW-Authenticate` header when it sent a readable one.
+    Unauthorized(Option<String>),
+    /// Anything else, or no answer at all.
+    NotUnauthorized,
+}
+
 /// Ask the MCP endpoint one unauthenticated question and keep the
 /// `WWW-Authenticate` challenge from its 401.
 ///
 /// The challenge names the protected resource metadata document and the scopes
 /// the operation needs, which is what the authorization spec asks clients to
-/// discover from. A server that answers anything else leaves discovery to the
-/// well-known paths.
+/// discover from. A 401 without one leaves discovery to the well-known paths.
 async fn protected_resource_challenge(
     url: &str,
     headers: &HashMap<HeaderName, HeaderValue>,
-) -> Option<String> {
+) -> Challenge {
     let client = match transport_http_client() {
         Ok(client) => client,
         Err(error) => {
@@ -368,7 +532,7 @@ async fn protected_resource_challenge(
                 error = %error,
                 "MCP authorization HTTP client could not be built; falling back to well-known discovery"
             );
-            return None;
+            return Challenge::NotUnauthorized;
         }
     };
     let mut request = client
@@ -387,62 +551,19 @@ async fn protected_resource_challenge(
         Ok(response) => response,
         Err(error) => {
             tracing::debug!(error = %error, "MCP authorization probe failed; falling back to well-known discovery");
-            return None;
+            return Challenge::NotUnauthorized;
         }
     };
     if response.status() != http::StatusCode::UNAUTHORIZED {
-        return None;
+        return Challenge::NotUnauthorized;
     }
-    response
-        .headers()
-        .get(http::header::WWW_AUTHENTICATE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string)
-}
-
-/// Run the authorization code flow with PKCE through the user's browser.
-///
-/// The loopback listener binds first so the redirect URI registered with the
-/// authorization server is the one Rho is already listening on.
-async fn log_in(
-    identity: &str,
-    manager: AuthorizationManager,
-    oauth: &McpOAuthConfig,
-    prompt: AuthorizationPrompt,
-) -> anyhow::Result<AuthorizationManager> {
-    let redirect = callback::LoopbackRedirect::bind().await?;
-    let mut request =
-        AuthorizationRequest::new(redirect.redirect_uri()).with_client_name(CLIENT_NAME);
-    if let Some(client_id) = &oauth.client_id {
-        request = request.with_preregistered_client(client_id.clone());
-    }
-    if !oauth.scopes.is_empty() {
-        request = request.with_scopes(oauth.scopes.clone());
-    }
-
-    let session = AuthorizationSession::new(manager, request)
-        .await
-        .map_err(|(_, error)| anyhow::anyhow!(error))
-        .context("authorization request could not be prepared")?;
-
-    let auth_url = session.get_authorization_url();
-    tracing::info!(
-        server = %identity,
-        origin = %authorization_trace_origin(auth_url),
-        "MCP authorization URL"
-    );
-    prompt.present(auth_url)?;
-
-    // Validate CSRF state on the loopback acceptor so a mismatched callback
-    // cannot stop the listener before the real browser redirect arrives.
-    let expected_state = callback::state_from_authorization_url(auth_url)?;
-    let redirected_to = redirect.wait_for_redirect(&expected_state).await?;
-    session
-        .handle_callback_url(&redirected_to)
-        .await
-        .map_err(|error| anyhow::anyhow!(error))
-        .context("authorization code could not be exchanged for a token")?;
-    Ok(session.auth_manager)
+    Challenge::Unauthorized(
+        response
+            .headers()
+            .get(http::header::WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string),
+    )
 }
 
 /// Origin-only form of an authorization URL for traces. Query (CSRF `state`,

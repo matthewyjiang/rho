@@ -43,12 +43,19 @@ pub(crate) use catalog::{
     McpCatalog, McpCatalogError, McpCompletionSupport, McpResource, McpResourceContent,
 };
 pub(crate) use elicitation::McpElicitationSupport;
-pub(crate) use oauth::McpAuthorizationMode;
+pub(crate) use oauth::{
+    login::{
+        ClientCallback, ClientRedirect, Redirect as McpLoginRedirect,
+        Redirected as McpLoginRedirected,
+    },
+    McpAuthorizationMode,
+};
 pub(crate) use report::{
     McpLoadMode, McpServerReport, McpServerStatus, McpSessionReport, McpSessionSummary,
     McpToolReport, McpTransportSummary,
 };
 pub(crate) use roots::McpRoots;
+pub(crate) use session::begin_login;
 pub(crate) use validate::{
     parse_remote_url, parse_remote_url_with, validate_environment_header_names, validate_identity,
     validate_literal_headers, validate_oauth_client, validate_secret_header_names,

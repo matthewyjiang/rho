@@ -12,7 +12,6 @@
 use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Arc};
 
 use anyhow::{bail, Context};
-use http::{HeaderName, HeaderValue};
 use rho_sdk::Workspace;
 use rmcp::{
     model::SetLevelRequestParams,
@@ -32,15 +31,20 @@ use super::{
     elicitation::{McpElicitationService, McpElicitationSupport},
     http_client::McpTransportClient,
     inflight::McpInFlightCalls,
-    oauth::{self, McpAuthorizationMode, McpHttpClient},
+    oauth::{self, McpHttpClient, McpLoginRequired, Prepared},
     progress::McpProgressRouter,
     report::McpLiveServerState,
-    secrets::{self, StoredSecrets},
+    secrets::StoredSecrets,
     stdio_watch::McpStdio,
     tool::McpToolSlot,
     validate, McpSessionOptions,
 };
 use crate::session_environment::Ambient;
+
+mod access;
+
+pub(crate) use access::begin_login;
+use access::{resolve_headers, resolve_http_client, stored_secrets};
 
 pub(super) type McpSession = RunningService<RoleClient, McpClientHandler>;
 
@@ -65,6 +69,11 @@ pub(super) enum ConnectResult {
     /// Secrets the server reads are not stored, so it was not started.
     NeedsSecrets {
         missing: Vec<rho_protocol::McpSecretSlot>,
+    },
+    /// It signs in with OAuth and no stored tokens let it connect, so it
+    /// was not started; only a person's sign-in fixes it.
+    NeedsLogin {
+        error: McpLoginRequired,
     },
     Failed {
         error: anyhow::Error,
@@ -135,24 +144,12 @@ impl McpLaunch {
         server: &McpServerConfig,
         options: &McpSessionOptions,
     ) -> anyhow::Result<Self> {
-        let read = secrets::resolve(
-            Arc::clone(&options.secrets),
-            identity,
-            server.transport.secret_names(),
-        );
-        let secrets = match tokio::time::timeout(MCP_SERVER_STARTUP_BUDGET, read)
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "the credential store did not return its stored secrets within MCP_SERVER_STARTUP_BUDGET ({}s)",
-                    MCP_SERVER_STARTUP_BUDGET.as_secs()
-                )
-            })??
-        {
-            StoredSecrets::Ready(values) => values,
-            // Its start would differ: it would not start at all.
-            StoredSecrets::Missing(_) => BTreeMap::new(),
-        };
+        let secrets =
+            match stored_secrets(options, identity, server.transport.secret_names()).await? {
+                StoredSecrets::Ready(values) => values,
+                // Its start would differ: it would not start at all.
+                StoredSecrets::Missing(_) => BTreeMap::new(),
+            };
         Ok(Self::of(server, &options.environment.current(), secrets))
     }
 }
@@ -240,21 +237,10 @@ pub(super) async fn connect_server_bounded(
 ) -> ConnectResult {
     let environment = &options.environment.current();
     // A server missing a stored secret would fail anyway, as a less telling
-    // error, so it is not started. A store that stops answering, as a
-    // keyring can, must not hold the session's other servers, so the read
-    // gets the startup budget; its blocking thread ends when the store does.
-    let secrets = match tokio::time::timeout(
-        MCP_SERVER_STARTUP_BUDGET,
-        secrets::resolve(
-            Arc::clone(&options.secrets),
-            identity,
-            server.transport.secret_names(),
-        ),
-    )
-    .await
-    {
-        Ok(Ok(StoredSecrets::Ready(values))) => values,
-        Ok(Ok(StoredSecrets::Missing(names))) => {
+    // error, so it is not started.
+    let secrets = match stored_secrets(options, identity, server.transport.secret_names()).await {
+        Ok(StoredSecrets::Ready(values)) => values,
+        Ok(StoredSecrets::Missing(names)) => {
             let kind = server.transport.secret_kind();
             return ConnectResult::NeedsSecrets {
                 missing: names
@@ -263,34 +249,44 @@ pub(super) async fn connect_server_bounded(
                     .collect(),
             };
         }
-        Ok(Err(error)) => return ConnectResult::Failed { error },
-        Err(_) => {
-            return ConnectResult::Failed {
-                error: anyhow::anyhow!(
-                    "the credential store did not return its stored secrets within MCP_SERVER_STARTUP_BUDGET ({}s)",
-                    MCP_SERVER_STARTUP_BUDGET.as_secs()
-                ),
-            }
-        }
+        Err(error) => return ConnectResult::Failed { error },
     };
     let launch = McpLaunch::of(server, environment, secrets.clone());
-    // Authorization runs before the startup clock. It carries its own budgets,
-    // and a browser login is a person's pace, not a server's.
-    let http_client = match resolve_http_client(
+    let authorizing = resolve_http_client(
         identity,
         server,
         options.authorization,
         environment,
         &secrets,
         options.oauth_tokens(),
-    )
-    .await
-    {
-        Ok(http_client) => http_client,
+    );
+    // A browser login is a person's pace, not a server's, so it runs before
+    // the startup clock, under its own budgets. Everything else authorizing
+    // does, a server's check for OAuth included, counts inside it.
+    let waits_for_a_person = matches!(
+        &server.transport,
+        McpTransport::StreamableHttp { oauth: setting, .. }
+            if oauth::may_wait_for_a_person(setting, options.authorization)
+    );
+    let (prepared, deadline) = if waits_for_a_person {
+        let prepared = authorizing.await;
+        (
+            prepared,
+            tokio::time::Instant::now() + MCP_SERVER_STARTUP_BUDGET,
+        )
+    } else {
+        let deadline = tokio::time::Instant::now() + MCP_SERVER_STARTUP_BUDGET;
+        match tokio::time::timeout_at(deadline, authorizing).await {
+            Ok(prepared) => (prepared, deadline),
+            Err(_) => return ConnectResult::TimedOut,
+        }
+    };
+    let http_client = match prepared {
+        Ok(Prepared::Client(http_client)) => http_client,
+        Ok(Prepared::NeedsLogin(error)) => return ConnectResult::NeedsLogin { error },
         Err(error) => return ConnectResult::Failed { error },
     };
 
-    let deadline = tokio::time::Instant::now() + MCP_SERVER_STARTUP_BUDGET;
     let progress = McpProgressRouter::new();
     let calls = McpInFlightCalls::new();
     let (event_sender, events) = tokio::sync::mpsc::unbounded_channel();
@@ -447,47 +443,6 @@ async fn apply_log_level(
     }
 }
 
-/// Resolve the HTTP client a remote session runs on. A stdio server has none.
-///
-/// Headers are resolved here and again when the transport is built. Resolution
-/// is a pure read of config plus `environment`, so repeating it costs nothing
-/// and keeps each step's inputs local to it. A server's OAuth tokens are
-/// kept in `tokens`, the session's own store.
-async fn resolve_http_client(
-    identity: &str,
-    server: &McpServerConfig,
-    authorization: McpAuthorizationMode,
-    environment: &Ambient,
-    secrets: &BTreeMap<String, String>,
-    tokens: Arc<dyn rho_providers::credentials::CredentialStore>,
-) -> anyhow::Result<McpHttpClient> {
-    let McpTransport::StreamableHttp {
-        url,
-        headers: literal_headers,
-        headers_from_env,
-        headers_from_secret: _,
-        oauth: oauth_config,
-        allow_insecure_http,
-    } = &server.transport
-    else {
-        return Ok(McpHttpClient::Default);
-    };
-    validate::parse_remote_url_with(
-        url,
-        validate::McpHttpSecurity::from_allow_insecure_http(*allow_insecure_http),
-    )?;
-    let headers = resolve_headers(literal_headers, headers_from_env, environment, secrets)?;
-    oauth::prepare_http_client(
-        identity,
-        url,
-        oauth_config.as_ref(),
-        &headers,
-        authorization,
-        tokens,
-    )
-    .await
-}
-
 async fn establish_session(
     identity: &str,
     server: &McpServerConfig,
@@ -593,44 +548,6 @@ async fn establish_session(
             Ok(handler.serve(transport).await?)
         }
     }
-}
-
-/// The headers a Streamable HTTP server is sent: `literal_headers`, then
-/// `headers_from_env` read from `environment`, then `secrets`, the values of
-/// its `headers_from_secret` by name, which config keeps apart from the
-/// others.
-fn resolve_headers(
-    literal_headers: &BTreeMap<String, String>,
-    headers_from_env: &BTreeMap<String, String>,
-    environment: &Ambient,
-    secrets: &BTreeMap<String, String>,
-) -> anyhow::Result<std::collections::HashMap<HeaderName, HeaderValue>> {
-    validate::validate_literal_headers(literal_headers)?;
-    validate::validate_environment_header_names(headers_from_env)?;
-    let mut headers = std::collections::HashMap::new();
-    // Literal headers apply first; environment-derived headers override them
-    // on a name collision.
-    for (name, value) in literal_headers {
-        headers.insert(header_name(name)?, header_value(name, value)?);
-    }
-    for (name, variable) in headers_from_env {
-        let value = environment.read(variable).with_context(|| {
-            format!("environment variable `{variable}` for MCP header `{name}` is not set")
-        })?;
-        headers.insert(header_name(name)?, header_value(name, &value)?);
-    }
-    for (name, value) in secrets {
-        headers.insert(header_name(name)?, header_value(name, value)?);
-    }
-    Ok(headers)
-}
-
-fn header_name(name: &str) -> anyhow::Result<HeaderName> {
-    HeaderName::try_from(name).with_context(|| format!("invalid header `{name}`"))
-}
-
-fn header_value(name: &str, value: &str) -> anyhow::Result<HeaderValue> {
-    HeaderValue::try_from(value).with_context(|| format!("invalid value for MCP header `{name}`"))
 }
 
 pub(super) async fn close_session(mut session: McpSession) {

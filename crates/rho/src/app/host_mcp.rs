@@ -15,7 +15,7 @@ use rho_protocol::{McpServer, SecretMap};
 
 use crate::tools::mcp::{
     config::{
-        InvalidMcpServer, McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter,
+        InvalidMcpServer, McpConfig, McpOAuth, McpSamplingPolicy, McpServerConfig, McpToolFilter,
         McpTransport,
     },
     parse_remote_url, validate_identity, validate_literal_headers, validate_stdio_environment,
@@ -99,7 +99,9 @@ fn http_server(url: &str, headers: &SecretMap) -> anyhow::Result<McpServerConfig
         headers,
         headers_from_env: BTreeMap::new(),
         headers_from_secret: Vec::new(),
-        oauth: None,
+        // An ACP host's server signs in as the host decides, not through
+        // Rho's own OAuth.
+        oauth: McpOAuth::Off,
         allow_insecure_http: false,
     }))
 }

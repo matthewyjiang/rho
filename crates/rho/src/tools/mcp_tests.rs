@@ -474,7 +474,7 @@ async fn streamable_http_discovery() {
                     headers: BTreeMap::new(),
                     headers_from_env: BTreeMap::new(),
                     headers_from_secret: Vec::new(),
-                    oauth: None,
+                    oauth: crate::tools::mcp::config::McpOAuth::Off,
                     allow_insecure_http: false,
                 },
                 filesystem: None,

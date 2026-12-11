@@ -63,6 +63,7 @@ mod machine_shell;
 #[cfg(test)]
 mod machine_test_support;
 mod machine_update;
+mod mcp_logins;
 mod mcp_probe;
 mod mcp_secrets;
 mod mcp_status;

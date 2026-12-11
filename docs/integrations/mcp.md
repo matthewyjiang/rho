@@ -117,7 +117,7 @@ rho mcp secret delete exa EXA_API_KEY   # or: rho mcp secret rm
 
 ## OAuth
 
-A server that issues its own credentials can be authorized with OAuth 2.1 instead of a header. Declaring the `oauth` table is the opt-in:
+A server that issues its own credentials can be authorized with OAuth 2.1 instead of a header. A server in your config needs nothing for it: when its answer to an unauthenticated request is a 401 that points at OAuth metadata, Rho signs it in with OAuth. An `oauth` table sets the client or the scopes, and makes the server use OAuth even when its 401 says nothing:
 
 ```toml
 [mcp.servers.remote]
@@ -130,27 +130,32 @@ client_id = "issued-out-of-band"
 scopes = ["read", "write"]
 ```
 
-Leave `client_id` out and Rho registers itself with the authorization server through dynamic client registration (RFC 7591). Leave `scopes` out and the server's own metadata chooses them. Nothing secret belongs in this table.
+Leave `client_id` out and Rho registers itself with the authorization server through dynamic client registration (RFC 7591). Leave `scopes` out and Rho asks for the scopes the server's 401 names, or none, leaving the choice to the authorization server. It never asks for every scope the server's metadata lists, which can be far more than you mean to grant; it only adds `offline_access` to the scopes it asks for when the authorization server lists it, so the server issues a refresh token. Nothing secret belongs in this table.
 
-What happens on the first connection to such a server:
+How a server signs in:
 
-1. Rho sends one unauthenticated request and reads the `WWW-Authenticate` header of the 401. That header names the protected resource metadata document (RFC 9728), which names the authorization server, whose metadata (RFC 8414) names the endpoints.
-2. Rho registers a client if none is configured.
-3. Rho opens your browser for the authorization code flow with PKCE (S256) and a loopback redirect on an ephemeral port, and includes the `resource` indicator (RFC 8707) so the token is bound to this server.
-4. The tokens go into the same credential store as your provider logins, under the server identity. Later sessions reuse them and refresh an expired access token without asking again.
+1. Rho sends one unauthenticated request and reads the `WWW-Authenticate` header of the 401. That header names the protected resource metadata document (RFC 9728), which names the authorization server, whose metadata (RFC 8414) names the endpoints. A server without an `oauth` table that answers anything but a 401, whose 401 leads to no metadata, or that does not answer within the discovery budget connects as configured, without OAuth.
+2. With tokens stored, the server connects with them, refreshing an expired access token without asking. Tokens that no longer refresh count as none.
+3. Without them, it needs a sign-in, and does not start. Only a person starts one: Rho registers a client if none is configured, then sends you to the authorization code flow with PKCE (S256) and the `resource` indicator (RFC 8707), so the token is bound to this server.
+4. The tokens go into the credential store of the sessions the server runs in, under the server identity: the [daemon](../daemon.md)'s for a daemon session. Later sessions reuse them.
+
+Where you sign in:
+
+- **A daemon client.** A server that needs a sign-in shows as `needs sign-in` in `/mcp` and `rho mcp list --connect`. A client such as Rho UI signs it in with [`rho/mcp/login`](/protocol#signing-in-to-an-mcp-server), which opens your browser on the client's machine; the daemon may run on another. Once you approve, the sessions that wait for the server start it, without a reload.
+- **`rho run` in a terminal.** A server with an `oauth` table opens your browser by itself the first time it starts, and Rho prints the authorize URL. A server without one never does: sign it in from a daemon client, or add an empty `oauth` table.
+
+Nothing else opens a browser: not a daemon session, an agent's worker session, `rho run` without a terminal or in CI, `rho mcp list --connect`, or `rho mcp show --connect`. A server of a [plugin](#plugin-provided-servers), or one an ACP host passes in, never uses OAuth.
 
 Rules the flow holds to:
 
 - Every OAuth endpoint must use HTTPS, or plain HTTP only on loopback. A discovery document cannot move any leg of the exchange onto plaintext HTTP, even if the MCP URL itself sets `allow_insecure_http`.
 - A server that publishes no metadata is refused. Rho does not guess authorization endpoints from the MCP URL.
 - The authorization server metadata must carry an issuer that matches where it was discovered, and tokens minted by a previous issuer are discarded if a server is repointed.
-- The loopback listener answers one exact callback path and requires the CSRF state, so a stray browser request cannot finish the login.
-- Discovery and loading stored credentials are each bounded at 60 seconds (120 seconds combined before login), and the browser login at 5 minutes, so a login nobody finishes cannot hang session startup.
+- The redirect goes to a loopback listener on one exact callback path and must carry the login's CSRF state, so a stray browser request cannot finish the login. Rho binds that listener itself, or, for `rho/mcp/login`, the client may bind one on its own machine and hand the redirect over; the daemon checks it the same way.
+- Discovery, loading or refreshing stored credentials, and registration are each bounded at 60 seconds, and the browser login at 5 minutes, so a sign-in nobody finishes cannot hang anything. A server's start counts discovery and its stored credentials inside its 120-second startup budget, except `rho run`'s browser login of a server with an `oauth` table, which runs before it.
 - Tokens never reach config, `rho mcp list --json`, `rho mcp show`, or logs.
 
-A configured `Authorization` header wins over the `oauth` table and suppresses the flow entirely. You already said which credential to send, so Rho sends it and never opens a browser.
-
-The browser login needs a person, so it only runs when Rho has a terminal and is not in CI. Rho always prints the authorize URL, and opens a browser when one can appear. `rho mcp list --connect` and `rho mcp show --connect` never open a browser: a server with no stored token is reported as failed, with an error telling you to start Rho interactively and authorize it once.
+A configured `Authorization` header, in `headers`, `headers_from_env`, or `headers_from_secret`, wins over OAuth and suppresses it entirely. You already said which credential to send, so Rho sends it and never signs in.
 
 ## Handshake
 

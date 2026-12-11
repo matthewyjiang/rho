@@ -68,7 +68,7 @@ pub struct SessionMcpServer {
     /// Human-readable transport, errors, exported tools, live changes, prompts
     /// and resources. Presentation only: clients must not parse this text.
     pub detail: String,
-    /// Why the server failed, timed out, needs a secret, or has an invalid configuration, in
+    /// Why the server failed, timed out, needs a secret or a sign-in, or has an invalid configuration, in
     /// one line of plain text, for a client to lead with; `detail` also
     /// shows it. Absent for every other status, when rho has no words for
     /// it, and from a daemon that predates it.
@@ -99,6 +99,11 @@ pub enum SessionMcpStatus {
     /// [`super::SessionMcpServerAnswer::missing_secrets`] names them, and
     /// `error` says so as display text. [`crate::MCP_SECRET_SET`] stores one.
     NeedsSecret,
+    /// Not started because it signs in with OAuth and no tokens are stored
+    /// for it, or they no longer refresh; `error` says so as display text.
+    /// A session never opens the browser itself: [`crate::MCP_LOGIN`] signs
+    /// it in, after which the session starts it again.
+    NeedsLogin,
     /// A status a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
