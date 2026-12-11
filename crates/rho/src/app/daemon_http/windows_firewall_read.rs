@@ -11,7 +11,7 @@ use std::{
 use anyhow::Context as _;
 use serde::Deserialize;
 
-use super::{Action, Firewall, Network, OnProfile, Ports, Profile, Reading, Remote, Rule};
+use super::{Action, Addresses, Firewall, Network, OnProfile, Ports, Profile, Reading, Rule};
 
 /// What prints the firewall's state as JSON, for [`parse`], as [`script`]
 /// runs it: whether Group Policy overrides local rules, the profiles in the order Domain,
@@ -195,10 +195,6 @@ impl ReadRule {
             || set(&self.remote_machines)
             || self.interfaces
             || self
-                .local_addresses
-                .as_deref()
-                .is_some_and(|addresses| addresses != "*")
-            || self
                 .interface_types
                 .as_deref()
                 .is_some_and(|types| types != "All");
@@ -207,7 +203,8 @@ impl ReadRule {
             profiles: self.profiles,
             tcp: matches!(self.protocol, TCP | ANY_PROTOCOL),
             ports: parse_ports(self.local_ports.as_deref().unwrap_or("*")),
-            remote: parse_remote(self.remote_addresses.as_deref().unwrap_or("*")),
+            remote: parse_addresses(self.remote_addresses.as_deref().unwrap_or("*")),
+            local: parse_addresses(self.local_addresses.as_deref().unwrap_or("*")),
             program: self.program.map(PathBuf::from),
             narrowed,
         })
@@ -234,12 +231,12 @@ fn parse_ports(ports: &str) -> Ports {
     Ports::Only(only)
 }
 
-/// Remote addresses as a rule lists them: `*`, or a comma-separated list of
-/// addresses, subnets as `address/mask` or `address/prefix`, ranges as
-/// `low-high`, and keywords.
-fn parse_remote(addresses: &str) -> Remote {
+/// Local or remote addresses as a rule lists them: `*`, or a
+/// comma-separated list of addresses, subnets as `address/mask` or
+/// `address/prefix`, ranges as `low-high`, and keywords.
+fn parse_addresses(addresses: &str) -> Addresses {
     if addresses.trim() == "*" {
-        return Remote::Any;
+        return Addresses::Any;
     }
     let (mut ranges, mut unknown) = (Vec::new(), false);
     for entry in addresses.split(',') {
@@ -248,10 +245,10 @@ fn parse_remote(addresses: &str) -> Remote {
             None => unknown = true,
         }
     }
-    Remote::Only { ranges, unknown }
+    Addresses::Only { ranges, unknown }
 }
 
-/// The addresses one entry of a rule's remote addresses names; none for a
+/// The addresses one entry of a rule's addresses names; none for a
 /// keyword, or an entry not parsed.
 fn address_range(entry: &str) -> Option<RangeInclusive<IpAddr>> {
     if let Some((low, high)) = entry.split_once('-') {

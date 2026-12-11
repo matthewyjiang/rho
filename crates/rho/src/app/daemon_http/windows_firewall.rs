@@ -31,12 +31,14 @@
 //!   in, whatever Public says;
 //! - the program the bridge runs, which a rule for a program must name, as
 //!   an update or Scoop's copy runs it from a new path;
-//! - every enabled inbound rule's action, protocol, local ports, remote
-//!   addresses, profiles and program, and whether it is also limited to a
-//!   service, an app package, a user, an interface or a local address,
-//!   which this doesn't follow: such an allow rule never counts for the
-//!   bridge. Store apps' rules allow any port with no program, limited by
-//!   their owner.
+//! - every enabled inbound rule's action, protocol, local ports, local and
+//!   remote addresses, profiles and program, and whether it is also limited
+//!   to a service, an app package, a user or an interface, which this
+//!   doesn't follow: such an allow rule never counts for the bridge. Store
+//!   apps' rules allow any port with no program, limited by their owner.
+//!   A rule limited to local addresses applies to the bridge when they hold
+//!   its address, as NetBird's own rule does: it lets anything in to
+//!   NetBird's address, which is the one the bridge listens on.
 //!
 //! A connection to a loopback address is never filtered, so a bridge on
 //! loopback, behind a proxy, is never warned about; setup binds no other
@@ -114,13 +116,13 @@ enum Ports {
     Only(Vec<RangeInclusive<u16>>),
 }
 
-/// The remote addresses a rule covers.
+/// The local or remote addresses a rule covers.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Remote {
+enum Addresses {
     Any,
     Only {
         ranges: Vec<RangeInclusive<IpAddr>>,
-        /// It also names machines this can't place: by a keyword, such as
+        /// It also names addresses this can't place: by a keyword, such as
         /// `LocalSubnet` or `Internet`, whose reach is not known here
         /// (which machines an adapter's subnet holds on an overlay, or a
         /// routed network, is not known), or in an entry not parsed.
@@ -137,11 +139,13 @@ struct Rule {
     /// It covers TCP: its protocol is TCP or any.
     tcp: bool,
     ports: Ports,
-    remote: Remote,
+    remote: Addresses,
+    /// The addresses of this machine it applies to.
+    local: Addresses,
     /// The only program it applies to; none for every program.
     program: Option<PathBuf>,
-    /// It is also limited to a service, an app package, a user, an
-    /// interface or a local address.
+    /// It is also limited to a service, an app package, a user or an
+    /// interface.
     narrowed: bool,
 }
 
@@ -182,17 +186,16 @@ impl Ports {
     }
 }
 
-impl Remote {
-    /// Whether a rule with `action` from these addresses applies to the
-    /// machines on this machine's network at `own`: any address, or a range
-    /// holding `own`, as an overlay's or a LAN's machines share its range.
-    /// Machines it can't place may be those, so a block rule naming some
-    /// counts and an allow rule's doesn't: either way the doubt warns.
-    fn covers_network_of(&self, own: IpAddr, action: Action) -> bool {
+impl Addresses {
+    /// Whether a rule with `action` naming these addresses applies to
+    /// `address`: any address, or a range holding it. Addresses it can't
+    /// place may be it, so a block rule naming some counts and an allow
+    /// rule's doesn't: either way the doubt warns.
+    fn hold(&self, address: IpAddr, action: Action) -> bool {
         match self {
             Self::Any => true,
             Self::Only { ranges, unknown } => {
-                ranges.iter().any(|range| range.contains(&own))
+                ranges.iter().any(|range| range.contains(&address))
                     || (*unknown && action == Action::Block)
             }
         }
@@ -201,12 +204,15 @@ impl Remote {
 
 impl Rule {
     /// Whether it applies to TCP connections to `listen` in `profile`, from
-    /// the machines on its network.
+    /// the machines on its network. Those share a range with the bridge's
+    /// address, as an overlay's or a LAN's machines do, so a remote range
+    /// holding that address holds them.
     fn covers(&self, profile: Profile, listen: SocketAddr) -> bool {
         self.profiles & profile.bit() != 0
             && self.tcp
             && self.ports.covers(listen.port())
-            && self.remote.covers_network_of(listen.ip(), self.action)
+            && self.local.hold(listen.ip(), self.action)
+            && self.remote.hold(listen.ip(), self.action)
     }
 }
 
