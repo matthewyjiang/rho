@@ -59,8 +59,17 @@ async fn firewall_warning() -> Option<String> {
     #[cfg(target_os = "macos")]
     let warning = super::macos_firewall::bridge_warning(&program, listen.ip());
     #[cfg(windows)]
-    let warning = super::windows_firewall::bridge_warning(listen);
+    let warning = super::windows_firewall::bridge_warning(listen, serving_pid(listen));
     warning.await
+}
+
+/// The pid of the bridge serving on `listen`, as its record says.
+#[cfg(windows)]
+fn serving_pid(listen: std::net::SocketAddr) -> Option<u32> {
+    let rho_home = crate::daemon::DaemonPaths::of_this_process().ok()?.home;
+    super::bridge_store::running_on(&rho_home)
+        .ok()??
+        .serving(listen)
 }
 
 /// The answer for the bridge that is `serving`, reached at `url`, as it

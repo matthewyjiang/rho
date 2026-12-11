@@ -27,10 +27,14 @@ pub(crate) fn is_private(ip: IpAddr) -> bool {
 }
 
 fn is_private_v4(ip: Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || is_shared_address(ip)
+}
+
+/// RFC 6598 shared address space, 100.64.0.0/10, where Tailscale and
+/// NetBird give their machines addresses.
+pub(crate) fn is_shared_address(ip: Ipv4Addr) -> bool {
     let [first, second, ..] = ip.octets();
-    // RFC 6598 shared address space, 100.64.0.0/10.
-    let shared = first == 100 && (second & 0b1100_0000) == 64;
-    ip.is_loopback() || ip.is_private() || shared
+    first == 100 && (second & 0b1100_0000) == 64
 }
 
 /// RFC 4193 unique local addresses, fc00::/7.

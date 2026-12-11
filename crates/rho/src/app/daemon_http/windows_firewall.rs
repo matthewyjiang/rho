@@ -12,30 +12,42 @@
 //! the connection is dropped before it is taken, so a blocked bridge looks
 //! like a machine that is off.
 //!
-//! What it reads is the COM `HNetCfg.FwPolicy2`, through Windows PowerShell,
-//! as [`read::READ_SCRIPT`] prints it. What the parser reads, and what it
-//! concludes, is what Windows Server 2025 and Windows 11 printed on GitHub's
-//! runners, as admin and as a standard user (the receipt is in the pull
-//! request that added this module):
+//! What it reads is the COM `HNetCfg.FwPolicy2` and this machine's network
+//! profiles, through Windows PowerShell, as [`read::READ_SCRIPT`] prints
+//! them. What the parser reads, and what it concludes, is what Windows
+//! Server 2025 and Windows 11 printed on GitHub's runners, as admin and as
+//! a standard user (the receipt is in the pull request that added this
+//! module):
+//! - whether local rules apply at all; where Group Policy overrides them,
+//!   it says nothing;
 //! - per profile (domain, private, public), whether the firewall is on,
 //!   whether it blocks a connection no rule names (`DefaultInboundAction`),
 //!   and whether it blocks every connection, allowed or not
 //!   (`BlockAllInboundTraffic`, Windows Security's "Blocks all incoming
 //!   connections, including those in the list of allowed apps");
+//! - which profile each network this machine is on is in, so only the
+//!   profile of the bridge's network counts: a rule Windows' prompt made
+//!   for Private, with the overlay's network Private, lets other machines
+//!   in, whatever Public says;
+//! - the program the bridge runs, which a rule for a program must name, as
+//!   an update or Scoop's copy runs it from a new path;
 //! - every enabled inbound rule's action, protocol, local ports, remote
 //!   addresses, profiles and program, and whether it is also limited to a
 //!   service, an app package, a user, an interface or a local address,
 //!   which this doesn't follow: such an allow rule never counts for the
 //!   bridge. Store apps' rules allow any port with no program, limited by
 //!   their owner.
-//! - A connection to a loopback address is never filtered, so a bridge on
-//!   loopback, behind a proxy, is never warned about.
+//!
+//! A connection to a loopback address is never filtered, so a bridge on
+//! loopback, behind a proxy, is never warned about.
 
 use std::{
     net::{IpAddr, SocketAddr},
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
+
+use crate::app::http_guard::is_shared_address;
 
 #[path = "windows_firewall_read.rs"]
 mod read;
@@ -127,12 +139,24 @@ struct Rule {
     narrowed: bool,
 }
 
-/// What the firewall does, as [`read::READ_SCRIPT`] read it.
+/// A network this machine is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Network {
+    /// The profile Windows puts it in.
+    profile: Profile,
+    addresses: Vec<IpAddr>,
+}
+
+/// What the firewall does, and what of this machine it applies to, as
+/// [`read::READ_SCRIPT`] read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Firewall {
     /// The profiles it is on for; it lets everything through the others.
     on: Vec<OnProfile>,
     rules: Vec<Rule>,
+    networks: Vec<Network>,
+    /// The program the bridge runs, when its process was found.
+    bridge_program: Option<PathBuf>,
 }
 
 impl Ports {
@@ -146,17 +170,27 @@ impl Ports {
 
 impl Remote {
     /// Whether it lets in the machines on this machine's network at `own`:
-    /// any address, the local subnet, or a range holding `own`, as an
-    /// overlay's machines share its range.
+    /// any address, a range holding `own`, as an overlay's machines share
+    /// its range, or, off the overlay, the local subnet. Whether an
+    /// overlay's adapter's subnet holds its machines is not known, so the
+    /// printed rule names the overlay's range, and only that counts there.
     fn covers_network_of(&self, own: IpAddr) -> bool {
         match self {
             Self::Any => true,
             Self::Only {
                 local_subnet,
                 ranges,
-            } => *local_subnet || ranges.iter().any(|range| range.contains(&own)),
+            } => {
+                ranges.iter().any(|range| range.contains(&own))
+                    || (*local_subnet && !on_overlay(own))
+            }
         }
     }
+}
+
+/// Whether `ip` is in the Tailscale and NetBird range.
+fn on_overlay(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if is_shared_address(ip))
 }
 
 impl Rule {
@@ -191,24 +225,40 @@ fn names_rho(program: &Path) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Verdict {
     /// Profiles that block a connection no rule allows, with no rule
-    /// allowing the bridge's: one for every program or a rho.
+    /// allowing the bridge's: one for every program or the bridge's.
     unallowed: Vec<Profile>,
-    /// Profiles with a block rule for a rho that covers the bridge.
+    /// Profiles with a block rule for the bridge's program that covers it.
     rho_blocked: Vec<Profile>,
     /// Profiles that block every connection.
     blocks_all: Vec<Profile>,
 }
 
 /// What `firewall` does with connections from other machines to the bridge
-/// listening on `listen`. An allow rule for a program counts when it names
-/// a rho, as [`names_rho`] does: which copy of rho serves changes with each
-/// update, and the printed port rule is what lasts.
+/// listening on `listen`, in the profile of the network holding its
+/// address, or in every profile when no network this machine is on does.
+/// A rule for a program counts when it names the program the bridge runs,
+/// or, when that is not known, a rho, as [`names_rho`] matches it.
 fn verdict(firewall: &Firewall, listen: SocketAddr) -> Verdict {
     let mut verdict = Verdict::default();
     if listen.ip().is_loopback() {
         return verdict;
     }
-    for on in &firewall.on {
+    let bridge_profile = firewall
+        .networks
+        .iter()
+        .find(|network| network.addresses.contains(&listen.ip()))
+        .map(|network| network.profile);
+    let is_bridge = |program: &Path| match &firewall.bridge_program {
+        Some(bridge) => program
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&bridge.to_string_lossy()),
+        None => names_rho(program),
+    };
+    let profiles = firewall
+        .on
+        .iter()
+        .filter(|on| bridge_profile.is_none_or(|profile| profile == on.profile));
+    for on in profiles {
         let covering = firewall
             .rules
             .iter()
@@ -217,9 +267,9 @@ fn verdict(firewall: &Firewall, listen: SocketAddr) -> Verdict {
         for rule in covering {
             match rule.action {
                 Action::Allow => {
-                    allowed |= !rule.narrowed && rule.program.as_deref().is_none_or(names_rho);
+                    allowed |= !rule.narrowed && rule.program.as_deref().is_none_or(is_bridge);
                 }
-                Action::Block => rho_blocked |= rule.program.as_deref().is_some_and(names_rho),
+                Action::Block => rho_blocked |= rule.program.as_deref().is_some_and(is_bridge),
             }
         }
         if on.blocks_unlisted && !allowed {
@@ -286,18 +336,17 @@ fn warning(verdict: &Verdict, listen: SocketAddr) -> Option<String> {
     ))
 }
 
-/// The command that removes every block rule whose program is a rho, as
-/// [`names_rho`] follows it.
-const REMOVE_RHO_BLOCK_RULES: &str = "Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\\rho.exe' -or $_.Program -like '*\\rho-*-*.exe' } | Get-NetFirewallRule | Where-Object Action -eq Block | Remove-NetFirewallRule";
+/// The command that removes every inbound block rule whose program is a
+/// rho, as [`names_rho`] follows it.
+const REMOVE_RHO_BLOCK_RULES: &str = "Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\\rho.exe' -or $_.Program -like '*\\rho-*-*.exe' } | Get-NetFirewallRule | Where-Object { $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule";
 
 /// The remote addresses the printed rule allows: the Tailscale and NetBird
 /// range for a bridge on it, otherwise the local subnet.
 fn remote_to_allow(listen: IpAddr) -> &'static str {
-    match listen {
-        IpAddr::V4(ip) if ip.octets()[0] == 100 && ip.octets()[1] & 0b1100_0000 == 64 => {
-            "100.64.0.0/10"
-        }
-        _ => "LocalSubnet",
+    if on_overlay(listen) {
+        "100.64.0.0/10"
+    } else {
+        "LocalSubnet"
     }
 }
 
@@ -323,7 +372,7 @@ mod probe {
     use base64::Engine as _;
 
     use super::{
-        read::{parse, READ_SCRIPT},
+        read::{parse, script},
         verdict, warning, Firewall,
     };
 
@@ -331,19 +380,25 @@ mod probe {
     //
     // Tripwire. On GitHub's Windows Server 2025 and Windows 11 ARM runners
     // a read took 0.7-1.6 s, and the first after boot, which waits for
-    // PowerShell's "preparing modules for first use", 3.4-6.1 s. It is also
-    // the 10 s macOS's two reads may take, which `machines_cli::link`'s
-    // SSH_TIMEOUT counts.
+    // PowerShell's "preparing modules for first use", 3.4-6.1 s. Listing
+    // the rules took 0.1 s as a standard user, but 22-30 s as an elevated
+    // admin on one Windows 11 ARM image, which this cuts off: setup's task
+    // and a terminal run rho unelevated. It is also the 10 s macOS's two
+    // reads may take, which `machines_cli::link`'s SSH_TIMEOUT counts.
     const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
     /// What to tell a person whose firewall keeps other machines from the
-    /// bridge listening on `listen`; none when it lets them through, and
-    /// none, with a log line, when the firewall cannot be read.
-    pub(crate) async fn bridge_warning(listen: SocketAddr) -> Option<String> {
+    /// bridge listening on `listen`, as process `bridge_pid` when known;
+    /// none when it lets them through, and none, with a log line, when the
+    /// firewall cannot be read.
+    pub(crate) async fn bridge_warning(
+        listen: SocketAddr,
+        bridge_pid: Option<u32>,
+    ) -> Option<String> {
         if listen.ip().is_loopback() {
             return None;
         }
-        let firewall = match read(READ_TIMEOUT).await {
+        let firewall = match read(bridge_pid, READ_TIMEOUT).await {
             Ok(firewall) => firewall,
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "could not read Windows Firewall's state");
@@ -353,9 +408,13 @@ mod probe {
         warning(&verdict(&firewall, listen), listen)
     }
 
-    /// The firewall as Windows PowerShell reads it, within `timeout`.
-    pub(super) async fn read(timeout: Duration) -> anyhow::Result<Firewall> {
-        let script: Vec<u8> = READ_SCRIPT
+    /// The firewall as Windows PowerShell reads it, with the program of
+    /// process `bridge_pid`, within `timeout`.
+    pub(super) async fn read(
+        bridge_pid: Option<u32>,
+        timeout: Duration,
+    ) -> anyhow::Result<Firewall> {
+        let script: Vec<u8> = script(bridge_pid)
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect();

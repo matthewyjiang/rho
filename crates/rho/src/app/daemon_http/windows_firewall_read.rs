@@ -10,10 +10,14 @@ use std::{
 
 use serde::Deserialize;
 
-use super::{Action, Firewall, OnProfile, Ports, Profile, Remote, Rule};
+use super::{Action, Firewall, Network, OnProfile, Ports, Profile, Remote, Rule};
 
-/// What prints the firewall's state as JSON, for [`parse`]: the profiles in
-/// the order Domain, Private, Public, and every enabled inbound rule.
+/// What prints the firewall's state as JSON, for [`parse`], as [`script`]
+/// runs it: whether local rules apply, the profiles in the order Domain,
+/// Private, Public, the networks this machine is on with their addresses,
+/// the path of the process `$bridgePid` names, and every enabled inbound
+/// rule.
+// Only `script` runs it, on Windows; the docs and tests elsewhere name it.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) const READ_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -22,6 +26,19 @@ $policy = New-Object -ComObject HNetCfg.FwPolicy2
 $profiles = foreach ($type in 1, 2, 4) {
     @{ type = $type; enabled = $policy.FirewallEnabled($type); block_all = $policy.BlockAllInboundTraffic($type); default_inbound = $policy.DefaultInboundAction($type) }
 }
+$addresses = @{}
+foreach ($adapter in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    $ip = $adapter.GetIPProperties()
+    $unicast = @($ip.UnicastAddresses | ForEach-Object { $_.Address.ToString() })
+    foreach ($family in 'GetIPv4Properties', 'GetIPv6Properties') {
+        $index = try { $ip.$family().Index } catch { $null }
+        if ($index) { $addresses[[int]$index] += $unicast }
+    }
+}
+$networks = foreach ($connection in Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetConnectionProfile) {
+    @{ category = [int]$connection.NetworkCategory; addresses = @($addresses[[int]$connection.InterfaceIndex] | Select-Object -Unique) }
+}
+$bridge = if ($bridgePid) { Get-Process -Id $bridgePid -ErrorAction SilentlyContinue }
 $rules = foreach ($rule in $policy.Rules) {
     if ($rule.Enabled -and $rule.Direction -eq 1) {
         @{
@@ -32,13 +49,26 @@ $rules = foreach ($rule in $policy.Rules) {
         }
     }
 }
-ConvertTo-Json -Compress -Depth 3 -InputObject @{ profiles = @($profiles); rules = @($rules) }
+ConvertTo-Json -Compress -Depth 4 -InputObject @{ modify_state = $policy.LocalPolicyModifyState; profiles = @($profiles); networks = @($networks); bridge_program = $bridge.Path; rules = @($rules) }
 "#;
 
+/// [`READ_SCRIPT`], reading the program of the bridge process `bridge_pid`
+/// too, when there is one.
+#[cfg(windows)]
+pub(super) fn script(bridge_pid: Option<u32>) -> String {
+    format!("$bridgePid = {}\n{READ_SCRIPT}", bridge_pid.unwrap_or(0))
+}
+
 /// The firewall [`READ_SCRIPT`] printed; none when what it printed is not
-/// what was measured.
+/// what was measured, and none when Group Policy keeps the local rules this
+/// reads, and the rule the warning prints, from applying.
 pub(super) fn parse(output: &str) -> Option<Firewall> {
     let reading: Reading = serde_json::from_str(output.trim()).ok()?;
+    // `FW_MODIFY_STATE_OK`; Group Policy overriding local rules, or
+    // ignoring local inbound ones, is anything else.
+    if reading.modify_state != 0 {
+        return None;
+    }
     let mut on = Vec::new();
     for profile in reading.profiles {
         let blocks_unlisted = match profile.default_inbound {
@@ -55,19 +85,59 @@ pub(super) fn parse(output: &str) -> Option<Firewall> {
             });
         }
     }
+    let networks = reading
+        .networks
+        .into_iter()
+        .map(|network| {
+            Some(Network {
+                // `MSFT_NetConnectionProfile.NetworkCategory`.
+                profile: match network.category {
+                    0 => Profile::Public,
+                    1 => Profile::Private,
+                    2 => Profile::Domain,
+                    _ => return None,
+                },
+                // A link-local address with its zone, as `fe80::1%12`, never
+                // is the bridge's.
+                addresses: network
+                    .addresses
+                    .iter()
+                    .filter_map(|address| address.parse().ok())
+                    .collect(),
+            })
+        })
+        .collect::<Option<_>>()?;
     let rules = reading
         .rules
         .into_iter()
         .map(ReadRule::parse)
         .collect::<Option<_>>()?;
-    Some(Firewall { on, rules })
+    Some(Firewall {
+        on,
+        rules,
+        networks,
+        bridge_program: reading.bridge_program.map(PathBuf::from),
+    })
 }
 
 /// What [`READ_SCRIPT`] prints.
 #[derive(Deserialize)]
 struct Reading {
+    /// `NET_FW_MODIFY_STATE`.
+    modify_state: u32,
     profiles: Vec<ReadProfile>,
+    networks: Vec<ReadNetwork>,
+    bridge_program: Option<String>,
     rules: Vec<ReadRule>,
+}
+
+#[derive(Deserialize)]
+struct ReadNetwork {
+    /// `MSFT_NetConnectionProfile.NetworkCategory`: 0 public, 1 private,
+    /// 2 domain.
+    category: u32,
+    /// Its adapter's addresses.
+    addresses: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -213,5 +283,6 @@ fn prefix_mask(prefix: u32, width: u32) -> Option<u128> {
         return None;
     }
     let all = u128::MAX >> (128 - width);
-    Some(all & !(all >> prefix))
+    // A whole-width prefix shifts every bit out, which `>>` would refuse.
+    Some(all & !all.checked_shr(prefix).unwrap_or(0))
 }
