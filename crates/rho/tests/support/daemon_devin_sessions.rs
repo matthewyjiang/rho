@@ -48,7 +48,8 @@ pub(super) fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
              case \"$*\" in\n\
              'auth login'*) printf '%s' \"$*\" > '{marker}.login'; rm -f '{marker}'; exit 0 ;;\n\
              'auth status')\n\
-             if [ -e '{marker}' ]; then printf 'Not logged in.\\n  Credentials path: /fake/credentials.toml\\nRun `devin auth login` to authenticate.\\n'; else printf 'Logged in (via Devin).\\n'; fi\n\
+             if [ -n \"$RHO_TEST_PLAIN_LIST\" ]; then : > '{marker}.plain'; fi\n\
+             if [ -e '{marker}' ]; then printf 'Not logged in.\\n  Credentials path: /fake/credentials.toml\\nRun `devin auth login` to authenticate.\\n'; else : > '{marker}.signed-in'; printf 'Logged in (via Devin).\\n'; fi\n\
              exit 0 ;;\n\
              'acp --cloud')\n\
              if [ -e '{marker}' ]; then : > '{marker}.relayed'; echo 'error: not logged in' >&2; exit 1; fi\n\
@@ -872,10 +873,11 @@ async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
         .status()
         .unwrap()
         .success();
+    let signed_in_marker = signed_out(&sandbox).with_extension("signed-in");
     let signed_in_seen = sandbox
         .poll_until("the list to stop saying devin is signed out", async || {
             let (unavailable, signed_out) = devin().await;
-            (!signed_out).then_some((unavailable, signed_out))
+            (!signed_out && signed_in_marker.exists()).then_some((unavailable, signed_out))
         })
         .await;
 
@@ -899,12 +901,19 @@ async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_runtime_list_probes_only_for_an_opted_in_frontend() {
     let sandbox = Sandbox::new();
-    let params = RuntimeListParams::new(fake_devin(&sandbox));
+    let environment = fake_devin(&sandbox);
+    let params = RuntimeListParams::new(
+        environment
+            .clone()
+            .into_iter()
+            .chain([("RHO_TEST_PLAIN_LIST".to_owned(), "1".to_owned())])
+            .collect(),
+    );
     std::fs::write(signed_out(&sandbox), "").unwrap();
     let frontend = sandbox.start_daemon("tool-call").await;
     let agent = sandbox.connect_as_agent().await;
     agent.request::<RuntimeList>(&params).await.unwrap();
-    let probe = params.clone().with_sign_in_probe();
+    let probe = RuntimeListParams::new(environment).with_sign_in_probe();
     let refused = agent.request::<RuntimeList>(&probe).await.unwrap_err();
     assert_eq!(refused.error_code(), Some(ErrorCode::CapabilityRequired));
     let list = async |params: &RuntimeListParams| {
@@ -918,13 +927,15 @@ async fn the_runtime_list_probes_only_for_an_opted_in_frontend() {
             .unwrap()
             .signed_out
     };
+    assert_eq!(list(&params).await, None);
     sandbox
         .poll_until("signed-out hint", async || list(&probe).await)
         .await;
     assert_eq!(list(&params).await, None);
+    assert!(!signed_out(&sandbox).with_extension("plain").exists());
     for variable in ["HOME", "XDG_DATA_HOME"] {
         let mut other = probe.clone();
-        other.environment = params
+        other.environment = probe
             .environment
             .iter()
             .filter(|(name, _)| *name != variable)
