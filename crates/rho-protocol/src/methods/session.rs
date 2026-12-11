@@ -310,9 +310,10 @@ pub struct SessionNewQuery {
     /// no session's mode, opens one only in a mode no more permissive than
     /// the session would open in without it; a looser one is
     /// [`crate::ErrorCode::InvalidParams`], and one the session's runtime
-    /// does not take [`crate::ErrorCode::SessionOpenFailed`] here too. A refused open leaves no
-    /// session, though a worktree added for it stays. A daemon
-    /// that does not name [`super::DaemonFeature::NewSessionPermissionMode`]
+    /// does not take is [`crate::ErrorCode::SessionOpenFailed`] here too. A
+    /// refused open leaves no session, though a worktree added for it
+    /// stays. A daemon that does not name
+    /// [`super::DaemonFeature::NewSessionPermissionMode`]
     /// ignores it and opens the session in that other mode, which the
     /// answer's options show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
