@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::daemon::service::{Definition, ServiceManager};
+use crate::daemon::service::{Registration, ServiceManager};
 
 /// How long a stop waits for launchd to finish tearing down an agent that
 /// `launchctl bootout` already returned for.
@@ -119,7 +119,7 @@ pub(in crate::daemon) fn start_service(
     manager: ServiceManager,
     unit: &str,
     definition: &Path,
-    _state: Definition,
+    _registration: Registration,
 ) -> io::Result<()> {
     match manager {
         ServiceManager::Systemd => {

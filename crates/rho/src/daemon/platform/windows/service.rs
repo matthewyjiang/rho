@@ -13,7 +13,7 @@ use std::{
 
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use crate::daemon::service::{Definition, ServiceManager, TASK_FOLDER};
+use crate::daemon::service::{Registration, ServiceManager, TASK_FOLDER};
 
 /// What a debug build takes as the prefix of a task's path in place of
 /// [`TASK_FOLDER`], so each test registers its tasks under a name of its
@@ -45,21 +45,26 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
     schtasks(&["/delete", "/tn", &task, "/f"]).map(drop)
 }
 
-/// Registers the task `unit` from `definition`, when it was just
-/// [`Written`](Definition::Written), replacing one registered under that
-/// name, or else unless it is registered; and runs it, which its
+/// Registers the task `unit` from `definition` as `registration` says,
+/// replacing one registered under that name or only when none is; and
+/// runs it, which its
 /// `IgnoreNew` makes a no-op while it runs.
 pub(in crate::daemon) fn start_service(
     manager: ServiceManager,
     unit: &str,
     definition: &Path,
-    state: Definition,
+    registration: Registration,
 ) -> io::Result<()> {
     not_here(manager)?;
     let task = task_path(unit);
-    let register = match state {
-        Definition::Written => true,
-        Definition::Saved => !registered(&task)?,
+    let register = match registration {
+        Registration::Replace => {
+            // Re-registering may leave a running instance running, which
+            // `IgnoreNew` would let keep the new definition from starting.
+            let _ = schtasks(&["/end", "/tn", &task]);
+            true
+        }
+        Registration::IfAbsent => !registered(&task)?,
     };
     if register {
         let definition = definition.to_str().ok_or_else(|| {

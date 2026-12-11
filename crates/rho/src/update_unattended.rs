@@ -359,7 +359,8 @@ impl Probe for Login {
 
 /// The rho Scoop runs, when `executable` is a copy a daemon or a bridge of
 /// a Scoop install runs ([`is_copy`]), which no update replaces; `None`
-/// for any other executable.
+/// for any other executable. Fails when Scoop's folder, or its rho, is not
+/// where this process looks.
 pub(crate) fn scoop_rho_of_copy(executable: &Path) -> anyhow::Result<Option<PathBuf>> {
     let paths = DaemonPaths::of_this_process()?;
     if ![paths.copies_dir(), paths.bridge_copies_dir()]
@@ -369,21 +370,16 @@ pub(crate) fn scoop_rho_of_copy(executable: &Path) -> anyhow::Result<Option<Path
         return Ok(None);
     }
     let probe = crate::installation::ThisProcess;
-    let root = scoop_root(installed_scoop_scope(&probe), &probe).with_context(|| {
-        format!(
-            "{} is a copy of a Scoop install's rho, and its Scoop folder could not be found; run rho from a terminal instead",
-            executable.display()
-        )
-    })?;
-    let rho = scoop::current_rho(&root);
-    if !rho.exists() {
-        anyhow::bail!(
-            "{} is a copy of a Scoop install's rho, and Scoop has no rho at {}; run rho from a terminal instead",
-            executable.display(),
-            rho.display()
-        );
-    }
-    Ok(Some(rho))
+    scoop_root(installed_scoop_scope(&probe), &probe)
+        .map(|root| scoop::current_rho(&root))
+        .filter(|rho| rho.exists())
+        .map(Some)
+        .with_context(|| {
+            format!(
+                "{} is a copy of a Scoop install's rho, and Scoop's own rho could not be found; run rho from a terminal instead",
+                executable.display()
+            )
+        })
 }
 
 /// Whether `executable` is one of the copies in `copies`, the directory

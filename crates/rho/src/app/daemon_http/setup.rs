@@ -490,7 +490,8 @@ pub(super) enum InstallFailed {
 
 /// Leaves `service` running `text`. An unchanged definition is only
 /// started; a changed one replaces the old once `listen` is known free,
-/// and the old one keeps running when it is not.
+/// and the old one keeps running when it is not, or when a bridge it left
+/// running could not be ended.
 pub(super) fn install(
     service: &ServiceFiles,
     text: &str,
@@ -508,21 +509,30 @@ pub(super) fn install(
         Installed::Absent => None,
     };
     if let Some(installed) = &replaced {
-        match stop_bridge(service, Some(installed)) {
-            Ok(()) => {}
-            // A task Task Scheduler would not delete is an error: its old
-            // definition stays registered, and starting would find it so
-            // and never register the new one.
-            Err(StopFailed::Manager(error)) if service.manager == ServiceManager::TaskScheduler => {
+        match (stop_bridge(service, Some(installed)), service.manager) {
+            (Ok(()), _) => {}
+            // A task Task Scheduler would not delete is an error, before
+            // the new definition is written: should registering it fail as
+            // well, a rerun would find the file unchanged and only run the
+            // old task it still holds.
+            (Err(StopFailed::Manager(error)), ServiceManager::TaskScheduler) => {
                 return Err(InstallFailed::NotStarted(
                     error.context(format!("could not replace the task {}", service.unit)),
                 ));
             }
+            // A bridge the old task left running would serve on unmanaged,
+            // on the old address, or keep the port: the old task runs again
+            // and setup fails, saying why.
+            (Err(StopFailed::LeftRunning(error)), _) => {
+                let _ = service.start();
+                return Err(InstallFailed::NotStarted(error));
+            }
             // A unit not loaded, as after a reboot without linger, is none.
-            // A bridge left running keeps the port, which the check below
-            // reports.
-            Err(error @ (StopFailed::Manager(_) | StopFailed::LeftRunning(_))) => {
-                tracing::warn!(error = %format!("{error:#}"), "could not stop the old bridge");
+            (
+                Err(StopFailed::Manager(error)),
+                ServiceManager::Systemd | ServiceManager::Launchd,
+            ) => {
+                tracing::warn!(error = %format!("{error:#}"), "could not stop the old service");
             }
         }
     }
@@ -554,7 +564,7 @@ enum StopFailed {
 /// ends only the process the task started, not a bridge that took over
 /// from it after an update or runs under its `cmd`. Elsewhere the
 /// manager's stop ends it. Tries both; a failed stop is the error when
-/// both fail.
+/// both fail, and says why the bridge may still run too.
 fn stop_bridge(service: &ServiceFiles, installed: Option<&str>) -> Result<(), StopFailed> {
     let stopped = service
         .stop()
@@ -565,12 +575,8 @@ fn stop_bridge(service: &ServiceFiles, installed: Option<&str>) -> Result<(), St
     };
     match (stopped, ended) {
         (Ok(()), Ok(())) => Ok(()),
-        (Err(error), ended) => {
-            if let Err(ended) = ended {
-                tracing::warn!(error = %format!("{ended:#}"), "could not end the bridge left running");
-            }
-            Err(StopFailed::Manager(error))
-        }
+        (Err(error), Ok(())) => Err(StopFailed::Manager(error)),
+        (Err(error), Err(ended)) => Err(StopFailed::Manager(error.context(format!("{ended:#}")))),
         (Ok(()), Err(error)) => Err(StopFailed::LeftRunning(error)),
     }
 }
@@ -615,8 +621,8 @@ fn end_left_running(installed: &str) -> anyhow::Result<()> {
 
 /// Stops `service`, saved for `rho uninstall` to remove, and the bridge
 /// its manager's stop leaves running ([`stop_bridge`]). The manager stops
-/// it even when its definition can't be read; only ending that bridge
-/// needs it.
+/// it even when its definition can't be read; only ending a bridge Task
+/// Scheduler left running needs it.
 pub(crate) fn stop_for_uninstall(service: &ServiceFiles) -> anyhow::Result<()> {
     let installed = Installed::of(service);
     let by_setup = match &installed {
@@ -624,9 +630,12 @@ pub(crate) fn stop_for_uninstall(service: &ServiceFiles) -> anyhow::Result<()> {
         Ok(Installed::Absent | Installed::ByHand) | Err(_) => None,
     };
     stop_bridge(service, by_setup)?;
-    installed
-        .map(drop)
-        .context("stopped it, but a bridge it left running may still run")
+    match service.manager {
+        ServiceManager::Systemd | ServiceManager::Launchd => Ok(()),
+        ServiceManager::TaskScheduler => installed
+            .map(drop)
+            .context("stopped the task, but a bridge it left running may still run"),
+    }
 }
 
 /// `rho daemon bridge remove`: stops and deletes the bridge's service and

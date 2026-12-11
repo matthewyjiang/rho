@@ -30,13 +30,14 @@ pub(crate) const TASK_FOLDER: &str = "\\rho\\";
 /// in [`TASK_FOLDER`].
 pub(crate) const DAEMON_HTTP_TASK: &str = "rho-daemon-http";
 
-/// Whether a definition a manager starts was just written, so a manager
-/// that keeps its own copy, as Task Scheduler does, must take it again.
+/// What a manager that keeps its own copy of a definition, as Task
+/// Scheduler does, is told to do with the saved one as it starts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::daemon) enum Definition {
-    Written,
-    /// As saved before, which the manager may already hold.
-    Saved,
+pub(in crate::daemon) enum Registration {
+    /// Take it, replacing any copy: it was just written.
+    Replace,
+    /// Take it only when it holds none, as it may from earlier.
+    IfAbsent,
 }
 
 const SYSTEMD_UNITS: [&str; 2] = [SYSTEMD_UNIT, DAEMON_HTTP_SYSTEMD_UNIT];
@@ -214,21 +215,19 @@ impl ServiceFiles {
             ServiceManager::TaskScheduler => utf16_bytes(text),
         };
         fs::write(&self.definition, bytes)?;
-        platform::reload_services(self.manager)?;
-        platform::start_service(
-            self.manager,
-            self.unit,
-            &self.definition,
-            Definition::Written,
-        )
+        self.start_with(Registration::Replace)
     }
 
     /// Has the manager read the saved service's definition again, in case
     /// an earlier write was never loaded, and start it, now and at every
     /// login, unless it runs already.
     pub(crate) fn start(&self) -> io::Result<()> {
+        self.start_with(Registration::IfAbsent)
+    }
+
+    fn start_with(&self, registration: Registration) -> io::Result<()> {
         platform::reload_services(self.manager)?;
-        platform::start_service(self.manager, self.unit, &self.definition, Definition::Saved)
+        platform::start_service(self.manager, self.unit, &self.definition, registration)
     }
 
     /// Every file of the service, the links before what they point to.

@@ -280,7 +280,7 @@ pub(crate) fn process_image(pid: u32) -> Option<PathBuf> {
 
 /// Ends process `pid` when `ends` accepts the executable it runs, and waits
 /// until it is gone, so what it held, as a port, is free. Ends nothing when
-/// no process has that pid, it has exited, this user may not even ask what
+/// no process has that pid, it exited, this user may not even ask what
 /// it runs (another user's or the system's), or it runs an executable
 /// `ends` refuses, as a pid the OS gave to another program would. The first
 /// handle stays open to the end, so the pid cannot pass on in between and
@@ -292,9 +292,6 @@ pub(crate) fn end_process(pid: u32, ends: &dyn Fn(&Path) -> bool) -> io::Result<
         Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(()),
         Err(error) => return Err(error),
     };
-    if exited(&process) {
-        return Ok(());
-    }
     let image = match image(&process) {
         Ok(image) => image,
         Err(_) if exited(&process) => return Ok(()),
@@ -303,14 +300,16 @@ pub(crate) fn end_process(pid: u32, ends: &dyn Fn(&Path) -> bool) -> io::Result<
     if !ends(&image) {
         return Ok(());
     }
-    if let Some(terminate) = open_process(pid, PROCESS_TERMINATE)? {
-        // SAFETY: `terminate` is open with the right to terminate it.
-        if unsafe { TerminateProcess(terminate.as_raw_handle(), 1) } == 0 {
-            let error = io::Error::last_os_error();
-            // Refused only because it exited meanwhile is what was asked.
-            if !exited(&process) {
-                return Err(error);
-            }
+    // Never `None` while `process` holds the pid.
+    let Some(terminate) = open_process(pid, PROCESS_TERMINATE)? else {
+        return Ok(());
+    };
+    // SAFETY: `terminate` is open with the right to terminate it.
+    if unsafe { TerminateProcess(terminate.as_raw_handle(), 1) } == 0 {
+        let error = io::Error::last_os_error();
+        // Refused only because it exited meanwhile is what was asked.
+        if !exited(&process) {
+            return Err(error);
         }
     }
     let started = Instant::now();
