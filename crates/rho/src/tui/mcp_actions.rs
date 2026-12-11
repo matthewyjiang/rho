@@ -1,7 +1,32 @@
-//! The `/mcp` command: show configured servers and session load status, or
-//! with `reload`, reconcile the session's servers with config.
+//! The `/mcp` command: show configured servers and session load status;
+//! with `reload`, reconcile the session's servers with config; with
+//! `login <server>`, sign a server in, which only this command starts.
 
-use super::{mcp_picker, App, ComposerMode, StatusSource};
+use super::{mcp_picker, App, ComposerMode, DefaultTerminal, StatusSource};
+
+/// What `/mcp`'s arguments ask for.
+pub(super) enum McpCommand<'a> {
+    /// The server list.
+    Inventory,
+    /// Reconciling the session's servers with config.
+    Reload,
+    /// Signing server `0` in.
+    Login(&'a str),
+    /// Arguments it does not take.
+    Usage,
+}
+
+impl<'a> McpCommand<'a> {
+    pub(super) fn parse(args: &'a str) -> Self {
+        let mut words = args.split_whitespace();
+        match (words.next(), words.next(), words.next()) {
+            (None, _, _) => Self::Inventory,
+            (Some("reload"), None, _) => Self::Reload,
+            (Some("login"), Some(server), None) => Self::Login(server),
+            _ => Self::Usage,
+        }
+    }
+}
 
 impl App {
     pub(super) fn show_daemon_mcp(
@@ -49,13 +74,19 @@ impl App {
         }
     }
 
-    /// Runs `/mcp` with `args`: none opens the inventory, `reload` reloads
-    /// the servers and then opens it.
-    pub(super) fn execute_mcp_command(&mut self, args: &str) -> anyhow::Result<()> {
-        match args.trim() {
-            "" => self.open_mcp_inventory(),
-            "reload" => self.reload_mcp_servers(),
-            _ => self.set_status("usage: /mcp [reload]"),
+    /// Runs `/mcp` as `command` asks.
+    pub(super) async fn execute_mcp_command(
+        &mut self,
+        command: McpCommand<'_>,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        match command {
+            McpCommand::Inventory => self.open_mcp_inventory(),
+            McpCommand::Reload => self.reload_mcp_servers(),
+            McpCommand::Login(server) => return self.start_mcp_login(server, terminal).await,
+            McpCommand::Usage => {
+                self.set_status(format!("usage: {}", crate::commands::MCP_USAGE));
+            }
         }
         Ok(())
     }

@@ -1,29 +1,31 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rho_providers::{
     auth::login_prompt::LoginPrompt,
-    model::{catalog::LoginTarget, provider_models::with_provider_models_cache_dir_for_tests},
+    model::provider_models::with_provider_models_cache_dir_for_tests,
 };
 
 use crate::tui::{
-    custom_provider_login::CustomHostStep, exclusive_screen::ExclusiveOccupant, login::SecretInput,
-    setup_screen::SetupStep, tests::test_app, text_input::TextInput, ComposerMode,
-    PendingLoginComposer, PendingLoginFinish,
+    custom_provider_login::CustomHostStep,
+    exclusive_screen::ExclusiveOccupant,
+    login::SecretInput,
+    setup_screen::SetupStep,
+    tests::{codex_login_target, test_app},
+    text_input::TextInput,
+    ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
 fn pending() -> PendingLoginComposer {
     PendingLoginComposer {
-        target: LoginTarget {
-            provider: "openai-codex".into(),
-            auth: "codex".into(),
-            label: "Codex".into(),
+        label: "Codex".into(),
+        stage: PendingLoginStage::Prompted {
+            prompt: LoginPrompt::device_code(
+                "https://auth.example/device",
+                "WD4E-T6MC",
+                None,
+                "Visit this URL and enter the code.",
+            ),
+            finish: PendingLoginFinish::ProviderCallback,
         },
-        prompt: LoginPrompt::device_code(
-            "https://auth.example/device",
-            "WD4E-T6MC",
-            None,
-            "Visit this URL and enter the code.",
-        ),
-        finish: PendingLoginFinish::ProviderCallback,
     }
 }
 
@@ -119,7 +121,7 @@ fn arm_login_overlay(app: &mut crate::tui::App, occupant: CancelOccupant, overla
         CancelOverlay::Secret => {
             app.input_ui
                 .set_composer(ComposerMode::SecretInput(SecretInput::new(
-                    pending().target,
+                    codex_login_target(),
                 )));
         }
         CancelOverlay::CustomHost => {

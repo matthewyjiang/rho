@@ -226,19 +226,25 @@ impl App {
             (KeyModifiers::NONE, KeyCode::Tab) => {
                 if let Some(choice) = selected_command(&matches, self.input_ui.command_selection())
                 {
-                    self.complete_command_choice(&choice);
-                    self.input_ui.set_command_palette_dismissed(false);
-                    self.clamp_command_selection();
+                    self.complete_and_keep_palette(&choice);
                 }
                 CommandPaletteKeyOutcome::Handled
             }
             (KeyModifiers::NONE, KeyCode::Enter) => {
-                if let Some(choice) = selected_command(&matches, self.input_ui.command_selection())
+                let Some(choice) = selected_command(&matches, self.input_ui.command_selection())
                     .filter(|choice| self.enter_completes_choice(choice))
+                else {
+                    return CommandPaletteKeyOutcome::Submit;
+                };
+                // A row that leaves its argument to type completes as Tab
+                // does, since the command cannot run without it.
+                if matches!(choice.kind, CommandChoiceKind::BuiltinArgument(argument) if argument.awaits_argument())
                 {
-                    self.complete_command_choice(&choice);
-                    self.clamp_command_selection();
+                    self.complete_and_keep_palette(&choice);
+                    return CommandPaletteKeyOutcome::Handled;
                 }
+                self.complete_command_choice(&choice);
+                self.clamp_command_selection();
                 CommandPaletteKeyOutcome::Submit
             }
             (KeyModifiers::NONE, KeyCode::Esc) => {
@@ -247,6 +253,14 @@ impl App {
             }
             _ => CommandPaletteKeyOutcome::Ignored,
         }
+    }
+
+    /// Tab's completion: `choice` folds into the composer, and the palette
+    /// stays open for what follows it.
+    fn complete_and_keep_palette(&mut self, choice: &CommandChoice) {
+        self.complete_command_choice(choice);
+        self.input_ui.set_command_palette_dismissed(false);
+        self.clamp_command_selection();
     }
 
     /// Whether Enter folds the highlighted palette row into the composer

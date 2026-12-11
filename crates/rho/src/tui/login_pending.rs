@@ -36,6 +36,10 @@ impl App {
                 .start_daemon_login(target, provider_label, mode, terminal)
                 .await;
         }
+        // The daemon's login, which another composer may hide, shows again.
+        if self.refuse_second_daemon_login() {
+            return Ok(());
+        }
         if self.interactive_login_pending() {
             self.insert_entry(&Entry::Notice(
                 "Interactive login is already in progress. Press esc to cancel.".into(),
@@ -77,7 +81,11 @@ impl App {
                 authentication,
             } => {
                 // Nothing is recorded until Enter, so Esc stays a real cancel.
-                let finish = PendingLoginFinish::UserConfirms(authentication);
+                let label = target.label.clone();
+                let finish = PendingLoginFinish::UserConfirms {
+                    target,
+                    authentication,
+                };
                 self.insert_entry(&Entry::Notice(instruction.into()));
                 self.set_status(format!(
                     "waiting for {provider_label} approval · {}",
@@ -85,9 +93,11 @@ impl App {
                 ));
                 self.input_ui.set_composer(ComposerMode::InteractivePending(
                     PendingLoginComposer {
-                        target,
-                        prompt: login.prompt,
-                        finish,
+                        label,
+                        stage: PendingLoginStage::Prompted {
+                            prompt: login.prompt,
+                            finish,
+                        },
                     },
                 ));
                 self.report_resting_herdr_state().await;
@@ -102,9 +112,11 @@ impl App {
         ));
         self.input_ui
             .set_composer(ComposerMode::InteractivePending(PendingLoginComposer {
-                target: target.clone(),
-                prompt: login.prompt,
-                finish,
+                label: target.label.clone(),
+                stage: PendingLoginStage::Prompted {
+                    prompt: login.prompt,
+                    finish,
+                },
             }));
         self.tasks.spawn(
             TaskId::InteractiveLogin,

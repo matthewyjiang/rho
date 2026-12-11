@@ -6,10 +6,35 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::{
     masked_input::{apply_masked_key, MaskedKey},
     text_input::TextInputTarget,
-    App, ComposerMode,
+    App, ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
 impl App {
+    /// Keys of the pending-login composer, idle or during a turn: Enter
+    /// records a login its provider cannot confirm, and the rest go to
+    /// [`Self::handle_interactive_pending_key`].
+    pub(super) async fn handle_pending_login_key(
+        &mut self,
+        key: KeyEvent,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        let confirms = matches!(
+            self.input_ui.composer(),
+            ComposerMode::InteractivePending(PendingLoginComposer {
+                stage: PendingLoginStage::Prompted {
+                    finish: PendingLoginFinish::UserConfirms { .. },
+                    ..
+                },
+                ..
+            })
+        );
+        if confirms && key.code == KeyCode::Enter && key.modifiers.is_empty() {
+            self.record_daemon_login(terminal).await?;
+            return Ok(true);
+        }
+        self.handle_interactive_pending_key(key)
+    }
+
     pub(super) fn handle_interactive_pending_key(&mut self, key: KeyEvent) -> anyhow::Result<bool> {
         if !matches!(
             self.input_ui.composer(),
@@ -24,9 +49,10 @@ impl App {
                 if !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
                 let url = match self.input_ui.composer() {
-                    ComposerMode::InteractivePending(pending) => {
-                        pending.prompt.copyable_url().to_string()
-                    }
+                    ComposerMode::InteractivePending(PendingLoginComposer {
+                        stage: PendingLoginStage::Prompted { prompt, .. },
+                        ..
+                    }) => prompt.copyable_url().to_string(),
                     _ => return Ok(true),
                 };
                 self.copy_text(&url, std::time::Instant::now());

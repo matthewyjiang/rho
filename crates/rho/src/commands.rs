@@ -107,6 +107,14 @@ pub struct CommandArgumentChoice {
     pub description: &'static str,
 }
 
+impl CommandArgumentChoice {
+    /// Whether the completion leaves an argument to type, as `/mcp login `
+    /// does, so Enter on it cannot submit yet.
+    pub fn awaits_argument(&self) -> bool {
+        self.completion.ends_with(' ')
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandInvocation {
     pub id: CommandId,
@@ -133,11 +141,21 @@ const AGENTS_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[CommandArgumentChoic
     description: "create an agent through a guided questionnaire",
 }];
 
-const MCP_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[CommandArgumentChoice {
-    completion: "/mcp reload",
-    usage: "/mcp reload",
-    description: "start, restart, or stop servers to match config",
-}];
+/// `/mcp`'s usage, which its usage error repeats.
+pub(crate) const MCP_USAGE: &str = "/mcp [reload | login <server>]";
+
+const MCP_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
+    CommandArgumentChoice {
+        completion: "/mcp reload",
+        usage: "/mcp reload",
+        description: "start, restart, or stop servers to match config",
+    },
+    CommandArgumentChoice {
+        completion: "/mcp login ",
+        usage: "/mcp login <server>",
+        description: "sign in to a server in your browser",
+    },
+];
 
 const ADVISOR_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
     CommandArgumentChoice {
@@ -422,7 +440,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::Mcp,
         name: "mcp",
-        usage: "/mcp [reload]",
+        usage: MCP_USAGE,
         description: "show configured MCP servers and session load status",
         argument_choices: MCP_ARGUMENT_CHOICES,
     },

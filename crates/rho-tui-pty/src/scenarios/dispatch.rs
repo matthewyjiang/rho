@@ -48,6 +48,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if name == super::daemon_login::SCENARIO.id {
         return super::daemon_login::run(runner);
     }
+    #[cfg(unix)]
+    if name == super::daemon_mcp_login::SCENARIO.id {
+        return super::daemon_mcp_login::run(runner);
+    }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     if name == super::daemon_workflow_hold::SCENARIO.id {
         return super::daemon_workflow_hold::run(runner);

@@ -1750,6 +1750,14 @@ fn daemon_saves_and_deletes_a_key_for_the_tui() {
     assert_pass("daemon_login");
 }
 
+// Covers: a server that needs an OAuth sign-in waits for `/mcp login`,
+// which signs it in through the daemon, and the session then starts it.
+// Owner: interactive TUI as a daemon client.
+#[test]
+fn mcp_login_signs_a_server_in_through_the_daemon() {
+    assert_pass("daemon_mcp_login");
+}
+
 // Covers: the workflow hub starts its run in the daemon, where it keeps
 // going after the TUI quits and shows on the rail of the next one, and
 // `/codemode` saves the mode through the daemon.
