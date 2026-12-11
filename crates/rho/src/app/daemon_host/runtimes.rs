@@ -15,7 +15,9 @@
 //! a person chooses among those its agent offered its last new session, by
 //! any run, unlisted before one; a session may name any its agent offers.
 //! The permission modes it lists for each are a person's new session's
-//! ([`super::sessions::new_session_modes`]).
+//! ([`super::sessions::new_session_modes`]). Devin's sign-in is the one
+//! the last background `devin auth status` saw
+//! ([`crate::devin_runtime::auth::signed_out`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
@@ -50,12 +52,20 @@ pub(super) async fn list(
             let permission_modes = modes
                 .remove(&runtime)
                 .map(|modes| modes.into_iter().map(Into::into).collect());
+            let program = executable(runtime, &ambient);
+            let signed_out = match &program {
+                Some(Ok(devin)) if runtime == AgentRuntime::Devin && params.probe_sign_in => {
+                    crate::devin_runtime::auth::signed_out(devin, &ambient)
+                }
+                _ => None,
+            };
             let info = wire::RuntimeInfo::new(
                 runtime.into(),
-                unavailable(runtime, &ambient),
+                program.and_then(Result::err),
                 models(runtime),
             )
             .with_preview(runtime.is_preview())
+            .with_signed_out(signed_out)
             .with_permission_modes(permission_modes);
             match options(runtime) {
                 Some(options) => info.with_options(options),
@@ -68,7 +78,8 @@ pub(super) async fn list(
 
 /// Why `ambient`'s machine cannot run a session on `runtime`: its program
 /// is not on the `PATH`. Signed out is not a reason: the agent signs in
-/// itself, and its first turn says so.
+/// itself, or its first turn says how, and the session
+/// still opens.
 pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
     executable(runtime, ambient)?.err()
 }

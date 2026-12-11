@@ -16631,6 +16631,13 @@
         "runtime": {
           "$ref": "#/$defs/AgentRuntime"
         },
+        "signed_out": {
+          "description": "How to sign in before the first turn. Unlike [`Self::unavailable`],\nthis does not prevent opening a session. A list with\n[`RuntimeListParams::probe_sign_in`] returns the last known reason\nwithout waiting for the probe. Absence does not imply signed in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "unavailable": {
           "description": "Why this machine cannot run a session on it now, for a person, such\nas a program that is not installed on the client's `PATH`. Absent\nwhen it can. A [`super::SESSION_NEW`] on a runtime with a reason is\nrefused with [`crate::ErrorCode::SessionOpenFailed`].",
           "type": [
@@ -16651,6 +16658,10 @@
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
           "description": "The asking client's environment, whose `PATH` the daemon looks for\neach runtime's program on, as a session that client opens runs it."
+        },
+        "probe_sign_in": {
+          "description": "Allow the daemon to run `devin auth status` from this environment\nin the background and report its last result in [`RuntimeInfo::signed_out`].\nRequires [`ClientCapability::Answer`](super::ClientCapability::Answer).",
+          "type": "boolean"
         }
       },
       "required": [

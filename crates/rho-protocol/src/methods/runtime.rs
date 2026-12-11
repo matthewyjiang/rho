@@ -49,12 +49,29 @@ pub struct RuntimeListParams {
     /// The asking client's environment, whose `PATH` the daemon looks for
     /// each runtime's program on, as a session that client opens runs it.
     pub environment: ClientEnvironment,
+    /// Allow the daemon to run `devin auth status` from this environment
+    /// in the background and report its last result in [`RuntimeInfo::signed_out`].
+    /// Requires [`ClientCapability::Answer`](super::ClientCapability::Answer).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub probe_sign_in: bool,
 }
 
 impl RuntimeListParams {
-    /// Builds it from each of its fields.
+    /// List runtimes without running their programs.
     pub fn new(environment: ClientEnvironment) -> Self {
-        Self { environment }
+        Self {
+            environment,
+            probe_sign_in: false,
+        }
+    }
+
+    /// Check for a signed-out runtime using the client's trusted `PATH`.
+    #[must_use]
+    pub fn with_sign_in_probe(self) -> Self {
+        Self {
+            probe_sign_in: true,
+            ..self
+        }
     }
 }
 
@@ -85,6 +102,12 @@ pub struct RuntimeInfo {
     /// refused with [`crate::ErrorCode::SessionOpenFailed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// How to sign in before the first turn. Unlike [`Self::unavailable`],
+    /// this does not prevent opening a session. A list with
+    /// [`RuntimeListParams::probe_sign_in`] returns the last known reason
+    /// without waiting for the probe. Absence does not imply signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_out: Option<String>,
     /// The models a session on it may run.
     pub models: RuntimeModels,
     /// The options a person chooses for a session on it
@@ -127,11 +150,18 @@ impl RuntimeInfo {
         Self {
             runtime,
             unavailable,
+            signed_out: None,
             models,
             options: None,
             preview: false,
             permission_modes: None,
         }
+    }
+
+    /// Include the sign-in hint ([`Self::signed_out`]).
+    #[must_use]
+    pub fn with_signed_out(self, signed_out: Option<String>) -> Self {
+        Self { signed_out, ..self }
     }
 
     /// It, with the permission modes a person's session on it takes, when

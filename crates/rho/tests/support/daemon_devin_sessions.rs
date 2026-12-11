@@ -48,7 +48,8 @@ pub(super) fn fake_devin(sandbox: &Sandbox) -> ClientEnvironment {
              case \"$*\" in\n\
              'auth login'*) printf '%s' \"$*\" > '{marker}.login'; rm -f '{marker}'; exit 0 ;;\n\
              'auth status')\n\
-             if [ -e '{marker}' ]; then printf 'Not logged in.\\n  Credentials path: /fake/credentials.toml\\nRun `devin auth login` to authenticate.\\n'; else printf 'Logged in (via Devin).\\n'; fi\n\
+             if [ -n \"$RHO_TEST_PLAIN_LIST\" ]; then : > '{marker}.plain'; fi\n\
+             if [ -e '{marker}' ]; then printf 'Not logged in.\\n  Credentials path: /fake/credentials.toml\\nRun `devin auth login` to authenticate.\\n'; else : > '{marker}.signed-in'; printf 'Logged in (via Devin).\\n'; fi\n\
              exit 0 ;;\n\
              'acp --cloud')\n\
              if [ -e '{marker}' ]; then : > '{marker}.relayed'; echo 'error: not logged in' >&2; exit 1; fi\n\
@@ -835,6 +836,114 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a frontend can distinguish a missing CLI from a signed-out one,
+// then see a sign-in without starting a cloud session.
+// Owner: daemon runtime list over the scripted Devin CLI.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    std::fs::write(signed_out(&sandbox), "").unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let params = RuntimeListParams::new(environment.clone()).with_sign_in_probe();
+    let devin = async || {
+        let devin = client
+            .request::<RuntimeList>(&params)
+            .await
+            .unwrap()
+            .runtimes
+            .into_iter()
+            .find(|runtime| runtime.runtime == AgentRuntime::Devin)
+            .unwrap();
+        (devin.unavailable, devin.signed_out.is_some())
+    };
+
+    let signed_out_seen = sandbox
+        .poll_until("the list to say devin is signed out", async || {
+            let (unavailable, signed_out) = devin().await;
+            signed_out.then_some((unavailable, signed_out))
+        })
+        .await;
+    let logged_in = sandbox
+        .rho("fixed")
+        .envs(environment.iter())
+        .args(["login", "devin", "--device-auth"])
+        .status()
+        .unwrap()
+        .success();
+    let signed_in_marker = signed_out(&sandbox).with_extension("signed-in");
+    let signed_in_seen = sandbox
+        .poll_until("the list to stop saying devin is signed out", async || {
+            let (unavailable, signed_out) = devin().await;
+            (!signed_out && signed_in_marker.exists()).then_some((unavailable, signed_out))
+        })
+        .await;
+
+    assert_eq!(
+        (
+            signed_out_seen,
+            logged_in,
+            signed_in_seen,
+            signed_out(&sandbox).with_extension("relayed").exists(),
+            journal(&sandbox).exists(),
+        ),
+        ((None, true), true, (None, false), false, false),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a list must not run a client-selected executable without both
+// an explicit request and a frontend authorized to run it.
+// Owner: daemon protocol dispatch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_probes_only_for_an_opted_in_frontend() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    let params = RuntimeListParams::new(
+        environment
+            .clone()
+            .into_iter()
+            .chain([("RHO_TEST_PLAIN_LIST".to_owned(), "1".to_owned())])
+            .collect(),
+    );
+    std::fs::write(signed_out(&sandbox), "").unwrap();
+    let frontend = sandbox.start_daemon("tool-call").await;
+    let agent = sandbox.connect_as_agent().await;
+    agent.request::<RuntimeList>(&params).await.unwrap();
+    let probe = RuntimeListParams::new(environment).with_sign_in_probe();
+    let refused = agent.request::<RuntimeList>(&probe).await.unwrap_err();
+    assert_eq!(refused.error_code(), Some(ErrorCode::CapabilityRequired));
+    let list = async |params: &RuntimeListParams| {
+        frontend
+            .request::<RuntimeList>(params)
+            .await
+            .unwrap()
+            .runtimes
+            .into_iter()
+            .find(|info| info.runtime == AgentRuntime::Devin)
+            .unwrap()
+            .signed_out
+    };
+    assert_eq!(list(&params).await, None);
+    sandbox
+        .poll_until("signed-out hint", async || list(&probe).await)
+        .await;
+    assert_eq!(list(&params).await, None);
+    assert!(!signed_out(&sandbox).with_extension("plain").exists());
+    for variable in ["HOME", "XDG_DATA_HOME"] {
+        let mut other = probe.clone();
+        other.environment = probe
+            .environment
+            .iter()
+            .filter(|(name, _)| *name != variable)
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .chain([(variable.to_owned(), sandbox.workspace.display().to_string())])
+            .collect();
+        assert_eq!(list(&other).await, None, "shared a hint across {variable}");
+    }
 }
 
 // Covers: a new Devin session opens on the workspace's repository, which
