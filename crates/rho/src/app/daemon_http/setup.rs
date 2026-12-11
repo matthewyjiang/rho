@@ -490,8 +490,8 @@ pub(super) enum InstallFailed {
 
 /// Leaves `service` running `text`. An unchanged definition is only
 /// started; a changed one replaces the old once `listen` is known free,
-/// and the old one keeps running when it is not, or when a bridge it left
-/// running could not be ended.
+/// and the old one keeps running when it is not, or, under Task Scheduler,
+/// when it or a bridge it left running could not be stopped.
 pub(super) fn install(
     service: &ServiceFiles,
     text: &str,
@@ -511,24 +511,24 @@ pub(super) fn install(
     if let Some(installed) = &replaced {
         if let Err(error) = stop_bridge(service, Some(installed)) {
             match service.manager {
-                // Fails before the new definition is written: written while
-                // Task Scheduler still held the old task, a rerun would find
-                // it unchanged and only run the old one, and a bridge left
-                // running would serve on unmanaged. The old task runs again;
-                // its bridge exits quietly if one already serves.
+                // Fail before writing the new definition. Were it written
+                // and its registration failed too, a rerun would find the
+                // file unchanged and only run the old task, and a bridge
+                // left running would serve on unmanaged. Restore the old
+                // task; its bridge exits quietly if one already serves.
                 ServiceManager::TaskScheduler => {
                     let restored = match service.start() {
                         Ok(()) => "the old one runs again".to_owned(),
                         Err(restore) => format!("nor could the old one start again: {restore}"),
                     };
-                    return Err(InstallFailed::NotStarted(error.context(format!(
-                        "could not replace the task {}; {restored}",
+                    return Err(InstallFailed::NotStarted(anyhow::anyhow!(
+                        "could not replace the task {}: {error:#}; {restored}",
                         service.unit
-                    ))));
+                    )));
                 }
                 // A unit not loaded, as after a reboot without linger, is
-                // none. One left running keeps the port, which the check
-                // below reports.
+                // none. One still running surfaces as the port taken below,
+                // or, on another address, as no bridge serving the new one.
                 ServiceManager::Systemd | ServiceManager::Launchd => {
                     tracing::warn!(error = %format!("{error:#}"), "could not stop the old service");
                 }

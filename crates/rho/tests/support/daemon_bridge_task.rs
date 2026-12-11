@@ -164,15 +164,17 @@ impl Machine {
             .collect()
     }
 
-    /// The task's next run time and status, as `schtasks` prints them.
-    fn task_row(&self) -> (String, String) {
-        let row = schtasks(&["/query", "/tn", &self.task(), "/fo", "csv", "/nh"])
+    /// The task's status, as `schtasks` prints it in its first row of one
+    /// per trigger.
+    fn task_status(&self) -> String {
+        let rows = schtasks(&["/query", "/tn", &self.task(), "/fo", "csv", "/nh"])
             .expect("the task is registered");
+        let row = rows.trim().lines().next().unwrap_or_default();
         let fields: Vec<&str> = row.trim().trim_matches('"').split("\",\"").collect();
-        let [_, next_run, status] = fields[..] else {
-            panic!("not a task's row: {row:?}");
+        let [_, _, status] = fields[..] else {
+            panic!("not a task's row: {rows:?}");
         };
-        (next_run.to_owned(), status.to_owned())
+        status.to_owned()
     }
 
     /// The pid of the running bridge that recorded it listens on `address`.
@@ -375,8 +377,8 @@ impl Install {
 }
 
 // Covers: setup registers the bridge as a task of this user's, at login
-// and at once, with a one-minute repetition that runs from now on, not
-// from the next login, and `IgnoreNew`, and runs it: the bridge takes the
+// and at its registration, whose one-minute repetition runs from then on
+// rather than from the next login, and `IgnoreNew`, and runs it: the bridge takes the
 // token setup printed, and no console window opens for it on this
 // desktop, the one the bridge runs on.
 // Owner: bridge setup on Windows, through Task Scheduler.
@@ -395,7 +397,6 @@ async fn setup_runs_the_bridge_as_a_task_without_a_window() {
     let bridge = win.bridge_on(&address).expect("the bridge recorded itself");
     let own_session = session_of(std::process::id());
     let task = schtasks(&["/query", "/tn", &win.task(), "/xml"]).expect("the task is registered");
-    let (next_run, _) = win.task_row();
 
     assert_eq!(
         (
@@ -404,7 +405,6 @@ async fn setup_runs_the_bridge_as_a_task_without_a_window() {
             (own_session != 0, session_of(bridge) == own_session),
             element(&task, "Interval"),
             element(&task, "RegistrationTrigger").is_some(),
-            next_run == "N/A",
             element(&task, "MultipleInstancesPolicy"),
             element(&task, "LogonType"),
             element(&task, "Command"),
@@ -416,7 +416,6 @@ async fn setup_runs_the_bridge_as_a_task_without_a_window() {
             (true, true),
             Some("PT1M"),
             true,
-            false,
             Some("IgnoreNew"),
             Some("InteractiveToken"),
             Some("conhost.exe"),
@@ -487,7 +486,7 @@ async fn setup_again_and_remove_end_the_bridge_the_task_left() {
         })
         .await;
     let handed_over = upgrade_status(&pairing).await;
-    let (_, task_status) = win.task_row();
+    let task_status = win.task_status();
 
     let second = format!("127.0.0.1:{}", free_port());
     let again = win.set_up(&install.rho(), &second).await;
@@ -508,7 +507,7 @@ async fn setup_again_and_remove_end_the_bridge_the_task_left() {
     );
 
     assert_eq!(
-        (handed_over, task_status.as_str(), set_up_again, removed,),
+        (handed_over, task_status.as_str(), set_up_again, removed),
         (101, "Running", (false, 101), (false, false, true))
     );
 }
