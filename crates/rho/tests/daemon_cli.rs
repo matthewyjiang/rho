@@ -213,6 +213,10 @@ mod mesh_revoke;
 #[cfg(unix)]
 #[path = "support/daemon_machines.rs"]
 mod machines;
+// Unix: it runs on the machines of `machines`.
+#[cfg(unix)]
+#[path = "support/daemon_machines_join.rs"]
+mod machines_join;
 // Windows: setup registers the bridge as a task there, through the real
 // Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]

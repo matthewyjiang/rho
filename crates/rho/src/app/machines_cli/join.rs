@@ -1,0 +1,331 @@
+//! `rho machines pair --all` and `rho machines link --all`: joining every
+//! machine linked with one, once (`docs/mesh.md`, "Vouching for a device"
+//! and "Linking a new machine with all of them").
+//!
+//! `pair --all` pairs a device as `pair` does, then has this machine vouch
+//! for it to each machine linked with it (`rho/device/vouch`), printing
+//! each one's own pairing string for the device to redeem there. A machine
+//! asleep or unreachable is asked again once it is online, as Rho UI does;
+//! any other refusal is said, naming the machine, why, and what to do.
+//!
+//! `link --all` links as `link` does, unless the machine is linked with
+//! this one already, waits for the two to connect, then has this machine
+//! link with every machine that one is linked with (`rho/mesh/link_all`),
+//! saying what came of each. Each link is made whole or not at all.
+
+use std::{
+    io::{self, IsTerminal as _},
+    time::{Duration, Instant},
+};
+
+use rho_protocol::{
+    methods::{DeviceVouch, MeshLinkAll},
+    Client, ClientError, DaemonId, Device, DeviceClientId, DeviceVouchParams, JoinOutcome,
+    JoinedMachine, LinkState, LinkedMachine, MeshLinkAllParams, VouchRefusal, VouchedPairing,
+};
+
+use super::{
+    could_not, could_not_say, link, machines, need_join_once, pair, qr, text, Clock, Reader,
+    WAIT_POLL,
+};
+
+/// The longest `link --all` waits for the machine it joins through to
+/// connect with this one before asking it.
+//
+// Tripwire: the supervisor dials a link as soon as it reads it, which
+// takes milliseconds on loopback. A first dial that fails gives up within
+// CONNECT_TIMEOUT (10 s) and one answer step (30 s, `mesh::dial_budget`),
+// and the next try starts 2 seconds later (the supervisor's MIN_BACKOFF);
+// 60 s leaves that try 18 s, hundreds of times what one takes.
+const JOIN_WAIT: Duration = Duration::from_secs(60);
+
+/// `rho machines pair --all`, as the module says, naming the device
+/// `name`, unless the device names itself.
+pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::Result<()> {
+    let what = "pair a device with every machine";
+    need_join_once(client, what)?;
+    let Some(device) = pair(client, name, /*json*/ false).await? else {
+        anyhow::bail!("could not {what}: no device paired");
+    };
+    let Some(client_id) = device.client_id.clone() else {
+        anyhow::bail!(
+            "could not add {} to the machines linked with this one: its app sent no client id when it paired, so no machine can vouch for it; pair it on each machine with `rho machines pair` there",
+            device.name
+        );
+    };
+    let listed = machines(client, what).await?;
+    let this = &listed.this_machine.name;
+    if listed.machines.is_empty() {
+        eprintln!("no other machine is linked with {this}");
+        return Ok(());
+    }
+    let names: Vec<&str> = listed
+        .machines
+        .iter()
+        .map(|machine| machine.name.as_str())
+        .collect();
+    eprintln!(
+        "adding {} to the machines {this} is linked with: {}",
+        device.name,
+        names.join(", ")
+    );
+    let mut refused: Vec<String> = Vec::new();
+    let mut waiting: Vec<DaemonId> = Vec::new();
+    for machine in &listed.machines {
+        match add(client, &device, &client_id, machine).await? {
+            Added::Handed => {}
+            Added::Waiting => {
+                eprintln!(
+                    "waiting for {} ({}) to come online; {} gets its string then (Ctrl+C stops waiting)",
+                    machine.name,
+                    text::link_state(&machine.state, &machine.name, &Clock::local()),
+                    device.name
+                );
+                waiting.push(machine.identity.id.clone());
+            }
+            Added::Refused => refused.push(machine.name.clone()),
+        }
+    }
+    while !waiting.is_empty() {
+        tokio::time::sleep(WAIT_POLL).await;
+        let listed = machines(client, what).await?;
+        let mut still = Vec::new();
+        for id in waiting {
+            let Some(machine) = listed
+                .machines
+                .iter()
+                .find(|machine| machine.identity.id == id)
+            else {
+                eprintln!(
+                    "could not add {} to the machine {id}: it is no longer linked with {this}",
+                    device.name
+                );
+                refused.push(id.to_string());
+                continue;
+            };
+            if !matches!(machine.state, LinkState::Online { .. }) {
+                still.push(id);
+                continue;
+            }
+            match add(client, &device, &client_id, machine).await? {
+                Added::Handed => {}
+                Added::Waiting => still.push(id),
+                Added::Refused => refused.push(machine.name.clone()),
+            }
+        }
+        waiting = still;
+    }
+    if refused.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "could not add {} to {}, as said above",
+        device.name,
+        text::and_list(refused.into_iter())
+    )
+}
+
+/// What came of asking this machine to vouch for a device to one machine.
+enum Added {
+    /// Its pairing string was printed.
+    Handed,
+    /// It is not connected now, but may be: ask again once it is online.
+    Waiting,
+    /// It said no, as printed.
+    Refused,
+}
+
+/// Has this machine vouch for `device`, of client `client_id`, to
+/// `machine`, printing that machine's pairing string for it, or why there
+/// is none; fails only when this machine's daemon can't be asked.
+async fn add(
+    client: &Client,
+    device: &Device,
+    client_id: &DeviceClientId,
+    machine: &LinkedMachine,
+) -> anyhow::Result<Added> {
+    let asked = DeviceVouchParams::new(machine.identity.id.as_str(), client_id.clone());
+    let error = match client.request::<DeviceVouch>(&asked).await {
+        Ok(vouched) => {
+            hand_out(&device.name, &machine.name, &vouched);
+            return Ok(Added::Handed);
+        }
+        Err(ClientError::Rpc { error, .. }) => error,
+        Err(error) => {
+            return Err(could_not(
+                &format!("add {} to {}", device.name, machine.name),
+                error,
+            ))
+        }
+    };
+    if let Some(VouchRefusal::Unavailable { state }) = VouchRefusal::of(&error) {
+        if comes_online(&state) {
+            return Ok(Added::Waiting);
+        }
+    }
+    // The daemon's words name the machine, why, and what to do.
+    eprintln!(
+        "could not add {} to {}: {}",
+        device.name, machine.name, error.message
+    );
+    Ok(Added::Refused)
+}
+
+/// Whether a machine whose link is in `state` may take a vouch once it is
+/// online, without a person doing anything first.
+fn comes_online(state: &LinkState) -> bool {
+    match state {
+        LinkState::Online { .. }
+        | LinkState::Connecting
+        | LinkState::Asleep { .. }
+        | LinkState::Unreachable { .. } => true,
+        LinkState::NeedsUpdate { .. } | LinkState::Unlinked { .. } => false,
+        // A state a newer daemon names: said, not waited on.
+        _ => false,
+    }
+}
+
+/// Prints `machine`'s pairing string for `device`: what to do with it on
+/// stderr, and the string, as a QR code too in a terminal, on stdout, one
+/// line each, for a script to read.
+fn hand_out(device: &str, machine: &str, vouched: &VouchedPairing) {
+    let until = Clock::local().moment(vouched.expires_at);
+    eprintln!("{machine}: give {device} this string; it works once, until {until}");
+    if io::stdout().is_terminal() {
+        if let Some(code) = qr(&vouched.pairing) {
+            println!("{code}");
+        }
+    }
+    println!("{}", vouched.pairing);
+}
+
+/// `rho machines link TARGET --all`, as the module says, running `rho`
+/// over ssh to link a HOST.
+pub(super) async fn link_all(
+    client: &Client,
+    reader: &Reader,
+    target: &str,
+    rho: &str,
+) -> anyhow::Result<()> {
+    need_join_once(client, "link with every machine")?;
+    let listed = machines(client, "link with every machine").await?;
+    let this = link::this_name(client);
+    let via = match super::linked(&listed, target) {
+        Ok(machine) => machine.clone(),
+        Err(_) => {
+            let linked = link::link_with(client, target, rho).await?;
+            print!("{}", text::linked(&linked, this, reader));
+            linked
+        }
+    };
+    let what = format!("link with every machine {} is linked with", via.name);
+    connected(client, &via.identity.id, &what).await?;
+    let joined = client
+        .request::<MeshLinkAll>(&MeshLinkAllParams::new(via.identity.id.as_str()))
+        .await
+        .map_err(|error| could_not(&what, error))?;
+    if joined.machines.is_empty() {
+        println!("{} is linked with no other machine", via.name);
+        return Ok(());
+    }
+    let mut linked_any = false;
+    let mut not_linked = Vec::new();
+    for JoinedMachine {
+        machine, outcome, ..
+    } in joined.machines
+    {
+        match outcome {
+            JoinOutcome::Linked { link } => {
+                println!("linked {this} and {}", link.name);
+                linked_any = true;
+            }
+            JoinOutcome::Refused {
+                refusal: VouchRefusal::AlreadyLinked,
+                ..
+            } => println!("{this} and {} were linked already", machine.name),
+            // Each message names the machine, why, and what to do.
+            JoinOutcome::Refused { message, .. } | JoinOutcome::Failed { message } => {
+                eprintln!("could not link with {}: {message}", machine.name);
+                not_linked.push(machine.name);
+            }
+            // An outcome a newer daemon names.
+            _ => {
+                eprintln!(
+                    "could not tell whether {this} linked with {}: the daemon here answered in a way this rho can't read; run `rho machines` to see",
+                    machine.name
+                );
+                not_linked.push(machine.name);
+            }
+        }
+    }
+    if linked_any {
+        println!(
+            "each new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`"
+        );
+    }
+    if not_linked.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "could not link with {}, as said above",
+        text::and_list(not_linked.into_iter())
+    )
+}
+
+/// Waits until this machine and the machine `id` are connected and it
+/// said whether it takes this one's vouches, which it does once the two
+/// exchanged what each lets the other do, while it may yet connect, at
+/// most [`JOIN_WAIT`]; `could not {what}` naming why otherwise. A machine
+/// connected that never says, as an older rho, is asked all the same once
+/// the wait is up, and says why it can't.
+async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result<()> {
+    let started = Instant::now();
+    loop {
+        let listed = machines(client, what).await?;
+        let Some(machine) = listed
+            .machines
+            .iter()
+            .find(|machine| machine.identity.id == *id)
+        else {
+            return Err(could_not_say(
+                what,
+                &format!("the machine {id} is no longer linked with this one"),
+            ));
+        };
+        let state = || text::link_state(&machine.state, &machine.name, &Clock::local());
+        let waited = started.elapsed() >= JOIN_WAIT;
+        match &machine.state {
+            LinkState::Online { .. } if machine.vouch_accepted.is_some() || waited => {
+                return Ok(());
+            }
+            LinkState::Online { .. } => {}
+            // Just linked, or a connection that dropped as the two
+            // connected: the supervisor dials again at once.
+            LinkState::Connecting | LinkState::Unreachable { .. } if !waited => {}
+            LinkState::Connecting | LinkState::Unreachable { .. } => {
+                return Err(could_not_say(
+                    what,
+                    &format!(
+                        "{} did not come online within JOIN_WAIT ({JOIN_WAIT:?}; waited {:.1?}), as it is {}; once it is online, run `rho machines link {} --all`",
+                        machine.name,
+                        started.elapsed(),
+                        state(),
+                        machine.name
+                    ),
+                ));
+            }
+            _ => {
+                return Err(could_not_say(
+                    what,
+                    &format!(
+                        "{} is {}; once it is online, run `rho machines link {} --all`",
+                        machine.name,
+                        state(),
+                        machine.name
+                    ),
+                ));
+            }
+        }
+        tokio::time::sleep(WAIT_POLL).await;
+    }
+}

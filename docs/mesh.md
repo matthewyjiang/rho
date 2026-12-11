@@ -170,7 +170,9 @@ workstation (this machine)   reached at ws://100.75.54.239:8766/ws
 └─ Matthew's iPhone          device · ios · connected · push
 ```
 
-`rho machines show mac` adds its id, where this machine reaches it, and when the two were linked. Both take `--json`, which prints the records apps read: `rho/mesh/list` lists the machines, and `rho/device/list` the devices.
+Under this machine, it says whether this machine accepts devices the others vouch for ([Vouching for a device](#vouching-for-a-device)). A device it knows is on other machines too says so (`also on mac`). Below the tree, it lists what this machine revoked or removed everywhere that some machines haven't done yet, and what to do about each ([Revoking a device everywhere](#revoking-a-device-everywhere), [Removing a machine from every machine](#removing-a-machine-from-every-machine)).
+
+`rho machines show mac` adds its id, where this machine reaches it, and when the two were linked. Both take `--json`, which prints the records apps read: `rho/mesh/list` lists the machines, `rho/device/list` the devices, and `rho/device/revokes` the revokes still pending.
 
 ```console
 workstation$ rho machines unlink mac
@@ -232,6 +234,36 @@ A device paired with one machine can join each machine linked with it without be
 
 Each machine decides for itself, with **Accept devices vouched for by linked machines**, which is on until you turn it off (`rho/mesh/accept_vouched`). Its device list shows which devices came vouched for, and by which machine.
 
+```console
+mac$ rho machines allow-vouched off
+this machine doesn't accept devices vouched for by linked machines; turn it on with `rho machines allow-vouched on`
+```
+
+From the command line, `rho machines pair --all` pairs a device as `rho machines pair` does, then prints a pairing string for it from each machine linked with this one, each good once within 10 minutes, for the device to redeem at that machine. Strings go to stdout, one per line, so a script can read them, and what to do with each goes to stderr. A machine that's asleep, stopped or unreachable gets its string once it's online again, while the command waits; Ctrl+C stops waiting. A machine that refuses says why and what to do instead, and the command then exits with an error:
+
+```console
+workstation$ rho machines pair --all
+scan it in Rho on the phone, or paste the string there; it works once, until 21:25
+rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9fY29kZV8…
+waiting for a device… (Ctrl+C stops waiting; the string stays good until 21:25)
+paired Phone
+adding Phone to the machines workstation is linked with: lab, mac
+waiting for lab (rho stopped there since 21:15) to come online; Phone gets its string then (Ctrl+C stops waiting)
+mac: give Phone this string; it works once, until 21:25
+rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC4xMDEuMTAyLjEwMzo4NzY2L3dzIiwiY29kZSI6InJob19jb2…
+lab: give Phone this string; it works once, until 21:25
+rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS4xOS4xNjg6ODc2Ni93cyIsImNvZGUiOiJyaG9fY29kZV…
+```
+
+Once mac turned vouches off, the next device gets lab's string, and a line for mac:
+
+```console
+could not add Tablet to mac: mac doesn't accept devices vouched for by linked machines; pair directly on mac
+Error: could not add Tablet to mac, as said above
+```
+
+The device's app must send a client id when it pairs, which older apps don't; for one that doesn't, `--all` says so and you pair it on each machine.
+
 **What vouching trusts, honestly.** A device's token has no scopes: it controls the machine it's on fully. A device that controls workstation can already reach mac through workstation's agents, which start sessions on mac up to what mac lets workstation do, by default Bypass in any folder. So while mac gives workstation that whole default, a vouched device gets nothing on mac it couldn't already reach; vouching only skips pairing it a second time. Where that stops being true, mac says no:
 
 - **A lowered link.** If someone on mac lowered what workstation may do there, to fewer folders, a lower mode, or no sessions, a device workstation vouches for would get more on mac than workstation's agents. mac then refuses every vouch from workstation, even a code it minted before and the device hasn't redeemed yet, and says to pair directly on mac. So does turning **Accept devices vouched for by linked machines** off, or unlinking.
@@ -257,6 +289,27 @@ The machines tell it's the same device by the **client id** its app sends when i
 
 Revoking on one machine only (`rho/device/revoke`) still works as before.
 
+From the command line, `rho machines unpair <device> --everywhere` revokes it, by the name `rho machines` lists or its client id, after asking (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
+
+```console
+workstation$ rho machines unpair Phone --everywhere --yes
+revoked Phone here; asked lab and mac to revoke it too, each as soon as it is connected; `rho machines` lists those that haven't yet
+workstation$ rho machines
+workstation (this machine)   reached at ws://100.75.54.239:8766/ws
+  accepts devices vouched for by linked machines
+├─ lab                       rho stopped there since 21:15
+│    lab may start sessions here, up to bypass, in any folder
+│    workstation may start sessions on lab, up to bypass, in any folder (set on lab)
+└─ mac                       online · 4 ms
+     mac may start sessions here, up to bypass, in any folder
+     workstation may start sessions on mac, up to bypass, in any folder (set on mac)
+
+revoking Phone everywhere
+  waiting for lab, rho stopped there since 21:15
+```
+
+Once you revoked the device directly on a machine that was unlinked before it revoked it, `rho machines dismiss <device> <machine>` stops listing it, as the listing says.
+
 ## Linking a new machine with all of them
 
 A new machine linked with one machine can link with every machine that one is linked with, in one step, instead of a person linking it with each. Link nas with workstation as usual, then ask nas to link with the rest (`rho/mesh/link_all`): workstation **vouches** for nas to each machine it's linked with, each machine that accepts the vouch mints an ordinary link code that only nas can redeem, and nas redeems each code directly with that machine. Each new link is an ordinary link, made whole or not at all, and starts with what a new link may do on both sides: start sessions, up to Bypass, in any folder. Change it on either machine afterwards, as for any link.
@@ -269,6 +322,20 @@ nas lists what came of each machine:
 - **Needs update**: that machine runs a rho from before machines could vouch; update rho there, then try again.
 - **Asleep** or **not connected**: workstation couldn't reach it; try again once it's online.
 
+From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. Named by a machine already linked with this one, it only links with the rest, so you can run it again once a machine that was asleep is online. It exits with an error unless every machine ended up linked with this one. Here lab joins with workstation's link string:
+
+```console
+lab$ rho machines link rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9f… --all
+linked lab and workstation
+  workstation may start sessions here, up to bypass, in any folder
+  lab may start sessions on workstation, up to bypass, in any folder (set on workstation)
+change what workstation may do here with `rho machines allow workstation`
+linked lab and mac
+each new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`
+```
+
+It waits for workstation to connect at most 60 seconds (`JOIN_WAIT`), as long as one failed connection to it takes and a second try; if workstation isn't online by then, or is asleep, it says so and what to run once it's online.
+
 The vouch has limits of its own:
 
 - **One hop.** workstation asks only the machines linked with it, and each mints a code only when workstation's own link asks. A machine never passes a vouch on.
@@ -280,6 +347,13 @@ The vouch has limits of its own:
 Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink.
 
 A machine that's asleep or unreachable unlinks it once the two are connected again. Until then the removal shows as pending on that machine (`removals` in `rho/mesh/list`), and a machine whose rho is too old to take it shows it pending until rho is updated there. If the two are unlinked first, the removal is dropped: that machine keeps its own link with the machine removed.
+
+From the command line, `rho machines unlink <machine> --everywhere` removes it, after asking (`--yes` doesn't ask), and `rho machines` lists the machines that haven't unlinked it yet:
+
+```console
+workstation$ rho machines unlink lab --everywhere --yes
+unlinked lab; lab forgot this machine too; asked mac to unlink it too, each as soon as it is connected; `rho machines` lists those that haven't yet
+```
 
 Two consequences follow:
 

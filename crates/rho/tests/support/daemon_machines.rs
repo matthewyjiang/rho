@@ -79,18 +79,18 @@ shift 2
 
 /// A machine: its sandbox, its daemon and a person's connection to it, its
 /// stand-ins, and its bridge, unless a test sets one up.
-struct Machine {
-    sandbox: Sandbox,
-    client: Client,
+pub(super) struct Machine {
+    pub(super) sandbox: Sandbox,
+    pub(super) client: Client,
     bin: PathBuf,
     /// Where its bridge listens, once it has one.
-    address: Option<String>,
+    pub(super) address: Option<String>,
     _bridge: Option<tokio::process::Child>,
 }
 
 impl Machine {
     /// A machine called `name`, with a bridge on loopback.
-    async fn listening(name: &str) -> Self {
+    pub(super) async fn listening(name: &str) -> Self {
         Self::listening_with(name, &[]).await
     }
 
@@ -142,7 +142,7 @@ impl Machine {
     }
 
     /// Stops its daemon, as `rho daemon stop` does.
-    async fn stop_daemon(&self) {
+    pub(super) async fn stop_daemon(&self) {
         let stopped = self
             .sandbox_command(&["daemon", "stop"])
             .status()
@@ -152,7 +152,7 @@ impl Machine {
     }
 
     /// Starts its daemon again, as [`Self::start`] did.
-    async fn start_daemon(&mut self) {
+    pub(super) async fn start_daemon(&mut self) {
         let mut daemon = self.sandbox.rho("fixed");
         daemon.env("PATH", path_with(&self.bin));
         self.client = self.sandbox.spawn_daemon(daemon, &[]).await.1;
@@ -167,7 +167,7 @@ impl Machine {
     }
 
     /// This machine as hellos name it now.
-    async fn identity(&self) -> DaemonIdentity {
+    pub(super) async fn identity(&self) -> DaemonIdentity {
         self.sandbox
             .connect()
             .await
@@ -182,7 +182,7 @@ impl Machine {
     }
 
     /// `rho machines ARGS`, ready to run in this machine's sandbox.
-    fn command(&self, args: &[&str]) -> tokio::process::Command {
+    pub(super) fn command(&self, args: &[&str]) -> tokio::process::Command {
         let mut command = tokio::process::Command::from(self.sandbox.rho("fixed"));
         command
             .env("PATH", path_with(&self.bin))
@@ -195,7 +195,7 @@ impl Machine {
     }
 
     /// Runs `rho machines ARGS` to its end.
-    async fn rho(&self, args: &[&str]) -> Output {
+    pub(super) async fn rho(&self, args: &[&str]) -> Output {
         tokio::time::timeout(DEADLINE, self.command(args).output())
             .await
             .expect("rho machines ends")
@@ -203,7 +203,7 @@ impl Machine {
     }
 
     /// What `rho machines ARGS` printed on stdout, which it must succeed.
-    async fn said(&self, args: &[&str]) -> String {
+    pub(super) async fn said(&self, args: &[&str]) -> String {
         let output = self.rho(args).await;
         assert!(
             output.status.success(),
@@ -276,7 +276,7 @@ fn path_with(bin: &Path) -> String {
 }
 
 /// The line `rho machines link` says it linked with.
-fn linked(this: &str, machine: &str) -> String {
+pub(super) fn linked(this: &str, machine: &str) -> String {
     format!(
         "linked {this} and {machine}\n  {machine} may start sessions here, up to bypass, in any folder\n  {this} may start sessions on {machine}, up to bypass, in any folder (set on {machine})\nchange what {machine} may do here with `rho machines allow {machine}`\n"
     )

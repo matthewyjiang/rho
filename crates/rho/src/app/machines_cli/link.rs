@@ -13,8 +13,8 @@ use std::{
 
 use rho_protocol::{
     methods::{MeshLink, MeshLinkCode},
-    AnyPairing, Client, CodePairing, DaemonId, MeshLinkCodeParams, MeshLinkCodeResponse,
-    MeshLinkParams, PairingIntent,
+    AnyPairing, Client, CodePairing, DaemonId, LinkedMachine, MeshLinkCodeParams,
+    MeshLinkCodeResponse, MeshLinkParams, PairingIntent,
 };
 
 use super::{could_not, could_not_say, listen, machines, text, wait_for, Clock, Reader};
@@ -45,35 +45,45 @@ pub(super) async fn run(
     json: bool,
     rho: &str,
 ) -> anyhow::Result<()> {
-    let pairing = match target {
-        None => return offer(client, json).await,
-        Some(string) if string.starts_with(PAIRING_PREFIX) => {
-            let pairing = link_string(&string).map_err(|why| could_not_say("link", &why))?;
-            listen(client, &format!("link {}", pairing.name)).await?;
-            pairing
-        }
-        Some(host) => {
-            let what = format!("link {host}");
-            listen(client, &what).await?;
-            eprintln!("over ssh to {host}, once");
-            let minted = mint_over_ssh(&host, rho)
-                .await
-                .map_err(|why| could_not_say(&what, &why))?;
-            link_string(&minted.pairing).map_err(|why| could_not_say(&what, &why))?
-        }
+    let Some(target) = target else {
+        return offer(client, json).await;
     };
-    let what = format!("link {}", pairing.name);
-    let linked = client
-        .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
-        .await
-        .map_err(|error| could_not(&what, error))?
-        .machine;
+    let linked = link_with(client, &target, rho).await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&linked)?);
     } else {
         print!("{}", text::linked(&linked, this_name(client), reader));
     }
     Ok(())
+}
+
+/// Links the machine `target` names, an ssh host or a link string it
+/// printed, as the module says, running `rho` there over ssh: the machine
+/// linked.
+pub(super) async fn link_with(
+    client: &Client,
+    target: &str,
+    rho: &str,
+) -> anyhow::Result<LinkedMachine> {
+    let pairing = if target.starts_with(PAIRING_PREFIX) {
+        let pairing = link_string(target).map_err(|why| could_not_say("link", &why))?;
+        listen(client, &format!("link {}", pairing.name)).await?;
+        pairing
+    } else {
+        let what = format!("link {target}");
+        listen(client, &what).await?;
+        eprintln!("over ssh to {target}, once");
+        let minted = mint_over_ssh(target, rho)
+            .await
+            .map_err(|why| could_not_say(&what, &why))?;
+        link_string(&minted.pairing).map_err(|why| could_not_say(&what, &why))?
+    };
+    let what = format!("link {}", pairing.name);
+    Ok(client
+        .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
+        .await
+        .map_err(|error| could_not(&what, error))?
+        .machine)
 }
 
 /// The link string `string` holds; why it is none, as a device's string.
@@ -228,7 +238,7 @@ async fn offer(client: &Client, json: bool) -> anyhow::Result<()> {
 }
 
 /// What this machine's daemon calls it, as its hello said.
-fn this_name(client: &Client) -> &str {
+pub(super) fn this_name(client: &Client) -> &str {
     client
         .daemon_identity()
         .map_or("this machine", |this| this.name.as_str())
