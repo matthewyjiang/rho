@@ -14,8 +14,8 @@ use std::process::Stdio;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::MeshList, AnyPairing, CodePairing, DeviceClientId, LinkState, LinkedMachine,
-    MeshListParams, PairRequest, PairResponse,
+    methods::MeshList, AnyPairing, CodePairing, DeviceClientId, LinkOpener, LinkState,
+    LinkedMachine, MeshListParams, PairRequest, PairResponse,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines},
@@ -180,6 +180,33 @@ fn stopped(machine: &LinkedMachine) -> bool {
     matches!(machine.state, LinkState::Asleep { .. })
 }
 
+/// Stops rho on `machine`, its bridge and then its daemon, once each of
+/// `peers` keeps a connection `machine` dialed, which doesn't cross its
+/// bridge, so its goodbye reaches them; and waits until they show it
+/// stopped. Its bridge goes first because, serving a peer's dial while no
+/// daemon runs, it starts one: so `machine` stays stopped until
+/// [`start_rho`].
+async fn stop_rho(machine: &mut Machine, name: &str, peers: &[&Machine]) {
+    machine.stop_bridge().await;
+    for peer in peers {
+        wait_state(peer, name, |listed| {
+            online(listed) && listed.opened_by == Some(LinkOpener::Peer)
+        })
+        .await;
+    }
+    machine.stop_daemon().await;
+    for peer in peers {
+        wait_state(peer, name, stopped).await;
+    }
+}
+
+/// Starts rho on `machine` again, its daemon and then its bridge, once
+/// [`stop_rho`] stopped it.
+async fn start_rho(machine: &mut Machine) {
+    machine.start_daemon().await;
+    machine.start_bridge().await;
+}
+
 /// How lab joined in [`three`]: the link string workstation minted for
 /// it, and what `rho machines link STRING --all` printed.
 struct Joined {
@@ -260,13 +287,12 @@ async fn pair_all(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_device_and_a_machine_join_every_machine_through_one() {
     let (workstation, mac, mut lab, joined) = three().await;
-    lab.stop_daemon().await;
-    wait_state(&workstation, "lab", stopped).await;
+    stop_rho(&mut lab, "lab", &[&workstation, &mac]).await;
 
     let phone = App::new("matts-phone-0001", "Phone");
     let (tokens, paired_all, said_while_pairing) =
         pair_all(&workstation, &phone, (1, 1), async || {
-            lab.start_daemon().await
+            start_rho(&mut lab).await
         })
         .await;
     let mut answers = Vec::new();
@@ -335,8 +361,7 @@ async fn a_device_and_a_machine_leave_every_machine_from_one() {
     let (workstation, mac, mut lab, _) = three().await;
     let phone = App::new("matts-phone-0001", "Phone");
     let (tokens, _, _) = pair_all(&workstation, &phone, (2, 0), async || {}).await;
-    lab.stop_daemon().await;
-    wait_state(&workstation, "lab", stopped).await;
+    stop_rho(&mut lab, "lab", &[&workstation, &mac]).await;
 
     let revoked = said(
         &workstation,
@@ -355,7 +380,7 @@ async fn a_device_and_a_machine_leave_every_machine_from_one() {
         .await;
     let at_mac = phone.upgrade(&mac, &tokens[1]).await;
     let pending = said(&workstation, "workstation", &[]).await;
-    lab.start_daemon().await;
+    start_rho(&mut lab).await;
     workstation
         .sandbox
         .poll_until("lab to revoke the device", async || {

@@ -29,7 +29,7 @@ use tokio::{
 };
 
 use super::{
-    devices::{install_bridge_record, record_bridge, serve_bridge},
+    devices::{install_bridge_record, record_bridge, serve_bridge, serve_bridge_at},
     mesh::{at_rest, online},
     sessions::{Sandbox, DEADLINE},
 };
@@ -80,12 +80,15 @@ shift 2
 /// A machine: its sandbox, its daemon and a person's connection to it, its
 /// stand-ins, and its bridge, unless a test sets one up.
 pub(super) struct Machine {
+    /// Its bridge, killed as it drops, before its sandbox stops its daemon:
+    /// a bridge serving a linked machine's dial while no daemon runs starts
+    /// one, which would hold the lock the sandbox waits for.
+    bridge: Option<tokio::process::Child>,
     pub(super) sandbox: Sandbox,
     pub(super) client: Client,
     bin: PathBuf,
     /// Where its bridge listens, once it has one.
     pub(super) address: Option<String>,
-    _bridge: Option<tokio::process::Child>,
 }
 
 impl Machine {
@@ -99,7 +102,7 @@ impl Machine {
         let mut machine = Self::start(name, env).await;
         let (bridge, address) = serve_bridge(&machine.sandbox).await;
         machine.address = Some(address);
-        machine._bridge = Some(bridge);
+        machine.bridge = Some(bridge);
         machine
     }
 
@@ -137,7 +140,7 @@ impl Machine {
             client,
             bin,
             address: None,
-            _bridge: None,
+            bridge: None,
         }
     }
 
@@ -149,6 +152,20 @@ impl Machine {
             .await
             .unwrap();
         assert!(stopped.success(), "rho daemon stop");
+    }
+
+    /// Stops its bridge, once it has one, and waits until it exited; its
+    /// daemon stays up.
+    pub(super) async fn stop_bridge(&mut self) {
+        let mut bridge = self.bridge.take().expect("a bridge");
+        bridge.kill().await.unwrap();
+    }
+
+    /// Starts its bridge again where it listened, once it stopped.
+    pub(super) async fn start_bridge(&mut self) {
+        let address = self.address.as_deref().expect("a bridge's address");
+        let (bridge, address) = serve_bridge_at(&self.sandbox, address).await;
+        (self.bridge, self.address) = (Some(bridge), Some(address));
     }
 
     /// Starts its daemon again, as [`Self::start`] did.
