@@ -3,14 +3,18 @@
 //! the server no longer knows fails every call, and nothing on the server
 //! says why.
 //!
-//! A refusal is a 4xx answer that is not a JSON-RPC error: the server's own
-//! (a missing or unknown bearer token, a session the token does not own)
-//! and rmcp's (no session ID, a `Host` or `Origin` it does not allow). A
-//! JSON-RPC error is an answer the host reads, so it is not said here. A
-//! line names the method, the endpoint, the status and its reason, and,
-//! once the request's token is known, the token's name and the client that
-//! used it last (`token-uses.json`). It never names the token's secret, the
-//! `Mcp-Session-Id`, or a body.
+//! A refusal is a 4xx answer on the endpoint that is not a JSON-RPC error:
+//! the server's own (a missing or unknown bearer token, a session the token
+//! does not own) and rmcp's (no session ID, a `Host` or `Origin` it does
+//! not allow). A JSON-RPC error is an answer the host reads, so it is not
+//! said here, nor is mcp-remote's probe ([`Asked::probe`]). A line names
+//! the method, the endpoint, the status and its reason, and, once the
+//! request's token is known, the token's name and the client that used it
+//! last (`token-uses.json`). It never names the token's secret, the
+//! `Mcp-Session-Id`, or a body: a reason is read only from refusals whose
+//! texts quote no body, and the request's session ID and secret are cut
+//! from it. Counts of a window still open when the server stops or upgrades
+//! are not said.
 //!
 //! A stuck host refuses the same way with every call, so the first refusal
 //! of each token and status is said at once, and the ones like it within
@@ -25,10 +29,14 @@ use std::{
 };
 
 use http_body_util::{BodyExt, Full};
-use hyper::{body::Body as _, header, Method, Response, StatusCode};
+use hyper::{body::Body as _, header, Method, Request, Response, StatusCode};
+use rmcp::transport::common::http_header::{HEADER_MCP_PROTOCOL_VERSION, HEADER_SESSION_ID};
 
 use super::{sessions::Owner, Body, ENDPOINT};
-use crate::app::mcp_server::status::{self, UsedBy};
+use crate::app::{
+    http_guard::bearer_token,
+    mcp_server::status::{self, UsedBy},
+};
 
 /// How long refusals like one just said are only counted.
 //
@@ -49,13 +57,54 @@ const WINDOW: Duration = Duration::from_secs(60);
 // text/event-stream", 79 bytes; this server's own are shorter.
 const MAX_REASON_BYTES: u64 = 128;
 
+/// What a line may say of a request, taken before it is served.
+pub(super) struct Asked {
+    method: Method,
+    /// A GET without a session ID or a protocol version. mcp-remote sends
+    /// one before it initializes, to learn whether the server wants OAuth,
+    /// and rmcp answers it 400; that 400 is not said. A host of protocol
+    /// 2025-03-26, which sends no version, reopening its stream without a
+    /// session looks the same, but its calls, which are POSTs, are said.
+    probe: bool,
+    /// What the request carried that no line may show: its session ID and
+    /// bearer secret, cut from any reason that would quote them.
+    secrets: Vec<String>,
+}
+
+impl Asked {
+    pub(super) fn of<B>(request: &Request<B>) -> Self {
+        let headers = request.headers();
+        let session = headers
+            .get(HEADER_SESSION_ID)
+            .and_then(|id| id.to_str().ok())
+            .map(str::to_owned);
+        let probe = request.method() == Method::GET
+            && session.is_none()
+            && !headers.contains_key(HEADER_MCP_PROTOCOL_VERSION);
+        Self {
+            method: request.method().clone(),
+            probe,
+            secrets: session
+                .into_iter()
+                .chain(bearer_token(request))
+                .filter(|secret| !secret.is_empty())
+                .collect(),
+        }
+    }
+
+    /// `reason` with each of the request's secrets cut out.
+    fn redact(&self, reason: String) -> String {
+        self.secrets.iter().fold(reason, |reason, secret| {
+            reason.replace(secret.as_str(), "<redacted>")
+        })
+    }
+}
+
 /// One request the server refused, as a line says it.
-pub(super) struct Refused {
-    pub(super) method: Method,
-    pub(super) status: StatusCode,
-    pub(super) reason: String,
-    /// The token the request carried, once it was found to be one.
-    pub(super) token: Option<Owner>,
+struct Refused {
+    kind: Kind,
+    method: Method,
+    reason: String,
 }
 
 impl Refused {
@@ -64,10 +113,10 @@ impl Refused {
         let mut line = format!(
             "rho mcp serve: refused {} {ENDPOINT}: {} {}",
             self.method,
-            self.status.as_u16(),
+            self.kind.status.as_u16(),
             self.reason
         );
-        if let Some(Owner(token)) = &self.token {
+        if let Some(Owner(token)) = &self.kind.token {
             line.push_str(&format!(" (token {token}"));
             if let Some(client) = client {
                 line.push_str(&format!(
@@ -92,8 +141,9 @@ struct Kind {
 impl Kind {
     /// The line said as a window that counted `counted` refusals ends.
     fn summary(&self, counted: u64) -> String {
+        let requests = if counted == 1 { "request" } else { "requests" };
         let mut line = format!(
-            "rho mcp serve: refused {counted} more requests with {} in the last {} s",
+            "rho mcp serve: refused {counted} more {requests} with {} in the last {} s",
             self.status.as_u16(),
             WINDOW.as_secs()
         );
@@ -147,12 +197,16 @@ impl Windows {
     }
 }
 
+/// Where lines go: stderr, but for tests.
+type Say = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Says the server's refusals on stderr: the first of each kind at once,
 /// then how many more each [`WINDOW`].
 pub(super) struct Refusals {
     /// `<rho home>/mcp-serve`, which keeps `token-uses.json`.
     dir: PathBuf,
     windows: Arc<Mutex<Windows>>,
+    say: Say,
 }
 
 impl Refusals {
@@ -160,49 +214,84 @@ impl Refusals {
         Self {
             dir,
             windows: Arc::default(),
+            say: Arc::new(say_on_stderr),
         }
     }
 
-    /// Says `refused` on stderr, unless a refusal of its kind was said
-    /// within the window, which counts it instead. Said before it returns,
-    /// so the line comes before the host has its answer.
-    pub(super) async fn note(&self, refused: Refused) {
-        let kind = Kind {
-            token: refused.token.clone(),
-            status: refused.status,
+    /// Hands back `response`, the answer to request `asked`, which carried
+    /// `token`, after saying it when it refuses the request.
+    pub(super) async fn observe(
+        &self,
+        asked: Asked,
+        token: Option<Owner>,
+        response: Response<Body>,
+    ) -> Response<Body> {
+        if asked.probe && response.status() == StatusCode::BAD_REQUEST {
+            return response;
+        }
+        let (response, reason) = refusal_reason(response).await;
+        let Some(reason) = reason else {
+            return response;
         };
-        if lock(&self.windows).admit(&kind) == Admit::Count {
+        let kind = Kind {
+            token,
+            status: response.status(),
+        };
+        let reason = asked.redact(reason);
+        self.note(Refused {
+            kind,
+            method: asked.method,
+            reason,
+        })
+        .await;
+        response
+    }
+
+    /// Says `refused`, unless a refusal of its kind was said within the
+    /// window, which counts it instead. The line is said before this
+    /// returns, so it comes before the host has its answer, and by a task
+    /// of its own, so a host that hangs up meanwhile cannot leave the
+    /// window open without the timer that closes it.
+    async fn note(&self, refused: Refused) {
+        if lock(&self.windows).admit(&refused.kind) == Admit::Count {
             return;
         }
-        let client = match &refused.token {
-            Some(Owner(token)) => {
-                let (dir, token) = (self.dir.clone(), token.clone());
-                tokio::task::spawn_blocking(move || status::last_client(&dir, &token))
-                    .await
-                    .ok()
-                    .flatten()
-            }
-            None => None,
-        };
-        say(&refused.line(client.as_ref()));
-        let windows = Arc::clone(&self.windows);
+        let (dir, windows, say) = (
+            self.dir.clone(),
+            Arc::clone(&self.windows),
+            Arc::clone(&self.say),
+        );
+        let (said, heard) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
+            let client = match &refused.kind.token {
+                Some(Owner(token)) => {
+                    let token = token.clone();
+                    tokio::task::spawn_blocking(move || status::last_client(&dir, &token))
+                        .await
+                        .ok()
+                        .flatten()
+                }
+                None => None,
+            };
+            say(&refused.line(client.as_ref()));
+            let _ = said.send(());
             loop {
                 tokio::time::sleep(WINDOW).await;
-                let counted = lock(&windows).close(&kind);
+                let counted = lock(&windows).close(&refused.kind);
                 if counted == 0 {
                     break;
                 }
-                say(&kind.summary(counted));
+                say(&refused.kind.summary(counted));
             }
         });
+        let _ = heard.await;
     }
 }
 
 /// Writes `line` to stderr. Unlike `eprintln!`, it does not panic once
 /// stderr is closed, which would cut short the connection the request came
 /// on.
-fn say(line: &str) {
+fn say_on_stderr(line: &str) {
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
@@ -215,7 +304,7 @@ fn lock(windows: &Mutex<Windows>) -> std::sync::MutexGuard<'_, Windows> {
 /// short plain text, as this server's and rmcp's refusals are, else the
 /// status's own reason. rmcp's 415 text, for one, quotes the body's parse
 /// error. Hands the response back whole.
-pub(super) async fn refusal_reason(response: Response<Body>) -> (Response<Body>, Option<String>) {
+async fn refusal_reason(response: Response<Body>) -> (Response<Body>, Option<String>) {
     let status = response.status();
     let json = response
         .headers()

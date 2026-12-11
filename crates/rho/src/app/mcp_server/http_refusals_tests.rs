@@ -1,9 +1,15 @@
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use hyper::{header, Response, StatusCode};
+use hyper::{header, Method, Response, StatusCode};
 use pretty_assertions::assert_eq;
 
-use super::{refusal_reason, Admit, Body, Kind, Owner, Windows};
+use super::{refusal_reason, Admit, Asked, Body, Kind, Owner, Refusals, Windows, WINDOW};
 
 fn kind(token: Option<&str>, status: StatusCode) -> Kind {
     Kind {
@@ -106,6 +112,61 @@ async fn a_refusal_reason_is_its_short_text_and_never_the_request_body() {
             (Some("Unsupported Media Type".to_owned()), true),
             (Some("Forbidden".to_owned()), true),
             (None, true),
+        ]
+    );
+}
+
+// Covers: through `observe`, mcp-remote's probe is not said; a refusal is
+// said with the request's session ID cut from its reason; its repeats are
+// summed up as each window ends, once a window while they keep coming;
+// and after a window with none, the next is said at once again.
+// Owner: the refusal log's windows on a paused clock.
+#[tokio::test(start_paused = true)]
+async fn refusals_are_said_once_then_summed_up_each_window() {
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let heard = Arc::clone(&lines);
+    let refusals = Refusals {
+        dir: PathBuf::new(),
+        windows: Arc::default(),
+        say: Arc::new(move |line: &str| heard.lock().unwrap().push(line.to_owned())),
+    };
+    let asked = |method: Method, probe: bool| Asked {
+        method,
+        probe,
+        secrets: vec!["sid-123".to_owned()],
+    };
+    let refuse = |method: Method, probe: bool| {
+        let refusals = &refusals;
+        async move {
+            let refused = response(
+                StatusCode::BAD_REQUEST,
+                None,
+                "Bad Request: Session sid-123 is required",
+            );
+            refusals.observe(asked(method, probe), None, refused).await;
+        }
+    };
+    // Each sleep ends just past a window's end, after the timer has run.
+    let past_the_window = WINDOW + Duration::from_millis(1);
+
+    refuse(Method::GET, /*probe*/ true).await;
+    for _ in 0..3 {
+        refuse(Method::POST, /*probe*/ false).await;
+    }
+    tokio::time::sleep(past_the_window).await;
+    refuse(Method::POST, /*probe*/ false).await;
+    tokio::time::sleep(WINDOW).await;
+    tokio::time::sleep(WINDOW).await;
+    refuse(Method::POST, /*probe*/ false).await;
+
+    let said = "rho mcp serve: refused POST /mcp: 400 Bad Request: Session <redacted> is required";
+    assert_eq!(
+        *lines.lock().unwrap(),
+        [
+            said,
+            "rho mcp serve: refused 2 more requests with 400 in the last 60 s",
+            "rho mcp serve: refused 1 more request with 400 in the last 60 s",
+            said,
         ]
     );
 }

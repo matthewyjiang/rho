@@ -16,7 +16,7 @@
 //!   `--allow-host`) and refuses any `Origin` that is not an
 //!   `--allow-origin`, so a web page cannot drive it from a browser.
 //!
-//! Each request it refuses, it says on stderr (`http_refusals.rs`).
+//! The requests it refuses, it says on stderr (`http_refusals.rs`).
 //!
 //! Once bound, it records itself for its daemon (`status/`), takes the rho
 //! home's webhook watches (`watch/`) and resumes them. Once `rho update`
@@ -36,10 +36,10 @@ use std::{
 use anyhow::Context;
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
-use hyper::{body::Incoming, header, Method, Request, Response, StatusCode};
+use hyper::{body::Incoming, header, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rmcp::transport::{
-    common::http_header::{HEADER_MCP_PROTOCOL_VERSION, HEADER_SESSION_ID},
+    common::http_header::HEADER_SESSION_ID,
     streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService},
 };
 
@@ -69,7 +69,7 @@ mod sessions;
 #[path = "http_refusals.rs"]
 mod refusals;
 
-use refusals::{Refusals, Refused};
+use refusals::{Asked, Refusals};
 use sessions::{Owner, Sessions};
 
 /// The path the MCP endpoint answers on.
@@ -273,31 +273,9 @@ async fn handle(server: &HttpServer, request: Request<Incoming>) -> Response<Bod
     if request.uri().path() != ENDPOINT {
         return refusal(StatusCode::NOT_FOUND, "not found");
     }
-    let method = request.method().clone();
-    // mcp-remote starts with a GET before it initializes, so without a
-    // protocol version, to learn whether the server wants OAuth, which rmcp
-    // answers 400. A host that lost its session sends the version it
-    // negotiated.
-    let probe =
-        method == Method::GET && !request.headers().contains_key(HEADER_MCP_PROTOCOL_VERSION);
+    let asked = Asked::of(&request);
     let (response, token) = authenticated(server, request).await;
-    if probe && response.status() == StatusCode::BAD_REQUEST {
-        return response;
-    }
-    let (response, reason) = refusals::refusal_reason(response).await;
-    if let Some(reason) = reason {
-        let status = response.status();
-        server
-            .refusals
-            .note(Refused {
-                method,
-                status,
-                reason,
-                token,
-            })
-            .await;
-    }
-    response
+    server.refusals.observe(asked, token, response).await
 }
 
 /// Authenticates `request` and hands it to rmcp with its token's grant;
