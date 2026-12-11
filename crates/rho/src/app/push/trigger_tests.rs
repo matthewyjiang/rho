@@ -94,34 +94,6 @@ fn a_spells_request_becomes_its_push() {
     );
 }
 
-// Covers: an ask's fingerprint is the one `docs/push.md`'s vector names for
-// the same ask, differs for another ask, and does not depend on the order
-// its JSON's keys come in, which `preserve_order` would keep.
-// Owner: push trigger (pure).
-#[test]
-fn an_asks_fingerprint_is_its_sorted_json_hashed() {
-    let wire::SessionEvent::InputRequested { request } = approval(1, "cargo test") else {
-        unreachable!("an opened request")
-    };
-    let of = |ask: &wire::Ask| super::ask_fingerprint(ask).map(|fp| fp.as_str().to_owned());
-    assert_eq!(of(&request.ask).as_deref(), Some("EcYTbjOkUQSGXUGCQXDDTg"));
-    let wire::SessionEvent::InputRequested { request: other } = approval(1, "rm -rf /") else {
-        unreachable!("an opened request")
-    };
-    assert_ne!(of(&other.ask), of(&request.ask));
-
-    let mut reversed = serde_json::Map::new();
-    reversed.insert(
-        "b".to_owned(),
-        serde_json::json!({"z": 1, "a": [{"y": 2, "x": 3}]}),
-    );
-    reversed.insert("a".to_owned(), serde_json::json!(0));
-    assert_eq!(
-        serde_json::to_string(&super::sorted(serde_json::Value::Object(reversed))).unwrap(),
-        r#"{"a":0,"b":{"a":[{"x":3,"y":2}],"z":1}}"#
-    );
-}
-
 // Covers: content cut to fit keeps the session, request and choices, and
 // a network approval names only the host, never the URL's path or query,
 // which can carry tokens.

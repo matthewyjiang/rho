@@ -921,6 +921,10 @@
       ],
       "description": "What an input request asks."
     },
+    "AskFingerprint": {
+      "description": "What an input request asked, as a short opaque token (22 characters of\nbase64url): equal for the same ask, different for another. The daemon\nmakes it and checks it; a device only stores and echoes it.",
+      "type": "string"
+    },
     "AuthChooseStoreParams": {
       "description": "Params of [`AUTH_CHOOSE_STORE`].",
       "properties": {
@@ -4654,6 +4658,11 @@
         {
           "const": "new_session_permission_mode",
           "description": "It opens a session in the permission mode\n[`super::SessionNewQuery::permission_mode`] asks for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the NewSessionPermissionMode feature gate; every daemon opens a session in the mode its new asks for.\n\nA daemon of an earlier minor ignores the field and opens the session\nin its config's mode, so a client tells one that takes it by this\nname until then.",
+          "type": "string"
+        },
+        {
+          "const": "answer_fingerprints",
+          "description": "It checks the fingerprint an answer echoes\n([`super::SessionAnswerQuery::fingerprint`]) against the open\nrequest, refusing a mismatch as\n[`crate::ErrorCode::FingerprintMismatch`]. An earlier daemon ignores\nthe field and takes the answer unchecked, so a client sends an\nanswer from a push notification only on a connection whose hello\nnames this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AnswerFingerprints feature gate; every daemon checks an answer's fingerprint.\n\nA daemon of an earlier minor takes a fingerprinted answer unchecked,\nso a client tells one that checks it by this name until then.",
           "type": "string"
         },
         {
@@ -17288,12 +17297,23 @@
       ],
       "type": "object"
     },
-    "SessionAnswerParams": {
-      "description": "Params of [`SESSION_ANSWER`].",
+    "SessionAnswerQuery": {
+      "description": "What [`SESSION_ANSWER`]'s params carry: [`SessionAnswerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionAnswerParams`] answers unchecked; one that sends\nthis type asks with [`super::SessionAnswerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.\n\n`SessionAnswerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_ANSWER`]'s params as this type.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/InputAnswer",
           "description": "One of the answers the request's [`Ask`] lists."
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskFingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The fingerprint a push notification carried for the request\n([`crate::PushContent::fingerprint`]), echoed as it came. The\ndaemon refuses the answer as [`crate::ErrorCode::FingerprintMismatch`]\nwhen the open request asks something else, leaving that request\nopen; a request no longer open is still\n[`crate::ErrorCode::InputNotOpen`]. Send it only on a connection\nwhose hello named [`super::DaemonFeature::AnswerFingerprints`]: an\nearlier daemon ignores it and takes the answer unchecked."
         },
         "request": {
           "$ref": "#/$defs/InputRequestId"
@@ -25223,6 +25243,9 @@
       },
       "name": "EnvironmentOverride"
     },
+    "-32067": {
+      "name": "FingerprintMismatch"
+    },
     "-32043": {
       "name": "ForgeFetchRefused"
     },
@@ -26267,7 +26290,7 @@
     },
     "rho/session/answer": {
       "params": {
-        "$ref": "#/$defs/SessionAnswerParams"
+        "$ref": "#/$defs/SessionAnswerQuery"
       },
       "result": {
         "$ref": "#/$defs/SessionAnswerResponse"

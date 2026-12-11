@@ -324,6 +324,24 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_ANSWER)
     }
 
+    /// Handles `rho/session/answer` as [`Self::answer_session`] does, with
+    /// the push's fingerprint ([`SessionAnswerQuery::fingerprint`]). By
+    /// default, [`Self::answer_session`] for an answer that carries none,
+    /// and [`crate::ErrorCode::InvalidParams`] for one that does, so a
+    /// service that does not check it never takes such an answer
+    /// unchecked. A service that checks it names
+    /// [`DaemonFeature::AnswerFingerprints`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
+    fn answer_session_query(
+        &self,
+        query: SessionAnswerQuery,
+    ) -> impl Future<Output = Result<SessionAnswerResponse, RpcError>> + Send {
+        async move { self.answer_session(query.params_alone()?).await }
+    }
+
     /// Handles `rho/session/answer_question`: hand a question's answer
     /// from the session that started the asking one to whoever asked, if
     /// the request is an open question and that session may answer it.

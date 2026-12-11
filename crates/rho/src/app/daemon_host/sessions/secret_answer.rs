@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use rho_protocol::{ErrorCode, InputRequestId, RpcError, SecretValue};
+use rho_protocol::{AskFingerprint, ErrorCode, InputRequestId, RpcError, SecretValue};
 use zeroize::Zeroizing;
 
 use super::{inputs::invalid, LoadedSession};
@@ -15,17 +15,19 @@ use crate::tools::request_secret::SecretTarget;
 /// while the value is put there and is answered once it is. An empty value,
 /// or a request that is not an open secret ask, leaves the request as it
 /// was. A target that refuses the value fails the answer and leaves the
-/// request open, so the person may give it again or decline.
+/// request open, so the person may give it again or decline. An answer
+/// that echoes `fingerprint` is checked before anything is stored.
 pub(super) fn answer(
     session: &Arc<LoadedSession>,
     request: InputRequestId,
+    fingerprint: Option<&AskFingerprint>,
     value: SecretValue,
 ) -> Result<(), RpcError> {
     if value.expose().is_empty() {
         return Err(invalid("a secret must not be empty"));
     }
     let SecretTarget { name, turn } =
-        session.change_inputs(|inputs| inputs.begin_secret(request))?;
+        session.change_inputs(|inputs| inputs.begin_secret(request, fingerprint))?;
     let given = session
         .environment
         .give_secret(name, Zeroizing::new(value.expose().to_owned()), turn)

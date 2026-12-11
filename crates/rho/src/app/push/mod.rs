@@ -8,6 +8,7 @@
 //! period ([`trigger`]), through a [`PushSender`] ([`sender`]).
 
 pub(crate) mod cli;
+pub(crate) mod fingerprint;
 pub(crate) mod jwt;
 pub(crate) mod sender;
 pub(crate) mod setup;

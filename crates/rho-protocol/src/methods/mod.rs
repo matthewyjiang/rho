@@ -53,7 +53,7 @@
 //! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
 //! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments and its sender beside it | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
-//! | [`SESSION_ANSWER`] | [`SessionAnswerParams`] | [`SessionAnswerResponse`] |
+//! | [`SESSION_ANSWER`] | [`SessionAnswerQuery`]: [`SessionAnswerParams`], with a push's fingerprint beside it | [`SessionAnswerResponse`] |
 //! | [`SESSION_ANSWER_QUESTION`] | [`SessionAnswerQuestionParams`] | [`SessionAnswerQuestionResponse`] |
 //! | [`SESSION_ANSWER_QUESTION_BY_AGENT`] | [`SessionAnswerQuestionByAgentParams`] | [`SessionAnswerQuestionByAgentResponse`] |
 //! | [`SESSION_CONTROL_ACT`] | [`SessionControlActParams`] | [`SessionControlActResponse`] |
@@ -498,6 +498,25 @@ impl Method for SessionSteerQueried {
     type Result = SessionSteerResponse;
 }
 
+/// [`SESSION_ANSWER`] as the daemon reads it, which [`crate::Client::request`]
+/// sends whole: [`SessionAnswerQuery`], where [`SessionAnswer`] sends its
+/// [`SessionAnswerParams`] alone. The schema publishes the method once, under
+/// [`SessionAnswer`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
+///
+/// [`SessionAnswerParams`] cannot gain fields in a minor, so the query that
+/// carries the fingerprint travels under this marker until the major.
+pub struct SessionAnswerQueried;
+
+impl Method for SessionAnswerQueried {
+    const NAME: &'static str = SESSION_ANSWER;
+    type Params = SessionAnswerQuery;
+    type Result = SessionAnswerResponse;
+}
+
 /// [`SESSION_ATTACH`] as the daemon reads and answers it, which
 /// [`crate::Client::request`] sends and decodes whole: [`SessionAttachQuery`]
 /// and [`SessionAttachAnswer`], where [`SessionAttach`] sends its
@@ -659,7 +678,8 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
-        SessionAnswer = SESSION_ANSWER: SessionAnswerParams => SessionAnswerResponse,
+        // NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
+        SessionAnswer = SESSION_ANSWER: SessionAnswerParams as SessionAnswerQuery => SessionAnswerResponse,
         SessionAnswerQuestion = SESSION_ANSWER_QUESTION: SessionAnswerQuestionParams => SessionAnswerQuestionResponse,
         SessionAnswerQuestionByAgent = SESSION_ANSWER_QUESTION_BY_AGENT: SessionAnswerQuestionByAgentParams => SessionAnswerQuestionByAgentResponse,
         SessionControlAct = SESSION_CONTROL_ACT: SessionControlActParams => SessionControlActResponse,

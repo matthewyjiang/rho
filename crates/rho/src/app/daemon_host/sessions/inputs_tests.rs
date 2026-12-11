@@ -204,7 +204,7 @@ fn a_request_hands_the_turn_only_the_answers_it_takes() {
         let (id, mut turn) = open(&mut inputs, &event);
         let refused = matches!(expected, Outcome::Refused(_));
 
-        let outcome = match inputs.answer(id, answer.clone()) {
+        let outcome = match inputs.answer(id, answer.clone(), /*fingerprint*/ None) {
             Ok(()) => {
                 inputs.send_answers();
                 Outcome::Turn(turn.try_recv().expect("the turn got the answer"))
@@ -385,7 +385,9 @@ fn a_subagents_question_outlives_the_turn() {
             asked.subagent,
             inputs.take_events(),
             inputs.waiting(),
-            inputs.answer(subagents, InputAnswer::Decline).is_ok(),
+            inputs
+                .answer(subagents, InputAnswer::Decline, /*fingerprint*/ None)
+                .is_ok(),
         ),
         (
             wire::InputAsker::Subagent,
@@ -427,10 +429,14 @@ fn only_the_first_answer_to_an_open_request_wins() {
     let reasked = opened(&mut inputs);
 
     let first = inputs
-        .answer(approved, InputAnswer::AllowOnce)
+        .answer(approved, InputAnswer::AllowOnce, /*fingerprint*/ None)
         .map_err(code);
     let second = inputs
-        .answer(approved, InputAnswer::Deny { reason: None })
+        .answer(
+            approved,
+            InputAnswer::Deny { reason: None },
+            /*fingerprint*/ None,
+        )
         .map_err(code);
     inputs.note(Asker::Turn, &other_turn, &approval_withdrawn(0), UNIX_EPOCH);
     inputs.note(
@@ -446,10 +452,10 @@ fn only_the_first_answer_to_an_open_request_wins() {
         UNIX_EPOCH,
     );
     let to_withdrawn = inputs
-        .answer(reasked.id, InputAnswer::Decline)
+        .answer(reasked.id, InputAnswer::Decline, /*fingerprint*/ None)
         .map_err(code);
     let to_ended = inputs
-        .answer(abandoned, InputAnswer::AllowOnce)
+        .answer(abandoned, InputAnswer::AllowOnce, /*fingerprint*/ None)
         .map_err(code);
     let before_sending = turn.try_recv().ok();
     inputs.send_answers();
@@ -499,6 +505,73 @@ fn only_the_first_answer_to_an_open_request_wins() {
 /// A session's question timeout in these tests; every request opens at
 /// `UNIX_EPOCH`, so one that times out has its deadline this far past it.
 const QUESTION_TIMEOUT: Duration = Duration::from_secs(60);
+
+// Covers: an answer echoing the fingerprint a push carried for a request is
+// taken only while the request open under that id asks what it names:
+// another request's leaves it open (a secret ask too, before anything is
+// stored), the push's own is then taken, a request that closed is not
+// open, and an answer without one, as from a client that saw the request,
+// is not checked.
+// Owner: daemon input requests.
+#[test]
+fn an_answers_fingerprint_must_be_its_open_requests() {
+    let code =
+        |result: Result<(), rho_protocol::RpcError>| result.map_err(|error| error.error_code());
+    let pushed = |request: &wire::InputRequest| {
+        crate::app::push::trigger::due_for(&wire::SessionId::new("s"), request)
+            .fingerprint
+            .expect("the ask has a fingerprint")
+    };
+    let mut inputs = Inputs::new(/*question_timeout*/ None, FIRST);
+    let (control, _answers) = mpsc::unbounded_channel();
+    let mut ask = |event: &SessionEvent| {
+        inputs.note(Asker::Turn, &control, event, UNIX_EPOCH);
+        opened(&mut inputs)
+    };
+    let (approved, planned, closed, secret_ask) = (
+        ask(&approval(0)),
+        ask(&plan(1)),
+        ask(&approval(2)),
+        ask(&secret(3)),
+    );
+    inputs
+        .answer(closed.id, InputAnswer::AllowOnce, /*fingerprint*/ None)
+        .unwrap();
+    let other = pushed(&planned);
+
+    let outcomes = [
+        code(inputs.answer(approved.id, InputAnswer::AllowOnce, Some(&other))),
+        code(inputs.begin_secret(secret_ask.id, Some(&other)).map(drop)),
+        code(inputs.answer(
+            approved.id,
+            InputAnswer::AllowOnce,
+            Some(&pushed(&approved)),
+        )),
+        code(inputs.answer(closed.id, InputAnswer::AllowOnce, Some(&pushed(&closed)))),
+        code(inputs.answer(
+            planned.id,
+            InputAnswer::KeepPlanning { feedback: None },
+            /*fingerprint*/ None,
+        )),
+        code(inputs.answer(
+            secret_ask.id,
+            InputAnswer::Decline,
+            Some(&pushed(&secret_ask)),
+        )),
+    ];
+
+    assert_eq!(
+        outcomes,
+        [
+            Err(Some(ErrorCode::FingerprintMismatch)),
+            Err(Some(ErrorCode::FingerprintMismatch)),
+            Ok(()),
+            Err(Some(ErrorCode::InputNotOpen)),
+            Ok(()),
+            Ok(()),
+        ]
+    );
+}
 
 // Covers: only a question whose agent offered fallback answers, in a
 // session whose questions time out, gets a timeout: clients see when and
@@ -592,7 +665,7 @@ fn play(event: &SessionEvent, steps: &[Step]) -> Played {
     let mut refused = Vec::new();
     for step in steps {
         let result = match step {
-            Step::Answer => inputs.answer(id, InputAnswer::Decline),
+            Step::Answer => inputs.answer(id, InputAnswer::Decline, /*fingerprint*/ None),
             Step::Hold => inputs.hold(id),
             Step::EndTurn => {
                 turn.close();
@@ -763,7 +836,13 @@ fn a_queued_questions_clock_starts_when_it_reaches_the_front() {
     inputs.start_front_clock(at(5));
     assert_eq!(inputs.take_events(), Vec::new());
 
-    inputs.answer(approval_id, InputAnswer::AllowOnce).unwrap();
+    inputs
+        .answer(
+            approval_id,
+            InputAnswer::AllowOnce,
+            /*fingerprint*/ None,
+        )
+        .unwrap();
     inputs.start_front_clock(at(10));
     assert_eq!(
         (inputs.take_events(), inputs.take_timeouts()),
@@ -804,7 +883,11 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
             "answered",
             |inputs, _| {
                 inputs
-                    .answer(InputRequestId(0), InputAnswer::AllowOnce)
+                    .answer(
+                        InputRequestId(0),
+                        InputAnswer::AllowOnce,
+                        /*fingerprint*/ None,
+                    )
                     .unwrap()
             },
             vec![resolved(front, Resolution::Answered), started(1, 70_000)],
@@ -827,7 +910,11 @@ fn a_queued_questions_clock_starts_however_the_front_closes() {
             |inputs, _| {
                 inputs.hold(InputRequestId(1)).unwrap();
                 inputs
-                    .answer(InputRequestId(0), InputAnswer::AllowOnce)
+                    .answer(
+                        InputRequestId(0),
+                        InputAnswer::AllowOnce,
+                        /*fingerprint*/ None,
+                    )
                     .unwrap();
             },
             vec![
@@ -899,7 +986,13 @@ async fn a_change_that_closes_the_front_starts_the_queued_clock() {
     // The session's timers run on the test's clock from here.
     tokio::time::pause();
     session
-        .change_inputs(|inputs| inputs.answer(InputRequestId(0), InputAnswer::AllowOnce))
+        .change_inputs(|inputs| {
+            inputs.answer(
+                InputRequestId(0),
+                InputAnswer::AllowOnce,
+                /*fingerprint*/ None,
+            )
+        })
         .unwrap();
     let started = queued(&session);
     let timeout = crate::config::QuestionnaireConfig::default()
@@ -932,15 +1025,19 @@ fn a_secret_ask_resolves_only_once_its_value_is_stored() {
     let code =
         |result: Result<(), rho_protocol::RpcError>| result.map_err(|error| error.error_code());
 
-    let refused = code(inputs.begin_secret(question_id).map(drop));
-    let slot = inputs.begin_secret(ask.id).unwrap();
+    let refused = code(
+        inputs
+            .begin_secret(question_id, /*fingerprint*/ None)
+            .map(drop),
+    );
+    let slot = inputs.begin_secret(ask.id, /*fingerprint*/ None).unwrap();
     let while_storing = (
-        code(inputs.begin_secret(ask.id).map(drop)),
-        code(inputs.answer(ask.id, InputAnswer::Decline)),
+        code(inputs.begin_secret(ask.id, /*fingerprint*/ None).map(drop)),
+        code(inputs.answer(ask.id, InputAnswer::Decline, /*fingerprint*/ None)),
     );
     inputs.end_secret(ask.id, /*stored*/ false);
     let after_failure = (inputs.take_events(), inputs.open.contains_key(&ask.id));
-    inputs.begin_secret(ask.id).unwrap();
+    inputs.begin_secret(ask.id, /*fingerprint*/ None).unwrap();
     inputs.end_secret(ask.id, /*stored*/ true);
     inputs.send_answers();
 
@@ -1026,7 +1123,13 @@ async fn an_approval_a_person_must_answer_reaches_push() {
     };
     let answer = |id: u64| {
         session
-            .change_inputs(|inputs| inputs.answer(InputRequestId(id), InputAnswer::AllowOnce))
+            .change_inputs(|inputs| {
+                inputs.answer(
+                    InputRequestId(id),
+                    InputAnswer::AllowOnce,
+                    /*fingerprint*/ None,
+                )
+            })
             .unwrap();
     };
     let recording = crate::app::daemon_host::sessions::test_push::recording();

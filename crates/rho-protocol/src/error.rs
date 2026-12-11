@@ -175,6 +175,13 @@ error_codes! {
         /// daemon starts and restart the daemon. `data` is a
         /// [`crate::EnvironmentOverride`] naming the variable.
         EnvironmentOverride = -32013 => crate::EnvironmentOverride,
+        /// The session's open input request with that id asks something
+        /// other than the answer's fingerprint names
+        /// ([`crate::SessionAnswerQuery::fingerprint`]), so the daemon took
+        /// nothing and left the request open: the notification the
+        /// fingerprint came from is about another request. Show the
+        /// session's open requests instead.
+        FingerprintMismatch = -32067,
         /// [`crate::methods::FORGE_FETCH`] will not fetch the URL, and
         /// asking again will not change that: it is not `https`, its host
         /// is not the forge's or its image hosts', it redirected more than

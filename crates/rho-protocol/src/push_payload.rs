@@ -47,15 +47,23 @@ pub struct PushContent {
     pub v: u32,
     /// The session, which tapping opens.
     pub session: crate::SessionId,
-    /// The open request, which a lock-screen answer names in [`crate::methods::SESSION_ANSWER`]. Ids
-    /// start over when the daemon restarts or reloads the session, so a
-    /// notification left on the lock screen may name a request that is now
-    /// another: [`Self::fingerprint`] tells them apart.
+    /// The open request, which a lock-screen answer names in
+    /// [`crate::methods::SESSION_ANSWER`]. A daemon with
+    /// [`crate::DaemonFeature::UniqueInputIds`] does not give it to another
+    /// of the session's requests, save in the cases that feature names, so
+    /// an answer to a request that closed is refused as
+    /// [`crate::ErrorCode::InputNotOpen`]; an earlier daemon starts the ids
+    /// over when it restarts or reloads the session. Only a daemon with
+    /// [`crate::DaemonFeature::AnswerFingerprints`] tells a reused id apart
+    /// by [`Self::fingerprint`]; an earlier one checks nothing.
     pub request: crate::InputRequestId,
     /// What the request asked, as an opaque token: a lock-screen answer
-    /// sends it back with the answer, and the daemon refuses the answer when
-    /// the open request `request` no longer asks the same, as after a
-    /// restart reused its id. A device never computes it: echo it.
+    /// sends it back with the answer
+    /// ([`crate::SessionAnswerQuery::fingerprint`]), and a daemon with
+    /// [`crate::DaemonFeature::AnswerFingerprints`] refuses the answer as
+    /// [`crate::ErrorCode::FingerprintMismatch`] when the open request
+    /// `request` no longer asks the same. A device never computes it: echo
+    /// it.
     pub fingerprint: AskFingerprint,
     /// The session's title, cut to fit ([`PushContent::fit`]).
     pub title: String,

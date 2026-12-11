@@ -987,11 +987,13 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
     );
 }
 
-// Covers: a service that steers with text alone refuses a steer carrying
-// attachments rather than dropping them, and still passes one without on.
+// Covers: a service that reads only a method's params refuses what it
+// would drop rather than act without it: a steer's attachments, and an
+// answer's fingerprint, which it would take unchecked. It still passes on
+// a request without them.
 // Owner: Service defaults.
 #[tokio::test]
-async fn a_text_only_service_refuses_a_steer_with_attachments() {
+async fn a_service_that_reads_only_the_params_refuses_what_it_would_drop() {
     let image =
         serde_json::json!({"type": "image", "mime_type": "image/png", "data": "iVBORw0KGgo="});
     let lines = [
@@ -1005,6 +1007,16 @@ async fn a_text_only_service_refuses_a_steer_with_attachments() {
             3,
             SESSION_STEER,
             serde_json::json!({"session": "s", "text": "go on"}),
+        ),
+        request_with_params(
+            4,
+            SESSION_ANSWER,
+            serde_json::json!({"session": "s", "request": 7, "answer": {"kind": "allow_once"}, "fingerprint": "EcYTbjOkUQSGXUGCQXDDTg"}),
+        ),
+        request_with_params(
+            5,
+            SESSION_ANSWER,
+            serde_json::json!({"session": "s", "request": 7, "answer": {"kind": "allow_once"}}),
         ),
     ];
 
@@ -1021,6 +1033,8 @@ async fn a_text_only_service_refuses_a_steer_with_attachments() {
             (id(1), Ok(())),
             (id(2), Err(Some(ErrorCode::InvalidParams))),
             (id(3), Err(Some(ErrorCode::SessionNotFound))),
+            (id(4), Err(Some(ErrorCode::InvalidParams))),
+            (id(5), Err(Some(ErrorCode::SessionNotFound))),
         ]
     );
 }

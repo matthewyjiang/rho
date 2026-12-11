@@ -451,7 +451,13 @@ async fn a_started_turn_tells_its_starter_of_each_question_once() {
     };
     let answer = |request| {
         child
-            .change_inputs(|inputs| inputs.answer(InputRequestId(request), InputAnswer::Decline))
+            .change_inputs(|inputs| {
+                inputs.answer(
+                    InputRequestId(request),
+                    InputAnswer::Decline,
+                    /*fingerprint*/ None,
+                )
+            })
             .unwrap();
     };
     let taken = || fixture.inbox().take().notices;

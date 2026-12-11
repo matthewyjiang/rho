@@ -1,14 +1,25 @@
 //! Input request ids through a real daemon: a session never gives an id to
 //! two of its requests, across its idle unloads and the daemon's restarts,
-//! so an answer to an id from before reaches no later request.
+//! so an answer to an id from before reaches no later request, and an
+//! answer that echoes a push's fingerprint reaches only the request that
+//! push showed.
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{Client, ErrorCode, InputAnswer, InputRequestId, SessionEvent, SessionId};
+use rho_protocol::{
+    AskFingerprint, Client, DaemonFeature, ErrorCode, InputAnswer, InputRequestId,
+    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionId,
+};
 
-use super::sessions::{answer, first_request, settled_job, Follower, Sandbox, UNLOAD_SOON};
+use super::sessions::{
+    answer, answer_query, first_request, settled_job, Follower, Sandbox, UNLOAD_SOON,
+};
 
 /// The fixture that makes the tool call a prompt spells out as JSON.
 const MODE: &str = "tool-call";
+
+/// A fingerprint no request of the test asks, as a push about another
+/// request carried.
+const STALE: &str = "AAAAAAAAAAAAAAAAAAAAAA";
 
 /// The daemon's flags: it unloads a session idle this long.
 const DAEMON_ARGS: &[&str] = &UNLOAD_SOON;
@@ -46,6 +57,24 @@ async fn ask(
     first_request(&follower.events).id
 }
 
+/// Answers `request` of `session` with `answer` as a lock-screen action
+/// does, echoing `fingerprint`, the one its push carried.
+async fn answer_from_push(
+    client: &Client,
+    session: &SessionId,
+    request: InputRequestId,
+    answer: InputAnswer,
+    fingerprint: &str,
+) -> Result<(), Option<ErrorCode>> {
+    let params = SessionAnswerParams {
+        session: session.clone(),
+        request,
+        answer,
+    };
+    let query = SessionAnswerQuery::new(params).checked(AskFingerprint::new(fingerprint));
+    answer_query(client, &query).await
+}
+
 fn yes() -> InputAnswer {
     InputAnswer::Answers {
         answers: [("go".to_owned(), vec!["Yes".to_owned()])].into(),
@@ -55,7 +84,9 @@ fn yes() -> InputAnswer {
 // Covers: an answer to the id of a request that closed, sent again after
 // the daemon unloaded the idle session or restarted and the session asked
 // again, as from a push notification that sat on a lock screen, is refused
-// as not open rather than taken by the newer request, which takes the
+// as not open rather than taken by the newer request, with or without the
+// push's fingerprint; one whose fingerprint is not the open request's is
+// refused as a mismatch and leaves that request open, which then takes the
 // answer sent to its own id. A daemon that numbered each load's requests
 // from 0 gave the newer request the old id, so the stale answer approved
 // it.
@@ -81,11 +112,27 @@ async fn an_old_input_id_never_answers_a_later_request() {
         let production = ask(&sandbox, &client, &session, "Deploy to production?").await;
 
         let stale = answer(&client, &session, staging, yes()).await;
+        let stale_push = answer_from_push(&client, &session, staging, yes(), STALE).await;
+        let mismatched = answer_from_push(&client, &session, production, yes(), STALE).await;
         let fresh = answer(&client, &session, production, yes()).await;
 
         assert_eq!(
-            (stale, fresh),
-            (Err(Some(ErrorCode::InputNotOpen)), Ok(())),
+            (
+                client
+                    .daemon_features()
+                    .contains(&DaemonFeature::AnswerFingerprints),
+                stale,
+                stale_push,
+                mismatched,
+                fresh
+            ),
+            (
+                true,
+                Err(Some(ErrorCode::InputNotOpen)),
+                Err(Some(ErrorCode::InputNotOpen)),
+                Err(Some(ErrorCode::FingerprintMismatch)),
+                Ok(())
+            ),
             "{let_go:?}: staging was {staging}, production {production}; log:\n{}",
             sandbox.isolated.daemon_log()
         );
