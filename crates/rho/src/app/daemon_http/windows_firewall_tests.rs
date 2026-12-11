@@ -6,8 +6,8 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{
-    names_rho, read::parse, verdict, warning, Action, Firewall, Network, OnProfile, Ports, Profile,
-    Reading, Remote, Rule, Verdict,
+    names_rho, read::parse, verdict, warning, Action, Addresses, Firewall, Network, OnProfile,
+    Ports, Profile, Reading, Rule, Verdict,
 };
 
 // What `READ_SCRIPT` printed on GitHub's Windows Server 2025 runner, as
@@ -43,7 +43,8 @@ fn open_rule() -> Rule {
         profiles: ANY_PROFILE,
         tcp: true,
         ports: Ports::Any,
-        remote: Remote::Any,
+        remote: Addresses::Any,
+        local: Addresses::Any,
         program: None,
         narrowed: false,
     }
@@ -76,8 +77,9 @@ fn on_everywhere() -> Vec<OnProfile> {
 // Windows printed (a subnet with its mask, a range, a lone address as a
 // range, IPv6 with a prefix, a whole-width one included), a port keyword
 // such as `RPC` left out and an address one such as `LocalSubnet` noted as
-// unknown, no ports as any, and a rule limited to a service, an owner, a
-// local address or an interface type as narrowed.
+// unknown, no ports as any, a rule's local addresses as its remote ones
+// read, and a rule limited to a service, an owner or an interface type as
+// narrowed.
 // Owner: Windows Firewall parser (pure).
 #[test]
 fn the_runners_reading_parses_as_printed() {
@@ -97,6 +99,10 @@ fn the_runners_reading_parses_as_printed() {
             },
             Rule {
                 ports: port(48766),
+                local: Addresses::Only {
+                    ranges: vec![addresses("10.1.2.3", "10.1.2.3")],
+                    unknown: false,
+                },
                 narrowed: true,
                 ..open_rule()
             },
@@ -107,7 +113,7 @@ fn the_runners_reading_parses_as_printed() {
             },
             Rule {
                 ports: port(48766),
-                remote: Remote::Only {
+                remote: Addresses::Only {
                     ranges: vec![addresses("100.64.0.0", "100.127.255.255")],
                     unknown: false,
                 },
@@ -133,7 +139,7 @@ fn the_runners_reading_parses_as_printed() {
             Rule {
                 tcp: false,
                 ports: port(7235),
-                remote: Remote::Only {
+                remote: Addresses::Only {
                     ranges: Vec::new(),
                     unknown: true,
                 },
@@ -144,7 +150,7 @@ fn the_runners_reading_parses_as_printed() {
             Rule {
                 profiles: 6,
                 ports: Ports::Only(vec![8000..=9000, 48767..=48767]),
-                remote: Remote::Only {
+                remote: Addresses::Only {
                     unknown: true,
                     ranges: vec![
                         addresses("10.0.0.0", "10.255.255.255"),
@@ -247,16 +253,19 @@ fn profiles_and_policy_read_as_printed_and_unknown_values_as_errors() {
     );
 }
 
-// Covers: the verdict follows Windows' rules: off lets everything in; on,
-// a connection needs an allow rule covering TCP to the bridge's port from
-// its network, for every program or the bridge's own, unless the profile
-// lets in what no rule names; a block rule for the bridge's program beats
-// any allow; "block all" drops even allowed connections; a narrowed allow
-// rule, such as a Store app's, never counts; only the profile of the
-// bridge's network counts, as with the rules Windows' prompt leaves, or
-// every profile when no network holds its address; an address keyword
-// such as `LocalSubnet`, whose reach is not known, never allows and always
-// blocks; and a bridge on loopback, which no firewall filters, is let in.
+// Covers: the verdict follows Windows' rules: off lets everything in; on, a
+// connection needs an allow rule covering TCP to the bridge's port from its
+// network, for every program or the bridge's own, unless the profile lets
+// in what no rule names; a block rule for the bridge's program beats any
+// allow; "block all" drops even allowed connections; a narrowed allow rule,
+// such as a Store app's, never counts; a rule limited to local addresses
+// applies when they hold the bridge's, as NetBird's and Tailscale's own
+// rules for their address do, and not when they don't, a block rule
+// included; only the profile of the bridge's network counts, as with rules
+// Windows' prompt leaves, or every profile when no network holds its
+// address; an address keyword such as `LocalSubnet`, whose reach is not
+// known, never allows and always blocks, among remote or local addresses;
+// and a bridge on loopback, which no firewall filters, is let in.
 // Owner: Windows Firewall verdict (pure).
 #[test]
 fn the_verdict_follows_windows_rules() {
@@ -266,17 +275,17 @@ fn the_verdict_follows_windows_rules() {
     let bridge = copy("rho-48211968-1765440000000000000.exe");
     let earlier = copy("rho-48100352-1764000000000000000.exe");
     let svchost = || Some(PathBuf::from(r"C:\Windows\system32\svchost.exe"));
-    let from = |ranges| Remote::Only {
+    let only = |ranges| Addresses::Only {
         ranges,
         unknown: false,
     };
-    let local_subnet = Remote::Only {
+    let local_subnet = Addresses::Only {
         ranges: Vec::new(),
         unknown: true,
     };
     let port_rule = Rule {
         ports: port(8766),
-        remote: from(vec![addresses("100.64.0.0", "100.127.255.255")]),
+        remote: only(vec![addresses("100.64.0.0", "100.127.255.255")]),
         ..open_rule()
     };
     let for_program = |action, profiles, program: &PathBuf| Rule {
@@ -312,7 +321,8 @@ fn the_verdict_follows_windows_rules() {
         ..Verdict::default()
     };
     let all = [Profile::Domain, Profile::Private, Profile::Public];
-    // What Windows' prompt leaves when allowed for Private only.
+    // An allow rule for Private and a block rule for Public, as answers to
+    // Windows' prompt on networks of each kind can leave.
     let prompted = vec![
         for_program(Action::Allow, 2, &bridge),
         for_program(Action::Block, 4, &bridge),
@@ -359,7 +369,7 @@ fn the_verdict_follows_windows_rules() {
         (
             "a NetBird network's range",
             on(vec![Rule {
-                remote: from(vec![addresses("100.75.0.0", "100.75.255.255")]),
+                remote: only(vec![addresses("100.75.0.0", "100.75.255.255")]),
                 ..port_rule.clone()
             }]),
             Verdict::default(),
@@ -367,7 +377,7 @@ fn the_verdict_follows_windows_rules() {
         (
             "a range without this machine",
             on(vec![Rule {
-                remote: from(vec![addresses("100.76.0.0", "100.76.255.255")]),
+                remote: only(vec![addresses("100.76.0.0", "100.76.255.255")]),
                 ..port_rule.clone()
             }]),
             unallowed(&all),
@@ -401,7 +411,7 @@ fn the_verdict_follows_windows_rules() {
                     on_everywhere(),
                     vec![Rule {
                         ports: port(8766),
-                        remote: from(vec![addresses("192.168.0.0", "192.168.255.255")]),
+                        remote: only(vec![addresses("192.168.0.0", "192.168.255.255")]),
                         ..open_rule()
                     }],
                     Vec::new(),
@@ -417,6 +427,79 @@ fn the_verdict_follows_windows_rules() {
                 ..open_rule()
             }]),
             unallowed(&all),
+        ),
+        (
+            "NetBird's rule: any program and port, local address the bridge's",
+            on(vec![Rule {
+                local: only(vec![addresses("100.75.1.2", "100.75.1.2")]),
+                ..open_rule()
+            }]),
+            Verdict::default(),
+        ),
+        (
+            "an allow rule on a local subnet holding the bridge's address",
+            on(vec![Rule {
+                local: only(vec![addresses("100.75.0.0", "100.75.255.255")]),
+                ..open_rule()
+            }]),
+            Verdict::default(),
+        ),
+        (
+            "an allow rule on another local address",
+            on(vec![Rule {
+                local: only(vec![addresses("100.75.1.3", "100.75.1.3")]),
+                ..open_rule()
+            }]),
+            unallowed(&all),
+        ),
+        (
+            "an allow rule on a local address keyword",
+            on(vec![Rule {
+                local: local_subnet.clone(),
+                ..open_rule()
+            }]),
+            unallowed(&all),
+        ),
+        (
+            "Tailscale's rule: local address the bridge's, Private and Domain, its network Private",
+            verdict(
+                &firewall(
+                    on_everywhere(),
+                    vec![Rule {
+                        profiles: 3,
+                        local: only(vec![addresses("100.75.1.2", "100.75.1.2")]),
+                        ..open_rule()
+                    }],
+                    vec![network(Profile::Private, overlay)],
+                ),
+                overlay,
+            ),
+            Verdict::default(),
+        ),
+        (
+            "a block rule for the bridge's program on another local address",
+            on(vec![
+                port_rule.clone(),
+                Rule {
+                    local: only(vec![addresses("10.1.2.3", "10.1.2.3")]),
+                    ..bridge_block.clone()
+                },
+            ]),
+            Verdict::default(),
+        ),
+        (
+            "a block rule for the bridge's program on a local address keyword",
+            on(vec![
+                port_rule.clone(),
+                Rule {
+                    local: local_subnet.clone(),
+                    ..bridge_block.clone()
+                },
+            ]),
+            Verdict {
+                rho_blocked: all.to_vec(),
+                ..Verdict::default()
+            },
         ),
         (
             "an allow rule for the bridge's program",
@@ -474,7 +557,7 @@ fn the_verdict_follows_windows_rules() {
             Verdict::default(),
         ),
         (
-            "the prompt's rules, the bridge's network Private",
+            "Private allowed and Public blocked, the bridge's network Private",
             verdict(
                 &firewall(
                     on_everywhere(),
@@ -489,7 +572,7 @@ fn the_verdict_follows_windows_rules() {
             Verdict::default(),
         ),
         (
-            "the prompt's rules, the bridge's network Public",
+            "Private allowed and Public blocked, the bridge's network Public",
             verdict(
                 &firewall(
                     on_everywhere(),
@@ -652,17 +735,20 @@ fn each_warning_names_the_commands_that_fix_it() {
 }
 
 // Covers: this Windows' firewall and networks read, as the user the tests
-// run as, with the program of the process named (this test's), so the
-// check works on the Windows the tests run on, not only on the captured
-// text. Then, on a GitHub-hosted runner, whose firewall is on with no rule
-// for the bridge's port, the warning says so, and running the port rule it
-// prints, exactly as printed, clears it; with a block rule for a rho
-// added, it says so, and running the removal it prints clears that; and
-// with "block all" turned on for Public, it says so (the modify state
-// Windows reports then reading as local rules, not Group Policy), and
-// running the command it prints clears that. The changes are the test's own setup, which needs
-// the admin such a runner is, and are undone when the test ends; elsewhere
-// the test only reads.
+// run as, with the program of the process named (this test's), so the check
+// works on the Windows the tests run on, not only on the captured text.
+// Then, on a GitHub-hosted runner, whose firewall is on with no rule for
+// the bridge's port, the warning says so; a rule as NetBird adds for its
+// own address (any program, port and profile, limited to the local address
+// the bridge listens on), added as NetBird does, reads as such and clears
+// it, and removed, leaves it as before; and running the port rule it
+// prints, exactly as printed, clears it; with a block rule for a rho added,
+// it says so, and running the removal it prints clears that; and with
+// "block all" turned on for Public, it says so (the modify state Windows
+// reports then reading as local rules, not Group Policy), and running the
+// command it prints clears that. The changes are the test's own setup,
+// which needs the admin such a runner is, and are undone when the test
+// ends; elsewhere the test only reads.
 // Owner: Windows Firewall probe (Windows CI).
 #[cfg(windows)]
 #[tokio::test]
@@ -698,6 +784,36 @@ async fn this_windows_firewall_reads_and_each_printed_command_clears_its_warning
     let listen = SocketAddr::from(([100, 101, 102, 103], 48766));
     let before = warning(&verdict(&firewall, listen), listen)
         .expect("the runner's firewall blocks the port");
+
+    // NetBird's `WindowsInterfaceAllower` (client/firewall/uspfilter/
+    // interface_allower_windows.go) adds this rule for its address.
+    let netbird = Undo("netsh advfirewall firewall delete rule name=rho-test-netbird".to_owned());
+    powershell(&format!(
+        "netsh advfirewall firewall add rule name=rho-test-netbird dir=in action=allow profile=any localip={}",
+        listen.ip()
+    ))
+    .expect("the NetBird-style rule is added");
+    let with_netbird = read(None).await;
+    let netbird_rule = Rule {
+        local: Addresses::Only {
+            ranges: vec![listen.ip()..=listen.ip()],
+            unknown: false,
+        },
+        ..open_rule()
+    };
+    assert!(
+        with_netbird.rules.contains(&netbird_rule),
+        "{netbird_rule:?} is not among {:?}",
+        with_netbird.rules
+    );
+    assert_eq!(warning(&verdict(&with_netbird, listen), listen), None);
+    drop(netbird);
+    // Gone again, so it can't make what follows pass.
+    assert_eq!(
+        warning(&verdict(&read(None).await, listen), listen),
+        Some(before.clone())
+    );
+
     let [allow] = commands(&before)
         .try_into()
         .expect("only the port rule is printed");
@@ -708,8 +824,8 @@ async fn this_windows_firewall_reads_and_each_printed_command_clears_its_warning
     powershell(&allow).expect("the printed rule is added");
     assert_eq!(warning(&verdict(&read(None).await, listen), listen), None);
 
-    // As a declined prompt leaves, for a copy of rho; with the bridge's
-    // program unknown, as for any rho.
+    // As Windows writes at a first unallowed listen, for a copy of rho;
+    // with the bridge's program unknown, as for any rho.
     let block = r"C:\rho-test\rho-1-2.exe";
     let _block = Undo(format!(
         "Get-NetFirewallApplicationFilter | Where-Object Program -eq '{block}' | Get-NetFirewallRule | Remove-NetFirewallRule"
