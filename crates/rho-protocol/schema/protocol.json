@@ -14017,7 +14017,7 @@
       "type": "object"
     },
     "PermissionModeUnsupported": {
-      "description": "The `data` of a [`crate::ErrorCode::PermissionModeUnsupported`] error:\nthe runtime the session would hand off to, the session's permission mode,\nand the modes that runtime takes, every one looser than the session's.",
+      "description": "The `data` of a [`crate::ErrorCode::PermissionModeUnsupported`] error:\nthe runtime a session would hand off to or open on, the permission mode\nit would run in there, and the modes that runtime takes. For a handoff,\nevery one is looser than the session's mode.",
       "properties": {
         "available": {
           "description": "The modes `runtime` takes, strictest first, in the order\n[`super::PermissionModeChange`] ranks them.",
@@ -16613,6 +16613,13 @@
             }
           ],
           "description": "The options a person chooses for a session on it\n([`super::SessionNewQuery::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still\nname the agent's others. A daemon that\ndoes not name [`super::DaemonFeature::PersonRuntimeOptions`] lists\nevery option its agent offered. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
+        },
+        "permission_modes": {
+          "description": "The permission modes a session a person opens on it takes, strictest\nfirst, in the order [`super::PermissionModeChange`] ranks them: every\nmode for rho's own loop, and for another runtime those its built-in\nagent takes, as the daemon's config binds it outside any project. A\nproject's own agents or config may take fewer, and a\n[`super::SESSION_NEW`] in a mode its runtime does not take is refused\nwith [`crate::ErrorCode::PermissionModeUnsupported`]. Empty when the\ndaemon cannot tell, as when its config does not load, and from a\ndaemon of an earlier minor.",
+          "items": {
+            "$ref": "#/$defs/PermissionMode"
+          },
+          "type": "array"
         },
         "preview": {
           "description": "Whether the runtime ships as a preview: offered like any other, but\nnot yet proven against its live service in this release, which a\nclient says beside its name. Absent when it is not, and from a\ndaemon of an earlier minor.",
@@ -20471,7 +20478,7 @@
               "type": "null"
             }
           ],
-          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::SessionOpenFailed`], and one more permissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]. A linked machine, which changes\nno session's mode, opens one only in a mode no more permissive than\nthe session would open in without it; a looser one is\n[`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`] here too. A\nrefused open leaves no session, though a worktree added for it\nstays. A daemon that does not name\n[`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
+          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it\ntakes ([`super::RuntimeInfo::permission_modes`] lists them first),\n[`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier\nminor, and one more permissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]. A linked machine, which changes\nno session's mode, opens one only in a mode no more permissive than\nthe session would open in without it; a looser one is\n[`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`] here too. A\nrefused open leaves no session, though a worktree added for it\nstays. A daemon that does not name\n[`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
         },
         "runtime": {
           "anyOf": [

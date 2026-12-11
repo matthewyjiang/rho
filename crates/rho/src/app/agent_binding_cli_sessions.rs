@@ -193,6 +193,11 @@ impl ExternalAgent {
         self.attendance
     }
 
+    /// The runtime the agent runs on.
+    pub(crate) fn runtime(&self) -> crate::agent::AgentRuntime {
+        self.agent.runtime.runtime()
+    }
+
     /// The permission mode the agent's runs take: the one it was bound in,
     /// until [`Self::set_permission_mode`] changes it.
     pub(crate) fn permission_mode(&self) -> PermissionMode {
@@ -249,7 +254,8 @@ impl ExternalAgent {
         Ok(())
     }
 
-    /// The permission modes [`Self::admits`].
+    /// The permission modes [`Self::admits`], in [`PermissionMode::ALL`]'s
+    /// order.
     pub(crate) fn permission_modes(&self) -> Vec<PermissionMode> {
         PermissionMode::ALL
             .into_iter()

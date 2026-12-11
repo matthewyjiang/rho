@@ -150,6 +150,7 @@ mod remote_notices;
 mod reopen;
 mod restart_notice;
 mod restart_resume;
+mod runtime_modes;
 mod runtime_switch;
 mod search;
 mod secret_answer;

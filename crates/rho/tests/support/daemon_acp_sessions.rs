@@ -1422,7 +1422,8 @@ async fn a_claude_session_is_titled_from_its_first_prompt() {
 // Covers: the runtime list says which runtimes the client's machine can
 // run a session on, with why not, where each one's models come from,
 // found on the client's `PATH`: here one with `agy` and no Claude adapter,
-// and which ship as a preview: Devin alone.
+// which ship as a preview: Devin alone, and the permission modes a person's
+// new session on each takes, whether the machine runs it or not.
 // Owner: daemon runtime list (runtimes.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_runtime_list_says_what_the_clients_machine_runs() {
@@ -1459,14 +1460,29 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 source,
                 default,
                 runtime.preview,
+                runtime.permission_modes,
             )
         })
         .collect();
+    let every_mode = vec![
+        PermissionMode::Plan,
+        PermissionMode::Supervised,
+        PermissionMode::AllowEdits,
+        PermissionMode::Auto,
+        PermissionMode::Bypass,
+    ];
 
     assert_eq!(
         shown,
         vec![
-            (AgentRuntime::Rho, true, "model_list".into(), None, false),
+            (
+                AgentRuntime::Rho,
+                true,
+                "model_list".into(),
+                None,
+                false,
+                every_mode
+            ),
             (
                 AgentRuntime::ClaudeCli,
                 false,
@@ -1476,15 +1492,28 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                     model: "default".to_owned(),
                 }),
                 false,
+                vec![
+                    PermissionMode::Plan,
+                    PermissionMode::Supervised,
+                    PermissionMode::Bypass
+                ],
             ),
             (
                 AgentRuntime::Antigravity,
                 true,
                 "unlisted".into(),
                 None,
-                false
+                false,
+                vec![PermissionMode::Plan, PermissionMode::Bypass],
             ),
-            (AgentRuntime::Devin, false, "unlisted".into(), None, true),
+            (
+                AgentRuntime::Devin,
+                false,
+                "unlisted".into(),
+                None,
+                true,
+                vec![PermissionMode::Bypass],
+            ),
         ]
     );
 }

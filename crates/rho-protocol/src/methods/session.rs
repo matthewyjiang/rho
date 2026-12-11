@@ -303,7 +303,10 @@ pub struct SessionNewQuery {
     /// that one. Checked as [`super::SessionChange::PermissionMode`] is on
     /// an open session: a mode its runtime does not take, such as one
     /// stricter than Bypass on Devin, is
-    /// [`crate::ErrorCode::SessionOpenFailed`], and one more permissive
+    /// [`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it
+    /// takes ([`super::RuntimeInfo::permission_modes`] lists them first),
+    /// [`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier
+    /// minor, and one more permissive
     /// than its grant allows ([`super::SessionGrant::max_permission_mode`],
     /// as a linked machine's grant caps it) is
     /// [`crate::ErrorCode::InvalidParams`]. A linked machine, which changes

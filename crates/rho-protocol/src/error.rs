@@ -279,16 +279,22 @@ error_codes! {
         /// the hops asked. A person's prompt to either session starts the
         /// count over.
         PeerConversationLimit = -32070,
-        /// A `model` change ([`crate::SessionChange::Model`]) would hand
-        /// the session off to a runtime that takes no permission mode at
-        /// least as strict as the session's, so the daemon changed nothing.
-        /// A runtime that takes a stricter mode gets the closest one
-        /// instead, which the handoff reports as its
+        /// The session's runtime does not take its permission mode, so the
+        /// daemon changed nothing. Either a `model` change
+        /// ([`crate::SessionChange::Model`]) would hand the session off to
+        /// a runtime that takes no mode at least as strict as the
+        /// session's, or a new session ([`crate::SessionNewQuery`]) asked
+        /// to open in a mode its runtime does not take, or its config's
+        /// mode when it asked for none, and opened nothing. A handoff to a
+        /// runtime that takes a stricter mode gets the closest one instead,
+        /// which it reports as its
         /// [`crate::ContextHandoff::permission_mode_change`]; the daemon never loosens
         /// the mode on its own. `data` is a
         /// [`crate::PermissionModeUnsupported`] naming the runtime, the
-        /// session's mode, and the modes the runtime takes. A person who
-        /// accepts a looser mode sets one of those first, then switches.
+        /// mode, and the modes the runtime takes. A person who accepts one
+        /// of those sets it first, then switches, or opens the session in
+        /// it. A daemon of an earlier minor refuses such a new session with
+        /// [`crate::ErrorCode::SessionOpenFailed`].
         PermissionModeUnsupported = -32085 => crate::PermissionModeUnsupported,
         /// A plugin of the same name is already where an install would put
         /// it, so the daemon installed nothing. Send the install again with

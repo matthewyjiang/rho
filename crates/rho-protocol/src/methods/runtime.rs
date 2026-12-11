@@ -104,10 +104,22 @@ pub struct RuntimeInfo {
     /// daemon of an earlier minor.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preview: bool,
+    /// The permission modes a session a person opens on it takes, strictest
+    /// first, in the order [`super::PermissionModeChange`] ranks them: every
+    /// mode for rho's own loop, and for another runtime those its built-in
+    /// agent takes, as the daemon's config binds it outside any project. A
+    /// project's own agents or config may take fewer, and a
+    /// [`super::SESSION_NEW`] in a mode its runtime does not take is refused
+    /// with [`crate::ErrorCode::PermissionModeUnsupported`]. Empty when the
+    /// daemon cannot tell, as when its config does not load, and from a
+    /// daemon of an earlier minor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permission_modes: Vec<PermissionMode>,
 }
 
 impl RuntimeInfo {
-    /// Builds it from each of its fields, with no options seen.
+    /// Builds it from each of its fields, with no options seen and no
+    /// permission modes known.
     pub fn new(runtime: AgentRuntime, unavailable: Option<String>, models: RuntimeModels) -> Self {
         Self {
             runtime,
@@ -115,6 +127,17 @@ impl RuntimeInfo {
             models,
             options: None,
             preview: false,
+            permission_modes: Vec::new(),
+        }
+    }
+
+    /// It, with the permission modes a person's session on it takes
+    /// ([`Self::permission_modes`]).
+    #[must_use]
+    pub fn with_permission_modes(self, permission_modes: Vec<PermissionMode>) -> Self {
+        Self {
+            permission_modes,
+            ..self
         }
     }
 
@@ -400,8 +423,9 @@ impl AgentNotForSessions {
 }
 
 /// The `data` of a [`crate::ErrorCode::PermissionModeUnsupported`] error:
-/// the runtime the session would hand off to, the session's permission mode,
-/// and the modes that runtime takes, every one looser than the session's.
+/// the runtime a session would hand off to or open on, the permission mode
+/// it would run in there, and the modes that runtime takes. For a handoff,
+/// every one is looser than the session's mode.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct PermissionModeUnsupported {

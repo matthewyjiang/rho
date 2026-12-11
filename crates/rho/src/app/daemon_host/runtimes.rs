@@ -14,10 +14,12 @@
 //! The options it lists for each ([`crate::runtime_options`]) are the ones
 //! a person chooses among those its agent offered its last new session, by
 //! any run, unlisted before one; a session may name any its agent offers.
+//! The permission modes it lists for each are a person's new session's
+//! ([`super::sessions::Sessions::new_session_modes`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
-use super::sessions::session_environment;
+use super::sessions::{session_environment, Sessions};
 use crate::{
     acp_runtime::{
         adapters::{AdapterFacts, ADAPTERS},
@@ -33,17 +35,23 @@ use crate::{
 
 /// Answers `rho/runtime/list` for the client whose environment `params`
 /// carries: every runtime, rho's first.
-pub(super) fn list(params: RuntimeListParams) -> Result<wire::RuntimeListResponse, RpcError> {
+pub(super) async fn list(
+    params: RuntimeListParams,
+    sessions: &Sessions,
+) -> Result<wire::RuntimeListResponse, RpcError> {
     let ambient = session_environment(&params.environment)?;
+    let mut modes = sessions.new_session_modes(&ambient).await;
     let runtimes = AgentRuntime::ALL
         .into_iter()
         .map(|runtime| {
+            let permission_modes = modes.remove(&runtime).unwrap_or_default();
             let info = wire::RuntimeInfo::new(
                 runtime.into(),
                 unavailable(runtime, &ambient),
                 models(runtime),
             )
-            .with_preview(runtime.is_preview());
+            .with_preview(runtime.is_preview())
+            .with_permission_modes(permission_modes.into_iter().map(Into::into).collect());
             match options(runtime) {
                 Some(options) => info.with_options(options),
                 None => info,

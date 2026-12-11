@@ -2,14 +2,31 @@
 
 use rho_protocol::{ErrorCode, RpcError};
 
-use crate::{agent::AgentRuntime, app::session_runtime::CredentialFailure};
+use crate::{
+    agent::AgentRuntime,
+    app::{agent_binding::ExternalAgent, session_runtime::CredentialFailure},
+    permission::PermissionMode,
+};
 
 /// The error for a session the daemon could not open: `ModelRequired` when
 /// it needed the conversation model and nobody has chosen one,
 /// `InvalidParams` for a [`rho_protocol::SessionSetup::model`] it cannot run,
+/// `PermissionModeUnsupported` for a mode its runtime does not take,
 /// `SignInRequired` when signing in can fix it, in Rho's words with the
 /// full cause only in the daemon's log, else `SessionOpenFailed`.
 pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
+    if let Some(refused) = error.downcast_ref::<ModeUnsupported>() {
+        let data = rho_protocol::PermissionModeUnsupported::new(
+            refused.runtime.into(),
+            refused.mode.into(),
+            refused.available.iter().map(|&mode| mode.into()).collect(),
+        );
+        return RpcError::new(
+            ErrorCode::PermissionModeUnsupported,
+            format!("could not open session: {refused}"),
+        )
+        .with_data(serde_json::to_value(data).expect("a mode refusal serializes"));
+    }
     if let Some(required) = error.downcast_ref::<crate::config::ModelRequired>() {
         return RpcError::new(
             ErrorCode::ModelRequired,
@@ -58,6 +75,44 @@ pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
 pub(super) struct NotForSessions {
     pub(super) agent: String,
     pub(super) runtime: AgentRuntime,
+}
+
+/// A new session's permission mode, the one its client asked for or else
+/// its config's, which its runtime does not take: why, and the modes it
+/// takes, strictest first.
+#[derive(Debug, thiserror::Error)]
+#[error("{reason}; {} takes {}", runtime.display_name(), labels(available))]
+pub(super) struct ModeUnsupported {
+    runtime: AgentRuntime,
+    mode: PermissionMode,
+    available: Vec<PermissionMode>,
+    reason: String,
+}
+
+impl ModeUnsupported {
+    /// `agent` refusing to run in `mode`, as `refused` says.
+    pub(super) fn of(agent: &ExternalAgent, mode: PermissionMode, refused: &anyhow::Error) -> Self {
+        let mut available = agent.permission_modes();
+        available.sort_by_key(|mode| mode.restrictiveness_rank());
+        Self {
+            runtime: agent.runtime(),
+            mode,
+            available,
+            reason: format!("{refused:#}"),
+        }
+    }
+}
+
+/// `modes` as a person reads them, or "no mode".
+fn labels(modes: &[PermissionMode]) -> String {
+    match modes {
+        [] => "no mode".to_owned(),
+        modes => modes
+            .iter()
+            .map(|mode| mode.label())
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
 }
 
 #[cfg(test)]
