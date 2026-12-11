@@ -27,7 +27,7 @@ mod v2;
 
 pub(crate) use policy::{
     AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
-    SessionConfigChoice,
+    SessionConfigChoice, SessionDefault,
 };
 pub(crate) use session::AcpSessionRequest;
 

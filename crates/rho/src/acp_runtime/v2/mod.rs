@@ -23,6 +23,7 @@ mod background;
 mod children;
 mod inbound;
 mod options;
+mod pages;
 mod question;
 mod setup;
 mod tool_calls;
@@ -183,7 +184,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 .iter()
                 .map(|served| setup::mcp_server(served.declaration()))
                 .collect::<Result<Vec<_>, _>>()?;
-            let (session, offered) = match resume {
+            let (session, offered, defaults) = match resume {
                 None => {
                     let request = v2::NewSessionRequest::new(cwd.to_path_buf())
                         .meta(session_meta)
@@ -196,11 +197,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let offered = updates
                         .latest_options(&session.session_id().to_string())
                         .unwrap_or(response.config_options);
-                    policy
-                        .lock()
-                        .expect("ACP policy")
-                        .config_seen(&v1_options(&offered));
-                    (session, offered)
+                    let defaults = {
+                        let policy = policy.lock().expect("ACP policy");
+                        policy.config_seen(&v1_options(&offered));
+                        policy.session_defaults()
+                    };
+                    (session, offered, defaults)
                 }
                 Some(id) => {
                     // Rho keeps its own transcript, so nothing replays.
@@ -220,7 +222,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let offered = updates
                         .latest_options(&session.session_id().to_string())
                         .unwrap_or(response.config_options);
-                    (session, offered)
+                    // A resumed session keeps what its first run set.
+                    (session, offered, Vec::new())
                 }
             };
             if let Some(served) = served {
@@ -231,7 +234,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 // Before its prompt: nothing resumes a session that never
                 // took one.
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
-                fenced = setup::require_mode_and_config(&session, &offered, &policy, runtime_options, &mut updates) => fenced?,
+                fenced = setup::require_mode_and_config(&session, &offered, &policy, runtime_options, defaults, &mut updates) => fenced?,
             }
             let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };

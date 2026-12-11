@@ -3,8 +3,9 @@
 //! A run asks for ACP v2, the only version the cloud relay takes. The
 //! model is the session's `devin_version` select option, set only when a
 //! person chose one: otherwise the session runs on Devin's own default.
-//! Devin's other options (`platform`, `repos`, `org_id`, `persona_slug`)
-//! are left at the session's values.
+//! A new session opens on the workspace's repository ([`super::repos`])
+//! unless the run sets `repos` itself. Devin's other options (`platform`,
+//! `org_id`, `persona_slug`) are left at the session's values.
 //!
 //! Devin serves itself every tool on its VM, so a run serves it none of
 //! rho's, and fences nothing beyond its mode ([`super::fence`]).
@@ -19,7 +20,7 @@ use serde_json::Value;
 use crate::{
     acp_runtime::{
         permission::PermissionDecision, AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, ExtensionAnswer,
-        SessionConfigChoice,
+        SessionConfigChoice, SessionDefault,
     },
     cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
     permission::PermissionMode,
@@ -28,7 +29,7 @@ use crate::{
 use super::{
     executable, fence,
     models::{self, MODEL_CONFIG_ID},
-    DEVIN_LABEL,
+    repos, DEVIN_LABEL,
 };
 
 /// Bound Devin run policy. `prepare` admits the run's mode, and the
@@ -39,6 +40,9 @@ pub(crate) struct DevinAcpPolicy {
     cwd: PathBuf,
     /// Why the workspace refuses the run, when it does (`workspace`).
     refusal: Option<String>,
+    /// The workspace's repository, as `host/owner/name`, which a new
+    /// session opens on; `None` outside a git repository.
+    repository: Option<String>,
 }
 
 impl DevinAcpPolicy {
@@ -52,7 +56,13 @@ impl DevinAcpPolicy {
             permission_mode,
             cwd,
             refusal: None,
+            repository: None,
         }
+    }
+
+    /// This policy, opening a new session on `repository` ([`repos`]).
+    pub(crate) fn with_repository(self, repository: Option<String>) -> Self {
+        Self { repository, ..self }
     }
 
     /// This policy, failing its run's `prepare` with `refusal`, so the
@@ -122,6 +132,23 @@ impl AcpAgentPolicy for DevinAcpPolicy {
                 value: model.clone().into(),
             })
             .collect()
+    }
+
+    /// The workspace's repository, as Devin's `repos` names it.
+    fn session_defaults(&self) -> Vec<SessionDefault> {
+        self.repository
+            .clone()
+            .map(|repository| SessionDefault {
+                id: repos::CONFIG_ID.into(),
+                pick: Box::new(move |options| repos::pick(&repository, options)),
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Devin pages `repos` 100 values at a time ([`repos::next_page`]).
+    fn next_page(&self, option: &SessionConfigOption) -> Option<Meta> {
+        repos::next_page(option)
     }
 
     /// Keeps the options Devin offered, its models among them, for

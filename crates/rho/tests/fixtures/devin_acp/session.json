@@ -21,14 +21,21 @@
         "currentValue": "",
         "options": [
           {
-            "value": "",
-            "name": "None"
+            "value": "rho-fixture/repo",
+            "name": "repo"
           },
           {
-            "value": "rho-fixture/repo",
-            "name": "rho-fixture/repo"
+            "value": "rho-fixture/Docs",
+            "name": "Docs"
           }
-        ]
+        ],
+        "_meta": {
+          "cognition.ai/hasNext": true,
+          "cognition.ai/hasPrevious": false,
+          "cognition.ai/after": "cursor-after-page-1",
+          "cognition.ai/before": "cursor-before-page-1",
+          "cognition.ai/manageIntegrationsUrl": "https://app.devin.ai/org/rho-fixture/settings/integrations"
+        }
       },
       {
         "configId": "persona_slug",
@@ -173,6 +180,36 @@
           }
         }
       ]
+    ],
+    "config_pages": [
+      {
+        "after": {
+          "cognition.ai/after": "cursor-after-page-1"
+        },
+        "option": {
+          "configId": "repos",
+          "name": "Repositories",
+          "type": "select",
+          "currentValue": "",
+          "options": [
+            {
+              "value": "owner/name",
+              "name": "name"
+            },
+            {
+              "value": "rho-fixture/tools",
+              "name": "tools"
+            }
+          ],
+          "_meta": {
+            "cognition.ai/hasNext": false,
+            "cognition.ai/hasPrevious": true,
+            "cognition.ai/after": "cursor-after-page-2",
+            "cognition.ai/before": "cursor-before-page-2",
+            "cognition.ai/manageIntegrationsUrl": "https://app.devin.ai/org/rho-fixture/settings/integrations"
+          }
+        }
+      }
     ]
   }
 }

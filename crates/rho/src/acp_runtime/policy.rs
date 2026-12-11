@@ -104,6 +104,20 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn session_config(&self) -> Vec<SessionConfigChoice> {
         Vec::new()
     }
+    /// Select options a new ACP v2 session sets first, each unless the
+    /// run's runtime options name it, from every value the option offers, its
+    /// later pages included ([`Self::next_page`]). Not asked for a resumed
+    /// session, which keeps what its first run set.
+    fn session_defaults(&self) -> Vec<SessionDefault> {
+        Vec::new()
+    }
+    /// The `_meta` that asks the agent, with a `session/set_config_option`
+    /// to the current value of `option`, for the page of its values after
+    /// the one it holds; `None` once it holds the last, and for an agent
+    /// that pages no option. Asked on ACP v2 only.
+    fn next_page(&self, _option: &SessionConfigOption) -> Option<Meta> {
+        None
+    }
     /// The select options a new session of the agent offered, before Rho
     /// set any: what it would run on unasked. Not called for a resumed
     /// session, whose options are what an earlier run left them at. Called
@@ -189,6 +203,22 @@ pub(crate) struct SessionConfigChoice {
     pub(crate) id: SessionConfigId,
     pub(crate) value: SessionConfigValueId,
 }
+
+/// A select option a new session sets unless the run names it
+/// ([`AcpAgentPolicy::session_defaults`]).
+pub(crate) struct SessionDefault {
+    pub(crate) id: SessionConfigId,
+    pub(crate) pick: PickDefault,
+}
+
+/// Picks a [`SessionDefault`]'s value from the session's options, this
+/// one's values read so far among them: `Ok(None)` leaves it, once every
+/// page is read or the page budget is, as only `Ok(Some)` stops the
+/// reading. An `Err` on the last page read fails the run before its
+/// prompt, its message for people reported as it is.
+pub(crate) type PickDefault = Box<
+    dyn Fn(&[SessionConfigOption]) -> Result<Option<SessionConfigValueId>, String> + Send + Sync,
+>;
 
 pub(crate) struct ExtensionAnswer {
     pub(crate) reply: Value,

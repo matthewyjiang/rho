@@ -731,3 +731,86 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: a new Devin session opens on the workspace's repository, which
+// Devin lists only on a later page of its `repos` values, read by cursor;
+// one the org doesn't list fails the turn before its prompt, naming the
+// org and every repository it lists, until `repos: ""` runs it without
+// one; the session's own options are set first, as an `org_id` would
+// change what Devin lists; and a `repos` the session names wins, also one
+// only a later page lists (rho 3.18 refused that as not advertised).
+// Owner: Devin runs (devin_runtime repos) and the ACP v2 setup's paging
+// (acp_runtime v2 pages, setup).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_devin_session_opens_on_the_workspace_repository_devin_lists() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    sandbox.set_permission_mode("bypass");
+    one_commit_unpushed(&sandbox);
+    let workspace = &sandbox.workspace;
+    git(workspace, &["push", "--quiet"]);
+    let origin = |name: &str| {
+        let url = format!("https://example.com/owner/{name}.git");
+        git(workspace, &["remote", "set-url", "origin", &url]);
+    };
+    let client = sandbox.start_daemon("tool-call").await;
+
+    origin("missing");
+    let unlisted = open_on_devin(&sandbox, &client, &environment, &[])
+        .await
+        .expect("the session opens");
+    let refused = failed_turn(&sandbox, &client, &unlisted, &environment, "Unlisted.").await;
+    let opted_out = set_options(&client, &unlisted, &[("repos", "")]).await;
+    prompt(&client, &unlisted, "Without one.", &environment).await;
+    let without = settled_job(&sandbox, &client, &unlisted).await.state;
+
+    origin("name");
+    let listed = open_on_devin(&sandbox, &client, &environment, &[("persona_slug", "dana")])
+        .await
+        .expect("the session opens");
+    prompt(&client, &listed, "Listed.", &environment).await;
+    let on_listed = settled_job(&sandbox, &client, &listed).await.state;
+
+    let named = open_on_devin(
+        &sandbox,
+        &client,
+        &environment,
+        &[("repos", "rho-fixture/tools")],
+    )
+    .await
+    .expect("the session opens");
+    prompt(&client, &named, "Named.", &environment).await;
+    let on_named = settled_job(&sandbox, &client, &named).await.state;
+    let journal = journal(&sandbox);
+    let next_page = serde_json::json!({"cognition.ai/after": "cursor-after-page-1"});
+
+    assert_eq!(
+        (
+            refused,
+            opted_out,
+            [without, on_listed, on_named],
+            journaled(&journal, "session/set_config_option", Part::Param("value")),
+            journaled(&journal, "session/set_config_option", Part::Param("_meta")),
+            prompt_texts(&journal).len(),
+        ),
+        (
+            Some("devin can't reach example.com/owner/missing: organization \"Personal\" doesn't list it (it lists: rho-fixture/repo, rho-fixture/Docs, owner/name, rho-fixture/tools); connect it in Devin, or set the repos option to \"\" to run without one".to_owned()),
+            Ok(()),
+            [JobState::Completed; 3],
+            ["", "dana", "", "owner/name", "", "rho-fixture/tools"]
+                .map(serde_json::Value::from)
+                .to_vec(),
+            vec![
+                next_page.clone(),
+                serde_json::Value::Null,
+                next_page.clone(),
+                serde_json::Value::Null,
+                next_page,
+                serde_json::Value::Null,
+            ],
+            3,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

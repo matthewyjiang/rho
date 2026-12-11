@@ -64,13 +64,16 @@ pub(crate) async fn run_session(request: DevinSessionRequest) -> anyhow::Result<
     instruct_new_session(&system_prompt, &mut overrides);
     // A signed-out CLI, or work Devin could not see, fails the run before
     // anything starts.
-    let (signed_out, note) = tokio::join!(
+    let (signed_out, workspace) = tokio::join!(
         sign_in_refusal(overrides.executable.as_ref(), &environment),
-        super::workspace::note(&cwd, &environment)
+        super::workspace::read(&cwd, &environment)
     );
-    match (signed_out, note) {
+    match (signed_out, workspace) {
         (Some(refusal), _) | (None, Err(refusal)) => policy = policy.refusing(refusal),
-        (None, Ok(note)) => overrides.append_preamble(note),
+        (None, Ok(workspace)) => {
+            overrides.append_preamble(workspace.note);
+            policy = policy.with_repository(workspace.repository);
+        }
     }
     let request = AcpSessionRequest {
         identity,
