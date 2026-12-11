@@ -85,6 +85,16 @@ pub struct RuntimeInfo {
     /// refused with [`crate::ErrorCode::SessionOpenFailed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// Why a session on it would refuse its turns until a person signs in,
+    /// in rho's words, which say how: Devin's CLI, which signs in only
+    /// through rho's TUI or a shell, when it was last seen signed out.
+    /// Absent when it was not, before the daemon has checked, which a list
+    /// starts without waiting for so a later list carries it, and from a
+    /// daemon of an earlier minor. Kept apart from [`Self::unavailable`]: a
+    /// session on it still opens, and a client may offer to sign in rather
+    /// than set the runtime aside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_out: Option<String>,
     /// The models a session on it may run.
     pub models: RuntimeModels,
     /// The options a person chooses for a session on it
@@ -127,11 +137,19 @@ impl RuntimeInfo {
         Self {
             runtime,
             unavailable,
+            signed_out: None,
             models,
             options: None,
             preview: false,
             permission_modes: None,
         }
+    }
+
+    /// It, with why a session on it would refuse its turns until a person
+    /// signs in ([`Self::signed_out`]).
+    #[must_use]
+    pub fn with_signed_out(self, signed_out: Option<String>) -> Self {
+        Self { signed_out, ..self }
     }
 
     /// It, with the permission modes a person's session on it takes, when

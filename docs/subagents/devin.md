@@ -31,6 +31,8 @@ flowchart TD
 
 A run whose `devin` is signed out fails before Devin starts, with ``devin is not signed in: run /login devin, or `rho login devin` in a shell, then try again``. A workflow node, which runs only the `devin` its plan recorded, skips that check and meets the Devin CLI's own error instead.
 
+A daemon client learns it before opening a session: `rho/runtime/list` gives Devin a `signed_out` reason, ``devin is not signed in: run /login devin, or `rho login devin` in a shell``, while the last `devin auth status` it ran said so ([session runtimes](/protocol#session-runtimes)). The list never waits for that probe: it starts one in the background, one at a time for each `devin`, and a later list carries the answer, as does a run's own check. A signed-out Devin is not `unavailable`: a session on it still opens, and its first turn says how to sign in.
+
 ## What a run needs
 
 - **Bypass only.** Devin runs every tool on its own VM and asks no permission, so a Devin agent or session runs only in Bypass; any other mode is refused. Rho serves it none of its tools, and a definition takes no `tools:` list.

@@ -1,6 +1,6 @@
 //! Devin CLI install and sign-in state, as `/login devin`, `/doctor` and
-//! `/info` report it, and as each Devin run checks before it starts
-//! ([`refusal`]).
+//! `/info` report it, as each Devin run checks before it starts
+//! ([`refusal`]), and as `rho/runtime/list` last saw it ([`signed_out`]).
 //!
 //! The Devin CLI owns its sign-in (`devin auth login`, which `/login devin`
 //! and `rho login devin` hand the terminal to), which `devin acp --cloud`
@@ -9,7 +9,12 @@
 //! `devin --version`, and `devin auth status`, whose first line says who is
 //! signed in. Rho reads that line alone: the rest names the account.
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{LazyLock, Mutex, PoisonError},
+    time::Duration,
+};
 
 use thiserror::Error;
 
@@ -105,15 +110,68 @@ pub(crate) async fn query() -> Result<DevinStatus, DevinProbeError> {
 /// in), against the 1.7 s Devin took to take a new session's first prompt.
 pub(crate) async fn refusal(environment: &Ambient) -> Option<String> {
     let devin = executable::resolve(environment).ok()?;
-    match signed_in(&devin, environment).await {
-        Ok(false) => Some(NOT_SIGNED_IN.to_owned()),
-        Ok(true) | Err(_) => None,
+    let signed_in = signed_in(&devin, environment).await.ok();
+    seen(|seen| {
+        seen.entry(devin.path().to_path_buf())
+            .or_default()
+            .signed_in = signed_in
+    });
+    match signed_in {
+        Some(false) => Some(format!("{NOT_SIGNED_IN}, then try again")),
+        Some(true) | None => None,
     }
 }
 
-/// A run's refusal when nobody is signed in to the Devin CLI.
+/// Why nobody is signed in to the Devin CLI, and how to sign in.
 const NOT_SIGNED_IN: &str =
-    "devin is not signed in: run /login devin, or `rho login devin` in a shell, then try again";
+    "devin is not signed in: run /login devin, or `rho login devin` in a shell";
+
+/// What the last `devin auth status` said of each `devin`, by its path:
+/// `rho/runtime/list`'s answer, which never waits on a probe.
+static SEEN: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(Mutex::default);
+
+/// What the last probe of one `devin` said, and whether one is under way.
+#[derive(Default)]
+struct Seen {
+    /// `None` before the first probe ended, or when the last could not read
+    /// the status.
+    signed_in: Option<bool>,
+    probing: bool,
+}
+
+fn seen<T>(read: impl FnOnce(&mut HashMap<PathBuf, Seen>) -> T) -> T {
+    // Only ever replaced field by field.
+    read(&mut SEEN.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Why a session on Devin from `environment` would refuse its first turn,
+/// as the last `devin auth status` of its `devin` said: rho's text when
+/// nobody was signed in; `None` when someone was, when the status could
+/// not be read, or before it was read. Never waits on the probe: it starts
+/// one in the background, unless one of that `devin` is under way, so a
+/// later call reads it, and a run's own check ([`refusal`]) updates it too.
+/// The probe is `devin auth status`, which starts no cloud session.
+pub(crate) fn signed_out(environment: &Ambient) -> Option<String> {
+    let devin = executable::resolve(environment).ok()?;
+    let path = devin.path().to_path_buf();
+    let (last, probe) = seen(|seen| {
+        let entry = seen.entry(path.clone()).or_default();
+        let probe = !std::mem::replace(&mut entry.probing, true);
+        (entry.signed_in, probe)
+    });
+    if probe {
+        let environment = environment.clone();
+        tokio::spawn(async move {
+            let signed_in = signed_in(&devin, &environment).await.ok();
+            seen(|seen| {
+                let entry = seen.entry(path).or_default();
+                entry.signed_in = signed_in;
+                entry.probing = false;
+            });
+        });
+    }
+    (last == Some(false)).then(|| NOT_SIGNED_IN.to_owned())
+}
 
 /// `rho login devin`: hand this terminal to `devin auth login` in `flow`.
 pub(crate) async fn login(flow: LoginFlow) -> anyhow::Result<()> {

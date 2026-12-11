@@ -837,6 +837,77 @@ async fn a_devin_turn_asks_for_a_sign_in_first() {
     );
 }
 
+// Covers: the runtime list says a signed-out Devin CLI is signed out, in
+// rho's words, apart from `unavailable`, once the probe the list starts in
+// the background has read `devin auth status`, and stops saying so once the
+// person signed in with `rho login devin`; the probe starts no cloud
+// session. Kills: a list that marks a signed-out Devin unavailable, never
+// refreshes after a sign-in, or runs `devin acp --cloud` to tell.
+// Owner: daemon runtime list (runtimes.rs) over Devin's sign-in state
+// (devin_runtime auth).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_says_devin_is_signed_out_until_a_sign_in() {
+    let sandbox = Sandbox::new();
+    let environment = fake_devin(&sandbox);
+    std::fs::write(signed_out(&sandbox), "").unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let params = RuntimeListParams::new(environment.clone());
+    let devin = async || {
+        let devin = client
+            .request::<RuntimeList>(&params)
+            .await
+            .unwrap()
+            .runtimes
+            .into_iter()
+            .find(|runtime| runtime.runtime == AgentRuntime::Devin)
+            .unwrap();
+        (devin.unavailable, devin.signed_out)
+    };
+
+    let signed_out_seen = sandbox
+        .poll_until("the list to say devin is signed out", async || {
+            let listed = devin().await;
+            listed.1.is_some().then_some(listed)
+        })
+        .await;
+    let logged_in = sandbox
+        .rho("fixed")
+        .envs(environment.iter())
+        .args(["login", "devin", "--device-auth"])
+        .status()
+        .unwrap()
+        .success();
+    let signed_in_seen = sandbox
+        .poll_until("the list to stop saying devin is signed out", async || {
+            let listed = devin().await;
+            listed.1.is_none().then_some(listed)
+        })
+        .await;
+
+    assert_eq!(
+        (
+            signed_out_seen,
+            logged_in,
+            signed_in_seen,
+            journal(&sandbox).exists()
+        ),
+        (
+            (
+                None,
+                Some(
+                    "devin is not signed in: run /login devin, or `rho login devin` in a shell"
+                        .to_owned()
+                ),
+            ),
+            true,
+            (None, None),
+            false,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: a new Devin session opens on the workspace's repository, which
 // Devin lists only on a later page of its `repos` values, read by cursor;
 // one the org doesn't list fails the turn before its prompt, naming the

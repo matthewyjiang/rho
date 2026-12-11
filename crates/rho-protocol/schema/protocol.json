@@ -16631,6 +16631,13 @@
         "runtime": {
           "$ref": "#/$defs/AgentRuntime"
         },
+        "signed_out": {
+          "description": "Why a session on it would refuse its turns until a person signs in,\nin rho's words, which say how: Devin's CLI, which signs in only\nthrough rho's TUI or a shell, when it was last seen signed out.\nAbsent when it was not, before the daemon has checked, which a list\nstarts without waiting for so a later list carries it, and from a\ndaemon of an earlier minor. Kept apart from [`Self::unavailable`]: a\nsession on it still opens, and a client may offer to sign in rather\nthan set the runtime aside.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "unavailable": {
           "description": "Why this machine cannot run a session on it now, for a person, such\nas a program that is not installed on the client's `PATH`. Absent\nwhen it can. A [`super::SESSION_NEW`] on a runtime with a reason is\nrefused with [`crate::ErrorCode::SessionOpenFailed`].",
           "type": [

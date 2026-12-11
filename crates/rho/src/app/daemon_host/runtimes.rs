@@ -56,6 +56,7 @@ pub(super) async fn list(
                 models(runtime),
             )
             .with_preview(runtime.is_preview())
+            .with_signed_out(signed_out(runtime, &ambient))
             .with_permission_modes(permission_modes);
             match options(runtime) {
                 Some(options) => info.with_options(options),
@@ -68,9 +69,21 @@ pub(super) async fn list(
 
 /// Why `ambient`'s machine cannot run a session on `runtime`: its program
 /// is not on the `PATH`. Signed out is not a reason: the agent signs in
-/// itself, and its first turn says so.
+/// itself, or its first turn says how ([`signed_out`]), and the session
+/// still opens.
 pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
     executable(runtime, ambient)?.err()
+}
+
+/// Why a session on `runtime` from `ambient` would refuse its turns until a
+/// person signs in, as last seen without waiting: only Devin's, whose CLI
+/// signs in only through rho's TUI or a shell. Claude Code and Antigravity
+/// sign in from their own first turn.
+fn signed_out(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
+    match runtime {
+        AgentRuntime::Devin => crate::devin_runtime::auth::signed_out(ambient),
+        AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => None,
+    }
 }
 
 /// What the ACP adapter a session on `runtime` runs from `ambient` said,
