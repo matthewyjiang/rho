@@ -1,12 +1,15 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use ratatui::layout::Rect;
-use rho_providers::{auth::login_prompt::LoginPrompt, model::catalog::LoginTarget};
+use rho_providers::auth::login_prompt::LoginPrompt;
 
 use super::*;
 use crate::tui::{
-    custom_provider_login::CustomHostStep, login::SecretInput, tests::test_app,
-    text_input::TextInput, ComposerMode, PendingLoginComposer, PendingLoginFinish,
+    custom_provider_login::CustomHostStep,
+    login::SecretInput,
+    tests::{codex_login_target, test_app},
+    text_input::TextInput,
+    ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
 /// The content column stays centred and never runs past the terminal, so a
@@ -43,18 +46,16 @@ fn setup_body_shows_pending_login_url_and_code() {
     app.enter_setup(SetupStep::SignIn);
     app.input_ui
         .set_composer(ComposerMode::InteractivePending(PendingLoginComposer {
-            target: LoginTarget {
-                provider: "openai-codex".into(),
-                auth: "codex".into(),
-                label: "Codex".into(),
+            label: "Codex".into(),
+            stage: PendingLoginStage::Prompted {
+                prompt: LoginPrompt::device_code(
+                    "https://auth.example/device",
+                    "WD4E-T6MC",
+                    None,
+                    "Visit this URL and enter the code.",
+                ),
+                finish: PendingLoginFinish::ProviderCallback,
             },
-            prompt: LoginPrompt::device_code(
-                "https://auth.example/device",
-                "WD4E-T6MC",
-                None,
-                "Visit this URL and enter the code.",
-            ),
-            finish: PendingLoginFinish::ProviderCallback,
         }));
     let lines: Vec<String> = app
         .setup_body_frame(80, 12)
@@ -81,18 +82,16 @@ fn setup_body_shows_pending_login_url_and_code() {
 
 fn pending_login() -> PendingLoginComposer {
     PendingLoginComposer {
-        target: LoginTarget {
-            provider: "openai-codex".into(),
-            auth: "codex".into(),
-            label: "Codex".into(),
+        label: "Codex".into(),
+        stage: PendingLoginStage::Prompted {
+            prompt: LoginPrompt::device_code(
+                "https://auth.example/device",
+                "WD4E-T6MC",
+                Some("https://auth.example/device?user_code=WD4E-T6MC".into()),
+                "Visit this URL and enter the code.",
+            ),
+            finish: PendingLoginFinish::ProviderCallback,
         },
-        prompt: LoginPrompt::device_code(
-            "https://auth.example/device",
-            "WD4E-T6MC",
-            Some("https://auth.example/device?user_code=WD4E-T6MC".into()),
-            "Visit this URL and enter the code.",
-        ),
-        finish: PendingLoginFinish::ProviderCallback,
     }
 }
 
@@ -152,7 +151,7 @@ fn setup_skip_footer_omits_while_login_pending() {
         ),
         (
             "secret input",
-            ComposerMode::SecretInput(SecretInput::new(pending_login().target)),
+            ComposerMode::SecretInput(SecretInput::new(codex_login_target())),
             false,
         ),
         (

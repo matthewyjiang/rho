@@ -89,6 +89,11 @@ impl App {
         if self.handle_surface_key(key).await {
             return Ok(());
         }
+        // A login's prompt stays reachable through a turn another client
+        // started, after the keys idle input also handles first.
+        if self.handle_pending_login_key(key, terminal).await? {
+            return Ok(());
+        }
 
         if self.handle_questionnaire_transcript_key(key, terminal)? {
             return Ok(());
@@ -343,7 +348,18 @@ impl App {
             CommandId::Jobs => self.execute_jobs_command(),
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Export => self.execute_export_command(&invocation),
-            CommandId::Mcp => self.execute_mcp_command(&invocation.args),
+            CommandId::Mcp => match super::mcp_actions::McpCommand::parse(&invocation.args) {
+                // Like `/login`, a new one is refused: its prompt arrives
+                // later and would contend with the turn's approvals for the
+                // composer. One under way that an approval hid shows again.
+                super::mcp_actions::McpCommand::Login(_) => {
+                    if !self.refuse_second_daemon_login() {
+                        self.set_status("/mcp login is unavailable while a model turn is running");
+                    }
+                    Ok(())
+                }
+                command => self.execute_mcp_command(command, terminal).await,
+            },
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();

@@ -102,6 +102,15 @@ fn line_text(line: &Line<'_>) -> String {
         .collect()
 }
 
+/// Codex's login target, as the login prompts of tests stand for it.
+pub(super) fn codex_login_target() -> rho_providers::model::catalog::LoginTarget {
+    rho_providers::model::catalog::LoginTarget {
+        provider: "openai-codex".into(),
+        auth: "codex".into(),
+        label: "Codex".into(),
+    }
+}
+
 pub(super) fn test_app() -> App {
     let store = Arc::new(MemoryCredentialStore::default());
     save_provider_api_key(store.as_ref(), "openai", "sk-test").unwrap();

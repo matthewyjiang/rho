@@ -7,8 +7,8 @@ use super::{
     command_palette::{slash_command_args, CommandPaletteKeyOutcome},
     commands,
     composer_buffer::ComposerEditKey,
-    ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment,
-    PendingLoginFinish, QueuedPrompt, TurnPrompt,
+    ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
+    TurnPrompt,
 };
 
 /// A turn held until MCP servers and OpenAPI sources finish loading.
@@ -77,15 +77,9 @@ impl App {
     ) -> anyhow::Result<bool> {
         match self.input_ui.composer() {
             ComposerMode::Input => Ok(false),
-            ComposerMode::InteractivePending(pending)
-                if matches!(pending.finish, PendingLoginFinish::UserConfirms(_))
-                    && key.code == KeyCode::Enter
-                    && key.modifiers.is_empty() =>
-            {
-                self.record_daemon_login(terminal).await?;
-                Ok(true)
+            ComposerMode::InteractivePending(_) => {
+                self.handle_pending_login_key(key, terminal).await
             }
-            ComposerMode::InteractivePending(_) => self.handle_interactive_pending_key(key),
             ComposerMode::InlineChoice(_) => self.handle_inline_choice_key(key, terminal).await,
             ComposerMode::Questionnaire(_) => self.handle_questionnaire_key(key),
             ComposerMode::SecretInput(_) => self.handle_secret_key(key, terminal).await,

@@ -1,5 +1,7 @@
 use super::super::{tests::test_app, CommandChoice, CommandChoiceKind, InputSubmissionMode};
+use super::CommandPaletteKeyOutcome;
 use crate::tui::composer_buffer::ComposerEditKey;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -161,4 +163,22 @@ fn enter_on_mcp_argument_rows_follows_the_pick_rule() {
 
     app.input_ui.move_command_selection(1);
     assert!(app.enter_completes_choice(&choice));
+}
+
+// Covers: Enter on `/mcp login ` would run it without its server, which
+// only prints usage; it completes as Tab does and leaves the server to
+// type.
+// Owner: command palette Enter policy
+#[test]
+fn enter_on_a_row_that_awaits_its_argument_keeps_composing() {
+    let mut app = test_app();
+    app.input_ui.set_text("/mcp ".to_string());
+    app.input_ui.set_cursor(app.input_ui.text().chars().count());
+    app.clamp_command_selection();
+    app.input_ui.move_command_selection(1);
+
+    let outcome = app.handle_command_palette_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    assert_eq!(outcome, CommandPaletteKeyOutcome::Handled);
+    assert_eq!(app.input_ui.text(), "/mcp login ");
 }

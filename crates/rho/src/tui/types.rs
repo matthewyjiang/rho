@@ -34,9 +34,22 @@ use rho_providers::{
 
 #[derive(Clone, Debug)]
 pub(super) struct PendingLoginComposer {
-    pub target: LoginTarget,
-    pub prompt: LoginPrompt,
-    pub finish: PendingLoginFinish,
+    /// What the prompt calls what the login signs in, such as `Codex`.
+    pub label: String,
+    pub stage: PendingLoginStage,
+}
+
+/// How far a pending interactive login got.
+#[derive(Clone, Debug)]
+pub(super) enum PendingLoginStage {
+    /// The daemon prepares its prompt, which an MCP server's discovery can
+    /// make take a while.
+    Preparing,
+    /// What the person opens to sign in, and how the login reaches success.
+    Prompted {
+        prompt: LoginPrompt,
+        finish: PendingLoginFinish,
+    },
 }
 
 /// How a pending interactive login reaches success.
@@ -45,8 +58,11 @@ pub(super) enum PendingLoginFinish {
     /// A background task waits for the provider's callback.
     ProviderCallback,
     /// The provider sends no callback, so Enter means the user approved and
-    /// accepts this handle.
-    UserConfirms(UnconfirmedAuthentication),
+    /// accepts this handle, which the daemon records for `target`.
+    UserConfirms {
+        target: LoginTarget,
+        authentication: UnconfirmedAuthentication,
+    },
 }
 
 #[cfg(test)]

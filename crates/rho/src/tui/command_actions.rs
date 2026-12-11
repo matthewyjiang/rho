@@ -125,7 +125,10 @@ impl App {
             CommandId::Doctor => self.execute_doctor_command(terminal),
             CommandId::Jobs => self.execute_jobs_command(),
             CommandId::Export => self.execute_export_command(&invocation),
-            CommandId::Mcp => self.execute_mcp_command(&invocation.args),
+            CommandId::Mcp => {
+                let command = super::mcp_actions::McpCommand::parse(&invocation.args);
+                self.execute_mcp_command(command, terminal).await
+            }
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => self.execute_limits_command(terminal),
             CommandId::Spend => self.execute_spend_command(),

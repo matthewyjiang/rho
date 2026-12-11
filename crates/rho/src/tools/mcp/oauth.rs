@@ -50,7 +50,7 @@ pub(crate) enum McpAuthorizationMode {
 /// a person's sign-in fixes it, which no server start opens by itself.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "`{identity}` needs a sign-in: no usable OAuth tokens are stored for it; sign it in from Rho UI, or give it an `oauth` table and start it once with `rho run` in a terminal"
+    "`{identity}` needs a sign-in: no usable OAuth tokens are stored for it; sign it in with `/mcp login {identity}` in the TUI or from Rho UI, or give it an `oauth` table and start it once with `rho run` in a terminal"
 )]
 pub(crate) struct McpLoginRequired {
     identity: String,

@@ -1,31 +1,35 @@
 use crossterm::event::MouseEventKind;
 use ratatui::{backend::TestBackend, layout::Rect, Terminal};
 use rho_providers::auth::login_prompt::LoginPrompt;
-use rho_providers::model::catalog::LoginTarget;
 
-use super::super::{theme::Theme, ComposerMode, PendingLoginComposer, PendingLoginFinish};
+use super::super::{
+    theme::Theme, ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
+};
 use super::login_composer_view;
 use crate::tui::tests::test_app;
+use pretty_assertions::assert_eq;
 
 fn pending(prompt: LoginPrompt) -> PendingLoginComposer {
     PendingLoginComposer {
-        target: LoginTarget {
-            provider: "openai-codex".into(),
-            auth: "codex".into(),
-            label: "Codex".into(),
+        label: "Codex".into(),
+        stage: PendingLoginStage::Prompted {
+            prompt,
+            finish: PendingLoginFinish::ProviderCallback,
         },
-        prompt,
-        finish: PendingLoginFinish::ProviderCallback,
     }
 }
 
-fn device_pending() -> PendingLoginComposer {
-    pending(LoginPrompt::device_code(
+fn device_prompt() -> LoginPrompt {
+    LoginPrompt::device_code(
         "https://auth.example/device",
         "WD4E-T6MC",
         Some("https://auth.example/device?user_code=WD4E-T6MC".into()),
         "Visit this URL and enter the code.",
-    ))
+    )
+}
+
+fn device_pending() -> PendingLoginComposer {
+    pending(device_prompt())
 }
 
 // Covers: copy hit-testing uses the painted origin and composer_start, not line==row
@@ -82,8 +86,7 @@ fn copy_hit_uses_painted_origin_for_scrolled_session_and_setup() {
 // Owner: login presentation
 #[test]
 fn transcript_notice_omits_device_code() {
-    let pending = device_pending();
-    let lines = super::notice_lines("Codex", &pending.prompt);
+    let lines = super::notice_lines("Codex", &device_prompt());
     assert!(
         lines
             .iter()
@@ -196,4 +199,65 @@ fn login_copy_hover_clears_when_pending_login_ends() {
     app.input_ui.set_hovered_composer_copy(true);
     app.input_ui.set_composer(ComposerMode::Input);
     pretty_assertions::assert_eq!(app.input_ui.hovered_composer_copy(), false);
+}
+
+// Covers: an MCP sign-in holds the composer before the daemon has its
+// prompt; that composer must say how to cancel and offer no URL to copy.
+// Owner: login presentation
+#[test]
+fn a_login_without_its_prompt_yet_offers_only_cancel() {
+    let pending = PendingLoginComposer {
+        label: "MCP server upsy".into(),
+        stage: PendingLoginStage::Preparing,
+    };
+
+    let view = login_composer_view(&pending, 80, /*hovered*/ false);
+
+    let lines: Vec<String> = view.lines.iter().map(|line| line.to_string()).collect();
+    pretty_assertions::assert_eq!(
+        lines.iter().map(|line| line.trim_end()).collect::<Vec<_>>(),
+        ["starting MCP server upsy login", "Esc cancel"]
+    );
+    assert!(view.copy_hit.is_none());
+}
+
+// Covers: a login whose browser must come back to a loopback listener
+// here (an MCP sign-in's, Codex's, OpenRouter's) cannot finish in another
+// machine's browser, so when this process opened none, "open this URL on
+// any machine" would mislead; the composer names this machine and the
+// port to forward, its command on a line of its own so an 80-column
+// terminal keeps it. A redirect elsewhere keeps the plain note.
+// Owner: login presentation
+#[test]
+fn a_loopback_callback_names_this_machine_when_no_browser_opened() {
+    let notes = |url: &str| {
+        let prompt = LoginPrompt::browser_flow(url, "Sign in.")
+            .with_browser(rho_providers::auth::browser::BrowserOpen::Skipped);
+        let lines: Vec<String> = login_composer_view(&pending(prompt), 80, /*hovered*/ false)
+            .lines
+            .iter()
+            .map(|line| line.to_string().trim_end().to_owned())
+            .collect();
+        // Between the URL and the key hint.
+        lines[3..lines.len() - 1].to_vec()
+    };
+
+    assert_eq!(
+        notes("https://auth.example/authorize?redirect_uri=https%3A%2F%2Fauth.example%2Fdone"),
+        ["open this URL on any machine"]
+    );
+    let forward = [
+        "open it in a browser on this machine, or forward port 41234 first:",
+        "ssh -L 41234:127.0.0.1:41234",
+    ];
+    assert_eq!(
+        notes(
+            "https://auth.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A41234%2Fcallback"
+        ),
+        forward
+    );
+    assert_eq!(
+        notes("https://openrouter.ai/auth?callback_url=http%3A%2F%2Flocalhost%3A41234%2Fcallback"),
+        forward
+    );
 }

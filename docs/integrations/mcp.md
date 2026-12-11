@@ -141,6 +141,7 @@ How a server signs in:
 
 Where you sign in:
 
+- **The TUI.** `/mcp login <server>` signs a server in: the daemon prepares the sign-in, the TUI opens your browser, and the browser comes back to a listener the daemon binds on its own loopback, so the browser must run on the daemon's machine, or reach it through a forwarded port (`ssh -L <port>:127.0.0.1:<port>`, with the port in the sign-in's URL); in a remote shell the TUI shows the URL and that port. Esc cancels the sign-in, and `/mcp login` is refused during a model turn. The command is the only way the TUI starts a sign-in.
 - **A daemon client.** A server that needs a sign-in shows as `needs sign-in` in `/mcp` and `rho mcp list --connect`. A client such as Rho UI signs it in with [`rho/mcp/login`](/protocol#signing-in-to-an-mcp-server), which opens your browser on the client's machine; the daemon may run on another. Once you approve, the sessions that wait for the server start it, without a reload.
 - **`rho run` in a terminal.** A server with an `oauth` table opens your browser by itself the first time it starts, and Rho prints the authorize URL. A server without one never does: sign it in from a daemon client, or add an empty `oauth` table.
 
@@ -393,7 +394,7 @@ Rho 2.x answered sampling for a server set to `sampling = "ask"`. Rho 3 still ac
 
 There is no marketplace in Rho. Configure servers in the selected config file, then inspect config or live load status:
 
-- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/mcp reload` [reloads the servers](#reloading-servers) first. `/doctor` includes an MCP health row.
+- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/mcp reload` [reloads the servers](#reloading-servers) first, and `/mcp login <server>` [signs one in](#oauth). `/doctor` includes an MCP health row.
 - **CLI:** `rho mcp secret set` and `rho mcp secret delete` store and delete a server's [stored secrets](#stored-secrets). `rho mcp list` prints configured servers from the selected config and plugins without starting them. `rho mcp show <id>` prints one server, including its prompts and resources when started with `--connect`. Pass `--connect` on either command to start enabled servers and report live status and discovered tools. Both accept `--json`.
 - **Protocol:** a daemon client, such as a settings screen, reads the same listing with [`rho/mcp/list`](/protocol#configured-mcp-servers-and-hooks), without a session. It also shows how the last session on that daemon to start each server found it. A loaded session's live status is in `rho/session/mcp`. `rho/session/mcp/reload` reloads its servers. `rho/mcp/probe` starts one saved or draft server once to test it, without writing `config.toml` or a stored secret.
 
