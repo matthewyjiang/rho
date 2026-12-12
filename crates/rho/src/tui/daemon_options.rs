@@ -114,6 +114,8 @@ pub(super) struct OptionRequests {
     pending: std::collections::VecDeque<(SessionChange, SwitchNotice)>,
     /// Replies drained together can precede their ordered options reports.
     confirmed: std::collections::VecDeque<ModelRef>,
+    /// Both signals arrived, but a different destination is still pending.
+    ready: Option<ModelRef>,
 }
 
 enum SwitchNotice {
@@ -152,15 +154,32 @@ impl OptionRequests {
         }
     }
 
+    fn take_ready(&mut self) -> bool {
+        let Some(ready) = &self.ready else {
+            return false;
+        };
+        if self
+            .iter()
+            .any(|change| matches!(change, SessionChange::Model { model, .. } if model != ready))
+        {
+            return false;
+        }
+        self.ready = None;
+        true
+    }
+
     fn observed_switch(&mut self, previous: Option<&ModelRef>, current: &ModelRef) -> bool {
         if previous.is_none_or(|model| model == current) {
             self.confirmed.clear();
             return false;
         }
+        self.ready = None;
         if let Some(index) = self.confirmed.iter().position(|model| model == current) {
             self.confirmed.drain(..=index);
-            return self.confirmed.is_empty()
-                && !self.iter().any(|change| matches!(change, SessionChange::Model { model, .. } if model != current));
+            if self.confirmed.is_empty() {
+                self.ready = Some(current.clone());
+            }
+            return self.take_ready();
         }
         self.confirmed.clear();
         // In B → C → B the second transition to B belongs to a later
@@ -315,22 +334,32 @@ impl App {
             self.stop_pending_prompts();
         }
         if let SessionChange::Model { model, .. } = change {
+            let requests = &mut self.daemon_option_requests;
             if refused || matches!(notice, SwitchNotice::Superseded) {
+                if requests.take_ready() {
+                    self.announce_model_switch();
+                }
                 return;
             }
-            self.daemon_option_requests.consume_switch(&model);
+            requests.ready = None;
+            requests.consume_switch(&model);
             let shown = self
                 .daemon_options
                 .as_ref()
                 .is_some_and(|options| options.model.current == model);
-            let confirmed = &mut self.daemon_option_requests.confirmed;
+            let confirmed = &mut requests.confirmed;
             match notice {
                 SwitchNotice::AwaitingOptions => {
                     if confirmed.back().map_or(!shown, |last| *last != model) {
                         confirmed.push_back(model);
                     }
                 }
-                SwitchNotice::Observed if shown => self.announce_model_switch(),
+                SwitchNotice::Observed if shown => {
+                    requests.ready = Some(model);
+                    if requests.take_ready() {
+                        self.announce_model_switch();
+                    }
+                }
                 SwitchNotice::Silent | SwitchNotice::Superseded | SwitchNotice::Observed => {}
             }
         }
