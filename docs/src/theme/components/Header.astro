@@ -1,5 +1,5 @@
 ---
-// Starlight Header override: one frosted top bar for the homepage and every
+// Starlight Header override: one top bar for the homepage and every
 // doc page. Brand, section links, Starlight's search, theme toggle, GitHub and
 // the primary pill, all from the site config.
 //
@@ -15,7 +15,7 @@ import { base, currentNavItem, siteHref } from '../config'
 
 const route = Astro.locals.starlightRoute
 const isLanding = route.entry.data.template === 'splash'
-const current = isLanding ? undefined : currentNavItem(site.nav, route.id)
+const current = isLanding ? site.nav.find((item) => item.href === '') : currentNavItem(site.nav, route.id)
 // Same rule as Starlight 0.43's components/Header.astro (Pagefind on, or a
 // site-provided Search); recheck on Starlight upgrades.
 const shouldRenderSearch =
@@ -23,10 +23,11 @@ const shouldRenderSearch =
 ---
 
 <div class="tb">
-  <a class="tb__brand" href={base}>
-    <Mark size="sm" />
-    <span>{site.title}</span>
-  </a>
+  {!isLanding && (
+    <a class="tb__brand" href={base} aria-label={site.title}>
+      <Mark size="sm" />
+    </a>
+  )}
   <nav class="tb__nav" aria-label="Sections">
     {
       site.nav.map((item) => (
@@ -63,23 +64,24 @@ const shouldRenderSearch =
     align-items: center;
     column-gap: 1.5rem;
     height: 100%;
+    max-width: 71rem;
+    margin-inline: auto;
+  }
+  .tb:not(:has(.tb__brand)) {
+    grid-template-columns: 1fr auto auto;
+    grid-template-areas: 'nav tools cta';
   }
   .tb__brand {
     grid-area: brand;
     display: inline-flex;
     align-items: center;
-    gap: 0.55rem;
-    color: var(--fg);
-    text-decoration: none;
-    font-weight: 600;
-    font-size: 0.975rem;
-    letter-spacing: -0.01em;
-    white-space: nowrap;
   }
   .tb__nav {
     grid-area: nav;
     display: flex;
-    gap: 0.125rem;
+    gap: clamp(0.8rem, 1.6vw, 2rem);
+    align-self: stretch;
+    overflow-x: auto;
     min-width: 0;
   }
   .tb__link {
@@ -87,8 +89,7 @@ const shouldRenderSearch =
     flex: none;
     align-items: center;
     gap: 0.25rem;
-    padding: 0.375rem 0.625rem;
-    border-radius: var(--r-pill);
+    border-bottom: 3px solid transparent;
     font-size: 0.875rem;
     font-weight: 500;
     color: var(--tb-link);
@@ -98,13 +99,15 @@ const shouldRenderSearch =
       color 0.15s ease,
       background-color 0.15s ease;
   }
+  .tb__link:focus-visible {
+    outline-offset: -2px;
+  }
   .tb__link:hover {
-    color: var(--fg);
-    background: var(--tb-hover);
+    color: var(--hot);
   }
   .tb__link[aria-current] {
     color: var(--fg);
-    background: var(--tb-active);
+    border-color: var(--accent);
   }
   .tb__ext {
     width: 0.7rem;
@@ -126,8 +129,7 @@ const shouldRenderSearch =
     color: var(--tb-link);
   }
   .tb__icon:hover {
-    color: var(--fg);
-    background: var(--tb-hover);
+    color: var(--hot);
   }
   .tb__icon :global(svg) {
     width: 1.05rem;
@@ -138,7 +140,8 @@ const shouldRenderSearch =
   }
 
   @media (max-width: 49.99rem) {
-    .tb {
+    .tb,
+    .tb:not(:has(.tb__brand)) {
       grid-template-columns: 1fr auto auto;
       grid-template-rows: var(--tb-row) 1fr;
       grid-template-areas:
@@ -151,13 +154,16 @@ const shouldRenderSearch =
       margin-inline-end: calc(var(--sl-menu-button-size) + 0.5rem);
     }
     .tb__nav {
-      align-self: stretch;
-      align-items: center;
+      gap: 0.625rem;
       margin-inline: calc(-1 * var(--sl-nav-pad-x));
-      padding-inline: calc(var(--sl-nav-pad-x) - 0.625rem);
-      overflow-x: auto;
-      scrollbar-width: none;
+      padding-inline: var(--sl-nav-pad-x);
+
       border-top: 1px solid var(--tb-line);
+    }
+  }
+  @media (max-width: 28rem) {
+    .tb__link {
+      font-size: 0.8125rem;
     }
   }
 </style>

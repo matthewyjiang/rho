@@ -25,21 +25,24 @@ const field = (name: string) => {
 const version = field('version')
 // SPDX `MIT AND Apache-2.0`, written for readers.
 const licence = field('license').replace(' AND ', ' and ')
-const installUnix = 'curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh'
+const installers = [
+  {
+    label: 'macOS / Linux',
+    lines: ['curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh'],
+    hint: 'Apple silicon on macOS, x86_64 on Linux',
+  },
+  {
+    label: 'Windows',
+    lines: ['irm https://matthewyjiang.github.io/rho/install.ps1 | iex'],
+    hint: 'Run in Windows PowerShell',
+  },
+]
 ---
 
 <Landing title={site.title} description={site.description}>
-  <Hero
-    title={site.title}
-    pitch={site.description}
-    notice={{ tag: 'Rho 3', text: 'Sessions keep running after you quit', href: 'upgrading-to-3' }}
-    actions={[
-      { label: 'Get started', href: 'getting-started', kind: 'primary' },
-      { label: 'GitHub', href: site.repo, kind: 'ghost', icon: 'github' },
-    ]}
-    meta={[`v${version}`, 'macOS, Linux and Windows', licence]}
-    install={installUnix}
-  />
+  <Hero pitch="Run a coding agent in your terminal." action={{ label: 'Start your first session', href: 'getting-started' }}>
+    <Install name="quick-install" tabs={installers} />
+  </Hero>
 
   <Shot
     hero
@@ -52,6 +55,9 @@ const installUnix = 'curl -fsSL https://matthewyjiang.github.io/rho/install.sh |
   />
 
   <Section title="Why Rho">
+    <Fragment slot="lede">
+      {site.description} <a href={siteHref('upgrading-to-3')}>Rho 3 keeps sessions running after you quit.</a>
+    </Fragment>
     <Points>
       <Point title="Native Rust CLI">
         Size-optimized release builds with a terminal-first interface.
@@ -99,11 +105,11 @@ const installUnix = 'curl -fsSL https://matthewyjiang.github.io/rho/install.sh |
   </Section>
 
   <Section title="Install" id="install">
+    <Fragment slot="lede">v{version} · macOS, Linux and Windows · {licence}</Fragment>
     <Install
       name="rho-install"
       tabs={[
-        { label: 'macOS and Linux', lines: [installUnix] },
-        { label: 'Windows', lines: ['irm https://matthewyjiang.github.io/rho/install.ps1 | iex'] },
+        ...installers,
         { label: 'Scoop', lines: ['scoop bucket add rho https://github.com/matthewyjiang/rho', 'scoop install rho'] },
         {
           label: 'Fedora',

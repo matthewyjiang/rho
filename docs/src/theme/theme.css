@@ -1,6 +1,6 @@
 /*
- * Aurora chrome and doc pages: base rules, pills, the frosted top bar,
- * sidebar, content, tables, code, Mermaid and the faint glow behind doc pages.
+ * Shared controls, top bar,
+ * sidebar, content, tables, code, Mermaid.
  * Colours come from tokens.css; homepage pieces style themselves (landing/).
  */
 
@@ -54,21 +54,9 @@ html {
   background: var(--accent-hover);
   color: var(--accent-ink);
 }
-.pill--ghost {
-  background: var(--pill-ghost-bg);
-  border-color: var(--line-strong);
-  color: var(--fg);
-}
-.pill--ghost:hover {
-  border-color: var(--fg-3);
-  color: var(--fg);
-}
-
 /* ---------- Top bar (Header override) ---------- */
 header.header {
   background: var(--tb-bg);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  backdrop-filter: blur(18px) saturate(1.5);
   border-bottom: 1px solid var(--tb-line);
   padding-block: 0;
 }
@@ -204,17 +192,19 @@ site-search dialog input:focus-visible {
   margin-top: 2.75rem;
 }
 h1#_top:not(.hero__title) {
-  font-weight: 680;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  font-weight: 720;
   letter-spacing: -0.035em;
   color: var(--fg);
 }
 .sl-markdown-content a:not(:where(.not-content *)) {
-  color: var(--fg);
+  color: var(--accent);
   text-decoration-color: var(--accent-line);
   text-underline-offset: 0.2em;
 }
 .sl-markdown-content a:not(:where(.not-content *)):hover {
-  color: var(--accent-text);
+  color: var(--hot);
   text-decoration-color: var(--accent);
 }
 .sl-markdown-content code:not(:where(.not-content *, pre code)) {
@@ -354,25 +344,4 @@ mobile-starlight-toc nav {
 .mermaid :is(.state-start, .start-state, circle.state-start) {
   fill: var(--fg) !important;
   stroke: var(--fg) !important;
-}
-
-/* Doc pages carry a faint wash of the same glow under the frosted bar. */
-body:not(:has(.landing))::before {
-  content: '';
-  position: fixed;
-  z-index: 0;
-  inset: -30vh -10vw auto;
-  height: 70vh;
-  background:
-    radial-gradient(closest-side at 28% 55%, color-mix(in srgb, var(--glow-a) 22%, transparent), transparent),
-    radial-gradient(closest-side at 78% 45%, color-mix(in srgb, var(--glow-b) 18%, transparent), transparent);
-  filter: blur(30px);
-  pointer-events: none;
-}
-:root[data-theme='light'] body:not(:has(.landing))::before {
-  opacity: 0.7;
-}
-.page {
-  position: relative;
-  z-index: 1;
 }

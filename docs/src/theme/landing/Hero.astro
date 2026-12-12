@@ -1,247 +1,86 @@
 ---
-// Homepage hero: ambient glow, mark tile, big centred wordmark, one-line pitch,
-// pill actions, a meta line, and an optional copyable install command.
-// Hrefs are site paths or absolute URLs (see ../config.ts).
 import Mark from '../components/Mark.astro'
-import GitHubIcon from '../components/GitHubIcon.astro'
-import CopyCommand from './CopyCommand.astro'
 import { siteHref } from '../config'
+import { site } from '../../site'
 
-export interface Action {
-  label: string
-  href: string
-  kind: 'primary' | 'ghost'
-  icon?: 'github' | 'arrow'
-}
 interface Props {
-  title: string
   pitch: string
-  actions: Action[]
-  /** Short facts under the actions; the first (the version) leads. */
-  meta: string[]
-  install?: string
-  notice?: { tag: string; text: string; href: string }
+  action: { label: string; href: string }
 }
-const { title, pitch, actions, meta, install, notice } = Astro.props
+const { pitch, action } = Astro.props
 ---
 
 <section class="hero">
-  <div class="glow" aria-hidden="true">
-    <span class="glow__a"></span><span class="glow__b"></span><span class="glow__c"></span>
+  <div>
+    <h1 id="_top" class="hero__title"><Mark size="lg" />{site.title}</h1>
+    <p>{pitch}</p>
   </div>
-  <div class="hero__inner">
-    {
-      notice && (
-        <a class="notice" href={siteHref(notice.href)}>
-          <span class="notice__tag">{notice.tag}</span>
-          <span>{notice.text}</span>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-        </a>
-      )
-    }
-    <Mark size="lg" />
-    {/* `_top` is Starlight's page title id (PAGE_TITLE_ID, not exported); its skip link targets it. */}
-    <h1 class="hero__title" id="_top">{title}</h1>
-    <p class="hero__pitch">{pitch}</p>
-    <div class="hero__actions">
-      {
-        actions.map((a) => (
-          <a class:list={['pill', `pill--${a.kind}`]} href={siteHref(a.href)}>
-            {a.icon === 'github' && <GitHubIcon />}
-            {a.label}
-            {a.icon === 'arrow' && (
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4 12.5 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-            )}
-          </a>
-        ))
-      }
-    </div>
-    <p class="hero__meta">
-      {meta.map((m, i) => <span class:list={{ 'hero__meta-lead': i === 0 }}>{m}</span>)}
-    </p>
-    {
-      install && (
-        <div class="hero__install">
-          <CopyCommand cmd={install} />
-        </div>
-      )
-    }
+  <div>
+    <h2>Install {site.title}</h2>
+    <slot />
+    <a class="pill pill--primary" href={siteHref(action.href)}>
+      {action.label}
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 12h16m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" />
+      </svg>
+    </a>
   </div>
 </section>
 
 <style>
   .hero {
-    position: relative;
-    isolation: isolate;
+    width: min(71rem, 90%);
+    margin-inline: auto;
+    padding-block: 4rem;
     display: grid;
-    place-items: center;
-    min-height: min(56rem, 92vh);
-    padding: calc(var(--sl-nav-height) + 5rem) 1.5rem 9rem;
-    text-align: center;
-  }
-
-  /* Three soft colour blobs drift slowly behind the wordmark. The layer runs
-     past the hero so the light spills under the product capture, then fades.
-     The only place the theme uses full-strength glow. */
-  .glow {
-    position: absolute;
-    inset: 0 0 -22rem;
-    -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent);
-    mask-image: linear-gradient(to bottom, #000 62%, transparent);
-    z-index: -1;
-    overflow: hidden;
-    pointer-events: none;
-  }
-  .glow span {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(120px);
-    opacity: var(--glow-alpha);
-    animation: drift 26s ease-in-out infinite alternate;
-  }
-  .glow .glow__a {
-    width: 52vw;
-    height: 42vw;
-    left: 8vw;
-    top: 4%;
-    background: var(--glow-a);
-  }
-  .glow .glow__b {
-    width: 46vw;
-    height: 40vw;
-    right: 4vw;
-    top: 22%;
-    background: var(--glow-b);
-    animation-delay: -9s;
-  }
-  .glow .glow__c {
-    width: 34vw;
-    height: 26vw;
-    left: 34vw;
-    bottom: -6%;
-    background: var(--glow-c);
-    opacity: calc(var(--glow-alpha) * 0.55);
-    animation-delay: -17s;
-  }
-  @keyframes drift {
-    to {
-      transform: translate3d(4vw, 3vw, 0) scale(1.08);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .glow span {
-      animation: none;
-    }
-  }
-  @media (max-width: 49.99rem) {
-    .glow span {
-      scale: 2.2;
-    }
-  }
-
-  .hero__inner {
-    display: flex;
-    flex-direction: column;
+    grid-template-columns: 1fr 1.22fr;
     align-items: center;
-    width: min(44rem, 100%);
+    gap: 4%;
+    color: var(--fg);
+  }
+  .hero > div {
     min-width: 0;
   }
   .hero__title {
-    margin: 1.5rem 0 0;
-    font-size: var(--hero-size);
-    font-weight: var(--hero-weight);
-    letter-spacing: var(--hero-track);
-    line-height: 0.95;
-    color: var(--fg);
+    display: flex;
+    align-items: center;
+    gap: 0.9375rem;
+    font-size: clamp(3.875rem, 7vw, 6rem);
+    font-weight: 740;
+    letter-spacing: -0.04em;
+    line-height: 1;
   }
-  .hero__pitch {
-    margin: 1.5rem 0 0;
-    max-width: 34rem;
-    font-size: clamp(1.02rem, 1.6vw, 1.15rem);
-    line-height: 1.55;
-    /* Hero text sits on full glow, where fg-2 measured 3.07:1, so secondary
-       text here (pitch, meta, notice) uses fg-body (5.14:1 at worst). */
-    color: var(--fg-body);
+  p {
+    max-width: 19em;
+    margin-top: 1rem;
+    font-size: clamp(1.375rem, 2vw, 1.75rem);
+    line-height: 1.3;
+    letter-spacing: -0.03em;
     text-wrap: balance;
   }
-  .hero__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.6rem;
-    margin-top: 2rem;
+  h2 {
+    font-size: 1.125rem;
+    margin-bottom: 0.25rem;
   }
-  .hero__meta {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.35rem 0;
-    margin: 1.75rem 0 0;
-    font-size: 0.8rem;
-    color: var(--fg-body);
+  a {
+    margin-top: 1rem;
   }
-  .hero__meta span + span::before {
-    content: '';
-    display: inline-block;
-    width: 3px;
-    height: 3px;
-    margin: 0 0.7rem;
-    border-radius: 50%;
-    background: currentColor;
-    vertical-align: middle;
-    opacity: 0.7;
-  }
-  @media (max-width: 40rem) {
-    .hero__meta {
-      gap: 0.3rem 1rem;
-    }
-    .hero__meta span + span::before {
-      display: none;
+  @media (max-width: 65.625rem) {
+    .hero {
+      grid-template-columns: 0.9fr 1.2fr;
     }
   }
-  .hero__meta-lead {
-    color: var(--fg);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .hero__install {
-    margin-top: 2.25rem;
-    width: 100%;
-    display: flex;
-    justify-content: center;
-  }
-
-  .notice {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-    margin-bottom: 2.25rem;
-    padding: 0.3rem 0.75rem 0.3rem 0.35rem;
-    border-radius: var(--r-pill);
-    border: 1px solid var(--line);
-    background: var(--pill-ghost-bg);
-    font-size: 0.8rem;
-    color: var(--fg-body);
-    text-decoration: none;
-  }
-  .notice:hover {
-    border-color: var(--line-strong);
-    color: var(--fg);
-  }
-  .notice__tag {
-    padding: 0.12rem 0.55rem;
-    border-radius: var(--r-pill);
-    /* Opaque, unlike --accent-soft, so the glow behind it never moves the text contrast. */
-    background: color-mix(in srgb, var(--accent) 8%, var(--bg));
-    color: var(--accent-text);
-    font-weight: 600;
-  }
-  /* Light --accent-text on this fill is only 4.57:1; mixing 15% --fg in gives 5.62:1. */
-  :global(:root[data-theme='light']) .notice__tag {
-    color: color-mix(in srgb, var(--accent-text) 85%, var(--fg));
-  }
-  .notice svg {
-    width: 0.85rem;
-    height: 0.85rem;
+  @media (max-width: 50rem) {
+    .hero {
+      display: block;
+      padding-block: 2.1875rem;
+    }
+    .hero__title {
+      font-size: min(3.625rem, 16vw);
+      gap: 0.5rem;
+    }
+    p {
+      margin-block: 0.75rem 1.75rem;
+    }
   }
 </style>

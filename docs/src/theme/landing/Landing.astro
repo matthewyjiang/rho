@@ -34,9 +34,6 @@ const { title, description } = Astro.props
 <style>
   /* Escape Starlight's content column. The empty title panel Starlight draws
      above the content goes too (PageTitle.astro renders nothing in it). */
-  :global(body:has(.landing)) :global(.main-frame) {
-    padding-top: 0;
-  }
   :global(body:has(.landing)) :global(main),
   :global(body:has(.landing)) :global(.content-panel) {
     padding: 0;
