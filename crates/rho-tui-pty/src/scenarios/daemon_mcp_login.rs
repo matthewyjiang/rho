@@ -140,12 +140,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("/mcp login upsy")?;
         harness.wait_for_text("MCP server upsy login pending", STARTUP)?;
         harness.wait_for_text("c copy  Esc cancel", SETTLE)?;
-        // A remote shell opens no browser, and only this machine's can
-        // reach the daemon's listener.
-        harness.wait_for_text(
-            "open it in a browser on this machine, or forward port",
-            SETTLE,
-        )?;
+        harness.wait_for_text("ssh -N -L", SETTLE)?;
         approve(&harness.screen().contents())?;
         harness.wait_for_text("signed in to MCP server upsy", STARTUP)?;
 
