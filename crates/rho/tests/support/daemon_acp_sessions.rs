@@ -795,16 +795,34 @@ async fn a_refused_mode_adds_no_worktree_or_branch() {
         )
     };
     let before = checkouts();
-    for (query, expected) in [
-        (&asked, ErrorCode::PermissionModeUnsupported),
-        (&configured, ErrorCode::PermissionModeUnsupported),
-        (&inherited, ErrorCode::SessionOpenFailed),
+    let unsupported = |mode| {
+        Some(
+            serde_json::to_value(rho_protocol::PermissionModeUnsupported::new(
+                AgentRuntime::Devin,
+                mode,
+                vec![PermissionMode::Bypass],
+            ))
+            .unwrap(),
+        )
+    };
+    for (query, code, data) in [
+        (
+            &asked,
+            ErrorCode::PermissionModeUnsupported,
+            unsupported(PermissionMode::AllowEdits),
+        ),
+        (
+            &configured,
+            ErrorCode::PermissionModeUnsupported,
+            unsupported(PermissionMode::Plan),
+        ),
+        (&inherited, ErrorCode::SessionOpenFailed, None),
     ] {
         let Err(ClientError::Rpc { error, .. }) = client.request::<SessionNewQueried>(query).await
         else {
             panic!("expected a refused open");
         };
-        assert_eq!(error.error_code(), Some(expected));
+        assert_eq!((error.error_code(), error.data), (Some(code), data));
     }
     assert_eq!(checkouts(), before);
 

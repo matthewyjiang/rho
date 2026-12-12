@@ -61,6 +61,7 @@ use crate::{
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
+    workspace::ProjectTrusts,
 };
 
 /// The agent a new session on `runtime` runs as, given the `agent` its
@@ -109,7 +110,7 @@ async fn check_worktree_modes(
         return Ok(());
     }
     let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
-    let environment = SessionEnvironment::new(with.environment.clone());
+    let environment = SessionEnvironment::for_reading(ProjectTrusts::UNTRUSTED);
     let cwd = workspace.path().to_owned();
     let agent = tokio::task::spawn_blocking(move || {
         super::open::bind_session_agent(&cwd, &global, runtime, &environment)
