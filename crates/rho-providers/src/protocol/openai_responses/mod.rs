@@ -5,8 +5,9 @@ pub(crate) use super::openai_shared::stream::extract_sse_text;
 
 pub(crate) use super::openai_shared::{
     codex_sse::{
-        collect_codex_sse_response, handle_codex_sse_line, handle_codex_sse_value,
+        collect_codex_sse_response, expired, handle_codex_sse_line, handle_codex_sse_value,
         is_codex_turn_complete, CodexSseResponse, CodexSseState, CodexTransport,
+        REASONING_DEADLINE_EXCEEDED,
     },
     compact::{
         output_item_replay_scope, parse_compact_response, replacement_from_compact_output,

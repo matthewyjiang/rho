@@ -6,7 +6,8 @@ use crate::model::ProviderReportedErrorKind;
 // Covers: terminal error events surface the provider's own code and message
 // (nested `response.error` or event-level fields), and a bare `error` event
 // falls back to the transport's defaults instead of the event discriminator;
-// the websocket fallback classifies as retryable Unavailable
+// the websocket fallback classifies as retryable Unavailable; a persistent
+// turn that runs out of time fails permanently, naming its deadline
 // Owner: providers stream parse
 #[test]
 fn error_events_map_provider_fields_or_transport_fallbacks() {
@@ -42,6 +43,14 @@ fn error_events_map_provider_fields_or_transport_fallbacks() {
             ProviderReportedErrorKind::Unavailable,
             "websocket_error",
             "websocket error event received",
+        ),
+        (
+            "persistent deadline exceeded",
+            r#"{"type":"response.incomplete","response":{"id":"resp_late","status":"incomplete","incomplete_details":{"reason":"reasoning_deadline_exceeded"}}}"#,
+            CodexTransport::HttpSse,
+            ProviderReportedErrorKind::InvalidResponse,
+            "reasoning_deadline_exceeded",
+            "persistent reasoning reached its deadline before the model finished; send a message to continue",
         ),
     ];
 

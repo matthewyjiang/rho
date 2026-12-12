@@ -68,7 +68,23 @@ kind = "decision"
 
 `kind = "decision"` is required: an OpenAI entry without it is asked as a text model. The Decisions API bills input tokens only.
 
+## Persistent reasoning (GPT-6.3 Astra, beta)
+
+The streaming SDK supports [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning) on `gpt-6.3-astra`. The model can work toward a goal across tool calls and check a hosted `clock`. This beta can cost much more than fixed-effort reasoning. It is off by default.
+
+Rho sends `reasoning.experimental.persistent.deadline: "24h"` and the clock on every request instead of an effort or effort update. Repeating the setting does **not** renew the deadline. The clock shows up as hosted activity and needs no local tool result. The storeless request includes encrypted reasoning; keep the assistant's provider context so the next request can replay the native items in order.
+
+The limit is **one 24-hour window per user turn**, including queueing, tools, retries and compaction. An earlier server deadline wins. While streaming, the time left in that window replaces the normal 120-second idle timeout. Rho stops even a busy stream at the cutoff. This is a limit, not a guarantee of uninterrupted service: a proxy or provider can disconnect sooner. Expiry is a permanent timeout; send a new message to continue.
+
+### SDK hosts
+
+Check `rho_providers::providers::openai::supports_persistent_reasoning(&provider.identity())` after resolving credentials and routing. For a single request, `ModelRequestOptions::with_persistent_reasoning()` opts in; `persistent_reasoning()` returns the initial deadline snapshot. For a multi-step turn:
+
+1. Call `rho_sdk::provider::PersistentReasoningTurn::start()` once at user input. Call `ProviderTurnContext::with_persistent_reasoning(turn.clone())` on **every** `send_turn_stream` attempt, including after tool calls, retries, and compaction. The shared handle receives earlier server deadlines during streaming. The separate handle keeps `ModelRequestOptions` copyable.
+2. Guard waits outside provider streaming with `turn.expired()` and stop visibly on expiry. Native compaction is a separate maintenance call at normal effort, not a new turn. Retain the handle even if compaction replaces the original messages.
+3. Checkpoint `turn.deadline().cutoff()` independently of replay data. Only `PersistentReasoningTurn::resume(saved_cutoff)` for an explicitly active, recoverable turn may reuse that cutoff. Never infer opt-in from history or restore it as a session setting. If the cutoff or continuation cannot be established safely, stop and require new input.
+
 ## Notes
 
-- OpenAI API-key requests use the Chat Completions API and do not currently send a [reasoning](/configuration#reasoning-options) configuration.
+- OpenAI API-key requests use the Responses API.
 - Context windows come from cached model metadata. Set `usable_context_window` in `~/.rho/models.toml` to raise or cap a model. See [local model metadata](/configuration#local-model-metadata).

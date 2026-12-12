@@ -14,6 +14,7 @@ use super::auth::Auth;
 use super::configuration_update::{
     lower_responses_input, LoweredResponsesInput, ReasoningUpdatePolicy,
 };
+use super::persistent;
 use super::reasoning::OpenAiReasoningProfile;
 
 /// Complete wire policy for one OpenAI Responses endpoint variant.
@@ -167,10 +168,21 @@ struct ResponsesLowered {
     in_force_effort: Option<String>,
 }
 
-/// Create-body plus the effort actually in force for the upcoming assistant turn.
+/// Create-body plus how the upcoming assistant turn reasons: the effort in
+/// force, and whether the turn is persistent.
 pub(super) struct ResponsesCreateBody {
     pub(super) body: Value,
     pub(super) in_force_effort: Option<String>,
+}
+
+/// How a lowered request carries reasoning.
+#[derive(Clone, Copy)]
+enum LoweredReasoning {
+    /// `reasoning.effort`, with mid-conversation changes handled per policy.
+    Effort(ReasoningUpdatePolicy),
+    /// A persistent deadline. No effort is sent, so none is recorded and no
+    /// effort `configuration_update` items are inserted.
+    Persistent,
 }
 
 /// Lowers request history into common Responses fields.
@@ -178,10 +190,14 @@ fn lower_responses_request(
     profile: &ResponsesProfile,
     reasoning_profile: &OpenAiReasoningProfile,
     request: ModelRequest<'_>,
-    update_policy: ReasoningUpdatePolicy,
+    lowered: LoweredReasoning,
 ) -> Result<ResponsesLowered, ModelError> {
     let reasoning =
         reasoning_profile.config(profile.provider(), profile.model(), request.reasoning_level)?;
+    let (effort, update_policy) = match lowered {
+        LoweredReasoning::Effort(policy) => (reasoning.effort.as_deref(), policy),
+        LoweredReasoning::Persistent => (None, ReasoningUpdatePolicy::CurrentLevel),
+    };
     let mut instructions = Vec::new();
     let LoweredResponsesInput {
         input,
@@ -191,10 +207,17 @@ fn lower_responses_request(
         request.messages,
         &mut instructions,
         profile.identity(),
-        reasoning.effort.as_deref(),
+        effort,
         update_policy,
     )?;
-    let reasoning = codex_reasoning_param(request_effort.as_deref(), reasoning.summary.as_deref());
+    let reasoning = match lowered {
+        LoweredReasoning::Effort(_) => {
+            codex_reasoning_param(request_effort.as_deref(), reasoning.summary.as_deref())
+        }
+        LoweredReasoning::Persistent => {
+            Some(persistent::reasoning_param(reasoning.summary.as_deref()))
+        }
+    };
     Ok(ResponsesLowered {
         instructions: instructions.join("\n\n"),
         input,
@@ -234,7 +257,8 @@ pub(super) fn build_responses_create_body(
     async_tools: &BTreeSet<String>,
 ) -> Result<ResponsesCreateBody, ModelError> {
     let contract = profile.contract();
-    let tools = request
+
+    let mut tools = request
         .tools
         .iter()
         .map(|tool| {
@@ -248,19 +272,24 @@ pub(super) fn build_responses_create_body(
             contract.serialize_tool(tool, hosted_web_search, async_mode)
         })
         .collect::<Vec<_>>();
+    let lowered = if options.persistent_reasoning().is_some() {
+        if !persistent::supports_persistent_reasoning(profile.identity()) {
+            return Err(ModelError::InvalidResponse(
+                "persistent reasoning requires OpenAI or Codex GPT-6.3 Astra".into(),
+            ));
+        }
+        tools.push(json!({"type":"clock"}));
+        LoweredReasoning::Persistent
+    } else {
+        LoweredReasoning::Effort(ReasoningUpdatePolicy::PreservePrefix)
+    };
     let ResponsesLowered {
         instructions,
         input,
         prompt_cache_key,
         reasoning,
         in_force_effort,
-    } = lower_responses_request(
-        profile,
-        reasoning_profile,
-        request,
-        ReasoningUpdatePolicy::PreservePrefix,
-    )?;
-
+    } = lower_responses_request(profile, reasoning_profile, request, lowered)?;
     let mut body = base_responses_body(profile);
     body["stream"] = json!(true);
     if options.service_tier() == Some(ServiceTier::Priority)
@@ -320,7 +349,7 @@ pub(super) fn build_responses_compact_body(
         profile,
         reasoning_profile,
         request,
-        ReasoningUpdatePolicy::CurrentLevel,
+        LoweredReasoning::Effort(ReasoningUpdatePolicy::CurrentLevel),
     )?;
     let mut body = base_responses_body(profile);
     body["instructions"] = Value::String(instructions);

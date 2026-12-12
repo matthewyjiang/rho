@@ -12,7 +12,7 @@ use crate::{
         ContentBlock, ImageContent, ModelError, ModelEvent, ModelResponse,
         ProviderReportedErrorKind,
     },
-    provider_backend::line_stream::collect_line_stream,
+    provider_backend::line_stream::collect_line_stream_within,
 };
 use rho_sdk::model::ToolCall;
 
@@ -114,11 +114,18 @@ fn codex_terminal_failure(
             ))
         }
         "response.incomplete" if !is_steered_incomplete(value) => {
-            let reason = incomplete_reason(value).unwrap_or("unknown");
-            Some((
-                "response_incomplete".to_string(),
-                format!("incomplete response returned, reason: {reason}"),
-            ))
+            match incomplete_reason(value).unwrap_or("unknown") {
+                REASONING_DEADLINE_EXCEEDED => Some((
+                    REASONING_DEADLINE_EXCEEDED.to_string(),
+                    "persistent reasoning reached its deadline before the model finished; \
+                     send a message to continue"
+                        .to_string(),
+                )),
+                reason => Some((
+                    "response_incomplete".to_string(),
+                    format!("incomplete response returned, reason: {reason}"),
+                )),
+            }
         }
         _ => None,
     }
@@ -141,6 +148,11 @@ pub(crate) fn provider_reported_kind(error_type: &str) -> ProviderReportedErrorK
         _ => ProviderReportedErrorKind::InvalidResponse,
     }
 }
+
+#[path = "codex_sse_persistent.rs"]
+mod persistent;
+use persistent::{emit_clock_activity, is_replayed_output_item};
+pub(crate) use persistent::{expired, REASONING_DEADLINE_EXCEEDED};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct CodexSseResponse {
@@ -168,15 +180,27 @@ pub(crate) fn is_codex_turn_complete(value: &serde_json::Value) -> bool {
         || is_steered_incomplete(value)
 }
 
+/// Collects one Responses SSE stream, failing when it stays silent for
+/// `idle_timeout`.
 pub(crate) async fn collect_codex_sse_response(
     response: reqwest::Response,
+    turn: Option<&rho_sdk::provider::PersistentReasoningTurn>,
     on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
 ) -> Result<CodexSseResponse, ModelError> {
-    let mut state = CodexSseState::default();
-    collect_line_stream(response, line_decode_error, |line| {
+    let mut state = CodexSseState::for_turn(turn);
+    let idle_timeout = turn.map_or(
+        crate::provider_backend::stream_timeout::STREAM_IDLE_TIMEOUT,
+        |turn| turn.deadline().remaining(),
+    );
+    collect_line_stream_within(response, idle_timeout, line_decode_error, |line| {
         handle_codex_sse_line(line, &mut state, on_event)
     })
     .await?;
+    if turn.is_some() && !state.completed {
+        return Err(ModelError::InvalidResponse(
+            "persistent stream ended before response.completed".into(),
+        ));
+    }
     state.into_response()
 }
 
@@ -211,6 +235,8 @@ fn is_reasoning_summary_event(event_type: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct CodexSseState {
+    deadlines: persistent::Deadlines,
+    persistent: Option<rho_sdk::provider::PersistentReasoningTurn>,
     pub(crate) text: String,
     pub(crate) completed_text: Option<String>,
     pub(crate) tool_calls: Vec<ToolCall>,
@@ -252,6 +278,27 @@ pub(crate) struct CodexSseState {
 }
 
 impl CodexSseState {
+    pub(crate) fn for_turn(
+        persistent: Option<&rho_sdk::provider::PersistentReasoningTurn>,
+    ) -> Self {
+        Self {
+            persistent: persistent.cloned(),
+            ..Self::default()
+        }
+    }
+
+    fn replay_item(&self, item: &serde_json::Value) -> bool {
+        if self.persistent.is_some() && item["type"] == persistent::REASONING_DEADLINE_ITEM {
+            return false;
+        }
+        is_replayed_output_item(item)
+            || self.persistent.is_some()
+                && matches!(
+                    item["type"].as_str(),
+                    Some("message" | "function_call" | "web_search_call")
+                )
+    }
+
     pub(crate) fn into_response(self) -> Result<CodexSseResponse, ModelError> {
         let has_text = !self.text.is_empty()
             || self
@@ -696,9 +743,22 @@ pub(crate) fn handle_codex_sse_value(
     if !event_type.is_empty() && !state.event_types.contains(event_type) {
         state.event_types.insert(event_type.to_owned());
     }
+    if let Some(turn) = &state.persistent {
+        if let Err(expiry) = state.deadlines.observe(turn, value) {
+            if matches!(event_type, "response.completed" | "response.incomplete") {
+                emit_terminal_usage(value, state, on_event)?;
+            }
+            return Err(expiry);
+        }
+    }
     // A stream that starts normally and then fails must surface the provider's
     // error, not fall through to the empty-content diagnostic at stream end.
     if let Some((error_type, message)) = codex_terminal_failure(value, transport) {
+        if error_type == REASONING_DEADLINE_EXCEEDED {
+            if let Some(turn) = &state.persistent {
+                turn.shorten_to(std::time::SystemTime::UNIX_EPOCH);
+            }
+        }
         // An incomplete response (for example one that hit `max_output_tokens`)
         // was still billed, so report its usage before failing the turn.
         if event_type == "response.incomplete" {
@@ -799,15 +859,19 @@ pub(crate) fn handle_codex_sse_value(
         }
     } else if event_type == "response.output_item.done" {
         let item = value.get("item").unwrap_or(value);
+        if state.persistent.is_some() && codex_output_item_was_processed(state, item) {
+            return Ok(true);
+        }
         state.output_items.push(item.clone());
         let position = value
             .get("output_index")
             .and_then(|value| value.as_u64())
             .and_then(|value| usize::try_from(value).ok());
-        if item.get("type").and_then(|value| value.as_str()) == Some("reasoning") {
+        if state.replay_item(item) {
             emit_output_item_replay(item.clone(), position, on_event)?;
         }
         emit_codex_search_activity(item, state, on_event)?;
+        emit_clock_activity(item, state, on_event)?;
         emit_image_generation_activity(item, state, on_event)?;
         persist_image_generation_item(item, position, state, on_event)?;
         if let Some(call) = extract_codex_function_call(item)? {
@@ -843,6 +907,7 @@ pub(crate) fn handle_codex_sse_value(
         }
     } else if event_type == "response.completed" || is_steered_incomplete(value) {
         state.completed = true;
+        state.deadlines.publish(on_event)?;
         state.steered = is_steered_incomplete(value);
         state.service_tier = value
             .get("response")
@@ -875,8 +940,9 @@ pub(crate) fn handle_codex_sse_value(
             .and_then(|response| response.get("output"))
             .and_then(|output| output.as_array())
         {
-            for item in output {
+            for (position, item) in output.iter().enumerate() {
                 emit_codex_search_activity(item, state, on_event)?;
+                emit_clock_activity(item, state, on_event)?;
                 emit_image_generation_activity(item, state, on_event)?;
                 emit_async_tool_call_accepted(item, state, on_event)?;
                 if codex_output_item_was_processed(state, item) {
@@ -884,8 +950,8 @@ pub(crate) fn handle_codex_sse_value(
                 }
                 persist_image_generation_item(item, None, state, on_event)?;
                 state.output_items.push(item.clone());
-                if item.get("type").and_then(|value| value.as_str()) == Some("reasoning") {
-                    emit_output_item_replay(item.clone(), None, on_event)?;
+                if state.replay_item(item) {
+                    emit_output_item_replay(item.clone(), Some(position), on_event)?;
                 }
                 if let Some(call) = extract_codex_function_call(item)? {
                     state.tool_calls.push(call);
@@ -919,3 +985,7 @@ mod terminal_tests;
 #[cfg(test)]
 #[path = "codex_sse_async_tests.rs"]
 mod async_tests;
+
+#[cfg(test)]
+#[path = "codex_sse_persistent_tests.rs"]
+mod persistent_tests;

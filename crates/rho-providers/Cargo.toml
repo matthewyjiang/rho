@@ -9,7 +9,8 @@ repository = "https://github.com/matthewyjiang/rho"
 readme = "README.md"
 
 [dependencies]
-rho-sdk = { version = "6.5.0", path = "../rho-sdk" }
+rho-sdk = { version = "6.6.0", path = "../rho-sdk" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { workspace = true }
 http = "1"

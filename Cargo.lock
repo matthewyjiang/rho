@@ -5236,6 +5236,7 @@ dependencies = [
  "async-io",
  "async-trait",
  "base64 0.23.1",
+ "chrono",
  "flate2",
  "futures-util",
  "gethostname",
@@ -5270,7 +5271,7 @@ dependencies = [
 
 [[package]]
 name = "rho-sdk"
-version = "6.5.0"
+version = "6.6.0"
 dependencies = [
  "chrono",
  "pretty_assertions",
