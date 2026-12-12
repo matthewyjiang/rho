@@ -108,6 +108,11 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "✓ handoff xai/grok-4.6 → openai/gpt-5.5",
             timeout: STREAM,
         },
+        // The card can finish before the active model changes. /new inherits it.
+        Step::WaitText {
+            text: "· gpt-5.5 ·",
+            timeout: SETTLE,
+        },
         Step::Phase("failed"),
         Step::SubmitText("/new"),
         Step::SubmitText("fixture summary fails"),

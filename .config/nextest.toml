@@ -1,0 +1,10 @@
+# Two slots per core on Unix CI (four cores on Linux, three on macOS).
+# daemon_cli spends much of its time waiting for idle unloads. Overlap
+# those waits without doubling concurrency for CPU-bound tests like tui_pty.
+[profile.ci-unix]
+test-threads = 8
+threads-required = 2
+
+[[profile.ci-unix.overrides]]
+filter = 'binary(=daemon_cli)'
+threads-required = 1
