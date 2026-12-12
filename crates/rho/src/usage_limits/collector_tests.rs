@@ -216,8 +216,15 @@ async fn snapshot_is_discarded_when_the_default_store_changes() {
         claude: false,
         agy: false,
     };
+    let limits = Limits {
+        slots: [UsageProviderKind::Codex, UsageProviderKind::OpenCodeGo]
+            .into_iter()
+            .map(|kind| (kind, Slot::default()))
+            .collect(),
+        ..Limits::default()
+    };
     assert_eq!(
-        Limits::default()
+        limits
             .read(None, credentials, profiles)
             .await
             .unwrap_err()
