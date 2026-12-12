@@ -84,7 +84,7 @@ fn startup_multiline_paste_exit(home: &IsolatedHome) -> Result<()> {
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_text("fixture response: edited café first line", RESPONSE)?;
 
-    // Avoid submit_text's settling delay: the observed command is our ack.
+    // Check that the composer shows /exit before submitting it.
     harness.paste("/exit")?;
     harness.wait_for_text("/exit", EXIT)?;
     harness.inject_key(&Key::Enter)?;
