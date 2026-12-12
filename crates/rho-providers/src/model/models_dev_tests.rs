@@ -2250,10 +2250,20 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
         for id in ["solo", "team/model", "pinned/gpt-test", "GPT-test"] {
             assert_eq!(cached_model_metadata(provider, id), None, "{id}");
         }
+        assert_eq!(hydrate_catalog_from_api(&json!({})), 0);
+        assert!(current_model_metadata(provider, "gpt-test").is_some());
         canonical["another/gpt-test"] = json!({"name":"Different"});
         hydrate_catalog_with_canonical(&api, &canonical);
         assert_eq!(cached_model_metadata(provider, "gpt-test"), None);
         assert_eq!(model_display_name(provider, "gpt-test"), None);
+        with_provider_models_cache_dir_for_tests(cache.path().to_path_buf(), || {
+            provider_models::replace_cached_aliased_provider_models_for_tests(
+                provider,
+                &[("openai/gpt-test", "Direct", &["gpt-test"])],
+            )
+            .unwrap();
+            assert_eq!(cached_model_metadata(provider, "gpt-test"), None);
+        });
         assert_eq!(
             model_display_name(provider, "openai/gpt-test").as_deref(),
             Some("Direct")

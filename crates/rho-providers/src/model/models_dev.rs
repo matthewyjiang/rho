@@ -442,17 +442,13 @@ fn load_model_metadata(
         ));
     }
     row_from_catalog_source(provider, model, local.as_ref(), freshness).or_else(|| {
-        // An alias discovery recorded (`zai-glm-latest`) borrows the listed
-        // model's row. Its own user overrides still apply on top.
-        if local
-            .as_ref()
-            .and_then(|table| overrides::local_catalog_source(table, model))
-            .is_some()
-            && crate::provider::provider_descriptor(provider)
-                .is_some_and(|d| d.bound_endpoint.is_some())
+        // Discovery aliases can't disambiguate a proxy's models.dev identity.
+        if crate::provider::provider_descriptor(provider)
+            .is_some_and(|d| d.bound_endpoint.is_some())
         {
             return None;
         }
+        // Other providers' aliases borrow the listed row with their own overrides.
         let listed = super::provider_models::canonical_model_for_alias(provider, model)?;
         Some(overrides::merge_optional_toml_override(
             row_from_catalog_source(provider, &listed, None, freshness)?,
@@ -711,7 +707,7 @@ fn should_rehydrate_cached_metadata(cache_version: i64, cached: &ModelMetadata) 
 /// Writes a batch of model metadata rows in a single SQLite transaction with a prepared statement.
 fn write_cached_upstream_model_metadata_batch<'a, I>(
     entries: I,
-    proxy_index: Option<&document::ModelsDevCanonicalCatalog>,
+    proxy_index: Option<cliproxyapi::IndexUpdate<'_>>,
 ) -> usize
 where
     I: IntoIterator<Item = (&'a str, &'a str, &'a ModelMetadata)>,
@@ -755,8 +751,11 @@ where
                 }
             }
         }
-        if let Some(canonical) = proxy_index {
-            if cliproxyapi::replace_index(&tx, canonical, tree_ids.into_iter()).is_err() {
+        if written == 0 {
+            return 0;
+        }
+        if let Some(update) = proxy_index {
+            if cliproxyapi::replace_index(&tx, update, tree_ids.into_iter()).is_err() {
                 return 0;
             }
         }

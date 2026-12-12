@@ -9,20 +9,29 @@ use super::{
     ModelMetadata, MODEL_ID_CATALOG_CACHE_PROVIDER,
 };
 
-/// Another process can refresh the shared tree with just a model-id host.
-/// Keep an existing index in sync even when that process has no proxy.
-pub(super) fn index_exists() -> bool {
-    with_models_dev_cache(|connection| connection.table_exists(None, "cliproxyapi_model_ids"))
-        .is_ok_and(|result| result.unwrap_or(false))
+pub(super) enum IndexUpdate<'a> {
+    Required(&'a ModelsDevCanonicalCatalog),
+    IfPresent(&'a ModelsDevCanonicalCatalog),
 }
 
 /// Only index this snapshot's complete tree rows. The tree itself also holds
 /// stale rows for offline model-id hosts, which cannot establish identity.
 pub(super) fn replace_index<'a>(
     tx: &Transaction<'_>,
-    canonical: &ModelsDevCanonicalCatalog,
+    update: IndexUpdate<'_>,
     tree_ids: impl Iterator<Item = &'a str>,
 ) -> rusqlite::Result<()> {
+    // A model-id-only process also refreshes the tree. Check under its writer
+    // lock so a concurrent first proxy hydrate cannot leave the index behind.
+    let canonical = match update {
+        IndexUpdate::Required(catalog) => catalog,
+        IndexUpdate::IfPresent(catalog) => {
+            if !tx.table_exists(None, "cliproxyapi_model_ids")? {
+                return Ok(());
+            }
+            catalog
+        }
+    };
     // Count even labs whose serving row was incomplete and won't be indexed.
     let mut labs = HashMap::new();
     for (id, _) in canonical.iter() {

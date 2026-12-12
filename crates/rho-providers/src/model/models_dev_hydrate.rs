@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 use crate::provider::{CatalogConstruction, CatalogLookupMode, ProviderDescriptor, ProviderId};
 
 use super::{
+    cliproxyapi::IndexUpdate,
     document::{self, ModelsDevCanonicalCatalog, ModelsDevCatalog},
     fetch_models_dev_api, fetch_models_dev_canonical, model_metadata_needs_refresh,
     upstream_row_from_api, with_models_dev_cache, write_cached_upstream_model_metadata_batch,
@@ -247,8 +248,11 @@ pub(super) fn hydrate_catalog_from_api(
         entries
             .iter()
             .map(|(provider, model, row)| (provider.as_str(), model.as_str(), row)),
-        (extra.proxy_index || (extra.full_tree && super::cliproxyapi::index_exists()))
-            .then_some(canonical),
+        if extra.proxy_index {
+            Some(IndexUpdate::Required(canonical))
+        } else {
+            extra.full_tree.then_some(IndexUpdate::IfPresent(canonical))
+        },
     );
     if written > 0 {
         if extra.full_tree {
