@@ -425,6 +425,11 @@ decoding base64. The task holds the permit through service completion.
 A refused write or finish with a valid handle signals abort for that caller
 and handle only. Abort bypasses both gates.
 
+The permit bounds concurrent work, not retained resources. Before enabling
+uploads, also enforce open-batch and storage budgets across calls and
+connections. Reserve capacity at begin and keep accounting for it between
+requests. Include published files in storage usage until they are removed.
+
 For a budget refusal, return `UploadLimit::Exceeded { name, asked, limit }`
 (convert with `.into()` in service methods returning `RpcError`). For example,
 `error.data` might be `{"exceeded":{"name":"active_operations","asked":2,"limit":1}}`.
