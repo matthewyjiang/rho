@@ -271,6 +271,7 @@ impl SessionRuntime {
             providers,
         } = opened;
         built.tools.bind_recall(storage.file());
+        build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
         Self {
             persistent_enabled: false,

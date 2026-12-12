@@ -294,6 +294,10 @@ impl SessionRuntime {
             return Err(error);
         }
         let old = std::mem::replace(&mut self.built, built);
+        self.build
+            .host
+            .cache_warming
+            .bind(self.built.provider.as_ref());
         self.provider_changed();
         old.teardown().await;
         self.permission = permission;

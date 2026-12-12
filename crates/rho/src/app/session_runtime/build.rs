@@ -483,7 +483,6 @@ pub(super) async fn build_session(
         session_options,
     })
     .await?;
-    build.host.cache_warming.bind(built.provider.as_ref());
     let permission = SessionPermission {
         mode: config.permission_mode,
         writes: session_writes,
