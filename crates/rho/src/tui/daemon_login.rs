@@ -106,11 +106,11 @@ impl App {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
         match login.commit(&self.info.services.config_repository, &key) {
-            Ok(target) if key.is_empty() => {
+            Ok((target, _lock)) if key.is_empty() => {
                 self.finish_daemon_login(target, LoginModelLists::Unfetched, terminal)
                     .await
             }
-            Ok(target) => {
+            Ok((target, _lock)) => {
                 self.save_daemon_api_key(target, key, Some(login), terminal)
                     .await
             }

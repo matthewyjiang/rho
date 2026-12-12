@@ -454,7 +454,14 @@ impl App {
     ) -> anyhow::Result<()> {
         match submission {
             ApiKeySubmission::Proxy { login, key } => {
-                if !key.is_empty()
+                let needs_store = match login.needs_store(&key) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.proxy_login_error(error);
+                        return Ok(());
+                    }
+                };
+                if needs_store
                     && self.begin_store_choice_if_needed(StoreChoiceNext::Proxy {
                         login: login.clone(),
                         key: key.clone(),

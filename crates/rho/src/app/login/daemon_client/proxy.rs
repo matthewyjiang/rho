@@ -36,12 +36,17 @@ pub(in crate::app::login) async fn configure_proxy(
     credential_store::activate_from_config(config, &repository.configured_path()?)?;
     let login = ProxyLogin::prepare(repository, setup)?;
     let key = secret_input::read_optional(login.prompt()).await?;
+    let needs_store = login.needs_store(&key)?;
     let connection = daemon_cli::connect().await?;
     let client = &connection.client;
-    if !key.is_empty() {
+    if needs_store {
         super::ensure_store(client).await?;
+        credential_store::activate_from_config(
+            &repository.load()?,
+            &repository.configured_path()?,
+        )?;
     }
-    let target = login.commit(repository, &key)?;
+    let (target, _lock) = login.commit(repository, &key)?;
     let environment = ClientEnvironment::of_this_process();
     let refreshed = if key.is_empty() {
         client

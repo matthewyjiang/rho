@@ -25,6 +25,7 @@ enum Blank {
     Keyless,
     Keep,
     Environment,
+    Unreadable,
 }
 
 impl ProxyLogin {
@@ -41,11 +42,13 @@ impl ProxyLogin {
         AppCredentialStore::reread_external_logins();
         let blank = if ProviderAuthentication::has_environment_override(&target.auth) {
             Blank::Environment
-        } else if ProviderAuthentication::has_stored_credentials(&AppCredentialStore, &target.auth)?
-        {
-            Blank::Keep
         } else {
-            Blank::Keyless
+            match ProviderAuthentication::has_stored_credentials(&AppCredentialStore, &target.auth)
+            {
+                Ok(true) => Blank::Keep,
+                Ok(false) => Blank::Keyless,
+                Err(_) => Blank::Unreadable,
+            }
         };
         Ok(Self {
             setup,
@@ -56,26 +59,44 @@ impl ProxyLogin {
 
     pub(crate) fn prompt(&self) -> &'static str {
         match self.blank {
+            Blank::Unreadable => "API key (store unavailable; blank: choose store for keyless use)",
             Blank::Keyless => "API key (blank: no key)",
             Blank::Keep => "API key (blank: keep current key)",
             Blank::Environment => "API key overridden by environment (blank: use environment)",
         }
     }
 
+    pub(crate) fn needs_store(&self, key: &str) -> anyhow::Result<bool> {
+        if self.blank == Blank::Environment && !key.is_empty() {
+            anyhow::bail!("unset the CLIProxyAPI environment key before saving a new key");
+        }
+        Ok(!key.is_empty() || self.blank == Blank::Unreadable)
+    }
+
+    /// Keep simultaneous logins from confirming the same profile while an earlier
+    /// submission can still roll it back. Other config edits remain independent.
     pub(crate) fn commit(
         &self,
         repository: &ConfigRepository,
         key: &str,
-    ) -> anyhow::Result<LoginTarget> {
-        if self.blank == Blank::Environment && !key.is_empty() {
-            anyhow::bail!("unset the CLIProxyAPI environment key before saving a new key");
-        }
+    ) -> anyhow::Result<(LoginTarget, crate::config_writer::edit_lock::EditFileLock)> {
+        let path = repository
+            .configured_path()?
+            .with_file_name(".cliproxyapi-login.lock");
+        let lock = crate::config_writer::edit_lock::acquire_lock_file(&path)
+            .context("could not start CLIProxyAPI login; check for another login in progress")?;
         let mut target = self.target.clone();
         if key.is_empty() {
-            if Self::prepare(repository, self.setup.clone())?.blank != self.blank {
+            let current = Self::prepare(repository, self.setup.clone())?.blank;
+            if current == Blank::Unreadable {
+                anyhow::bail!("could not read the CLIProxyAPI key; check the credential store");
+            }
+            if current != self.blank
+                && !(self.blank == Blank::Unreadable && current == Blank::Keyless)
+            {
                 anyhow::bail!("CLIProxyAPI credentials changed during login; start again");
             }
-            if self.blank == Blank::Keyless {
+            if current == Blank::Keyless {
                 target.auth = KEYLESS_AUTH.into();
             }
         }
@@ -84,7 +105,7 @@ impl ProxyLogin {
             Ok::<_, anyhow::Error>(config.providers.clone())
         })??;
         providers.activate()?;
-        Ok(target)
+        Ok((target, lock))
     }
 
     /// A lost connection is not a refusal: the daemon can still finish a write.
@@ -97,7 +118,6 @@ impl ProxyLogin {
             Some(ErrorCode::KeyRefused) => "the endpoint refused the key",
             Some(ErrorCode::EnvironmentOverride) => "an environment key overrides the saved key",
             Some(ErrorCode::InvalidParams) => "the endpoint is no longer available",
-            Some(ErrorCode::CredentialStoreUnavailable) => "the credential store is unavailable",
             _ => return anyhow::anyhow!("could not confirm the CLIProxyAPI key save; check the endpoint and key before retrying"),
         };
         let restore = repository
