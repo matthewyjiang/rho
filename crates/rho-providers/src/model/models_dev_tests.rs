@@ -1214,7 +1214,7 @@ fn batch_metadata_writes_returns_zero_on_commit_failure() {
         };
 
         let written =
-            write_cached_upstream_model_metadata_batch([("provider-x", "model-1", &meta)]);
+            write_cached_upstream_model_metadata_batch([("provider-x", "model-1", &meta)], None);
         assert_eq!(written, 0, "must report 0 written rows when commit fails");
 
         assert!(
@@ -2197,4 +2197,67 @@ fn pre_toggle_cache_rows_rehydrate_with_control_provenance() {
         );
         assert!(!model_metadata_needs_refresh("opencode-go", "qwen3.7-max"));
     });
+}
+
+// Covers: a reseller or stale lab match must not supply a proxy model's price or name.
+// Owner: models.dev snapshot resolution
+#[test]
+fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
+    use crate::model::display_name::model_display_name;
+    let _lock = crate::provider::custom_provider_registry_test_lock();
+    crate::provider::reset_custom_openai_compatible_providers_for_tests();
+    let profile = crate::provider::CliProxyApi {
+        base_url: &"https://proxy.example/v1".parse().unwrap(),
+        api: crate::provider::OpenAiCompatibleApi::Responses,
+    };
+    let api = json!({
+        "openai": {"models": {"gpt-test": {"name":"Direct", "reasoning":false, "cost":{"input":1.5}}}},
+        "market": {"models": {
+            "gpt-test": {"name":"Resold", "reasoning":false, "cost":{"input":9}},
+            "solo": {"reasoning":false},
+            "team/model": {"name":"Nested", "reasoning":false}
+        }}
+    });
+    let mut canonical = json!({
+        "openai/gpt-test": {"name":"Lab"},
+        "alibaba/qwen-test": {"name":"Qwen", "limit":{"context":262144}}
+    });
+    let cache = tempfile::tempdir().unwrap();
+    with_models_dev_cache_dir(cache.path().to_path_buf(), || {
+        let provider = "cliproxyapi";
+        let _scope = crate::provider::CustomProviderThreadScope::enter(
+            profile.intern_with(std::iter::empty()).unwrap(),
+        );
+        assert_eq!(model_display_name(provider, "gpt-test"), None);
+        hydrate_catalog_with_canonical(&api, &canonical);
+        for id in ["gpt-test", "openai/gpt-test"] {
+            let row = current_model_metadata(provider, id).unwrap();
+            assert_eq!(
+                row.cost_default.unwrap().input_micros_per_m,
+                Some(1_500_000)
+            );
+            assert_eq!(model_display_name(provider, id).as_deref(), Some("Direct"));
+        }
+        let row = current_model_metadata(provider, "qwen-test").unwrap();
+        assert_eq!(
+            (row.effective_context_window, row.cost_default),
+            (Some(262_144), None)
+        );
+        assert_eq!(
+            model_display_name(provider, "market/team/model").as_deref(),
+            Some("Nested")
+        );
+        for id in ["solo", "team/model", "pinned/gpt-test", "GPT-test"] {
+            assert_eq!(cached_model_metadata(provider, id), None, "{id}");
+        }
+        canonical["another/gpt-test"] = json!({"name":"Different"});
+        hydrate_catalog_with_canonical(&api, &canonical);
+        assert_eq!(cached_model_metadata(provider, "gpt-test"), None);
+        assert_eq!(model_display_name(provider, "gpt-test"), None);
+        assert_eq!(
+            model_display_name(provider, "openai/gpt-test").as_deref(),
+            Some("Direct")
+        );
+    });
+    crate::provider::reset_custom_openai_compatible_providers_for_tests();
 }

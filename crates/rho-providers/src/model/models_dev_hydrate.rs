@@ -79,7 +79,7 @@ async fn hydrate_catalog_from_network() -> usize {
         // Keep the rows but leave the snapshot stale; the next ensure refetches.
         return hydrate_catalog_from_api(&api, &canonical);
     }
-    write_snapshot(&api, &canonical)
+    write_snapshot(&api, &canonical, &needed)
 }
 
 /// Hydrates from an `api.json` a caller already downloaded for its own use.
@@ -94,16 +94,22 @@ pub(super) async fn hydrate_from_fetched_api(api: &ModelsDevCatalog) {
     let _guard = catalog_hydrate_lock().lock().await;
     // Recheck under the lock: a model-id host interned while this call waited
     // needs canonical rows, and an API-only snapshot must not claim them.
-    if catalog_snapshot_is_ready() || needed_extra_catalog_docs().full_tree {
+    let needed = needed_extra_catalog_docs();
+    if catalog_snapshot_is_ready() || needed.full_tree {
         return;
     }
-    write_snapshot(api, &ModelsDevCanonicalCatalog::default());
+    write_snapshot(api, &ModelsDevCanonicalCatalog::default(), &needed);
 }
 
 /// Writes one full snapshot and marks it current. Callers hold the hydrate lock.
-fn write_snapshot(api: &ModelsDevCatalog, canonical: &ModelsDevCanonicalCatalog) -> usize {
+fn write_snapshot(
+    api: &ModelsDevCatalog,
+    canonical: &ModelsDevCanonicalCatalog,
+    needed: &ExtraCatalogDocs,
+) -> usize {
     let written = hydrate_catalog_from_api(api, canonical);
-    if written > 0 && mark_catalog_snapshot_current() {
+    // Don't claim coverage for a profile interned while writing the snapshot.
+    if written > 0 && mark_catalog_snapshot_current(needed) {
         CATALOG_READY.store(true, Ordering::Release);
     }
     written
@@ -241,13 +247,17 @@ pub(super) fn hydrate_catalog_from_api(
         entries
             .iter()
             .map(|(provider, model, row)| (provider.as_str(), model.as_str(), row)),
+        (extra.proxy_index || (extra.full_tree && super::cliproxyapi::index_exists()))
+            .then_some(canonical),
     );
     if written > 0 {
         if extra.full_tree {
             // Display names are cached under the host that looks them up, not
             // the shared tree key.
             for host in crate::provider::interned_custom_providers() {
-                if host.catalog_lookup() == CatalogLookupMode::ModelId {
+                if let Some(endpoint) = host.bound_endpoint {
+                    touched_providers.insert(endpoint.cache_key.to_string());
+                } else if host.catalog_lookup() == CatalogLookupMode::ModelId {
                     touched_providers.insert(host.name.to_string());
                 }
             }
@@ -289,15 +299,21 @@ struct ExtraCatalogDocs {
     slugs: HashSet<String>,
     /// Shared tree keyed [`MODEL_ID_CATALOG_CACHE_PROVIDER`].
     full_tree: bool,
+    /// A shared tree from a model-id host alone lacks the canonical ID index.
+    proxy_index: bool,
 }
 
 /// Sentinel stored in `catalog_snapshot.borrowed_slugs` for the shared tree.
 const EXTRA_CATALOG_DOCS_FULL_TREE: &str = "*";
+const EXTRA_CATALOG_DOCS_PROXY_INDEX: &str = "*/cliproxyapi";
 
 fn needed_extra_catalog_docs() -> ExtraCatalogDocs {
     let mut docs = ExtraCatalogDocs::default();
     for descriptor in crate::provider::interned_custom_providers() {
-        if descriptor.catalog_lookup() == CatalogLookupMode::ModelId {
+        if descriptor.bound_endpoint.is_some() {
+            docs.full_tree = true;
+            docs.proxy_index = true;
+        } else if descriptor.catalog_lookup() == CatalogLookupMode::ModelId {
             docs.full_tree = true;
         } else if descriptor.metadata_upstream != descriptor.name {
             docs.slugs.insert(descriptor.metadata_upstream.to_string());
@@ -310,6 +326,9 @@ fn encode_extra_catalog_docs(docs: &ExtraCatalogDocs) -> String {
     let mut items = docs.slugs.iter().cloned().collect::<Vec<_>>();
     if docs.full_tree {
         items.push(EXTRA_CATALOG_DOCS_FULL_TREE.to_string());
+    }
+    if docs.proxy_index {
+        items.push(EXTRA_CATALOG_DOCS_PROXY_INDEX.to_string());
     }
     items.sort_unstable();
     items.join(",")
@@ -324,6 +343,8 @@ fn decode_extra_catalog_docs(raw: &str) -> ExtraCatalogDocs {
     {
         if item == EXTRA_CATALOG_DOCS_FULL_TREE {
             docs.full_tree = true;
+        } else if item == EXTRA_CATALOG_DOCS_PROXY_INDEX {
+            docs.proxy_index = true;
         } else {
             docs.slugs.insert(item.to_string());
         }
@@ -351,7 +372,9 @@ fn extra_catalog_docs_are_hydrated() -> bool {
 }
 
 fn extra_catalog_docs_cover(needed: &ExtraCatalogDocs, stored: &ExtraCatalogDocs) -> bool {
-    needed.slugs.is_subset(&stored.slugs) && (!needed.full_tree || stored.full_tree)
+    needed.slugs.is_subset(&stored.slugs)
+        && (!needed.full_tree || stored.full_tree)
+        && (!needed.proxy_index || stored.proxy_index)
 }
 
 /// Extracts metadata when its reasoning metadata is complete. Providers whose
@@ -424,8 +447,8 @@ fn catalog_snapshot_timestamp_is_fresh(updated_at: i64) -> bool {
     updated_at <= now && now - updated_at <= max_age
 }
 
-pub(super) fn mark_catalog_snapshot_current() -> bool {
-    let extra = encode_extra_catalog_docs(&needed_extra_catalog_docs());
+fn mark_catalog_snapshot_current(needed: &ExtraCatalogDocs) -> bool {
+    let extra = encode_extra_catalog_docs(needed);
     with_models_dev_cache(|connection| {
         connection
             .execute(
@@ -465,6 +488,7 @@ pub(super) fn set_catalog_ready(ready: bool) {
     CATALOG_READY.store(ready, Ordering::Release);
 }
 
-pub(super) fn apply_in_memory_catalog_ready() {
+pub(super) fn mark_test_snapshot_current() {
+    let _ = mark_catalog_snapshot_current(&needed_extra_catalog_docs());
     CATALOG_READY.store(true, Ordering::Release);
 }
