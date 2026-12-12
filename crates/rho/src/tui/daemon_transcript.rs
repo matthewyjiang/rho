@@ -257,15 +257,7 @@ impl App {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
                 DaemonView::ConfigureFinished { refused } => {
-                    if refused
-                        && matches!(
-                            self.daemon_option_requests.front(),
-                            Some(rho_protocol::SessionChange::PersistentReasoning { .. })
-                        )
-                    {
-                        self.stop_pending_prompts();
-                    }
-                    self.finish_daemon_option_request();
+                    self.finish_daemon_option_request(refused);
                 }
                 DaemonView::RewindMoved(checkpoint) => {
                     self.preview_rewind_again(checkpoint, Moved::Conversation);

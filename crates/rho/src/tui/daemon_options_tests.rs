@@ -357,21 +357,24 @@ fn a_switch_login_asked_for_keeps_logins_status_line() {
         };
         app.daemon_option_requests.push_back(change.clone());
         match switch {
-            Switch::Login => app.daemon_login_selected = Some(model),
+            Switch::Login => app.daemon_option_requests.named_by_login(),
             Switch::Model => {}
             Switch::ModelAfterRefusedLogin => {
-                app.daemon_login_selected = Some(model);
-                app.finish_daemon_option_request();
+                app.daemon_option_requests.named_by_login();
+                app.finish_daemon_option_request(/*refused*/ true);
                 app.daemon_option_requests.push_back(change);
             }
             Switch::LoginFinishedFirst => {
-                app.daemon_login_selected = Some(model);
-                app.finish_daemon_option_request();
+                app.daemon_option_requests.named_by_login();
+                app.finish_daemon_option_request(/*refused*/ false);
             }
         }
         app.set_status(LOGIN);
 
         app.show_daemon_options(switched);
+        if !matches!(switch, Switch::LoginFinishedFirst) {
+            app.finish_daemon_option_request(/*refused*/ false);
+        }
 
         app.last_status == LOGIN
     })
@@ -380,60 +383,115 @@ fn a_switch_login_asked_for_keeps_logins_status_line() {
     assert_eq!(kept, vec![true, false, false, true]);
 }
 
-/// When a model switch's request finished, relative to the options report
-/// that follows it.
-#[derive(Clone, Copy, Debug)]
-enum Finished {
-    /// After the report showed the switch, as the event stream orders it.
-    AfterOptions,
-    /// Before any report showed it, as when a reattach's response carries
-    /// the options (#1880).
-    BeforeOptions,
-    /// Refused: the next report is on another model.
-    Refused,
-}
-
-// Covers: a pinned-model switch says where it landed whether its request
-// finished before or after the options showing it arrived, and a refused
-// one says nothing when a later report lands elsewhere (#1880).
-// Owner: tui daemon session options
+// Covers: a switch notice promises `/new` can carry the pick. Neither a
+// pending request nor a lone options event makes that promise (#1880).
+// Owner: TUI daemon option ordering; a PTY cannot order the two routes.
 #[test]
 fn a_switch_says_where_it_landed_whenever_its_request_finished() {
+    use Step::*;
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        AskAgain,
+        AskOther,
+        PermissionUpdate,
+        Applied,
+        Refused,
+        Target,
+        Other,
+    }
+
     const BEFORE: &str = "status before the switch";
-    let announced: Vec<_> = [
-        Finished::AfterOptions,
-        Finished::BeforeOptions,
-        Finished::Refused,
-    ]
-    .into_iter()
-    .map(|finished| {
+    for (steps, announce_at) in [
+        (&[Target, Applied][..], Some(1)),
+        (
+            &[
+                AskOther, AskAgain, Target, Other, Target, Applied, Applied, Applied,
+            ],
+            Some(7),
+        ),
+        (
+            &[
+                AskOther, AskAgain, Applied, Applied, Target, Other, Target, Applied,
+            ],
+            Some(7),
+        ),
+        (
+            &[AskAgain, Target, Other, Applied, Target, Applied],
+            Some(5),
+        ),
+        (
+            &[
+                AskOther, AskAgain, Applied, Applied, Target, Other, Applied, Target,
+            ],
+            Some(7),
+        ),
+        (
+            &[AskAgain, Target, Other, Target, Applied, Applied],
+            Some(5),
+        ),
+        (&[AskOther, Applied, Target, Refused], Some(3)),
+        (
+            &[AskOther, Applied, AskAgain, Target, Refused, Applied],
+            Some(5),
+        ),
+        (
+            &[AskOther, Applied, AskAgain, Target, Refused, Refused],
+            Some(5),
+        ),
+        (
+            &[AskAgain, AskOther, Target, Applied, Applied, Refused],
+            Some(5),
+        ),
+        (&[AskOther, Target, Applied, Refused], Some(3)),
+        (&[AskOther, Applied, Target, Other, Refused], None),
+        (&[AskAgain, Target, Refused, Applied], Some(3)),
+        (&[AskAgain, Applied, Refused, Target], Some(3)),
+        (&[AskAgain, Target, Applied, Applied], Some(3)),
+        (&[AskAgain, Target, Refused, Refused], None),
+        (&[Applied, Target], Some(1)),
+        (&[Applied, PermissionUpdate, Target], Some(2)),
+        (&[Refused, Other], None),
+        (&[Refused, Target], None),
+        (&[Target, Refused], None),
+        (&[Applied, Other, Target], None),
+        (&[Target, Other, Applied, Target], None),
+    ] {
         let mut app = crate::tui::tests::test_app();
         app.show_daemon_options(options_on("openai", "api-key"));
         let asked = options_on("anthropic", "anthropic-api-key");
-        app.daemon_option_requests
-            .push_back(rho_protocol::SessionChange::Model {
-                model: asked.model.current.clone(),
-                auth: None,
-                setup: false,
-            });
-        app.set_status(BEFORE);
-        match finished {
-            Finished::AfterOptions => {
-                app.show_daemon_options(asked);
-                app.finish_daemon_option_request();
+        let change = rho_protocol::SessionChange::Model {
+            model: asked.model.current.clone(),
+            auth: None,
+            setup: false,
+        };
+        app.daemon_option_requests.push_back(change.clone());
+        for (index, step) in steps.iter().enumerate() {
+            app.set_status(BEFORE);
+            match step {
+                AskAgain => app.daemon_option_requests.push_back(change.clone()),
+                AskOther => {
+                    app.daemon_option_requests
+                        .push_back(rho_protocol::SessionChange::Model {
+                            model: options_on("xai", "api-key").model.current,
+                            auth: None,
+                            setup: false,
+                        })
+                }
+                PermissionUpdate => {
+                    let mut options = options_on("openai", "api-key");
+                    options.permission_mode.current = rho_protocol::PermissionMode::Plan;
+                    app.show_daemon_options(options);
+                }
+                Applied => app.finish_daemon_option_request(/*refused*/ false),
+                Refused => app.finish_daemon_option_request(/*refused*/ true),
+                Target => app.show_daemon_options(asked.clone()),
+                Other => app.show_daemon_options(options_on("xai", "api-key")),
             }
-            Finished::BeforeOptions => {
-                app.finish_daemon_option_request();
-                app.show_daemon_options(asked);
-            }
-            Finished::Refused => {
-                app.finish_daemon_option_request();
-                app.show_daemon_options(options_on("xai", "api-key"));
-            }
+            assert_eq!(
+                app.last_status != BEFORE,
+                announce_at == Some(index),
+                "{steps:?} after step {index}"
+            );
         }
-        app.last_status != BEFORE
-    })
-    .collect();
-
-    assert_eq!(announced, vec![true, true, false]);
+    }
 }

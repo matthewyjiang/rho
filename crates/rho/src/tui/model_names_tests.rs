@@ -218,6 +218,7 @@ fn a_daemon_switch_names_the_model_it_landed_on() {
             });
 
         app.show_daemon_options(switched);
+        app.finish_daemon_option_request(/*refused*/ false);
 
         assert_eq!(
             app.last_status,
