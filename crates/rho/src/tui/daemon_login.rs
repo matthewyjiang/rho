@@ -97,12 +97,50 @@ enum PromptSource {
 }
 
 impl App {
+    pub(super) fn is_proxy_profile(&self, provider: &str) -> bool {
+        provider == rho_providers::provider::CliProxyApi::NAME
+            && self
+                .info
+                .services
+                .config_repository
+                .load()
+                .is_ok_and(|config| config.providers.proxy().is_some())
+    }
+
+    pub(super) async fn commit_proxy_login(
+        &mut self,
+        login: crate::app::endpoint_login::ProxyLogin,
+        key: String,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.cancel_limits_command().await;
+        self.cancel_doctor_command().await;
+        let store = self.daemon_session().credential_store_status().await;
+        match store
+            .and_then(|store| login.commit(&self.info.services.config_repository, &key, &store))
+        {
+            Ok((target, _lock)) if key.is_empty() => {
+                self.finish_daemon_login(target, LoginModelLists::Unfetched, terminal)
+                    .await
+            }
+            Ok((target, _lock)) => {
+                self.save_daemon_api_key(target, key, Some(login), terminal)
+                    .await
+            }
+            Err(error) => {
+                self.proxy_login_error(error);
+                Ok(())
+            }
+        }
+    }
+
     /// Has the daemon check and save `key` for `target`, then finishes the
     /// login.
     pub(super) async fn save_daemon_api_key(
         &mut self,
         target: LoginTarget,
         key: String,
+        proxy: Option<crate::app::endpoint_login::ProxyLogin>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.set_status(format!("checking the {} key", target.provider));
@@ -124,6 +162,12 @@ impl App {
                 .await
             }
             Err(error) => {
+                if let Some(login) = proxy {
+                    self.proxy_login_error(
+                        login.key_failure(&self.info.services.config_repository, &error),
+                    );
+                    return Ok(());
+                }
                 self.insert_entry(&Entry::Error(format!(
                     "could not save the {} key: {error:#}",
                     target.provider
@@ -625,7 +669,14 @@ impl App {
         if in_use {
             self.info.services.auth_unavailable = None;
         }
-        let switched_to = if in_use || self.setup_state().signed_in {
+        // Changing the API base invalidates the previous endpoint's auth id.
+        // Keep the model and history, but replace that id even on a signed-in session.
+        let changed_endpoint = !in_use
+            && self.info.runtime.provider == target.provider
+            && self.is_proxy_profile(&target.provider);
+        let switched_to = if changed_endpoint {
+            Some(Some(self.info.runtime.model.clone()))
+        } else if in_use || self.setup_state().signed_in {
             None
         } else {
             Some(catalog::default_model_for_provider(&target.provider))

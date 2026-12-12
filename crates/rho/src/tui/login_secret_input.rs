@@ -1,5 +1,6 @@
 //! Secret API-key collection for interactive provider login.
 
+use crate::app::endpoint_login::ProxyLogin;
 use rho_providers::{model::catalog::LoginTarget, provider::AuthMode};
 
 use super::{
@@ -16,10 +17,19 @@ use super::{
 /// wipe path. Blank on a field offering a sibling's key copies that key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ApiKeySubmission {
+    Proxy {
+        login: Box<ProxyLogin>,
+        key: String,
+    },
     /// Store this key for the target's auth mode.
-    Save { target: LoginTarget, key: String },
+    Save {
+        target: LoginTarget,
+        key: String,
+    },
     /// No new key. Keep a reachable key, or run keyless when none exists.
-    LeaveUnset { target: LoginTarget },
+    LeaveUnset {
+        target: LoginTarget,
+    },
     /// Store the key already saved for `source`, an auth profile sharing keys
     /// with the target.
     Reuse {
@@ -43,17 +53,29 @@ pub(super) enum BlankKey {
 
 #[derive(Clone, Debug)]
 pub(super) struct SecretInput {
-    pub(super) target: LoginTarget,
     pub(super) editor: LineEditor,
-    pub(super) blank: BlankKey,
+    purpose: KeyPurpose,
+}
+
+#[derive(Clone, Debug)]
+enum KeyPurpose {
+    Credential {
+        target: LoginTarget,
+        blank: BlankKey,
+    },
+    Proxy(Box<ProxyLogin>),
 }
 
 impl SecretInput {
+    #[cfg(test)]
     pub(super) fn new(target: LoginTarget) -> Self {
+        Self::with_blank(target, BlankKey::Reject)
+    }
+
+    pub(super) fn proxy(login: ProxyLogin) -> Self {
         Self {
-            target,
             editor: LineEditor::new(""),
-            blank: BlankKey::Reject,
+            purpose: KeyPurpose::Proxy(Box::new(login)),
         }
     }
 
@@ -64,31 +86,40 @@ impl SecretInput {
 
     pub(super) fn with_blank(target: LoginTarget, blank: BlankKey) -> Self {
         Self {
-            blank,
-            ..Self::new(target)
+            editor: LineEditor::new(""),
+            purpose: KeyPurpose::Credential { target, blank },
         }
     }
 
-    /// What the field asks for, shown above it and in the status bar.
     pub(super) fn prompt(&self) -> String {
-        match self.blank {
-            BlankKey::Reject => format!("enter {}", self.target.label),
-            BlankKey::LeaveUnset => "enter API key (optional)".into(),
-            BlankKey::Reuse(source) => format!(
-                "enter {} or leave blank to use your {}",
-                self.target.label, source.login_label
-            ),
+        match &self.purpose {
+            KeyPurpose::Proxy(login) => login.prompt().into(),
+            KeyPurpose::Credential { target, blank } => match blank {
+                BlankKey::Reject => format!("enter {}", target.label),
+                BlankKey::LeaveUnset => "enter API key (optional)".into(),
+                BlankKey::Reuse(source) => format!(
+                    "enter {} or leave blank to use your {}",
+                    target.label, source.login_label
+                ),
+            },
         }
     }
 
-    /// What pressing Enter with the current value means.
     pub(super) fn submission(&self) -> ApiKeySubmission {
         let key = self.editor.value.trim().to_string();
-        let target = self.target.clone();
+        let (target, blank) = match &self.purpose {
+            KeyPurpose::Proxy(login) => {
+                return ApiKeySubmission::Proxy {
+                    login: login.clone(),
+                    key,
+                }
+            }
+            KeyPurpose::Credential { target, blank } => (target.clone(), *blank),
+        };
         if !key.is_empty() {
             return ApiKeySubmission::Save { target, key };
         }
-        match self.blank {
+        match blank {
             BlankKey::Reject => ApiKeySubmission::Rejected,
             BlankKey::LeaveUnset => ApiKeySubmission::LeaveUnset { target },
             BlankKey::Reuse(source) => ApiKeySubmission::Reuse { target, source },

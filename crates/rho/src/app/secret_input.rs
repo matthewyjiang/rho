@@ -9,6 +9,15 @@ use crate::tui::InlinePromptInput;
 
 /// Reads `label` hidden from the terminal; refuses without one.
 pub(super) async fn read(label: &str) -> anyhow::Result<String> {
+    let secret = read_optional(label).await?;
+    if secret.is_empty() {
+        anyhow::bail!("{label} cannot be empty");
+    }
+    Ok(secret)
+}
+
+/// A blank answer is distinct from cancellation for an optional key.
+pub(super) async fn read_optional(label: &str) -> anyhow::Result<String> {
     if !crate::stdio::stdin_is_terminal() || !io::stderr().is_terminal() {
         anyhow::bail!("entering {label} requires an interactive terminal");
     }
@@ -59,11 +68,7 @@ async fn read_hidden(label: &str) -> anyhow::Result<String> {
                     anyhow::bail!("cancelled");
                 }
                 KeyCode::Enter => {
-                    let secret = secret.trim();
-                    if secret.is_empty() {
-                        anyhow::bail!("{label} cannot be empty");
-                    }
-                    return Ok(secret.to_owned());
+                    return Ok(secret.trim().to_owned());
                 }
                 KeyCode::Backspace => {
                     secret.pop();

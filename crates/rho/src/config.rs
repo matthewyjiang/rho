@@ -153,7 +153,7 @@ pub use web_search::{
 mod load;
 pub(crate) use load::resolve as resolve_document;
 
-pub(crate) use provider_config::ProviderConfigs;
+pub(crate) use provider_config::{ProviderConfigs, ProxySetup};
 
 /// Keep in lockstep with [`rho_tools::DEFAULT_MAX_OUTPUT_BYTES`].
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;

@@ -9,7 +9,11 @@
 
 use rho_providers::{model::catalog, provider, provider::OpenAiCompatibleApi};
 
-use super::{login::SecretInput, text_input::TextInput, App, ComposerMode, Entry, PickerItem};
+use super::{
+    login::SecretInput, text_input::TextInput, App, ComposerMode, Entry, InlineChoice,
+    InlineChoiceModal, InlineChoiceOption, InlineChoicePending, PickerItem,
+};
+use crate::{app::endpoint_login::ProxyLogin, config::ProxySetup};
 
 /// Picker value for a new Chat Completions host.
 ///
@@ -32,21 +36,26 @@ const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8000/v1";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CustomHostStep {
     /// Provider name, carrying the wire API chosen in the login picker.
-    Name { api: OpenAiCompatibleApi },
+    Name {
+        api: OpenAiCompatibleApi,
+    },
     /// Base URL for a new custom host, carrying the same wire API.
     CustomUrl {
         name: String,
         api: OpenAiCompatibleApi,
     },
     /// Base URL for a built-in that only persists an endpoint.
-    BuiltinUrl { name: String },
+    BuiltinUrl {
+        name: String,
+    },
+    ProxyUrl(Box<ProxySetup>),
 }
 
 impl CustomHostStep {
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Name { .. } => "provider name",
-            Self::CustomUrl { .. } | Self::BuiltinUrl { .. } => "base URL",
+            Self::CustomUrl { .. } | Self::BuiltinUrl { .. } | Self::ProxyUrl(_) => "base URL",
         }
     }
 }
@@ -81,6 +90,78 @@ pub(super) fn login_group_items() -> [PickerItem; 2] {
 }
 
 impl App {
+    pub(super) fn start_proxy_login(&mut self) -> bool {
+        match self
+            .info
+            .services
+            .config_repository
+            .load()
+            .and_then(|config| ProxySetup::start(&config.providers))
+        {
+            Ok(None) => return false,
+            Ok(Some(setup)) => {
+                let value = setup.base().to_owned();
+                self.edit_custom_host_step(
+                    CustomHostStep::ProxyUrl(Box::new(setup)),
+                    value,
+                    "enter the CLIProxyAPI base URL",
+                );
+            }
+            Err(err) => self.proxy_login_error(err),
+        }
+        true
+    }
+
+    fn choose_proxy_api(
+        &mut self,
+        mut setup: Box<ProxySetup>,
+        value: String,
+    ) -> anyhow::Result<()> {
+        if let Err(err) = setup.set_base(&value) {
+            return self.retry_custom_host_step(CustomHostStep::ProxyUrl(setup), value, err);
+        }
+        let mut choice = InlineChoice::new(
+            "Select CLIProxyAPI request format",
+            setup.base(),
+            vec![
+                InlineChoiceOption::available("responses", '1', "Responses", ""),
+                InlineChoiceOption::available("chat-completions", '2', "Chat Completions", ""),
+            ],
+        )?;
+        if setup.api() == OpenAiCompatibleApi::ChatCompletions {
+            choice.focus_option(1);
+        }
+        self.input_ui
+            .set_composer(ComposerMode::InlineChoice(InlineChoiceModal {
+                choice,
+                pending: InlineChoicePending::ProxyApi(setup),
+                parent_picker: None,
+            }));
+        Ok(())
+    }
+
+    pub(super) fn select_proxy_api(&mut self, mut setup: ProxySetup, value: &str) {
+        let prepared = setup
+            .set_api(value)
+            .and_then(|()| ProxyLogin::prepare(&self.info.services.config_repository, setup));
+        match prepared {
+            Ok(login) => {
+                self.set_status(login.prompt());
+                self.input_ui
+                    .set_composer(ComposerMode::SecretInput(SecretInput::proxy(login)));
+            }
+            Err(err) => self.proxy_login_error(err),
+        }
+    }
+
+    pub(super) fn proxy_login_error(&mut self, error: anyhow::Error) {
+        self.restore_after_cancelled_login();
+        self.insert_entry(&Entry::Error(format!(
+            "could not configure CLIProxyAPI: {error}"
+        )));
+        self.set_status("login failed");
+    }
+
     pub(super) fn start_custom_provider_onboarding(&mut self, api: OpenAiCompatibleApi) {
         self.edit_custom_host_step(
             CustomHostStep::Name { api },
@@ -129,6 +210,7 @@ impl App {
         value: String,
     ) -> anyhow::Result<()> {
         match step {
+            CustomHostStep::ProxyUrl(setup) => self.choose_proxy_api(setup, value),
             CustomHostStep::Name { api } => self.submit_custom_provider_name(api, value),
             CustomHostStep::CustomUrl { name, api } => {
                 self.submit_custom_provider_url(name, api, value)
