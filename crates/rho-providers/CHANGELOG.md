@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.15.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.14.0...rho-providers-v3.15.0) (2026-12-12)
+
+
+### Features
+
+* **providers:** add an opt-in CLIProxyAPI profile ([#2539](https://github.com/matthewyjiang/rho/issues/2539)) ([9aa592b](https://github.com/matthewyjiang/rho/commit/9aa592beb8bc5786ca8d604c40b81f5565646216))
+* **providers:** resolve CLIProxyAPI model metadata automatically ([#2540](https://github.com/matthewyjiang/rho/issues/2540)) ([419d4bb](https://github.com/matthewyjiang/rho/commit/419d4bb7aeb45899c170824dec6c9511bbea2b7a))
+
+
+### Bug Fixes
+
+* **tui:** let Esc cancel provider login before the first prompt ([#2535](https://github.com/matthewyjiang/rho/issues/2535)) ([30044e5](https://github.com/matthewyjiang/rho/commit/30044e52ab82f8dc8e1f49fafd7124b2f12e30f8))
+
 ## [3.14.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.13.0...rho-providers-v3.14.0) (2026-12-12)
 
 
