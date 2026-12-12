@@ -97,12 +97,37 @@ enum PromptSource {
 }
 
 impl App {
+    pub(super) async fn commit_proxy_login(
+        &mut self,
+        login: crate::app::endpoint_login::ProxyLogin,
+        key: String,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.cancel_limits_command().await;
+        self.cancel_doctor_command().await;
+        match login.commit(&self.info.services.config_repository, &key) {
+            Ok(target) if key.is_empty() => {
+                self.finish_daemon_login(target, LoginModelLists::Unfetched, terminal)
+                    .await
+            }
+            Ok(target) => {
+                self.save_daemon_api_key(target, key, Some(login), terminal)
+                    .await
+            }
+            Err(error) => {
+                self.proxy_login_error(error);
+                Ok(())
+            }
+        }
+    }
+
     /// Has the daemon check and save `key` for `target`, then finishes the
     /// login.
     pub(super) async fn save_daemon_api_key(
         &mut self,
         target: LoginTarget,
         key: String,
+        proxy: Option<crate::app::endpoint_login::ProxyLogin>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.set_status(format!("checking the {} key", target.provider));
@@ -124,6 +149,12 @@ impl App {
                 .await
             }
             Err(error) => {
+                if let Some(login) = proxy {
+                    self.proxy_login_error(
+                        login.key_failure(&self.info.services.config_repository, &error),
+                    );
+                    return Ok(());
+                }
                 self.insert_entry(&Entry::Error(format!(
                     "could not save the {} key: {error:#}",
                     target.provider

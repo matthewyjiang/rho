@@ -8,7 +8,11 @@ This is not the first-party [OpenAI](/providers/openai) provider. First-party Op
 
 ## CLIProxyAPI
 
-To use CLIProxyAPI at `http://127.0.0.1:8317/v1` with Responses, add this table to `~/.rho/config.toml` and restart Rho:
+Select **CLIProxyAPI** on first launch or from `/login`, or run `rho login cliproxyapi` in a terminal. Confirm the API base, choose **Responses** or **Chat Completions**, then enter an optional **inference** key. Rho hides your input. At a new endpoint, leave the key blank for keyless access. If you already have a key for that endpoint, leave it blank to keep it or type a replacement. An environment key takes precedence; unset it before saving a replacement.
+
+Run `/login cliproxyapi` to edit the endpoint or change the key. Cancel before confirming to leave your setup unchanged. `/logout cliproxyapi` deletes the current endpoint's stored key, not its configuration. To stop discovery, remove the table from config and restart Rho.
+
+To configure CLIProxyAPI by hand at `http://127.0.0.1:8317/v1` with Responses, add this table to `~/.rho/config.toml` and restart Rho:
 
 ```toml
 [providers.cliproxyapi]
@@ -24,7 +28,7 @@ api = "chat-completions"
 
 Use the complete HTTP or HTTPS API base, including any path prefix. Rho appends `/models` for discovery and `/responses` (default, `api = "responses"`) or `/chat/completions` for turns. Use the final URL, not a redirect. Select an advertised ID as-is, for example `/model cliproxyapi/team/pinned/alias`. Use `/refresh-models` to fetch the list again.
 
-No key is required by Rho. If your proxy requires one, use `/login cliproxyapi` after configuring it and enter the **inference** key, not a management key. Do not put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
+Never enter a management key or put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
 
 Already using `[providers.custom.cliproxyapi]`? Keep that table for your existing settings, credentials, environment override and Chat Completions default. The two tables cannot coexist. The new profile does not inherit the custom key or `RHO_CLIPROXYAPI_API_KEY`.
 

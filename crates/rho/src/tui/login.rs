@@ -25,6 +25,10 @@ fn resolve_blank_optional_key(mut target: LoginTarget, has_reachable_key: bool) 
 
 #[derive(Clone, Debug)]
 pub(super) enum StoreChoiceNext {
+    Proxy {
+        login: Box<crate::app::endpoint_login::ProxyLogin>,
+        key: String,
+    },
     /// Continue login for a normal Rho provider after the store is chosen.
     Provider(String),
     /// Persist an already-collected API key after the store is chosen.
@@ -260,6 +264,9 @@ impl App {
         }
 
         match next {
+            StoreChoiceNext::Proxy { login, key } => {
+                self.commit_proxy_login(*login, key, terminal).await
+            }
             StoreChoiceNext::Provider(provider) => {
                 self.start_login_for_provider(&provider, terminal).await
             }
@@ -303,6 +310,9 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         let provider = provider.trim();
+        if provider.eq_ignore_ascii_case(provider::CliProxyApi::NAME) && self.start_proxy_login() {
+            return Ok(());
+        }
         // A fully keyless provider has no login target or group, so it would
         // otherwise fall through to the unsupported-provider error below.
         // `AuthenticationMethod::None` reports the same thing for targets that
@@ -443,6 +453,17 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         match submission {
+            ApiKeySubmission::Proxy { login, key } => {
+                if !key.is_empty()
+                    && self.begin_store_choice_if_needed(StoreChoiceNext::Proxy {
+                        login: login.clone(),
+                        key: key.clone(),
+                    })
+                {
+                    return Ok(());
+                }
+                self.commit_proxy_login(*login, key, terminal).await
+            }
             ApiKeySubmission::Rejected => {
                 self.insert_entry(&Entry::Error("API key cannot be empty".into()));
                 self.set_status("login failed");
@@ -506,7 +527,8 @@ impl App {
     ) -> anyhow::Result<()> {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
-        self.save_daemon_api_key(target, key, terminal).await
+        self.save_daemon_api_key(target, key, /*proxy*/ None, terminal)
+            .await
     }
 
     /// Finishes a login to a host that serves decision models only, and

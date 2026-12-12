@@ -731,31 +731,97 @@ pub(super) struct PartialProviderConfigs {
     pub(super) custom: Option<BTreeMap<String, PartialEndpointConfig>>,
 }
 
+/// An endpoint edit, held privately through the URL, API and key prompts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProxySetup {
+    previous: Option<ProviderEndpointConfig>,
+    proposed: ProviderEndpointConfig,
+}
+
+impl ProxySetup {
+    /// A custom host with this name retains its ordinary login, even in the picker.
+    pub(crate) fn start(providers: &ProviderConfigs) -> anyhow::Result<Option<Self>> {
+        if providers.custom.contains_key(CliProxyApi::NAME) {
+            return Ok(None);
+        }
+        let previous = providers.cliproxyapi.clone();
+        let proposed = match &previous {
+            Some(profile) => profile.clone(),
+            None => ProxyConfig::default().resolve()?,
+        };
+        Ok(Some(Self { previous, proposed }))
+    }
+
+    pub(crate) fn base(&self) -> &str {
+        self.proposed.base_url.as_str()
+    }
+
+    pub(crate) fn api(&self) -> OpenAiCompatibleApi {
+        self.proposed.api
+    }
+
+    pub(crate) fn set_base(&mut self, value: &str) -> anyhow::Result<()> {
+        self.proposed.base_url = parse_provider_base_url(PROXY_BASE, value.trim())?;
+        Ok(())
+    }
+
+    pub(crate) fn set_api(&mut self, value: &str) -> anyhow::Result<()> {
+        self.proposed.api = proxy_api(value)?;
+        Ok(())
+    }
+
+    pub(crate) fn apply(&self, providers: &mut ProviderConfigs) -> anyhow::Result<()> {
+        Self::replace(providers, self.previous.as_ref(), Some(&self.proposed))
+    }
+
+    pub(crate) fn restore(&self, providers: &mut ProviderConfigs) -> anyhow::Result<()> {
+        Self::replace(providers, Some(&self.proposed), self.previous.as_ref())
+    }
+
+    fn replace(
+        providers: &mut ProviderConfigs,
+        expected: Option<&ProviderEndpointConfig>,
+        replacement: Option<&ProviderEndpointConfig>,
+    ) -> anyhow::Result<()> {
+        if providers.custom.contains_key(CliProxyApi::NAME)
+            || providers.cliproxyapi.as_ref() != expected
+        {
+            anyhow::bail!("CLIProxyAPI changed during login; check config and start again");
+        }
+        providers.cliproxyapi = replacement.cloned();
+        Ok(())
+    }
+}
+
+const PROXY_BASE: &str = "providers.cliproxyapi.base_url";
+
 const CONFLICT: &str =
     "providers.cliproxyapi and providers.custom.cliproxyapi cannot both be configured";
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProxyConfig {
     base_url: Option<String>,
     api: Option<String>,
 }
 
+fn proxy_api(value: &str) -> anyhow::Result<OpenAiCompatibleApi> {
+    match value {
+        "responses" => Ok(OpenAiCompatibleApi::Responses),
+        "chat-completions" => Ok(OpenAiCompatibleApi::ChatCompletions),
+        _ => anyhow::bail!("providers.cliproxyapi.api must be responses or chat-completions"),
+    }
+}
+
 impl ProxyConfig {
     fn resolve(self) -> anyhow::Result<ProviderEndpointConfig> {
         let base_url = parse_provider_base_url(
-            "providers.cliproxyapi.base_url",
+            PROXY_BASE,
             self.base_url
                 .as_deref()
                 .unwrap_or("http://127.0.0.1:8317/v1"),
         )?;
-        let api = match self.api.as_deref() {
-            None | Some("responses") => OpenAiCompatibleApi::Responses,
-            Some("chat-completions") => OpenAiCompatibleApi::ChatCompletions,
-            Some(_) => {
-                anyhow::bail!("providers.cliproxyapi.api must be responses or chat-completions")
-            }
-        };
+        let api = proxy_api(self.api.as_deref().unwrap_or("responses"))?;
         Ok(ProviderEndpointConfig {
             base_url,
             api,

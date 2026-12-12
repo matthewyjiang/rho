@@ -1,5 +1,23 @@
 use super::*;
 
+// Covers: neither a late key answer nor rollback after refusal may replace another edit.
+// Owner: provider profile persistence.
+#[test]
+fn cliproxyapi_edits_require_the_expected_profile() -> anyhow::Result<()> {
+    let mut providers = ProviderConfigs::default();
+    let mut first = ProxySetup::start(&providers)?.unwrap();
+    first.set_base("https://host.example/first/v1")?;
+    first.apply(&mut providers)?;
+    let mut second = ProxySetup::start(&providers)?.unwrap();
+    second.set_base("https://host.example/second/v1")?;
+    second.apply(&mut providers)?;
+    let current = providers.clone();
+    assert!(first.restore(&mut providers).is_err());
+    assert!(first.apply(&mut providers).is_err());
+    pretty_assertions::assert_eq!(providers, current);
+    Ok(())
+}
+
 #[test]
 fn config_normalizes_provider_profiles_for_top_level_and_internal_models() {
     let dir = tempfile::tempdir().unwrap();
