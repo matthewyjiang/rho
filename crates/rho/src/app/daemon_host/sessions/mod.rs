@@ -794,6 +794,7 @@ impl Sessions {
     /// What a session the daemon runs serves its tools from.
     fn run_services(&self) -> open::RunServices<'_> {
         open::RunServices {
+            rho_home: &self.rho_home,
             pull_requests: &self.pull_requests,
             browsers: self.browsers.as_ref(),
         }

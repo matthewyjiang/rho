@@ -65,6 +65,15 @@ pub(crate) fn state_dir(rho_home: &Path) -> PathBuf {
 }
 
 impl DaemonPaths {
+    /// A nested rho uses the serving daemon's runtime root without changing
+    /// XDG_RUNTIME_DIR for the rest of the command. Empty selects the home
+    /// fallback even when the prompting client has a runtime directory.
+    pub(crate) const RUNTIME_ENV: &str = "RHO_DAEMON_RUNTIME_DIR";
+
+    pub(crate) fn runtime_root(env: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+        env(Self::RUNTIME_ENV).or_else(|| env("XDG_RUNTIME_DIR"))
+    }
+
     /// Lays out the daemon files for `rho_home`, the home's canonical path
     /// from [`real_home`]. `env` looks up the variables that place the
     /// endpoint; tests inject it instead of reading process env.
@@ -72,7 +81,7 @@ impl DaemonPaths {
         rho_home: &Path,
         env: impl Fn(&str) -> Option<OsString>,
     ) -> Result<Self, DaemonPathError> {
-        let xdg_runtime_dir = env("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let xdg_runtime_dir = Self::runtime_root(env).map(PathBuf::from);
         let endpoint = DaemonEndpoint::locate(rho_home, xdg_runtime_dir.as_deref())?;
         let state_dir = state_dir(rho_home);
         Ok(Self {
