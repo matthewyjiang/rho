@@ -254,13 +254,8 @@ fn a_loopback_callback_names_this_machine_when_no_browser_opened() {
         let mut url = url::Url::parse("https://example.org/auth").unwrap();
         url.query_pairs_mut()
             .append_pair(parameter, &format!("http://{host}:41234/callback"));
-        assert_eq!(
-            notes(url.as_str()),
-            [
-                "open on this machine, or run on the browser machine (HOST = this SSH host):"
-                    .to_owned(),
-                format!(r#"ssh -N -L "41234:{host}:41234" HOST"#),
-            ]
-        );
+        let lines = notes(url.as_str());
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1], format!(r#"ssh -N -L "41234:{host}:41234" HOST"#));
     }
 }

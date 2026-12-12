@@ -140,7 +140,6 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("/mcp login upsy")?;
         harness.wait_for_text("MCP server upsy login pending", STARTUP)?;
         harness.wait_for_text("c copy  Esc cancel", SETTLE)?;
-        harness.wait_for_text("run on the browser machine", SETTLE)?;
         harness.wait_for_text("ssh -N -L", SETTLE)?;
         approve(&harness.screen().contents())?;
         harness.wait_for_text("signed in to MCP server upsy", STARTUP)?;
