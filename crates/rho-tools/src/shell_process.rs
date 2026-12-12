@@ -32,12 +32,18 @@ pub const PARENT_PATH_VAR: &str = "RHO_PARENT_PATH";
 /// sees the parent `PATH` at all. When the variable is unset the script leaves
 /// `PATH` untouched. The prefix stays on the first line so bash error line numbers
 /// still match the caller's command.
+///
+/// For daemon session commands, `RHO_PARENT_HOME` and `RHO_PARENT_RUNTIME_DIR`
+/// together restore the serving daemon's routing after login initialization.
+/// The wrapper consumes both before the caller's command runs.
 pub fn login_shell_script(command: &str) -> String {
     // Session commands also carry the serving daemon's paths past login
     // files that set their own RHO_HOME. Keep path values out of argv.
     let restore_daemon = concat!(
         r#"if [[ -n "${RHO_PARENT_HOME-}" && -n "${RHO_PARENT_RUNTIME_DIR+x}" ]]; then "#,
-        r#"export RHO_HOME="$RHO_PARENT_HOME" RHO_DAEMON_RUNTIME_DIR="$RHO_PARENT_RUNTIME_DIR" || exit 1; "#,
+        r#"[[ "${RHO_HOME-}" == "$RHO_PARENT_HOME" ]] || RHO_HOME="$RHO_PARENT_HOME" || exit 1; "#,
+        r#"[[ "${RHO_DAEMON_RUNTIME_DIR+x}" && "${RHO_DAEMON_RUNTIME_DIR-}" == "$RHO_PARENT_RUNTIME_DIR" ]] || RHO_DAEMON_RUNTIME_DIR="$RHO_PARENT_RUNTIME_DIR" || exit 1; "#,
+        "export RHO_HOME RHO_DAEMON_RUNTIME_DIR; ",
         "unset RHO_PARENT_HOME RHO_PARENT_RUNTIME_DIR; fi;",
     );
     format!("export PATH=\"${{{PARENT_PATH_VAR}:+${PARENT_PATH_VAR}:}}$PATH\"; {restore_daemon} {command}")
