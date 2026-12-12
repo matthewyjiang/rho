@@ -40,6 +40,16 @@ pub(super) async fn start(auth: &str) -> Option<Result<StartedLogin, Authenticat
 }
 
 async fn serve() -> Result<StartedLogin, AuthenticationError> {
+    // A test can hold the first step until it sends a byte. Cancellation
+    // before the prompt drops the connection instead.
+    if let Ok(port) = std::env::var("RHO_AUTOMATION_TEST_LOGIN_GATE_PORT") {
+        use tokio::{io::AsyncReadExt, net::TcpStream};
+        let port = port.parse::<u16>().map_err(flow_error)?;
+        let mut gate = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(flow_error)?;
+        gate.read_u8().await.map_err(flow_error)?;
+    }
     let listener = loopback::bind_ipv4(0).await.map_err(flow_error)?;
     let url = loopback::callback_url(&listener, "/approve").map_err(flow_error)?;
     Ok(StartedLogin {
