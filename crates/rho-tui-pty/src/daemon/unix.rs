@@ -43,24 +43,72 @@ pub(super) fn kill(pid: u32) {
 /// It does not block: the daemon releases its lock when its run returns,
 /// and the async runtime then shuts down before the process exits, which
 /// a stuck blocking task could hold up for good.
-pub(super) fn reap(pid: u32) {
+pub(super) fn reap(pid: u32, #[cfg(target_os = "macos")] mut trace: super::observe::Trace) {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+    use std::time::Instant;
+
     let Some(pid) = pid_of(pid) else {
         return;
     };
-    // SAFETY: a null status pointer is allowed, and WNOHANG never blocks.
-    // `waitpid` is 0 while our child runs, its pid once reaped, and -1
-    // (ECHILD) for a process that is not our child.
-    let finished = || unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) != 0 };
-    if poll_until(DAEMON_TEARDOWN_TIMEOUT, finished) {
-        return;
+    let released = Instant::now();
+    let mut status = 0;
+    let mut waited = 0;
+    let mut polls = 0_u32;
+    let mut last = released.elapsed();
+    let mut longest = last;
+    let mut returned = last;
+    let finished = || {
+        polls += 1;
+        #[cfg(target_os = "macos")]
+        if polls.is_power_of_two() {
+            trace.sample(pid as u32, "before wait");
+        }
+        last = released.elapsed();
+        longest = longest.max(last - returned);
+        // SAFETY: status is writable and WNOHANG never blocks.
+        waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        returned = released.elapsed();
+        waited != 0
+    };
+    let complete = poll_until(DAEMON_TEARDOWN_TIMEOUT, finished);
+    let decided = released.elapsed();
+    let wait_error = (waited < 0).then(std::io::Error::last_os_error);
+    #[cfg(target_os = "macos")]
+    trace.sample(
+        pid as u32,
+        if complete {
+            "complete"
+        } else {
+            "before SIGKILL"
+        },
+    );
+    let kill = if complete {
+        None
+    } else {
+        // SAFETY: positive child pid and writable status as above.
+        let result = unsafe { libc::kill(pid, libc::SIGKILL) };
+        let error = (result < 0).then(std::io::Error::last_os_error);
+        // SAFETY: wait on this specific child with a valid status pointer.
+        waited = unsafe { libc::waitpid(pid, &mut status, 0) };
+        let reap_error = (waited < 0).then(std::io::Error::last_os_error);
+        Some((result, error, reap_error))
+    };
+    let reaped = released.elapsed();
+    #[cfg(target_os = "macos")]
+    {
+        trace.sample(pid as u32, "after wait");
+        trace.report();
     }
-    // SAFETY: as for `kill`; this blocking `waitpid` returns once SIGKILL
-    // ends our child.
-    unsafe {
-        libc::kill(pid, libc::SIGKILL);
-        libc::waitpid(pid, std::ptr::null_mut(), 0);
+    let outcome = (waited == pid).then(|| ExitStatus::from_raw(status));
+    eprintln!("pid={pid} since lock free: polls={polls} longest_gap={longest:?} last_wait={last:?}..{returned:?} decided={decided:?} wait_error={wait_error:?} kill={kill:?} final_wait={waited} status={outcome:?} at={reaped:?}");
+    if !complete {
+        fail_teardown(&format!(
+            "rho daemon (pid {pid}) released its lock but had not exited DAEMON_TEARDOWN_TIMEOUT ({DAEMON_TEARDOWN_TIMEOUT:?}) later"
+        ));
     }
-    fail_teardown(&format!(
-        "rho daemon (pid {pid}) released its lock but had not exited DAEMON_TEARDOWN_TIMEOUT ({DAEMON_TEARDOWN_TIMEOUT:?}) later"
-    ));
 }
+
+#[cfg(test)]
+#[path = "unix_tests.rs"]
+mod tests;

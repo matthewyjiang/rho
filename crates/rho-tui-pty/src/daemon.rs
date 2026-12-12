@@ -25,6 +25,9 @@ use std::{
 
 use crate::env::IsolatedHome;
 
+#[cfg(target_os = "macos")]
+#[path = "daemon/observe.rs"]
+mod observe;
 #[cfg(unix)]
 #[path = "daemon/unix.rs"]
 mod platform;
@@ -108,6 +111,8 @@ enum Holder {
 pub(crate) fn stop(home: &IsolatedHome) {
     let lock = home.rho_home().join("daemon/daemon.lock");
     let released = || !lock_held(&lock);
+    #[cfg(target_os = "macos")]
+    let mut trace = None;
     let mut last_recorded = None;
     let holder = poll(DAEMON_RECORD_TIMEOUT, || {
         if released() {
@@ -116,6 +121,10 @@ pub(crate) fn stop(home: &IsolatedHome) {
         // A `pid: 0` record would signal this test's own process group.
         let pid = home.daemon_pid().filter(|&pid| pid > 0)?;
         last_recorded = Some(pid);
+        #[cfg(target_os = "macos")]
+        {
+            trace = Some(observe::Trace::new(pid));
+        }
         // Refused while the lock is held, the record is one a killed daemon
         // left, which the daemon holding the lock replaces once it binds:
         // read it again.
@@ -144,7 +153,11 @@ pub(crate) fn stop(home: &IsolatedHome) {
             return;
         }
     }
-    platform::reap(pid);
+    platform::reap(
+        pid,
+        #[cfg(target_os = "macos")]
+        trace.expect("the daemon was asked to stop"),
+    );
 }
 
 /// Whether a daemon holds `lock`, probed as rho's own `is_held` does: with
