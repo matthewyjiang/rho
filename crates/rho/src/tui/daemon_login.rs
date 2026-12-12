@@ -105,7 +105,10 @@ impl App {
     ) -> anyhow::Result<()> {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
-        match login.commit(&self.info.services.config_repository, &key) {
+        let store = self.daemon_session().credential_store_kind().await;
+        match store
+            .and_then(|store| login.commit(&self.info.services.config_repository, &key, store))
+        {
             Ok((target, _lock)) if key.is_empty() => {
                 self.finish_daemon_login(target, LoginModelLists::Unfetched, terminal)
                     .await

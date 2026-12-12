@@ -39,7 +39,10 @@ pub(in crate::app::login) async fn configure_proxy(
     if needs_store {
         super::ensure_store(client).await?;
     }
-    let (target, _lock) = login.commit(repository, &key)?;
+    let status = client
+        .request::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
+        .await?;
+    let (target, _lock) = login.commit(repository, &key, status.credential_store.store)?;
     let environment = ClientEnvironment::of_this_process();
     let refreshed = if key.is_empty() {
         client
