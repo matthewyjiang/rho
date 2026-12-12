@@ -402,6 +402,7 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
     for (steps, announce_at) in [
         (&[Target, Applied][..], Some(1)),
         (&[AskAgain, Target, Refused, Applied], Some(3)),
+        (&[AskAgain, Applied, Refused, Target], Some(3)),
         (&[AskAgain, Target, Applied, Applied], Some(2)),
         (&[AskAgain, Target, Refused, Refused], None),
         (&[Applied, Target], Some(1)),

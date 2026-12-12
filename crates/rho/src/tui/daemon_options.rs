@@ -276,10 +276,10 @@ impl App {
             self.stop_pending_prompts();
         }
         if let SessionChange::Model { model, .. } = change {
-            self.daemon_option_requests.confirmed = None;
             if refused {
                 return;
             }
+            self.daemon_option_requests.confirmed = None;
             self.daemon_option_requests
                 .mark_switch(&model, SwitchNotice::AwaitingOptions);
             let shown = self
