@@ -14,8 +14,11 @@ import { site } from '../../site'
 import { base, currentNavItem, siteHref } from '../config'
 
 const route = Astro.locals.starlightRoute
-const isLanding = route.entry.data.template === 'splash'
-const current = isLanding ? site.nav.find((item) => item.href === '') : currentNavItem(site.nav, route.id)
+// Starlight also renders the 404 page with the splash template.
+const isLanding = Astro.url.pathname.replace(/\/?$/, '/') === base
+const current = isLanding
+  ? site.nav.find((item) => item.href === '')
+  : route.entry.data.template === 'splash' ? undefined : currentNavItem(site.nav, route.id)
 // Same rule as Starlight 0.43's components/Header.astro (Pagefind on, or a
 // site-provided Search); recheck on Starlight upgrades.
 const shouldRenderSearch =
