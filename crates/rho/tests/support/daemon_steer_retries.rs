@@ -15,7 +15,9 @@ use serde_json::json;
 
 use super::{
     devices::{connect_over_bridge, serve_bridge},
-    sessions::{is_state, settled_job, Follower, Sandbox, UNLOAD_SOON},
+    sessions::{
+        answer, blue, first_request, is_state, settled_job, Follower, Sandbox, UNLOAD_SOON,
+    },
 };
 
 /// A bash call that runs until a file `go` appears in the workspace, so the
@@ -199,4 +201,59 @@ async fn a_known_steer_key_never_lets_a_linked_machine_past_its_folders() {
         "daemon log:\n{}",
         there.isolated.daemon_log()
     );
+}
+
+// Covers: a steer delayed past the start of another turn must not reach it,
+// while a retry of one the first turn took still answers with its receipt.
+// Owner: daemon steer staging (sessions/steer.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delayed_steer_cannot_reach_the_next_turn() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let mut previous = None;
+    for key in ["first", "second"] {
+        let ask = json!({"id": key, "name": "questionnaire", "arguments": {
+            "questions": [{"id": "color", "question": "Which color?", "choices": ["Red", "Blue"]}]
+        }});
+        let turn = sandbox
+            .prompt_keyed(&client, &session, &ask.to_string(), None)
+            .await
+            .unwrap();
+        live.read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
+            .await;
+        let request = first_request(&live.events).id;
+        if let Some((query, receipt)) = previous {
+            let retry = client.request::<SessionSteerQueried>(&query).await.unwrap();
+            assert_eq!(retry, receipt);
+            let delayed = query.with_idempotency_key(IdempotencyKey::new(key));
+            let stale = client
+                .request::<SessionSteerQueried>(&delayed)
+                .await
+                .unwrap_err();
+            assert_eq!(stale.error_code(), Some(ErrorCode::NotSteerable));
+        }
+        let query = SessionSteerQuery::from(SessionSteerParams {
+            session: session.clone(),
+            text: "use tabs".to_owned(),
+        })
+        .with_expected_turn(turn)
+        .with_idempotency_key(IdempotencyKey::new(key));
+        let receipt = client.request::<SessionSteerQueried>(&query).await.unwrap();
+        let expected = vec![receipt.id.clone()];
+        previous = Some((query, receipt));
+        answer(&client, &session, request, blue()).await.unwrap();
+        live.read_until(is_state(JobState::Completed)).await;
+        let seen: Vec<_> = live
+            .events
+            .drain(..)
+            .filter_map(|(_, event)| match event {
+                SessionEvent::UserMessage { steer, .. } => steer,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen, expected);
+    }
+    live.leave().await;
 }

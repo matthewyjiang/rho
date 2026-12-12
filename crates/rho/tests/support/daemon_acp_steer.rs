@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionSteerQueried, SessionUnsteer},
     ContentBlock, ErrorCode, SessionCapability, SessionEvent, SessionId, SessionSteerParams,
-    SessionSteerQuery, SessionUnsteerParams, SteerId,
+    SessionSteerQuery, SessionUnsteerParams, SteerId, TurnId,
 };
 
 use super::{
@@ -46,17 +46,32 @@ async fn a_session_steers_a_claude_turn_with_an_image_over_acp_v2() {
         data: "iVBORw0KGgo=".to_owned(),
     };
     let text = "Look at this.".to_owned();
+    let turn = live
+        .events
+        .iter()
+        .find_map(|(_, event)| match event {
+            SessionEvent::State {
+                turn: Some(turn), ..
+            } => Some(turn.clone()),
+            _ => None,
+        })
+        .expect("the turn was announced");
+    let query = SessionSteerQuery::new(
+        SessionSteerParams {
+            session: session.clone(),
+            text: text.clone(),
+        },
+        vec![image.clone()],
+    )
+    .sent_by(sender.clone());
+    let stale = query.clone().with_expected_turn(TurnId::new("different"));
+    let refused = client
+        .request::<SessionSteerQueried>(&stale)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.error_code(), Some(ErrorCode::NotSteerable));
     let steer = client
-        .request::<SessionSteerQueried>(
-            &SessionSteerQuery::new(
-                SessionSteerParams {
-                    session: session.clone(),
-                    text: text.clone(),
-                },
-                vec![image.clone()],
-            )
-            .sent_by(sender.clone()),
-        )
+        .request::<SessionSteerQueried>(&query.with_expected_turn(turn))
         .await
         .expect("the running turn takes the steer")
         .id;

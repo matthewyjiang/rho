@@ -126,7 +126,8 @@ impl DaemonView {
         self.message.settle();
         {
             // See `prompt`: the next turn's `running` cannot come before this.
-            let _turn = self.session.turn();
+            let mut turn = self.session.turn();
+            turn.active = None;
             // A turn that ends before it began answers its prompt with that
             // end, so the session whose call sent it hears it there alone.
             if matches!(start, Some(PromptStart::Ended(_)))
