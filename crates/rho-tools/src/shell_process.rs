@@ -41,8 +41,11 @@ pub fn login_shell_script(command: &str) -> String {
     // files that set their own RHO_HOME. Keep path values out of argv.
     let restore_daemon = concat!(
         r#"if [[ -n "${RHO_PARENT_HOME-}" && -n "${RHO_PARENT_RUNTIME_DIR+x}" ]]; then "#,
-        r#"[[ "${RHO_HOME-}" == "$RHO_PARENT_HOME" ]] || RHO_HOME="$RHO_PARENT_HOME" || exit 1; "#,
-        r#"[[ "${RHO_DAEMON_RUNTIME_DIR+x}" && "${RHO_DAEMON_RUNTIME_DIR-}" == "$RHO_PARENT_RUNTIME_DIR" ]] || RHO_DAEMON_RUNTIME_DIR="$RHO_PARENT_RUNTIME_DIR" || exit 1; "#,
+        // Bash's nocasematch applies to [[ == ]], not to test.
+        r#"builtin test "${RHO_HOME-}" = "$RHO_PARENT_HOME" || RHO_HOME="$RHO_PARENT_HOME" || exit 1; "#,
+        r#"builtin test -n "${RHO_DAEMON_RUNTIME_DIR+x}" && "#,
+        r#"builtin test "${RHO_DAEMON_RUNTIME_DIR-}" = "$RHO_PARENT_RUNTIME_DIR" || "#,
+        r#"RHO_DAEMON_RUNTIME_DIR="$RHO_PARENT_RUNTIME_DIR" || exit 1; "#,
         "export RHO_HOME RHO_DAEMON_RUNTIME_DIR; ",
         "unset RHO_PARENT_HOME RHO_PARENT_RUNTIME_DIR; fi;",
     );
