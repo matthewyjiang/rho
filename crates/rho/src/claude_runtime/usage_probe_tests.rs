@@ -54,11 +54,11 @@ fn outcome(stdout: &[u8]) -> Outcome {
             })
             .collect()),
         Err(error) => Err(match error {
-            UsageProbeError::Run(_) => "Run",
-            UsageProbeError::NotLocal(_) => "NotLocal",
-            UsageProbeError::Unparseable(_) => "Unparseable",
+            UsageProbeError::Run => "Run",
+            UsageProbeError::NotLocal => "NotLocal",
+            UsageProbeError::Unparseable => "Unparseable",
             UsageProbeError::NoReport => "NoReport",
-            UsageProbeError::Auth(_) => "Auth",
+            UsageProbeError::Auth => "Auth",
         }),
     }
 }

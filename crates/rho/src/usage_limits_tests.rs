@@ -124,11 +124,11 @@ async fn codex_source_sends_oauth_and_account_headers() {
             .unwrap();
     });
 
-    let source = CodexUsageLimitsSource::with_endpoint(endpoint);
+    let source = TokenUsageSource::<CodexUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
             &TestStore::default(),
-            CodexTokens {
+            &mut CodexTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
                 id_token: None,
@@ -246,11 +246,11 @@ async fn kimi_source_sends_oauth_header() {
             .unwrap();
     });
 
-    let source = KimiUsageLimitsSource::with_endpoint(endpoint);
+    let source = TokenUsageSource::<KimiUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
             &TestStore::default(),
-            KimiTokens {
+            &mut KimiTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
                 expires_at_unix: None,
@@ -310,11 +310,11 @@ async fn xai_source_sends_oauth_cli_headers() {
             .unwrap();
     });
 
-    let source = XaiUsageLimitsSource::with_endpoint(endpoint);
+    let source = TokenUsageSource::<XaiUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
             &TestStore::default(),
-            XaiTokens {
+            &mut XaiTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
                 expires_at_unix: None,

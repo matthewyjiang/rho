@@ -27,6 +27,7 @@ pub(crate) struct Connection {
     this: ConnectionId,
     streams: HostStreams,
     state: Handshake,
+    limits_environment: Option<ClientEnvironment>,
 }
 
 /// Where a connection's handshake stands.
@@ -96,6 +97,7 @@ impl Connection {
             this,
             streams,
             state: Handshake::AwaitingHello,
+            limits_environment: None,
         }
     }
 
@@ -166,8 +168,25 @@ impl Connection {
                         Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
                     }),
                     MODEL_LIST => decode_params::<ModelListMethod>(params).map(|params| {
+                        if declared.permit(LIMITS_READ).is_ok() {
+                            self.limits_environment =
+                                service.limits_environment(&params.environment);
+                        }
                         Route::Stream(StreamRequest::Watch(WatchRequest::Models(params)))
                     }),
+                    LIMITS_READ => {
+                        let query = decode_params::<LimitsRead>(params).map_err(|_| {
+                            RpcError::new(ErrorCode::InvalidParams, "invalid limits request")
+                        })?;
+                        let models = match query.scope {
+                            LimitsScope::Models => self.limits_environment.clone(),
+                            LimitsScope::Stored | LimitsScope::Unknown => None,
+                        };
+                        Ok(Route::Call(
+                            Box::new(ServiceCall::ReadLimits(query, models)),
+                            caller.for_call(),
+                        ))
+                    }
                     JOB_LIST => decode_params::<JobListQueried>(params)
                         .map(|query| Route::Stream(StreamRequest::Jobs(query))),
                     BROWSER_WATCH => decode_params::<BrowserWatch>(params)

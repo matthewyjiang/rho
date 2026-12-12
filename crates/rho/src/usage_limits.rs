@@ -1,3 +1,7 @@
+mod collector;
+pub(crate) mod probe;
+pub(crate) use collector::{Limits, Profiles};
+
 use std::{future::Future, marker::PhantomData, pin::Pin, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -7,7 +11,8 @@ use {
     rho_providers::auth::{kimi_oauth::refresh_kimi_tokens, xai_token::refresh_xai_tokens},
     rho_providers::credentials::{
         load_codex_tokens, load_kimi_tokens, load_provider_api_key, load_xai_tokens,
-        save_kimi_tokens, save_xai_tokens, CodexTokens, CredentialStore, KimiTokens, XaiTokens,
+        save_refreshed_kimi_tokens, save_refreshed_xai_tokens, CodexTokens, CredentialStore,
+        KimiTokens, XaiTokens,
     },
     rho_providers::providers::openai::auth::{refresh_codex_token, CodexAuthSource},
 };
@@ -46,12 +51,8 @@ pub enum UsageProviderKind {
     Xai,
     /// `agy usage --json`, when `agy` is on the user's `PATH`.
     Antigravity,
+    ClaudeCode,
 }
-
-/// Boxed future returned by [`UsageLimitsSource::fetch`].
-type UsageLimitsFuture<'a> = Pin<
-    Box<dyn Future<Output = Result<Option<ProviderUsageLimits>, UsageLimitsError>> + Send + 'a>,
->;
 
 /// Why a live usage read did not return percentages. Surfaced in `/limits`
 /// headings so a throttled read is not mistaken for a broken one.
@@ -65,6 +66,8 @@ pub enum UsageFailure {
 
 #[derive(Debug, Error)]
 pub enum UsageLimitsError {
+    #[error("unusable usage report")]
+    InvalidReport,
     #[error("could not load credentials: {0}")]
     Credentials(#[from] rho_providers::credentials::CredentialError),
     #[error("{provider} usage request failed: {source}")]
@@ -100,6 +103,7 @@ impl UsageLimitsError {
                 UsageFailure::RateLimited
             }
             Self::Request { .. }
+            | Self::InvalidReport
             | Self::Credentials(_)
             | Self::Refresh { .. }
             | Self::Command { .. }
@@ -118,12 +122,26 @@ async fn decode_usage_payload<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
     provider: &'static str,
 ) -> Result<T, UsageLimitsError> {
-    response
+    let mut response = response
         .error_for_status()
-        .map_err(UsageLimitsError::request(provider))?
-        .json::<T>()
+        .map_err(UsageLimitsError::request(provider))?;
+    if !response.status().is_success() {
+        return Err(UsageLimitsError::InvalidReport);
+    }
+    // Use the existing CLI report budget for HTTP reports too. The largest
+    // token provider fixture in usage_limits_tests.rs is under 1 KiB.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(UsageLimitsError::request(provider))
+        .map_err(UsageLimitsError::request(provider))?
+    {
+        if bytes.len() + chunk.len() > crate::cli_runtime::PROBE_OUTPUT_CAP_BYTES {
+            return Err(UsageLimitsError::InvalidReport);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| UsageLimitsError::InvalidReport)
 }
 
 /// Finishes the request/refresh/retry ladder shared by every usage source.
@@ -192,11 +210,6 @@ impl UsageEndpoint {
     }
 }
 
-/// Normalized usage windows for one connected provider. Missing windows must not be synthesized.
-pub trait UsageLimitsSource {
-    fn fetch<'a>(&'a self, store: &'a dyn CredentialStore) -> UsageLimitsFuture<'a>;
-}
-
 /// Credentials a provider resolved, paired with where they came from.
 /// `Ok(None)` means the provider is not connected.
 type ConfiguredTokens<T, S> = Result<Option<(T, S)>, UsageLimitsError>;
@@ -215,9 +228,9 @@ type RefreshFuture<'a, T> =
 
 /// Token-authenticated usage endpoint. [`TokenUsageSource`] owns the shared ladder.
 trait UsageProvider: Send + Sync + 'static {
-    type Tokens: Send + Sync;
+    type Tokens: Serialize + Send + Sync + 'static;
     /// Whether a refresh may replace stored tokens.
-    type Source: Copy + Send + Sync;
+    type Source: Copy + Eq + Send + Sync + 'static;
     type Payload: serde::de::DeserializeOwned + Send;
 
     /// Name shown to the user and carried on [`UsageLimitsError`].
@@ -285,22 +298,22 @@ impl<P: UsageProvider> TokenUsageSource<P> {
     async fn fetch_with_tokens(
         &self,
         store: &dyn CredentialStore,
-        mut tokens: P::Tokens,
+        tokens: &mut P::Tokens,
         source: P::Source,
     ) -> Result<ProviderUsageLimits, UsageLimitsError> {
         let response = finish_auth_retry(
             P::PROVIDER,
             P::LOGIN,
             P::is_auth_failure,
-            self.request(&tokens).await,
+            self.request(tokens).await,
             || async {
                 let Some(refreshed) =
-                    P::refresh(self.endpoint.client(), store, &tokens, source).await?
+                    P::refresh(self.endpoint.client(), store, tokens, source).await?
                 else {
                     return Ok(None);
                 };
-                tokens = refreshed;
-                self.request(&tokens)
+                *tokens = refreshed;
+                self.request(tokens)
                     .await
                     .map(Some)
                     .map_err(UsageLimitsError::request(P::PROVIDER))
@@ -314,24 +327,6 @@ impl<P: UsageProvider> TokenUsageSource<P> {
         })
     }
 }
-
-impl<P: UsageProvider> UsageLimitsSource for TokenUsageSource<P> {
-    fn fetch<'a>(&'a self, store: &'a dyn CredentialStore) -> UsageLimitsFuture<'a> {
-        Box::pin(async move {
-            let Some((tokens, source)) = P::configured_tokens(store)? else {
-                return Ok(None);
-            };
-            self.fetch_with_tokens(store, tokens, source)
-                .await
-                .map(Some)
-        })
-    }
-}
-
-type CodexUsageLimitsSource = TokenUsageSource<CodexUsage>;
-type KimiUsageLimitsSource = TokenUsageSource<KimiUsage>;
-type XaiUsageLimitsSource = TokenUsageSource<XaiUsage>;
-type OpenCodeGoUsageLimitsSource = TokenUsageSource<OpenCodeGoUsage>;
 
 struct CodexUsage;
 
@@ -462,7 +457,7 @@ impl UsageProvider for KimiUsage {
                     provider: Self::PROVIDER,
                     detail: error.to_string(),
                 })?;
-            save_kimi_tokens(store, &refreshed)?;
+            save_refreshed_kimi_tokens(store, tokens, &refreshed)?;
             Ok(Some(refreshed))
         })
     }
@@ -557,7 +552,7 @@ impl UsageProvider for XaiUsage {
 
 struct OpenCodeGoUsage;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 struct OpenCodeGoKey(String);
 
 /// Redacted so assertion and log output never print the secret; credential
@@ -617,63 +612,6 @@ impl UsageProvider for OpenCodeGoUsage {
 
     fn windows(payload: OpenCodeGoUsagePayload) -> Vec<UsageLimitWindow> {
         payload.windows()
-    }
-}
-
-impl UsageProviderKind {
-    pub const ALL: [Self; 5] = [
-        Self::Codex,
-        Self::KimiCode,
-        Self::OpenCodeGo,
-        Self::Xai,
-        Self::Antigravity,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Codex => CodexUsage::PROVIDER,
-            Self::KimiCode => KimiUsage::PROVIDER,
-            Self::OpenCodeGo => OpenCodeGoUsage::PROVIDER,
-            Self::Xai => XaiUsage::PROVIDER,
-            Self::Antigravity => crate::antigravity_runtime::usage::PROVIDER,
-        }
-    }
-}
-
-pub fn usage_provider_is_connected(
-    kind: UsageProviderKind,
-    store: &dyn CredentialStore,
-) -> Result<bool, UsageLimitsError> {
-    match kind {
-        UsageProviderKind::Codex => {
-            CodexUsage::configured_tokens(store).map(|tokens| tokens.is_some())
-        }
-        UsageProviderKind::KimiCode => {
-            KimiUsage::configured_tokens(store).map(|tokens| tokens.is_some())
-        }
-        UsageProviderKind::OpenCodeGo => {
-            OpenCodeGoUsage::configured_tokens(store).map(|tokens| tokens.is_some())
-        }
-        UsageProviderKind::Xai => XaiUsage::configured_tokens(store).map(|tokens| tokens.is_some()),
-        UsageProviderKind::Antigravity => {
-            Ok(crate::antigravity_runtime::usage::installed().is_some())
-        }
-    }
-}
-
-pub async fn fetch_usage_provider(
-    kind: UsageProviderKind,
-    store: &dyn CredentialStore,
-    client: reqwest::Client,
-) -> Result<Option<ProviderUsageLimits>, UsageLimitsError> {
-    match kind {
-        UsageProviderKind::Codex => CodexUsageLimitsSource::new(client).fetch(store).await,
-        UsageProviderKind::KimiCode => KimiUsageLimitsSource::new(client).fetch(store).await,
-        UsageProviderKind::OpenCodeGo => {
-            OpenCodeGoUsageLimitsSource::new(client).fetch(store).await
-        }
-        UsageProviderKind::Xai => XaiUsageLimitsSource::new(client).fetch(store).await,
-        UsageProviderKind::Antigravity => crate::antigravity_runtime::usage::fetch_limits().await,
     }
 }
 
@@ -943,7 +881,7 @@ async fn refresh_xai_token(
     let refreshed = refresh_xai_tokens(client, refresh_token, previous)
         .await
         .map_err(|err| err.to_string())?;
-    save_xai_tokens(store, &refreshed).map_err(|err| err.to_string())?;
+    save_refreshed_xai_tokens(store, previous, &refreshed).map_err(|err| err.to_string())?;
     Ok(refreshed)
 }
 

@@ -227,6 +227,9 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
         ("JoinOutcome", reads_as(unseen_kind(), JoinOutcome::Unknown)),
+        ("LimitsFailure", reads_as(unseen(), LimitsFailure::Unknown)),
+        ("LimitsOrigin", reads_as(unseen(), LimitsOrigin::Unknown)),
+        ("LimitsScope", reads_as(unseen(), LimitsScope::Unknown)),
         (
             "LinkGrantFolders",
             reads_as(unseen_kind(), LinkGrantFolders::Unknown),

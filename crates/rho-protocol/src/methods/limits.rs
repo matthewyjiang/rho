@@ -1,0 +1,176 @@
+//! Provider quota, not token totals or spend. Only a person's frontend on
+//! the daemon's own socket may read it. Earlier daemons answer MethodNotFound.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Read the available sections without probing, or explicitly refresh one.
+pub const LIMITS_READ: &str = "rho/limits/read";
+
+/// Which credentials the daemon uses. Neither choice supplies a command environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LimitsScope {
+    /// The credential view of this connection's latest `rho/model/list` request.
+    Models,
+    /// This machine's configured credential store, without environment overrides.
+    Stored,
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Stable within a source view. Match by equality, not by display label.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct LimitsSectionId(String);
+
+impl LimitsSectionId {
+    pub fn new(id: String) -> Self {
+        Self(id)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LimitsReadParams {
+    pub scope: LimitsScope,
+    /// Absent for a passive snapshot. Refresh only on an explicit user action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<LimitsSectionId>,
+}
+
+impl LimitsReadParams {
+    pub fn snapshot(scope: LimitsScope) -> Self {
+        Self {
+            scope,
+            refresh: None,
+        }
+    }
+
+    pub fn refresh(scope: LimitsScope, id: LimitsSectionId) -> Self {
+        Self {
+            scope,
+            refresh: Some(id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LimitsReadResponse {
+    /// Snapshot in display order, or just the requested section (none if disconnected).
+    pub sections: Vec<LimitsSection>,
+}
+
+impl LimitsReadResponse {
+    pub fn new(sections: Vec<LimitsSection>) -> Self {
+        Self { sections }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LimitsSection {
+    pub id: LimitsSectionId,
+    pub label: String,
+    pub refreshable: bool,
+    /// Last useful reading. Missing is not the same as a successful empty reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<LimitsSample>,
+    /// A failed update can still return an earlier sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<LimitsFailure>,
+}
+
+impl LimitsSection {
+    pub fn new(id: LimitsSectionId, label: String) -> Self {
+        Self {
+            id,
+            label,
+            refreshable: false,
+            sample: None,
+            failure: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LimitsFailure {
+    Unavailable,
+    /// The read itself was throttled, not a measure of remaining quota.
+    RateLimited,
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LimitsOrigin {
+    Live,
+    Cached,
+    Observed,
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LimitsSample {
+    pub origin: LimitsOrigin,
+    /// Unix seconds at the reading, never the time of a subsequent failure.
+    pub at_unix: i64,
+    /// Known incomplete data. An optional meter not offered by a plan isn't missing data.
+    pub partial: bool,
+    pub windows: Vec<LimitsWindow>,
+}
+
+impl LimitsSample {
+    pub fn new(origin: LimitsOrigin, at_unix: i64, windows: Vec<LimitsWindow>) -> Self {
+        Self {
+            origin,
+            at_unix,
+            partial: false,
+            windows,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LimitsWindow {
+    pub label: String,
+    /// Percentage left, from 0 to 100. Missing means unknown, not exhausted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at_unix: Option<i64>,
+    /// Time of this individual observation, in Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_unix: Option<i64>,
+    /// A safe status such as a warning or overage, never a provider diagnostic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl LimitsWindow {
+    pub fn new(label: String) -> Self {
+        Self {
+            label,
+            remaining_percent: None,
+            resets_at_unix: None,
+            observed_at_unix: None,
+            note: None,
+        }
+    }
+}

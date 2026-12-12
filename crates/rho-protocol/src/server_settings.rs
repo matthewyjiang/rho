@@ -100,6 +100,22 @@ pub trait SettingsService: Send + Sync {
         unsupported(MODEL_LIST)
     }
 
+    /// Select just the credential overrides a later `rho/limits/read` may use
+    /// from this connection's model list. Runs in the reader: no I/O.
+    fn limits_environment(&self, _models: &ClientEnvironment) -> Option<ClientEnvironment> {
+        None
+    }
+
+    /// Handles `rho/limits/read`. The second argument comes from this connection's
+    /// most recent model list, never from the limits request.
+    fn read_limits(
+        &self,
+        _params: LimitsReadParams,
+        _models: Option<ClientEnvironment>,
+    ) -> impl Future<Output = Result<LimitsReadResponse, RpcError>> + Send {
+        unsupported(LIMITS_READ)
+    }
+
     /// Handles `rho/model/refresh`: fetch the provider model lists and the
     /// models.dev catalog again, then publish the new lists to every
     /// [`ModelWatch`].

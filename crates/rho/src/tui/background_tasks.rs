@@ -16,7 +16,7 @@ use tokio::task::{AbortHandle, JoinError, JoinHandle};
 
 use super::{
     changelog_command::ChangelogFetchResult, github_pr::GithubPrLookup,
-    limits_command::LimitsFetchResult, limits_command::LimitsSectionId, App, DefaultTerminal,
+    limits_command::LimitsFetchResult, App, DefaultTerminal,
 };
 use crate::doctor::{DoctorProbeId, DoctorProbeOutcome};
 
@@ -33,7 +33,7 @@ pub(super) enum TaskId {
     SyntaxWarmup,
     InteractiveLogin,
     GithubPr,
-    UsageLimits(LimitsSectionId),
+    UsageLimits(Option<rho_protocol::LimitsSectionId>),
     DoctorProbe(DoctorProbeId),
     InfoRuntimes,
     InfoTree,
@@ -54,7 +54,7 @@ pub(super) enum TaskOutput {
 /// Results that only touch overlays and chrome, safe during a running turn.
 pub(super) enum UiOutput {
     GithubPr(Result<GithubPrLookup, JoinError>),
-    UsageLimits(LimitsSectionId, LimitsFetchResult),
+    UsageLimits(Option<rho_protocol::LimitsSectionId>, LimitsFetchResult),
     DoctorProbe(DoctorProbeOutcome),
     InfoRuntimes(Result<Vec<String>, JoinError>),
     InfoTree(Result<anyhow::Result<crate::session::tree::SessionTreeFacts>, JoinError>),

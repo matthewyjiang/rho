@@ -96,6 +96,7 @@
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
+//! | [`LIMITS_READ`] | [`LimitsReadParams`] | [`LimitsReadResponse`] |
 //! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
 //! | [`AUTH_KEY`] | [`AuthKeyParams`] | [`AuthKeyResponse`] |
@@ -209,6 +210,7 @@ mod host;
 mod input;
 mod inspect;
 mod job;
+mod limits;
 mod login;
 mod machine_starter;
 mod mark;
@@ -280,6 +282,7 @@ pub use host::*;
 pub use input::*;
 pub use inspect::*;
 pub use job::*;
+pub use limits::*;
 pub use login::*;
 pub use machine_starter::*;
 pub use mark::*;
@@ -734,6 +737,7 @@ protocol! {
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
+        LimitsRead = LIMITS_READ: LimitsReadParams => LimitsReadResponse,
         ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
         AuthKey = AUTH_KEY: AuthKeyParams => AuthKeyResponse,

@@ -588,6 +588,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),
                 (MCP_CONFIG_SET, None, CAPABILITY_REQUIRED),
+                (LIMITS_READ, None, CAPABILITY_REQUIRED),
                 (MCP_PROBE, None, CAPABILITY_REQUIRED),
                 (SESSION_ANSWER, None, CAPABILITY_REQUIRED),
                 (SESSION_HOLD, None, CAPABILITY_REQUIRED),
@@ -785,6 +786,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_with_params(4, SESSION_DETACH, serde_json::json!({"session": "s"})),
                 request_with_params(5, SESSION_CONTROL_ACT, a_local_act()),
                 request_line(6, MCP_GET),
+                request_line(9, LIMITS_READ),
                 request_line(8, HOST_UPLOAD_WRITE),
                 request_with_params(
                     7,
@@ -799,6 +801,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(4), Ok(())),
                 (id(5), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(6), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(9), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(8), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
@@ -810,6 +813,11 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
             ],
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "even a paired frontend cannot read quota",
+            vec![device_hello(1, "phone"), request_line(2, LIMITS_READ)],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
         ),
         (
             "a device's connection through the bridge may not ask for session control as a front end",
