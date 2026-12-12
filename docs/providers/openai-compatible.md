@@ -6,6 +6,28 @@ You can point Rho at any local or remote host that speaks OpenAI Chat Completion
 
 This is not the first-party [OpenAI](/providers/openai) provider. First-party OpenAI API-key requests currently use Chat Completions. Custom hosts that set `api = "responses"` use the same `{base}/responses` HTTP contract as OpenAI's Responses API (not Codex WebSocket). If you know Codex's `wire_api` setting, that is a different surface; here the key is `api`.
 
+## CLIProxyAPI
+
+To use CLIProxyAPI at `http://127.0.0.1:8317/v1` with Responses, add this table to `~/.rho/config.toml` and restart Rho:
+
+```toml
+[providers.cliproxyapi]
+```
+
+Without the table, Rho does not probe that address. For a different API base or Chat Completions, use the same table with either or both settings:
+
+```toml
+[providers.cliproxyapi]
+base_url = "https://gateway.example/team/v1"
+api = "chat-completions"
+```
+
+Use the complete HTTP or HTTPS API base, including any path prefix. Rho appends `/models` for discovery and `/responses` (default, `api = "responses"`) or `/chat/completions` for turns. Use the final URL, not a redirect. Select an advertised ID as-is, for example `/model cliproxyapi/team/pinned/alias`. Use `/refresh-models` to fetch the list again.
+
+No key is required by Rho. If your proxy requires one, use `/login cliproxyapi` after configuring it and enter the **inference** key, not a management key. Do not put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
+
+Already using `[providers.custom.cliproxyapi]`? Keep that table for your existing settings, credentials, environment override and Chat Completions default. The two tables cannot coexist. The new profile does not inherit the custom key or `RHO_CLIPROXYAPI_API_KEY`.
+
 ## Define a host
 
 The fastest path is `/login` in the [interactive TUI](/interactive-tui). Choose **Custom · Chat Completions** or **Custom · Responses**, name the provider, enter its base URL, then enter an API key or leave that field blank.

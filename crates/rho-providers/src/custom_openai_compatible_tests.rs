@@ -405,3 +405,44 @@ fn credential_env_vars_include_live_rho_api_key_overrides() {
         "non-override names must not be stripped"
     );
 }
+
+// Covers: an overlay cannot move a stored key between profiles or API paths.
+// Owner: provider registry and credential resolution
+#[test]
+fn cliproxyapi_key_follows_endpoint_not_visible_name_or_wire() {
+    use super::CliProxyApi;
+    use crate::credentials::{load_provider_api_key, save_provider_api_key, MemoryCredentialStore};
+    let _lock = custom_provider_registry_test_lock();
+    let _restore = RestoreCustomProviders;
+    let name = CliProxyApi::NAME;
+    let store = MemoryCredentialStore::default();
+    install_custom_openai_compatible_providers([name]).unwrap();
+    save_provider_api_key(&store, name, "legacy").unwrap();
+    let scope = |url: &str, api| {
+        CliProxyApi {
+            base_url: &url.parse().unwrap(),
+            api,
+        }
+        .intern_with(std::iter::empty())
+        .unwrap()
+    };
+    let a = scope("https://example.test/a/", OpenAiCompatibleApi::Responses);
+    let b = scope("https://example.test/b", OpenAiCompatibleApi::Responses);
+    let chat = scope(
+        "https://example.test/a",
+        OpenAiCompatibleApi::ChatCompletions,
+    );
+    let key = || load_provider_api_key(&store, name).unwrap();
+    {
+        let _a = CustomProviderThreadScope::enter(a);
+        assert_eq!(key(), None);
+        save_provider_api_key(&store, name, "profile").unwrap();
+        {
+            let _b = CustomProviderThreadScope::enter(b);
+            assert_eq!(key(), None);
+        }
+        let _chat = CustomProviderThreadScope::enter(chat);
+        assert_eq!(key().as_deref(), Some("profile"));
+    }
+    assert_eq!(key().as_deref(), Some("legacy"));
+}

@@ -30,7 +30,9 @@ pub fn build_sdk_provider_with_source(
         return Ok(provider);
     }
 
-    let credential = credentials.acquire(options.provider(), options.auth())?;
+    let credential = options
+        .descriptor()
+        .with_credential_scope(|| credentials.acquire(options.provider(), options.auth()))?;
     build_sdk_provider_explicit(options, credential)
 }
 
