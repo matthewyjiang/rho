@@ -301,7 +301,9 @@ pub fn custom_openai_compatible_provider(name: &str) -> Option<&'static Provider
 }
 
 pub fn interned_custom_provider(name: &str) -> Option<&'static ProviderDescriptor> {
-    custom_openai_compatible_provider(name).or_else(|| lock_read().interned.get(name).copied())
+    custom_openai_compatible_provider(name)
+        .filter(|visible| visible.bound_endpoint.is_some())
+        .or_else(|| lock_read().interned.get(name).copied())
 }
 
 pub(crate) fn interned_custom_providers() -> Vec<&'static ProviderDescriptor> {

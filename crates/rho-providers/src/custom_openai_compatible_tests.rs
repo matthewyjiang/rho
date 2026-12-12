@@ -255,6 +255,18 @@ fn custom_host_api_change_reinterns_the_descriptor() {
         OpenAiCompatibleApi::ChatCompletions
     );
     let chat_ptr = chat as *const _;
+    let spec =
+        CustomProviderSpec::new("api-flip-host", None).with_api(OpenAiCompatibleApi::Responses);
+    intern_custom_openai_compatible_providers([spec]).unwrap();
+    let pending = super::interned_custom_provider("api-flip-host").unwrap();
+    assert_eq!(
+        pending.openai_compatible_api(),
+        OpenAiCompatibleApi::Responses
+    );
+    assert_eq!(
+        custom_openai_compatible_provider("api-flip-host"),
+        Some(chat)
+    );
 
     install_custom_openai_compatible_providers([
         CustomProviderSpec::new("api-flip-host", None).with_api(OpenAiCompatibleApi::Responses)
