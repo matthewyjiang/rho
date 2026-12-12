@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{SessionRuntime, SettingChangeError};
 use crate::{
-    agent::{AgentRuntime, ModelPolicy},
+    agent::{configured_model, configured_model::ConfiguredModel, AgentRuntime, ModelPolicy},
     config::Config,
     permission::PermissionMode,
     session::Session as StoredSession,
@@ -202,10 +202,21 @@ impl SessionRuntime {
         &self.started_sessions
     }
 
+    /// The override from the same config the agent bound with, not a later
+    /// process config or the conversation model it may have inherited.
+    fn agent_model_override(&self) -> Option<ConfiguredModel> {
+        let config = self.agent.rho_config()?;
+        configured_model(self.agent.definition(), &config.internal_agents)
+            .expect("binding checked the agent's configured model")
+    }
+
     /// Whether the agent the session runs as names its own reasoning level,
     /// which a chosen level for started sessions does not replace.
     pub(crate) fn agent_pins_reasoning(&self) -> bool {
         self.agent.definition().reasoning().is_some()
+            || self
+                .agent_model_override()
+                .is_some_and(|entry| entry.reasoning.is_some())
     }
 
     /// Whether the agent the session runs as names its own model, which a
@@ -215,7 +226,7 @@ impl SessionRuntime {
         !matches!(
             self.agent.definition().model_policy().as_ref(),
             ModelPolicy::Inherit
-        )
+        ) || self.agent_model_override().is_some()
     }
 
     /// Opens the sessions this session starts in `mode`, or as the config
