@@ -90,7 +90,7 @@ pub(crate) async fn fetch_usage(
     adapter: &crate::cli_runtime::CliExecutable,
 ) -> Result<UsageProbeOutcome, UsageProbeError> {
     let auth = probe::run(
-        &adapter,
+        adapter,
         &[executable::CLI, "auth", "status"],
         PROBE_TIMEOUT,
     )
