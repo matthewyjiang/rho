@@ -60,8 +60,6 @@ use crate::{
     },
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
-    session_environment::SessionEnvironment,
-    workspace::ProjectTrusts,
 };
 
 /// The agent a new session on `runtime` runs as, given the `agent` its
@@ -94,46 +92,33 @@ fn runtime_agent(
     }
 }
 
-/// A runtime's session agent is built in: its permission fence needs no
-/// files from the new checkout. The actual open still binds there and
-/// checks the mode again, including a fresh read of the starter's choice.
-async fn check_worktree_modes(
-    runtime: crate::agent::AgentRuntime,
-    workspace: &Workspace,
-    global: std::sync::Arc<crate::config::Config>,
+/// Bind only the embedded session agent. Even an untrusted catalog lookup
+/// reads plugin manifests from a checkout the session won't run in.
+fn worktree_agent(
+    id: &str,
+    config: &crate::config::Config,
     with: &OpenWith,
-    started: bool,
-    opens_in: Option<PermissionMode>,
-    choice: Option<(&Choosing, &wire::StartedSessionDefaults)>,
-) -> Result<(), RpcError> {
-    if runtime.session_agent().is_none() {
-        return Ok(());
-    }
-    let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
-    let environment = SessionEnvironment::for_reading(ProjectTrusts::UNTRUSTED);
-    let cwd = workspace.path().to_owned();
-    let agent = tokio::task::spawn_blocking(move || {
-        super::open::bind_session_agent(&cwd, &global, runtime, &environment)
-    })
-    .await
-    .map_err(|error| open_failed(error.into()))?
-    .map_err(open_failed)?
-    .attended_as(attendance);
-    let mode = opens_in.unwrap_or(agent.permission_mode());
-    agent
-        .admits(mode)
-        .map_err(|error| open_failed(ModeUnsupported::of(&agent, mode, &error).into()))?;
-    if let Some((choosing, chosen)) = choice {
-        let mode = chosen
-            .permission_mode
-            .map(PermissionMode::try_from)
-            .transpose()
-            .map_err(|_| {
-                choice_refused(&choosing.id, "in the permission mode", UNREADABLE_CHOICE)
-            })?;
-        apply_started_mode(&choosing.id, mode, opens_in, |mode| agent.admits(mode))?;
-    }
-    Ok(())
+) -> anyhow::Result<crate::app::agent_binding::ExternalAgent> {
+    use crate::app::agent_binding::{
+        root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools,
+    };
+
+    let source = crate::agent::builtin_source(id).context("missing built-in session agent")?;
+    let path = std::path::PathBuf::from(format!("<builtin:{id}>"));
+    let definition = crate::agent::parse_definition(&path, id, source)?;
+    let invocation = AgentInvocation {
+        role: AgentRole::DaemonRoot,
+        available_tools: root_host_tools(config, LaunchTools::All),
+    };
+    AgentBinder::bind_with_credentials(
+        definition.into(),
+        invocation,
+        config,
+        /*model_override*/ None,
+        with.environment.credentials().as_ref(),
+    )?
+    .into_external()
+    .map_err(|_| anyhow::anyhow!("session agent '{id}' runs on rho's own loop"))
 }
 
 pub(super) const UNREADABLE_CHOICE: &str =
@@ -242,6 +227,42 @@ pub(in crate::app::daemon_host) enum RemoteStarter {
 }
 
 impl Sessions {
+    /// Check the mode before adding a worktree. The actual open still binds
+    /// in the checkout and reads the starter's choice again before setup.
+    async fn check_worktree_modes(
+        &self,
+        runtime: crate::agent::AgentRuntime,
+        global: &crate::config::Config,
+        with: &OpenWith,
+        started: bool,
+        opens_in: Option<PermissionMode>,
+        choosing: Option<&Choosing>,
+    ) -> Result<(), RpcError> {
+        let Some(id) = runtime.session_agent() else {
+            return Ok(());
+        };
+        let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
+        let agent = worktree_agent(id, global, with)
+            .map_err(open_failed)?
+            .attended_as(attendance);
+        let mode = opens_in.unwrap_or(agent.permission_mode());
+        agent
+            .admits(mode)
+            .map_err(|error| open_failed(ModeUnsupported::of(&agent, mode, &error).into()))?;
+        if let Some(choosing) = choosing {
+            let chosen = self.chosen_by(choosing).await?;
+            let mode = chosen
+                .permission_mode
+                .map(PermissionMode::try_from)
+                .transpose()
+                .map_err(|_| {
+                    choice_refused(&choosing.id, "in the permission mode", UNREADABLE_CHOICE)
+                })?;
+            apply_started_mode(&choosing.id, mode, opens_in, |mode| agent.admits(mode))?;
+        }
+        Ok(())
+    }
+
     /// Opens a new session in `cwd`, or in a worktree added for it, as
     /// `agent` on `runtime`, with the client's `setup`, and registers the
     /// job of its turns, for a client of this daemon.
@@ -388,14 +409,13 @@ impl Sessions {
         let (workspace, worktree) = match worktree {
             false => (workspace, None),
             true => {
-                check_worktree_modes(
+                self.check_worktree_modes(
                     engine,
-                    &workspace,
-                    global.clone(),
+                    &global,
                     &with,
                     starter.is_some(),
                     opens_in,
-                    choosing.as_ref().zip(chosen.as_ref()),
+                    choosing.as_ref(),
                 )
                 .await?;
                 let start = crate::worktree::Start::of(&global);
