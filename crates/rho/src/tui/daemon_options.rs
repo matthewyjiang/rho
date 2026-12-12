@@ -112,8 +112,8 @@ const QUEUED_CHANGE: &str = "the change applies after the current turn";
 #[derive(Default)]
 pub(super) struct OptionRequests {
     pending: std::collections::VecDeque<(SessionChange, SwitchNotice)>,
-    /// A reattach may show a successful switch in the next options report.
-    confirmed: Option<ModelRef>,
+    /// Replies drained together can precede their ordered options reports.
+    confirmed: std::collections::VecDeque<ModelRef>,
 }
 
 enum SwitchNotice {
@@ -134,6 +134,10 @@ impl OptionRequests {
 
     pub(super) fn push_back(&mut self, change: SessionChange) {
         let notice = if matches!(change, SessionChange::Model { .. }) {
+            // A fresh request needs only the last unreported destination
+            // from an earlier batch, not a history of session switches.
+            self.confirmed
+                .drain(..self.confirmed.len().saturating_sub(1));
             SwitchNotice::AwaitingOptions
         } else {
             SwitchNotice::Silent
@@ -149,21 +153,32 @@ impl OptionRequests {
     }
 
     fn observed_switch(&mut self, previous: Option<&ModelRef>, current: &ModelRef) -> bool {
-        let confirmed = self.confirmed.take();
         if previous.is_none_or(|model| model == current) {
+            self.confirmed.clear();
             return false;
         }
-        if confirmed.as_ref() == Some(current) {
-            return true;
+        if let Some(index) = self.confirmed.iter().position(|model| model == current) {
+            self.confirmed.drain(..=index);
+            return self.confirmed.is_empty();
         }
-        // Events can overtake replies. In B → C → B the first B reply
-        // must not claim the second B transition. Only requests from the
-        // current transition onward can still announce a switch.
-        let Some(first) = self.pending.iter().position(|(change, notice)| {
-            !matches!(notice, SwitchNotice::Superseded)
-                && matches!(change, SessionChange::Model { model, .. } if model == current)
-        }) else {
-            return false;
+        self.confirmed.clear();
+        // In B → C → B the second transition to B belongs to a later
+        // request, even if C came from another client. A refusal, unlike
+        // another transition, leaves the observation for the next B.
+        let mut matching = self
+            .pending
+            .iter()
+            .enumerate()
+            .filter(|(_, (change, notice))| {
+                !matches!(notice, SwitchNotice::Superseded)
+                    && matches!(change, SessionChange::Model { model, .. } if model == current)
+            });
+        let first = match matching.next() {
+            None => return false,
+            Some((index, (_, SwitchNotice::Observed))) => {
+                matching.next().map_or(index, |(next, _)| next)
+            }
+            Some((index, _)) => index,
         };
         for (index, (change, notice)) in self.pending.iter_mut().enumerate() {
             let SessionChange::Model { model, .. } = change else {
@@ -302,21 +317,20 @@ impl App {
             if refused || matches!(notice, SwitchNotice::Superseded) {
                 return;
             }
-            self.daemon_option_requests.confirmed = None;
             self.daemon_option_requests.consume_switch(&model);
             let shown = self
                 .daemon_options
                 .as_ref()
                 .is_some_and(|options| options.model.current == model);
+            let confirmed = &mut self.daemon_option_requests.confirmed;
             match notice {
-                SwitchNotice::Observed if shown => self.announce_model_switch(),
-                SwitchNotice::AwaitingOptions if !shown => {
-                    self.daemon_option_requests.confirmed = Some(model)
+                SwitchNotice::AwaitingOptions => {
+                    if confirmed.back().map_or(!shown, |last| *last != model) {
+                        confirmed.push_back(model);
+                    }
                 }
-                SwitchNotice::Silent
-                | SwitchNotice::Superseded
-                | SwitchNotice::Observed
-                | SwitchNotice::AwaitingOptions => {}
+                SwitchNotice::Observed if shown => self.announce_model_switch(),
+                SwitchNotice::Silent | SwitchNotice::Superseded | SwitchNotice::Observed => {}
             }
         }
     }
