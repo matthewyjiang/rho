@@ -12,6 +12,13 @@ use crate::{
 };
 
 impl SessionRuntime {
+    pub(super) fn installed_proxy_base(&self) -> Option<&url::Url> {
+        match &self.credentials {
+            super::SessionCredentials::PendingProxy(base) => Some(base),
+            _ => self.providers.proxy().map(|profile| profile.base_url),
+        }
+    }
+
     /// A keyed CLIProxyAPI session stays keyed across a host edit, but its old
     /// selector is valid only at the old API base. Never promote a keyless pin.
     pub(super) fn endpoint_model(
@@ -23,12 +30,11 @@ impl SessionRuntime {
             return Ok(current);
         }
         if providers.host(&current.provider).is_none()
-            || (self.providers.host(&current.provider).is_some()
-                && self.providers.proxy().is_some() != providers.proxy().is_some())
+            || self.installed_proxy_base().is_some() != providers.proxy().is_some()
         {
             anyhow::bail!("CLIProxyAPI profile changed; select a model again with /model");
         }
-        providers.require_proxy_model(&self.providers, &current.model)?;
+        providers.require_proxy_model(self.installed_proxy_base(), &current.model)?;
         if providers.proxy().is_some() && current.auth != rho_providers::provider::KEYLESS_AUTH {
             let _scope = providers.thread_scope()?;
             let target =

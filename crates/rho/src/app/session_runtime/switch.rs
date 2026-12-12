@@ -129,7 +129,7 @@ impl SessionRuntime {
                 .map_err(SettingChangeError::Apply)?;
             config
                 .providers
-                .require_proxy_model(&process_config.providers, &selection.model)
+                .require_proxy_model(self.installed_proxy_base(), &selection.model)
                 .map_err(SettingChangeError::Apply)?;
         }
         config.run_conversation_on(
@@ -269,10 +269,12 @@ impl SessionRuntime {
         // also drives the advisor and classifier). Recheck even if the file
         // reverts to that snapshot before the first prompt on the new base.
         if next.provider == rho_providers::provider::CliProxyApi::NAME
-            && config.providers.proxy().is_some()
             && self.providers.host(&next.provider) != config.providers.host(&next.provider)
         {
-            self.credentials.mark_stale();
+            if let Some(proxy) = config.providers.proxy() {
+                self.credentials =
+                    super::SessionCredentials::PendingProxy(Box::new(proxy.base_url.clone()));
+            }
         }
         if let Some(prompt) = prepared_prompt {
             self.built.prompt.adopt(

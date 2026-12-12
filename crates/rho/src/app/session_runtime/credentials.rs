@@ -102,7 +102,7 @@ impl CredentialFailure {
 }
 
 /// Whether the session's provider still holds credentials the store has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SessionCredentials {
     /// Read from the store at this generation, taken with
     /// [`AppCredentialStore::generation`]; stale once it moves.
@@ -113,6 +113,8 @@ pub(crate) enum SessionCredentials {
     /// The provider must be rebuilt from the store before the next prompt,
     /// as when its configured host changed (see `providers.rs`).
     Stale,
+    /// A model switch installed this API base ahead of the next-turn settings.
+    PendingProxy(Box<url::Url>),
     /// A test's scripted provider, which reads no credentials and cannot be
     /// rebuilt from config, so another test moving the process-wide
     /// generation must not make it stale.
@@ -137,7 +139,9 @@ impl SessionCredentials {
     /// scripted provider for another.
     pub(super) fn mark_read(&mut self, read: CredentialGeneration) {
         match *self {
-            Self::Read(_) | Self::Refused | Self::Stale => *self = Self::Read(read),
+            Self::Read(_) | Self::Refused | Self::Stale | Self::PendingProxy(_) => {
+                *self = Self::Read(read)
+            }
             #[cfg(test)]
             Self::Scripted => {}
         }
@@ -148,7 +152,7 @@ impl SessionCredentials {
     pub(super) fn mark_stale(&mut self) {
         match *self {
             Self::Read(_) => *self = Self::Stale,
-            Self::Refused | Self::Stale => {}
+            Self::Refused | Self::Stale | Self::PendingProxy(_) => {}
             #[cfg(test)]
             Self::Scripted => {}
         }
@@ -175,7 +179,9 @@ impl SessionRuntime {
             // The login that fixes a refusal, or the credentials a renewal
             // did not find, may have run in another process, such as the
             // editor's terminal login.
-            SessionCredentials::Refused => AppCredentialStore::reread_external_logins(),
+            SessionCredentials::Refused | SessionCredentials::PendingProxy(_) => {
+                AppCredentialStore::reread_external_logins()
+            }
             #[cfg(test)]
             SessionCredentials::Scripted => return Ok(()),
         }
@@ -205,9 +211,10 @@ impl SessionRuntime {
     /// Marks the provider stale when `result` failed on its credentials, so
     /// the next prompt renews it from what the store holds then.
     pub(super) fn note_credential_failure<T>(&mut self, result: &anyhow::Result<T>) {
-        if result
-            .as_ref()
-            .is_err_and(|error| CredentialFailure::find(error).is_some())
+        if !matches!(self.credentials, SessionCredentials::PendingProxy(_))
+            && result
+                .as_ref()
+                .is_err_and(|error| CredentialFailure::find(error).is_some())
         {
             self.credentials = SessionCredentials::Refused;
         }

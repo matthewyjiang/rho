@@ -337,13 +337,15 @@ impl ProviderConfigs {
     }
 
     /// Only carry a session's model across bases when the destination advertised it.
-    pub(crate) fn require_proxy_model(&self, previous: &Self, model: &str) -> anyhow::Result<()> {
-        let (Some(old), Some(new)) = (previous.proxy(), self.proxy()) else {
+    pub(crate) fn require_proxy_model(
+        &self,
+        previous: Option<&Url>,
+        model: &str,
+    ) -> anyhow::Result<()> {
+        let (Some(old), Some(new)) = (previous, self.proxy()) else {
             return Ok(());
         };
-        if old.base_url.as_str().trim_end_matches('/')
-            == new.base_url.as_str().trim_end_matches('/')
-        {
+        if old.as_str().trim_end_matches('/') == new.base_url.as_str().trim_end_matches('/') {
             return Ok(());
         }
         let _scope = self.thread_scope()?;
