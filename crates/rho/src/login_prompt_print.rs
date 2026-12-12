@@ -38,7 +38,7 @@ pub(crate) fn browser_note(prompt: &LoginPrompt) -> Vec<Cow<'static, str>> {
     };
     match forward {
         Some(command) => vec![
-            "open on this machine, or run on the browser machine (HOST = this SSH host):".into(),
+            "open here, or run on browser machine (HOST = this machine):".into(),
             command.into(),
         ],
         None => vec![prompt.browser.note().into()],
