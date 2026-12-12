@@ -46,6 +46,7 @@ use super::{
     engine::Engine,
     grant, mode_cap,
     open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder, Workspace},
+    open_failed::{open_failed, ModeUnsupported},
     options, reopen,
     reopen::FirstTurn,
     started_agent::{OwnModel, StartRequest},
@@ -57,7 +58,9 @@ use crate::{
         daemon_host::{runtimes, wire::session_to_wire},
         mesh::addressed::Addressed,
     },
+    permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
+    session_environment::SessionEnvironment,
 };
 
 /// The agent a new session on `runtime` runs as, given the `agent` its
@@ -88,6 +91,73 @@ fn runtime_agent(
         ))),
         (Some(session_agent), _, _) => Ok(Some(session_agent.to_owned())),
     }
+}
+
+/// A runtime's session agent is built in: its permission fence needs no
+/// files from the new checkout. The actual open still binds there and
+/// checks the mode again, including a fresh read of the starter's choice.
+async fn check_worktree_modes(
+    runtime: crate::agent::AgentRuntime,
+    workspace: &Workspace,
+    global: std::sync::Arc<crate::config::Config>,
+    with: &OpenWith,
+    started: bool,
+    opens_in: Option<PermissionMode>,
+    choice: Option<(&Choosing, &wire::StartedSessionDefaults)>,
+) -> Result<(), RpcError> {
+    if runtime.session_agent().is_none() {
+        return Ok(());
+    }
+    let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
+    let environment = SessionEnvironment::new(with.environment.clone());
+    let cwd = workspace.path().to_owned();
+    let agent = tokio::task::spawn_blocking(move || {
+        super::open::bind_session_agent(&cwd, &global, runtime, &environment)
+    })
+    .await
+    .map_err(|error| open_failed(error.into()))?
+    .map_err(open_failed)?
+    .attended_as(attendance);
+    let mode = opens_in.unwrap_or(agent.permission_mode());
+    agent
+        .admits(mode)
+        .map_err(|error| open_failed(ModeUnsupported::of(&agent, mode, &error).into()))?;
+    if let Some((choosing, chosen)) = choice {
+        let mode = chosen
+            .permission_mode
+            .map(PermissionMode::try_from)
+            .transpose()
+            .map_err(|_| {
+                choice_refused(&choosing.id, "in the permission mode", UNREADABLE_CHOICE)
+            })?;
+        apply_started_mode(&choosing.id, mode, opens_in, |mode| agent.admits(mode))?;
+    }
+    Ok(())
+}
+
+pub(super) const UNREADABLE_CHOICE: &str =
+    "this rho could not read the saved choice, as when a newer rho saved it";
+
+pub(super) fn choice_refused(choosing: &SessionId, part: &str, message: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!("could not open the session {part} chosen for the sessions {choosing} starts: {message}"),
+    )
+}
+
+/// An explicit opening mode replaces the starter's mode, not its saved choice.
+pub(super) fn apply_started_mode(
+    choosing: &SessionId,
+    mode: Option<PermissionMode>,
+    asked: Option<PermissionMode>,
+    apply: impl FnOnce(PermissionMode) -> anyhow::Result<()>,
+) -> Result<(), RpcError> {
+    if let (Some(mode), None) = (mode, asked) {
+        apply(mode).map_err(|error| {
+            choice_refused(choosing, "in the permission mode", &format!("{error:#}"))
+        })?;
+    }
+    Ok(())
 }
 
 /// What decides a new session's runtime.
@@ -317,6 +387,16 @@ impl Sessions {
         let (workspace, worktree) = match worktree {
             false => (workspace, None),
             true => {
+                check_worktree_modes(
+                    engine,
+                    &workspace,
+                    global.clone(),
+                    &with,
+                    starter.is_some(),
+                    opens_in,
+                    choosing.as_ref().zip(chosen.as_ref()),
+                )
+                .await?;
                 let start = crate::worktree::Start::of(&global);
                 let (workspace, added) =
                     worktree::add_for_session(&self.worktrees, &workspace, start).await?;
