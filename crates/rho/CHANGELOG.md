@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.21.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.20.0...rho-coding-agent-v3.21.0) (2026-12-12)
+
+
+### Features
+
+* **protocol:** show when Devin needs a sign-in in the runtime list ([#2513](https://github.com/matthewyjiang/rho/issues/2513)) ([84e172a](https://github.com/matthewyjiang/rho/commit/84e172aaba720e2e1cc20e62d086ad77326868d3))
+* **providers:** support persistent reasoning for up to 24 hours on GPT-6.3 Astra ([#2518](https://github.com/matthewyjiang/rho/issues/2518)) ([6096b5d](https://github.com/matthewyjiang/rho/commit/6096b5d1c9b6cf3d8ea755ce20832a3199185949))
+* **session:** offer persistent reasoning for long GPT-6.3 Astra turns ([#2519](https://github.com/matthewyjiang/rho/issues/2519)) ([3f2ee38](https://github.com/matthewyjiang/rho/commit/3f2ee389b68d822f50fd60ff6372bf34f770fdb3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.13.0 to 3.14.0
+
 ## [3.20.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.19.0...rho-coding-agent-v3.20.0) (2026-12-11)
 
 

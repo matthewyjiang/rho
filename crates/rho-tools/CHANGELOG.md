@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.20.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.19.0...rho-agent-tools-v2.20.0) (2026-12-12)
+
+
+### Features
+
+* **protocol:** show when Devin needs a sign-in in the runtime list ([#2513](https://github.com/matthewyjiang/rho/issues/2513)) ([84e172a](https://github.com/matthewyjiang/rho/commit/84e172aaba720e2e1cc20e62d086ad77326868d3))
+* **providers:** support persistent reasoning for up to 24 hours on GPT-6.3 Astra ([#2518](https://github.com/matthewyjiang/rho/issues/2518)) ([6096b5d](https://github.com/matthewyjiang/rho/commit/6096b5d1c9b6cf3d8ea755ce20832a3199185949))
+
 ## [2.19.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.18.0...rho-agent-tools-v2.19.0) (2026-12-11)
 
 

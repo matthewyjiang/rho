@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.6.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.5.0...rho-sdk-v6.6.0) (2026-12-12)
+
+
+### Features
+
+* **providers:** support persistent reasoning for up to 24 hours on GPT-6.3 Astra ([#2518](https://github.com/matthewyjiang/rho/issues/2518)) ([6096b5d](https://github.com/matthewyjiang/rho/commit/6096b5d1c9b6cf3d8ea755ce20832a3199185949))
+
 ## [6.5.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.4.0...rho-sdk-v6.5.0) (2026-12-09)
 
 
