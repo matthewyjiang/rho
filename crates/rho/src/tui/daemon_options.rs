@@ -116,10 +116,10 @@ pub(super) struct OptionRequests {
     confirmed: Option<ModelRef>,
 }
 
-#[derive(Clone, Copy)]
 enum SwitchNotice {
     AwaitingOptions,
     Observed,
+    Superseded,
     Silent,
 }
 
@@ -156,18 +156,41 @@ impl OptionRequests {
         if confirmed.as_ref() == Some(current) {
             return true;
         }
-        // Routed events can overtake several replies. A refusal consumes
-        // nothing; the first success for this model claims the transition.
-        self.mark_switch(current, SwitchNotice::Observed);
+        // Events can overtake replies. In B → C → B the first B reply
+        // must not claim the second B transition. Only requests from the
+        // current transition onward can still announce a switch.
+        let first = self.pending.iter().position(|(change, notice)| {
+            !matches!(notice, SwitchNotice::Superseded)
+                && matches!(change, SessionChange::Model { model, .. } if model == current)
+        });
+        for (index, (change, notice)) in self.pending.iter_mut().enumerate() {
+            let SessionChange::Model { model, .. } = change else {
+                continue;
+            };
+            if first.is_some_and(|first| index < first) {
+                *notice = SwitchNotice::Superseded;
+            } else if matches!(
+                notice,
+                SwitchNotice::AwaitingOptions | SwitchNotice::Observed
+            ) {
+                *notice = if model == current {
+                    SwitchNotice::Observed
+                } else if first.is_none() && matches!(notice, SwitchNotice::Observed) {
+                    SwitchNotice::Superseded
+                } else {
+                    SwitchNotice::AwaitingOptions
+                };
+            }
+        }
         false
     }
 
-    fn mark_switch(&mut self, target: &ModelRef, state: SwitchNotice) {
+    fn consume_switch(&mut self, target: &ModelRef) {
         for (change, notice) in &mut self.pending {
-            if !matches!(notice, SwitchNotice::Silent)
+            if matches!(notice, SwitchNotice::Observed)
                 && matches!(change, SessionChange::Model { model, .. } if model == target)
             {
-                *notice = state;
+                *notice = SwitchNotice::AwaitingOptions;
             }
         }
     }
@@ -276,12 +299,11 @@ impl App {
             self.stop_pending_prompts();
         }
         if let SessionChange::Model { model, .. } = change {
-            if refused {
+            if refused || matches!(notice, SwitchNotice::Superseded) {
                 return;
             }
             self.daemon_option_requests.confirmed = None;
-            self.daemon_option_requests
-                .mark_switch(&model, SwitchNotice::AwaitingOptions);
+            self.daemon_option_requests.consume_switch(&model);
             let shown = self
                 .daemon_options
                 .as_ref()
@@ -291,7 +313,10 @@ impl App {
                 SwitchNotice::AwaitingOptions if !shown => {
                     self.daemon_option_requests.confirmed = Some(model)
                 }
-                SwitchNotice::Silent | SwitchNotice::Observed | SwitchNotice::AwaitingOptions => {}
+                SwitchNotice::Silent
+                | SwitchNotice::Superseded
+                | SwitchNotice::Observed
+                | SwitchNotice::AwaitingOptions => {}
             }
         }
     }

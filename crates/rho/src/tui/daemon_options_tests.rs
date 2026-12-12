@@ -392,6 +392,7 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
     #[derive(Clone, Copy, Debug)]
     enum Step {
         AskAgain,
+        AskOther,
         Applied,
         Refused,
         Target,
@@ -401,6 +402,12 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
     const BEFORE: &str = "status before the switch";
     for (steps, announce_at) in [
         (&[Target, Applied][..], Some(1)),
+        (
+            &[
+                AskOther, AskAgain, Target, Other, Target, Applied, Applied, Applied,
+            ],
+            Some(7),
+        ),
         (&[AskAgain, Target, Refused, Applied], Some(3)),
         (&[AskAgain, Applied, Refused, Target], Some(3)),
         (&[AskAgain, Target, Applied, Applied], Some(2)),
@@ -425,6 +432,14 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
             app.set_status(BEFORE);
             match step {
                 AskAgain => app.daemon_option_requests.push_back(change.clone()),
+                AskOther => {
+                    app.daemon_option_requests
+                        .push_back(rho_protocol::SessionChange::Model {
+                            model: options_on("xai", "api-key").model.current,
+                            auth: None,
+                            setup: false,
+                        })
+                }
                 Applied => app.finish_daemon_option_request(/*refused*/ false),
                 Refused => app.finish_daemon_option_request(/*refused*/ true),
                 Target => app.show_daemon_options(asked.clone()),
