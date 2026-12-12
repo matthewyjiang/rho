@@ -273,6 +273,9 @@ fn finish(
     result: Result<ProviderUsageLimits, super::UsageLimitsError>,
 ) -> LimitsSection {
     match result {
+        Ok(limits) if limits.partial && limits.windows.is_empty() => {
+            row.failure = Some(LimitsFailure::Unavailable);
+        }
         Ok(limits) => {
             let mut partial = limits.partial;
             let windows = limits

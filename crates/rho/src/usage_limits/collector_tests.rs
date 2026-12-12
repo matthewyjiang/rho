@@ -73,25 +73,28 @@ fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
     ] {
         let slot = Slot::default();
         let binding = Binding::Credentials([1; 32]);
-        let previous = LimitsSample::new(LimitsOrigin::Cached, 123, vec![]);
+        let mut old = LimitsWindow::new("Weekly".into());
+        old.remaining_percent = Some(62.0);
+        let previous = LimitsSample::new(LimitsOrigin::Cached, 123, vec![old]);
         slot.remember(binding, &previous);
-        let current = finish(
-            &slot,
-            binding,
-            UsageProviderKind::KimiCode.section(),
-            Ok(report),
-        )
-        .sample
-        .unwrap();
-        assert!(current.partial);
-        assert_eq!(
-            current
-                .windows
-                .iter()
-                .map(|w| w.remaining_percent)
-                .collect::<Vec<_>>(),
-            expected
-        );
+        let mut row = UsageProviderKind::KimiCode.section();
+        row.sample = slot.last(binding);
+        let reply = finish(&slot, binding, row, Ok(report));
+        if expected.is_empty() {
+            assert_eq!(reply.failure, Some(LimitsFailure::Unavailable));
+            assert_eq!(reply.sample, Some(previous.clone()));
+        } else {
+            let current = reply.sample.unwrap();
+            assert!(current.partial);
+            assert_eq!(
+                current
+                    .windows
+                    .iter()
+                    .map(|w| w.remaining_percent)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
         assert_eq!(slot.last(binding), Some(previous));
     }
     assert!(!absent.windows().partial);
