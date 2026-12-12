@@ -1,4 +1,4 @@
-//! Admission and dispatch for upload requests on one connection.
+//! Per-connection and host-wide admission for upload requests.
 
 use std::{future::Future, sync::Arc};
 
@@ -16,6 +16,17 @@ use crate::{
 /// specific live session. Stop admission and clean up on [`Caller::left`],
 /// including calls that race departure. Never put request data in errors.
 pub trait UploadService: Send + Sync {
+    /// Try to reserve capacity across connections for one begin, write or
+    /// finish. Never block or queue. The reader has parsed the JSON frame
+    /// and checked permissions and the connection slot, but has not spawned
+    /// a task or decoded the chunk. Abort bypasses both gates.
+    ///
+    /// Return an owned guard (e.g. an owned semaphore permit). It drops on
+    /// completion, error or task cancellation. The default adds no host limit.
+    fn try_admit(&self) -> Result<impl Send + 'static, UploadLimit> {
+        Ok(())
+    }
+
     /// Reserve the entire validated manifest before accepting any bytes.
     fn begin(
         &self,
@@ -90,32 +101,47 @@ impl Uploads {
             responder.send(outcome);
             return;
         }
-        let Ok(slot) = self.0.clone().try_lock_owned() else {
-            responder.send(Err(limit_error(UploadLimit::Exceeded {
+        let upload = match call {
+            UploadCall::Write | UploadCall::Finish => UploadId::in_message(&params),
+            UploadCall::Begin | UploadCall::Abort => None,
+        };
+        let host = service.host().uploads();
+        let admission = self
+            .0
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| UploadLimit::Exceeded {
                 name: UploadBudget::OutstandingOperations,
                 asked: 2,
                 limit: 1,
-            })));
-            return;
+            })
+            .and_then(|slot| host.try_admit().map(|permit| (permit, slot)));
+        let permit = match admission {
+            Ok(permit) => permit,
+            Err(error) => {
+                if let Some(upload) = upload {
+                    let _ = host.abort(caller, UploadAbortParams { upload });
+                }
+                responder.send(Err(error.into()));
+                return;
+            }
         };
         calls.spawn(async move {
             let host = service.host().uploads();
-            let upload = match call {
-                UploadCall::Write | UploadCall::Finish => UploadId::in_message(&params),
-                UploadCall::Begin | UploadCall::Abort => None,
-            };
             let outcome = call.run(params, host, caller.clone()).await;
             if let (Err(_), Some(upload)) = (&outcome, upload) {
                 let _ = host.abort(caller, UploadAbortParams { upload });
             }
-            drop(slot);
+            drop(permit);
             responder.send(outcome);
         });
     }
 }
 
-fn limit_error(error: UploadLimit) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, error.to_string()).with_data(serde_json::json!(error))
+impl From<UploadLimit> for RpcError {
+    fn from(error: UploadLimit) -> Self {
+        Self::new(ErrorCode::InvalidParams, error.to_string()).with_data(serde_json::json!(error))
+    }
 }
 
 fn invalid() -> RpcError {
@@ -150,13 +176,12 @@ impl UploadCall {
         match self {
             Self::Begin => {
                 let params = decode::<UploadBegin>(params)?;
-                params.total_bytes().map_err(limit_error)?;
+                params.total_bytes()?;
                 encode_result::<UploadBegin>(&host.begin(caller, params).await?)
             }
             Self::Write => {
                 if let Some(data) = params.get("data").and_then(Value::as_str) {
-                    check_limit(UploadBudget::BodyBytes, data.len(), UPLOAD_BODY_MAX_BYTES)
-                        .map_err(limit_error)?;
+                    check_limit(UploadBudget::BodyBytes, data.len(), UPLOAD_BODY_MAX_BYTES)?;
                 }
                 let params = decode::<UploadWrite>(params)?;
                 params
@@ -167,7 +192,7 @@ impl UploadCall {
             }
             Self::Finish => {
                 let params = decode::<UploadFinish>(params)?;
-                params.validate().map_err(limit_error)?;
+                params.validate()?;
                 let response = host.finish(caller, params).await?;
                 response.check_size().map_err(|e| {
                     RpcError::new(ErrorCode::InternalError, e.to_string())
