@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
+use super::super::tests::TestStore;
 use super::*;
 
 // Covers: observed rows retain their age and can have no percentage; the
@@ -101,11 +102,11 @@ fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
 // Owner: daemon credential selection and publication fence.
 #[tokio::test]
 async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
-    use rho_providers::credentials::{save_provider_api_key, MemoryCredentialStore};
+    use rho_providers::credentials::save_provider_api_key;
     use std::sync::Mutex;
 
     let store = |secret| {
-        let store = Arc::new(MemoryCredentialStore::default());
+        let store = Arc::new(TestStore::default());
         save_provider_api_key(store.as_ref(), "opencode-go", secret).unwrap();
         store as Arc<dyn CredentialStore>
     };
@@ -146,7 +147,7 @@ async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
                 result,
             )
             .await;
-            let cached = slot.last(key(pinned, store.as_ref(), &tokens));
+            let cached = slot.last(key(pinned, store.as_ref(), source, &tokens));
             (published.is_some(), cached.is_some())
         };
         let switch = async {
@@ -157,4 +158,70 @@ async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
         let (found, ()) = tokio::join!(fetch, switch);
         assert_eq!(found, (pinned, pinned));
     }
+}
+
+// Covers: even identical keys must not share an in-flight result if one
+// caller's key follows store changes and the other's is an environment override.
+// Owner: credential binding and refresh coalescing.
+#[tokio::test]
+async fn a_stored_key_cannot_join_an_environment_refresh() {
+    use rho_providers::credentials::save_provider_api_key;
+    let store = TestStore::default();
+    save_provider_api_key(&store, "opencode-go", "initial").unwrap();
+    let binding = |value| {
+        let (tokens, source) = OpenCodeGoUsage::configured_tokens_from(&store, value)
+            .unwrap()
+            .unwrap();
+        key(/*pinned*/ false, &store, source, &tokens)
+    };
+    let slot = Slot::default();
+    let (go, wait) = tokio::sync::oneshot::channel();
+    let read = slot.refresh(binding(Some("initial".into())), async {
+        wait.await.unwrap();
+        Some(UsageProviderKind::OpenCodeGo.section())
+    });
+    let replace = async {
+        let stored = slot.refresh(binding(None), async { panic!("concurrent probe") });
+        save_provider_api_key(&store, "opencode-go", "replacement").unwrap();
+        go.send(()).unwrap();
+        stored.await
+    };
+    let (env, stored) = tokio::join!(biased; read, replace);
+    assert!(env.unwrap().is_some());
+    assert!(stored.is_err());
+}
+
+// Covers: a snapshot that straddles a default-store change cannot be shown
+// as one consistent view. Owner: daemon snapshot assembly.
+#[tokio::test]
+async fn snapshot_is_discarded_when_the_default_store_changes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let initial = AtomicBool::new(true);
+    let credentials = Credentials {
+        pinned: false,
+        resolve: Arc::new(move || {
+            let mut store = TestStore::default();
+            store.backend = Some(
+                if initial.swap(false, Ordering::Relaxed) {
+                    "file"
+                } else {
+                    "os"
+                }
+                .into(),
+            );
+            Some(Arc::new(store))
+        }),
+    };
+    let profiles = Profiles {
+        claude: false,
+        agy: false,
+    };
+    assert_eq!(
+        Limits::default()
+            .read(None, credentials, profiles)
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::InternalError)
+    );
 }

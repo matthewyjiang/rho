@@ -12,11 +12,20 @@ use rho_providers::credentials::{
 };
 
 #[derive(Default)]
-struct TestStore {
+pub(super) struct TestStore {
+    pub(super) backend: Option<String>,
     secrets: Mutex<HashMap<String, String>>,
 }
 
 impl CredentialStore for TestStore {
+    fn environment_variable(&self, name: &str) -> Option<String> {
+        if name == crate::credential_store::ENV_BACKEND {
+            self.backend.clone()
+        } else {
+            None
+        }
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         Ok(self.secrets.lock().unwrap().get(account).cloned())
     }
@@ -134,7 +143,7 @@ async fn codex_source_sends_oauth_and_account_headers() {
                 id_token: None,
                 account_id: Some("account-123".into()),
             },
-            CodexAuthSource::Store,
+            TokenAuthSource::Store,
         )
         .await
         .unwrap();

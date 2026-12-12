@@ -81,6 +81,8 @@ pub enum UsageFailure {
 
 #[derive(Debug, Error)]
 pub enum UsageLimitsError {
+    #[error("could not select the credential store")]
+    StoreUnavailable,
     #[error("unusable usage report")]
     InvalidReport,
     #[error("could not load credentials: {0}")]
@@ -118,6 +120,7 @@ impl UsageLimitsError {
                 UsageFailure::RateLimited
             }
             Self::Request { .. }
+            | Self::StoreUnavailable
             | Self::InvalidReport
             | Self::Credentials(_)
             | Self::Refresh { .. }
@@ -231,7 +234,7 @@ type ConfiguredTokens<T, S> = Result<Option<(T, S)>, UsageLimitsError>;
 
 /// Where an env-or-store provider found its active credentials. Only stored
 /// credentials may be refreshed and persisted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 enum TokenAuthSource {
     Env,
     Store,
@@ -244,8 +247,6 @@ type RefreshFuture<'a, T> =
 /// Token-authenticated usage endpoint. [`TokenUsageSource`] owns the shared ladder.
 trait UsageProvider: Send + Sync + 'static {
     type Tokens: Clone + Serialize + Send + Sync + 'static;
-    /// Whether a refresh may replace stored tokens.
-    type Source: Copy + Eq + Send + Sync + 'static;
     type Payload: serde::de::DeserializeOwned + Send;
 
     /// Name shown to the user and carried on [`UsageLimitsError`].
@@ -263,7 +264,7 @@ trait UsageProvider: Send + Sync + 'static {
     /// `Ok(None)` means the provider is not connected, not that it failed.
     fn configured_tokens(
         store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<Self::Tokens, Self::Source>;
+    ) -> ConfiguredTokens<Self::Tokens, TokenAuthSource>;
 
     /// Applies provider authentication and headers to a prepared request.
     fn authorize(
@@ -276,7 +277,7 @@ trait UsageProvider: Send + Sync + 'static {
         client: &'a reqwest::Client,
         store: &'a dyn CredentialStore,
         tokens: &'a Self::Tokens,
-        source: Self::Source,
+        source: TokenAuthSource,
     ) -> RefreshFuture<'a, Self::Tokens>;
 
     /// Decoded payload → reported windows.
@@ -314,7 +315,7 @@ impl<P: UsageProvider> TokenUsageSource<P> {
         &self,
         store: Arc<dyn CredentialStore>,
         tokens: &mut P::Tokens,
-        source: P::Source,
+        source: TokenAuthSource,
     ) -> Result<ProviderUsageLimits, UsageLimitsError> {
         let response = finish_auth_retry(
             P::PROVIDER,
@@ -357,7 +358,6 @@ struct CodexUsage;
 
 impl UsageProvider for CodexUsage {
     type Tokens = CodexTokens;
-    type Source = CodexAuthSource;
     type Payload = CodexUsagePayload;
 
     const PROVIDER: &'static str = "Codex";
@@ -366,7 +366,7 @@ impl UsageProvider for CodexUsage {
 
     fn configured_tokens(
         store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<CodexTokens, CodexAuthSource> {
+    ) -> ConfiguredTokens<CodexTokens, TokenAuthSource> {
         if let Some(access_token) = store.environment_variable("CODEX_ACCESS_TOKEN") {
             return Ok(Some((
                 CodexTokens {
@@ -375,10 +375,10 @@ impl UsageProvider for CodexUsage {
                     id_token: None,
                     account_id: store.environment_variable("CODEX_ACCOUNT_ID"),
                 },
-                CodexAuthSource::Env,
+                TokenAuthSource::Env,
             )));
         }
-        Ok(load_codex_tokens(store)?.map(|tokens| (tokens, CodexAuthSource::Store)))
+        Ok(load_codex_tokens(store)?.map(|tokens| (tokens, TokenAuthSource::Store)))
     }
 
     fn authorize(
@@ -398,13 +398,15 @@ impl UsageProvider for CodexUsage {
         client: &'a reqwest::Client,
         store: &'a dyn CredentialStore,
         tokens: &'a CodexTokens,
-        source: CodexAuthSource,
+        source: TokenAuthSource,
     ) -> RefreshFuture<'a, CodexTokens> {
         Box::pin(async move {
-            let Some(refresh_token) = tokens.refresh_token.clone() else {
+            let (TokenAuthSource::Store, Some(refresh_token)) =
+                (source, tokens.refresh_token.as_deref())
+            else {
                 return Ok(None);
             };
-            refresh_codex_token(client, store, &refresh_token, source, tokens)
+            refresh_codex_token(client, store, refresh_token, CodexAuthSource::Store, tokens)
                 .await
                 .map(Some)
                 .map_err(|error| UsageLimitsError::Refresh {
@@ -445,7 +447,6 @@ impl KimiUsage {
 
 impl UsageProvider for KimiUsage {
     type Tokens = KimiTokens;
-    type Source = TokenAuthSource;
     type Payload = KimiUsagePayload;
 
     const PROVIDER: &'static str = "Kimi Code";
@@ -516,7 +517,6 @@ impl XaiUsage {
 
 impl UsageProvider for XaiUsage {
     type Tokens = XaiTokens;
-    type Source = TokenAuthSource;
     type Payload = XaiBillingPayload;
 
     const PROVIDER: &'static str = "SpaceXSI";
@@ -604,7 +604,6 @@ impl OpenCodeGoUsage {
 
 impl UsageProvider for OpenCodeGoUsage {
     type Tokens = OpenCodeGoKey;
-    type Source = TokenAuthSource;
     type Payload = OpenCodeGoUsagePayload;
 
     const PROVIDER: &'static str = "OpenCode Go";

@@ -89,13 +89,9 @@ pub(crate) fn installed() -> Option<crate::cli_runtime::CliExecutable> {
 pub(crate) async fn fetch_usage(
     adapter: &crate::cli_runtime::CliExecutable,
 ) -> Result<UsageProbeOutcome, UsageProbeError> {
-    let auth = probe::run(
-        adapter,
-        &[executable::CLI, "auth", "status"],
-        PROBE_TIMEOUT,
-    )
-    .await
-    .ok_or(UsageProbeError::Auth)?;
+    let auth = probe::run(adapter, &[executable::CLI, "auth", "status"], PROBE_TIMEOUT)
+        .await
+        .ok_or(UsageProbeError::Auth)?;
     // Signed out can exit nonzero with valid JSON, as in auth::query.
     let status: ClaudeAuthStatus =
         serde_json::from_slice(&auth.stdout).map_err(|_| UsageProbeError::Auth)?;

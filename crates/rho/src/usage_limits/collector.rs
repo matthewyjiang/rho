@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     now_unix, CodexUsage, CredentialStore, KimiUsage, OpenCodeGoUsage, ProviderUsageLimits,
-    TokenUsageSource, UsageFailure, UsageProvider, UsageProviderKind, XaiUsage,
+    TokenAuthSource, TokenUsageSource, UsageFailure, UsageProvider, UsageProviderKind, XaiUsage,
 };
 use crate::{
     antigravity_runtime::usage as agy,
@@ -82,6 +82,48 @@ impl Limits {
         credentials: Credentials,
         profiles: Profiles,
     ) -> Result<LimitsReadResponse, RpcError> {
+        if refresh.is_some() {
+            return self.collect(refresh, &credentials, profiles).await;
+        }
+
+        // A passive read is one view: don't combine a file-store row and an
+        // OS-store row if the default changes during the credential sweep.
+        let resolve = credentials.resolve.clone();
+        let selected = credential_store::read_off_workers(move || resolve())
+            .await
+            .ok()
+            .flatten();
+        let backend = selected
+            .as_ref()
+            .and_then(|store| store.environment_variable(credential_store::ENV_BACKEND));
+        let snapshot = Credentials {
+            resolve: Arc::new(move || selected.clone()),
+            pinned: credentials.pinned,
+        };
+        let result = self.collect(None, &snapshot, profiles).await?;
+        if backend.is_some() && !credentials.pinned {
+            let current = credential_store::read_off_workers(move || {
+                (credentials.resolve)()?.environment_variable(credential_store::ENV_BACKEND)
+            })
+            .await
+            .ok()
+            .flatten();
+            if current != backend {
+                return Err(RpcError::new(
+                    ErrorCode::InternalError,
+                    "credential store changed during limits read",
+                ));
+            }
+        }
+        Ok(result)
+    }
+
+    async fn collect(
+        &self,
+        refresh: Option<LimitsSectionId>,
+        credentials: &Credentials,
+        profiles: Profiles,
+    ) -> Result<LimitsReadResponse, RpcError> {
         let mut sections = Vec::new();
         for (&kind, slot) in &self.slots {
             let row = kind.section();
@@ -93,18 +135,16 @@ impl Limits {
                 UsageProviderKind::ClaudeCode => claude(slot, row, profiles.claude, live).await,
                 UsageProviderKind::Antigravity => antigravity(slot, row, profiles.agy, live).await,
                 UsageProviderKind::Codex => {
-                    self.http::<CodexUsage>(slot, row, &credentials, live).await
+                    self.http::<CodexUsage>(slot, row, credentials, live).await
                 }
                 UsageProviderKind::KimiCode => {
-                    self.http::<KimiUsage>(slot, row, &credentials, live).await
+                    self.http::<KimiUsage>(slot, row, credentials, live).await
                 }
                 UsageProviderKind::OpenCodeGo => {
-                    self.http::<OpenCodeGoUsage>(slot, row, &credentials, live)
+                    self.http::<OpenCodeGoUsage>(slot, row, credentials, live)
                         .await
                 }
-                UsageProviderKind::Xai => {
-                    self.http::<XaiUsage>(slot, row, &credentials, live).await
-                }
+                UsageProviderKind::Xai => self.http::<XaiUsage>(slot, row, credentials, live).await,
             };
             sections.extend(read);
             if live {
@@ -132,7 +172,7 @@ impl Limits {
         else {
             return unavailable(row);
         };
-        let binding = key(credentials.pinned, store.as_ref(), &tokens);
+        let binding = key(credentials.pinned, store.as_ref(), source, &tokens);
         row.refreshable = true;
         row.sample = slot.last(binding);
         if !live {
@@ -175,7 +215,7 @@ async fn settle<P: UsageProvider>(
     row: LimitsSection,
     store: &dyn CredentialStore,
     tokens: &P::Tokens,
-    source: P::Source,
+    source: TokenAuthSource,
     result: Result<ProviderUsageLimits, super::UsageLimitsError>,
 ) -> Option<LimitsSection> {
     // A client can cancel before logout without stopping this RPC.
@@ -186,8 +226,8 @@ async fn settle<P: UsageProvider>(
         failed.sample = None;
         return unavailable(failed);
     };
-    let updated = key(credentials.pinned, store, tokens);
-    if source != active || key(credentials.pinned, selected.as_ref(), &current) != updated {
+    let updated = key(credentials.pinned, store, source, tokens);
+    if key(credentials.pinned, selected.as_ref(), active, &current) != updated {
         return None;
     }
     Some(finish(slot, updated, row, result))
@@ -195,9 +235,10 @@ async fn settle<P: UsageProvider>(
 
 async fn configured<P: UsageProvider>(
     credentials: Credentials,
-) -> Result<Option<(Arc<dyn CredentialStore>, P::Tokens, P::Source)>, super::UsageLimitsError> {
+) -> Result<Option<(Arc<dyn CredentialStore>, P::Tokens, TokenAuthSource)>, super::UsageLimitsError>
+{
     credential_store::read_off_workers(move || {
-        let store = (credentials.resolve)().ok_or(super::UsageLimitsError::InvalidReport)?;
+        let store = (credentials.resolve)().ok_or(super::UsageLimitsError::StoreUnavailable)?;
         AppCredentialStore::reread_external_logins();
         Ok(P::configured_tokens(store.as_ref())?.map(|(tokens, source)| (store, tokens, source)))
     })
@@ -205,11 +246,17 @@ async fn configured<P: UsageProvider>(
 }
 
 // Only in memory. Don't retain the credential itself for the lifetime of the daemon.
-fn key(pinned: bool, store: &dyn CredentialStore, tokens: &impl serde::Serialize) -> Binding {
+fn key(
+    pinned: bool,
+    store: &dyn CredentialStore,
+    source: TokenAuthSource,
+    tokens: &impl serde::Serialize,
+) -> Binding {
     let mut digest = Sha256::new();
     let backend = store.environment_variable(credential_store::ENV_BACKEND);
     digest.update(
-        serde_json::to_vec(&(pinned, backend, tokens)).expect("token fields are JSON values"),
+        serde_json::to_vec(&(pinned, backend, source, tokens))
+            .expect("token fields are JSON values"),
     );
     Binding::Credentials(digest.finalize().into())
 }
