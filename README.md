@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/prompt-dark.png">
+  <img src="docs/public/prompt.png" width="64" height="64" alt="">
+</picture>
+
 # Rho
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/matthewyjiang/rho)

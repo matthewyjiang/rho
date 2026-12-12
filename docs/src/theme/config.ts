@@ -15,22 +15,13 @@ export type NavItem = {
   external?: boolean
 }
 
-export type SiteMark =
-  /** An image shown as drawn, such as an app icon: a site path under `public/`. */
-  | { image: string }
-  /**
-   * SVG markup inlined in the tile. Its elements with class `mark-tile` and
-   * `mark-ink` take the theme's mark colours, so the mark follows the mode.
-   */
-  | { svg: string }
-
 export type SiteConfig = {
   title: string
-  /** One-line pitch: the homepage hero and the site's meta description. */
+  /** One-line pitch: the site's meta description. */
   description: string
   repo: string
-  /** Tile beside the name in the top bar and above the homepage wordmark. */
-  mark: SiteMark
+  /** Pixel artwork under public/, one file per mode. */
+  mark: { light: string; dark: string }
   /** Top bar section links, left to right. */
   nav: NavItem[]
   /** The one primary pill at the right of the top bar. */
