@@ -215,12 +215,15 @@ async fn cancelled_upload_drains_begin_and_aborts_on_the_same_connection() {
             result = &mut upload => panic!("early result {result:?}"),
             () = host.begun.notified() => {}
         }
-        let overlap = client
-            .request::<UploadFinish>(&UploadFinishParams {
+        let overlap = tokio::time::timeout(
+            RESPONSE_DEADLINE,
+            client.request::<UploadFinish>(&UploadFinishParams {
                 upload: batch(),
                 sha256: vec![UploadDigest::from([0; 32])],
-            })
-            .await;
+            }),
+        )
+        .await
+        .expect("overlapping upload is refused, not queued");
         assert!(matches!(
             UploadError::from(overlap.unwrap_err()),
             UploadError::Limit(UploadLimit::Exceeded {
