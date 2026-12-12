@@ -713,8 +713,15 @@ where
     I: IntoIterator<Item = (&'a str, &'a str, &'a ModelMetadata)>,
 {
     with_models_dev_cache(|connection| {
-        let Ok(tx) = connection.transaction() else {
+        let Ok(tx) = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) else {
             return 0;
+        };
+        let canonical = match proxy_index {
+            Some(update) => match update.catalog(&tx) {
+                Ok(catalog) => catalog,
+                Err(_) => return 0,
+            },
+            None => None,
         };
         let mut written = 0;
         let mut tree_ids = Vec::new();
@@ -730,6 +737,9 @@ where
                 return 0;
             };
             for (provider, model, row) in entries {
+                if provider == cliproxyapi::PARTIAL_ROWS && canonical.is_none() {
+                    continue;
+                }
                 let Ok(contents) = serde_json::to_string(row) else {
                     continue;
                 };
@@ -743,10 +753,10 @@ where
                     .is_ok()
                 {
                     written += 1;
-                    if proxy_index.is_some() && provider == MODEL_ID_CATALOG_CACHE_PROVIDER {
-                        tree_ids.push(model);
+                    if canonical.is_some() && matches!(provider, MODEL_ID_CATALOG_CACHE_PROVIDER | cliproxyapi::PARTIAL_ROWS) {
+                        tree_ids.push((provider, model));
                     }
-                } else if proxy_index.is_some() {
+                } else if canonical.is_some() {
                     return 0;
                 }
             }
@@ -754,8 +764,8 @@ where
         if written == 0 {
             return 0;
         }
-        if let Some(update) = proxy_index {
-            if cliproxyapi::replace_index(&tx, update, tree_ids.into_iter()).is_err() {
+        if let Some(canonical) = canonical {
+            if cliproxyapi::replace_index(&tx, canonical, tree_ids.into_iter()).is_err() {
                 return 0;
             }
         }

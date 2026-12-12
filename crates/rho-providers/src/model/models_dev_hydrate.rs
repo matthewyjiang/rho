@@ -225,12 +225,21 @@ pub(super) fn hydrate_catalog_from_api(
             for model_id in provider.models.keys() {
                 let tree_id = format!("{slug}/{model_id}");
                 api_ids.insert(tree_id.clone());
-                let Some(row) = document::cached_row_from_catalog(api, slug, model_id, policy)
-                    .filter(|row| row.reasoning_metadata_complete)
+                let Some(mut row) = document::cached_row_from_catalog(api, slug, model_id, policy)
                 else {
                     continue;
                 };
-                entries.push((MODEL_ID_CATALOG_CACHE_PROVIDER.to_string(), tree_id, row));
+                let source = if row.reasoning_metadata_complete {
+                    MODEL_ID_CATALOG_CACHE_PROVIDER
+                } else {
+                    // Unsupported controls (e.g. a token budget) say nothing
+                    // about price or limits. Don't expose them as effort levels.
+                    row.reasoning_metadata_complete = true;
+                    row.supported_reasoning_levels = None;
+                    row.reasoning_off_behavior = super::ReasoningOffBehavior::Omit;
+                    super::cliproxyapi::PARTIAL_ROWS
+                };
+                entries.push((source.to_string(), tree_id, row));
             }
         }
         for (canonical_id, model) in canonical.iter() {
@@ -309,7 +318,7 @@ struct ExtraCatalogDocs {
 
 /// Sentinel stored in `catalog_snapshot.borrowed_slugs` for the shared tree.
 const EXTRA_CATALOG_DOCS_FULL_TREE: &str = "*";
-const EXTRA_CATALOG_DOCS_PROXY_INDEX: &str = "*/cliproxyapi";
+const EXTRA_CATALOG_DOCS_PROXY_INDEX: &str = "*/cliproxyapi-sources";
 
 fn needed_extra_catalog_docs() -> ExtraCatalogDocs {
     let mut docs = ExtraCatalogDocs::default();

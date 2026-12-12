@@ -6,33 +6,40 @@ use rusqlite::{params, Transaction};
 
 use super::{
     decode_cached_row, document::ModelsDevCanonicalCatalog, with_models_dev_cache, CacheFreshness,
-    ModelMetadata, MODEL_ID_CATALOG_CACHE_PROVIDER,
+    ModelMetadata,
 };
+
+/// Exact serving rows whose reasoning controls the shared tree cannot express.
+pub(super) const PARTIAL_ROWS: &str = "models.dev/cliproxyapi";
 
 pub(super) enum IndexUpdate<'a> {
     Required(&'a ModelsDevCanonicalCatalog),
     IfPresent(&'a ModelsDevCanonicalCatalog),
 }
 
-/// Only index this snapshot's complete tree rows. The tree itself also holds
-/// stale rows for offline model-id hosts, which cannot establish identity.
+impl<'a> IndexUpdate<'a> {
+    /// A model-id-only process also refreshes the tree. Check under its writer
+    /// lock so a concurrent first proxy hydrate cannot leave the index behind.
+    pub(super) fn catalog(
+        self,
+        tx: &Transaction<'_>,
+    ) -> rusqlite::Result<Option<&'a ModelsDevCanonicalCatalog>> {
+        match self {
+            Self::Required(catalog) => Ok(Some(catalog)),
+            Self::IfPresent(catalog) => Ok(tx
+                .table_exists(None, "cliproxyapi_model_sources")?
+                .then_some(catalog)),
+        }
+    }
+}
+
+/// Only index the current snapshot. The tree itself also holds stale rows
+/// for offline model-id hosts, which cannot establish identity.
 pub(super) fn replace_index<'a>(
     tx: &Transaction<'_>,
-    update: IndexUpdate<'_>,
-    tree_ids: impl Iterator<Item = &'a str>,
+    canonical: &ModelsDevCanonicalCatalog,
+    tree_ids: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> rusqlite::Result<()> {
-    // A model-id-only process also refreshes the tree. Check under its writer
-    // lock so a concurrent first proxy hydrate cannot leave the index behind.
-    let canonical = match update {
-        IndexUpdate::Required(catalog) => catalog,
-        IndexUpdate::IfPresent(catalog) => {
-            if !tx.table_exists(None, "cliproxyapi_model_ids")? {
-                return Ok(());
-            }
-            catalog
-        }
-    };
-    // Count even labs whose serving row was incomplete and won't be indexed.
     let mut labs = HashMap::new();
     for (id, _) in canonical.iter() {
         if let Some((lab, model)) = id.split_once('/') {
@@ -43,22 +50,22 @@ pub(super) fn replace_index<'a>(
     }
 
     tx.execute_batch(
-        "create table if not exists cliproxyapi_model_ids (
-            wire_id text primary key, tree_id text not null
+        "create table if not exists cliproxyapi_model_sources (
+            wire_id text primary key, tree_id text not null, source text not null
          ) without rowid;
-         delete from cliproxyapi_model_ids;",
+         delete from cliproxyapi_model_sources;",
     )?;
-    let mut insert = tx.prepare("insert into cliproxyapi_model_ids values (?1, ?2)")?;
-    for id in tree_ids {
+    let mut insert = tx.prepare("insert into cliproxyapi_model_sources values (?1, ?2, ?3)")?;
+    for (source, id) in tree_ids {
         let Some((lab, model)) = id.split_once('/') else {
             continue;
         };
         if lab.is_empty() || model.is_empty() {
             continue;
         }
-        insert.execute(params![id, id])?;
+        insert.execute(params![id, id, source])?;
         if !model.contains('/') && labs.get(model).copied().flatten() == Some(lab) {
-            insert.execute(params![model, id])?;
+            insert.execute(params![model, id, source])?;
         }
     }
     Ok(())
@@ -89,9 +96,9 @@ pub(super) fn resolve(
 
     let (tree_id, contents, version): (String, String, i64) = with_models_dev_cache(|connection| {
         connection.query_row(
-            "select model, metadata_json, cache_version from cliproxyapi_model_ids
-             join model_metadata on provider = ?1 and model = tree_id where wire_id = ?2",
-            params![MODEL_ID_CATALOG_CACHE_PROVIDER, wire_id],
+            "select model, metadata_json, cache_version from cliproxyapi_model_sources
+             join model_metadata on provider = source and model = tree_id where wire_id = ?1",
+            [wire_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
     })

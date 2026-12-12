@@ -2212,6 +2212,10 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
     };
     let api = json!({
         "openai": {"models": {"gpt-test": {"name":"Direct", "reasoning":false, "cost":{"input":1.5}}}},
+        "google": {"models": {"gemini-2.5-pro": {
+            "name":"Gemini", "reasoning":true, "reasoning_options":[{"type":"budget_tokens"}],
+            "limit":{"context":1000000}, "modalities":{"input":["text","image"]}, "cost":{"input":1.25}
+        }}},
         "market": {"models": {
             "gpt-test": {"name":"Resold", "reasoning":false, "cost":{"input":9}},
             "solo": {"reasoning":false},
@@ -2220,6 +2224,7 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
     });
     let mut canonical = json!({
         "openai/gpt-test": {"name":"Lab"},
+        "google/gemini-2.5-pro": {"name":"Canonical"},
         "alibaba/qwen-test": {"name":"Qwen", "limit":{"context":262144}}
     });
     let cache = tempfile::tempdir().unwrap();
@@ -2237,6 +2242,17 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
                 Some(1_500_000)
             );
             assert_eq!(model_display_name(provider, id).as_deref(), Some("Direct"));
+        }
+        for id in ["gemini-2.5-pro", "google/gemini-2.5-pro"] {
+            let row = current_model_metadata(provider, id).unwrap();
+            assert_eq!(row.display_name.as_deref(), Some("Gemini"));
+            assert_eq!(row.effective_context_window, Some(1_000_000));
+            assert_eq!(row.image_input, ImageInput::Supported);
+            assert_eq!(
+                row.cost_default.unwrap().input_micros_per_m,
+                Some(1_250_000)
+            );
+            assert_eq!(row.reasoning_capabilities(), ReasoningCapabilities::Unknown);
         }
         let row = current_model_metadata(provider, "qwen-test").unwrap();
         assert_eq!(
