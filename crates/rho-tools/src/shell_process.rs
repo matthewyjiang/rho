@@ -33,7 +33,14 @@ pub const PARENT_PATH_VAR: &str = "RHO_PARENT_PATH";
 /// `PATH` untouched. The prefix stays on the first line so bash error line numbers
 /// still match the caller's command.
 pub fn login_shell_script(command: &str) -> String {
-    format!("export PATH=\"${{{PARENT_PATH_VAR}:+${PARENT_PATH_VAR}:}}$PATH\"; {command}")
+    // Session commands also carry the serving daemon's paths past login
+    // files that set their own RHO_HOME. Keep path values out of argv.
+    let restore_daemon = concat!(
+        r#"if [[ -n "${RHO_PARENT_HOME-}" && -n "${RHO_PARENT_RUNTIME_DIR+x}" ]]; then "#,
+        r#"export RHO_HOME="$RHO_PARENT_HOME" RHO_DAEMON_RUNTIME_DIR="$RHO_PARENT_RUNTIME_DIR" || exit 1; "#,
+        "unset RHO_PARENT_HOME RHO_PARENT_RUNTIME_DIR; fi;",
+    );
+    format!("export PATH=\"${{{PARENT_PATH_VAR}:+${PARENT_PATH_VAR}:}}$PATH\"; {restore_daemon} {command}")
 }
 
 /// Returns the parent `PATH` when `environment` lets the child inherit it,

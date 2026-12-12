@@ -255,11 +255,14 @@ impl CommandDirs {
             }
         });
         std::iter::once(("RHO_HOME".to_owned(), self.rho_home.clone()))
-            .chain(
-                self.runtime_dir
-                    .iter()
-                    .map(|dir| (DaemonPaths::RUNTIME_ENV.to_owned(), dir.clone())),
-            )
+            .chain(self.runtime_dir.iter().flat_map(|dir| {
+                [
+                    (DaemonPaths::RUNTIME_ENV.to_owned(), dir.clone()),
+                    // Restored by rho_tools::login_shell_script after Bash startup.
+                    ("RHO_PARENT_HOME".to_owned(), self.rho_home.clone()),
+                    ("RHO_PARENT_RUNTIME_DIR".to_owned(), dir.clone()),
+                ]
+            }))
             .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
     }
 }

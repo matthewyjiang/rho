@@ -452,10 +452,17 @@ async fn a_sessions_commands_reach_its_own_daemon() {
     let other = Sandbox::new();
     let _other = other.start_daemon("fixed").await;
     let bin = Path::new(env!("CARGO_BIN_EXE_rho")).parent().unwrap();
-    let environment = client_environment_with_bin(&other, bin, &[]);
+    let startup = sandbox.workspace.join("startup");
+    std::fs::write(
+        &startup,
+        r#"export RHO_HOME="$HOME/.rho" RHO_DAEMON_RUNTIME_DIR="$XDG_RUNTIME_DIR" STARTED=yes"#,
+    )
+    .unwrap();
+    let environment =
+        client_environment_with_bin(&other, bin, &[("BASH_ENV", startup.to_str().unwrap())]);
     let call = json!({
         "id": "nested", "name": "bash",
-        "arguments": {"command": r#"printf '%s' "$XDG_RUNTIME_DIR" > runtime; rho daemon status --json > status.json"#},
+        "arguments": {"command": r#"printf '%s:%s' "$STARTED" "$XDG_RUNTIME_DIR" > runtime; rho daemon status --json > status.json"#},
     });
     sandbox
         .prompt_tool_call_with_environment(&client, &session, &call, environment)
@@ -471,7 +478,7 @@ async fn a_sessions_commands_reach_its_own_daemon() {
     );
     assert_eq!(
         std::fs::read_to_string(sandbox.workspace.join("runtime")).unwrap(),
-        other.isolated.path().join("run").display().to_string()
+        format!("yes:{}", other.isolated.path().join("run").display())
     );
 }
 
