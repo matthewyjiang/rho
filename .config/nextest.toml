@@ -6,5 +6,9 @@ test-threads = 8
 threads-required = 2
 
 [[profile.ci-unix.overrides]]
+filter = 'binary(=daemon_cli) & test(=mcp::answer::an_mcp_host_answers_a_persons_sessions_question)'
+success-output = "immediate"
+
+[[profile.ci-unix.overrides]]
 filter = 'binary(=daemon_cli)'
 threads-required = 1

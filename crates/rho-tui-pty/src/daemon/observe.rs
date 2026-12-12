@@ -65,8 +65,16 @@ impl Trace {
                 line.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b" _.$:=-".contains(&b))
             }) {
-                eprintln!("profile {line}");
+                eprintln!("MCP_DIAG profile {line}");
             }
+        }
+        if self.profile.is_some() {
+            eprintln!(
+                "MCP_DIAG observer elapsed={:?} registered={} first_exit={:?}",
+                self.start.elapsed(),
+                self.queue.is_ok(),
+                self.exit
+            );
         }
         eprintln!(
             "test_pid={} elapsed={:?} subscription_error={:?} first_NOTE_EXIT={:?} samples={:?}",

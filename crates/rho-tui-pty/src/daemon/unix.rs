@@ -101,6 +101,12 @@ pub(super) fn reap(pid: u32, #[cfg(target_os = "macos")] mut trace: super::obser
         trace.report();
     }
     let outcome = (waited == pid).then(|| ExitStatus::from_raw(status));
+    #[cfg(target_os = "macos")]
+    if std::thread::current().name()
+        == Some("mcp::answer::an_mcp_host_answers_a_persons_sessions_question")
+    {
+        eprintln!("MCP_DIAG reap polls={polls} longest_gap={longest:?} last_wait={last:?}..{returned:?} decided={decided:?} forced={} child={} status={outcome:?} reaped={reaped:?}", kill.is_some(), waited == pid);
+    }
     eprintln!("pid={pid} since lock free: polls={polls} longest_gap={longest:?} last_wait={last:?}..{returned:?} decided={decided:?} wait_error={wait_error:?} kill={kill:?} final_wait={waited} status={outcome:?} at={reaped:?}");
     if !complete {
         fail_teardown(&format!(
