@@ -341,7 +341,7 @@ impl App {
                 }
                 return;
             }
-            requests.ready = None;
+            requests.ready.take_if(|ready| *ready != model);
             requests.consume_switch(&model);
             let shown = self
                 .daemon_options

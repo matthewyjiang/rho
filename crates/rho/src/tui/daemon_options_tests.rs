@@ -429,6 +429,10 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
             Some(5),
         ),
         (&[AskOther, Applied, Target, Refused], Some(3)),
+        (
+            &[AskAgain, AskOther, Target, Applied, Applied, Refused],
+            Some(5),
+        ),
         (&[AskOther, Target, Applied, Refused], Some(3)),
         (&[AskOther, Applied, Target, Other, Refused], None),
         (&[AskAgain, Target, Refused, Applied], Some(3)),
