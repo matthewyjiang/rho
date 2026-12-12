@@ -482,3 +482,40 @@ async fn upload_rejects_duplicate_windows_uris() {
         .await;
     assert!(matches!(result, Err(UploadError::InvalidResponse)));
 }
+
+// Covers: cancellation signalled by the last EOF check must precede even
+// an eager background open of the next source. Owner: upload client.
+#[tokio::test]
+async fn upload_cancel_at_eof_does_not_open_the_next_file() {
+    struct Eager(Option<Arc<Notify>>);
+    impl UploadSource for Eager {
+        type Reader = Self;
+        fn descriptor(&self) -> UploadFile {
+            UploadFile {
+                bytes: 0,
+                extension: None,
+            }
+        }
+        fn open(self) -> impl Future<Output = std::io::Result<Self>> + Send {
+            assert!(self.0.is_some(), "opened next file after cancel");
+            std::future::ready(Ok(self))
+        }
+    }
+    impl AsyncRead for Eager {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            self.0.as_ref().unwrap().notify_one();
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+    let client = connect(Arc::new(Receiver::default())).await;
+    let cancel = Arc::new(Notify::new());
+    let sources = vec![Eager(Some(cancel.clone())), Eager(None)];
+    let result = client
+        .upload_attachments(SessionId::new("s"), sources, cancel.notified(), |_| {})
+        .await;
+    assert!(matches!(result, Err(UploadError::Cancelled)));
+}

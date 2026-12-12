@@ -214,7 +214,9 @@ impl Client {
         cancel: &mut (impl Future<Output = ()> + Unpin),
     ) -> Result<UploadDigest, UploadError> {
         let failed = |_| UploadError::Source { file };
-        let mut reader = cancellable(cancel, source.open()).await?.map_err(failed)?;
+        let mut reader = cancellable(cancel, async { source.open().await })
+            .await?
+            .map_err(failed)?;
         let mut hash = Sha256::new();
         let mut offset = 0;
         progress(UploadProgress {
