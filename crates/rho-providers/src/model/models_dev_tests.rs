@@ -2258,10 +2258,14 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
         assert_eq!(model_display_name(provider, "gpt-test"), None);
         with_provider_models_cache_dir_for_tests(cache.path().to_path_buf(), || {
             provider_models::replace_cached_aliased_provider_models_for_tests(
-                provider,
+                provider_models::cache_key(provider),
                 &[("openai/gpt-test", "Direct", &["gpt-test"])],
             )
             .unwrap();
+            assert_eq!(
+                provider_models::canonical_model_for_alias(provider, "gpt-test").as_deref(),
+                Some("openai/gpt-test")
+            );
             assert_eq!(cached_model_metadata(provider, "gpt-test"), None);
         });
         assert_eq!(
