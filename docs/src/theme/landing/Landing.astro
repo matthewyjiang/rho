@@ -1,6 +1,6 @@
 ---
 // A site homepage: renders through StarlightPage (so it keeps the shared top
-// bar and working search) with the splash template (no sidebar), and lets
+// bar, mobile sidebar and working search) with the splash template, and lets
 // its content run full width. Put Hero, Section and the other landing pieces
 // in the slot. `title` is the whole tab title: the frontmatter `head` title
 // replaces Starlight's default `<title> <delimiter> <site title>`, which would
@@ -15,6 +15,7 @@ const { title, description } = Astro.props
 ---
 
 <StarlightPage
+  hasSidebar
   frontmatter={{
     title,
     description,
@@ -32,6 +33,14 @@ const { title, description } = Astro.props
 </StarlightPage>
 
 <style>
+  @media (min-width: 50rem) {
+    :global(body:has(.landing) .sidebar) {
+      display: none;
+    }
+    :global(body:has(.landing) .main-frame) {
+      padding-inline-start: 0;
+    }
+  }
   /* Escape Starlight's content column. The empty title panel Starlight draws
      above the content goes too (PageTitle.astro renders nothing in it). */
   :global(body:has(.landing)) :global(main),

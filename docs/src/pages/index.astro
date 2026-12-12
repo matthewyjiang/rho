@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import Landing from '../theme/landing/Landing.astro'
 import Hero from '../theme/landing/Hero.astro'
-import Shot from '../theme/landing/Shot.astro'
+import TerminalCapture from '../components/TerminalCapture.astro'
 import Section from '../theme/landing/Section.astro'
 import Points from '../theme/landing/Points.astro'
 import Point from '../theme/landing/Point.astro'
@@ -40,19 +40,10 @@ const installers = [
 ---
 
 <Landing title={site.title} description={site.description}>
-  <Hero pitch="Run a coding agent in your terminal." action={{ label: 'Start your first session', href: 'getting-started' }}>
+  <Hero pitch="Run a coding agent in your terminal." action={{ label: 'First session', href: 'getting-started' }}>
     <Install name="quick-install" tabs={installers} />
+    <TerminalCapture slot="demo" />
   </Hero>
-
-  <Shot
-    hero
-    dark="assets/rho-ui-demo.svg"
-    light="assets/rho-ui-demo-light.svg"
-    width={1008}
-    height={868}
-    alt="Rho terminal UI showing a request-ID middleware edit with read, edit, and test tool cards"
-    caption="The interactive TUI after a request-ID middleware turn, captured from the PTY test harness."
-  />
 
   <Section title="Why Rho">
     <Fragment slot="lede">
@@ -74,7 +65,7 @@ const installers = [
     </Points>
   </Section>
 
-  <Section title="Orchestrate agents across providers" wide>
+  <Section title="Orchestrate agents across providers" id="agents" wide>
     <Split
       shot={{ dark: 'assets/subagent-panel.png', alt: 'Rho subagent panel listing delegated agent runs', width: 1400, height: 820 }}
     >
@@ -170,3 +161,15 @@ const installers = [
     note={`Rho is open source under ${licence}.`}
   />
 </Landing>
+
+<style>
+  /* Focus on the explorer and reviewer rows of the 1400 × 820 panel. */
+  :global(#agents .shot__frame) {
+    aspect-ratio: 730 / 220;
+  }
+  :global(#agents .shot__img) {
+    max-width: none;
+    width: calc(100% * 1400 / 730);
+    margin: calc(-100% * 480 / 730) 0 0 calc(-100% * 60 / 730);
+  }
+</style>

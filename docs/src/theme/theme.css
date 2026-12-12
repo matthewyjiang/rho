@@ -5,6 +5,7 @@
  */
 
 html {
+  scrollbar-gutter: stable;
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   font-feature-settings: 'cv11', 'ss01', 'ss03';
@@ -85,6 +86,7 @@ header.header {
   color: var(--fg);
 }
 site-search > button[data-open-modal] {
+  font-family: system-ui, sans-serif;
   height: 2rem;
   border-radius: var(--r-pill);
   border: 1px solid var(--line);
@@ -102,7 +104,7 @@ site-search > button[data-open-modal] kbd {
   background: transparent;
   border: 1px solid var(--line);
   border-radius: 0.4rem;
-  font-family: var(--font-sans);
+  font-family: inherit;
   font-size: 0.7rem;
   color: var(--fg-3);
 }

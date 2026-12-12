@@ -1,0 +1,80 @@
+---
+import { siteHref } from '../theme/config'
+
+const captures = [
+  { theme: 'dark', src: siteHref('assets/rho-ui-demo.svg') },
+  { theme: 'light', src: siteHref('assets/rho-ui-demo-light.svg') },
+]
+---
+
+<figure>
+  {captures.map(({ theme, src }) => (
+    <a class:list={['capture', theme]} href={src}>
+      <span class="turn"><img src={src} width="1008" height="868" alt="Rho adds the request ID to a log span and runs the middleware tests" /></span>
+      <span class="edit"><img src={src} width="1008" height="868" alt="" /></span>
+      View full terminal capture ↗
+    </a>
+  ))}
+  <figcaption>
+    “Add request IDs to API logs and update the tests.”<br />
+    Rho records the ID on the log span. All 28 tests pass.
+  </figcaption>
+</figure>
+
+<style>
+  figure {
+    text-align: center;
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--fg-2);
+  }
+  .capture {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    cursor: zoom-in;
+  }
+  :global([data-theme='light']) .dark,
+  :global(:root:not([data-theme='light'])) .light,
+  .edit {
+    display: none;
+  }
+  figcaption {
+    margin-top: 0.5rem;
+    text-wrap: balance;
+  }
+  .turn, .edit {
+    overflow: hidden;
+    border: 1px solid var(--shot-line);
+    border-radius: var(--r-panel);
+    box-shadow: var(--shot-shadow);
+  }
+  /* The request through the summary in the 1008 × 868 PTY capture. */
+  .turn {
+    aspect-ratio: 910 / 490;
+  }
+  img {
+    display: block;
+    max-width: none;
+    width: calc(100% * 1008 / 910);
+    margin-top: calc(-100% * 170 / 910);
+    height: auto;
+  }
+  @media (max-width: 50rem) {
+    /* Stack the request and tool output, skipping the wider prose rows. */
+    .turn {
+      aspect-ratio: 610 / 70;
+    }
+    .edit {
+      display: block;
+      aspect-ratio: 610 / 348;
+    }
+    img {
+      width: calc(100% * 1008 / 610);
+      margin-top: calc(-100% * 160 / 610);
+    }
+    .edit img {
+      margin-top: calc(-100% * 252 / 610);
+    }
+  }
+</style>

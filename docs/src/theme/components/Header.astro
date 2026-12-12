@@ -26,11 +26,9 @@ const shouldRenderSearch =
 ---
 
 <div class="tb">
-  {!isLanding && (
-    <a class="tb__brand" href={base} aria-label={site.title}>
-      <Mark size="sm" />
-    </a>
-  )}
+  <a class="tb__brand" href={base} aria-label={site.title}>
+    <Mark size="sm" />
+  </a>
   <nav class="tb__nav" aria-label="Sections">
     {
       site.nav.map((item) => (
@@ -50,34 +48,37 @@ const shouldRenderSearch =
     }
   </nav>
   <div class="tb__tools">
-    {shouldRenderSearch && <Search />}
     <ThemeToggle />
     <a class="tb__icon" href={site.repo} aria-label="GitHub">
       <GitHubIcon />
     </a>
+    <a class="pill pill--primary pill--sm tb__cta" href={siteHref(site.cta.href)}>{site.cta.label}</a>
+    {/* Render controls before Starlight’s inline shortcut script pauses parsing. */}
+    {shouldRenderSearch && <div class="tb__search"><Search /></div>}
   </div>
-  <a class="pill pill--primary pill--sm tb__cta" href={siteHref(site.cta.href)}>{site.cta.label}</a>
 </div>
 
 <style>
   .tb {
     display: grid;
-    grid-template-columns: auto 1fr auto auto;
-    grid-template-areas: 'brand nav tools cta';
+    /* Tab widths and underline positions must not depend on web font loading. */
+    font-family: system-ui, sans-serif;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: 'brand nav tools';
     align-items: center;
     column-gap: 1.5rem;
     height: 100%;
     max-width: 71rem;
     margin-inline: auto;
   }
-  .tb:not(:has(.tb__brand)) {
-    grid-template-columns: 1fr auto auto;
-    grid-template-areas: 'nav tools cta';
-  }
   .tb__brand {
     grid-area: brand;
+    justify-self: start;
     display: inline-flex;
     align-items: center;
+  }
+  .tb__brand :global(img) {
+    aspect-ratio: 1;
   }
   .tb__nav {
     grid-area: nav;
@@ -119,9 +120,13 @@ const shouldRenderSearch =
   }
   .tb__tools {
     grid-area: tools;
+    reading-flow: flex-visual;
     display: flex;
     align-items: center;
     gap: 0.25rem;
+  }
+  .tb__search {
+    order: -1;
   }
   .tb__icon {
     display: inline-grid;
@@ -139,20 +144,23 @@ const shouldRenderSearch =
     height: 1.05rem;
   }
   .tb__cta {
-    grid-area: cta;
+    margin-inline-start: 1.25rem;
+    font-weight: 500;
   }
 
   @media (max-width: 49.99rem) {
-    .tb,
-    .tb:not(:has(.tb__brand)) {
-      grid-template-columns: 1fr auto auto;
+    .tb {
+      grid-template-columns: 1fr auto;
       grid-template-rows: var(--tb-row) 1fr;
       grid-template-areas:
-        'brand tools cta'
-        'nav nav nav';
+        'brand tools'
+        'nav nav';
       column-gap: 0.5rem;
     }
-    /* Leave room for Starlight's fixed sidebar menu button on doc pages. */
+    .tb__cta {
+      margin-inline-start: 0.25rem;
+    }
+    /* Leave room for Starlight's fixed sidebar menu button. */
     :global([data-has-sidebar]) .tb__cta {
       margin-inline-end: calc(var(--sl-menu-button-size) + 0.5rem);
     }
@@ -162,6 +170,11 @@ const shouldRenderSearch =
       padding-inline: var(--sl-nav-pad-x);
 
       border-top: 1px solid var(--tb-line);
+    }
+  }
+  @media (max-width: 21rem) {
+    .tb__cta {
+      padding-inline: 0.375rem;
     }
   }
   @media (max-width: 28rem) {
