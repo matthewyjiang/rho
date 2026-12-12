@@ -159,15 +159,17 @@ impl OptionRequests {
         // Events can overtake replies. In B → C → B the first B reply
         // must not claim the second B transition. Only requests from the
         // current transition onward can still announce a switch.
-        let first = self.pending.iter().position(|(change, notice)| {
+        let Some(first) = self.pending.iter().position(|(change, notice)| {
             !matches!(notice, SwitchNotice::Superseded)
                 && matches!(change, SessionChange::Model { model, .. } if model == current)
-        });
+        }) else {
+            return false;
+        };
         for (index, (change, notice)) in self.pending.iter_mut().enumerate() {
             let SessionChange::Model { model, .. } = change else {
                 continue;
             };
-            if first.is_some_and(|first| index < first) {
+            if index < first {
                 *notice = SwitchNotice::Superseded;
             } else if matches!(
                 notice,
@@ -175,8 +177,6 @@ impl OptionRequests {
             ) {
                 *notice = if model == current {
                     SwitchNotice::Observed
-                } else if first.is_none() && matches!(notice, SwitchNotice::Observed) {
-                    SwitchNotice::Superseded
                 } else {
                     SwitchNotice::AwaitingOptions
                 };

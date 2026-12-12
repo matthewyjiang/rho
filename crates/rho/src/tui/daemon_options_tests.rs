@@ -408,6 +408,16 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
             ],
             Some(7),
         ),
+        (
+            &[
+                AskOther, AskAgain, Applied, Applied, Target, Other, Target, Applied,
+            ],
+            Some(7),
+        ),
+        (
+            &[AskAgain, Target, Other, Applied, Target, Applied],
+            Some(5),
+        ),
         (&[AskAgain, Target, Refused, Applied], Some(3)),
         (&[AskAgain, Applied, Refused, Target], Some(3)),
         (&[AskAgain, Target, Applied, Applied], Some(2)),
