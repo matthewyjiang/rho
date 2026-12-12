@@ -107,6 +107,64 @@ fn next_pinned_model<'a>(
 /// What a change asked for mid-turn says when it has no wording of its own.
 const QUEUED_CHANGE: &str = "the change applies after the current turn";
 
+/// Requests finish in order, but an options report may reach the TUI on
+/// either side of the reply. Only the reply confirms a local pick for `/new`.
+#[derive(Default)]
+pub(super) struct OptionRequests {
+    pending: std::collections::VecDeque<(SessionChange, SwitchNotice)>,
+    /// A reattach may show a successful switch in the next options report.
+    confirmed: Option<ModelRef>,
+}
+
+enum SwitchNotice {
+    AwaitingOptions,
+    Observed,
+    Silent,
+}
+
+impl OptionRequests {
+    pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &SessionChange> {
+        self.pending.iter().map(|(change, _)| change)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub(super) fn push_back(&mut self, change: SessionChange) {
+        let notice = if matches!(change, SessionChange::Model { .. }) {
+            SwitchNotice::AwaitingOptions
+        } else {
+            SwitchNotice::Silent
+        };
+        self.pending.push_back((change, notice));
+    }
+
+    /// An automatic login already named its model and stored credentials.
+    pub(super) fn named_by_login(&mut self) {
+        if let Some((SessionChange::Model { .. }, notice)) = self.pending.back_mut() {
+            *notice = SwitchNotice::Silent;
+        }
+    }
+
+    fn observed_switch(&mut self, previous: Option<&ModelRef>, current: &ModelRef) -> bool {
+        let confirmed = self.confirmed.take();
+        if previous.is_none_or(|model| model == current) {
+            return false;
+        }
+        if confirmed.as_ref() == Some(current) {
+            return true;
+        }
+        let request = self.pending.iter_mut().find(
+            |(change, _)| matches!(change, SessionChange::Model { model, .. } if model == current),
+        );
+        if let Some((_, notice @ SwitchNotice::AwaitingOptions)) = request {
+            *notice = SwitchNotice::Observed;
+        }
+        false
+    }
+}
+
 impl App {
     pub(super) fn show_daemon_options(&mut self, options: SessionOptions) {
         // The session runs on another provider or auth than the one last
@@ -152,29 +210,12 @@ impl App {
             self.info.runtime.reasoning_source
         };
         self.info.set_reasoning(reasoning, source);
-        // A switch this TUI asked for says where it landed, with the
-        // reasoning level the daemon gave the new model, whether its
-        // request is still pending or already finished.
-        let unshown = self.daemon_unshown_switch.take();
-        let switched = self.daemon_options.as_ref().is_some_and(|shown| {
-            shown.model.current != options.model.current
-                && (unshown.as_ref() == Some(&options.model.current)
-                    || self.daemon_option_requests.iter().any(|change| {
-                        matches!(change, SessionChange::Model { model, .. } if *model == options.model.current)
-                    }))
-        });
-        // Login's own status line, which also names the stored credentials,
-        // stays.
-        let said_by_login =
-            switched && self.daemon_login_selected.take().as_ref() == Some(&options.model.current);
-        if switched && !said_by_login {
-            let current = &options.model.current;
-            self.set_status(format!(
-                "model switched to {} with reasoning {reasoning}",
-                super::model_names::ModelNames::new(&options.model.available)
-                    .reference(&current.provider, &current.model)
-            ));
-        }
+        let announce = self.daemon_option_requests.observed_switch(
+            self.daemon_options
+                .as_ref()
+                .map(|shown| &shown.model.current),
+            &options.model.current,
+        );
         if let Ok(mode) = PermissionMode::try_from(options.permission_mode.current) {
             self.info.runtime.permission_mode = mode;
         }
@@ -193,6 +234,9 @@ impl App {
         )
         .map(|(metadata, _)| metadata);
         self.daemon_options = Some(options);
+        if announce {
+            self.announce_model_switch();
+        }
         self.command_refresh.options_shown();
         self.refresh_open_config_page();
         // First-run setup's model step opened on the model the session had:
@@ -203,30 +247,41 @@ impl App {
         }
     }
 
-    /// The oldest change this TUI asked the daemon for finished, applied or
-    /// refused. Login's note of the model it asked for goes with its
-    /// request: one the daemon refused must not quiet a later `/model` to
-    /// the same model.
-    ///
-    /// A switch's options usually show before its request finishes, but
-    /// not always: a reattach delivers them in its response, after the
-    /// request finished. A switch to a model not shown yet waits for the
-    /// next options report, which says where it landed; a refused one
-    /// leaves that report on another model and says nothing. Login's
-    /// switch has nothing to wait for: its status line names the model.
-    pub(super) fn finish_daemon_option_request(&mut self) {
-        let finished = self.daemon_option_requests.pop_front();
-        if let Some(SessionChange::Model { model, .. }) = finished {
-            let by_login = self
-                .daemon_login_selected
-                .take_if(|selected| *selected == model)
-                .is_some();
+    fn announce_model_switch(&mut self) {
+        let Some(options) = &self.daemon_options else {
+            return;
+        };
+        let current = &options.model.current;
+        self.set_status(format!(
+            "model switched to {} with reasoning {}",
+            super::model_names::ModelNames::new(&options.model.available)
+                .reference(&current.provider, &current.model),
+            self.info.runtime.reasoning,
+        ));
+    }
+
+    pub(super) fn finish_daemon_option_request(&mut self, refused: bool) {
+        let Some((change, notice)) = self.daemon_option_requests.pending.pop_front() else {
+            return;
+        };
+        if refused && matches!(change, SessionChange::PersistentReasoning { .. }) {
+            self.stop_pending_prompts();
+        }
+        if let SessionChange::Model { model, .. } = change {
+            self.daemon_option_requests.confirmed = None;
+            if refused {
+                return;
+            }
             let shown = self
                 .daemon_options
                 .as_ref()
                 .is_some_and(|options| options.model.current == model);
-            if !by_login && !shown {
-                self.daemon_unshown_switch = Some(model);
+            match notice {
+                SwitchNotice::Observed if shown => self.announce_model_switch(),
+                SwitchNotice::AwaitingOptions if !shown => {
+                    self.daemon_option_requests.confirmed = Some(model)
+                }
+                SwitchNotice::Silent | SwitchNotice::Observed | SwitchNotice::AwaitingOptions => {}
             }
         }
     }

@@ -96,7 +96,10 @@ impl App {
         trigger: SwitchTrigger,
     ) -> anyhow::Result<SwitchOutcome> {
         let Some(from) = self.handoff_from(&request.model) else {
-            self.send_model_switch(request, trigger)?;
+            let sent = self.send_model_switch(request, trigger)?;
+            if sent && trigger == SwitchTrigger::SignIn {
+                self.daemon_option_requests.named_by_login();
+            }
             return Ok(SwitchOutcome::Sent);
         };
         let free = match trigger {
@@ -224,13 +227,10 @@ impl App {
         self.send_model_switch(request, trigger)?;
         match trigger {
             SwitchTrigger::Picker => self.close_model_picker(),
-            // The sign-in's status line did not name the model it asked
-            // about, so the switch says where it landed.
-            SwitchTrigger::SignIn => {
-                self.daemon_login_selected = None;
-                Ok(())
-            }
-            SwitchTrigger::Command | SwitchTrigger::Cycle | SwitchTrigger::Launch => Ok(()),
+            SwitchTrigger::SignIn
+            | SwitchTrigger::Command
+            | SwitchTrigger::Cycle
+            | SwitchTrigger::Launch => Ok(()),
         }
     }
 
@@ -257,12 +257,12 @@ impl App {
     }
 
     /// Asks the daemon for the switch, then does what `trigger` does once
-    /// it is asked.
+    /// it is asked. Returns whether the request was queued.
     fn send_model_switch(
         &mut self,
         request: SwitchRequest,
         trigger: SwitchTrigger,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let SwitchRequest { model, auth } = request;
         let asked = self.daemon_option_requests.len();
         self.configure_daemon(SessionChange::Model {
@@ -294,7 +294,6 @@ impl App {
             // the session if it cannot.
             SwitchTrigger::SignIn if sent => {
                 self.info.services.auth_unavailable = None;
-                self.daemon_login_selected = Some(model);
             }
             SwitchTrigger::Launch => {
                 self.apply_launch_rest()?;
@@ -304,7 +303,7 @@ impl App {
             | SwitchTrigger::SignIn
             | SwitchTrigger::Cycle => {}
         }
-        Ok(())
+        Ok(sent)
     }
 
     /// Sends the launch's settings that waited for its switch's answer.

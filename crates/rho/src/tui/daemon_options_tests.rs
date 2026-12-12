@@ -357,21 +357,24 @@ fn a_switch_login_asked_for_keeps_logins_status_line() {
         };
         app.daemon_option_requests.push_back(change.clone());
         match switch {
-            Switch::Login => app.daemon_login_selected = Some(model),
+            Switch::Login => app.daemon_option_requests.named_by_login(),
             Switch::Model => {}
             Switch::ModelAfterRefusedLogin => {
-                app.daemon_login_selected = Some(model);
-                app.finish_daemon_option_request();
+                app.daemon_option_requests.named_by_login();
+                app.finish_daemon_option_request(/*refused*/ true);
                 app.daemon_option_requests.push_back(change);
             }
             Switch::LoginFinishedFirst => {
-                app.daemon_login_selected = Some(model);
-                app.finish_daemon_option_request();
+                app.daemon_option_requests.named_by_login();
+                app.finish_daemon_option_request(/*refused*/ false);
             }
         }
         app.set_status(LOGIN);
 
         app.show_daemon_options(switched);
+        if !matches!(switch, Switch::LoginFinishedFirst) {
+            app.finish_daemon_option_request(/*refused*/ false);
+        }
 
         app.last_status == LOGIN
     })
@@ -380,33 +383,30 @@ fn a_switch_login_asked_for_keeps_logins_status_line() {
     assert_eq!(kept, vec![true, false, false, true]);
 }
 
-/// When a model switch's request finished, relative to the options report
-/// that follows it.
-#[derive(Clone, Copy, Debug)]
-enum Finished {
-    /// After the report showed the switch, as the event stream orders it.
-    AfterOptions,
-    /// Before any report showed it, as when a reattach's response carries
-    /// the options (#1880).
-    BeforeOptions,
-    /// Refused: the next report is on another model.
-    Refused,
-}
-
-// Covers: a pinned-model switch says where it landed whether its request
-// finished before or after the options showing it arrived, and a refused
-// one says nothing when a later report lands elsewhere (#1880).
-// Owner: tui daemon session options
+// Covers: a switch notice promises `/new` can carry the pick. Neither a
+// pending request nor a lone options event makes that promise (#1880).
+// Owner: TUI daemon option ordering; a PTY cannot order the two routes.
 #[test]
 fn a_switch_says_where_it_landed_whenever_its_request_finished() {
+    use Step::*;
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Applied,
+        Refused,
+        Target,
+        Other,
+    }
+
     const BEFORE: &str = "status before the switch";
-    let announced: Vec<_> = [
-        Finished::AfterOptions,
-        Finished::BeforeOptions,
-        Finished::Refused,
-    ]
-    .into_iter()
-    .map(|finished| {
+    for (steps, announced) in [
+        (&[Target, Applied][..], true),
+        (&[Applied, Target], true),
+        (&[Refused, Other], false),
+        (&[Refused, Target], false),
+        (&[Target, Refused], false),
+        (&[Applied, Other, Target], false),
+        (&[Target, Other, Applied, Target], false),
+    ] {
         let mut app = crate::tui::tests::test_app();
         app.show_daemon_options(options_on("openai", "api-key"));
         let asked = options_on("anthropic", "anthropic-api-key");
@@ -417,23 +417,15 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
                 setup: false,
             });
         app.set_status(BEFORE);
-        match finished {
-            Finished::AfterOptions => {
-                app.show_daemon_options(asked);
-                app.finish_daemon_option_request();
-            }
-            Finished::BeforeOptions => {
-                app.finish_daemon_option_request();
-                app.show_daemon_options(asked);
-            }
-            Finished::Refused => {
-                app.finish_daemon_option_request();
-                app.show_daemon_options(options_on("xai", "api-key"));
+        for step in steps {
+            assert_eq!(app.last_status, BEFORE, "{steps:?} before {step:?}");
+            match step {
+                Applied => app.finish_daemon_option_request(/*refused*/ false),
+                Refused => app.finish_daemon_option_request(/*refused*/ true),
+                Target => app.show_daemon_options(asked.clone()),
+                Other => app.show_daemon_options(options_on("xai", "api-key")),
             }
         }
-        app.last_status != BEFORE
-    })
-    .collect();
-
-    assert_eq!(announced, vec![true, true, false]);
+        assert_eq!(app.last_status != BEFORE, announced, "{steps:?}");
+    }
 }

@@ -634,18 +634,10 @@ struct App {
     jobs_view_attach: Option<agent_rail::ChildTarget>,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
-    daemon_option_requests: std::collections::VecDeque<rho_protocol::SessionChange>,
-    /// The model `/login` asked the daemon session to switch to, whose
-    /// status line already names it: the switch itself then says nothing
-    /// over it.
-    daemon_login_selected: Option<rho_protocol::ModelRef>,
+    daemon_option_requests: daemon_options::OptionRequests,
     /// The launch's `--model` on a saved session, until the person answers
     /// whether it may hand the conversation off.
     launch_switch: Option<model_switch::LaunchSwitch>,
-    /// A model switch this TUI asked for whose request finished before the
-    /// options showing it arrived, as after a reattach; the next options
-    /// report says where it landed.
-    daemon_unshown_switch: Option<rho_protocol::ModelRef>,
     daemon_title: Option<String>,
     /// Set while the daemon session's turn is a `/compact`; see
     /// `daemon_transcript`.
