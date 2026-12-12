@@ -360,6 +360,7 @@ impl App {
                 }
                 command => self.execute_mcp_command(command, terminal).await,
             },
+            CommandId::Login if self.refuse_second_daemon_login() => Ok(()),
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();

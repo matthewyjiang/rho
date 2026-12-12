@@ -513,3 +513,75 @@ async fn rho_login_signs_in_through_a_daemon_it_starts() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: Esc must cancel even before the provider returns its device code.
+// Owner: interactive TUI through the daemon and offline provider (#2498).
+#[cfg(all(unix, debug_assertions))]
+#[tokio::test]
+async fn tui_cancels_before_the_provider_prompt() {
+    use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+
+    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let home = IsolatedHome::new().unwrap();
+    let plan = RhoLaunchPlan::matrix(
+        env!("CARGO_BIN_EXE_rho"),
+        &home,
+        PtySize {
+            rows: 32,
+            cols: 140,
+        },
+    )
+    .with_env("RHO_AUTOMATION_TEST_LOGIN", "1")
+    .with_env(
+        "RHO_AUTOMATION_TEST_LOGIN_GATE_PORT",
+        gate.local_addr().unwrap().port().to_string(),
+    )
+    .with_env("SSH_CONNECTION", "127.0.0.1 1 127.0.0.1 2");
+    let mut tui = PtyHarness::spawn_named(&plan, "provider_login_start").unwrap();
+    tui.wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    let start = async |tui: &mut PtyHarness| {
+        tui.submit_text("/login xai-oauth").unwrap();
+        tui.wait_for_text("Device code", WaitTimeout::secs(10, "flow picker"))
+            .unwrap();
+        tui.inject_key(&Key::Enter).unwrap();
+        tokio::time::timeout(DEADLINE, gate.accept())
+            .await
+            .expect("provider started")
+            .unwrap()
+            .0
+    };
+
+    // Release the first attempt and approve the prompt it delivers.
+    start(&mut tui).await.write_u8(1).await.unwrap();
+    tui.wait_for_text(FIXTURE_CODE, WaitTimeout::secs(10, "device prompt"))
+        .unwrap();
+    let screen = tui.screen().contents();
+    let url = screen
+        .split_whitespace()
+        .find(|word| word.starts_with("http://127.0.0.1:") && word.ends_with("/approve"))
+        .expect("approval URL");
+    approve(url).await;
+    tui.wait_for_text(
+        "stored credentials for xai",
+        WaitTimeout::secs(10, "login completed"),
+    )
+    .unwrap();
+
+    // Leave the gate closed. Only cancellation can end this attempt.
+    let mut pending = start(&mut tui).await;
+    tui.inject_key(&Key::Esc).unwrap();
+    tui.wait_for_text(
+        "login cancelled",
+        WaitTimeout::secs(10, "cancel before prompt"),
+    )
+    .unwrap();
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, pending.read(&mut [0]))
+            .await
+            .expect("provider dropped")
+            .unwrap(),
+        0
+    );
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}

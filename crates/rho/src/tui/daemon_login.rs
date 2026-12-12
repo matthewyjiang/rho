@@ -134,8 +134,8 @@ impl App {
         }
     }
 
-    /// Starts `target`'s interactive login in the daemon and shows its
-    /// prompt. Its end arrives as a view; see [`Self::show_daemon_login`].
+    /// Starts `target`'s interactive login in the daemon. Its prompt and
+    /// end arrive as views; see [`Self::show_daemon_login`].
     pub(super) async fn start_daemon_login(
         &mut self,
         target: LoginTarget,
@@ -153,10 +153,7 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::Provider(target),
             provider_label.to_owned(),
-            async |session: &mut DaemonSession| {
-                let (login, first) = session.start_login(&auth, flow).await?;
-                Ok((login, Some(first)))
-            },
+            async |session: &mut DaemonSession| session.start_login(&auth, flow).await,
             terminal,
         )
         .await
@@ -175,23 +172,19 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::McpServer(identity.to_owned()),
             format!("MCP server {identity}"),
-            async |session: &mut DaemonSession| {
-                Ok((session.start_mcp_login(identity).await?, None))
-            },
+            async |session: &mut DaemonSession| session.start_mcp_login(identity).await,
             terminal,
         )
         .await
     }
 
-    /// Has `start` start a login the daemon runs for `target`, which its
-    /// prompt calls `label`, unless one already runs, and shows the first
-    /// step `start` waited for, else the login as preparing its prompt;
-    /// or why it did not start.
+    /// Start listening before the first prompt, so Esc can cancel the
+    /// login while the provider or MCP server prepares it.
     async fn begin_daemon_login(
         &mut self,
         target: LoginSubject,
         label: String,
-        start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<(LoginId, Option<LoginUpdate>)>,
+        start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<LoginId>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if self.refuse_second_daemon_login() {
@@ -200,7 +193,7 @@ impl App {
         self.set_status(format!("starting {label} login"));
         self.paint(terminal)?;
         match start(self.daemon_session_mut()).await {
-            Ok((id, first)) => {
+            Ok(id) => {
                 let heading = match &target {
                     LoginSubject::Provider(target) => target.label.clone(),
                     LoginSubject::McpServer(_) => label.clone(),
@@ -215,16 +208,11 @@ impl App {
                     cancelling: false,
                     shown: None,
                 });
-                match first {
-                    Some(first) => self.show_daemon_login(first, terminal).await,
-                    None => {
-                        self.show_daemon_login_composer(PendingLoginComposer {
-                            label: heading,
-                            stage: PendingLoginStage::Preparing,
-                        });
-                        Ok(())
-                    }
-                }
+                self.show_daemon_login_composer(PendingLoginComposer {
+                    label: heading,
+                    stage: PendingLoginStage::Preparing,
+                });
+                Ok(())
             }
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!(
@@ -298,7 +286,7 @@ impl App {
             .start_login(&target.auth, flow)
             .await
         {
-            Ok((id, first)) => {
+            Ok(id) => {
                 self.daemon_login = Some(DaemonLogin {
                     id,
                     target: LoginSubject::Provider(target),
@@ -306,7 +294,7 @@ impl App {
                     cancelling: false,
                     shown: None,
                 });
-                self.show_daemon_login(first, terminal).await
+                Ok(())
             }
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!("could not record login: {error:#}")));
@@ -411,13 +399,6 @@ impl App {
         if login.cancelling {
             return;
         }
-        // A provider's start holds the TUI until its prompt; an MCP
-        // server's prompt arrives later, when something else may hold the
-        // composer.
-        let arrived_later = match &login.target {
-            LoginSubject::McpServer(identity) => Some(identity.clone()),
-            LoginSubject::Provider(_) => None,
-        };
         let prompt = match prompt.user_code {
             Some(code) => {
                 LoginPrompt::device_code(prompt.url, code, prompt.url_with_code, prompt.instruction)
@@ -438,23 +419,23 @@ impl App {
         // An approval that took the composer meanwhile keeps it: the
         // transcript has the URL, the browser comes back the same, and the
         // command shows the prompt again, where Esc cancels it.
-        if let Some(identity) = arrived_later {
-            if !matches!(
-                self.input_ui.composer(),
-                ComposerMode::Input
-                    | ComposerMode::InteractivePending(PendingLoginComposer {
-                        stage: PendingLoginStage::Preparing,
-                        ..
-                    })
-            ) {
-                if let Some(login) = &mut self.daemon_login {
-                    login.shown = Some(composer);
-                }
-                self.set_status(format!(
-                    "waiting for {label} login · /mcp login {identity} shows it"
-                ));
-                return;
+        if !matches!(
+            self.input_ui.composer(),
+            ComposerMode::Input
+                | ComposerMode::InteractivePending(PendingLoginComposer {
+                    stage: PendingLoginStage::Preparing,
+                    ..
+                })
+        ) {
+            if let Some(login) = &mut self.daemon_login {
+                login.shown = Some(composer);
+                let command = match &login.target {
+                    LoginSubject::Provider(target) => format!("/login {}", target.auth),
+                    LoginSubject::McpServer(identity) => format!("/mcp login {identity}"),
+                };
+                self.set_status(format!("waiting for {label} login · {command} shows it"));
             }
+            return;
         }
         self.show_daemon_login_composer(composer);
     }
