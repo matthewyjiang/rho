@@ -53,14 +53,14 @@ fn update(event: LoginEvent) -> LoginUpdate {
 }
 
 impl DaemonSession {
-    pub(in crate::tui) async fn credential_store_kind(
+    pub(in crate::tui) async fn credential_store_status(
         &self,
-    ) -> anyhow::Result<rho_protocol::CredentialStoreKind> {
+    ) -> anyhow::Result<rho_protocol::CredentialStoreStatus> {
         let link = self.connected_link().await?;
         let status = link
             .request::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
             .await?;
-        Ok(status.credential_store.store)
+        Ok(status.credential_store)
     }
 
     /// Has the daemon check `key` with its provider and save it for `auth`.

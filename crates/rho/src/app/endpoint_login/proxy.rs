@@ -91,7 +91,7 @@ impl ProxyLogin {
         &self,
         repository: &ConfigRepository,
         key: &str,
-        daemon_store: rho_protocol::CredentialStoreKind,
+        daemon_store: &rho_protocol::CredentialStoreStatus,
     ) -> anyhow::Result<(LoginTarget, crate::config_writer::edit_lock::EditFileLock)> {
         let path = repository
             .configured_path()?
@@ -116,7 +116,11 @@ impl ProxyLogin {
         let providers = repository.update(|config| {
             let environment = credential_store::environment_backend()?;
             let selected = credential_store::StoreSelection::resolve(environment, config.credential_store);
-            if environment.is_none() && credential_store::wire::kind(selected.backend) != daemon_store {
+            let same_store = credential_store::wire::kind(selected.backend) == daemon_store.store;
+            if same_store && daemon_store.unreachable.is_some() && (!key.is_empty() || matches!(self.blank, Blank::Keep(_))) {
+                anyhow::bail!("the daemon cannot reach the credential store; check the selected store and restart login");
+            }
+            if environment.is_none() && !same_store {
                 anyhow::bail!("the daemon uses a different credential store; set RHO_CREDENTIAL_STORE to match your intended store and restart login");
             }
             self.setup.apply(&mut config.providers)?;
