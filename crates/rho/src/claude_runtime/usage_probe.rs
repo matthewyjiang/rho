@@ -81,15 +81,14 @@ pub(crate) enum UsageProbeOutcome {
     Unavailable,
 }
 
-pub(crate) fn installed() -> bool {
-    probe::installed(executable::ADAPTER_PROGRAM).is_some()
+pub(crate) fn installed() -> Option<crate::cli_runtime::CliExecutable> {
+    probe::installed(executable::ADAPTER_PROGRAM)
 }
 
 /// Auth preflight, then one print-mode `/usage` read.
-pub(crate) async fn fetch_usage() -> Result<UsageProbeOutcome, UsageProbeError> {
-    let Some(adapter) = probe::installed(executable::ADAPTER_PROGRAM) else {
-        return Ok(UsageProbeOutcome::Unavailable);
-    };
+pub(crate) async fn fetch_usage(
+    adapter: &crate::cli_runtime::CliExecutable,
+) -> Result<UsageProbeOutcome, UsageProbeError> {
     let auth = probe::run(
         &adapter,
         &[executable::CLI, "auth", "status"],
@@ -103,7 +102,7 @@ pub(crate) async fn fetch_usage() -> Result<UsageProbeOutcome, UsageProbeError> 
     if !status.logged_in {
         return Ok(UsageProbeOutcome::Unavailable);
     }
-    let output = probe::run(&adapter, PRINT_ARGS, PRINT_BUDGET)
+    let output = probe::run(adapter, PRINT_ARGS, PRINT_BUDGET)
         .await
         .filter(|output| output.status.success())
         .ok_or(UsageProbeError::Run)?;

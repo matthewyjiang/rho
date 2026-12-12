@@ -1,8 +1,8 @@
 mod collector;
 pub(crate) mod probe;
-pub(crate) use collector::{Limits, Profiles};
+pub(crate) use collector::{Credentials, Limits, Profiles};
 
-use std::{future::Future, marker::PhantomData, pin::Pin, time::SystemTime};
+use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -25,10 +25,25 @@ const XAI_TOKEN_AUTH_HEADER: &str = "xai-grok-cli";
 const XAI_CLIENT_VERSION: &str = "0.2.93";
 const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderUsageLimits {
-    pub provider: String,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ProviderUsageLimits {
     pub windows: Vec<UsageLimitWindow>,
+    pub partial: bool,
+}
+
+impl ProviderUsageLimits {
+    /// Only reported meters belong here. A missing optional meter isn't an
+    /// error, but a meter we could not read must not erase the last good set.
+    fn reported(meters: impl IntoIterator<Item = Option<UsageLimitWindow>>) -> Self {
+        let mut report = Self::default();
+        for meter in meters {
+            match meter {
+                Some(window) => report.windows.push(window),
+                None => report.partial = true,
+            }
+        }
+        report
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -228,7 +243,7 @@ type RefreshFuture<'a, T> =
 
 /// Token-authenticated usage endpoint. [`TokenUsageSource`] owns the shared ladder.
 trait UsageProvider: Send + Sync + 'static {
-    type Tokens: Serialize + Send + Sync + 'static;
+    type Tokens: Clone + Serialize + Send + Sync + 'static;
     /// Whether a refresh may replace stored tokens.
     type Source: Copy + Eq + Send + Sync + 'static;
     type Payload: serde::de::DeserializeOwned + Send;
@@ -265,7 +280,7 @@ trait UsageProvider: Send + Sync + 'static {
     ) -> RefreshFuture<'a, Self::Tokens>;
 
     /// Decoded payload → reported windows.
-    fn windows(payload: Self::Payload) -> Vec<UsageLimitWindow>;
+    fn windows(payload: Self::Payload) -> ProviderUsageLimits;
 }
 
 /// Queries one [`UsageProvider`] endpoint, refreshing credentials once when
@@ -297,7 +312,7 @@ impl<P: UsageProvider> TokenUsageSource<P> {
 
     async fn fetch_with_tokens(
         &self,
-        store: &dyn CredentialStore,
+        store: Arc<dyn CredentialStore>,
         tokens: &mut P::Tokens,
         source: P::Source,
     ) -> Result<ProviderUsageLimits, UsageLimitsError> {
@@ -307,9 +322,22 @@ impl<P: UsageProvider> TokenUsageSource<P> {
             P::is_auth_failure,
             self.request(tokens).await,
             || async {
-                let Some(refreshed) =
-                    P::refresh(self.endpoint.client(), store, tokens, source).await?
-                else {
+                // The provider refresh includes a synchronous, fenced keyring
+                // read and conditional write. Keep the entire operation off
+                // the executor, including Codex's internal persistence.
+                let client = self.endpoint.client().clone();
+                let previous = tokens.clone();
+                let rotated = tokio::task::spawn_blocking(move || {
+                    tokio::runtime::Handle::current().block_on(P::refresh(
+                        &client,
+                        store.as_ref(),
+                        &previous,
+                        source,
+                    ))
+                })
+                .await
+                .map_err(|_| UsageLimitsError::InvalidReport)??;
+                let Some(refreshed) = rotated else {
                     return Ok(None);
                 };
                 *tokens = refreshed;
@@ -321,10 +349,7 @@ impl<P: UsageProvider> TokenUsageSource<P> {
         )
         .await?;
         let payload: P::Payload = decode_usage_payload(response, P::PROVIDER).await?;
-        Ok(ProviderUsageLimits {
-            provider: P::PROVIDER.into(),
-            windows: P::windows(payload),
-        })
+        Ok(P::windows(payload))
     }
 }
 
@@ -389,7 +414,7 @@ impl UsageProvider for CodexUsage {
         })
     }
 
-    fn windows(payload: CodexUsagePayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: CodexUsagePayload) -> ProviderUsageLimits {
         payload.windows()
     }
 }
@@ -462,7 +487,7 @@ impl UsageProvider for KimiUsage {
         })
     }
 
-    fn windows(payload: KimiUsagePayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: KimiUsagePayload) -> ProviderUsageLimits {
         payload.windows()
     }
 }
@@ -545,7 +570,7 @@ impl UsageProvider for XaiUsage {
         })
     }
 
-    fn windows(payload: XaiBillingPayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: XaiBillingPayload) -> ProviderUsageLimits {
         payload.windows()
     }
 }
@@ -610,7 +635,7 @@ impl UsageProvider for OpenCodeGoUsage {
         Box::pin(async move { Ok(None) })
     }
 
-    fn windows(payload: OpenCodeGoUsagePayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: OpenCodeGoUsagePayload) -> ProviderUsageLimits {
         payload.windows()
     }
 }
@@ -634,13 +659,18 @@ struct CodexLimitWindow {
 }
 
 impl CodexUsagePayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
-        self.rate_limit
+    fn windows(self) -> ProviderUsageLimits {
+        let windows = self
+            .rate_limit
             .into_iter()
             .flat_map(|limits| [limits.primary_window, limits.secondary_window])
             .flatten()
             .map(UsageLimitWindow::from)
-            .collect()
+            .collect();
+        ProviderUsageLimits {
+            windows,
+            partial: false,
+        }
     }
 }
 
@@ -695,29 +725,30 @@ impl KimiNumber {
     fn value(&self) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
-            Self::String(value) => value.parse().ok(),
+            Self::String(value) => value.parse::<f64>().ok().filter(|n| n.is_finite()),
         }
     }
 }
 
 impl KimiUsagePayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
-        self.limits
-            .into_iter()
-            .filter_map(|limit| {
-                let label = limit
-                    .window
-                    .as_ref()
-                    .and_then(KimiUsageWindow::label)
-                    .unwrap_or_else(|| "Usage".into());
-                limit.detail.into_window(label)
-            })
-            .chain(
-                self.usage
-                    .into_iter()
-                    .filter_map(|detail| detail.into_window("Weekly".into())),
-            )
-            .collect()
+    fn windows(self) -> ProviderUsageLimits {
+        ProviderUsageLimits::reported(
+            self.limits
+                .into_iter()
+                .map(|limit| {
+                    let label = limit
+                        .window
+                        .as_ref()
+                        .and_then(KimiUsageWindow::label)
+                        .unwrap_or_else(|| "Usage".into());
+                    limit.detail.into_window(label)
+                })
+                .chain(
+                    self.usage
+                        .into_iter()
+                        .map(|detail| detail.into_window("Weekly".into())),
+                ),
+        )
     }
 }
 
@@ -785,10 +816,10 @@ struct XaiBillingPeriod {
 }
 
 impl XaiBillingPayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
+    fn windows(self) -> ProviderUsageLimits {
         let config = self.config.unwrap_or(self.root);
         let Some(used_percent) = config.credit_usage_percent else {
-            return Vec::new();
+            return ProviderUsageLimits::default();
         };
         let period = config.current_period;
         let label = period
@@ -801,14 +832,14 @@ impl XaiBillingPayload {
             .or(config.billing_period_end)
             .and_then(|value| parse_unix_timestamp(&value))
         else {
-            return Vec::new();
+            return ProviderUsageLimits::reported([None]);
         };
-        vec![UsageLimitWindow {
+        ProviderUsageLimits::reported([Some(UsageLimitWindow {
             label: label.into(),
             remaining_percent: Some((100.0 - used_percent).clamp(0.0, 100.0)),
             resets_at_unix: Some(resets_at_unix),
             note: None,
-        }]
+        })])
     }
 }
 
@@ -833,18 +864,19 @@ struct OpenCodeGoUsageWindow {
 }
 
 impl OpenCodeGoUsagePayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
+    fn windows(self) -> ProviderUsageLimits {
         let Some(usage) = self.usage else {
-            return Vec::new();
+            return ProviderUsageLimits::default();
         };
-        [
-            ("5-hour", usage.rolling),
-            ("Weekly", usage.weekly),
-            ("Monthly", usage.monthly),
-        ]
-        .into_iter()
-        .filter_map(|(label, window)| window.and_then(|window| window.into_window(label)))
-        .collect()
+        ProviderUsageLimits::reported(
+            [
+                ("5-hour", usage.rolling),
+                ("Weekly", usage.weekly),
+                ("Monthly", usage.monthly),
+            ]
+            .into_iter()
+            .filter_map(|(label, window)| window.map(|window| window.into_window(label))),
+        )
     }
 }
 

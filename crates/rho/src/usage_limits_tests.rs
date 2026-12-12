@@ -53,7 +53,7 @@ fn omits_xai_window_when_credit_usage_is_absent() {
     }))
     .unwrap();
 
-    assert_eq!(payload.windows(), Vec::<UsageLimitWindow>::new());
+    assert_eq!(payload.windows().windows, Vec::<UsageLimitWindow>::new());
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn labels_xai_window_from_reported_period_type() {
     }))
     .unwrap();
 
-    assert_eq!(payload.windows()[0].label, "Monthly");
+    assert_eq!(payload.windows().windows[0].label, "Monthly");
 }
 
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn codex_source_sends_oauth_and_account_headers() {
     let source = TokenUsageSource::<CodexUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
-            &TestStore::default(),
+            Arc::new(TestStore::default()),
             &mut CodexTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
@@ -143,7 +143,7 @@ async fn codex_source_sends_oauth_and_account_headers() {
     assert_eq!(
         limits,
         ProviderUsageLimits {
-            provider: "Codex".into(),
+            partial: false,
             windows: vec![UsageLimitWindow {
                 label: "5-hour".into(),
                 remaining_percent: Some(75.0),
@@ -177,7 +177,7 @@ fn parses_kimi_weekly_and_rolling_windows() {
     .unwrap();
 
     assert_eq!(
-        payload.windows(),
+        payload.windows().windows,
         vec![
             UsageLimitWindow {
                 label: "5-hour".into(),
@@ -249,7 +249,7 @@ async fn kimi_source_sends_oauth_header() {
     let source = TokenUsageSource::<KimiUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
-            &TestStore::default(),
+            Arc::new(TestStore::default()),
             &mut KimiTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
@@ -267,7 +267,7 @@ async fn kimi_source_sends_oauth_header() {
     assert_eq!(
         limits,
         ProviderUsageLimits {
-            provider: "Kimi Code".into(),
+            partial: false,
             windows: vec![UsageLimitWindow {
                 label: "Weekly".into(),
                 remaining_percent: Some(75.0),
@@ -313,7 +313,7 @@ async fn xai_source_sends_oauth_cli_headers() {
     let source = TokenUsageSource::<XaiUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
-            &TestStore::default(),
+            Arc::new(TestStore::default()),
             &mut XaiTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
@@ -329,7 +329,7 @@ async fn xai_source_sends_oauth_cli_headers() {
     assert_eq!(
         limits,
         ProviderUsageLimits {
-            provider: "SpaceXSI".into(),
+            partial: false,
             windows: vec![UsageLimitWindow {
                 label: "Weekly".into(),
                 remaining_percent: Some(87.5),
@@ -369,7 +369,7 @@ fn parses_opencode_go_windows_from_used_percent() {
     .unwrap();
 
     assert_eq!(
-        payload.windows(),
+        payload.windows().windows,
         vec![
             UsageLimitWindow {
                 label: "5-hour".into(),

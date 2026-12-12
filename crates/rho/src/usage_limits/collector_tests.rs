@@ -46,3 +46,115 @@ fn observed_windows_keep_their_ages_and_only_known_labels() {
         LimitsSample::new(LimitsOrigin::Observed, 1_000, vec![warning, other])
     );
 }
+
+// Covers: an invalid reported row must not turn into a complete, cacheable
+// empty response, nor displace earlier good windows when another meter works.
+// Owner: provider conversion through cache promotion.
+#[test]
+fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
+    use super::super::{KimiUsagePayload, OpenCodeGoUsagePayload, XaiBillingPayload};
+    let mixed: KimiUsagePayload = serde_json::from_value(json!({
+        "limits": [{"detail":{"limit":100,"remaining":25,"resetTime":"invalid"}}],
+        "usage":{"limit":100,"remaining":0,"resetTime":"2026-01-02T03:04:05Z"}
+    }))
+    .unwrap();
+    let malformed: XaiBillingPayload =
+        serde_json::from_value(json!({"creditUsagePercent":12,"billingPeriodEnd":"invalid"}))
+            .unwrap();
+    let absent: OpenCodeGoUsagePayload =
+        serde_json::from_value(json!({"usage":{"rolling":{"percent":10}}})).unwrap();
+    let missing: OpenCodeGoUsagePayload =
+        serde_json::from_value(json!({"usage":{"rolling":{"status":"rate-limited"}}})).unwrap();
+    for (report, expected) in [
+        (mixed.windows(), vec![Some(0.)]),
+        (malformed.windows(), vec![]),
+        (missing.windows(), vec![]),
+    ] {
+        let slot = Slot::default();
+        let binding = Binding::Credentials([1; 32]);
+        let previous = LimitsSample::new(LimitsOrigin::Cached, 123, vec![]);
+        slot.remember(binding, &previous);
+        let current = finish(
+            &slot,
+            binding,
+            UsageProviderKind::KimiCode.section(),
+            Ok(report),
+        )
+        .sample
+        .unwrap();
+        assert!(current.partial);
+        assert_eq!(
+            current
+                .windows
+                .iter()
+                .map(|w| w.remaining_percent)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(slot.last(binding), Some(previous));
+    }
+    assert!(!absent.windows().partial);
+}
+
+// Covers: a settings change while a provider is answering must not publish
+// an old account. The old store still has its token after the switch.
+// Owner: daemon credential selection and publication fence.
+#[tokio::test]
+async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
+    use rho_providers::credentials::{save_provider_api_key, MemoryCredentialStore};
+    use std::sync::Mutex;
+
+    let store = |secret| {
+        let store = Arc::new(MemoryCredentialStore::default());
+        save_provider_api_key(store.as_ref(), "opencode-go", secret).unwrap();
+        store as Arc<dyn CredentialStore>
+    };
+    for pinned in [false, true] {
+        let chosen = store("original");
+        let selected = Arc::new(Mutex::new(chosen.clone()));
+        let credentials = Credentials {
+            pinned,
+            resolve: {
+                let selected = selected.clone();
+                Arc::new(move || {
+                    Some(if pinned {
+                        chosen.clone()
+                    } else {
+                        selected.lock().unwrap().clone()
+                    })
+                })
+            },
+        };
+        let slot = Slot::default();
+        let (started, waiting) = tokio::sync::oneshot::channel();
+        let (release, answer) = tokio::sync::oneshot::channel();
+        let fetch = async {
+            let (store, tokens, source) = configured::<OpenCodeGoUsage>(credentials.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            started.send(()).unwrap();
+            let result = answer.await.unwrap();
+            let row = UsageProviderKind::OpenCodeGo.section();
+            let published = settle::<OpenCodeGoUsage>(
+                &credentials,
+                &slot,
+                row,
+                store.as_ref(),
+                &tokens,
+                source,
+                result,
+            )
+            .await;
+            let cached = slot.last(key(pinned, store.as_ref(), &tokens));
+            (published.is_some(), cached.is_some())
+        };
+        let switch = async {
+            waiting.await.unwrap();
+            *selected.lock().unwrap() = store("replacement");
+            release.send(Ok(ProviderUsageLimits::default())).unwrap();
+        };
+        let (found, ()) = tokio::join!(fetch, switch);
+        assert_eq!(found, (pinned, pinned));
+    }
+}

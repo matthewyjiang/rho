@@ -26,15 +26,13 @@ pub(crate) fn installed() -> Option<CliExecutable> {
     probe::installed(super::executable::AGY_PROGRAM)
 }
 
-/// The section's windows, or `None` without an installed agy.
-pub(crate) async fn fetch_limits() -> Result<Option<ProviderUsageLimits>, UsageLimitsError> {
-    let Some(agy) = installed() else {
-        return Ok(None);
-    };
-    Ok(Some(ProviderUsageLimits {
-        provider: PROVIDER.into(),
-        windows: fetch(&agy).await?,
-    }))
+pub(crate) async fn fetch_limits(
+    agy: &CliExecutable,
+) -> Result<ProviderUsageLimits, UsageLimitsError> {
+    Ok(ProviderUsageLimits {
+        windows: fetch(agy).await?,
+        partial: false,
+    })
 }
 
 /// Runs `agy usage --json` and returns its buckets as `/limits` rows.

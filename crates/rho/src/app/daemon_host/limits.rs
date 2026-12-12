@@ -11,10 +11,13 @@ use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 use super::auth::client_credentials;
 use crate::{
     client_variables::find,
-    credential_store::{self, AppCredentialStore, ENV_BACKEND},
+    credential_store::{self, ENV_BACKEND},
     usage_limits::Limits,
 };
 
+// Private projection markers, not client environment names or values.
+const NO_CLAUDE: &str = "rho.limits.no-claude";
+const NO_AGY: &str = "rho.limits.no-agy";
 const HTTP_INPUTS: &[&str] = &[
     ENV_BACKEND,
     "CODEX_ACCESS_TOKEN",
@@ -26,7 +29,8 @@ const HTTP_INPUTS: &[&str] = &[
 
 /// Keep no client paths, CLI secrets or project settings. A nondefault
 /// profile prevents a probe; it never tells the daemon how to launch one.
-pub(super) fn project(models: &ClientEnvironment) -> ClientEnvironment {
+pub(super) fn project(models: &ClientEnvironment) -> Option<ClientEnvironment> {
+    super::sessions::session_environment(models).ok()?;
     let value = |key: &str| find(models.iter(), key);
     let credentials = HTTP_INPUTS
         .iter()
@@ -44,7 +48,7 @@ pub(super) fn project(models: &ClientEnvironment) -> ClientEnvironment {
     };
     let blocked = [
         (
-            "claude",
+            NO_CLAUDE,
             overridden(&[
                 "CLAUDE_CONFIG_DIR",
                 "CLAUDE_CODE_OAUTH_TOKEN",
@@ -53,18 +57,20 @@ pub(super) fn project(models: &ClientEnvironment) -> ClientEnvironment {
             ]),
         ),
         (
-            "agy",
+            NO_AGY,
             overridden(&["AGY_CLI_DIR", "GOOGLE_APPLICATION_CREDENTIALS"]),
         ),
     ];
-    credentials
-        .chain(
-            blocked
-                .into_iter()
-                .filter(|(_, blocked)| *blocked)
-                .map(|(key, _)| (key.to_owned(), String::new())),
-        )
-        .collect()
+    Some(
+        credentials
+            .chain(
+                blocked
+                    .into_iter()
+                    .filter(|(_, blocked)| *blocked)
+                    .map(|(key, _)| (key.to_owned(), String::new())),
+            )
+            .collect(),
+    )
 }
 
 fn credentials(environment: ClientEnvironment) -> Option<Arc<dyn CredentialStore>> {
@@ -85,7 +91,6 @@ fn credentials(environment: ClientEnvironment) -> Option<Arc<dyn CredentialStore
         .into_iter()
         .chain([(ENV_BACKEND.to_owned(), backend.as_str().to_owned())])
         .collect();
-    AppCredentialStore::reread_external_logins();
     client_credentials(&pinned).ok()
 }
 
@@ -111,12 +116,12 @@ pub(super) async fn read(
     };
     let allowed = |profile| find(environment.iter(), profile).is_none();
     let profiles = crate::usage_limits::Profiles {
-        claude: allowed("claude"),
-        agy: allowed("agy"),
+        claude: allowed(NO_CLAUDE),
+        agy: allowed(NO_AGY),
     };
-    let store = tokio::task::spawn_blocking(move || credentials(environment))
-        .await
-        .ok()
-        .flatten();
-    limits.read(params.refresh, store, profiles).await
+    let credentials = crate::usage_limits::Credentials {
+        pinned: find(environment.iter(), ENV_BACKEND).is_some_and(|value| !value.trim().is_empty()),
+        resolve: Arc::new(move || credentials(environment.clone())),
+    };
+    limits.read(params.refresh, credentials, profiles).await
 }

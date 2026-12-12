@@ -39,7 +39,7 @@ impl SettingsService for DaemonHost {
     }
 
     fn limits_environment(&self, models: &ClientEnvironment) -> Option<ClientEnvironment> {
-        Some(limits::project(models))
+        limits::project(models)
     }
 
     async fn read_limits(

@@ -368,7 +368,10 @@ fn heading_status(row: &Row, spinner: Option<&str>, now: i64) -> String {
             "checking"
         };
         parts.push(format!("{} {verb}", spinner.unwrap_or("⠙")));
-    } else if let Some(failure) = section.failure {
+    } else if let Some(failure) = section.failure.filter(|failure| {
+        *failure != LimitsFailure::Unavailable
+            || !sample.is_some_and(|s| s.origin == LimitsOrigin::Observed)
+    }) {
         parts.push(
             match (failure, sample) {
                 (LimitsFailure::RateLimited, Some(_)) => "rate limited · showing last known",

@@ -33,6 +33,16 @@ pub(crate) struct Profiles {
     pub agy: bool,
 }
 
+/// Resolve the caller's current policy for each read, while the returned
+/// store pins the chosen backend for the lifetime of an individual request.
+#[derive(Clone)]
+pub(crate) struct Credentials {
+    pub resolve: Arc<dyn Fn() -> Option<Arc<dyn CredentialStore>> + Send + Sync>,
+    /// A client pin and a mutable default can select the same store now,
+    /// but only one follows a settings change. Never share their in-flight check.
+    pub pinned: bool,
+}
+
 pub(crate) struct Limits {
     slots: BTreeMap<UsageProviderKind, Slot>,
     client: OnceLock<Result<reqwest::Client, reqwest::Error>>,
@@ -69,7 +79,7 @@ impl Limits {
     pub(crate) async fn read(
         &self,
         refresh: Option<LimitsSectionId>,
-        store: Option<Arc<dyn CredentialStore>>,
+        credentials: Credentials,
         profiles: Profiles,
     ) -> Result<LimitsReadResponse, RpcError> {
         let mut sections = Vec::new();
@@ -82,14 +92,19 @@ impl Limits {
             let read = match kind {
                 UsageProviderKind::ClaudeCode => claude(slot, row, profiles.claude, live).await,
                 UsageProviderKind::Antigravity => antigravity(slot, row, profiles.agy, live).await,
-                UsageProviderKind::Codex => self.http::<CodexUsage>(slot, row, &store, live).await,
+                UsageProviderKind::Codex => {
+                    self.http::<CodexUsage>(slot, row, &credentials, live).await
+                }
                 UsageProviderKind::KimiCode => {
-                    self.http::<KimiUsage>(slot, row, &store, live).await
+                    self.http::<KimiUsage>(slot, row, &credentials, live).await
                 }
                 UsageProviderKind::OpenCodeGo => {
-                    self.http::<OpenCodeGoUsage>(slot, row, &store, live).await
+                    self.http::<OpenCodeGoUsage>(slot, row, &credentials, live)
+                        .await
                 }
-                UsageProviderKind::Xai => self.http::<XaiUsage>(slot, row, &store, live).await,
+                UsageProviderKind::Xai => {
+                    self.http::<XaiUsage>(slot, row, &credentials, live).await
+                }
             };
             sections.extend(read);
             if live {
@@ -109,16 +124,15 @@ impl Limits {
         &self,
         slot: &Slot,
         mut row: LimitsSection,
-        store: &Option<Arc<dyn CredentialStore>>,
+        credentials: &Credentials,
         live: bool,
     ) -> Option<LimitsSection> {
-        let Some(store) = store else {
+        let Ok((store, mut tokens, source)) =
+            configured::<P>(credentials.clone()).await.transpose()?
+        else {
             return unavailable(row);
         };
-        let Ok((mut tokens, source)) = configured::<P>(store.clone()).await.transpose()? else {
-            return unavailable(row);
-        };
-        let binding = key(store.as_ref(), &tokens);
+        let binding = key(credentials.pinned, store.as_ref(), &tokens);
         row.refreshable = true;
         row.sample = slot.last(binding);
         if !live {
@@ -135,18 +149,18 @@ impl Limits {
                 return unavailable(row.clone());
             };
             let result = TokenUsageSource::<P>::new(client.clone())
-                .fetch_with_tokens(store.as_ref(), &mut tokens, source)
+                .fetch_with_tokens(store.clone(), &mut tokens, source)
                 .await;
-            // A client can cancel before logout without stopping this RPC.
-            // Compare against the post-rotation token, not the preflight one.
-            let Ok(Some((current, active))) = configured::<P>(store.clone()).await else {
-                return None;
-            };
-            let updated = key(store.as_ref(), &tokens);
-            if source != active || key(store.as_ref(), &current) != updated {
-                return None;
-            }
-            Some(finish(slot, updated, row.clone(), result))
+            settle::<P>(
+                credentials,
+                slot,
+                row.clone(),
+                store.as_ref(),
+                &tokens,
+                source,
+                result,
+            )
+            .await
         };
         match slot.refresh(binding, request).await {
             Ok(result) => result,
@@ -155,21 +169,48 @@ impl Limits {
     }
 }
 
+async fn settle<P: UsageProvider>(
+    credentials: &Credentials,
+    slot: &Slot,
+    row: LimitsSection,
+    store: &dyn CredentialStore,
+    tokens: &P::Tokens,
+    source: P::Source,
+    result: Result<ProviderUsageLimits, super::UsageLimitsError>,
+) -> Option<LimitsSection> {
+    // A client can cancel before logout without stopping this RPC.
+    // Compare against the post-rotation token, not the preflight one.
+    let Ok((selected, current, active)) = configured::<P>(credentials.clone()).await.transpose()?
+    else {
+        let mut failed = row;
+        failed.sample = None;
+        return unavailable(failed);
+    };
+    let updated = key(credentials.pinned, store, tokens);
+    if source != active || key(credentials.pinned, selected.as_ref(), &current) != updated {
+        return None;
+    }
+    Some(finish(slot, updated, row, result))
+}
+
 async fn configured<P: UsageProvider>(
-    store: Arc<dyn CredentialStore>,
-) -> super::ConfiguredTokens<P::Tokens, P::Source> {
+    credentials: Credentials,
+) -> Result<Option<(Arc<dyn CredentialStore>, P::Tokens, P::Source)>, super::UsageLimitsError> {
     credential_store::read_off_workers(move || {
+        let store = (credentials.resolve)().ok_or(super::UsageLimitsError::InvalidReport)?;
         AppCredentialStore::reread_external_logins();
-        P::configured_tokens(store.as_ref())
+        Ok(P::configured_tokens(store.as_ref())?.map(|(tokens, source)| (store, tokens, source)))
     })
     .await?
 }
 
 // Only in memory. Don't retain the credential itself for the lifetime of the daemon.
-fn key(store: &dyn CredentialStore, tokens: &impl serde::Serialize) -> Binding {
+fn key(pinned: bool, store: &dyn CredentialStore, tokens: &impl serde::Serialize) -> Binding {
     let mut digest = Sha256::new();
     let backend = store.environment_variable(credential_store::ENV_BACKEND);
-    digest.update(serde_json::to_vec(&(backend, tokens)).expect("token fields are JSON values"));
+    digest.update(
+        serde_json::to_vec(&(pinned, backend, tokens)).expect("token fields are JSON values"),
+    );
     Binding::Credentials(digest.finalize().into())
 }
 
@@ -186,7 +227,7 @@ fn finish(
 ) -> LimitsSection {
     match result {
         Ok(limits) => {
-            let mut partial = false;
+            let mut partial = limits.partial;
             let windows = limits
                 .windows
                 .into_iter()
@@ -226,7 +267,7 @@ async fn antigravity(
     allowed: bool,
     live: bool,
 ) -> Option<LimitsSection> {
-    tokio::task::spawn_blocking(agy::installed).await.ok()??;
+    let agy = tokio::task::spawn_blocking(agy::installed).await.ok()??;
     if !allowed {
         return unavailable(row);
     }
@@ -236,7 +277,7 @@ async fn antigravity(
         return Some(row);
     }
     let request = async {
-        let result = agy::fetch_limits().await.transpose()?;
+        let result = agy::fetch_limits(&agy).await;
         Some(finish(slot, Binding::Machine, row.clone(), result))
     };
     match slot.refresh(Binding::Machine, request).await {
@@ -256,14 +297,14 @@ async fn claude(
             .await
             .ok()?;
     if !allowed {
-        return (installed || disk.is_some())
+        return (installed.is_some() || disk.is_some())
             .then(|| unavailable(row))
             .flatten();
     }
     row.sample = disk
         .as_ref()
         .and_then(|state| claude_sample(state, rate_limit::now_unix()));
-    row.refreshable = installed
+    row.refreshable = installed.is_some()
         && !row
             .sample
             .as_ref()
@@ -271,9 +312,10 @@ async fn claude(
     if !row.refreshable || !live {
         return (row.refreshable || row.sample.is_some()).then_some(row);
     }
+    let adapter = installed?;
     let request = async {
         let mut row = row.clone();
-        match usage_probe::fetch_usage().await {
+        match usage_probe::fetch_usage(&adapter).await {
             Ok(usage_probe::UsageProbeOutcome::Ready(state)) => {
                 row.sample = claude_sample(&state, rate_limit::now_unix());
                 row.refreshable = false;
@@ -330,7 +372,8 @@ fn claude_sample(state: &RateLimitState, now: i64) -> Option<LimitsSample> {
             meter.observed_at_unix = (!live).then_some(window.observed_at_unix);
             let mut notes = Vec::new();
             match info.status.as_deref() {
-                Some("allowed_warning") => notes.push("warning"),
+                Some("allowed_warning" | "warning") => notes.push("warning"),
+                Some("critical") => notes.push("critical"),
                 Some("rejected") => notes.push("limited"),
                 _ => {}
             }

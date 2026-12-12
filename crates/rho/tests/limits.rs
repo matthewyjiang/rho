@@ -101,6 +101,26 @@ echo '{"status":"SUCCESS","command":{"data":{"groups":[]}}}'"#,
     );
     let machine = first.request::<LimitsRead>(&stored).await?;
     assert_eq!(machine.sections, read.sections[1..]);
+    other.request::<ModelListMethod>(&inputs).await?;
+    inputs.environment = [("invalid=name".into(), "unused".into())]
+        .into_iter()
+        .collect();
+    assert_eq!(
+        first
+            .request::<ModelListMethod>(&inputs)
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::InvalidParams)
+    );
+    assert_eq!(
+        first
+            .request::<LimitsRead>(&models)
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::InvalidParams)
+    );
     inputs.environment = Default::default();
     first.request::<ModelListMethod>(&inputs).await?;
     assert_eq!(first.request::<LimitsRead>(&models).await?, machine);
@@ -116,13 +136,6 @@ echo '{"status":"SUCCESS","command":{"data":{"groups":[]}}}'"#,
     );
     let calls = home.home.join("calls");
     assert!(!calls.exists());
-    other
-        .request::<ModelListMethod>(&ModelListParams {
-            environment: [("PATH".into(), home.workspace.display().to_string())]
-                .into_iter()
-                .collect(),
-        })
-        .await?;
     let probe = LimitsReadParams::refresh(LimitsScope::Models, machine.sections[0].id.clone());
     let answer = other.request::<LimitsRead>(&probe).await?;
     assert!(answer.sections[0]
@@ -167,7 +180,7 @@ if [ "$*" = '--cli auth status' ]; then
     exit 0
 fi
 [ "$1 $2 $3" = '--cli -p /usage' ]
-echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"weekly_all","percent":25}]}}}'
+echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"weekly_all","percent":25,"severity":"critical"}]}}}'
 echo '{"type":"result","local_command":"usage"}'"#,
     )?;
     let mut tui = start(&home)?;
@@ -180,6 +193,7 @@ echo '{"type":"result","local_command":"usage"}'"#,
     fs::write(home.home.join("ready"), "")?;
     tui.submit_text("/limits")?;
     tui.wait_for_text("75% left", settle)?;
+    tui.wait_for_text("critical", settle)?;
     tui.wait_for_text("64% left", settle)?;
     tui.inject_key(&Key::Enter)?;
     tui.wait_for_text_gone("Usage limits", settle)?;
