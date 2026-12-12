@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import Landing from '../theme/landing/Landing.astro'
 import Hero from '../theme/landing/Hero.astro'
-import TerminalCapture from '../components/TerminalCapture.astro'
+import Shot from '../theme/landing/Shot.astro'
 import Section from '../theme/landing/Section.astro'
 import Points from '../theme/landing/Points.astro'
 import Point from '../theme/landing/Point.astro'
@@ -42,7 +42,15 @@ const installers = [
 <Landing title={site.title} description={site.description}>
   <Hero pitch="Run a coding agent in your terminal." action={{ label: 'First session', href: 'getting-started' }}>
     <Install name="quick-install" tabs={installers} />
-    <TerminalCapture slot="demo" />
+    <Shot
+      slot="demo"
+      hero
+      dark="assets/rho-ui-demo.svg"
+      light="assets/rho-ui-demo-light.svg"
+      width={1008}
+      height={868}
+      alt="Rho adds the request ID to a log span and runs the middleware tests"
+    />
   </Hero>
 
   <Section title="Why Rho">
@@ -163,6 +171,13 @@ const installers = [
 </Landing>
 
 <style>
+  :global(.demo .shot--hero) {
+    width: 100%;
+  }
+  :global(.shot--hero .shot__frame) {
+    border-radius: 0;
+  }
+
   /* Focus on the explorer and reviewer rows of the 1400 × 820 panel. */
   :global(#agents .shot__frame) {
     aspect-ratio: 730 / 220;
