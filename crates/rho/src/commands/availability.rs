@@ -5,12 +5,14 @@ use super::CommandId;
 /// such as disabling a saved preference on an unsupported model.
 pub(crate) struct CommandContext {
     pub fast_mode_supported: bool,
+    pub persistent_reasoning_supported: bool,
 }
 
 impl CommandContext {
     pub(crate) fn is_discoverable(&self, command: CommandId) -> bool {
         match command {
             CommandId::Fast => self.fast_mode_supported,
+            CommandId::Persistent => self.persistent_reasoning_supported,
             CommandId::AddDir
             | CommandId::Advisor
             | CommandId::New

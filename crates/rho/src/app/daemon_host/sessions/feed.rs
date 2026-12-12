@@ -147,6 +147,7 @@ struct FeedState {
     /// (see [`Feed::seed_started_session_defaults`]), then the last
     /// [`wire::SessionEvent::StartedSessionDefaults`] sent.
     started_session_defaults: wire::StartedSessionDefaults,
+    persistent_reasoning: Option<bool>,
     /// What runs the session, whose [`wire::SessionEvent::Engine`] every
     /// reset replays. `None` for a feed never told, as a subagent run's.
     engine: Option<SessionEngine>,
@@ -329,6 +330,7 @@ impl Feed {
                 options,
                 agent,
                 started_session_defaults: wire::StartedSessionDefaults::default(),
+                persistent_reasoning: None,
                 engine: None,
                 runtime_options: None,
                 background: Vec::new(),
@@ -431,6 +433,17 @@ impl Feed {
         let mut state = self.state();
         if state.started_session_defaults != defaults {
             state.push(wire::SessionEvent::StartedSessionDefaults(defaults));
+        }
+    }
+
+    pub(super) fn seed_persistent_reasoning(&self, enabled: Option<bool>) {
+        self.state().persistent_reasoning = enabled;
+    }
+
+    pub(super) fn update_persistent_reasoning(&self, enabled: Option<bool>) {
+        let mut state = self.state();
+        if state.persistent_reasoning != enabled {
+            state.push(wire::SessionEvent::PersistentReasoning { enabled });
         }
     }
 
@@ -863,6 +876,9 @@ impl FeedState {
             wire::SessionEvent::Usage { .. } => self.usage = usage_of(event),
             wire::SessionEvent::OptionsChanged { options } => self.options = (**options).clone(),
             wire::SessionEvent::Agent { id } => self.agent.clone_from(id),
+            wire::SessionEvent::PersistentReasoning { enabled } => {
+                self.persistent_reasoning = *enabled
+            }
             wire::SessionEvent::StartedSessionDefaults(defaults) => {
                 self.started_session_defaults.clone_from(defaults);
             }

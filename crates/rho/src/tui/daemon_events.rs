@@ -185,6 +185,7 @@ pub(super) enum DaemonView {
     },
     Title(String),
     Options(Box<rho_protocol::SessionOptions>),
+    PersistentReasoning(Option<bool>),
     /// On-demand inventory response; ignored if the person closed the picker.
     McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
     /// What `/mcp reload` did, with the inventory afterwards.
@@ -218,7 +219,9 @@ pub(super) enum DaemonView {
     /// The models the settings' model pages offer changed.
     ModelsChanged(Box<rho_protocol::ModelList>),
     /// One background configure request finished, successfully or otherwise.
-    ConfigureFinished,
+    ConfigureFinished {
+        refused: bool,
+    },
     /// The daemon refused this TUI's rewind of the checkpoint because the
     /// conversation moved on since its preview: it previews again.
     RewindMoved(rho_protocol::TreeNodeId),
@@ -332,6 +335,7 @@ pub(super) enum Rest {
 /// Reads one daemon session's events into [`DaemonView`]s.
 #[derive(Default)]
 pub(super) struct DaemonEvents {
+    pub(super) awaiting_persistent: bool,
     /// The message the last text chunk extended, and its kind.
     open_message: Option<(StreamKind, MessageId)>,
     /// What the turn's last agent message said so far, which its answer
@@ -424,6 +428,15 @@ impl DaemonEvents {
 
     /// The replay is over, ending where the attach said: whether a turn
     /// runs, then each request still open.
+    pub(super) fn finish_attachment(&mut self) -> Vec<DaemonView> {
+        let unavailable = std::mem::take(&mut self.awaiting_persistent);
+        let mut views = self.end_replay();
+        if unavailable {
+            views.push(DaemonView::PersistentReasoning(None));
+        }
+        views
+    }
+
     pub(super) fn end_replay(&mut self) -> Vec<DaemonView> {
         let mut views: Vec<_> = self
             .replay_end
@@ -655,6 +668,10 @@ impl DaemonEvents {
                 .timeout_started(id, deadline_ms)
                 .into_iter()
                 .collect(),
+            SessionEvent::PersistentReasoning { enabled } => {
+                self.awaiting_persistent = false;
+                vec![DaemonView::PersistentReasoning(enabled)]
+            }
             SessionEvent::OptionsChanged { options } => {
                 vec![DaemonView::Options(options)]
             }

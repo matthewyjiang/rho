@@ -637,7 +637,7 @@ impl DaemonSession {
                     }
                     views.extend(attachment.events.map(event, origin));
                     if let Part::Replayed { left: 0, .. } = part {
-                        views.extend(attachment.events.end_replay());
+                        views.extend(attachment.events.finish_attachment());
                     }
                 }
                 Some(Routed::Detached(DetachReason::Lagged)) => {
@@ -743,7 +743,7 @@ impl DaemonSession {
     /// would not carry the attachment, so what is sent on it would run
     /// unseen: a turn, or a steer the TUI then also keeps as a
     /// follow-up once it reads the connection's loss.
-    async fn attached_link(&self) -> anyhow::Result<Arc<Link>> {
+    fn live_link(&self) -> anyhow::Result<Arc<Link>> {
         match &*self.target.borrow() {
             Target::Attached { link, .. } if link.is_alive() => Ok(Arc::clone(link)),
             Target::Unopened => anyhow::bail!(NOT_OPENED),
@@ -760,7 +760,7 @@ impl DaemonSession {
         if matches!(*self.target.borrow(), Target::Unopened) {
             return Ok(self.daemon.link().await?);
         }
-        self.attached_link().await
+        self.live_link()
     }
 
     /// Starts a turn of `content` in the opened session. Once this returns, the views of what the daemon
@@ -771,23 +771,49 @@ impl DaemonSession {
         &mut self,
         content: Vec<ContentBlock>,
         author: rho_protocol::PromptAuthor,
+        persistent: super::persistent_command::PromptMode,
     ) -> anyhow::Result<()> {
         // The app opens a new session first (`open_daemon_draft`), so a
         // failure reads as the open's own.
         if self.is_draft() {
             anyhow::bail!(NOT_OPENED);
         }
+        let pinned = if persistent.requires_confirmation() {
+            let link = self.live_link()?;
+            let fence = self
+                .requests
+                .as_ref()
+                .expect("attached session has requests")
+                .fence()?;
+            self.await_answer(fence).await?;
+            Some(link)
+        } else {
+            None
+        };
         // A restart the TUI has not caught up with yet: attach again
         // first, so the prompt reaches the restarted daemon.
         let mut views = self.take_views();
         views.extend(self.finish_reattach().await.unwrap_or_default());
         self.pending.extend(views);
-        self.attached_link().await?;
+        // A reset can arrive in pieces. Do not submit against the old
+        // selection until the daemon confirms it or finishes without it.
+        while let Following::Attached(attachment) = &mut self.following {
+            if !attachment.events.awaiting_persistent {
+                break;
+            }
+            anyhow::ensure!(!attachment.ended && attachment.reattach.is_none(), LOST);
+            let routed = attachment.routed.recv().await;
+            let mut views = Vec::new();
+            self.read(routed, &mut views);
+            self.pending.extend(views);
+        }
+        persistent.check(&self.pending)?;
+        self.live_link()?;
         let answer = self
             .requests
             .as_ref()
             .expect("attached session has requests")
-            .prompt(content, author)?;
+            .prompt(content, author, pinned)?;
         // The requests queue sends it under one idempotency key, again
         // on the restarted daemon when this one refused it as stopping,
         // which may be after its turn already saved the prompt: the
@@ -900,6 +926,9 @@ fn begin_replay(
     launch: Option<LaunchSwitch>,
 ) -> Vec<DaemonView> {
     let mut views = vec![events.replay(response.replay)];
+    if response.replay == rho_protocol::Replay::Reset {
+        events.awaiting_persistent = true;
+    }
     views.push(DaemonView::Options(Box::new(response.options.clone())));
     if let Some(title) = &response.title {
         views.push(DaemonView::Title(title.clone()));
@@ -915,7 +944,7 @@ fn begin_replay(
         launch,
     );
     if response.replay_events == 0 {
-        views.extend(events.end_replay());
+        views.extend(events.finish_attachment());
     }
     views
 }

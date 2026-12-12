@@ -942,6 +942,7 @@ impl App {
             self.statusline.update_model_controls(
                 &self.info.runtime,
                 super::statusline::ModelControls {
+                    persistent_reasoning: self.persistent_reasoning == Some(true),
                     fast_mode_active: options.fast_mode.as_ref().is_some_and(|fast| fast.enabled),
                     reasoning_configurable: options
                         .reasoning

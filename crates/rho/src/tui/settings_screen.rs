@@ -111,6 +111,13 @@ impl App {
         if options.fast_mode.is_some() {
             items.push(session("Fast mode", ConfigRow::SessionFastMode));
         }
+        if let Some(enabled) = self.persistent_reasoning {
+            let state = if enabled { "on" } else { "off" };
+            items.push(session(
+                &format!("Persistent reasoning (beta): {state}"),
+                ConfigRow::SessionPersistentReasoning,
+            ));
+        }
         items.push(session("Permission mode", ConfigRow::SessionPermissionMode));
         if let Some(settings) = &self.daemon_settings {
             items.extend(settings.category_rows());
@@ -204,6 +211,7 @@ impl App {
             }
             ConfigRow::SessionReasoning => return self.cycle_daemon_reasoning(),
             ConfigRow::SessionFastMode => return self.set_daemon_fast(""),
+            ConfigRow::SessionPersistentReasoning => return self.set_persistent_reasoning(""),
             ConfigRow::SetPermissionMode { mode } => {
                 self.close_value_page();
                 self.set_daemon_permission(mode)?;

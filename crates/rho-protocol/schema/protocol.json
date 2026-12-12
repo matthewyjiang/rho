@@ -17773,7 +17773,7 @@
         },
         {
           "const": "model_settings",
-          "description": "Change the model's reasoning or fast mode, or read the model lists\nagain ([`super::SessionChange::Reasoning`],\n[`super::SessionChange::FastMode`],\n[`super::SessionChange::ModelCatalog`]).",
+          "description": "Change the model's reasoning or fast mode, or read the model lists\nagain ([`super::SessionChange::Reasoning`],\n[`super::SessionChange::FastMode`],\n[`super::SessionChange::PersistentReasoning`],\n[`super::SessionChange::ModelCatalog`]).",
           "type": "string"
         },
         {
@@ -17938,6 +17938,23 @@
             },
             "kind": {
               "const": "fast_mode",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "enabled"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Request up to 24 hours of reasoning per user turn on this loaded\nsession only. Send only when [`super::SessionEvent::PersistentReasoning`]\nadvertises support, or require configure success before submitting a\ndraft to a new session. Does not change the ordinary reasoning level.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "persistent_reasoning",
               "type": "string"
             }
           },
@@ -19172,6 +19189,25 @@
           "properties": {
             "type": {
               "const": "started_session_defaults",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Persistent reasoning for new user turns. Sent on reset when supported,\nand whenever availability or the setting changes. No event on reset,\nor `enabled` absent, means unavailable. Never inherited or restored.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): move persistent reasoning into SessionOptions and remove SessionEvent::PersistentReasoning.\n\nAdding a field would break Rust struct literals. Until then read this\nevent, not the options in the configure response.",
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "persistent_reasoning",
               "type": "string"
             }
           },

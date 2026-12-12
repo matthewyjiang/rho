@@ -197,3 +197,32 @@ fn esc_restores_held_command_display_exactly() {
     assert_eq!(app.input_ui.text(), display);
     assert!(app.held_turns.is_empty());
 }
+
+// Covers: reset without a capability event must not send held prompts as
+// ordinary turns. Matrix cannot open a live, opted-in Responses session.
+// Owner: TUI's local prompt queue, before it reaches the daemon.
+#[test]
+fn persistent_reasoning_reset_returns_held_input() {
+    for reset in [None, Some(false)] {
+        let mut app = test_app();
+        app.show_persistent_reasoning(Some(true));
+        app.held_turns.push_back(held_turn("held prompt"));
+        app.input_ui.set_text("unsent draft".to_owned());
+
+        app.clear_daemon_transcript();
+        app.show_persistent_reasoning(Some(true));
+        assert_eq!(app.held_turns.len(), 1);
+        app.clear_daemon_transcript();
+        app.show_persistent_reasoning(reset);
+
+        pretty_assertions::assert_eq!(
+            (
+                app.held_turns.len(),
+                app.input_ui.text(),
+                app.command_context()
+                    .is_discoverable(commands::CommandId::Persistent),
+            ),
+            (0, "held prompt\n\nunsent draft", reset.is_some()),
+        );
+    }
+}

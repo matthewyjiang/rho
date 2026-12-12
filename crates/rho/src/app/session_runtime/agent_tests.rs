@@ -281,3 +281,65 @@ async fn rebind_keeps_the_host_mcp_servers() {
     );
     runtime.shutdown().await;
 }
+
+// Covers: a rejected first /agent: task must not commit a new agent and
+// model before noticing the target cannot honor persistent reasoning.
+// Owner: session runtime rebind transaction, using scripted providers.
+#[tokio::test]
+async fn persistent_rebind_rejects_an_incompatible_agent_before_installing_it() {
+    use rho_sdk::{model::ModelIdentity, provider::ScriptedProvider};
+    let root = tempfile::tempdir().unwrap();
+    let config = launch_config();
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("openai", "openai-responses", "gpt-6.3-astra"),
+        [],
+    );
+    let mut runtime =
+        super::super::test_support::runtime_on(root.path(), &config, std::sync::Arc::new(provider))
+            .await;
+    runtime.set_persistent_reasoning(/*enabled*/ true).unwrap();
+    let before = runtime.agent_id().clone();
+    let launch_agent = runtime.build.launch.agent.clone();
+    let child = AgentDefinition {
+        id: AgentId::new("child").unwrap(),
+        ..launch_agent.definition().clone()
+    };
+    let mut prompt = runtime.begin_prompt(&config).await.unwrap();
+    let admitted = rho_sdk::provider::PersistentReasoningTurn::start();
+    prompt.set_reasoning_turn(runtime.reasoning_turn(Some(admitted)).unwrap());
+    let result = runtime
+        .rebind_agent_with(
+            &prompt,
+            &AgentTask {
+                agent_id: "child".into(),
+                model_override: None,
+                input: UserInput::text("task"),
+            },
+            &config,
+            |base| {
+                bind_delegated_agent(
+                    child,
+                    /*model_override*/ None,
+                    &launch_agent,
+                    base,
+                    &crate::credential_store::AppCredentialStore,
+                )
+            },
+            async |_, config, id| {
+                let permission = SessionPermission {
+                    mode: config.permission_mode,
+                    writes: Default::default(),
+                    workspace_root: root.path().to_path_buf(),
+                };
+                Ok((idle_built(&config, id).await, permission))
+            },
+        )
+        .await;
+    assert_eq!(
+        (runtime.agent_id(), runtime.persistent_reasoning()),
+        (&before, Some(true))
+    );
+    assert!(result.unwrap_err().is::<CommandRejected>());
+    drop(prompt);
+    runtime.shutdown().await;
+}

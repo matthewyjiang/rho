@@ -26,6 +26,7 @@ use crate::{config::Config, session::tree::MessageKey};
 /// cancelled.
 #[must_use = "dropping a PromptScope ends the prompt at once"]
 pub(crate) struct PromptScope {
+    pub(super) reasoning: Option<rho_sdk::provider::PersistentReasoningTurn>,
     cancellation: CancellationToken,
     handle: SessionHandle,
     generation: PromptGeneration,
@@ -38,6 +39,13 @@ pub(crate) struct PromptScope {
 }
 
 impl PromptScope {
+    pub(crate) fn set_reasoning_turn(
+        &mut self,
+        turn: Option<rho_sdk::provider::PersistentReasoningTurn>,
+    ) {
+        self.reasoning = turn;
+    }
+
     /// Opens the next prompt on `handle`'s gate.
     pub(super) fn begin(handle: &SessionHandle) -> Self {
         let (cancellation, generation) = handle.gate().begin();
@@ -45,6 +53,7 @@ impl PromptScope {
             cancellation,
             handle: handle.clone(),
             generation,
+            reasoning: None,
             attached_tool_sources: false,
             user_key: Mutex::new(None),
         }

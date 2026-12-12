@@ -144,6 +144,7 @@ impl SessionRuntime {
             }
             SessionSecretAsks::Unavailable => None,
         };
+        let _active = self.activate_reasoning(prompt)?;
         let result = self
             .run_delegated(prompt, start.into(), io, process_config)
             .await;
@@ -332,6 +333,7 @@ impl SessionRuntime {
             return Err(error);
         }
         let outcome = run.outcome().await;
+        self.settle_reasoning_turn()?;
         // The committed turn is the settled context; in-run updates were estimates.
         let context = self.built.session.context_estimate();
         // A run whose last request followed a compaction starts no step that

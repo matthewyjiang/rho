@@ -68,6 +68,8 @@ impl LoadedSession {
             listing.relisted(menu);
         }
         self.feed.update_options(options);
+        self.feed
+            .update_persistent_reasoning(runtime.persistent_reasoning());
         drop(listing);
         self.feed.options()
     }

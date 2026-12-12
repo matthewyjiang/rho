@@ -192,11 +192,11 @@ impl SessionRuntime {
 
     /// Keep the rebind transaction independent of credential/provider discovery
     /// so its session and tool restrictions can use a scripted build in tests.
-    /// `build` builds as [`build_session`] does. `_prompt` only proves the
-    /// rebind runs within a prompt, whose turn the child then takes.
+    /// `build` builds as [`build_session`] does. The candidate must support
+    /// the reasoning mode already selected for this prompt.
     pub(crate) async fn rebind_agent_with<Build, BuildFuture>(
         &mut self,
-        _prompt: &PromptScope,
+        prompt: &PromptScope,
         task: &AgentTask,
         process_config: &Config,
         bind: impl FnOnce(&Config) -> anyhow::Result<BoundAgent>,
@@ -238,6 +238,14 @@ impl SessionRuntime {
             })
             .transpose()?;
         let (mut built, permission) = build(bound.clone(), config.clone(), id).await?;
+        if prompt.reasoning.is_some()
+            && !rho_providers::providers::openai::supports_persistent_reasoning(
+                &built.provider.identity(),
+            )
+        {
+            built.teardown().await;
+            return Err(CommandRejected("this agent cannot use persistent reasoning; turn it off with /persistent off or choose another agent".into()).into());
+        }
         if let Some(saved) = saved_override {
             let snapshot = built
                 .session
@@ -271,6 +279,7 @@ impl SessionRuntime {
                 // session's.
                 settings: self.settings_record(),
                 started_sessions: self.started_sessions.clone(),
+                continuation: self.continuation.clone(),
             }
             .decorate(built.session.snapshot())
         });
@@ -285,6 +294,11 @@ impl SessionRuntime {
             return Err(error);
         }
         let old = std::mem::replace(&mut self.built, built);
+        self.build
+            .host
+            .cache_warming
+            .bind(self.built.provider.as_ref());
+        self.provider_changed();
         old.teardown().await;
         self.permission = permission;
         self.auth = chosen.auth;

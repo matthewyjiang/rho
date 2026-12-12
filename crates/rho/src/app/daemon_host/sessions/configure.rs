@@ -20,7 +20,7 @@
 //! so a rewind keeps that order too and answers with what it did.
 //!
 //! Only a loaded session takes a change: a client attaches first, which
-//! loads it. A change that applies is kept with the session's file, so a
+//! loads it. Except for persistent reasoning, a setting stays with the file, so a
 //! session the daemon unloads while idle reopens with it.
 //!
 //! What the sessions a session starts open with is a choice of the
@@ -72,6 +72,9 @@ enum Change {
     },
     Reasoning(ReasoningLevel),
     FastMode {
+        enabled: bool,
+    },
+    PersistentReasoning {
         enabled: bool,
     },
     PermissionMode(PermissionMode),
@@ -373,7 +376,9 @@ impl Sessions {
                 Ok(())
             }
             // Saved by the runtime, apart from the session's settings.
-            Ok(Applied::StartedSessionDefaults | Applied::Superseded) => Ok(()),
+            Ok(Applied::Transient | Applied::StartedSessionDefaults | Applied::Superseded) => {
+                Ok(())
+            }
             Err(error) => Err(error),
         };
         // Even after a failure: a model switch can fail partway, after it
@@ -438,6 +443,8 @@ enum Applied {
     /// runtime saved it, apart from the session's own settings, which keep
     /// following the config or stay kept as they were.
     StartedSessionDefaults,
+    /// Only the loaded session changed; publish without saving settings.
+    Transient,
     /// Nothing: a plan approved after the change was sent set the
     /// permission mode it asked for, or the `/compact` a model change
     /// waited on did not reduce the conversation.
@@ -454,7 +461,10 @@ impl Change {
                 Needs::SwitchRuntime
             }
             Self::Model { .. } => Needs::SwitchModel,
-            Self::Reasoning(_) | Self::FastMode { .. } | Self::ModelCatalog => Needs::ModelSettings,
+            Self::Reasoning(_)
+            | Self::FastMode { .. }
+            | Self::PersistentReasoning { .. }
+            | Self::ModelCatalog => Needs::ModelSettings,
             Self::PermissionMode(_) => Needs::PermissionMode,
             Self::StartedSessionPermissionMode(_)
             | Self::StartedSessionRuntime { .. }
@@ -482,6 +492,9 @@ impl Change {
                 .map(Self::Reasoning)
                 .ok_or_else(|| invalid("unknown reasoning level")),
             wire::SessionChange::FastMode { enabled } => Ok(Self::FastMode { enabled }),
+            wire::SessionChange::PersistentReasoning { enabled } => {
+                Ok(Self::PersistentReasoning { enabled })
+            }
             wire::SessionChange::PermissionMode { mode } => {
                 parse_permission_mode(mode).map(Self::PermissionMode)
             }
@@ -638,6 +651,12 @@ impl Change {
             }
             Self::Reasoning(level) => runtime.set_reasoning_level(level, config),
             Self::FastMode { enabled } => runtime.set_fast_mode(enabled),
+            Self::PersistentReasoning { enabled } => {
+                runtime
+                    .set_persistent_reasoning(enabled)
+                    .map_err(setting_error)?;
+                return Ok(Applied::Transient);
+            }
             Self::PermissionMode(mode) => runtime.reapply_permission_mode(mode, config).await,
             Self::StartedSessionPermissionMode(mode) => {
                 return runtime

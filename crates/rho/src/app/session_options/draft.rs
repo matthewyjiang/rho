@@ -389,6 +389,23 @@ impl DraftOptions {
         self.origins.choose(change, made_on);
     }
 
+    /// Predict the Responses route until the daemon can check the actual provider.
+    pub(crate) fn supports_persistent_reasoning(&self) -> bool {
+        self.current.as_ref().is_some_and(|model| {
+            rho_providers::provider::resolve_profile(&model.provider, &model.auth).is_ok_and(
+                |profile| {
+                    rho_providers::providers::openai::supports_persistent_reasoning(
+                        &rho_sdk::model::ModelIdentity::new(
+                            profile.provider_name(),
+                            "openai-responses",
+                            &model.model,
+                        ),
+                    )
+                },
+            )
+        })
+    }
+
     /// The options these settings make now.
     pub(crate) fn options(&self) -> wire::SessionOptions {
         let mut options = build(

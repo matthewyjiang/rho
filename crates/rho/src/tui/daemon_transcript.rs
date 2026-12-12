@@ -226,6 +226,7 @@ impl App {
                     cost_usd_micros,
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
+                DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
@@ -255,7 +256,17 @@ impl App {
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
-                DaemonView::ConfigureFinished => self.finish_daemon_option_request(),
+                DaemonView::ConfigureFinished { refused } => {
+                    if refused
+                        && matches!(
+                            self.daemon_option_requests.front(),
+                            Some(rho_protocol::SessionChange::PersistentReasoning { .. })
+                        )
+                    {
+                        self.stop_pending_prompts();
+                    }
+                    self.finish_daemon_option_request();
+                }
                 DaemonView::RewindMoved(checkpoint) => {
                     self.preview_rewind_again(checkpoint, Moved::Conversation);
                 }

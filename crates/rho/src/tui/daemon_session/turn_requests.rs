@@ -24,7 +24,7 @@ impl DaemonSession {
     pub(in crate::tui) async fn cancel(&self) -> anyhow::Result<()> {
         // Only on the connection the session is attached on: one the
         // TUI reconnects on has no turn of its to cancel yet.
-        let (Ok(link), Ok(session)) = (self.attached_link().await, self.opened_id()) else {
+        let (Ok(link), Ok(session)) = (self.live_link(), self.opened_id()) else {
             return Ok(());
         };
         link.request::<SessionCancel>(&SessionCancelParams { session })
@@ -41,7 +41,7 @@ impl DaemonSession {
         media: &[ChatMedia],
     ) -> anyhow::Result<SteeringId> {
         let session = self.opened_id()?;
-        let link = self.attached_link().await?;
+        let link = self.live_link()?;
         let (text, attachments) = steer_parts(text, media);
         if !attachments.is_empty() && !link.steers_attachments() {
             anyhow::bail!("this rho daemon steers with text alone");
@@ -60,8 +60,7 @@ impl DaemonSession {
     pub(in crate::tui) async fn unsteer(&self, id: &SteeringId) -> anyhow::Result<UnsteerOutcome> {
         let session = self.opened_id()?;
         let withdrawn = self
-            .attached_link()
-            .await?
+            .live_link()?
             .request::<SessionUnsteer>(&SessionUnsteerParams {
                 session,
                 id: SteerId::new(id.as_str()),
@@ -88,7 +87,7 @@ impl DaemonSession {
             request: id,
             answer,
         };
-        let answered = match self.attached_link().await {
+        let answered = match self.live_link() {
             Ok(link) => link.request::<SessionAnswer>(&params).await.map_err(Some),
             Err(_) => Err(None),
         };
@@ -116,7 +115,7 @@ impl DaemonSession {
     pub(in crate::tui) async fn hold(&mut self, id: InputRequestId) -> bool {
         // Without the attached connection there is nothing to hold for:
         // following ends once the TUI reads its loss.
-        let (Ok(link), Ok(session)) = (self.attached_link().await, self.opened_id()) else {
+        let (Ok(link), Ok(session)) = (self.live_link(), self.opened_id()) else {
             return true;
         };
         let params = SessionHoldParams {
@@ -146,7 +145,7 @@ impl DaemonSession {
         action: serde_json::Value,
         data_model: Option<serde_json::Value>,
     ) {
-        let sent = match (self.attached_link().await, self.opened_id()) {
+        let sent = match (self.live_link(), self.opened_id()) {
             (Ok(link), Ok(session)) => link
                 .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
                     session,

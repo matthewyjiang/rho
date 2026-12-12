@@ -1415,6 +1415,14 @@ fn steering_can_be_retracted_during_a_tool() {
     assert_pass("retract_steering_during_tool");
 }
 
+// Covers: a draft's opt-in resets on /new and blocks the first prompt
+// instead of falling back when the daemon cannot honor it.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn persistent_reasoning() {
+    assert_pass("persistent_reasoning");
+}
+
 // Covers: /fast suggestions follow model switches, and fast mode turned off
 // on a model that has none stays off once the session returns to a model
 // that has it. Owner: interactive TUI

@@ -177,10 +177,14 @@ impl DaemonSession {
         if self.ended() {
             anyhow::bail!(LOST);
         }
+        let pinned = match change {
+            rho_protocol::SessionChange::PersistentReasoning { .. } => Some(self.live_link()?),
+            _ => None,
+        };
         let made_on = self.launch.made_on(&change);
         self.requests
             .as_ref()
             .expect("attached session has requests")
-            .configure(change, made_on)
+            .configure(change, made_on, pinned)
     }
 }

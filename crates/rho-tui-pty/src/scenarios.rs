@@ -101,6 +101,7 @@ mod palette_click;
 mod panel_pointer;
 mod paste;
 mod permission_cycle;
+mod persistent_reasoning;
 mod pickers;
 mod plan_exit;
 mod process_rail;
@@ -475,6 +476,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     SIDE_BTW_SCENARIO,
     SIDE_DURING_TURN_SCENARIO,
     SIDE_COMPOSER_SCENARIO,
+    persistent_reasoning::SCENARIO,
     fast_discovery::FAST_DISCOVERY_SCENARIO,
     #[cfg(unix)]
     fast_discovery::DAEMON_FAST_OFF_SCENARIO,

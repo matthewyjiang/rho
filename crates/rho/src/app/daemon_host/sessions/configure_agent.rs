@@ -30,6 +30,7 @@ pub(super) fn agent_change(
         Change::Model { .. }
         | Change::Reasoning(_)
         | Change::FastMode { .. }
+        | Change::PersistentReasoning { .. }
         | Change::StartedSessionPermissionMode(_)
         | Change::StartedSessionRuntime { .. }
         | Change::StartedSessionReasoning(_)

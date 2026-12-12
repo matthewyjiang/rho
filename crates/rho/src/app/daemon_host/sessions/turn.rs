@@ -147,11 +147,14 @@ pub(super) enum Ran {
     Cancelled,
 }
 
+use rho_sdk::provider::PersistentReasoningTurn;
+
 enum TurnInput {
     Prompt {
         input: Prompt,
         author: wire::PromptAuthor,
         sender: marks::Sender,
+        admitted: PersistentReasoningTurn,
         /// Who wrote the prompt, when the person did not.
         written_by: Option<wire::MessageOrigin>,
         /// The key the prompt's user message is saved under, if any (see
@@ -216,6 +219,7 @@ impl TurnTask {
     ) {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
+            admitted: PersistentReasoningTurn::start(),
             input,
             author,
             sender,
@@ -340,8 +344,26 @@ impl TurnTask {
                         marks::TurnOrigin::daemon(&session, runtime, prompted_at)
                     }
                 });
+                let (fresh, wake_prompt) = match &input {
+                    TurnInput::Prompt {
+                        admitted, input, ..
+                    } => {
+                        let wake = wake::prompt_started(&session, &input.person).await;
+                        let fresh = matches!(
+                            wake,
+                            WakePrompt::Prompt(super::t3_wake::PromptOrigin::Other)
+                        )
+                        .then(|| admitted.clone());
+                        (fresh, Some(wake))
+                    }
+                    TurnInput::Daemon(_) => (None, None),
+                };
+                let reasoning = runtime.reasoning_turn(fresh);
+                let blocked = reasoning.is_err();
                 let (ended, timed_out) = {
+                    let deadline = reasoning.as_ref().ok().cloned().flatten();
                     let turn = async {
+                        let reasoning = reasoning?;
                         let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
                         else {
                             return Ok(Ran::Cancelled);
@@ -357,9 +379,12 @@ impl TurnTask {
                                     author,
                                     user_key,
                                     written_by,
-                                    sender: _,
+                                    ..
                                 } => {
                                     let prompt = PromptTurn {
+                                        wake_prompt: wake_prompt
+                                            .expect("a client prompt classified before admission"),
+                                        reasoning,
                                         input,
                                         author,
                                         written_by,
@@ -376,8 +401,12 @@ impl TurnTask {
                         slot.run_budgeted(&session, Lending::WhileWaiting, turn)
                             .await
                     };
-                    within_limit(&session, limit, &cancel, turn).await
+                    let guarded = within_reasoning_deadline(&session, deadline.as_ref(), turn);
+                    within_limit(&session, limit, &cancel, guarded).await
                 };
+                if blocked {
+                    session.hold_wake();
+                }
                 // Before the end is recorded, so the state event that
                 // reports it follows the transcript's cut: a client reset
                 // from then on gets the saved turn, then how it ended.
@@ -386,7 +415,9 @@ impl TurnTask {
                 // The turn may have left new skills, prompts, or MCP prompts
                 // behind; clients see them before they see the turn end.
                 session.refresh_options(runtime, &available_auths(runtime.credentials()).await);
-                wake::prompt_ended(&session, runtime, &stopping).await;
+                if !session.wake_held() {
+                    wake::prompt_ended(&session, runtime, &stopping).await;
+                }
                 (
                     ended.map_err(|error| failure(&session, runtime, &error)),
                     timed_out,
@@ -575,8 +606,40 @@ async fn report_title(
     }
 }
 
+/// Wake an out-of-provider wait too, draining the run through the normal
+/// cancellation path so paired tool results and the cutoff are saved.
+async fn within_reasoning_deadline(
+    session: &LoadedSession,
+    deadline: Option<&PersistentReasoningTurn>,
+    turn: impl Future<Output = anyhow::Result<Ran>>,
+) -> anyhow::Result<Ran> {
+    let Some(deadline) = deadline else {
+        return turn.await;
+    };
+    tokio::pin!(turn);
+    if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
+        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+    }
+    let ended = tokio::select! {
+        biased;
+        () = deadline.expired() => {
+            session.cancel_turn();
+            turn.await
+        }
+        ended = &mut turn => ended,
+    };
+    if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
+        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+    }
+    ended
+}
+
 /// A client's prompt, as its turn runs it.
 struct PromptTurn {
+    wake_prompt: WakePrompt,
+    reasoning: Option<PersistentReasoningTurn>,
     input: Prompt,
     author: wire::PromptAuthor,
     /// Who wrote it, when the person did not.
@@ -597,6 +660,8 @@ async fn run_turn(
     runtime: &mut SessionRuntime,
     view: &mut DaemonView,
     PromptTurn {
+        wake_prompt,
+        reasoning,
         input: prompt,
         author,
         written_by,
@@ -611,8 +676,7 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
-    let wake_prompt = wake::prompt_started(&view.session, &input).await;
-    let scope = match runtime.begin_prompt(config).await {
+    let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
         Err(error) if error.is::<UnsavedCompaction>() => anyhow::bail!(UNSAVED_COMPACTION),
@@ -621,6 +685,7 @@ async fn run_turn(
     if scope.attached_tool_sources() {
         view.session.tool_sources_attached(runtime).await;
     }
+    scope.set_reasoning_turn(reasoning);
     if let Some(key) = user_key {
         scope.key_user_message(key);
     }
@@ -696,6 +761,7 @@ async fn run_turn(
     if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
         return Ok(Ran::Cancelled);
     }
+    runtime.begin_reasoning_turn(&scope)?;
     let turn = Turn {
         model: context.send().before(turn.model),
         ..turn
@@ -721,7 +787,8 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
-    let scope = runtime.begin_prompt(config).await?;
+    let mut scope = runtime.begin_prompt(config).await?;
+    runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {
         view.session.tool_sources_attached(runtime).await;
     }
