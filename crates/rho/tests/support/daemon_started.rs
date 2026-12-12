@@ -489,14 +489,9 @@ async fn a_started_session_keeps_the_agents_model_and_reasoning() {
         )
         .unwrap();
     }
-    std::fs::write(
-        &sandbox.isolated.config_path,
-        r#"[model]
-provider = "xai"
-model = "grok-4.7"
-auth = "xai-api-key"
-
-[internal_agents.configured]
+    sandbox.set_config(
+        "supervised",
+        r#"[internal_agents.configured]
 provider = "xai"
 model = "grok-4.6"
 reasoning = "high"
@@ -505,17 +500,15 @@ reasoning = "high"
 provider = "xai"
 model = "grok-4.6"
 "#,
-    )
-    .unwrap();
+    );
     let client = sandbox.start_daemon("fixed").await;
     let mut environment = sandbox.isolated.command_env();
     environment.push(("XAI_API_KEY".into(), "fixture-only".into()));
     let parent = sandbox.new_session(&client).await;
-    let chosen = open_child(&sandbox, &client, &parent)
-        .await
-        .options
-        .model
-        .current;
+    let chosen = rho_protocol::ModelRef {
+        provider: "xai".into(),
+        model: "grok-4.7".into(),
+    };
     configure(
         &client,
         &parent,
