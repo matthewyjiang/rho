@@ -430,6 +430,14 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
         ),
         (&[AskOther, Applied, Target, Refused], Some(3)),
         (
+            &[AskOther, Applied, AskAgain, Target, Refused, Applied],
+            Some(5),
+        ),
+        (
+            &[AskOther, Applied, AskAgain, Target, Refused, Refused],
+            Some(5),
+        ),
+        (
             &[AskAgain, AskOther, Target, Applied, Applied, Refused],
             Some(5),
         ),
@@ -437,7 +445,7 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
         (&[AskOther, Applied, Target, Other, Refused], None),
         (&[AskAgain, Target, Refused, Applied], Some(3)),
         (&[AskAgain, Applied, Refused, Target], Some(3)),
-        (&[AskAgain, Target, Applied, Applied], Some(2)),
+        (&[AskAgain, Target, Applied, Applied], Some(3)),
         (&[AskAgain, Target, Refused, Refused], None),
         (&[Applied, Target], Some(1)),
         (&[Refused, Other], None),
