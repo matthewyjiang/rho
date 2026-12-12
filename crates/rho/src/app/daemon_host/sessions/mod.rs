@@ -402,6 +402,8 @@ struct LoadedSession {
 
 /// The state a session's turn lock guards.
 struct TurnSlot {
+    /// The turn a guarded steer can reach, from start through finish.
+    active: Option<rho_protocol::TurnId>,
     /// The cancel of the session's current or last turn. A prompt replaces
     /// it as its turn starts, and a cancel trips it and the session's
     /// handle, so a cancel never reaches a turn it did not see start. A
@@ -557,6 +559,7 @@ impl LoadedSession {
             setup,
             owner,
             turn: Mutex::new(TurnSlot {
+                active: None,
                 cancel: CancellationToken::new(),
                 kind: TurnKind::Prompt,
                 keys,

@@ -286,17 +286,17 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_STEER)
     }
 
-    /// Handles `rho/session/steer` as [`Self::steer_session`] does, with the
-    /// steer's attachments ([`SessionSteerQuery::attachments`]). By default,
-    /// [`Self::steer_session`] for a steer that carries none, and
-    /// [`crate::ErrorCode::InvalidParams`] for one that does, which such a
-    /// service does not take. It ignores [`SessionSteerQuery::from`] and
+    /// Handles `rho/session/steer` with the full query. By default, refuses
+    /// attachments and [`SessionSteerQuery::expected_turn`] with
+    /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping
+    /// either. Otherwise calls [`Self::steer_session`], ignoring
+    /// [`SessionSteerQuery::from`] and
     /// [`SessionSteerQuery::idempotency_key`]. A service that takes
     /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,

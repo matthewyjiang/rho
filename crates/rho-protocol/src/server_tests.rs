@@ -988,7 +988,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
 }
 
 // Covers: a service that reads only a method's params refuses what it
-// would drop rather than act without it: a steer's attachments, and an
+// would drop rather than act without it: a steer's attachments or turn, an
 // answer's fingerprint, which it would take unchecked. It still passes on
 // a request without them.
 // Owner: Service defaults.
@@ -1018,6 +1018,11 @@ async fn a_service_that_reads_only_the_params_refuses_what_it_would_drop() {
             SESSION_ANSWER,
             serde_json::json!({"session": "s", "request": 7, "answer": {"kind": "allow_once"}}),
         ),
+        request_with_params(
+            6,
+            SESSION_STEER,
+            serde_json::json!({"session": "s", "text": "go on", "expected_turn": "t"}),
+        ),
     ];
 
     let mut outcomes = exchange(FakeService::costing(UNUSED), &lines).await;
@@ -1035,6 +1040,7 @@ async fn a_service_that_reads_only_the_params_refuses_what_it_would_drop() {
             (id(3), Err(Some(ErrorCode::SessionNotFound))),
             (id(4), Err(Some(ErrorCode::InvalidParams))),
             (id(5), Err(Some(ErrorCode::SessionNotFound))),
+            (id(6), Err(Some(ErrorCode::InvalidParams))),
         ]
     );
 }

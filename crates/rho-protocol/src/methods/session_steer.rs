@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::SessionId;
-use crate::methods::{ContentBlock, IdempotencyKey, SteerId};
+use crate::methods::{ContentBlock, IdempotencyKey, SteerId, TurnId};
 
 /// Params of [`SESSION_STEER`](super::SESSION_STEER).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -23,7 +23,7 @@ pub struct SessionSteerParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+/// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
 ///
 /// `SessionSteerParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -70,6 +70,15 @@ pub struct SessionSteerQuery {
     /// ignores it and stages a steer sent again a second time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<IdempotencyKey>,
+    /// Stage only in this turn. A different turn, or none taking input, is
+    /// [`crate::ErrorCode::NotSteerable`]. A known [`Self::idempotency_key`]
+    /// still answers with the original id without staging, even after the
+    /// turn ends. Omit to steer whichever turn is taking input.
+    ///
+    /// Send only to a daemon advertising `session_uploads`: older daemons
+    /// ignore the guard and may steer a later turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_turn: Option<TurnId>,
 }
 
 impl SessionSteerQuery {
@@ -81,7 +90,15 @@ impl SessionSteerQuery {
             from: None,
             from_address: None,
             idempotency_key: None,
+            expected_turn: None,
         }
+    }
+
+    /// Restrict staging to `turn` ([`Self::expected_turn`]).
+    #[must_use]
+    pub fn with_expected_turn(mut self, turn: TurnId) -> Self {
+        self.expected_turn = Some(turn);
+        self
     }
 
     /// The steer, sent again safely under `key` ([`Self::idempotency_key`]).
@@ -113,9 +130,15 @@ impl SessionSteerQuery {
     }
 
     /// The steer as a service that takes text alone serves it: its params,
-    /// or [`crate::ErrorCode::InvalidParams`] when it carries attachments,
-    /// which that service would otherwise drop.
+    /// or [`crate::ErrorCode::InvalidParams`] for attachments or a turn
+    /// guard, which that service would otherwise drop.
     pub(crate) fn text_alone(self) -> Result<SessionSteerParams, crate::RpcError> {
+        if self.expected_turn.is_some() {
+            return Err(crate::RpcError::new(
+                crate::ErrorCode::InvalidParams,
+                "this daemon cannot restrict a steer to a specific turn",
+            ));
+        }
         if self.attachments.is_empty() {
             Ok(self.params)
         } else {

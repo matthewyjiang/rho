@@ -14,7 +14,7 @@
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, RpcError, SessionCapability,
-    SessionSteerQuery, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse,
+    SessionSteerQuery, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse, TurnId,
     UnsteerOutcome,
 };
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
@@ -106,7 +106,7 @@ impl Sessions {
         let written_by = self
             .prompter(limit, query.from)
             .and_then(|prompter| self.written_by(&prompter, limit));
-        let response = stage(&session, input, written_by).await?;
+        let response = stage(&session, input, written_by, query.expected_turn.as_ref()).await?;
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
             let steer = response.id.clone();
@@ -193,6 +193,7 @@ async fn stage(
     session: &LoadedSession,
     input: UserInput,
     written_by: Option<MessageOrigin>,
+    expected_turn: Option<&TurnId>,
 ) -> Result<SessionSteerResponse, RpcError> {
     match session.runtime {
         AgentRuntime::Rho => {}
@@ -205,17 +206,21 @@ async fn stage(
             };
             let shown = prompt(&input)?.to_wire_blocks();
             let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
-            let id = session
-                .acp_steers
-                .steer(content, shown)
-                .map_err(acp_refused)?;
+            let id = stage_on_turn(session, expected_turn, || {
+                session
+                    .acp_steers
+                    .steer(content, shown)
+                    .map_err(acp_refused)
+            })?;
             return Ok(SessionSteerResponse { id });
         }
     }
-    let receipt = session
-        .handle
-        .steer(input.clone(), written_by.clone())
-        .map_err(|error| refused(error, "steer session"))?;
+    let receipt = stage_on_turn(session, expected_turn, || {
+        session
+            .handle
+            .steer(input.clone(), written_by.clone())
+            .map_err(|error| refused(error, "steer session"))
+    })?;
     let id = receipt
         .await
         .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
@@ -223,6 +228,27 @@ async fn stage(
     Ok(SessionSteerResponse {
         id: steer_to_wire(&id),
     })
+}
+
+/// Hold the same lock as turn start and finish through the synchronous
+/// enqueue, never through the wait for a run's receipt. Neither the prompt
+/// gate nor the ACP inbox can switch to a later turn under this lock.
+fn stage_on_turn<T>(
+    session: &LoadedSession,
+    expected: Option<&TurnId>,
+    enqueue: impl FnOnce() -> Result<T, RpcError>,
+) -> Result<T, RpcError> {
+    let Some(expected) = expected else {
+        return enqueue();
+    };
+    let turn = session.turn();
+    if turn.active.as_ref() != Some(expected) {
+        return Err(RpcError::new(
+            ErrorCode::NotSteerable,
+            "the requested turn is no longer running",
+        ));
+    }
+    enqueue()
 }
 
 /// The digest a steer of session `id` naming `key` is known by; an empty
