@@ -17,7 +17,7 @@ const captures = [
   ))}
   <figcaption>
     “Add request IDs to API logs and update the tests.”<br />
-    Rho records the ID on the log span. All 28 tests pass.
+    Rho adds <code>span.record("request_id", request_id.as_str());</code> to the middleware. All 28 tests pass.
   </figcaption>
 </figure>
 
@@ -42,6 +42,7 @@ const captures = [
   figcaption {
     margin-top: 0.5rem;
     text-wrap: balance;
+    overflow-wrap: anywhere;
   }
   .turn, .edit {
     overflow: hidden;

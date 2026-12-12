@@ -13,7 +13,7 @@ const { pitch, action } = Astro.props
 <div class="hero">
   <div>
     <div class="row">
-      <h1 id="_top"><Mark size="lg" />{site.title}</h1>
+      <h1 id="_top" class="hero__title"><Mark size="lg" />{site.title}</h1>
       <a class="pill pill--primary jump" href="#quick-install">Install</a>
     </div>
     <p>{pitch}</p>
@@ -75,6 +75,7 @@ const { pitch, action } = Astro.props
   @media (max-width: 50rem) {
     .hero {
       grid-template-columns: minmax(0, 1fr);
+      reading-flow: grid-rows;
       gap: 1.5rem;
       margin-top: 1.5rem;
     }
