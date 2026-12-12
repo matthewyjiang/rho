@@ -144,15 +144,10 @@ impl SessionRuntime {
             }
             SessionSecretAsks::Unavailable => None,
         };
-        let persistent = self.install_reasoning_turn()?;
+        let _active = self.activate_reasoning(prompt)?;
         let result = self
             .run_delegated(prompt, start.into(), io, process_config)
             .await;
-        if persistent {
-            self.built
-                .session
-                .replace_provider(self.built.provider.clone())?;
-        }
         self.note_credential_failure(&result);
         if result.is_err() {
             self.ask_for_title_again();
@@ -338,6 +333,7 @@ impl SessionRuntime {
             return Err(error);
         }
         let outcome = run.outcome().await;
+        self.settle_reasoning_turn()?;
         // The committed turn is the settled context; in-run updates were estimates.
         let context = self.built.session.context_estimate();
         // A run whose last request followed a compaction starts no step that

@@ -408,9 +408,6 @@ impl App {
     /// keeps its chrome and clock, but its rows are gone: the replay's
     /// running state places its start again, as a first attach does.
     pub(super) fn clear_daemon_transcript(&mut self) {
-        // A reset starts unavailable: older daemons and unsupported models
-        // send no persistent reasoning event. A tail keeps the live choice.
-        self.show_persistent_reasoning(None);
         // Before the rows go: what the stream held is replayed with them.
         self.reset_streams();
         self.usage.live_stream.clear();

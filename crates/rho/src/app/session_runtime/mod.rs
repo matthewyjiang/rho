@@ -203,6 +203,7 @@ struct OpenedSession {
 /// it talks to its client.
 pub(crate) struct SessionRuntime {
     persistent_enabled: bool,
+    turn_provider: Option<std::sync::Arc<persistent::TurnProvider>>,
     continuation: persistent::Continuation,
     built: BuiltSession,
     storage: SessionStorage,
@@ -273,6 +274,7 @@ impl SessionRuntime {
         let settings = SettingsPolicy::of(storage.file());
         Self {
             persistent_enabled: false,
+            turn_provider: persistent::TurnProvider::bind(&built),
             continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
             storage,

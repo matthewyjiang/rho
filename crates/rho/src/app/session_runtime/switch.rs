@@ -229,7 +229,7 @@ impl SessionRuntime {
         let previous_context_window = self.configured_context_window();
         let next = config.require_conversation_model()?;
         let context_window = model_context_window(&next.provider, &next.model);
-        apply_conversation_switch(ConversationSwitch {
+        let switched = apply_conversation_switch(ConversationSwitch {
             prepared_prompt: prepared_prompt.as_ref(),
             session: &self.built.session,
             tools: &self.built.tools,
@@ -242,7 +242,11 @@ impl SessionRuntime {
             previous_context_window,
             usage_recording: self.built.runtime.usage_recording(),
             diagnostics: self.built.diagnostics.clone(),
-        })?;
+        });
+        if let Err(error) = switched {
+            self.provider_changed();
+            return Err(error.into());
+        }
         self.build.host.cache_warming.bind(provider.as_ref());
         self.built.provider = provider;
         self.provider_changed();

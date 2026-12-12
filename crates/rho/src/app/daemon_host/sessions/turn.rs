@@ -344,9 +344,19 @@ impl TurnTask {
                         marks::TurnOrigin::daemon(&session, runtime, prompted_at)
                     }
                 });
-                let fresh = match &input {
-                    TurnInput::Prompt { admitted, .. } => Some(admitted.clone()),
-                    TurnInput::Daemon(_) => None,
+                let (fresh, wake_prompt) = match &input {
+                    TurnInput::Prompt {
+                        admitted, input, ..
+                    } => {
+                        let wake = wake::prompt_started(&session, &input.person).await;
+                        let fresh = matches!(
+                            wake,
+                            WakePrompt::Prompt(super::t3_wake::PromptOrigin::Other)
+                        )
+                        .then(|| admitted.clone());
+                        (fresh, Some(wake))
+                    }
+                    TurnInput::Daemon(_) => (None, None),
                 };
                 let reasoning = runtime.reasoning_turn(fresh);
                 let blocked = reasoning.is_err();
@@ -372,6 +382,8 @@ impl TurnTask {
                                     ..
                                 } => {
                                     let prompt = PromptTurn {
+                                        wake_prompt: wake_prompt
+                                            .expect("a client prompt classified before admission"),
                                         reasoning,
                                         input,
                                         author,
@@ -403,7 +415,9 @@ impl TurnTask {
                 // The turn may have left new skills, prompts, or MCP prompts
                 // behind; clients see them before they see the turn end.
                 session.refresh_options(runtime, &available_auths(runtime.credentials()).await);
-                wake::prompt_ended(&session, runtime, &stopping).await;
+                if !session.wake_held() {
+                    wake::prompt_ended(&session, runtime, &stopping).await;
+                }
                 (
                     ended.map_err(|error| failure(&session, runtime, &error)),
                     timed_out,
@@ -603,6 +617,10 @@ async fn within_reasoning_deadline(
         return turn.await;
     };
     tokio::pin!(turn);
+    if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
+        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+    }
     let ended = tokio::select! {
         biased;
         () = deadline.expired() => {
@@ -620,6 +638,7 @@ async fn within_reasoning_deadline(
 
 /// A client's prompt, as its turn runs it.
 struct PromptTurn {
+    wake_prompt: WakePrompt,
     reasoning: Option<PersistentReasoningTurn>,
     input: Prompt,
     author: wire::PromptAuthor,
@@ -641,6 +660,7 @@ async fn run_turn(
     runtime: &mut SessionRuntime,
     view: &mut DaemonView,
     PromptTurn {
+        wake_prompt,
         reasoning,
         input: prompt,
         author,
@@ -656,8 +676,7 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
-    let wake_prompt = wake::prompt_started(&view.session, &input).await;
-    let scope = match runtime.begin_prompt(config).await {
+    let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
         Err(error) if error.is::<UnsavedCompaction>() => anyhow::bail!(UNSAVED_COMPACTION),
@@ -741,11 +760,11 @@ async fn run_turn(
     if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
         return Ok(Ran::Cancelled);
     }
+    runtime.begin_reasoning_turn(&mut scope, reasoning)?;
     let turn = Turn {
         model: context.send().before(turn.model),
         ..turn
     };
-    runtime.begin_reasoning_turn(reasoning)?;
     // The command stays the shown message; the model gets its expansion.
     view.session
         .live()
@@ -767,7 +786,8 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
-    let scope = runtime.begin_prompt(config).await?;
+    let mut scope = runtime.begin_prompt(config).await?;
+    runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {
         view.session.tool_sources_attached(runtime).await;
     }

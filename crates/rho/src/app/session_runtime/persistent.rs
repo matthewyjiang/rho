@@ -1,6 +1,9 @@
 //! The setting is live only. A continuation instead belongs to the last
 //! user input, even when a daemon starts another run to deliver tool results.
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    sync::{Arc, Mutex},
+    time::SystemTime,
+};
 
 use rho_providers::providers::openai::supports_persistent_reasoning;
 use rho_sdk::{
@@ -13,7 +16,7 @@ use rho_sdk::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{SessionRuntime, SettingChangeError};
+use super::{PromptScope, SessionRuntime, SettingChangeError};
 
 const CUTOFF: &str = "rho.persistent_cutoff";
 
@@ -22,6 +25,8 @@ struct Checkpoint {
     session: String,
     identity: ModelIdentity,
     cutoff: SystemTime,
+    /// A crash in the stream could have lost an earlier server deadline.
+    settled: bool,
 }
 
 #[derive(Clone, Default)]
@@ -31,6 +36,7 @@ pub(super) enum Continuation {
     Persistent {
         identity: ModelIdentity,
         turn: PersistentReasoningTurn,
+        settled: bool,
     },
     Unavailable,
 }
@@ -42,7 +48,11 @@ impl Continuation {
         };
         match serde_json::from_str::<Option<Checkpoint>>(record) {
             Ok(Some(saved)) if saved.session == snapshot.session_id().to_string() => {
+                if !saved.settled {
+                    return Self::Unavailable;
+                }
                 Self::Persistent {
+                    settled: true,
                     identity: saved.identity,
                     turn: PersistentReasoningTurn::resume(saved.cutoff),
                 }
@@ -55,10 +65,15 @@ impl Continuation {
 
     pub(super) fn decorate(&self, snapshot: SessionSnapshot) -> SessionSnapshot {
         let record = match self {
-            Self::Persistent { identity, turn } => serde_json::to_string(&Checkpoint {
+            Self::Persistent {
+                identity,
+                turn,
+                settled,
+            } => serde_json::to_string(&Checkpoint {
                 session: snapshot.session_id().to_string(),
                 identity: identity.clone(),
                 cutoff: turn.deadline().cutoff(),
+                settled: *settled,
             })
             .unwrap_or_else(|_| "unavailable".into()),
             Self::Ordinary if !snapshot.metadata().contains_key(CUTOFF) => return snapshot,
@@ -89,6 +104,7 @@ impl SessionRuntime {
     }
 
     pub(super) fn provider_changed(&mut self) {
+        self.turn_provider = TurnProvider::bind(&self.built);
         if self.persistent_reasoning().is_none() {
             self.persistent_enabled = false;
         }
@@ -105,17 +121,18 @@ impl SessionRuntime {
         }
         match &self.continuation {
             Continuation::Ordinary => Ok(None),
-            Continuation::Persistent { identity, turn }
-                if *identity == self.built.provider.identity() =>
-            {
-                Ok(Some(turn.clone()))
-            }
+            Continuation::Persistent {
+                identity,
+                turn,
+                settled: true,
+            } if *identity == self.built.provider.identity() => Ok(Some(turn.clone())),
             _ => anyhow::bail!("cannot safely resume persistent reasoning; send a new prompt"),
         }
     }
 
     pub(crate) fn begin_reasoning_turn(
         &mut self,
+        scope: &mut PromptScope,
         turn: Option<PersistentReasoningTurn>,
     ) -> anyhow::Result<()> {
         // The prompt row is durable before the SDK appends the input. A
@@ -127,34 +144,84 @@ impl SessionRuntime {
             Some(turn) => {
                 let identity = self.built.provider.identity();
                 anyhow::ensure!(supports_persistent_reasoning(&identity), "persistent reasoning is unavailable on the effective provider; send a new prompt");
-                Continuation::Persistent { identity, turn }
+                scope.reasoning = Some(turn.clone());
+                Continuation::Persistent {
+                    identity,
+                    turn,
+                    settled: false,
+                }
             }
             None => Continuation::Ordinary,
         };
         Ok(())
     }
 
-    /// Only the SDK's conversation run sees the decorated provider. Title,
-    /// compaction, cache warming and other callers keep the original.
-    pub(super) fn install_reasoning_turn(&self) -> anyhow::Result<bool> {
-        let Continuation::Persistent { identity, turn } = &self.continuation else {
-            return Ok(false);
+    pub(crate) fn resume_reasoning_turn(&mut self, scope: &mut PromptScope) -> anyhow::Result<()> {
+        scope.reasoning = self.reasoning_turn(/*fresh*/ None)?;
+        if let Continuation::Persistent { settled, .. } = &mut self.continuation {
+            *settled = false;
+            self.save_state()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn settle_reasoning_turn(&mut self) -> anyhow::Result<()> {
+        if let Continuation::Persistent { settled, .. } = &mut self.continuation {
+            self.built.session.advance_revision()?;
+            *settled = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn activate_reasoning(
+        &self,
+        scope: &PromptScope,
+    ) -> anyhow::Result<Option<ActiveTurn>> {
+        let Some(turn) = &scope.reasoning else {
+            return Ok(None);
         };
+        let provider = self.turn_provider.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("persistent reasoning unavailable; send a new prompt")
+        })?;
         anyhow::ensure!(
-            *identity == self.built.provider.identity(),
+            matches!(&self.continuation, Continuation::Persistent { identity, .. } if *identity == provider.identity()),
             "persistent reasoning provider changed; send a new prompt"
         );
-        self.built.session.replace_provider(Arc::new(TurnProvider {
-            inner: Arc::clone(&self.built.provider),
-            turn: turn.clone(),
-        }))?;
-        Ok(true)
+        *provider.active.lock().unwrap() = Some(turn.clone());
+        Ok(Some(ActiveTurn(provider.clone())))
     }
 }
 
-struct TurnProvider {
+pub(super) struct ActiveTurn(Arc<TurnProvider>);
+
+impl Drop for ActiveTurn {
+    fn drop(&mut self) {
+        *self.0.active.lock().unwrap() = None;
+    }
+}
+
+/// Only the SDK's conversation run sees this adapter. Bind once per provider,
+/// not per run: replacing the provider invalidates calibrated token counts.
+pub(super) struct TurnProvider {
     inner: Arc<dyn ModelProvider>,
-    turn: PersistentReasoningTurn,
+    active: Mutex<Option<PersistentReasoningTurn>>,
+}
+
+impl TurnProvider {
+    pub(super) fn bind(built: &super::BuiltSession) -> Option<Arc<Self>> {
+        if !supports_persistent_reasoning(&built.provider.identity()) {
+            return None;
+        }
+        let provider = Arc::new(Self {
+            inner: built.provider.clone(),
+            active: Mutex::default(),
+        });
+        built
+            .session
+            .replace_provider(provider.clone())
+            .expect("a provider is bound only on an idle session");
+        Some(provider)
+    }
 }
 
 impl ModelProvider for TurnProvider {
@@ -182,9 +249,10 @@ impl ModelProvider for TurnProvider {
         request: ModelRequest<'a>,
         context: ProviderTurnContext,
     ) -> ProviderFuture<'a> {
-        self.inner.send_turn_stream(
-            request,
-            context.with_persistent_reasoning(self.turn.clone()),
-        )
+        let context = match self.active.lock().unwrap().clone() {
+            Some(turn) => context.with_persistent_reasoning(turn),
+            None => context,
+        };
+        self.inner.send_turn_stream(request, context)
     }
 }

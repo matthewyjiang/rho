@@ -637,7 +637,7 @@ impl DaemonSession {
                     }
                     views.extend(attachment.events.map(event, origin));
                     if let Part::Replayed { left: 0, .. } = part {
-                        views.extend(attachment.events.end_replay());
+                        views.extend(attachment.events.finish_attachment());
                     }
                 }
                 Some(Routed::Detached(DetachReason::Lagged)) => {
@@ -795,6 +795,18 @@ impl DaemonSession {
         let mut views = self.take_views();
         views.extend(self.finish_reattach().await.unwrap_or_default());
         self.pending.extend(views);
+        // A reset can arrive in pieces. Do not submit against the old
+        // selection until the daemon confirms it or finishes without it.
+        while let Following::Attached(attachment) = &mut self.following {
+            if !attachment.events.awaiting_persistent {
+                break;
+            }
+            anyhow::ensure!(!attachment.ended && attachment.reattach.is_none(), LOST);
+            let routed = attachment.routed.recv().await;
+            let mut views = Vec::new();
+            self.read(routed, &mut views);
+            self.pending.extend(views);
+        }
         persistent.check(&self.pending)?;
         self.live_link()?;
         let answer = self
@@ -914,6 +926,9 @@ fn begin_replay(
     launch: Option<LaunchSwitch>,
 ) -> Vec<DaemonView> {
     let mut views = vec![events.replay(response.replay)];
+    if response.replay == rho_protocol::Replay::Reset {
+        events.awaiting_persistent = true;
+    }
     views.push(DaemonView::Options(Box::new(response.options.clone())));
     if let Some(title) = &response.title {
         views.push(DaemonView::Title(title.clone()));
@@ -929,7 +944,7 @@ fn begin_replay(
         launch,
     );
     if response.replay_events == 0 {
-        views.extend(events.end_replay());
+        views.extend(events.finish_attachment());
     }
     views
 }

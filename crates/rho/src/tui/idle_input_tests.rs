@@ -209,6 +209,10 @@ fn persistent_reasoning_reset_returns_held_input() {
     app.input_ui.set_text("unsent draft".to_owned());
 
     app.clear_daemon_transcript();
+    app.show_persistent_reasoning(Some(true));
+    assert_eq!(app.held_turns.len(), 1);
+    app.clear_daemon_transcript();
+    app.show_persistent_reasoning(None);
 
     pretty_assertions::assert_eq!(
         (

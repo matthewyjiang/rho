@@ -84,6 +84,14 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
     let provider = ScriptedProvider::new(
         ModelIdentity::new("openai", "openai-responses", "gpt-6.3-astra"),
         [
+            ScriptedTurn::failed(
+                rho_sdk::ProviderError::new(
+                    rho_sdk::ProviderErrorKind::Interrupted,
+                    "retry",
+                    rho_sdk::Retryability::Retryable,
+                )
+                .with_retry_after(Duration::ZERO),
+            ),
             ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::ToolCall(
                 ToolCall::new("call-1".into(), "expand_context".into(), json!({})),
             )])),
@@ -134,10 +142,12 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
         shared,
     )
     .await;
-    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let mut prompt = runtime.begin_prompt(&config).await.unwrap();
     let budget = PersistentReasoningTurn::start();
     let initial = budget.deadline().cutoff();
-    runtime.begin_reasoning_turn(Some(budget)).unwrap();
+    runtime
+        .begin_reasoning_turn(&mut prompt, Some(budget))
+        .unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
@@ -165,7 +175,7 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
     let requests = provider.recorded_requests();
     assert_eq!(
         *probe.requests.lock().unwrap(),
-        vec![Some(initial), None, Some(server_limit)]
+        vec![Some(initial), Some(server_limit), None, Some(server_limit)]
     );
     let snapshot = runtime
         .storage
@@ -173,13 +183,28 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
         .unwrap()
         .snapshot_for_resume(probe.identity(), "resume".into())
         .unwrap();
-    let super::super::persistent::Continuation::Persistent { turn, .. } =
-        super::super::persistent::Continuation::load(&snapshot)
-    else {
-        panic!("missing cutoff")
-    };
-    assert_eq!(turn.deadline().cutoff(), server_limit);
-    let summary = requests[2]
+    let mut built =
+        super::super::test_support::built_on(&config, snapshot.session_id().clone(), probe.clone())
+            .await;
+    built.session = built
+        .runtime
+        .session(SessionOptions::from_snapshot(snapshot))
+        .await
+        .unwrap();
+    let reopened = SessionRuntime::for_tests(
+        built,
+        super::super::SessionStorage::ephemeral(root.path().to_owned()),
+        &config,
+    );
+    let resumed = reopened.reasoning_turn(/*fresh*/ None).unwrap().unwrap();
+    assert_eq!(resumed.deadline().cutoff(), server_limit);
+    assert_eq!(reopened.persistent_reasoning(), Some(false));
+    assert!(reopened
+        .reasoning_turn(Some(PersistentReasoningTurn::start()))
+        .unwrap()
+        .is_none());
+    reopened.shutdown().await;
+    let summary = requests[3]
         .messages
         .iter()
         .find_map(|message| match message {
@@ -191,7 +216,7 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
         (reply, requests.len(), summary),
         (
             "done".to_owned(),
-            3,
+            4,
             Some(rho_sdk::CompactionTrigger::Automatic)
         )
     );

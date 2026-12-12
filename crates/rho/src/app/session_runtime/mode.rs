@@ -327,6 +327,7 @@ impl SessionRuntime {
         }
         let previous = std::mem::replace(&mut self.built.runtime, runtime);
         self.built.session = session;
+        self.provider_changed();
         self.built.approval_receiver = approval.receiver;
         if let Some(advisor) = self.built.tools.advisor() {
             advisor.bind_session(self.built.session.clone());

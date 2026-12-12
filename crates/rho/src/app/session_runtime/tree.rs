@@ -161,6 +161,7 @@ impl SessionRuntime {
                 prompt_cache_key(stored.id()),
             )
             .map_err(read)?;
+        let continuation = super::persistent::Continuation::load(&conversation);
         let previous = self.built.session.snapshot();
         self.rebuild_onto(conversation, process_config)
             .await
@@ -174,6 +175,7 @@ impl SessionRuntime {
             };
             return Err(SelectNodeError::Change(SettingChangeError::Apply(error)));
         }
+        self.continuation = continuation;
         // Later turns continue another conversation, not the compacted one.
         self.built.diagnostics.end_compaction_follow_up();
         self.resume_on_writer(process_config).await;

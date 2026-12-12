@@ -33,7 +33,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::SubmitText("/new"),
         Step::WaitText {
-            text: "new session",
+            text: "gpt-6.3-astra · medium",
             timeout: SETTLE,
         },
         Step::AssertTextGone("persistent reasoning is on"),
