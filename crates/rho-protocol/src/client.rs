@@ -26,6 +26,10 @@ use crate::{
 
 pub use crate::client_refused::RefusedClient;
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "client_upload.rs"]
+pub(crate) mod upload;
+
 /// A handshaken connection to the daemon.
 ///
 /// Requests may overlap: [`Client::request`] takes `&self`, and each call
@@ -528,12 +532,27 @@ impl Client {
     /// on this, since the daemon runs a connection's input in the order it
     /// arrived.
     pub async fn request<M: Method>(&self, params: &M::Params) -> Result<M::Result, ClientError> {
+        self.request_observed::<M>(params, None).await
+    }
+
+    async fn request_observed<M: Method>(
+        &self,
+        params: &M::Params,
+        observe: Option<ObserveResult>,
+    ) -> Result<M::Result, ClientError> {
         let method = M::NAME;
         let params = serde_json::to_value(params)
             .map_err(|source| ClientError::EncodeParams { method, source })?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (reply, response) = oneshot::channel();
-        self.shared.register(id, Waiter { method, reply })?;
+        self.shared.register(
+            id,
+            Waiter {
+                method,
+                reply,
+                observe,
+            },
+        )?;
         let request = Message::Request(Request {
             id: RequestId::Number(id),
             method: method.to_owned(),
@@ -602,8 +621,12 @@ enum Pending {
     Closed(Option<ParseError>),
 }
 
+// Observe a success even if the caller left before the response arrived.
+type ObserveResult = Box<dyn FnOnce(&Value) + Send>;
+
 /// One request awaiting its response.
 struct Waiter {
+    observe: Option<ObserveResult>,
     method: &'static str,
     reply: oneshot::Sender<Result<Value, ClientError>>,
 }
@@ -611,7 +634,9 @@ struct Waiter {
 impl Waiter {
     fn answer(self, outcome: Result<Value, RpcError>) {
         let method = self.method;
-        // The caller may have stopped waiting; then nobody needs it.
+        if let (Some(observe), Ok(value)) = (self.observe, &outcome) {
+            observe(value);
+        }
         let _ = self
             .reply
             .send(outcome.map_err(|error| ClientError::Rpc { method, error }));

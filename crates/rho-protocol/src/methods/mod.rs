@@ -146,6 +146,10 @@
 //! | [`BROWSER_CLOSE`] | [`BrowserCloseParams`] | [`BrowserCloseResponse`] |
 //! | [`HOST_INFO`] | [`HostInfoParams`] | [`HostInfo`] |
 //! | [`HOST_STREAM_READ`] | [`HostStreamReadParams`] | [`HostStreamReadResponse`] |
+//! | [`HOST_UPLOAD_BEGIN`] | [`UploadBeginParams`] | [`UploadBeginResponse`] |
+//! | [`HOST_UPLOAD_WRITE`] | [`UploadWriteParams`] | [`UploadWriteResponse`] |
+//! | [`HOST_UPLOAD_FINISH`] | [`UploadFinishParams`] | [`UploadFinishResponse`] |
+//! | [`HOST_UPLOAD_ABORT`] | [`UploadAbortParams`] | [`UploadAbortResponse`] |
 //! | [`HOST_STREAM_CLOSE`] | [`HostStreamCloseParams`] | [`HostStreamCloseResponse`] |
 //! | [`HOST_SHELL_OPEN`] | [`HostShellOpenParams`] | [`HostShellOpenResponse`] |
 //! | [`HOST_SHELL_INPUT`] | [`HostShellInputParams`] | [`HostShellInputResponse`] |
@@ -245,6 +249,7 @@ mod sync;
 mod sync_journal;
 mod tool_output;
 mod tree;
+mod upload;
 mod worktree;
 
 pub use agents::*;
@@ -315,6 +320,7 @@ pub use sync::*;
 pub use sync_journal::*;
 pub use tool_output::*;
 pub use tree::*;
+pub use upload::*;
 pub use worktree::*;
 
 /// A request method with typed params and result.
@@ -785,6 +791,10 @@ protocol! {
         BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
         HostInfoMethod = HOST_INFO: HostInfoParams => HostInfo,
         HostStreamRead = HOST_STREAM_READ: HostStreamReadParams => HostStreamReadResponse,
+        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams => UploadBeginResponse,
+        UploadWrite = HOST_UPLOAD_WRITE: UploadWriteParams => UploadWriteResponse,
+        UploadFinish = HOST_UPLOAD_FINISH: UploadFinishParams => UploadFinishResponse,
+        UploadAbort = HOST_UPLOAD_ABORT: UploadAbortParams => UploadAbortResponse,
         HostStreamClose = HOST_STREAM_CLOSE: HostStreamCloseParams => HostStreamCloseResponse,
         FsLook = FS_LOOK: FsLookParams => FsLookResponse,
         FsFiles = FS_FILES: FsFilesParams => FsFilesResponse,

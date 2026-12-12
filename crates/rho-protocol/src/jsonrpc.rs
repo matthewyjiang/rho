@@ -62,12 +62,25 @@ impl fmt::Display for RequestId {
 }
 
 /// A call that expects exactly one [`Response`] with the same id.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Request {
     pub id: RequestId,
     pub method: String,
     /// Absent params are sent as no `params` member, not `null`.
     pub params: Option<Value>,
+}
+
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut request = f.debug_struct("Request");
+        request.field("id", &self.id).field("method", &self.method);
+        if self.method.starts_with("rho/host/upload/") {
+            request.field("params", &"[redacted]");
+        } else {
+            request.field("params", &self.params);
+        }
+        request.finish()
+    }
 }
 
 /// A one-way message. The receiver never replies, even with an error.

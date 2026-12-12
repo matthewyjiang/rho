@@ -4571,6 +4571,11 @@
           "type": "string"
         },
         {
+          "const": "session_uploads",
+          "description": "It accepts session attachment batches via [`super::HOST_UPLOAD_BEGIN`].",
+          "type": "string"
+        },
+        {
           "const": "host_shell_foreground",
           "description": "It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not\nname it answers it with [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
@@ -24729,6 +24734,183 @@
       ],
       "description": "What the daemon does after [`UpdateOutcome::Installed`]. Protocol minors\nmay add values."
     },
+    "UploadAbortParams": {
+      "additionalProperties": false,
+      "properties": {
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload"
+      ],
+      "type": "object"
+    },
+    "UploadAbortResponse": {
+      "type": "object"
+    },
+    "UploadBeginParams": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/UploadFile"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "files"
+      ],
+      "type": "object"
+    },
+    "UploadBeginResponse": {
+      "properties": {
+        "max_chunk_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload",
+        "max_chunk_bytes"
+      ],
+      "type": "object"
+    },
+    "UploadDigest": {
+      "description": "SHA-256 in lowercase hex, one per file, including empty files.",
+      "type": "string"
+    },
+    "UploadFile": {
+      "additionalProperties": false,
+      "description": "An optional suffix, not a source or destination name.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "extension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "UploadFinishParams": {
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {
+          "items": {
+            "$ref": "#/$defs/UploadDigest"
+          },
+          "type": "array"
+        },
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "UploadFinishResponse": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/UploadedAttachment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "UploadId": {
+      "description": "A connection-local batch handle, a lowercase hyphenated UUID.",
+      "type": "string"
+    },
+    "UploadWriteParams": {
+      "additionalProperties": false,
+      "description": "A nonempty chunk. The encoded and decoded bytes are never debug output.",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "file": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload",
+        "file",
+        "offset",
+        "data"
+      ],
+      "type": "object"
+    },
+    "UploadWriteResponse": {
+      "properties": {
+        "next_offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "next_offset"
+      ],
+      "type": "object"
+    },
+    "UploadedAttachment": {
+      "description": "A daemon-generated native absolute path and its file URI, not local paths.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/$defs/HostPath"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "uri",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "ValueSource": {
       "anyOf": [
         {
@@ -26042,6 +26224,38 @@
       },
       "result": {
         "$ref": "#/$defs/HostStreamReadResponse"
+      }
+    },
+    "rho/host/upload/abort": {
+      "params": {
+        "$ref": "#/$defs/UploadAbortParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadAbortResponse"
+      }
+    },
+    "rho/host/upload/begin": {
+      "params": {
+        "$ref": "#/$defs/UploadBeginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadBeginResponse"
+      }
+    },
+    "rho/host/upload/finish": {
+      "params": {
+        "$ref": "#/$defs/UploadFinishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadFinishResponse"
+      }
+    },
+    "rho/host/upload/write": {
+      "params": {
+        "$ref": "#/$defs/UploadWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadWriteResponse"
       }
     },
     "rho/job/list": {
