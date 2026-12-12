@@ -118,6 +118,20 @@ impl SessionRuntime {
     ) -> Result<BuiltSelection, SettingChangeError> {
         let reasoning = resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
         let mut config = process_config.clone();
+        if selection.provider == rho_providers::provider::CliProxyApi::NAME
+            && !config.providers.custom.contains_key(&selection.provider)
+        {
+            let latest = Config::load(Some(self.build.launch.config_path.clone()))
+                .map_err(SettingChangeError::Apply)?;
+            config
+                .providers
+                .refresh_proxy(latest.providers)
+                .map_err(SettingChangeError::Apply)?;
+            config
+                .providers
+                .require_proxy_model(&process_config.providers, &selection.model)
+                .map_err(SettingChangeError::Apply)?;
+        }
         config.run_conversation_on(
             selection.provider.clone(),
             selection.model.clone(),

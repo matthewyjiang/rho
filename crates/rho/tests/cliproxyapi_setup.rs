@@ -13,21 +13,23 @@ use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTim
 fn cliproxyapi_setup() -> anyhow::Result<()> {
     let home = IsolatedHome::new()?;
     std::fs::write(&home.config_path, "behavior.credential_store = 'file'\n")?;
-    let plan = RhoLaunchPlan::matrix(
+    let mut plan = RhoLaunchPlan::matrix(
         env!("CARGO_BIN_EXE_rho"),
         &home,
         PtySize {
-            rows: 32,
+            rows: 48,
             cols: 100,
         },
     )
     .with_env("RHO_FIRST_RUN", "signin");
+    plan.env.retain(|(key, _)| key != "RHO_TUI_TEST_MODE");
     let mut tui = PtyHarness::spawn_named(&plan, "cliproxyapi_setup")?;
     let settle = WaitTimeout::secs(10, "login step");
     tui.wait_for_text("Select provider to login", WaitTimeout::secs(20, "startup"))?;
     let original = std::fs::read(&home.config_path)?;
     let key = "fixture-key";
-    let address = key_checking_provider::spawn_provider(Arc::new(Mutex::new(key.into())));
+    let first_key = Arc::new(Mutex::new(key.into()));
+    let address = key_checking_provider::spawn_provider(Arc::clone(&first_key));
     let base = format!("http://{address}/team/v1");
     for confirm in [false, true] {
         tui.type_into_field("cliproxyapi")?;
@@ -77,6 +79,49 @@ fn cliproxyapi_setup() -> anyhow::Result<()> {
     tui.wait_for_text("blank: keep current key", settle)?;
     tui.inject_key(&Key::Esc)?;
     tui.wait_for_text_gone("blank: keep current key", settle)?;
+    tui.submit_text("hello original endpoint")?;
+    tui.wait_for_text("answered", settle)?;
+    *first_key.lock().unwrap() = "retired".into();
+    let next_key = "fixture-next";
+    let second_key = Arc::new(Mutex::new(next_key.into()));
+    let second = key_checking_provider::spawn_provider(Arc::clone(&second_key));
+    let next = format!("http://{second}/next/v1");
+    tui.submit_text("/login cliproxyapi")?;
+    tui.wait_for_text(&base, settle)?;
+    for _ in 0..base.len() {
+        tui.inject_key(&Key::Backspace)?;
+    }
+    tui.type_into_field(&next)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("Chat Completions", settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("blank: no key", settle)?;
+    tui.type_text(next_key)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("stored credentials for cliproxyapi", settle)?;
+    tui.submit_text("hello new endpoint")?;
+    tui.wait_for_screen("reply from the new endpoint", settle, |screen| {
+        screen
+            .contents()
+            .lines()
+            .filter(|line| line.trim() == "answered")
+            .count()
+            == 2
+    })?;
+    *second_key.lock().unwrap() = "retired".into();
+    *first_key.lock().unwrap() = key.into();
+    let current = std::fs::read_to_string(&home.config_path)?;
+    assert!(current.contains(&next));
+    std::fs::write(&home.config_path, current.replace(&next, &base))?;
+    tui.submit_text("hello after file edit")?;
+    tui.wait_for_screen("reply after external edit", settle, |screen| {
+        screen
+            .contents()
+            .lines()
+            .filter(|line| line.trim() == "answered")
+            .count()
+            == 3
+    })?;
     tui.submit_text("/logout cliproxyapi")?;
     tui.wait_for_text("deleted stored credentials for cliproxyapi", settle)?;
     tui.submit_text("/login cliproxyapi")?;

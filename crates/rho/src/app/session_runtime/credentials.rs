@@ -180,7 +180,8 @@ impl SessionRuntime {
             SessionCredentials::Scripted => return Ok(()),
         }
         let read = AppCredentialStore::generation();
-        let mut config = model_scoped_config(&self.current_model(), process_config);
+        let current = self.endpoint_model(&process_config.providers)?;
+        let mut config = model_scoped_config(&current, process_config);
         config.reasoning = self.built.session.reasoning_level();
         // A keyless login lives in config, which `logout` edits on disk.
         let login_config =
@@ -192,8 +193,12 @@ impl SessionRuntime {
         .await?;
         // The model switch path also rebinds the compactor, which holds its
         // own provider. The model is unchanged, so no switch notice is saved.
+        let changed_auth = self.auth != current.auth;
         self.switch_provider(provider, &config, read)
             .map_err(|error| anyhow::anyhow!("could not renew credentials: {error}"))?;
+        if changed_auth {
+            self.save_changed_settings()?;
+        }
         Ok(())
     }
 

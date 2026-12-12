@@ -336,7 +336,35 @@ impl ProviderConfigs {
         self.custom.remove_entry(name)
     }
 
-    fn proxy(&self) -> Option<CliProxyApi<'_>> {
+    /// Only carry a session's model across bases when the destination advertised it.
+    pub(crate) fn require_proxy_model(&self, previous: &Self, model: &str) -> anyhow::Result<()> {
+        let (Some(old), Some(new)) = (previous.proxy(), self.proxy()) else {
+            return Ok(());
+        };
+        if old.base_url.as_str().trim_end_matches('/')
+            == new.base_url.as_str().trim_end_matches('/')
+        {
+            return Ok(());
+        }
+        let _scope = self.thread_scope()?;
+        anyhow::ensure!(
+            rho_providers::model::provider_models::cached_provider_models(CliProxyApi::NAME)
+                .iter().any(|row| row.model == model),
+            "the new CLIProxyAPI endpoint has not listed {model}; run /refresh-models or select a model with /model"
+        );
+        Ok(())
+    }
+
+    /// A model switch can arrive before the session has taken its next-turn settings.
+    pub(crate) fn refresh_proxy(&mut self, latest: Self) -> anyhow::Result<()> {
+        if self.custom.contains_key(CliProxyApi::NAME) || latest.cliproxyapi.is_none() {
+            anyhow::bail!("CLIProxyAPI profile changed; select a model again with /model");
+        }
+        self.cliproxyapi = latest.cliproxyapi;
+        Ok(())
+    }
+
+    pub(crate) fn proxy(&self) -> Option<CliProxyApi<'_>> {
         self.cliproxyapi.as_ref().map(|endpoint| CliProxyApi {
             base_url: &endpoint.base_url,
             api: endpoint.api,

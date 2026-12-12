@@ -564,6 +564,14 @@ impl App {
     /// for why the external runtime cannot arrive here.
     pub(super) async fn logout_provider(&mut self, provider: &str) -> anyhow::Result<()> {
         let provider = provider.trim();
+        if provider == provider::CliProxyApi::NAME {
+            self.info
+                .services
+                .config_repository
+                .load()?
+                .providers
+                .activate()?;
+        }
         let Some(target) = catalog::login_target_for_provider(provider) else {
             if let Some(group) = catalog::login_group(provider) {
                 self.input_ui.set_composer(ComposerMode::Picker(

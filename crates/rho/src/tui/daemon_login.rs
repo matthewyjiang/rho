@@ -659,7 +659,20 @@ impl App {
         if in_use {
             self.info.services.auth_unavailable = None;
         }
-        let switched_to = if in_use || self.setup_state().signed_in {
+        // Changing the API base invalidates the previous endpoint's auth id.
+        // Keep the model and history, but replace that id even on a signed-in session.
+        let changed_endpoint = !in_use
+            && self.info.runtime.provider == target.provider
+            && target.provider == rho_providers::provider::CliProxyApi::NAME
+            && self
+                .info
+                .services
+                .config_repository
+                .load()
+                .is_ok_and(|config| config.providers.proxy().is_some());
+        let switched_to = if changed_endpoint {
+            Some(Some(self.info.runtime.model.clone()))
+        } else if in_use || self.setup_state().signed_in {
             None
         } else {
             Some(catalog::default_model_for_provider(&target.provider))

@@ -12,6 +12,32 @@ use crate::{
 };
 
 impl SessionRuntime {
+    /// A keyed CLIProxyAPI session stays keyed across a host edit, but its old
+    /// selector is valid only at the old API base. Never promote a keyless pin.
+    pub(super) fn endpoint_model(
+        &self,
+        providers: &ProviderConfigs,
+    ) -> anyhow::Result<super::CurrentModel> {
+        let mut current = self.current_model();
+        if current.provider != rho_providers::provider::CliProxyApi::NAME {
+            return Ok(current);
+        }
+        if self.providers.proxy().is_some() != providers.proxy().is_some() {
+            anyhow::bail!("CLIProxyAPI profile changed; select a model again with /model");
+        }
+        providers.require_proxy_model(&self.providers, &current.model)?;
+        if providers.proxy().is_some() && current.auth != rho_providers::provider::KEYLESS_AUTH {
+            let _scope = providers.thread_scope()?;
+            let target =
+                rho_providers::model::catalog::login_target_for_provider(&current.provider)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("select a CLIProxyAPI model again with /model")
+                    })?;
+            current.auth = target.auth;
+        }
+        Ok(current)
+    }
+
     /// Rebuilds what the session built on its configured providers when
     /// `process_config`'s differ from them, before the credential renewal
     /// that follows in [`Self::begin_prompt`], which rebuilds the model's
@@ -30,7 +56,7 @@ impl SessionRuntime {
         if self.providers == process_config.providers {
             return Ok(());
         }
-        let current = self.current_model();
+        let current = self.endpoint_model(&process_config.providers)?;
         let host = |providers: &ProviderConfigs| providers.host(&current.provider).cloned();
         let (was, now) = (host(&self.providers), host(&process_config.providers));
         if was.is_some() && now.is_none() {
