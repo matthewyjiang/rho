@@ -117,6 +117,10 @@ impl App {
         let runtime = &self.info.runtime;
         let model_changed = runtime.provider != options.model.current.provider
             || runtime.model != options.model.current.model;
+        let updated_proxy_login = !model_changed
+            && self.daemon_options.is_some()
+            && runtime.provider == rho_providers::provider::CliProxyApi::NAME
+            && runtime.auth != options.model.auth;
         if runtime.provider != options.model.current.provider || runtime.auth != options.model.auth
         {
             self.info.services.auth_unavailable = None;
@@ -130,6 +134,11 @@ impl App {
             .model
             .clone_from(&options.model.current.model);
         self.info.runtime.auth.clone_from(&options.model.auth);
+        if updated_proxy_login {
+            self.insert_entry(&super::Entry::Notice(
+                "updated CLIProxyAPI sign-in for the current model".into(),
+            ));
+        }
         let reasoning = options
             .reasoning
             .as_ref()

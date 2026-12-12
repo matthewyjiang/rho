@@ -15,7 +15,15 @@ impl SessionRuntime {
     pub(super) fn installed_proxy_base(&self) -> Option<&url::Url> {
         match &self.credentials {
             super::SessionCredentials::PendingProxy(base) => Some(base),
-            _ => self.providers.proxy().map(|profile| profile.base_url),
+            super::SessionCredentials::Read(_)
+            | super::SessionCredentials::Refused
+            | super::SessionCredentials::Stale => {
+                self.providers.proxy().map(|profile| profile.base_url)
+            }
+            #[cfg(test)]
+            super::SessionCredentials::Scripted => {
+                self.providers.proxy().map(|profile| profile.base_url)
+            }
         }
     }
 

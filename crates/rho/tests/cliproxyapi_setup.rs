@@ -109,7 +109,8 @@ fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.wait_for_text("blank: no key", settle)?;
     tui.type_text(next_key)?;
     tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("stored credentials for cliproxyapi", settle)?;
+    // Wait for the daemon's installed auth, not the earlier queued switch.
+    tui.wait_for_text("updated CLIProxyAPI sign-in for the current model", settle)?;
     if reversal == Reversal::AfterPrompt {
         tui.submit_text("hello new endpoint")?;
         tui.wait_for_screen("reply from the new endpoint", settle, |screen| {
