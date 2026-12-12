@@ -391,6 +391,7 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
     use Step::*;
     #[derive(Clone, Copy, Debug)]
     enum Step {
+        AskAgain,
         Applied,
         Refused,
         Target,
@@ -398,34 +399,41 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
     }
 
     const BEFORE: &str = "status before the switch";
-    for (steps, announced) in [
-        (&[Target, Applied][..], true),
-        (&[Applied, Target], true),
-        (&[Refused, Other], false),
-        (&[Refused, Target], false),
-        (&[Target, Refused], false),
-        (&[Applied, Other, Target], false),
-        (&[Target, Other, Applied, Target], false),
+    for (steps, announce_at) in [
+        (&[Target, Applied][..], Some(1)),
+        (&[AskAgain, Target, Refused, Applied], Some(3)),
+        (&[AskAgain, Target, Applied, Applied], Some(2)),
+        (&[AskAgain, Target, Refused, Refused], None),
+        (&[Applied, Target], Some(1)),
+        (&[Refused, Other], None),
+        (&[Refused, Target], None),
+        (&[Target, Refused], None),
+        (&[Applied, Other, Target], None),
+        (&[Target, Other, Applied, Target], None),
     ] {
         let mut app = crate::tui::tests::test_app();
         app.show_daemon_options(options_on("openai", "api-key"));
         let asked = options_on("anthropic", "anthropic-api-key");
-        app.daemon_option_requests
-            .push_back(rho_protocol::SessionChange::Model {
-                model: asked.model.current.clone(),
-                auth: None,
-                setup: false,
-            });
-        app.set_status(BEFORE);
-        for step in steps {
-            assert_eq!(app.last_status, BEFORE, "{steps:?} before {step:?}");
+        let change = rho_protocol::SessionChange::Model {
+            model: asked.model.current.clone(),
+            auth: None,
+            setup: false,
+        };
+        app.daemon_option_requests.push_back(change.clone());
+        for (index, step) in steps.iter().enumerate() {
+            app.set_status(BEFORE);
             match step {
+                AskAgain => app.daemon_option_requests.push_back(change.clone()),
                 Applied => app.finish_daemon_option_request(/*refused*/ false),
                 Refused => app.finish_daemon_option_request(/*refused*/ true),
                 Target => app.show_daemon_options(asked.clone()),
                 Other => app.show_daemon_options(options_on("xai", "api-key")),
             }
+            assert_eq!(
+                app.last_status != BEFORE,
+                announce_at == Some(index),
+                "{steps:?} after step {index}"
+            );
         }
-        assert_eq!(app.last_status != BEFORE, announced, "{steps:?}");
     }
 }

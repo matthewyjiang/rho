@@ -116,6 +116,7 @@ pub(super) struct OptionRequests {
     confirmed: Option<ModelRef>,
 }
 
+#[derive(Clone, Copy)]
 enum SwitchNotice {
     AwaitingOptions,
     Observed,
@@ -155,13 +156,20 @@ impl OptionRequests {
         if confirmed.as_ref() == Some(current) {
             return true;
         }
-        let request = self.pending.iter_mut().find(
-            |(change, _)| matches!(change, SessionChange::Model { model, .. } if model == current),
-        );
-        if let Some((_, notice @ SwitchNotice::AwaitingOptions)) = request {
-            *notice = SwitchNotice::Observed;
-        }
+        // Routed events can overtake several replies. A refusal consumes
+        // nothing; the first success for this model claims the transition.
+        self.mark_switch(current, SwitchNotice::Observed);
         false
+    }
+
+    fn mark_switch(&mut self, target: &ModelRef, state: SwitchNotice) {
+        for (change, notice) in &mut self.pending {
+            if !matches!(notice, SwitchNotice::Silent)
+                && matches!(change, SessionChange::Model { model, .. } if model == target)
+            {
+                *notice = state;
+            }
+        }
     }
 }
 
@@ -272,6 +280,8 @@ impl App {
             if refused {
                 return;
             }
+            self.daemon_option_requests
+                .mark_switch(&model, SwitchNotice::AwaitingOptions);
             let shown = self
                 .daemon_options
                 .as_ref()
