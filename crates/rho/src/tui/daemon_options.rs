@@ -159,7 +159,8 @@ impl OptionRequests {
         }
         if let Some(index) = self.confirmed.iter().position(|model| model == current) {
             self.confirmed.drain(..=index);
-            return self.confirmed.is_empty();
+            return self.confirmed.is_empty()
+                && !self.iter().any(|change| matches!(change, SessionChange::Model { model, .. } if model != current));
         }
         self.confirmed.clear();
         // In B → C → B the second transition to B belongs to a later
