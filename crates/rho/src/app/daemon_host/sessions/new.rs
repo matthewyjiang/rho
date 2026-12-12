@@ -21,7 +21,7 @@
 //! the inherited mode, and again just before it applies: from its feed while it is
 //! loaded, as it is while its turn runs, else from its file, or its folder
 //! for a session an agent runs. A runtime the choice decided that changed
-//! between the first and final reads fails the `new` rather than run the session on one
+//! between reads fails the `new` rather than run the session on one
 //! nobody chose now. A choice that cannot be read or taken, or a recorded
 //! owner whose file cannot be read, fails the `new` rather than open the
 //! session on the config's, which may be looser.
@@ -158,6 +158,25 @@ enum RuntimeFrom {
     Choice(Option<wire::AgentRuntime>),
 }
 
+impl RuntimeFrom {
+    /// A changed choice only invalidates a runtime picked by that choice.
+    fn check_choice(
+        self,
+        choosing: &SessionId,
+        now: Option<wire::AgentRuntime>,
+    ) -> Result<(), RpcError> {
+        match self {
+            Self::Choice(decided) if now != decided => Err(RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!(
+                    "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
+                ),
+            )),
+            Self::Request | Self::Choice(_) => Ok(()),
+        }
+    }
+}
+
 /// The session whose choice applies to the sessions a parent starts, as
 /// [`Sessions::choosing_session`] finds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,7 +256,7 @@ impl Sessions {
         with: &OpenWith,
         started: bool,
         opens_in: Option<PermissionMode>,
-        choosing: Option<&Choosing>,
+        choice: Option<(&Choosing, RuntimeFrom)>,
     ) -> Result<(), RpcError> {
         let Some(id) = runtime.session_agent() else {
             return Ok(());
@@ -246,20 +265,26 @@ impl Sessions {
         let agent = worktree_agent(id, global, with)
             .map_err(open_failed)?
             .attended_as(attendance);
+        let inherited = match choice {
+            Some((choosing, from)) => {
+                let now = self.chosen_by(choosing).await?;
+                from.check_choice(&choosing.id, now.runtime)?;
+                Some((&choosing.id, now.permission_mode))
+            }
+            None => None,
+        };
         let mode = opens_in.unwrap_or(agent.permission_mode());
         agent
             .admits(mode)
             .map_err(|error| open_failed(ModeUnsupported::of(&agent, mode, &error).into()))?;
-        if let Some(choosing) = choosing {
-            let chosen = self.chosen_by(choosing).await?;
-            let mode = chosen
-                .permission_mode
+        if let Some((choosing, mode)) = inherited {
+            let mode = mode
                 .map(PermissionMode::try_from)
                 .transpose()
                 .map_err(|_| {
-                    choice_refused(&choosing.id, "in the permission mode", UNREADABLE_CHOICE)
+                    choice_refused(choosing, "in the permission mode", UNREADABLE_CHOICE)
                 })?;
-            apply_started_mode(&choosing.id, mode, opens_in, |mode| agent.admits(mode))?;
+            apply_started_mode(choosing, mode, opens_in, |mode| agent.admits(mode))?;
         }
         Ok(())
     }
@@ -416,7 +441,7 @@ impl Sessions {
                     &with,
                     starter.is_some(),
                     opens_in,
-                    choosing.as_ref(),
+                    choosing.as_ref().map(|choosing| (choosing, runtime_from)),
                 )
                 .await?;
                 let start = crate::worktree::Start::of(&global);
@@ -496,17 +521,12 @@ impl Sessions {
                 .map(|()| Some((choosing, now))),
             (_, started) => started,
         };
-        let started = match (runtime_from, started) {
-            (RuntimeFrom::Choice(decided), Ok(Some((choosing, now)))) if now.runtime != decided => {
-                Err(RpcError::new(
-                    ErrorCode::SessionOpenFailed,
-                    format!(
-                        "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
-                    ),
-                ))
+        let started = started.and_then(|started| {
+            if let Some((choosing, now)) = &started {
+                runtime_from.check_choice(choosing, now.runtime)?;
             }
-            (_, started) => started,
-        };
+            Ok(started)
+        });
         let set_up = match (started, &mut opened.engine) {
             (Err(error), _) => Err(error),
             (Ok(started), Engine::Rho(runtime)) => {
