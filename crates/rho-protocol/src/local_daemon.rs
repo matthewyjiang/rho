@@ -31,6 +31,7 @@ const RUNTIME_ENV: &str = "RHO_DAEMON_RUNTIME_DIR";
 pub struct LocalDaemon {
     rho_home: PathBuf,
     xdg_runtime_dir: Option<PathBuf>,
+    daemon_runtime_dir: Option<PathBuf>,
 }
 
 /// Why [`LocalDaemon`] reached no daemon.
@@ -77,9 +78,8 @@ impl LocalDaemon {
     pub fn new(rho_home: impl Into<PathBuf>) -> Self {
         Self {
             rho_home: rho_home.into(),
-            xdg_runtime_dir: std::env::var_os(RUNTIME_ENV)
-                .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
-                .map(PathBuf::from),
+            xdg_runtime_dir: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+            daemon_runtime_dir: std::env::var_os(RUNTIME_ENV).map(PathBuf::from),
         }
     }
 
@@ -88,6 +88,7 @@ impl LocalDaemon {
     /// starts gets the same value, so it listens where this looks. Windows
     /// names the daemon's pipe without it.
     pub fn with_xdg_runtime_dir(mut self, xdg_runtime_dir: Option<PathBuf>) -> Self {
+        self.daemon_runtime_dir = None;
         self.xdg_runtime_dir = xdg_runtime_dir;
         self
     }
@@ -108,7 +109,9 @@ impl LocalDaemon {
         };
         Ok(Some(DaemonEndpoint::locate(
             &rho_home,
-            self.xdg_runtime_dir.as_deref(),
+            self.daemon_runtime_dir
+                .as_deref()
+                .or(self.xdg_runtime_dir.as_deref()),
         )?))
     }
 
@@ -138,7 +141,7 @@ impl LocalDaemon {
     /// with `rho daemon start` when none runs or the one running is older
     /// than this client and nobody uses it. `rho` runs `rho`: the caller
     /// sets its program and environment, and this adds the arguments,
-    /// `RHO_HOME`, `XDG_RUNTIME_DIR`, and its standard streams. On Windows
+    /// `RHO_HOME`, `RHO_DAEMON_RUNTIME_DIR`, `XDG_RUNTIME_DIR`, and its standard streams. On Windows
     /// it also replaces any creation flags set on `rho` with
     /// `CREATE_NO_WINDOW`, so a GUI frontend flashes no console; the daemon
     /// `rho` starts never has one either.
@@ -178,16 +181,19 @@ impl LocalDaemon {
             .args(["daemon", "start"])
             // Absolute, so a `rho` run in another directory finds this home.
             .env("RHO_HOME", absolute(&self.rho_home))
-            // Only the root chosen by this frontend may place the socket.
-            .env_remove(RUNTIME_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        match &self.xdg_runtime_dir {
-            Some(dir) => command.env("XDG_RUNTIME_DIR", dir),
-            None => command.env_remove("XDG_RUNTIME_DIR"),
-        };
+        for (name, dir) in [
+            (RUNTIME_ENV, &self.daemon_runtime_dir),
+            ("XDG_RUNTIME_DIR", &self.xdg_runtime_dir),
+        ] {
+            match dir {
+                Some(dir) => command.env(name, dir),
+                None => command.env_remove(name),
+            };
+        }
         #[cfg(windows)]
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         let output = command

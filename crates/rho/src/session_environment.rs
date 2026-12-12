@@ -336,6 +336,7 @@ impl SessionEnvironment {
             runtime_dir: if cfg!(unix) {
                 Some(
                     DaemonPaths::runtime_root(|key| std::env::var_os(key))
+                        .filter(|root| std::path::Path::new(root).is_absolute())
                         .unwrap_or_default()
                         .into_string()
                         .map_err(|_| {
