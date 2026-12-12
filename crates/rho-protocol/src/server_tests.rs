@@ -95,6 +95,10 @@ macro_rules! nobody_uses_it {
     };
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "upload_tests.rs"]
+mod uploads;
+
 /// A handshake hook a service heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Heard {
@@ -617,6 +621,10 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 (HOST_INFO, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_CLOSE, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_BEGIN, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_WRITE, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_FINISH, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_ABORT, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
@@ -685,10 +693,12 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 hello_as(1, PROTOCOL_VERSION, "frontend", &[]),
                 request_line(2, SESSION_ANSWER),
+                request_line(3, HOST_UPLOAD_BEGIN),
             ],
             vec![
                 (id(1), Ok(())),
                 (id(2), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(3), Err(Some(ErrorCode::CapabilityRequired))),
             ],
         ),
         (
@@ -775,6 +785,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_with_params(4, SESSION_DETACH, serde_json::json!({"session": "s"})),
                 request_with_params(5, SESSION_CONTROL_ACT, a_local_act()),
                 request_line(6, MCP_GET),
+                request_line(8, HOST_UPLOAD_WRITE),
                 request_with_params(
                     7,
                     SESSION_NEW,
@@ -788,6 +799,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(4), Ok(())),
                 (id(5), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(6), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(8), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
         ),

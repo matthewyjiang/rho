@@ -289,6 +289,11 @@ pub trait HostService: Send + Sync {
         unsupported(HOST_INFO)
     }
 
+    /// What answers `rho/host/upload/*`. Closed unless explicitly provided.
+    fn uploads(&self) -> &impl crate::UploadService {
+        &NoHost
+    }
+
     /// What answers `rho/fs/*`. A host that keeps this answers each with
     /// [`ErrorCode::MethodNotFound`].
     fn fs(&self) -> &impl FsService {
@@ -392,6 +397,8 @@ pub(crate) struct NoHost;
 impl HostService for NoHost {}
 
 impl FsService for NoHost {}
+
+impl crate::UploadService for NoHost {}
 
 impl GitService for NoHost {}
 

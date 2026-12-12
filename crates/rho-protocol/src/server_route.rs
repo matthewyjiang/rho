@@ -16,6 +16,7 @@ use crate::{
     server_host::Caller,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
+    server_upload::UploadCall,
     BuildSkew, CompressionDeclined, ConnectionId, ErrorCode, RefusedConnection, RpcError,
     VersionFix, VersionMismatch, VersionRefusal, PROTOCOL_VERSION,
 };
@@ -81,6 +82,7 @@ pub(crate) enum Route {
     /// connection keeps sending: an attach or observe, a login, a watched
     /// read, a job list, or a browser watch.
     Stream(StreamRequest),
+    Upload(UploadCall, Value, Caller),
     /// `rho/session/detach`: the connection stops that session's forwarder
     /// and answers in place.
     Detach(SessionDetachParams),
@@ -135,6 +137,13 @@ impl Connection {
             )),
             (Handshake::Ready(declared, caller), method) => {
                 declared.permit(method)?;
+                if let Some(call) = UploadCall::for_method(method) {
+                    return Ok(Route::Upload(
+                        call,
+                        params.unwrap_or_default(),
+                        caller.for_call(),
+                    ));
+                }
                 match method {
                     SESSION_ATTACH => {
                         let query = decode_params::<SessionAttachQueried>(params)?;

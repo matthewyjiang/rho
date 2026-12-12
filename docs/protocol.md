@@ -248,6 +248,10 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/browser/close` | `session` | Closes the session's browser tabs and the context they live in, and returns `{}`. Needs the `answer` capability. |
 | `rho/host/info` | | What the daemon's machine is: `home`, `rho_home`, `os`, `arch`, `paths`, `shell`?, `login_environment` ([below](#the-daemon-s-machine)). Needs the `answer` capability. |
 | `rho/host/stream/read` | `stream`, `offset`, `max_bytes`, `queue`? | The next bytes of a stream a host call opened, `data` (base64), `end`? and `offset` ([below](#the-daemon-s-machine)). Needs the `answer` capability. |
+| `rho/host/upload/begin` | `session`, `files` | Reserve an [attachment batch](#session-attachments). Returns `upload`, `max_chunk_bytes`. |
+| `rho/host/upload/write` | `upload`, `file`, `offset`, `data` | Accept one chunk. Returns `next_offset`. |
+| `rho/host/upload/finish` | `upload`, `sha256` | Verify and publish the whole batch. Returns `files`. |
+| `rho/host/upload/abort` | `upload` | Stop an unfinished batch. Returns `{}`. |
 | `rho/host/stream/close` | `stream` | Closes the stream, stopping the work feeding it, and returns `{}`. Needs the `answer` capability. |
 | `rho/fs/look` | `resolve`?, `list`? | What a folder is (`resolved`: its `real` path and `project`) and what one holds (`listing`: its subfolders and which are git checkouts) ([below](#files-on-the-daemon-s-machine)). Needs the `answer` capability. |
 | `rho/fs/files` | `folder`, `limit` | A `stream` of the paths of the files in the folder, as git sees them in a repository. Needs the `answer` capability. |
@@ -366,6 +370,52 @@ While the agent drives, the session's tabs render at the daemon's own size, 1280
 A connection runs its `input`, `navigate`, `tab`, `control`, `viewport`, and `close` requests one at a time, in the order it sent them, each once the one before has answered, while its other requests are answered meanwhile. So a client may send input without waiting for each answer, and a key's release never lands before its press. A mouse `moved` input is the exception: the daemon answers it as soon as it takes it, before the page sees it, and while the session's tabs are still taking an earlier move, only the newest move that came meanwhile, to whichever tab, goes to the page. A move that fails once taken, as when its tab closes meanwhile, goes unreported. Any other input sends the move still waiting before itself, so a press lands where the pointer last went. Requests from different connections have no order between them.
 
 A daemon built without the browser, or from before these methods, answers each with `MethodNotFound`, and a client shows no browser. An unknown session gets `SessionNotFound` and a tab the session does not have gets `InvalidParams`. In answers and events, a `state` or `driver` the client does not know reads as `unknown`.
+
+### Session attachments
+
+These methods are reserved, **not enabled**. Require `session_uploads` in
+this connection's hello answer and a frontend declaring `answer`. Use the same
+connection over a socket, SSH forwarding or the paired WebSocket bridge.
+A linked machine cannot call them. No new endpoint or destination argument.
+
+On explicit Send, after resolving the final session, a native Rust client calls
+`Client::upload_attachments(session, sources, cancel, progress)`. Poll it off the
+UI thread. Implement `UploadSource` only for user selections, checking identity
+when opening each regular file and for changes through EOF. Keep the original
+draft until dispatch is confirmed. Never infer a selection from a received link.
+If unsupported or interrupted, do not send a partial message or retry silently.
+
+1. Begin with an ordered, nonempty list of `{bytes, extension?}`. Bytes are
+   unsigned 64-bit lengths. Omit unsafe extensions; only ASCII letters and
+   digits are accepted, without a dot. The daemon chooses unique names.
+2. Write nonempty chunks in file order, skipping empty files. Number files
+   and offsets from zero. Use standard padded base64, at most the granted
+   raw bytes. Wait for each exact next offset before continuing. One data
+   operation (begin, write or finish) may be outstanding per connection.
+3. Finish with one lowercase hex SHA-256 per file, including empty files.
+   The result lists `{path, uri, bytes}` in manifest order. Treat `path` as
+   native to the daemon and `uri` as the matching file URI. Dispatch the
+   ordinary resource links separately, after checking the target again.
+4. Abort is idempotent, independent of turn cancellation and may interrupt
+   a write. Cancelling or dropping the Rust future requests abort even when
+   the begin reply arrives later. Abort never undoes publication. A published
+   batch lives until session deletion or discard, even if confirmation is lost
+   or dispatch fails. Another explicit send can make a second copy.
+
+The wire ceiling is 12,533,760 raw bytes per chunk, not per file: 16,711,680
+base64 bytes plus a 64 KiB envelope reserve. The same body budget bounds the
+manifest, finish parameters and result separately. Use numeric request IDs.
+Budget the final message separately. Do not log frames, data or digests.
+
+Daemon implementors: `HostService::uploads` defaults to unsupported. Reserve
+space and validate the live, save-enabled session before returning a fresh
+lowercase UUID. Bind it to `Caller::connection` and that exact session instance.
+Check the granted quantum, order, offsets, lengths and hashes. Invalidate failed
+batches, including on `Caller::left()` (which may precede completion of running
+calls). Signal abort without blocking the reader; drain and remove private
+staging off the reader. Recheck session policy, connection and result size
+(`UploadFinishResponse::check_size`) before publishing atomically against
+cancellation and deletion. Enforce aggregate resource limits before enabling.
 
 ### Content blocks
 

@@ -132,6 +132,7 @@ mod server_session_order;
 mod server_settings;
 mod server_streams;
 mod server_sync;
+mod server_upload;
 mod subscription;
 mod transport;
 mod version;
@@ -143,6 +144,8 @@ mod zstd_encoder;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;
+#[cfg(not(target_family = "wasm"))]
+pub use client::upload::{UploadError, UploadProgress, UploadSource};
 pub use client::{
     Client, ClientError, DaemonNotification, HandshakeOptions, Handshaken, Notifications,
     RefusedClient,
@@ -189,6 +192,7 @@ pub use server_mcp_status::McpStatusService;
 pub use server_mesh::MeshService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
+pub use server_upload::UploadService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,
 };

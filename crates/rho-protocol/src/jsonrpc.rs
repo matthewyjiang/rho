@@ -62,7 +62,7 @@ impl fmt::Display for RequestId {
 }
 
 /// A call that expects exactly one [`Response`] with the same id.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Request {
     pub id: RequestId,
     pub method: String,
@@ -70,11 +70,28 @@ pub struct Request {
     pub params: Option<Value>,
 }
 
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("id", &self.id)
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A one-way message. The receiver never replies, even with an error.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Notification {
     pub method: String,
     pub params: Option<Value>,
+}
+
+impl fmt::Debug for Notification {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Notification")
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The reply to one [`Request`].

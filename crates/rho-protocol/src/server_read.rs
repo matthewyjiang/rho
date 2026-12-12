@@ -61,6 +61,7 @@ where
     // the ordered lane, which holds it too, has answered its calls.
     let mut accepted: Option<Arc<Accepted<Svc>>> = None;
     let mut lane = Lane::default();
+    let uploads = crate::server_upload::Uploads::default();
     // The connection's host streams close once it stops reading, however
     // that happens, so none outlives it.
     let streams = LeaveOnDrop(HostStreams::default());
@@ -178,6 +179,34 @@ where
                             Schedule::InPlace => answered.await,
                         }
                         // A finished call stays in the set until joined.
+                        while calls.try_join_next().is_some() {}
+                        continue;
+                    }
+                    Ok(Route::Upload(..)) if !matches!(id, crate::RequestId::Number(_)) => {
+                        let error = RpcError::new(
+                            ErrorCode::InvalidRequest,
+                            "uploads require numeric request ids",
+                        );
+                        (
+                            Response {
+                                // Preserve correlation unless echoing the ID would itself
+                                // exceed the reply body budget.
+                                id: crate::methods::check_upload_body(&id).ok().map(|()| id),
+                                outcome: Err(error),
+                            },
+                            context,
+                        )
+                    }
+                    Ok(Route::Upload(call, params, caller)) => {
+                        let responder = Responder::new(id, outbox, context);
+                        uploads.dispatch(
+                            call,
+                            params,
+                            caller,
+                            responder,
+                            Arc::clone(&service),
+                            calls,
+                        );
                         while calls.try_join_next().is_some() {}
                         continue;
                     }
