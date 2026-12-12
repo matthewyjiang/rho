@@ -33,14 +33,35 @@ fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
             WaitTimeout::secs(10, "ownership copy"),
         )
         .unwrap();
+    // The random workspace path can also contain "zq". Watch only the composer.
     harness.type_text("zq").unwrap();
     harness
-        .wait_for_text("zq", WaitTimeout::secs(10, "input read after login"))
+        .wait_for_screen(
+            "probe in composer",
+            WaitTimeout::secs(10, "input read after login"),
+            |screen| {
+                let (row, _) = screen.cursor();
+                screen
+                    .rows_text()
+                    .get(usize::from(row))
+                    .is_some_and(|line| line.contains("zq"))
+            },
+        )
         .unwrap();
+    let (row, _) = harness.screen().cursor();
     harness.inject_key(&Key::Backspace).unwrap();
     harness.inject_key(&Key::Backspace).unwrap();
     harness
-        .wait_for_text_gone("zq", WaitTimeout::secs(10, "probe cleared"))
+        .wait_for_screen(
+            "probe gone from composer",
+            WaitTimeout::secs(10, "probe cleared"),
+            |screen| {
+                screen
+                    .rows_text()
+                    .get(usize::from(row))
+                    .is_some_and(|line| !line.contains("zq"))
+            },
+        )
         .unwrap();
 }
 
