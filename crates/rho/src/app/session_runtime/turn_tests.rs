@@ -204,6 +204,27 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
         .unwrap()
         .is_none());
     reopened.shutdown().await;
+
+    // Plan approval starts another run on the same scope. A crash after
+    // a subsequent shortening must not leave the previous cutoff usable.
+    let active = runtime.activate_reasoning(&prompt).unwrap().unwrap();
+    prompt
+        .reasoning
+        .as_ref()
+        .unwrap()
+        .shorten_to(SystemTime::UNIX_EPOCH);
+    let interrupted = runtime
+        .storage
+        .file()
+        .unwrap()
+        .snapshot_for_resume(probe.identity(), "resume".into())
+        .unwrap();
+    use super::super::persistent::Continuation;
+    assert!(matches!(
+        Continuation::load(&interrupted),
+        Continuation::Unavailable
+    ));
+    drop(active);
     let summary = requests[3]
         .messages
         .iter()

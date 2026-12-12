@@ -156,12 +156,8 @@ impl SessionRuntime {
         Ok(())
     }
 
-    pub(crate) fn resume_reasoning_turn(&mut self, scope: &mut PromptScope) -> anyhow::Result<()> {
+    pub(crate) fn resume_reasoning_turn(&self, scope: &mut PromptScope) -> anyhow::Result<()> {
         scope.reasoning = self.reasoning_turn(/*fresh*/ None)?;
-        if let Continuation::Persistent { settled, .. } = &mut self.continuation {
-            *settled = false;
-            self.save_state()?;
-        }
         Ok(())
     }
 
@@ -174,12 +170,20 @@ impl SessionRuntime {
     }
 
     pub(super) fn activate_reasoning(
-        &self,
+        &mut self,
         scope: &PromptScope,
     ) -> anyhow::Result<Option<ActiveTurn>> {
         let Some(turn) = &scope.reasoning else {
             return Ok(None);
         };
+        // Daemon deliveries and approved plans can run again on the same
+        // budget. Invalidate the last settled cutoff before either streams.
+        if let Continuation::Persistent { settled, .. } = &mut self.continuation {
+            if *settled {
+                *settled = false;
+                self.save_state()?;
+            }
+        }
         let provider = self.turn_provider.as_ref().ok_or_else(|| {
             anyhow::anyhow!("persistent reasoning unavailable; send a new prompt")
         })?;

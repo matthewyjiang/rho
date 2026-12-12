@@ -56,7 +56,12 @@ impl App {
         self.refresh_open_config_page();
         match enabled {
             Some(true) => self.report_persistent_reasoning(/*enabled*/ true),
-            Some(false) if was_enabled => self.report_persistent_reasoning(/*enabled*/ false),
+            Some(false) if was_enabled => {
+                if self.pending_persistent_reasoning() != Some(false) {
+                    self.stop_pending_prompts();
+                }
+                self.report_persistent_reasoning(/*enabled*/ false);
+            }
             None if was_enabled => {
                 self.stop_pending_prompts();
                 self.set_status("persistent reasoning is off: unavailable");
