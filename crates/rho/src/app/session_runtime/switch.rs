@@ -265,6 +265,15 @@ impl SessionRuntime {
         self.built.provider = provider;
         self.provider_changed();
         self.credentials.mark_read(read);
+        // A login can install a provider ahead of the next-turn config (which
+        // also drives the advisor and classifier). Recheck even if the file
+        // reverts to that snapshot before the first prompt on the new base.
+        if next.provider == rho_providers::provider::CliProxyApi::NAME
+            && config.providers.proxy().is_some()
+            && self.providers.host(&next.provider) != config.providers.host(&next.provider)
+        {
+            self.credentials.mark_stale();
+        }
         if let Some(prompt) = prepared_prompt {
             self.built.prompt.adopt(
                 crate::app::active_prompt::ActivePrompt::from_prepared(prompt),

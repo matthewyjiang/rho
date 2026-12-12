@@ -11,6 +11,17 @@ use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTim
 // Owner: first-run provider picker and login over a real PTY.
 #[test]
 fn cliproxyapi_setup() -> anyhow::Result<()> {
+    exercise(Reversal::AfterPrompt)?;
+    exercise(Reversal::BeforePrompt)
+}
+
+#[derive(PartialEq, Eq)]
+enum Reversal {
+    BeforePrompt,
+    AfterPrompt,
+}
+
+fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let home = IsolatedHome::new()?;
     std::fs::write(&home.config_path, "behavior.credential_store = 'file'\n")?;
     let mut plan = RhoLaunchPlan::matrix(
@@ -99,15 +110,17 @@ fn cliproxyapi_setup() -> anyhow::Result<()> {
     tui.type_text(next_key)?;
     tui.inject_key(&Key::Enter)?;
     tui.wait_for_text("stored credentials for cliproxyapi", settle)?;
-    tui.submit_text("hello new endpoint")?;
-    tui.wait_for_screen("reply from the new endpoint", settle, |screen| {
-        screen
-            .contents()
-            .lines()
-            .filter(|line| line.trim() == "answered")
-            .count()
-            == 2
-    })?;
+    if reversal == Reversal::AfterPrompt {
+        tui.submit_text("hello new endpoint")?;
+        tui.wait_for_screen("reply from the new endpoint", settle, |screen| {
+            screen
+                .contents()
+                .lines()
+                .filter(|line| line.trim() == "answered")
+                .count()
+                == 2
+        })?;
+    }
     *second_key.lock().unwrap() = "retired".into();
     *first_key.lock().unwrap() = key.into();
     let current = std::fs::read_to_string(&home.config_path)?;
@@ -120,7 +133,11 @@ fn cliproxyapi_setup() -> anyhow::Result<()> {
             .lines()
             .filter(|line| line.trim() == "answered")
             .count()
-            == 3
+            == if reversal == Reversal::AfterPrompt {
+                3
+            } else {
+                2
+            }
     })?;
     tui.submit_text("/logout cliproxyapi")?;
     tui.wait_for_text("deleted stored credentials for cliproxyapi", settle)?;

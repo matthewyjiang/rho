@@ -22,7 +22,10 @@ impl SessionRuntime {
         if current.provider != rho_providers::provider::CliProxyApi::NAME {
             return Ok(current);
         }
-        if self.providers.proxy().is_some() != providers.proxy().is_some() {
+        if providers.host(&current.provider).is_none()
+            || (self.providers.host(&current.provider).is_some()
+                && self.providers.proxy().is_some() != providers.proxy().is_some())
+        {
             anyhow::bail!("CLIProxyAPI profile changed; select a model again with /model");
         }
         providers.require_proxy_model(&self.providers, &current.model)?;
