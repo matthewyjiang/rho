@@ -59,6 +59,24 @@ export const onRequest = defineRouteMiddleware((context) => {
   const route = context.locals.starlightRoute
   const { data, filePath } = route.entry
 
+  // Astro's preserved build reports `.html` here, while GitHub Pages serves
+  // extensionless pages and the build moves folder indexes into directories.
+  if (context.site && filePath && context.url.pathname.endsWith('.html')) {
+    const generated = new URL(context.url.pathname, context.site)
+    const canonical = new URL(generated)
+    const folderIndex = path.basename(filePath, path.extname(filePath)) === 'index'
+    canonical.pathname = canonical.pathname.slice(0, -'.html'.length) + (folderIndex ? '/' : '')
+    const defaultUrl = `${generated.href}/`
+    for (const { tag, attrs } of route.head) {
+      if (tag === 'link' && attrs?.rel === 'canonical' && attrs.href === defaultUrl) {
+        attrs.href = canonical.href
+      }
+      if (tag === 'meta' && attrs?.property === 'og:url' && attrs.content === defaultUrl) {
+        attrs.content = canonical.href
+      }
+    }
+  }
+
   const currentHref = links(route.sidebar).find((entry) => entry.isCurrent)?.href
   route.sidebar = markCurrent(sectionSidebar(route.sidebar, route.id), currentHref)
   const pages = links(route.sidebar)
