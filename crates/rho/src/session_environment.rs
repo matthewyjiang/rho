@@ -229,7 +229,7 @@ impl fmt::Debug for Ambient {
 /// Only local commands get the serving daemon's directories. Keep them out
 /// of the client's [`Ambient`], which also goes to agents and other sessions.
 struct CommandDirs {
-    rho_home: Option<String>,
+    rho_home: String,
     runtime_dir: Option<String>,
     temp_dir: Option<SessionTempDir>,
 }
@@ -254,9 +254,7 @@ impl CommandDirs {
                 false
             }
         });
-        self.rho_home
-            .iter()
-            .map(|home| ("RHO_HOME".to_owned(), home.clone()))
+        std::iter::once(("RHO_HOME".to_owned(), self.rho_home.clone()))
             .chain(
                 self.runtime_dir
                     .iter()
@@ -323,15 +321,27 @@ impl SessionEnvironment {
 
     /// Bind the session's temp directory and the paths a nested `rho` uses
     /// to find this daemon, even when the client sent neither (#2424).
-    pub(crate) fn use_daemon_dirs(&self, temp_dir: Option<SessionTempDir>) {
+    pub(crate) fn use_daemon_dirs(
+        &self,
+        rho_home: &std::path::Path,
+        temp_dir: Option<SessionTempDir>,
+    ) -> anyhow::Result<()> {
+        // ProcessEnvironment::Explicit takes UTF-8. A missing or lossy path
+        // could silently direct a nested rho to a different daemon.
         let dirs = CommandDirs {
-            rho_home: crate::child_env::rho_home()
-                .and_then(|home| home.into_os_string().into_string().ok()),
+            rho_home: rho_home
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("the daemon's rho home is not UTF-8"))?
+                .to_owned(),
             runtime_dir: if cfg!(unix) {
-                DaemonPaths::runtime_root(|key| std::env::var_os(key))
-                    .unwrap_or_default()
-                    .into_string()
-                    .ok()
+                Some(
+                    DaemonPaths::runtime_root(|key| std::env::var_os(key))
+                        .unwrap_or_default()
+                        .into_string()
+                        .map_err(|_| {
+                            anyhow::anyhow!("the daemon's runtime directory is not UTF-8")
+                        })?,
+                )
             } else {
                 None
             },
@@ -341,6 +351,7 @@ impl SessionEnvironment {
         if self.dirs.set(dirs).is_ok() {
             self.process.replace(self.process_environment_now(&current));
         }
+        Ok(())
     }
 
     /// Gives every process the session starts from now until the turn ends

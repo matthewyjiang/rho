@@ -346,6 +346,7 @@ enum Purpose<'a> {
 /// The daemon's services that a session it runs serves its tools from.
 #[derive(Clone, Copy)]
 pub(super) struct RunServices<'a> {
+    pub(super) rho_home: &'a Path,
     pub(super) pull_requests: &'a PullRequestWake,
     /// `None` in a build without the browser.
     pub(super) browsers: Option<&'a Arc<Browsers>>,
@@ -626,7 +627,7 @@ async fn open_runtime(
             // on it and take a slot back for a turn that lent it before each
             // answer to the agent (see `budget.rs`).
             let model_slot = Arc::new(ModelSlot::default());
-            environment.use_daemon_dirs(/*temp_dir*/ None);
+            environment.use_daemon_dirs(services.rho_home, /*temp_dir*/ None)?;
             let tools = acp_tools::ToolsSetup {
                 config: config.clone(),
                 config_path: config_path.clone(),
@@ -689,7 +690,7 @@ async fn open_runtime(
         Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
-    if let SessionUse::Run(_) = session_use {
+    if let Some(services) = services {
         let temp_dir = SessionTempDir::prepare(&session_temp_dir::temp_root(), &id)
             .inspect_err(|error| {
                 tracing::warn!(
@@ -699,7 +700,7 @@ async fn open_runtime(
                 )
             })
             .ok();
-        environment.use_daemon_dirs(temp_dir);
+        environment.use_daemon_dirs(services.rho_home, temp_dir)?;
     }
     // Only a session whose idle turns the daemon starts links and watches
     // pull requests, since news could wake no other: one that waits as

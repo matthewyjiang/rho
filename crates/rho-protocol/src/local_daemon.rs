@@ -13,6 +13,8 @@ use crate::{
     SocketPathTooLong,
 };
 
+const RUNTIME_ENV: &str = "RHO_DAEMON_RUNTIME_DIR";
+
 /// The daemon of one rho home, as a frontend reaches it.
 ///
 /// [`LocalDaemon::connect`] finds a daemon that runs and never starts one.
@@ -70,16 +72,19 @@ pub enum LocalDaemonError {
 
 impl LocalDaemon {
     /// The daemon of the rho home at `rho_home`, placed on Unix by this
-    /// process's `XDG_RUNTIME_DIR` as the `rho` CLI places it.
+    /// process's `RHO_DAEMON_RUNTIME_DIR` if set, otherwise `XDG_RUNTIME_DIR`,
+    /// as the `rho` CLI places it. An empty override selects the home.
     pub fn new(rho_home: impl Into<PathBuf>) -> Self {
         Self {
             rho_home: rho_home.into(),
-            xdg_runtime_dir: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+            xdg_runtime_dir: std::env::var_os(RUNTIME_ENV)
+                .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
+                .map(PathBuf::from),
         }
     }
 
-    /// Places the socket by `xdg_runtime_dir` instead of this process's
-    /// `XDG_RUNTIME_DIR`; `None` acts as if it were unset. A daemon this
+    /// Places the socket by `xdg_runtime_dir` instead of either environment
+    /// variable; `None` selects the home. A daemon this
     /// starts gets the same value, so it listens where this looks. Windows
     /// names the daemon's pipe without it.
     pub fn with_xdg_runtime_dir(mut self, xdg_runtime_dir: Option<PathBuf>) -> Self {
@@ -173,6 +178,8 @@ impl LocalDaemon {
             .args(["daemon", "start"])
             // Absolute, so a `rho` run in another directory finds this home.
             .env("RHO_HOME", absolute(&self.rho_home))
+            // Only the root chosen by this frontend may place the socket.
+            .env_remove(RUNTIME_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

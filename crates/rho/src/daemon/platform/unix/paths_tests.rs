@@ -11,9 +11,13 @@ use tempfile::TempDir;
 use super::DaemonPathError;
 use crate::daemon::paths::{real_home, DaemonPaths};
 
-fn resolve(rho_home: &Path, xdg_runtime_dir: Option<&str>) -> Result<DaemonPaths, DaemonPathError> {
+fn resolve(
+    rho_home: &Path,
+    xdg_runtime_dir: Option<&str>,
+    daemon: Option<&str>,
+) -> Result<DaemonPaths, DaemonPathError> {
     DaemonPaths::resolve(rho_home, |name| match name {
-        DaemonPaths::RUNTIME_ENV => None,
+        DaemonPaths::RUNTIME_ENV => daemon.map(OsString::from),
         "XDG_RUNTIME_DIR" => xdg_runtime_dir.map(OsString::from),
         other => panic!("unexpected env lookup {other}"),
     })
@@ -28,15 +32,21 @@ fn resolve(rho_home: &Path, xdg_runtime_dir: Option<&str>) -> Result<DaemonPaths
 #[test]
 fn the_socket_follows_xdg_runtime_dir_and_the_lock_stays_home() {
     let home = Path::new("/home/user/.rho");
-    for (xdg, runtime_root) in [
-        (Some("/run/user/1000"), Path::new("/run/user/1000/rho")),
-        (None, Path::new("/home/user/.rho")),
+    for (xdg, daemon, runtime_root) in [
+        (
+            Some("/run/user/1000"),
+            None,
+            Path::new("/run/user/1000/rho"),
+        ),
+        (None, None, home),
+        (Some("/client"), Some("/daemon"), Path::new("/daemon/rho")),
+        (Some("/client"), Some(""), home),
     ] {
-        let paths = resolve(home, xdg).unwrap();
+        let paths = resolve(home, xdg, daemon).unwrap();
         assert_eq!(
             paths.runtime_dir.parent(),
             Some(runtime_root),
-            "XDG_RUNTIME_DIR={xdg:?}"
+            "XDG_RUNTIME_DIR={xdg:?}, override={daemon:?}"
         );
         assert_eq!(paths.socket, paths.runtime_dir.join("daemon.sock"));
         assert_eq!(
@@ -45,7 +55,7 @@ fn the_socket_follows_xdg_runtime_dir_and_the_lock_stays_home() {
                 PathBuf::from("/home/user/.rho/daemon/daemon.lock"),
                 PathBuf::from("/home/user/.rho/daemon/daemon.json"),
             ),
-            "XDG_RUNTIME_DIR={xdg:?}"
+            "XDG_RUNTIME_DIR={xdg:?}, override={daemon:?}"
         );
     }
 }
@@ -73,7 +83,7 @@ fn prepare_runtime_dir_creates_private_dir_and_refuses_exposed_ones() {
         let root = TempDir::new().unwrap();
         let xdg = root.path().join("xdg");
         fs::create_dir(&xdg).unwrap();
-        let paths = resolve(root.path(), xdg.to_str()).unwrap();
+        let paths = resolve(root.path(), xdg.to_str(), /*daemon*/ None).unwrap();
         let dir = &paths.runtime_dir;
         fs::create_dir(dir.parent().unwrap()).unwrap();
         match setup {
