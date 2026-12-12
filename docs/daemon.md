@@ -228,6 +228,7 @@ Commands a session runs use the environment of the terminal or editor you prompt
 - A background process keeps the environment it started with.
 - If a prompt brings a different environment, Rho asks again about commands you allowed for the session.
 - Rho removes provider API keys, such as `OPENAI_API_KEY`, from the environment of commands, as in Rho 2.
+- When a command runs `rho`, it reaches the daemon serving the session. Rho sets `RHO_HOME` to that daemon's home and, on Unix, `RHO_DAEMON_RUNTIME_DIR` to its runtime directory (empty when it uses the home). Other programs keep the client's `XDG_RUNTIME_DIR`.
 - Each session's commands get a temp directory of their own as `TMPDIR` (`TMP` and `TEMP` on Windows), so sessions never overwrite each other's scratch files. It is `rho-<uid>/<16 hex digits from the session id>` in the daemon's temp directory (`/tmp` on macOS; `rho\...` on Windows), stays the same across turns, and is left for the OS to clear. Hooks, MCP servers, and Claude Code, Antigravity, and Devin subagents keep your own temp directory.
 - MCP servers and OpenAPI sources use the environment from when the session opened. Hooks use the environment of the prompt that runs them.
 - [Claude Code](/subagents/claude-cli), [Antigravity](/subagents/antigravity), and Devin subagents get the full environment, API keys included, since they sign in on their own.
@@ -241,7 +242,7 @@ When a client starts the daemon, the daemon keeps only a few variables from that
 
 | Kind | Variables |
 | --- | --- |
-| Paths and user | `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`, `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `RHO_HOME` |
+| Paths and user | `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR`, `XDG_RUNTIME_DIR`, `RHO_DAEMON_RUNTIME_DIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`, `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `RHO_HOME` |
 | Locale | `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` |
 | Network | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lowercase forms, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `RHO_SSRF_ALLOW_RANGES` |
 | Daemon settings | `RHO_LOG`, `RHO_CLAUDE_AGENT_CONCURRENCY`, `RHO_MODELS_PATH`, `RHO_PROTOCOL_COMPRESSION`, `RUST_BACKTRACE` |

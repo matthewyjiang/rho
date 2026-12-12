@@ -13,6 +13,7 @@ use crate::daemon::paths::{real_home, DaemonPaths};
 
 fn resolve(rho_home: &Path, xdg_runtime_dir: Option<&str>) -> Result<DaemonPaths, DaemonPathError> {
     DaemonPaths::resolve(rho_home, |name| match name {
+        DaemonPaths::RUNTIME_ENV => None,
         "XDG_RUNTIME_DIR" => xdg_runtime_dir.map(OsString::from),
         other => panic!("unexpected env lookup {other}"),
     })

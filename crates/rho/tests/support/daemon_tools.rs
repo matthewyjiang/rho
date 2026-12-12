@@ -455,7 +455,7 @@ async fn a_sessions_commands_reach_its_own_daemon() {
     let environment = client_environment_with_bin(&other, bin, &[]);
     let call = json!({
         "id": "nested", "name": "bash",
-        "arguments": {"command": "rho daemon status --json > status.json"},
+        "arguments": {"command": r#"printf '%s' "$XDG_RUNTIME_DIR" > runtime; rho daemon status --json > status.json"#},
     });
     sandbox
         .prompt_tool_call_with_environment(&client, &session, &call, environment)
@@ -465,6 +465,44 @@ async fn a_sessions_commands_reach_its_own_daemon() {
     let status: serde_json::Value =
         serde_json::from_slice(&std::fs::read(sandbox.workspace.join("status.json")).unwrap())
             .unwrap();
+    assert_eq!(
+        status["socket"],
+        json!(sandbox.isolated.daemon_socket().unwrap())
+    );
+    assert_eq!(
+        std::fs::read_to_string(sandbox.workspace.join("runtime")).unwrap(),
+        other.isolated.path().join("run").display().to_string()
+    );
+}
+
+// Covers: the process tool served to an external agent also reaches the
+// serving daemon, though that agent runs with its client's environment.
+// Owner: daemon session environment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_served_process_reaches_its_own_daemon() {
+    use super::acp_sessions::{fake_claude_playing, new_claude_session, prompt};
+
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let other = Sandbox::new();
+    let _other = other.start_daemon("fixed").await;
+    let environment = fake_claude_playing(&other, "session_daemon.json")
+        .into_iter()
+        .chain([(
+            "NESTED_RHO".to_owned(),
+            env!("CARGO_BIN_EXE_rho").to_owned(),
+        )])
+        .collect::<rho_protocol::ClientEnvironment>();
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    prompt(&client, &session, "Check the daemon.", &environment).await;
+    settled_job(&sandbox, &client, &session).await;
+    let bytes = sandbox
+        .poll_until("the served process's status file", async || {
+            std::fs::read(sandbox.workspace.join("status.json")).ok()
+        })
+        .await;
+    let status: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         status["socket"],
         json!(sandbox.isolated.daemon_socket().unwrap())

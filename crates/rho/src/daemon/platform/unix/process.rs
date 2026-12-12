@@ -31,6 +31,7 @@ pub(in crate::daemon) const MACHINE_VARIABLES: &[&str] = &[
     "DYLD_LIBRARY_PATH",
     // The socket's directory, which the client resolved its path from.
     "XDG_RUNTIME_DIR",
+    DaemonPaths::RUNTIME_ENV,
     // Model catalog caches.
     "XDG_CACHE_HOME",
     // The global ignore file of the `git` the write gate asks, and of

@@ -32,6 +32,7 @@ use rho_sdk::ProcessEnvironment;
 use crate::{
     client_variables::{self, ClientVariables},
     credential_store::{AppCredentialStore, ClientCredentialStore},
+    daemon::DaemonPaths,
     session_secrets::{EnvName, GiveRefused, SecretFilter, SecretTurn, SessionSecrets},
     session_temp_dir::SessionTempDir,
     workspace::ProjectTrusts,
@@ -238,7 +239,7 @@ impl CommandDirs {
         if cfg!(windows) {
             name.eq_ignore_ascii_case("RHO_HOME")
         } else {
-            matches!(name, "RHO_HOME" | "XDG_RUNTIME_DIR")
+            name == "RHO_HOME"
         }
     }
 
@@ -259,7 +260,7 @@ impl CommandDirs {
             .chain(
                 self.runtime_dir
                     .iter()
-                    .map(|dir| ("XDG_RUNTIME_DIR".to_owned(), dir.clone())),
+                    .map(|dir| (DaemonPaths::RUNTIME_ENV.to_owned(), dir.clone())),
             )
             .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
     }
@@ -327,7 +328,10 @@ impl SessionEnvironment {
             rho_home: crate::child_env::rho_home()
                 .and_then(|home| home.into_os_string().into_string().ok()),
             runtime_dir: if cfg!(unix) {
-                std::env::var("XDG_RUNTIME_DIR").ok()
+                DaemonPaths::runtime_root(|key| std::env::var_os(key))
+                    .unwrap_or_default()
+                    .into_string()
+                    .ok()
             } else {
                 None
             },

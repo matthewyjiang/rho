@@ -626,6 +626,7 @@ async fn open_runtime(
             // on it and take a slot back for a turn that lent it before each
             // answer to the agent (see `budget.rs`).
             let model_slot = Arc::new(ModelSlot::default());
+            environment.use_daemon_dirs(/*temp_dir*/ None);
             let tools = acp_tools::ToolsSetup {
                 config: config.clone(),
                 config_path: config_path.clone(),
