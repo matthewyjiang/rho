@@ -130,11 +130,8 @@ impl SessionRuntime {
         }
     }
 
-    pub(crate) fn begin_reasoning_turn(
-        &mut self,
-        scope: &mut PromptScope,
-        turn: Option<PersistentReasoningTurn>,
-    ) -> anyhow::Result<()> {
+    pub(crate) fn begin_reasoning_turn(&mut self, scope: &PromptScope) -> anyhow::Result<()> {
+        let turn = scope.reasoning.clone();
         // The prompt row is durable before the SDK appends the input. A
         // different cutoff changes that snapshot even at identical history.
         if turn.is_some() || !matches!(self.continuation, Continuation::Ordinary) {
@@ -144,7 +141,6 @@ impl SessionRuntime {
             Some(turn) => {
                 let identity = self.built.provider.identity();
                 anyhow::ensure!(supports_persistent_reasoning(&identity), "persistent reasoning is unavailable on the effective provider; send a new prompt");
-                scope.reasoning = Some(turn.clone());
                 Continuation::Persistent {
                     identity,
                     turn,

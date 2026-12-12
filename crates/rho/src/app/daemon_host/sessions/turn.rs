@@ -685,6 +685,7 @@ async fn run_turn(
     if scope.attached_tool_sources() {
         view.session.tool_sources_attached(runtime).await;
     }
+    scope.set_reasoning_turn(reasoning);
     if let Some(key) = user_key {
         scope.key_user_message(key);
     }
@@ -760,7 +761,7 @@ async fn run_turn(
     if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
         return Ok(Ran::Cancelled);
     }
-    runtime.begin_reasoning_turn(&mut scope, reasoning)?;
+    runtime.begin_reasoning_turn(&scope)?;
     let turn = Turn {
         model: context.send().before(turn.model),
         ..turn

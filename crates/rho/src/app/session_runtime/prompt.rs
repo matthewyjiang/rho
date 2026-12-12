@@ -39,6 +39,13 @@ pub(crate) struct PromptScope {
 }
 
 impl PromptScope {
+    pub(crate) fn set_reasoning_turn(
+        &mut self,
+        turn: Option<rho_sdk::provider::PersistentReasoningTurn>,
+    ) {
+        self.reasoning = turn;
+    }
+
     /// Opens the next prompt on `handle`'s gate.
     pub(super) fn begin(handle: &SessionHandle) -> Self {
         let (cancellation, generation) = handle.gate().begin();

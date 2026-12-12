@@ -145,9 +145,8 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
     let mut prompt = runtime.begin_prompt(&config).await.unwrap();
     let budget = PersistentReasoningTurn::start();
     let initial = budget.deadline().cutoff();
-    runtime
-        .begin_reasoning_turn(&mut prompt, Some(budget))
-        .unwrap();
+    prompt.set_reasoning_turn(Some(budget));
+    runtime.begin_reasoning_turn(&prompt).unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
