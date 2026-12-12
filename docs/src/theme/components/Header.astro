@@ -149,9 +149,20 @@ const shouldRenderSearch =
   }
   .tb__cta {
     margin-inline-start: 1.25rem;
+    justify-content: center;
+    width: 6rem;
+    padding-inline: 0;
     font-weight: 500;
   }
 
+  @media (min-width: 50rem) and (max-width: 65rem) {
+    .tb {
+      column-gap: 0.75rem;
+    }
+    .tb__nav {
+      gap: 0.75rem;
+    }
+  }
   @media (max-width: 49.99rem) {
     .tb {
       grid-template-columns: 1fr auto;
@@ -178,7 +189,14 @@ const shouldRenderSearch =
   }
   @media (max-width: 21rem) {
     .tb__cta {
-      padding-inline: 0.375rem;
+      width: 5rem;
+    }
+  }
+  /* Reserve the same scrollbar space whether or not the site's tabs overflow. */
+  @media (max-width: 30rem) {
+    .tb__nav {
+      overflow-x: scroll;
+      scrollbar-width: thin;
     }
   }
   @media (max-width: 28rem) {
