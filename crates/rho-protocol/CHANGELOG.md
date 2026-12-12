@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.22.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.21.0...rho-protocol-v1.22.0) (2026-12-12)
+
+
+### Features
+
+* **protocol:** stream attachment batches to a session ([#2534](https://github.com/matthewyjiang/rho/issues/2534)) ([5980282](https://github.com/matthewyjiang/rho/commit/5980282e4eebfdaa540235e07b602cae2a4cc213))
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+
 ## [1.21.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.20.0...rho-protocol-v1.21.0) (2026-12-12)
 
 

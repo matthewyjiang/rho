@@ -1,5 +1,32 @@
 # Changelog
 
+## [3.22.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.21.0...rho-coding-agent-v3.22.0) (2026-12-12)
+
+
+### Features
+
+* **login:** set up CLIProxyAPI from first launch or login ([#2541](https://github.com/matthewyjiang/rho/issues/2541)) ([42b1ab7](https://github.com/matthewyjiang/rho/commit/42b1ab7829967fd3f1b18d86119eb520c9764145))
+* **providers:** add an opt-in CLIProxyAPI profile ([#2539](https://github.com/matthewyjiang/rho/issues/2539)) ([9aa592b](https://github.com/matthewyjiang/rho/commit/9aa592beb8bc5786ca8d604c40b81f5565646216))
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **cli:** show the port to forward for loopback logins over SSH ([#2532](https://github.com/matthewyjiang/rho/issues/2532)) ([fe28c78](https://github.com/matthewyjiang/rho/commit/fe28c787c8c279c503908095a69e88517b2e0d57))
+* **cli:** start detached turns before printing the worktree hint ([#2538](https://github.com/matthewyjiang/rho/issues/2538)) ([2d60515](https://github.com/matthewyjiang/rho/commit/2d605155a328eb20b65abbbac8cecbd2bc8778b2)), closes [#2447](https://github.com/matthewyjiang/rho/issues/2447)
+* **daemon:** honor agent model and reasoning overrides in started sessions ([#2527](https://github.com/matthewyjiang/rho/issues/2527)) ([ca6cdc6](https://github.com/matthewyjiang/rho/commit/ca6cdc6136d0e237928dad666ddcb0eba8101666))
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+* **daemon:** preserve lead folders when discarding unsaved sessions ([#2533](https://github.com/matthewyjiang/rho/issues/2533)) ([c02cf51](https://github.com/matthewyjiang/rho/commit/c02cf51f39224b49ed67d5c87f3f0b5514aa1746))
+* **daemon:** reject unsupported runtime modes before adding a worktree ([#2537](https://github.com/matthewyjiang/rho/issues/2537)) ([71fd590](https://github.com/matthewyjiang/rho/commit/71fd590b4c068d95f2fe673de9223d4db0d3c290)), closes [#2494](https://github.com/matthewyjiang/rho/issues/2494)
+* **tui:** let Esc cancel provider login before the first prompt ([#2535](https://github.com/matthewyjiang/rho/issues/2535)) ([30044e5](https://github.com/matthewyjiang/rho/commit/30044e52ab82f8dc8e1f49fafd7124b2f12e30f8))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.14.0 to 3.15.0
+
 ## [3.21.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.20.0...rho-coding-agent-v3.21.0) (2026-12-12)
 
 
