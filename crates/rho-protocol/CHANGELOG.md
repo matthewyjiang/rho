@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.21.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.20.0...rho-protocol-v1.21.0) (2026-12-12)
+
+
+### Features
+
+* **protocol:** show when Devin needs a sign-in in the runtime list ([#2513](https://github.com/matthewyjiang/rho/issues/2513)) ([84e172a](https://github.com/matthewyjiang/rho/commit/84e172aaba720e2e1cc20e62d086ad77326868d3))
+* **session:** offer persistent reasoning for long GPT-6.3 Astra turns ([#2519](https://github.com/matthewyjiang/rho/issues/2519)) ([3f2ee38](https://github.com/matthewyjiang/rho/commit/3f2ee389b68d822f50fd60ff6372bf34f770fdb3))
+
 ## [1.20.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.19.0...rho-protocol-v1.20.0) (2026-12-11)
 
 

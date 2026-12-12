@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.13.0...rho-providers-v3.14.0) (2026-12-12)
+
+
+### Features
+
+* **providers:** support persistent reasoning for up to 24 hours on GPT-6.3 Astra ([#2518](https://github.com/matthewyjiang/rho/issues/2518)) ([6096b5d](https://github.com/matthewyjiang/rho/commit/6096b5d1c9b6cf3d8ea755ce20832a3199185949))
+
 ## [3.13.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.12.0...rho-providers-v3.13.0) (2026-12-11)
 
 
