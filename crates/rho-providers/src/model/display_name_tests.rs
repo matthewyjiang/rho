@@ -299,13 +299,16 @@ fn cliproxyapi_display_names_follow_the_discovered_endpoint() {
             ..profile
         };
         other.install_with(std::iter::empty()).unwrap();
-        memoized(Answers::Names, name, model, |provider, id| {
+        let in_flight = memoized(Answers::Names, name, model, |provider, id| {
             profile.install_with(std::iter::empty()).unwrap();
             read_model_display_name(provider, id)
         });
-        other.install_with(std::iter::empty()).unwrap();
+        let scope =
+            CustomProviderThreadScope::enter(other.intern_with(std::iter::empty()).unwrap());
         let after_switch = model_display_name(name, model);
+        drop(scope);
         crate::provider::reset_custom_openai_compatible_providers_for_tests();
+        assert_eq!(in_flight.as_deref(), Some("Team model"));
         assert_eq!(after_switch, None);
     });
 }
