@@ -178,10 +178,14 @@ where
 
 fn publish(interned: &[String]) {
     let mut registry = lock_write();
-    registry.active = interned
+    let active: Vec<_> = interned
         .iter()
         .filter_map(|name| registry.interned.get(name.as_str()).copied())
         .collect();
+    if registry.active != active {
+        registry.active = active;
+        crate::model::forget_model_display_names();
+    }
 }
 
 /// Interns hosts without changing the process-wide active set.

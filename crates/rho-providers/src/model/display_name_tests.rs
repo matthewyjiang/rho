@@ -294,5 +294,18 @@ fn cliproxyapi_display_names_follow_the_discovered_endpoint() {
         );
         drop(scope);
         assert_eq!(model_display_name(name, model), None);
+        let other = CliProxyApi {
+            base_url: &"https://example.test/b".parse().unwrap(),
+            ..profile
+        };
+        other.install_with(std::iter::empty()).unwrap();
+        memoized(Answers::Names, name, model, |provider, id| {
+            profile.install_with(std::iter::empty()).unwrap();
+            read_model_display_name(provider, id)
+        });
+        other.install_with(std::iter::empty()).unwrap();
+        let after_switch = model_display_name(name, model);
+        crate::provider::reset_custom_openai_compatible_providers_for_tests();
+        assert_eq!(after_switch, None);
     });
 }
