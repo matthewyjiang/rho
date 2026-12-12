@@ -9,15 +9,8 @@ name: macOS
 # - Clippy runs on every pull request that changes code, and on every push
 #   and dispatch. It lints the macOS-only code Linux's Clippy never compiles,
 #   in 4-7 min with main's cache.
-# - The workspace tests run on pushes and on demand: one build job, then one
-#   test job running the whole archive. The test build takes 22-37 min on
-#   main's 3-core, 7.5 GB runners, too much to spend on every pull request.
-# A normal run holds 2 macOS jobs at once: Clippy beside the build, then
-# the test job. One test job, not shards: on #2396's first main run (run
-# 48049983999) the 2 shards ran 3.9 and 4.4 min but waited 9.8 and 19.2 min
-# for runners at the cap, and the second started 5 min after the first had
-# finished. Their test steps took 7.5 min in all; one job needs one free
-# runner for that, not two.
+# - Pushes and dispatches build and run the whole suite on one runner.
+#   With one shard, archiving only adds a second wait for a macOS slot.
 #
 # Run it on a branch on demand: `gh workflow run macos.yml --ref <branch>`.
 on:
@@ -70,8 +63,30 @@ jobs:
   tests:
     name: macOS workspace
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      os: macos-latest
-      shards: '[1]'
-      all-targets: true
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-tests-macos-latest
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Run workspace tests
+        env:
+          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
+        run: >-
+          cargo nextest run --workspace --all-targets --locked --build-jobs 8
+          --profile ci-unix --test-threads 6 --no-fail-fast
+      - name: Upload native PTY failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-pty-macos-latest-1-artifacts
+          path: ${{ runner.temp }}/rho-pty-native-artifacts/
+          if-no-files-found: ignore

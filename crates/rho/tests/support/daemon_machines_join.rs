@@ -81,9 +81,9 @@ fn code_pairing(pairing: &str) -> CodePairing {
     }
 }
 
-/// `text` with each time of day as `HH:MM`, which is the clock's.
+/// Expiry times include the month and day when pairing crosses midnight.
 fn timeless(text: &str) -> String {
-    regex::Regex::new(r"\d\d:\d\d")
+    regex::Regex::new(r"(?:[A-Z][a-z]{2} \d{1,2}, )?\d\d:\d\d")
         .unwrap()
         .replace_all(text, "HH:MM")
         .into_owned()
