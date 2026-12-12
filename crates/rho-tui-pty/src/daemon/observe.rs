@@ -10,6 +10,7 @@ use std::{
 };
 
 pub(super) struct Trace {
+    profile: Option<std::fs::File>,
     start: Instant,
     queue: io::Result<OwnedFd>,
     exit: Option<Duration>,
@@ -19,6 +20,7 @@ pub(super) struct Trace {
 impl Trace {
     pub(super) fn new(pid: u32) -> Self {
         let mut trace = Self {
+            profile: None,
             start: Instant::now(),
             queue: subscribe(pid),
             exit: None,
@@ -26,6 +28,19 @@ impl Trace {
         };
         trace.sample(pid, "before signal");
         trace
+    }
+
+    pub(super) fn arm(&mut self, home: &crate::env::IsolatedHome) {
+        if std::thread::current().name()
+            == Some("mcp::answer::an_mcp_host_answers_a_persons_sessions_question")
+        {
+            self.profile = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(home.path().join("mcp-shutdown-profile"))
+                .ok();
+        }
     }
 
     pub(super) fn sample(&mut self, pid: u32, phase: &str) {
@@ -41,6 +56,18 @@ impl Trace {
     }
 
     pub(super) fn report(&self) {
+        if let Some(file) = &self.profile {
+            use std::io::Read;
+            let mut reader = file;
+            let mut text = String::new();
+            let _ = reader.read_to_string(&mut text);
+            for line in text.lines().filter(|line| {
+                line.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" _.$:=-".contains(&b))
+            }) {
+                eprintln!("profile {line}");
+            }
+        }
         eprintln!(
             "test_pid={} elapsed={:?} subscription_error={:?} first_NOTE_EXIT={:?} samples={:?}",
             std::process::id(),

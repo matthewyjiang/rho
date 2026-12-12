@@ -12,7 +12,16 @@ async fn main() -> ExitCode {
         .expect("provider version must be configured before provider initialization");
     rho_providers::ensure_rustls_ring_provider();
 
-    match run(Cli::parse()).await {
+    let result = run(Cli::parse()).await;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+    if let Some(owner) = std::env::var_os("RHO_TEST_OWNER_LOCK") {
+        use std::io::Write;
+        let profile = std::path::PathBuf::from(owner).with_file_name("mcp-shutdown-profile");
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(profile) {
+            let _ = writeln!(file, "pid={} async-run-returned", std::process::id());
+        }
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let exit_code = error

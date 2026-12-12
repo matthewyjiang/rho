@@ -10,6 +10,10 @@
 
 use crate::cli::{Cli, Command, DaemonCommand};
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[path = "shutdown_profile.rs"]
+mod shutdown_profile;
+
 use {
     super::{
         config_repository::ConfigRepository,
@@ -43,7 +47,10 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             exec_handoff,
         } => {
             let unload_idle_after = unload_idle_after.unwrap_or(UNLOAD_IDLE_AFTER);
-            run_foreground(&paths, unload_idle_after, exec_handoff.as_deref()).await
+            let outcome = run_foreground(&paths, unload_idle_after, exec_handoff.as_deref()).await;
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+            shutdown_profile::note("foreground-returned");
+            outcome
         }
         DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
@@ -456,6 +463,8 @@ async fn run_foreground(
     // stop` keeps waiting, until the turns are saved and recorded.
     // Also waits for a session the idle unload is tearing down.
     let drained = host.stop_sessions(stop_requested).await;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+    shutdown_profile::begin();
     unloads.abort();
     links.stop();
     kept_up.abort();
@@ -478,7 +487,14 @@ async fn run_foreground(
         }
         // A turn stuck past the drain budget holds processes only exiting
         // ends, as a stop does; the next client starts a new daemon.
-        (served, ..) => Ok(served.release()?),
+        (served, ..) => {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+            shutdown_profile::note("releasing-lock");
+            let result = served.release();
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+            shutdown_profile::note("lock-released");
+            Ok(result?)
+        }
     }
 }
 

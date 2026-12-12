@@ -123,7 +123,9 @@ pub(crate) fn stop(home: &IsolatedHome) {
         last_recorded = Some(pid);
         #[cfg(target_os = "macos")]
         {
-            trace = Some(observe::Trace::new(pid));
+            let mut observation = observe::Trace::new(pid);
+            observation.arm(home);
+            trace = Some(observation);
         }
         // Refused while the lock is held, the record is one a killed daemon
         // left, which the daemon holding the lock replaces once it binds:
