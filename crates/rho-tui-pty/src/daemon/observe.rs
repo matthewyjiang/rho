@@ -69,6 +69,23 @@ impl Trace {
             }
         }
         if self.profile.is_some() {
+            for sample in &self.samples {
+                let Some((at, _)) = sample.split_once(' ') else {
+                    continue;
+                };
+                let counters: Vec<_> = sample
+                    .split_ascii_whitespace()
+                    .filter(|part| {
+                        part.split_once('=').is_some_and(|(name, value)| {
+                            matches!(name, "threads" | "running" | "user" | "system" | "switches")
+                                && value.parse::<u64>().is_ok()
+                        })
+                    })
+                    .collect();
+                if !counters.is_empty() {
+                    eprintln!("MCP_DIAG cpu {at} {}", counters.join(" "));
+                }
+            }
             eprintln!(
                 "MCP_DIAG observer elapsed={:?} registered={} first_exit={:?}",
                 self.start.elapsed(),
