@@ -167,7 +167,6 @@ impl OptionRequests {
 
     fn observed_switch(&mut self, previous: Option<&ModelRef>, current: &ModelRef) -> bool {
         if previous.is_none_or(|model| model == current) {
-            self.confirmed.clear();
             return false;
         }
         self.ready = None;

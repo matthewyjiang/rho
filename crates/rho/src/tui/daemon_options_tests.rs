@@ -393,6 +393,7 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
     enum Step {
         AskAgain,
         AskOther,
+        PermissionUpdate,
         Applied,
         Refused,
         Target,
@@ -448,6 +449,7 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
         (&[AskAgain, Target, Applied, Applied], Some(3)),
         (&[AskAgain, Target, Refused, Refused], None),
         (&[Applied, Target], Some(1)),
+        (&[Applied, PermissionUpdate, Target], Some(2)),
         (&[Refused, Other], None),
         (&[Refused, Target], None),
         (&[Target, Refused], None),
@@ -474,6 +476,11 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
                             auth: None,
                             setup: false,
                         })
+                }
+                PermissionUpdate => {
+                    let mut options = options_on("openai", "api-key");
+                    options.permission_mode.current = rho_protocol::PermissionMode::Plan;
+                    app.show_daemon_options(options);
                 }
                 Applied => app.finish_daemon_option_request(/*refused*/ false),
                 Refused => app.finish_daemon_option_request(/*refused*/ true),
