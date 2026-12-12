@@ -97,6 +97,16 @@ enum PromptSource {
 }
 
 impl App {
+    pub(super) fn is_proxy_profile(&self, provider: &str) -> bool {
+        provider == rho_providers::provider::CliProxyApi::NAME
+            && self
+                .info
+                .services
+                .config_repository
+                .load()
+                .is_ok_and(|config| config.providers.proxy().is_some())
+    }
+
     pub(super) async fn commit_proxy_login(
         &mut self,
         login: crate::app::endpoint_login::ProxyLogin,
@@ -663,13 +673,7 @@ impl App {
         // Keep the model and history, but replace that id even on a signed-in session.
         let changed_endpoint = !in_use
             && self.info.runtime.provider == target.provider
-            && target.provider == rho_providers::provider::CliProxyApi::NAME
-            && self
-                .info
-                .services
-                .config_repository
-                .load()
-                .is_ok_and(|config| config.providers.proxy().is_some());
+            && self.is_proxy_profile(&target.provider);
         let switched_to = if changed_endpoint {
             Some(Some(self.info.runtime.model.clone()))
         } else if in_use || self.setup_state().signed_in {

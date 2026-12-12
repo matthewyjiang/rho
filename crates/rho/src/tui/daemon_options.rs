@@ -119,8 +119,8 @@ impl App {
             || runtime.model != options.model.current.model;
         let updated_proxy_login = !model_changed
             && self.daemon_options.is_some()
-            && runtime.provider == rho_providers::provider::CliProxyApi::NAME
-            && runtime.auth != options.model.auth;
+            && runtime.auth != options.model.auth
+            && self.is_proxy_profile(&runtime.provider);
         if runtime.provider != options.model.current.provider || runtime.auth != options.model.auth
         {
             self.info.services.auth_unavailable = None;
