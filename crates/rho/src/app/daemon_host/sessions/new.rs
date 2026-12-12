@@ -17,10 +17,11 @@
 //! session records the session that started it, with that session's
 //! workspace, followed up to the first session that is no subagent's. Its
 //! choice is read before the session opens, for the runtime and model it
-//! opens on, and again just before it applies: from its feed while it is
+//! opens on, before adding a worktree for an external runtime to check
+//! the inherited mode, and again just before it applies: from its feed while it is
 //! loaded, as it is while its turn runs, else from its file, or its folder
 //! for a session an agent runs. A runtime the choice decided that changed
-//! between the two reads fails the `new` rather than run the session on one
+//! between the first and final reads fails the `new` rather than run the session on one
 //! nobody chose now. A choice that cannot be read or taken, or a recorded
 //! owner whose file cannot be read, fails the `new` rather than open the
 //! session on the config's, which may be looser.
