@@ -45,6 +45,10 @@ fn every_session_change_round_trips_through_its_wire_form() {
             json!({"kind": "reasoning", "level": "xhigh"}),
         ),
         (
+            SessionChange::PersistentReasoning { enabled: true },
+            json!({"kind": "persistent_reasoning", "enabled": true}),
+        ),
+        (
             SessionChange::FastMode { enabled: true },
             json!({"kind": "fast_mode", "enabled": true}),
         ),

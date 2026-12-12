@@ -98,6 +98,11 @@ pub enum SessionChange {
     /// Turn fast mode on or off. Turning it on needs a model that has it
     /// ([`SessionOptions::fast_mode`] present); off always applies.
     FastMode { enabled: bool },
+    /// Request up to 24 hours of reasoning per user turn on this loaded
+    /// session only. Send only when [`super::SessionEvent::PersistentReasoning`]
+    /// advertises support, or require configure success before submitting a
+    /// draft to a new session. Does not change the ordinary reasoning level.
+    PersistentReasoning { enabled: bool },
     /// Gate later turns' tool calls with `mode`.
     PermissionMode { mode: PermissionMode },
     /// Open the sessions this session starts through session control (the

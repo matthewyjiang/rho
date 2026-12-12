@@ -271,6 +271,7 @@ impl SessionRuntime {
                 // session's.
                 settings: self.settings_record(),
                 started_sessions: self.started_sessions.clone(),
+                continuation: self.continuation.clone(),
             }
             .decorate(built.session.snapshot())
         });
@@ -285,6 +286,7 @@ impl SessionRuntime {
             return Err(error);
         }
         let old = std::mem::replace(&mut self.built, built);
+        self.provider_changed();
         old.teardown().await;
         self.permission = permission;
         self.auth = chosen.auth;

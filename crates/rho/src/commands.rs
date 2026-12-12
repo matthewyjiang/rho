@@ -44,6 +44,7 @@ pub enum CommandId {
     Mcp,
     Title,
     Fast,
+    Persistent,
     Workflow,
     Side,
     Spend,
@@ -185,6 +186,19 @@ const FAST_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
         completion: "/fast off",
         usage: "/fast off",
         description: "use standard response speed",
+    },
+];
+
+const PERSISTENT_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
+    CommandArgumentChoice {
+        completion: "/persistent on",
+        usage: "/persistent on",
+        description: "beta: up to 24h per turn, may cost more; Codex unverified",
+    },
+    CommandArgumentChoice {
+        completion: "/persistent off",
+        usage: "/persistent off",
+        description: "return to the selected reasoning effort",
     },
 ];
 
@@ -464,6 +478,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         usage: "/permissions [bypass|auto|allow_edits|plan|supervised]",
         description: "show or change the permission mode",
         argument_choices: PERMISSIONS_ARGUMENT_CHOICES,
+    },
+    CommandSpec {
+        id: CommandId::Persistent,
+        name: "persistent",
+        usage: "/persistent [on|off]",
+        description: "toggle persistent reasoning (beta, up to 24h per turn, may cost more)",
+        argument_choices: PERSISTENT_ARGUMENT_CHOICES,
     },
     CommandSpec {
         id: CommandId::RefreshModels,

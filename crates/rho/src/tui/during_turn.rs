@@ -380,6 +380,7 @@ impl App {
             | CommandId::New
             | CommandId::Init
             | CommandId::Fast
+            | CommandId::Persistent
             | CommandId::Compact
             | CommandId::Handoff
             | CommandId::Login

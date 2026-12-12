@@ -65,6 +65,7 @@ mod mode;
 mod open;
 mod origin_stamp;
 mod persist;
+mod persistent;
 mod prompt;
 mod prompt_gate;
 mod prompt_turn;
@@ -201,6 +202,8 @@ struct OpenedSession {
 /// One session's runtime: everything a host keeps for a session except how
 /// it talks to its client.
 pub(crate) struct SessionRuntime {
+    persistent_enabled: bool,
+    continuation: persistent::Continuation,
     built: BuiltSession,
     storage: SessionStorage,
     agent: BoundAgent,
@@ -269,6 +272,8 @@ impl SessionRuntime {
         built.tools.bind_recall(storage.file());
         let settings = SettingsPolicy::of(storage.file());
         Self {
+            persistent_enabled: false,
+            continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
             storage,
             agent,

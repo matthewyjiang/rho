@@ -188,7 +188,15 @@ impl FeedState {
             .clone()
             .map(|options| wire::SessionEvent::RuntimeOptions { options });
         let usage = self.saved_usage.map(usage_event);
-        let state = 2 + usize::from(engine.is_some()) + usize::from(runtime_options.is_some());
+        let persistent =
+            self.persistent_reasoning
+                .map(|enabled| wire::SessionEvent::PersistentReasoning {
+                    enabled: Some(enabled),
+                });
+        let state = 2
+            + usize::from(persistent.is_some())
+            + usize::from(engine.is_some())
+            + usize::from(runtime_options.is_some());
         // The boundary at the transcript's end goes on the event after it.
         let stamps = shifted(&self.transcript, from..self.transcript.len() + 1, state);
         let numbered = state
@@ -202,6 +210,7 @@ impl FeedState {
             .into_iter()
             .chain(engine)
             .chain(runtime_options)
+            .chain(persistent)
             .map(FeedEvent::from)
             .chain(self.transcript.events_from(from))
             .chain(evicted.map(FeedEvent::from))

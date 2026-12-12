@@ -144,9 +144,15 @@ impl SessionRuntime {
             }
             SessionSecretAsks::Unavailable => None,
         };
+        let persistent = self.install_reasoning_turn()?;
         let result = self
             .run_delegated(prompt, start.into(), io, process_config)
             .await;
+        if persistent {
+            self.built
+                .session
+                .replace_provider(self.built.provider.clone())?;
+        }
         self.note_credential_failure(&result);
         if result.is_err() {
             self.ask_for_title_again();

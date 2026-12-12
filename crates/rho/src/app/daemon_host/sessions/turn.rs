@@ -147,11 +147,14 @@ pub(super) enum Ran {
     Cancelled,
 }
 
+use rho_sdk::provider::PersistentReasoningTurn;
+
 enum TurnInput {
     Prompt {
         input: Prompt,
         author: wire::PromptAuthor,
         sender: marks::Sender,
+        admitted: PersistentReasoningTurn,
         /// Who wrote the prompt, when the person did not.
         written_by: Option<wire::MessageOrigin>,
         /// The key the prompt's user message is saved under, if any (see
@@ -216,6 +219,7 @@ impl TurnTask {
     ) {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
+            admitted: PersistentReasoningTurn::start(),
             input,
             author,
             sender,
@@ -340,8 +344,16 @@ impl TurnTask {
                         marks::TurnOrigin::daemon(&session, runtime, prompted_at)
                     }
                 });
+                let fresh = match &input {
+                    TurnInput::Prompt { admitted, .. } => Some(admitted.clone()),
+                    TurnInput::Daemon(_) => None,
+                };
+                let reasoning = runtime.reasoning_turn(fresh);
+                let blocked = reasoning.is_err();
                 let (ended, timed_out) = {
+                    let deadline = reasoning.as_ref().ok().cloned().flatten();
                     let turn = async {
+                        let reasoning = reasoning?;
                         let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
                         else {
                             return Ok(Ran::Cancelled);
@@ -357,9 +369,10 @@ impl TurnTask {
                                     author,
                                     user_key,
                                     written_by,
-                                    sender: _,
+                                    ..
                                 } => {
                                     let prompt = PromptTurn {
+                                        reasoning,
                                         input,
                                         author,
                                         written_by,
@@ -376,8 +389,12 @@ impl TurnTask {
                         slot.run_budgeted(&session, Lending::WhileWaiting, turn)
                             .await
                     };
-                    within_limit(&session, limit, &cancel, turn).await
+                    let guarded = within_reasoning_deadline(&session, deadline.as_ref(), turn);
+                    within_limit(&session, limit, &cancel, guarded).await
                 };
+                if blocked {
+                    session.hold_wake();
+                }
                 // Before the end is recorded, so the state event that
                 // reports it follows the transcript's cut: a client reset
                 // from then on gets the saved turn, then how it ended.
@@ -575,8 +592,35 @@ async fn report_title(
     }
 }
 
+/// Wake an out-of-provider wait too, draining the run through the normal
+/// cancellation path so paired tool results and the cutoff are saved.
+async fn within_reasoning_deadline(
+    session: &LoadedSession,
+    deadline: Option<&PersistentReasoningTurn>,
+    turn: impl Future<Output = anyhow::Result<Ran>>,
+) -> anyhow::Result<Ran> {
+    let Some(deadline) = deadline else {
+        return turn.await;
+    };
+    tokio::pin!(turn);
+    let ended = tokio::select! {
+        biased;
+        () = deadline.expired() => {
+            session.cancel_turn();
+            turn.await
+        }
+        ended = &mut turn => ended,
+    };
+    if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
+        anyhow::bail!("persistent reasoning deadline reached; send a new prompt to continue");
+    }
+    ended
+}
+
 /// A client's prompt, as its turn runs it.
 struct PromptTurn {
+    reasoning: Option<PersistentReasoningTurn>,
     input: Prompt,
     author: wire::PromptAuthor,
     /// Who wrote it, when the person did not.
@@ -597,6 +641,7 @@ async fn run_turn(
     runtime: &mut SessionRuntime,
     view: &mut DaemonView,
     PromptTurn {
+        reasoning,
         input: prompt,
         author,
         written_by,
@@ -700,6 +745,7 @@ async fn run_turn(
         model: context.send().before(turn.model),
         ..turn
     };
+    runtime.begin_reasoning_turn(reasoning)?;
     // The command stays the shown message; the model gets its expansion.
     view.session
         .live()

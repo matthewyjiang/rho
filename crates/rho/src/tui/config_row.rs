@@ -22,6 +22,8 @@ pub(super) enum ConfigRow {
     SessionReasoning,
     /// Flips the session's fast mode.
     SessionFastMode,
+    /// Flips the live session’s persistent reasoning opt-in.
+    SessionPersistentReasoning,
     /// Opens the session's permission-mode page.
     SessionPermissionMode,
     /// Sets the session's permission mode.

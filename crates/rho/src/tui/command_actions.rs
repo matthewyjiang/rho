@@ -139,6 +139,7 @@ impl App {
             CommandId::Model
             | CommandId::Permissions
             | CommandId::Fast
+            | CommandId::Persistent
             | CommandId::Advisor
             | CommandId::Codemode
             | CommandId::Init

@@ -185,6 +185,7 @@ pub(super) enum DaemonView {
     },
     Title(String),
     Options(Box<rho_protocol::SessionOptions>),
+    PersistentReasoning(Option<bool>),
     /// On-demand inventory response; ignored if the person closed the picker.
     McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
     /// What `/mcp reload` did, with the inventory afterwards.
@@ -218,7 +219,9 @@ pub(super) enum DaemonView {
     /// The models the settings' model pages offer changed.
     ModelsChanged(Box<rho_protocol::ModelList>),
     /// One background configure request finished, successfully or otherwise.
-    ConfigureFinished,
+    ConfigureFinished {
+        refused: bool,
+    },
     /// The daemon refused this TUI's rewind of the checkpoint because the
     /// conversation moved on since its preview: it previews again.
     RewindMoved(rho_protocol::TreeNodeId),
@@ -655,6 +658,9 @@ impl DaemonEvents {
                 .timeout_started(id, deadline_ms)
                 .into_iter()
                 .collect(),
+            SessionEvent::PersistentReasoning { enabled } => {
+                vec![DaemonView::PersistentReasoning(enabled)]
+            }
             SessionEvent::OptionsChanged { options } => {
                 vec![DaemonView::Options(options)]
             }

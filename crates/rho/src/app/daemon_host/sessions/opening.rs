@@ -91,6 +91,7 @@ pub(super) fn opening_feed(
         options::daemon_options(runtime, config, auths, menu),
         runtime.agent_id().to_string(),
     );
+    feed.seed_persistent_reasoning(runtime.persistent_reasoning());
     feed.seed_started_session_defaults(options::started_session_defaults(
         runtime.started_session_defaults(),
     ));

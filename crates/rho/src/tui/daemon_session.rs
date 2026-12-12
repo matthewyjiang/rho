@@ -743,7 +743,7 @@ impl DaemonSession {
     /// would not carry the attachment, so what is sent on it would run
     /// unseen: a turn, or a steer the TUI then also keeps as a
     /// follow-up once it reads the connection's loss.
-    async fn attached_link(&self) -> anyhow::Result<Arc<Link>> {
+    fn live_link(&self) -> anyhow::Result<Arc<Link>> {
         match &*self.target.borrow() {
             Target::Attached { link, .. } if link.is_alive() => Ok(Arc::clone(link)),
             Target::Unopened => anyhow::bail!(NOT_OPENED),
@@ -760,7 +760,7 @@ impl DaemonSession {
         if matches!(*self.target.borrow(), Target::Unopened) {
             return Ok(self.daemon.link().await?);
         }
-        self.attached_link().await
+        self.live_link()
     }
 
     /// Starts a turn of `content` in the opened session. Once this returns, the views of what the daemon
@@ -771,23 +771,37 @@ impl DaemonSession {
         &mut self,
         content: Vec<ContentBlock>,
         author: rho_protocol::PromptAuthor,
+        persistent: super::persistent_command::PromptMode,
     ) -> anyhow::Result<()> {
         // The app opens a new session first (`open_daemon_draft`), so a
         // failure reads as the open's own.
         if self.is_draft() {
             anyhow::bail!(NOT_OPENED);
         }
+        let pinned = if persistent.requires_confirmation() {
+            let link = self.live_link()?;
+            let fence = self
+                .requests
+                .as_ref()
+                .expect("attached session has requests")
+                .fence()?;
+            self.await_answer(fence).await?;
+            Some(link)
+        } else {
+            None
+        };
         // A restart the TUI has not caught up with yet: attach again
         // first, so the prompt reaches the restarted daemon.
         let mut views = self.take_views();
         views.extend(self.finish_reattach().await.unwrap_or_default());
         self.pending.extend(views);
-        self.attached_link().await?;
+        persistent.check(&self.pending)?;
+        self.live_link()?;
         let answer = self
             .requests
             .as_ref()
             .expect("attached session has requests")
-            .prompt(content, author)?;
+            .prompt(content, author, pinned)?;
         // The requests queue sends it under one idempotency key, again
         // on the restarted daemon when this one refused it as stopping,
         // which may be after its turn already saved the prompt: the

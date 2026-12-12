@@ -374,6 +374,7 @@ impl SessionRuntime {
             auth: self.auth.clone(),
             settings: self.settings_record(),
             started_sessions: self.started_sessions.clone(),
+            continuation: self.continuation.clone(),
         }
     }
 
@@ -409,6 +410,7 @@ pub(super) struct DurableState {
     /// What the sessions it starts open with, kept whether or not it keeps
     /// its settings.
     pub(super) started_sessions: StartedSessions,
+    pub(super) continuation: super::persistent::Continuation,
 }
 
 impl DurableState {
@@ -423,7 +425,9 @@ impl DurableState {
             auth,
             settings,
             started_sessions,
+            continuation,
         } = self;
+        let snapshot = continuation.decorate(snapshot);
         let snapshot = todo.decorate(prompt.decorate(snapshot));
         let snapshot = super::host_prompt::decorate(host_prompt.as_ref(), snapshot);
         started_sessions.decorate(settings.decorate(super::agent::decorate_model_override(

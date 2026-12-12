@@ -23,9 +23,10 @@ pub(super) enum CommandPaletteKeyOutcome {
 
 impl App {
     /// What decides which commands and arguments are on offer. The session
-    /// says itself whether its model has a fast mode.
+    /// advertises its own model capabilities.
     pub(super) fn command_context(&self) -> commands::CommandContext {
         commands::CommandContext {
+            persistent_reasoning_supported: self.persistent_reasoning.is_some(),
             fast_mode_supported: self
                 .daemon_options
                 .as_ref()

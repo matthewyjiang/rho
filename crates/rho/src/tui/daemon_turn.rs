@@ -210,10 +210,11 @@ impl App {
     ) -> anyhow::Result<()> {
         // The person moved on from a report still on its way.
         self.awaited_daemon_report = None;
+        let mode = self.prompt_mode();
         self.info
             .session
             .daemon
-            .prompt(daemon_prompt::prompt_content(turn, media), author)
+            .prompt(daemon_prompt::prompt_content(turn, media), author, mode)
             .await
     }
 

@@ -66,7 +66,8 @@ mod jobs_follow;
 mod reads;
 
 enum Request {
-    Configure(SessionChange, Asked),
+    Configure(SessionChange, Asked, Option<Arc<Link>>),
+    Fence(oneshot::Sender<anyhow::Result<()>>),
     /// `rho/session/rewind` of `checkpoint`, held to `tip`.
     Rewind {
         checkpoint: TreeNodeId,
@@ -81,6 +82,7 @@ enum Request {
     Prompt {
         content: Vec<ContentBlock>,
         author: PromptAuthor,
+        pinned: Option<Arc<Link>>,
         result: oneshot::Sender<anyhow::Result<()>>,
     },
 }
@@ -185,6 +187,28 @@ where
             _ => return Some((link, answer)),
         }
     }
+}
+
+/// Persistent reasoning belongs to the current live session. Neither an
+/// opt-in nor a prompt relying on it may travel to a restarted daemon.
+async fn send_request<T, F, Fut>(
+    target: &mut watch::Receiver<Target>,
+    pinned: Option<Arc<Link>>,
+    mut send: F,
+) -> Option<(Arc<Link>, Result<T, ClientError>)>
+where
+    F: FnMut(Arc<Link>, SessionId) -> Fut,
+    Fut: Future<Output = Result<T, ClientError>>,
+{
+    let Some(pinned) = pinned else {
+        return on_attachment(target, send).await;
+    };
+    let (link, session) = attached(target).await?;
+    if !Arc::ptr_eq(&link, &pinned) {
+        return None;
+    }
+    let answer = send(Arc::clone(&link), session).await;
+    Some((link, answer))
 }
 
 /// What the TUI shows of a rewind of `checkpoint` the daemon answered
@@ -469,13 +493,16 @@ impl DaemonRequests {
         let task = tokio::spawn(async move {
             while let Some(request) = requests.recv().await {
                 match request {
-                    Request::Configure(change, asked) => {
+                    Request::Fence(done) => {
+                        let _ = done.send(Ok(()));
+                    }
+                    Request::Configure(change, asked, pinned) => {
                         let failure = change_failure(&change);
                         let saves_rows = matches!(
                             change,
                             SessionChange::Context { .. } | SessionChange::AddDirectory { .. }
                         );
-                        let answer = on_attachment(&mut target, |link, session| {
+                        let answer = send_request(&mut target, pinned, |link, session| {
                             let change = change.clone();
                             async move {
                                 link.request::<SessionConfigure>(&SessionConfigureParams {
@@ -503,7 +530,9 @@ impl DaemonRequests {
                                     .unwrap_or_else(PoisonError::into_inner)
                                     .choose(&change, made_on);
                             }
-                            let _ = views.send(DaemonView::ConfigureFinished);
+                            let _ = views.send(DaemonView::ConfigureFinished {
+                                refused: error.is_some(),
+                            });
                         }
                         if let Some(error) = error {
                             let _ = views.send(DaemonView::Error(format!("{failure}: {error}")));
@@ -562,10 +591,11 @@ impl DaemonRequests {
                     Request::Prompt {
                         content,
                         author,
+                        pinned,
                         result,
                     } => {
                         let key = IdempotencyKey::new(uuid::Uuid::new_v4().to_string());
-                        let answer = on_attachment(&mut target, |link, session| {
+                        let answer = send_request(&mut target, pinned, |link, session| {
                             let params = SessionPromptParams {
                                 session,
                                 content: content.clone(),
@@ -680,9 +710,10 @@ impl DaemonRequests {
         &self,
         change: SessionChange,
         made_on: Option<Arc<Config>>,
+        pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(change, Asked::ByApp { made_on }))
+            .send(Request::Configure(change, Asked::ByApp { made_on }, pinned))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -710,8 +741,22 @@ impl DaemonRequests {
     /// still shows as an error; nothing reports that it finished.
     pub(super) fn carry(&self, change: SessionChange) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(change, Asked::AtLaunch))
+            .send(Request::Configure(
+                change,
+                Asked::AtLaunch,
+                /*pinned*/ None,
+            ))
             .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Let a prompt check the effects of changes ahead of it. Each
+    /// configure fences its notifications before the queue moves on.
+    pub(super) fn fence(&self) -> anyhow::Result<oneshot::Receiver<anyhow::Result<()>>> {
+        let (done, answer) = oneshot::channel();
+        self.sender
+            .send(Request::Fence(done))
+            .map_err(|_| anyhow::anyhow!(LOST))?;
+        Ok(answer)
     }
 
     /// Queues a prompt; its answer arrives on the receiver. Whoever waits
@@ -721,12 +766,14 @@ impl DaemonRequests {
         &self,
         content: Vec<ContentBlock>,
         author: PromptAuthor,
+        pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<()>>> {
         let (result, response) = oneshot::channel();
         self.sender
             .send(Request::Prompt {
                 content,
                 author,
+                pinned,
                 result,
             })
             .map_err(|_| anyhow::anyhow!(LOST))?;

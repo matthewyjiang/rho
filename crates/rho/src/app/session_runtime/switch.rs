@@ -245,6 +245,7 @@ impl SessionRuntime {
         })?;
         self.build.host.cache_warming.bind(provider.as_ref());
         self.built.provider = provider;
+        self.provider_changed();
         self.credentials.mark_read(read);
         if let Some(prompt) = prepared_prompt {
             self.built.prompt.adopt(

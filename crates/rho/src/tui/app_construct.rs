@@ -108,6 +108,7 @@ impl App {
             pending_sessions_task: None,
             jobs_view_attach: None,
             daemon_options: None,
+            persistent_reasoning: None,
             daemon_option_requests: std::collections::VecDeque::new(),
             daemon_login_selected: None,
             launch_switch: None,

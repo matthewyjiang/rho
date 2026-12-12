@@ -226,6 +226,7 @@ impl App {
                     cost_usd_micros,
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
+                DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
@@ -255,7 +256,17 @@ impl App {
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
-                DaemonView::ConfigureFinished => self.finish_daemon_option_request(),
+                DaemonView::ConfigureFinished { refused } => {
+                    if refused
+                        && matches!(
+                            self.daemon_option_requests.front(),
+                            Some(rho_protocol::SessionChange::PersistentReasoning { .. })
+                        )
+                    {
+                        self.stop_pending_prompts();
+                    }
+                    self.finish_daemon_option_request();
+                }
                 DaemonView::RewindMoved(checkpoint) => {
                     self.preview_rewind_again(checkpoint, Moved::Conversation);
                 }
@@ -397,6 +408,9 @@ impl App {
     /// keeps its chrome and clock, but its rows are gone: the replay's
     /// running state places its start again, as a first attach does.
     pub(super) fn clear_daemon_transcript(&mut self) {
+        // A reset starts unavailable: older daemons and unsupported models
+        // send no persistent reasoning event. A tail keeps the live choice.
+        self.show_persistent_reasoning(None);
         // Before the rows go: what the stream held is replayed with them.
         self.reset_streams();
         self.usage.live_stream.clear();

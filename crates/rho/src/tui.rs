@@ -176,6 +176,7 @@ mod paste_mode;
 mod path_links;
 mod pending_input;
 mod permission_mode;
+mod persistent_command;
 mod picker;
 mod picker_actions;
 mod pointer_actions;
@@ -638,6 +639,7 @@ struct App {
     /// The child a `/jobs` that just closed asked to attach.
     jobs_view_attach: Option<agent_rail::ChildTarget>,
     daemon_options: Option<rho_protocol::SessionOptions>,
+    persistent_reasoning: Option<bool>,
     daemon_option_requests: std::collections::VecDeque<rho_protocol::SessionChange>,
     /// The model `/login` asked the daemon session to switch to, whose
     /// status line already names it: the switch itself then says nothing

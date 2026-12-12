@@ -140,6 +140,8 @@ mod options;
 mod owner;
 mod peer_hops;
 mod peer_wake;
+#[cfg(test)]
+mod persistent_tests;
 mod processes;
 mod prompt_keys;
 mod pull_request_wake;

@@ -1,6 +1,6 @@
 //! Daemon-owned settings rendered through the existing TUI controls.
 //!
-//! Only attach and OptionsChanged update displayed state. No provider is
+//! Only attach and session events update displayed state. No provider is
 //! replaced here and no local config default is written on behalf of a session.
 
 use rho_protocol::{ModelRef, SessionChange, SessionOptions};
@@ -43,6 +43,7 @@ pub(super) fn setting_name(change: &SessionChange) -> &'static str {
         SessionChange::Model { .. } | SessionChange::ModelAfterCompaction { .. } => "model",
         SessionChange::Reasoning { .. } => "reasoning level",
         SessionChange::FastMode { .. } => "fast mode",
+        SessionChange::PersistentReasoning { .. } => "persistent reasoning",
         SessionChange::PermissionMode { .. } => "permission mode",
         SessionChange::Context { .. } => "session context",
         SessionChange::AgentCatalog => "agent catalog",
@@ -236,6 +237,10 @@ impl App {
                             }
                         }
                         SessionChange::Model { model, .. } => self.queued_switch_status(model),
+                        SessionChange::PersistentReasoning { enabled } => {
+                            let mode = if *enabled { "on" } else { "off" };
+                            format!("persistent reasoning {mode} queued for next turn")
+                        }
                         _ => QUEUED_CHANGE.to_owned(),
                     });
                 }
@@ -473,6 +478,7 @@ impl App {
                     }
                 }
             }
+            CommandId::Persistent => self.set_persistent_reasoning(invocation.args.trim()),
             CommandId::Fast => self.set_daemon_fast(invocation.args.trim()),
             CommandId::Advisor => {
                 self.execute_daemon_advisor_command(&invocation.args);

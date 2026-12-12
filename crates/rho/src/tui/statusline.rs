@@ -79,6 +79,7 @@ pub(super) struct StatusLineState {
     /// The model's display name, shown in place of its id when known.
     model_name: Option<String>,
     fast_mode_active: bool,
+    persistent_reasoning: bool,
     zen_mode: bool,
     reasoning: ReasoningLevel,
     reasoning_configurable: bool,
@@ -127,6 +128,7 @@ impl Default for StatusLineState {
             model: String::new(),
             model_name: None,
             fast_mode_active: false,
+            persistent_reasoning: false,
             zen_mode: false,
             reasoning: ReasoningLevel::default(),
             reasoning_configurable: true,
@@ -153,6 +155,7 @@ impl StatusLineState {
             model: info.model.clone(),
             model_name: None,
             fast_mode_active: info.fast_mode_active(),
+            persistent_reasoning: false,
             zen_mode: info.zen_mode,
             reasoning: info.reasoning,
             reasoning_configurable: reasoning_is_configurable(&info.provider, &info.model),
@@ -170,6 +173,7 @@ impl StatusLineState {
 /// Display controls supplied by the owner of the session's settings.
 pub(super) struct ModelControls {
     pub(super) fast_mode_active: bool,
+    pub(super) persistent_reasoning: bool,
     pub(super) reasoning_configurable: bool,
 }
 
@@ -238,7 +242,9 @@ impl StatusLine {
     ) {
         if self.model_changed(info, controls.fast_mode_active)
             || self.state.reasoning_configurable != controls.reasoning_configurable
+            || self.state.persistent_reasoning != controls.persistent_reasoning
         {
+            self.state.persistent_reasoning = controls.persistent_reasoning;
             self.set_model(
                 info,
                 controls.fast_mode_active,
@@ -422,6 +428,8 @@ const RANK_CONTEXT_URGENT: u8 = 65;
 /// Unsaved-session warning outranks model identity but never hides permission mode.
 const RANK_NOT_SAVED: u8 = RANK_CONTEXT_URGENT;
 const RANK_PERMISSION: u8 = 70;
+/// Unlike an ordinary effort label, a costly opt-in must stay visible.
+const RANK_PERSISTENT: u8 = RANK_PERMISSION - 1;
 /// Signed-out copy outranks permission so the row still names the fix.
 const RANK_SIGNED_OUT: u8 = 80;
 
@@ -693,7 +701,16 @@ fn bottom_fields(state: &StatusLineState) -> Vec<StatusField> {
         ));
     }
 
-    if state.reasoning_configurable {
+    if state.persistent_reasoning {
+        fields.push(field(
+            FieldKey::Reasoning,
+            Side::Right,
+            RANK_PERSISTENT,
+            5,
+            "persistent",
+            Theme::warning(),
+        ));
+    } else if state.reasoning_configurable {
         fields.push(field(
             FieldKey::Reasoning,
             Side::Right,

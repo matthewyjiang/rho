@@ -352,6 +352,7 @@ pub enum SessionCapability {
     /// Change the model's reasoning or fast mode, or read the model lists
     /// again ([`super::SessionChange::Reasoning`],
     /// [`super::SessionChange::FastMode`],
+    /// [`super::SessionChange::PersistentReasoning`],
     /// [`super::SessionChange::ModelCatalog`]).
     ModelSettings,
     /// Switch the permission mode ([`super::SessionChange::PermissionMode`]).

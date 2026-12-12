@@ -411,6 +411,20 @@ pub enum SessionEvent {
     /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
     /// change; until then a reset replay carries the choice as this event.
     StartedSessionDefaults(super::StartedSessionDefaults),
+    /// Persistent reasoning for new user turns. Sent on reset when supported,
+    /// and whenever availability or the setting changes. No event on reset,
+    /// or `enabled` absent, means unavailable. Never inherited or restored.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): move persistent reasoning into SessionOptions and remove SessionEvent::PersistentReasoning.
+    ///
+    /// Adding a field would break Rust struct literals. Until then read this
+    /// event, not the options in the configure response.
+    PersistentReasoning {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enabled: Option<bool>,
+    },
     /// What runs the session's turns, `engine`, and whether it can do each
     /// [`super::SessionCapability`] the daemon knows, every one listed, each
     /// it cannot with why. A client greys out what the session cannot do,
