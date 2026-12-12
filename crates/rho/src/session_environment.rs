@@ -129,16 +129,16 @@ impl Ambient {
 
     /// The environment tools' processes start with: this one without
     /// provider credentials, so commands cannot read API keys, with
-    /// `temp_dir` as their temp directory, and with `secrets`, the session's
+    /// `dirs` set by the serving daemon, and with `secrets`, the session's
     /// secrets for this turn, over all of it. This process's credential
     /// names are the ones set when this is called.
     fn process_environment(
         &self,
-        temp_dir: Option<&SessionTempDir>,
+        dirs: Option<&CommandDirs>,
         secrets: Vec<(String, String)>,
     ) -> ProcessEnvironment {
         match self {
-            // Only a daemon session has a temp dir of its own or secrets
+            // Only a daemon session has command directories or secrets
             // (`SessionEnvironment::give_secret` refuses them here), and each
             // runs in a client's variables.
             Self::ThisProcess => {
@@ -148,9 +148,10 @@ impl Ambient {
                 variables: variables
                     .iter()
                     .filter(|(name, _)| !client_variables::is_credential(name))
+                    .filter(|(name, _)| dirs.is_none() || !CommandDirs::replaces(name))
                     .map(|(name, value)| (name.to_owned(), value.to_owned()))
                     // Later pairs win.
-                    .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
+                    .chain(dirs.into_iter().flat_map(CommandDirs::variables))
                     .chain(secrets)
                     .collect(),
             },
@@ -224,6 +225,46 @@ impl fmt::Debug for Ambient {
     }
 }
 
+/// Only local commands get the serving daemon's directories. Keep them out
+/// of the client's [`Ambient`], which also goes to agents and other sessions.
+struct CommandDirs {
+    rho_home: Option<String>,
+    runtime_dir: Option<String>,
+    temp_dir: Option<SessionTempDir>,
+}
+
+impl CommandDirs {
+    fn replaces(name: &str) -> bool {
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case("RHO_HOME")
+        } else {
+            matches!(name, "RHO_HOME" | "XDG_RUNTIME_DIR")
+        }
+    }
+
+    fn variables(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        let temp_dir = self.temp_dir.as_ref().filter(|temp_dir| match temp_dir.ensure() {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "could not make the session's temp dir again; its processes keep the client's"
+                );
+                false
+            }
+        });
+        self.rho_home
+            .iter()
+            .map(|home| ("RHO_HOME".to_owned(), home.clone()))
+            .chain(
+                self.runtime_dir
+                    .iter()
+                    .map(|dir| ("XDG_RUNTIME_DIR".to_owned(), dir.clone())),
+            )
+            .chain(temp_dir.into_iter().flat_map(SessionTempDir::variables))
+    }
+}
+
 /// The session's [`Ambient`], which its host may replace between turns;
 /// clones share it. A daemon session's is replaced by each prompt with the
 /// prompting client's (#1659).
@@ -232,11 +273,8 @@ pub(crate) struct SessionEnvironment {
     ambient: Arc<RwLock<Ambient>>,
     /// `ambient`'s process environment, the handle process tools snapshot.
     process: rho_tools::SharedProcessEnvironment,
-    /// The session's own temp directory, which its process environment
-    /// names in place of the client's once set (see [`Self::use_temp_dir`]).
-    /// Shared with clones and snapshots, as `ambient` is, so a
-    /// [`Self::replace`] through any of them keeps it.
-    temp_dir: Arc<OnceLock<SessionTempDir>>,
+    /// Shared by clones and snapshots across prompt replacements.
+    dirs: Arc<OnceLock<CommandDirs>>,
     /// The trust the opening [`Ambient`] granted, which [`Self::replace`]
     /// keeps.
     project_trust: ProjectTrusts,
@@ -255,7 +293,7 @@ impl SessionEnvironment {
     pub(crate) fn new(ambient: Ambient) -> Self {
         Self {
             process: ambient.process_environment(None, Vec::new()).into(),
-            temp_dir: Arc::default(),
+            dirs: Arc::default(),
             project_trust: ambient.project_trusts(),
             opened_with: ambient.clone(),
             ambient: Arc::new(RwLock::new(ambient)),
@@ -274,7 +312,7 @@ impl SessionEnvironment {
             process: self
                 .process_environment_of(&current, /*secrets*/ Vec::new())
                 .into(),
-            temp_dir: Arc::clone(&self.temp_dir),
+            dirs: Arc::clone(&self.dirs),
             project_trust: self.project_trust,
             opened_with: self.opened_with.clone(),
             ambient: Arc::new(RwLock::new(current)),
@@ -282,13 +320,21 @@ impl SessionEnvironment {
         }
     }
 
-    /// Makes `temp_dir` its processes' temp directory, through every later
-    /// [`Self::replace`]: a daemon session's own (see
-    /// [`crate::session_temp_dir`]). A session has one temp dir; a second
-    /// call changes nothing.
-    pub(crate) fn use_temp_dir(&self, temp_dir: SessionTempDir) {
+    /// Bind the session's temp directory and the paths a nested `rho` uses
+    /// to find this daemon, even when the client sent neither (#2424).
+    pub(crate) fn use_daemon_dirs(&self, temp_dir: Option<SessionTempDir>) {
+        let dirs = CommandDirs {
+            rho_home: crate::child_env::rho_home()
+                .and_then(|home| home.into_os_string().into_string().ok()),
+            runtime_dir: if cfg!(unix) {
+                std::env::var("XDG_RUNTIME_DIR").ok()
+            } else {
+                None
+            },
+            temp_dir,
+        };
         let current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
-        if self.temp_dir.set(temp_dir).is_ok() {
+        if self.dirs.set(dirs).is_ok() {
             self.process.replace(self.process_environment_now(&current));
         }
     }
@@ -343,17 +389,7 @@ impl SessionEnvironment {
         ambient: &Ambient,
         secrets: Vec<(String, String)>,
     ) -> ProcessEnvironment {
-        let temp_dir = self.temp_dir.get().filter(|temp_dir| match temp_dir.ensure() {
-            Ok(()) => true,
-            Err(error) => {
-                tracing::warn!(
-                    error = %format!("{error:#}"),
-                    "could not make the session's temp dir again; its processes keep the client's"
-                );
-                false
-            }
-        });
-        ambient.process_environment(temp_dir, secrets)
+        ambient.process_environment(self.dirs.get(), secrets)
     }
 
     /// The environment of a session opened only to read what it saved: no

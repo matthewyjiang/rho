@@ -689,14 +689,16 @@ async fn open_runtime(
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
     if let SessionUse::Run(_) = session_use {
-        match SessionTempDir::prepare(&session_temp_dir::temp_root(), &id) {
-            Ok(temp_dir) => environment.use_temp_dir(temp_dir),
-            Err(error) => tracing::warn!(
-                session = %id,
-                error = %format!("{error:#}"),
-                "could not make the session's temp dir; its processes keep the client's"
-            ),
-        }
+        let temp_dir = SessionTempDir::prepare(&session_temp_dir::temp_root(), &id)
+            .inspect_err(|error| {
+                tracing::warn!(
+                    session = %id,
+                    error = %format!("{error:#}"),
+                    "could not make the session's temp dir; its processes keep the client's"
+                )
+            })
+            .ok();
+        environment.use_daemon_dirs(temp_dir);
     }
     // Only a session whose idle turns the daemon starts links and watches
     // pull requests, since news could wake no other: one that waits as
