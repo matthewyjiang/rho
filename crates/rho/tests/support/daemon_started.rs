@@ -35,17 +35,21 @@ async fn start_child(sandbox: &Sandbox, client: &Client, parent: &SessionId) -> 
 /// answer.
 async fn open_child(sandbox: &Sandbox, client: &Client, parent: &SessionId) -> SessionNewResponse {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: Some(parent.clone()),
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&child_request(sandbox, parent))
         .await
         .unwrap()
+}
+
+fn child_request(sandbox: &Sandbox, parent: &SessionId) -> SessionNewParams {
+    SessionNewParams {
+        cwd: sandbox.workspace.clone(),
+        environment: sandbox.client_environment(),
+        agent: None,
+        setup: SessionSetup::default(),
+        parent: Some(parent.clone()),
+        grant: None,
+        worktree: false,
+    }
 }
 
 /// Applies `change` to `session`; its options then.
@@ -451,6 +455,95 @@ async fn a_started_session_waiting_for_a_person_lends_its_slot() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a starter's choices must yield to a plugin agent's own model
+// and reasoning independently, whether set in its file or in config.
+// Owner: daemon setup of started sessions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_started_session_keeps_the_agents_model_and_reasoning() {
+    let sandbox = Sandbox::new();
+    let plugin = sandbox.isolated.home.join(".agents/plugins/kit");
+    let agents = plugin.join("io.github.matthewyjiang.rho/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        plugin.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"kit","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let cases = [
+        ("inheriting", "", "grok-4.7", ReasoningLevel::Low),
+        (
+            "declared",
+            "model: grok-4.6\nreasoning: high\n",
+            "grok-4.6",
+            ReasoningLevel::High,
+        ),
+        ("configured", "", "grok-4.6", ReasoningLevel::High),
+        ("model-only", "", "grok-4.6", ReasoningLevel::Low),
+    ];
+    for (id, fields, ..) in cases {
+        std::fs::write(
+            agents.join(format!("{id}.md")),
+            format!("---\ndescription: Fixture agent\n{fields}---\n\nDo the task.\n"),
+        )
+        .unwrap();
+    }
+    sandbox.set_config(
+        "supervised",
+        r#"[internal_agents.configured]
+provider = "xai"
+model = "grok-4.6"
+reasoning = "high"
+
+[internal_agents.model-only]
+provider = "xai"
+model = "grok-4.6"
+"#,
+    );
+    let client = sandbox.start_daemon("fixed").await;
+    let mut environment = sandbox.isolated.command_env();
+    environment.push(("XAI_API_KEY".into(), "fixture-only".into()));
+    let parent = sandbox.new_session(&client).await;
+    let chosen = rho_protocol::ModelRef {
+        provider: "xai".into(),
+        model: "grok-4.7".into(),
+    };
+    configure(
+        &client,
+        &parent,
+        SessionChange::StartedSessionModel {
+            model: Some(chosen),
+        },
+    )
+    .await;
+    configure(
+        &client,
+        &parent,
+        SessionChange::StartedSessionReasoning {
+            level: Some(ReasoningLevel::Low),
+        },
+    )
+    .await;
+    for (agent, _, model, level) in cases {
+        let options = client
+            .request::<SessionNew>(&SessionNewParams {
+                agent: Some(agent.to_owned()),
+                environment: environment.iter().cloned().collect(),
+                ..child_request(&sandbox, &parent)
+            })
+            .await
+            .unwrap()
+            .options;
+        assert_eq!(
+            (
+                options.model.current.model.as_str(),
+                options.reasoning.unwrap().current
+            ),
+            (model, level),
+            "{agent}"
+        );
+    }
 }
 
 // Covers: the permission mode, model and reasoning level a person chose for
