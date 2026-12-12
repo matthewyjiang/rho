@@ -111,19 +111,21 @@ fn memoized(
     model: &str,
     read: impl FnOnce(&str, &str) -> Option<String>,
 ) -> Option<String> {
+    // Publication can change the endpoint between key selection and the
+    // underlying read. Include both in the invalidation window.
+    let generation = cache().read().expect("model name cache").generation;
     let key = NameKey {
-        provider: provider.to_string(),
+        provider: provider_models::cache_key(provider).to_string(),
         model: model.to_string(),
         catalog_fixture: models_dev::test_cache_dir(),
         provider_fixture: provider_models::test_cache_dir(),
     };
-    let generation = {
+    {
         let cache = cache().read().expect("model name cache");
         if let Some(name) = cache.answers(answers).get(&key) {
             return name.clone();
         }
-        cache.generation
-    };
+    }
     // `read` may look other names up, so the lock is not held across it.
     let name = read(provider, model);
     let mut cache = cache().write().expect("model name cache");

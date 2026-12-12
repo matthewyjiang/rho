@@ -148,7 +148,7 @@ pub(crate) fn canonical_model(provider: &str, alias: &str) -> Option<String> {
         connection
             .query_row(
                 "select model from provider_model_aliases where provider = ?1 and alias = ?2",
-                params![provider, alias],
+                params![super::cache_key(provider), alias],
                 |row| row.get(0),
             )
             .ok()

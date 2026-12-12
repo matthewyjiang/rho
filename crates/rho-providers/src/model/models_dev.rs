@@ -340,6 +340,10 @@ fn catalog_source_for(
     else {
         return (provider.to_string(), model.to_string());
     };
+    // A custom namesake can have borrowed rows under the visible name.
+    if let Some(endpoint) = descriptor.bound_endpoint {
+        return (endpoint.cache_key.to_owned(), model.to_owned());
+    }
     match descriptor.catalog_lookup() {
         CatalogLookupMode::ModelId => (
             MODEL_ID_CATALOG_CACHE_PROVIDER.to_string(),

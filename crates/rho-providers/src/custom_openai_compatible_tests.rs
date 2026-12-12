@@ -255,6 +255,18 @@ fn custom_host_api_change_reinterns_the_descriptor() {
         OpenAiCompatibleApi::ChatCompletions
     );
     let chat_ptr = chat as *const _;
+    let spec =
+        CustomProviderSpec::new("api-flip-host", None).with_api(OpenAiCompatibleApi::Responses);
+    intern_custom_openai_compatible_providers([spec]).unwrap();
+    let pending = super::interned_custom_provider("api-flip-host").unwrap();
+    assert_eq!(
+        pending.openai_compatible_api(),
+        OpenAiCompatibleApi::Responses
+    );
+    assert_eq!(
+        custom_openai_compatible_provider("api-flip-host"),
+        Some(chat)
+    );
 
     install_custom_openai_compatible_providers([
         CustomProviderSpec::new("api-flip-host", None).with_api(OpenAiCompatibleApi::Responses)
@@ -404,4 +416,53 @@ fn credential_env_vars_include_live_rho_api_key_overrides() {
             .any(|name| name == "PATH" || name == "RHO_AUDIT_API_KEY_7f3a"),
         "non-override names must not be stripped"
     );
+}
+
+// Covers: an overlay cannot move a stored key between profiles or API paths.
+// Owner: provider registry and credential resolution
+#[test]
+fn cliproxyapi_key_follows_endpoint_not_visible_name_or_wire() {
+    use super::CliProxyApi;
+    use crate::credentials::{load_provider_api_key, save_provider_api_key, MemoryCredentialStore};
+    let _lock = custom_provider_registry_test_lock();
+    let _restore = RestoreCustomProviders;
+    let name = CliProxyApi::NAME;
+    let store = MemoryCredentialStore::default();
+    install_custom_openai_compatible_providers([name]).unwrap();
+    save_provider_api_key(&store, name, "legacy").unwrap();
+    let scope = |url: &str, api| {
+        CliProxyApi {
+            base_url: &url.parse().unwrap(),
+            api,
+        }
+        .intern_with(std::iter::empty())
+        .unwrap()
+    };
+    let a = scope("https://example.test/a/", OpenAiCompatibleApi::Responses);
+    let b = scope("https://example.test/b", OpenAiCompatibleApi::Responses);
+    let chat = scope(
+        "https://example.test/a",
+        OpenAiCompatibleApi::ChatCompletions,
+    );
+    let key = || load_provider_api_key(&store, name).unwrap();
+    {
+        let _a = CustomProviderThreadScope::enter(a);
+        assert_eq!(key(), None);
+        let auth = custom_openai_compatible_provider(name)
+            .unwrap()
+            .auth_modes()
+            .find(|mode| mode.auth_kind != ProviderAuthKind::None)
+            .unwrap()
+            .id;
+        assert!(is_custom_provider_api_key_auth(auth));
+        save_provider_api_key(&store, auth, "profile").unwrap();
+        {
+            let _b = CustomProviderThreadScope::enter(b);
+            assert!(save_provider_api_key(&store, auth, "stale").is_err());
+            assert_eq!(key(), None);
+        }
+        let _chat = CustomProviderThreadScope::enter(chat);
+        assert_eq!(key().as_deref(), Some("profile"));
+    }
+    assert_eq!(key().as_deref(), Some("legacy"));
 }

@@ -1410,6 +1410,14 @@ fn hydrate_borrowed_openrouter_slug_uses_catalog_document() {
             );
             assert_eq!(metadata.supported_reasoning_levels, expected_levels);
         }
+        let profile = crate::provider::CliProxyApi {
+            base_url: &"https://proxy.example/v1".parse().unwrap(),
+            api: crate::provider::OpenAiCompatibleApi::Responses,
+        };
+        let _scope = crate::provider::CustomProviderThreadScope::enter(
+            profile.intern_with(std::iter::empty()).unwrap(),
+        );
+        assert!(cached_model_metadata("cliproxyapi", "anthropic/claude-test").is_none());
         let openrouter = cached_upstream_model_metadata("openrouter", "anthropic/claude-test")
             .expect("built-in openrouter extract still remaps to the owner section");
         assert_eq!(openrouter.display_name.as_deref(), Some("Direct Claude"));

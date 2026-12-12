@@ -539,6 +539,7 @@ pub struct ProviderDescriptor {
     /// `pub(crate)` so adding the field stays minor-compatible; external
     /// construction is already blocked by [`Self::model_refresh`].
     pub(crate) catalog_lookup: CatalogLookupMode,
+    pub(crate) bound_endpoint: Option<custom_openai_compatible::BoundEndpoint>,
     /// Wire API a custom OpenAI-compatible host speaks. Built-ins are Chat Completions.
     ///
     /// `pub(crate)` for the same 1.x reason as [`Self::catalog_lookup`].
@@ -711,7 +712,7 @@ pub use custom_openai_compatible::{
     install_custom_openai_compatible_providers, intern_custom_openai_compatible_providers,
     interned_custom_provider, is_custom_provider_api_key_auth,
     reset_custom_openai_compatible_providers_for_tests, scope_custom_openai_compatible_providers,
-    validate_custom_provider_name, CustomProviderSpec, CustomProviderThreadScope,
+    validate_custom_provider_name, CliProxyApi, CustomProviderSpec, CustomProviderThreadScope,
 };
 pub use provider_table::PROVIDERS;
 

@@ -658,8 +658,7 @@ impl Config {
             let Some(provider) = target.provider.as_deref() else {
                 continue;
             };
-            if !implemented_providers.contains(&provider)
-                && !self.providers.custom.contains_key(provider)
+            if !implemented_providers.contains(&provider) && self.providers.host(provider).is_none()
             {
                 anyhow::bail!("model alias '{name}' targets unknown provider '{provider}'");
             }

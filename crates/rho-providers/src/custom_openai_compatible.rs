@@ -20,6 +20,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
+#[path = "cliproxyapi.rs"]
+mod cliproxyapi;
+pub(crate) use cliproxyapi::BoundEndpoint;
+pub use cliproxyapi::CliProxyApi;
+
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
 use super::{
@@ -58,9 +63,9 @@ pub(super) fn is_provider_api_key_env_var(name: &str) -> bool {
 /// The host does not have to be interned yet. CLI `--auth` uses this because
 /// [`crate::auth_profiles`] is the static built-in list.
 pub fn is_custom_provider_api_key_auth(value: &str) -> bool {
-    value
-        .strip_suffix("-api-key")
-        .is_some_and(|name| validate_custom_provider_name(name).is_ok())
+    value.strip_suffix("-api-key").is_some_and(|name| {
+        validate_custom_provider_name(name).is_ok() || CliProxyApi::is_endpoint_key(name)
+    })
 }
 
 fn leak_str(value: String) -> &'static str {
@@ -167,12 +172,20 @@ where
     I::Item: Into<CustomProviderSpec<'a>>,
 {
     let interned = intern_custom_openai_compatible_providers(specs)?;
+    publish(&interned);
+    Ok(())
+}
+
+fn publish(interned: &[String]) {
     let mut registry = lock_write();
-    registry.active = interned
+    let active: Vec<_> = interned
         .iter()
         .filter_map(|name| registry.interned.get(name.as_str()).copied())
         .collect();
-    Ok(())
+    if registry.active != active {
+        registry.active = active;
+        crate::model::forget_model_display_names();
+    }
 }
 
 /// Interns hosts without changing the process-wide active set.
@@ -196,7 +209,7 @@ where
     let mut registry = lock_write();
     let mut interned = Vec::with_capacity(specs.len());
     for spec in specs {
-        intern(spec, &mut registry);
+        intern(spec, spec.name, None, &mut registry);
         interned.push(spec.name.to_string());
     }
     Ok(interned.into())
@@ -250,6 +263,9 @@ pub fn reset_custom_openai_compatible_providers_for_tests() {
     let names = {
         let mut registry = lock_write();
         registry.active.clear();
+        registry
+            .interned
+            .retain(|_, descriptor| descriptor.bound_endpoint.is_none());
         registry.interned.keys().cloned().collect::<Vec<_>>()
     };
     if names.is_empty() {
@@ -264,9 +280,10 @@ pub fn reset_custom_openai_compatible_providers_for_tests() {
 
 pub fn custom_openai_compatible_providers() -> Vec<&'static ProviderDescriptor> {
     if let Some(names) = scoped_names() {
+        let registry = lock_read();
         return names
             .iter()
-            .filter_map(|name| interned_custom_provider(name))
+            .filter_map(|name| registry.interned.get(name).copied())
             .collect();
     }
     lock_read().active.clone()
@@ -274,10 +291,11 @@ pub fn custom_openai_compatible_providers() -> Vec<&'static ProviderDescriptor> 
 
 pub fn custom_openai_compatible_provider(name: &str) -> Option<&'static ProviderDescriptor> {
     if let Some(names) = scoped_names() {
-        if !names.iter().any(|visible| visible == name) {
-            return None;
-        }
-        return interned_custom_provider(name);
+        let registry = lock_read();
+        return names
+            .iter()
+            .filter_map(|key| registry.interned.get(key).copied())
+            .find(|descriptor| descriptor.name == name);
     }
     lock_read()
         .active
@@ -287,7 +305,9 @@ pub fn custom_openai_compatible_provider(name: &str) -> Option<&'static Provider
 }
 
 pub fn interned_custom_provider(name: &str) -> Option<&'static ProviderDescriptor> {
-    lock_read().interned.get(name).copied()
+    custom_openai_compatible_provider(name)
+        .filter(|visible| visible.bound_endpoint.is_some())
+        .or_else(|| lock_read().interned.get(name).copied())
 }
 
 pub(crate) fn interned_custom_providers() -> Vec<&'static ProviderDescriptor> {
@@ -295,10 +315,21 @@ pub(crate) fn interned_custom_providers() -> Vec<&'static ProviderDescriptor> {
 }
 
 pub(crate) fn interned_custom_provider_for_auth(auth: &str) -> Option<&'static ProviderDescriptor> {
-    lock_read().interned.values().copied().find(|descriptor| {
+    let matches = |descriptor: &&ProviderDescriptor| {
         descriptor
             .auth_modes()
             .any(|mode| mode.id == auth && !matches!(mode.auth_kind, ProviderAuthKind::None))
+    };
+    let active = custom_openai_compatible_providers();
+    active.iter().copied().find(matches).or_else(|| {
+        lock_read()
+            .interned
+            .values()
+            .copied()
+            .filter(|d| {
+                d.bound_endpoint.is_none() && !active.iter().any(|visible| visible.name == d.name)
+            })
+            .find(matches)
     })
 }
 
@@ -336,13 +367,15 @@ pub fn validate_custom_provider_name(name: &str) -> anyhow::Result<()> {
 /// repoints any of those must not keep serving the previously leaked descriptor.
 fn intern(
     spec: CustomProviderSpec<'_>,
+    key: &str,
+    bound_endpoint: Option<BoundEndpoint>,
     registry: &mut CustomRegistry,
 ) -> &'static ProviderDescriptor {
     let name = spec.name;
     let metadata_upstream = spec.metadata_upstream();
     let catalog_lookup = spec.catalog_lookup;
     let api = spec.api;
-    if let Some(existing) = registry.interned.get(name).copied().filter(|existing| {
+    if let Some(existing) = registry.interned.get(key).copied().filter(|existing| {
         existing.metadata_upstream == metadata_upstream
             && existing.catalog_lookup() == catalog_lookup
             && existing.openai_compatible_api() == api
@@ -355,9 +388,16 @@ fn intern(
     } else {
         leak_str(metadata_upstream.to_string())
     };
-    let auth_id = leak_str(custom_provider_api_key_auth_id(name));
-    let account = leak_str(format!("provider:{name}:api-key"));
-    let env_var = leak_str(custom_provider_api_key_env_var(name));
+    let auth_id = leak_str(custom_provider_api_key_auth_id(
+        bound_endpoint.map_or(name, |endpoint| endpoint.cache_key),
+    ));
+    let (account, env_var) = match bound_endpoint {
+        Some(endpoint) => endpoint.credentials(),
+        None => (
+            leak_str(format!("provider:{name}:api-key")),
+            leak_str(custom_provider_api_key_env_var(name)),
+        ),
+    };
     let entry_label = leak_str(format!("{name} API key"));
     let missing_message = leak_str(format!(
         "missing {name} API key; run /login {name} in the TUI or set {env_var} as a CI/dev override"
@@ -383,7 +423,12 @@ fn intern(
             catalog_construction: CatalogConstruction::Runtime,
         },
         name: leaked_name,
-        display_name: leaked_name,
+        display_name: if bound_endpoint.is_some() {
+            "CLIProxyAPI"
+        } else {
+            leaked_name
+        },
+        bound_endpoint,
         auth_modes,
         model_source: ProviderModelSource::CachedProviderModels,
         model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
@@ -398,7 +443,7 @@ fn intern(
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: None,
     }));
-    registry.interned.insert(name.to_string(), descriptor);
+    registry.interned.insert(key.to_owned(), descriptor);
     descriptor
 }
 
