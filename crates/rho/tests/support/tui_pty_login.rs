@@ -34,6 +34,7 @@ fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
         )
         .unwrap();
     // The random workspace path can also contain "zq". Watch only the composer.
+    let before_probe = harness.screen().rows_text();
     harness.type_text("zq").unwrap();
     harness
         .wait_for_screen(
@@ -48,18 +49,19 @@ fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
             },
         )
         .unwrap();
-    let (row, _) = harness.screen().cursor();
+    let row = usize::from(harness.screen().cursor().0);
+    let empty_composer = before_probe[row].trim_end();
     harness.inject_key(&Key::Backspace).unwrap();
     harness.inject_key(&Key::Backspace).unwrap();
     harness
         .wait_for_screen(
-            "probe gone from composer",
+            "composer restored after both backspaces",
             WaitTimeout::secs(10, "probe cleared"),
             |screen| {
                 screen
                     .rows_text()
-                    .get(usize::from(row))
-                    .is_some_and(|line| !line.contains("zq"))
+                    .get(row)
+                    .is_some_and(|line| line.trim_end() == empty_composer)
             },
         )
         .unwrap();
