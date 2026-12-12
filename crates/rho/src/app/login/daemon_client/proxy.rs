@@ -12,12 +12,10 @@ use crate::{
         config_repository::ConfigRepository, daemon_cli, endpoint_login::ProxyLogin, secret_input,
     },
     config::{Config, ProxySetup},
-    credential_store,
 };
 
 pub(in crate::app::login) async fn configure_proxy(
     repository: &ConfigRepository,
-    config: &Config,
     mut setup: ProxySetup,
 ) -> anyhow::Result<()> {
     if repository.configured_path()? != Config::default_path()? {
@@ -33,7 +31,6 @@ pub(in crate::app::login) async fn configure_proxy(
         Ok::<_, anyhow::Error>(setup)
     })
     .await??;
-    credential_store::activate_from_config(config, &repository.configured_path()?)?;
     let login = ProxyLogin::prepare(repository, setup)?;
     let key = secret_input::read_optional(login.prompt()).await?;
     let needs_store = login.needs_store(&key)?;
@@ -41,10 +38,6 @@ pub(in crate::app::login) async fn configure_proxy(
     let client = &connection.client;
     if needs_store {
         super::ensure_store(client).await?;
-        credential_store::activate_from_config(
-            &repository.load()?,
-            &repository.configured_path()?,
-        )?;
     }
     let (target, _lock) = login.commit(repository, &key)?;
     let environment = ClientEnvironment::of_this_process();

@@ -71,7 +71,7 @@ pub(super) async fn run(
         } => {
             if provider.eq_ignore_ascii_case(rho_providers::provider::CliProxyApi::NAME) {
                 if let Some(setup) = ProxySetup::start(&config.providers)? {
-                    return daemon_client::configure_proxy(repository, config, setup).await;
+                    return daemon_client::configure_proxy(repository, setup).await;
                 }
             }
             daemon_client::run(target(provider)?, device_auth).await

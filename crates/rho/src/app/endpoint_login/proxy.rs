@@ -9,8 +9,9 @@ use rho_providers::{
 };
 
 use crate::{
-    app::config_repository::ConfigRepository, config::ProxySetup,
-    credential_store::AppCredentialStore,
+    app::config_repository::ConfigRepository,
+    config::ProxySetup,
+    credential_store::{self, AppCredentialStore},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +24,7 @@ pub(crate) struct ProxyLogin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Blank {
     Keyless,
-    Keep,
+    Keep(rho_providers::credentials::CredentialStoreBackend),
     Environment,
     Unreadable,
 }
@@ -34,7 +35,13 @@ impl ProxyLogin {
         repository: &ConfigRepository,
         setup: ProxySetup,
     ) -> anyhow::Result<Self> {
-        let mut providers = repository.load()?.providers;
+        let config = repository.load()?;
+        credential_store::activate_from_config(&config, &repository.configured_path()?)?;
+        let selection = credential_store::StoreSelection::resolve(
+            credential_store::environment_backend()?,
+            config.credential_store,
+        );
+        let mut providers = config.providers;
         setup.apply(&mut providers)?;
         let _scope = providers.thread_scope()?;
         let target = catalog::login_target_for_provider(CliProxyApi::NAME)
@@ -45,9 +52,14 @@ impl ProxyLogin {
         } else {
             match ProviderAuthentication::has_stored_credentials(&AppCredentialStore, &target.auth)
             {
-                Ok(true) => Blank::Keep,
+                Ok(true) => Blank::Keep(selection.backend),
                 Ok(false) => Blank::Keyless,
-                Err(_) => Blank::Unreadable,
+                Err(_) if selection.selected_by == credential_store::SelectedBy::Default => {
+                    Blank::Unreadable
+                }
+                Err(_) => anyhow::bail!(
+                    "could not read the CLIProxyAPI key; check the selected credential store"
+                ),
             }
         };
         Ok(Self {
@@ -61,7 +73,7 @@ impl ProxyLogin {
         match self.blank {
             Blank::Unreadable => "API key (store unavailable; blank: choose store for keyless use)",
             Blank::Keyless => "API key (blank: no key)",
-            Blank::Keep => "API key (blank: keep current key)",
+            Blank::Keep(_) => "API key (blank: keep current key)",
             Blank::Environment => "API key overridden by environment (blank: use environment)",
         }
     }
