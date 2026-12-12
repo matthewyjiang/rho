@@ -124,7 +124,7 @@ fn invalid() -> RpcError {
 
 // Unlike ordinary parameter errors, never quote a value from a file transfer.
 fn decode<M: Method>(params: Value) -> Result<M::Params, RpcError> {
-    if !params.is_object() {
+    if !upload_object(&params) {
         return Err(invalid());
     }
     serde_json::from_value(params).map_err(|_| invalid())

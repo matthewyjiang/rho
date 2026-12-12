@@ -99,7 +99,7 @@ impl Client {
         observe: Option<super::ObserveResult>,
     ) -> Result<M::Result, UploadError> {
         let value = self.request_observed::<M>(params, observe).await?;
-        if !value.is_object() {
+        if !upload_object(&value) {
             return Err(UploadError::InvalidResponse);
         }
         serde_json::from_value(value).map_err(|_| UploadError::InvalidResponse)

@@ -189,7 +189,9 @@ where
                         );
                         (
                             Response {
-                                id: None,
+                                // Preserve correlation unless echoing the ID would itself
+                                // exceed the reply body budget.
+                                id: crate::methods::check_upload_body(&id).ok().map(|()| id),
                                 outcome: Err(error),
                             },
                             context,

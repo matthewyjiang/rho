@@ -671,12 +671,14 @@ async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
         write_lines(&mut write, &[
             json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request"}}),
             json!({"jsonrpc":"2.0","id":second.id,"result":{"upload":id,"max_chunk_bytes":1}}),
+            json!({"jsonrpc":"2.0","method":"test/after_begin"}),
         ]).await;
         let abort = read_request(&mut reader).await;
         assert_eq!(abort.method, HOST_UPLOAD_ABORT);
         assert_eq!(abort.params, Some(json!({"upload":id})));
     });
-    let (mut client, _, _) = Client::handshake(stream, client_hello()).await.unwrap();
+    let (mut client, mut notifications, _) =
+        Client::handshake(stream, client_hello()).await.unwrap();
     client.features.insert(DaemonFeature::SessionUploads);
     let upload = || {
         client.upload_attachments(
@@ -694,5 +696,9 @@ async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
         upload().await,
         Err(crate::UploadError::Rejected(_))
     ));
+    // The reader has now seen the late answer. Close the sender so the
+    // fake daemon sees EOF instead of waiting forever if no abort was sent.
+    assert!(notifications.recv().await.is_some());
+    drop(client);
     daemon.await.unwrap();
 }

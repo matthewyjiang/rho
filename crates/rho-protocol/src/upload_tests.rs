@@ -332,9 +332,26 @@ async fn malformed_uploads_never_reach_the_writer() {
     peer.send(json!({"jsonrpc":"2.0","id":"text","method":HOST_UPLOAD_FINISH,"params":{"upload":batch(),"sha256":[UploadDigest::from([0;32])]}}).to_string()).await;
     assert_eq!(
         peer.read().await,
-        Some(Seen::Response((None, Err(Some(ErrorCode::InvalidRequest)))))
+        Some(Seen::Response((
+            Some(RequestId::String("text".into())),
+            Err(Some(ErrorCode::InvalidRequest))
+        )))
     );
     assert!(host.finished.lock().unwrap().is_empty());
+    peer.send(request_with_params(
+        2,
+        HOST_UPLOAD_BEGIN,
+        json!({"session":"s","files":[[1,"pdf"]]}),
+    ))
+    .await;
+    assert_eq!(
+        peer.read().await,
+        Some(Seen::Response((
+            Some(RequestId::Number(2)),
+            Err(Some(ErrorCode::InvalidParams))
+        )))
+    );
+    assert!(!upload_object(&json!({"files":[["/a","file:///a",1]]})));
     for params in [
         json!({"upload":batch(),"file":0,"offset":0,"data":""}),
         json!({"upload":batch(),"file":0,"offset":0,"data":"AB=="}),

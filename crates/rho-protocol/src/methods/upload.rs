@@ -273,7 +273,18 @@ pub enum UploadLimit {
     },
 }
 
-fn check_upload_body(body: &impl Serialize) -> Result<(), UploadLimit> {
+// Serde also accepts a struct as a positional sequence. On this wire
+// both the envelope and each manifest or result entry must be objects.
+pub(crate) fn upload_object(value: &serde_json::Value) -> bool {
+    value.is_object()
+        && value.get("files").is_none_or(|entries| {
+            entries
+                .as_array()
+                .is_some_and(|items| items.iter().all(serde_json::Value::is_object))
+        })
+}
+
+pub(crate) fn check_upload_body(body: &impl Serialize) -> Result<(), UploadLimit> {
     #[derive(Default)]
     struct Size(usize);
     impl io::Write for Size {
