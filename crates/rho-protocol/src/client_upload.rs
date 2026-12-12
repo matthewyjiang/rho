@@ -92,6 +92,19 @@ impl Drop for AbortOnDrop {
     }
 }
 
+// Poll cancellation first at each I/O boundary, including when a progress
+// callback cancels and the next source read is immediately ready.
+async fn cancellable<T>(
+    cancel: &mut (impl Future<Output = ()> + Unpin),
+    operation: impl Future<Output = T>,
+) -> Result<T, UploadError> {
+    tokio::select! {
+        biased;
+        () = cancel => Err(UploadError::Cancelled),
+        value = operation => Ok(value),
+    }
+}
+
 impl Client {
     async fn upload_request<M: Method>(
         &self,
@@ -138,34 +151,39 @@ impl Client {
             }
         });
         tokio::pin!(cancel);
-        let begin = tokio::select! {
-            biased;
-            () = &mut cancel => return Err(UploadError::Cancelled),
-            result = self.upload_request::<UploadBegin>(&manifest, Some(observe)) => result?,
-        };
+        let begin = cancellable(
+            &mut cancel,
+            self.upload_request::<UploadBegin>(&manifest, Some(observe)),
+        )
+        .await??;
         if !(1..=UPLOAD_CHUNK_MAX_BYTES).contains(&begin.max_chunk_bytes) {
             return Err(UploadError::InvalidResponse);
         }
         let mut sha256 = Vec::with_capacity(sources.len());
         for (file, (source, descriptor)) in sources.into_iter().zip(&manifest.files).enumerate() {
-            let digest = tokio::select! {
-                biased;
-                () = &mut cancel => return Err(UploadError::Cancelled),
-                result = self.upload_file(&begin, file as u32, descriptor.bytes, source, &mut progress) => result?,
-            };
+            let digest = self
+                .upload_file(
+                    &begin,
+                    file as u32,
+                    descriptor.bytes,
+                    source,
+                    &mut progress,
+                    &mut cancel,
+                )
+                .await?;
             sha256.push(digest);
         }
         let finish = UploadFinishParams {
             upload: begin.upload,
             sha256,
         };
-        let answer = tokio::select! {
-            biased;
-            () = &mut cancel => return Err(UploadError::Cancelled),
-            result = self.upload_request::<UploadFinish>(&finish,None) => result?,
-        };
+        let answer = cancellable(
+            &mut cancel,
+            self.upload_request::<UploadFinish>(&finish, None),
+        )
+        .await??;
         answer.check_size()?;
-        let mut paths = HashSet::new();
+        let mut uris = HashSet::new();
         if answer.files.len() != manifest.files.len()
             || answer
                 .files
@@ -174,7 +192,7 @@ impl Client {
                 .any(|(result, descriptor)| {
                     result.bytes != descriptor.bytes
                         || !result.valid_link()
-                        || !paths.insert(result.path.as_str())
+                        || !uris.insert(result.uri.as_str())
                 })
         {
             return Err(UploadError::InvalidResponse);
@@ -193,9 +211,10 @@ impl Client {
         bytes: u64,
         source: impl UploadSource,
         progress: &mut impl FnMut(UploadProgress),
+        cancel: &mut (impl Future<Output = ()> + Unpin),
     ) -> Result<UploadDigest, UploadError> {
         let failed = |_| UploadError::Source { file };
-        let mut reader = source.open().await.map_err(failed)?;
+        let mut reader = cancellable(cancel, source.open()).await?.map_err(failed)?;
         let mut hash = Sha256::new();
         let mut offset = 0;
         progress(UploadProgress {
@@ -205,7 +224,9 @@ impl Client {
         while offset < bytes {
             let len = (bytes - offset).min(u64::from(begin.max_chunk_bytes));
             let mut chunk = vec![0; len as usize];
-            reader.read_exact(&mut chunk).await.map_err(failed)?;
+            cancellable(cancel, reader.read_exact(&mut chunk))
+                .await?
+                .map_err(failed)?;
             hash.update(&chunk);
             let write = UploadWriteParams {
                 upload: begin.upload.clone(),
@@ -213,7 +234,8 @@ impl Client {
                 offset,
                 data: UploadChunk::new(chunk)?,
             };
-            let reply = self.upload_request::<UploadWrite>(&write, None).await?;
+            let reply =
+                cancellable(cancel, self.upload_request::<UploadWrite>(&write, None)).await??;
             offset += len;
             if reply.next_offset != offset {
                 return Err(UploadError::InvalidResponse);
@@ -223,7 +245,11 @@ impl Client {
                 acknowledged: offset,
             });
         }
-        if reader.read(&mut [0]).await.map_err(failed)? != 0 {
+        if cancellable(cancel, reader.read(&mut [0]))
+            .await?
+            .map_err(failed)?
+            != 0
+        {
             return Err(UploadError::Source { file });
         }
         Ok(UploadDigest::from(<[u8; 32]>::from(hash.finalize())))

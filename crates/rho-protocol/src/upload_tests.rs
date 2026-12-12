@@ -35,6 +35,8 @@ struct Receiver {
     release: Notify,
     aborted: Notify,
     bad_offset: bool,
+    oversized_result: bool,
+    duplicate_uri: bool,
     deliveries: Mutex<Vec<UploadWriteParams>>,
     finished: Mutex<Vec<UploadDigest>>,
 }
@@ -94,6 +96,22 @@ impl UploadService for Receiver {
         p: UploadFinishParams,
     ) -> Result<UploadFinishResponse, RpcError> {
         *self.finished.lock().unwrap() = p.sha256;
+        if self.oversized_result {
+            return Ok(UploadFinishResponse {
+                files: vec![UploadedAttachment {
+                    path: HostPath::new("/a"),
+                    uri: "x".repeat(UPLOAD_BODY_MAX_BYTES),
+                    bytes: 0,
+                }],
+            });
+        }
+        if self.duplicate_uri {
+            return Ok(UploadFinishResponse {
+                files: [r"C:\a\b", r"C:\a/b"]
+                    .map(|path| UploadedAttachment::new(HostPath::new(path), 0).unwrap())
+                    .into(),
+            });
+        }
         Ok(UploadFinishResponse {
             files: vec![
                 UploadedAttachment::new(HostPath::new("/a b/é.pdf"), 3).unwrap(),
@@ -396,4 +414,71 @@ fn upload_finish_budget_tracks_serialized_size() {
             ..
         })
     ));
+}
+
+// Covers: an over-budget body can still fit a line; its refusal must carry
+// the numeric limit without echoing the input. Owner: upload RPC boundaries.
+#[tokio::test]
+async fn upload_budget_failures_survive_rpc_redaction() {
+    let host = Arc::new(Receiver {
+        oversized_result: true,
+        ..Receiver::default()
+    });
+    let client = connect(host).await;
+    let failure = client
+        .upload_attachments(
+            SessionId::new("s"),
+            vec![Source {
+                bytes: 0,
+                contents: &[],
+            }],
+            pending(),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(failure,UploadError::Limit(UploadLimit::Exceeded { name: UploadBudget::BodyBytes, asked, limit: UPLOAD_BODY_MAX_BYTES }) if asked > UPLOAD_BODY_MAX_BYTES)
+    );
+
+    let mut peer = Peer::connect(Arc::new(Receiver::default()));
+    peer.send(device_hello(1, "phone")).await;
+    assert_eq!(peer.read().await, Some(answered(1)));
+    let asked = UPLOAD_BODY_MAX_BYTES + 4;
+    let params =
+        serde_json::json!({"upload":batch(), "file":0, "offset":0, "data":"A".repeat(asked)});
+    peer.send(request_with_params(2, HOST_UPLOAD_WRITE, params))
+        .await;
+    let line = peer.reader.read_line().await.unwrap().unwrap();
+    let Message::Response(response) = Message::parse(&line).unwrap() else {
+        panic!("not a response")
+    };
+    let error = response.outcome.unwrap_err();
+    assert_eq!(
+        error.data,
+        Some(serde_json::json!(UploadLimit::Exceeded {
+            name: UploadBudget::BodyBytes,
+            asked,
+            limit: UPLOAD_BODY_MAX_BYTES
+        }))
+    );
+}
+
+// Covers: two differently spelled paths must not name the same resource.
+// Owner: upload client receipt validation.
+#[tokio::test]
+async fn upload_rejects_duplicate_windows_uris() {
+    let client = connect(Arc::new(Receiver {
+        duplicate_uri: true,
+        ..Receiver::default()
+    }))
+    .await;
+    let files = [0, 1].map(|_| Source {
+        bytes: 0,
+        contents: &[],
+    });
+    let result = client
+        .upload_attachments(SessionId::new("s"), files.into(), pending(), |_| {})
+        .await;
+    assert!(matches!(result, Err(UploadError::InvalidResponse)));
 }

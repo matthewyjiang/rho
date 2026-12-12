@@ -624,7 +624,7 @@ enum Pending {
 }
 
 // Observe a success even if the caller left before the response arrived.
-type ObserveResult = Box<dyn FnOnce(&Value) + Send>;
+type ObserveResult = Box<dyn FnOnce(&Value) + Send + Sync>;
 
 /// One request awaiting its response.
 struct Waiter {

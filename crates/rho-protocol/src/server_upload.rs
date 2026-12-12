@@ -154,6 +154,10 @@ impl UploadCall {
                 encode_result::<UploadBegin>(&host.begin(caller, params).await?)
             }
             Self::Write => {
+                if let Some(data) = params.get("data").and_then(Value::as_str) {
+                    check_limit(UploadBudget::BodyBytes, data.len(), UPLOAD_BODY_MAX_BYTES)
+                        .map_err(limit_error)?;
+                }
                 let params = decode::<UploadWrite>(params)?;
                 params
                     .offset
@@ -165,9 +169,10 @@ impl UploadCall {
                 let params = decode::<UploadFinish>(params)?;
                 params.validate().map_err(limit_error)?;
                 let response = host.finish(caller, params).await?;
-                response
-                    .check_size()
-                    .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))?;
+                response.check_size().map_err(|e| {
+                    RpcError::new(ErrorCode::InternalError, e.to_string())
+                        .with_data(serde_json::json!(e))
+                })?;
                 encode_result::<UploadFinish>(&response)
             }
             Self::Abort => unreachable!("answered in place"),
