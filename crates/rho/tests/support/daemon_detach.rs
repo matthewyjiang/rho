@@ -11,7 +11,7 @@ use rho_protocol::{JobState, Operation, PathScope, SessionId};
 
 use super::{
     git_repo::{git, init_repo},
-    sessions::{settled_job, Sandbox, REPLY},
+    sessions::{settled, settled_job, Sandbox, REPLY},
     setup::{asked_operation, extra_dir},
 };
 
@@ -107,26 +107,64 @@ async fn the_daemon_times_a_detached_turn_out() {
 // Covers: the daemon resolves a detached prompt's slash command as `rho
 // run` does, and one it does not run, such as the TUI's `/model`, fails the
 // turn before its prompt is saved, which the detach reports as a
-// configuration error, exit 2.
+// configuration error, exit 2, still naming the worktree it opened.
 // Owner: rho run --detach CLI (process contract).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_detached_command_the_daemon_cannot_run_is_refused() {
     let sandbox = Sandbox::new();
-    let _client = sandbox.start_daemon("fixed").await;
-    let refused = detach(&sandbox, "fixed", &["/model"]);
+    init_repo(&sandbox.workspace);
+    let client = sandbox.start_daemon("fixed").await;
+    let refused = detach(&sandbox, "fixed", &["--worktree", "/model"]);
+    let job = settled(&sandbox, &client, |job| job.worktree.is_some()).await;
+    let worktree = job.worktree.unwrap();
+    let stderr = String::from_utf8(refused.stderr).unwrap();
 
+    assert_eq!(refused.status.code(), Some(2), "{stderr}");
+    assert!(refused.stdout.is_empty());
+    assert!(
+        stderr.contains(&worktree.path.display().to_string()),
+        "{stderr}"
+    );
+    assert!(stderr.contains(&worktree.branch), "{stderr}");
     assert_eq!(
-        (
-            refused.status.code(),
-            String::from_utf8(refused.stderr).unwrap()
-        ),
-        (
-            Some(2),
-            "Error: could not run /model: not available in daemon sessions\n".to_owned()
-        ),
+        stderr.lines().last(),
+        Some("Error: could not run /model: not available in daemon sessions"),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a blocked worktree hint must not leave the session idle before
+// its first prompt. The daemon can discard it while stderr is blocked.
+// Owner: rho run --detach CLI (process contract).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_detached_worktree_turn_starts_even_when_stderr_is_full() {
+    use std::{
+        io,
+        os::unix::{io::OwnedFd, net::UnixStream},
+    };
+
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let client = sandbox.start_daemon("fixed").await;
+    let (reader, mut writer) = UnixStream::pair().unwrap();
+    writer.set_nonblocking(true).unwrap();
+    let full = io::copy(&mut io::repeat(0), &mut writer).unwrap_err();
+    assert_eq!(full.kind(), io::ErrorKind::WouldBlock);
+    writer.set_nonblocking(false).unwrap();
+
+    let child = tokio::process::Command::from(sandbox.rho("fixed"))
+        .args(["run", "--detach", "--worktree", "hello"])
+        .stderr(OwnedFd::from(writer))
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let job = settled(&sandbox, &client, |job| job.state == JobState::Completed).await;
+    drop(reader);
+    let output = child.wait_with_output().await.unwrap();
+    assert_eq!(Some(session_of(&output)), job.session);
 }
 
 // Covers: `rho run --detach --add-dir` resolves a relative directory against
