@@ -150,10 +150,6 @@ impl ProviderBuildOptions {
         self
     }
 
-    pub(crate) fn descriptor(&self) -> &'static provider::ProviderDescriptor {
-        self.profile.provider
-    }
-
     pub(crate) fn provider(&self) -> &str {
         self.profile.provider_name()
     }

@@ -112,7 +112,7 @@ fn memoized(
     read: impl FnOnce(&str, &str) -> Option<String>,
 ) -> Option<String> {
     let key = NameKey {
-        provider: provider.to_string(),
+        provider: provider_models::cache_key(provider).to_string(),
         model: model.to_string(),
         catalog_fixture: models_dev::test_cache_dir(),
         provider_fixture: provider_models::test_cache_dir(),

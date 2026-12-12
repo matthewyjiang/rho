@@ -22,6 +22,12 @@ pub struct CliProxyApi<'a> {
 impl CliProxyApi<'_> {
     pub const NAME: &'static str = "cliproxyapi";
 
+    pub(super) fn is_endpoint_key(name: &str) -> bool {
+        name.split_once(':').is_some_and(|(provider, hash)| {
+            provider == Self::NAME && hex::decode_to_slice(hash, &mut [0; 32]).is_ok()
+        })
+    }
+
     /// Intern this endpoint alongside the other hosts for a thread or task scope.
     pub fn intern_with<'a>(
         self,
@@ -34,11 +40,12 @@ impl CliProxyApi<'_> {
             ),
             "unsupported CLIProxyAPI wire API"
         );
-        let mut names = intern_custom_openai_compatible_providers(hosts)?.to_vec();
+        let hosts: Vec<_> = hosts.collect();
         anyhow::ensure!(
-            !names.iter().any(|name| name == Self::NAME),
+            !hosts.iter().any(|spec| spec.name == Self::NAME),
             "duplicate CLIProxyAPI host"
         );
+        let mut names = intern_custom_openai_compatible_providers(hosts)?.to_vec();
         let hash = digest(self.base_url.as_str());
         let key = format!("{}:{hash}:{}", Self::NAME, self.api.as_str());
         let mut registry = lock_write();
@@ -79,10 +86,6 @@ pub(crate) struct BoundEndpoint {
 }
 
 impl BoundEndpoint {
-    pub(super) fn scope_key(self, api: OpenAiCompatibleApi) -> String {
-        format!("{}:{}", self.cache_key, api.as_str())
-    }
-
     pub(super) fn credentials(self) -> (&'static str, &'static str) {
         let hash = self.hash;
         (
@@ -102,7 +105,7 @@ impl ProviderDescriptor {
         let Some(endpoint) = self.bound_endpoint else {
             return Ok(builder);
         };
-        if !base.is_some_and(|url| digest(url.as_str()) == endpoint.hash) {
+        if base.is_none_or(|url| digest(url.as_str()) != endpoint.hash) {
             return Err(ModelError::InvalidResponse(
                 "configured provider endpoint changed".into(),
             ));

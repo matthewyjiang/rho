@@ -63,9 +63,9 @@ pub(super) fn is_provider_api_key_env_var(name: &str) -> bool {
 /// The host does not have to be interned yet. CLI `--auth` uses this because
 /// [`crate::auth_profiles`] is the static built-in list.
 pub fn is_custom_provider_api_key_auth(value: &str) -> bool {
-    value
-        .strip_suffix("-api-key")
-        .is_some_and(|name| validate_custom_provider_name(name).is_ok())
+    value.strip_suffix("-api-key").is_some_and(|name| {
+        validate_custom_provider_name(name).is_ok() || CliProxyApi::is_endpoint_key(name)
+    })
 }
 
 fn leak_str(value: String) -> &'static str {
@@ -300,21 +300,6 @@ pub fn custom_openai_compatible_provider(name: &str) -> Option<&'static Provider
         .find(|descriptor| descriptor.name == name)
 }
 
-impl ProviderDescriptor {
-    /// A credential source resolves by name. Pin the same descriptor the
-    /// builder selected even if the foreground profile changed in between.
-    pub(crate) fn with_credential_scope<T>(self, acquire: impl FnOnce() -> T) -> T {
-        if !self.is_custom_openai_compatible() {
-            return acquire();
-        }
-        let key = self.bound_endpoint.map_or_else(
-            || self.name.to_owned(),
-            |endpoint| endpoint.scope_key(self.openai_compatible_api()),
-        );
-        TASK_SCOPE.sync_scope(Arc::from([key]), acquire)
-    }
-}
-
 pub fn interned_custom_provider(name: &str) -> Option<&'static ProviderDescriptor> {
     custom_openai_compatible_provider(name).or_else(|| lock_read().interned.get(name).copied())
 }
@@ -329,17 +314,17 @@ pub(crate) fn interned_custom_provider_for_auth(auth: &str) -> Option<&'static P
             .auth_modes()
             .any(|mode| mode.id == auth && !matches!(mode.auth_kind, ProviderAuthKind::None))
     };
-    custom_openai_compatible_providers()
-        .into_iter()
-        .find(matches)
-        .or_else(|| {
-            lock_read()
-                .interned
-                .values()
-                .copied()
-                .filter(|d| d.bound_endpoint.is_none())
-                .find(matches)
-        })
+    let active = custom_openai_compatible_providers();
+    active.iter().copied().find(matches).or_else(|| {
+        lock_read()
+            .interned
+            .values()
+            .copied()
+            .filter(|d| {
+                d.bound_endpoint.is_none() && !active.iter().any(|visible| visible.name == d.name)
+            })
+            .find(matches)
+    })
 }
 
 /// Names no custom provider takes: `all`, which selects every provider,
@@ -397,7 +382,9 @@ fn intern(
     } else {
         leak_str(metadata_upstream.to_string())
     };
-    let auth_id = leak_str(custom_provider_api_key_auth_id(name));
+    let auth_id = leak_str(custom_provider_api_key_auth_id(
+        bound_endpoint.map_or(name, |endpoint| endpoint.cache_key),
+    ));
     let (account, env_var) = match bound_endpoint {
         Some(endpoint) => endpoint.credentials(),
         None => (

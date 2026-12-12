@@ -263,3 +263,36 @@ fn a_shared_name_names_neither_model_on_its_own() {
         );
     });
 }
+
+// Covers: a cached miss must expire on discovery without naming a legacy host's model.
+// Owner: model display name cache
+#[test]
+fn cliproxyapi_display_names_follow_the_discovered_endpoint() {
+    use crate::provider::{
+        custom_provider_registry_test_lock, CliProxyApi, CustomProviderThreadScope,
+        OpenAiCompatibleApi,
+    };
+    let _lock = custom_provider_registry_test_lock();
+    with_empty_caches(|| {
+        let name = CliProxyApi::NAME;
+        let model = "team/alias";
+        let profile = CliProxyApi {
+            base_url: &"https://example.test/a".parse().unwrap(),
+            api: OpenAiCompatibleApi::Responses,
+        };
+        let scope =
+            CustomProviderThreadScope::enter(profile.intern_with(std::iter::empty()).unwrap());
+        assert_eq!(model_display_name(name, model), None);
+        replace_cached_provider_models_for_tests(
+            provider_models::cache_key(name),
+            &[provider_model(model, "Team model")],
+        )
+        .unwrap();
+        assert_eq!(
+            model_display_name(name, model).as_deref(),
+            Some("Team model")
+        );
+        drop(scope);
+        assert_eq!(model_display_name(name, model), None);
+    });
+}

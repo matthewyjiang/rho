@@ -221,7 +221,7 @@ pub(crate) fn write_cached_provider_model_raw_json_for_tests(
     )
 }
 
-fn cache_key(provider: &str) -> &str {
+pub(super) fn cache_key(provider: &str) -> &str {
     provider::provider_descriptor(provider)
         .and_then(|d| d.bound_endpoint)
         .map_or(provider, |endpoint| endpoint.cache_key)

@@ -436,9 +436,17 @@ fn cliproxyapi_key_follows_endpoint_not_visible_name_or_wire() {
     {
         let _a = CustomProviderThreadScope::enter(a);
         assert_eq!(key(), None);
-        save_provider_api_key(&store, name, "profile").unwrap();
+        let auth = custom_openai_compatible_provider(name)
+            .unwrap()
+            .auth_modes()
+            .find(|mode| mode.auth_kind != ProviderAuthKind::None)
+            .unwrap()
+            .id;
+        assert!(is_custom_provider_api_key_auth(auth));
+        save_provider_api_key(&store, auth, "profile").unwrap();
         {
             let _b = CustomProviderThreadScope::enter(b);
+            assert!(save_provider_api_key(&store, auth, "stale").is_err());
             assert_eq!(key(), None);
         }
         let _chat = CustomProviderThreadScope::enter(chat);
