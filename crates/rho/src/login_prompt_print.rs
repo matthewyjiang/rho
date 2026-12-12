@@ -32,30 +32,37 @@ fn login_prompt_lines<'a>(provider_label: &str, prompt: &'a LoginPrompt) -> Vec<
 /// A loopback callback needs a browser on this machine or a forwarded port.
 /// Keep the command on its own line so a narrow composer can show it.
 pub(crate) fn browser_note(prompt: &LoginPrompt) -> Vec<Cow<'static, str>> {
-    match (prompt.browser, loopback_callback_port(&prompt.url)) {
-        (BrowserOpen::Skipped | BrowserOpen::Failed, Some(port)) => vec![
-            format!("open it in a browser on this machine, or forward port {port} first:").into(),
-            format!("ssh -L {port}:127.0.0.1:{port}").into(),
+    let forward = match prompt.browser {
+        BrowserOpen::Launched => None,
+        BrowserOpen::Skipped | BrowserOpen::Failed => loopback_forward(prompt),
+    };
+    match forward {
+        Some(command) => vec![
+            "open on this machine, or run on the browser machine (HOST = this SSH host):".into(),
+            command.into(),
         ],
-        (browser, _) => vec![browser.note().into()],
+        None => vec![prompt.browser.note().into()],
     }
 }
 
-/// The port of the loopback listener that `authorization_url` sends the
-/// browser back to, if it names one: as OAuth's `redirect_uri`, or
-/// OpenRouter's `callback_url`.
-fn loopback_callback_port(authorization_url: &str) -> Option<u16> {
-    let url = url::Url::parse(authorization_url).ok()?;
+/// Preserve the callback host: `localhost` can name an IPv6-only listener.
+fn loopback_forward(prompt: &LoginPrompt) -> Option<String> {
+    if prompt.user_code.is_some() {
+        return None;
+    }
+    let url = url::Url::parse(&prompt.url).ok()?;
     let (_, redirect) = url
         .query_pairs()
         .find(|(name, _)| name == "redirect_uri" || name == "callback_url")?;
     let redirect = url::Url::parse(&redirect).ok()?;
-    let loopback = match redirect.host()? {
+    let host = redirect.host()?;
+    let loopback = match host {
         url::Host::Ipv4(address) => address.is_loopback(),
         url::Host::Ipv6(address) => address.is_loopback(),
         url::Host::Domain(name) => name == "localhost",
     };
-    loopback.then(|| redirect.port()).flatten()
+    let port = redirect.port()?;
+    loopback.then(|| format!(r#"ssh -N -L "{port}:{host}:{port}" HOST"#))
 }
 
 #[cfg(test)]

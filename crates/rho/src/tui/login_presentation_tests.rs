@@ -246,18 +246,21 @@ fn a_loopback_callback_names_this_machine_when_no_browser_opened() {
         notes("https://auth.example/authorize?redirect_uri=https%3A%2F%2Fauth.example%2Fdone"),
         ["open this URL on any machine"]
     );
-    let forward = [
-        "open it in a browser on this machine, or forward port 41234 first:",
-        "ssh -L 41234:127.0.0.1:41234",
-    ];
-    assert_eq!(
-        notes(
-            "https://auth.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A41234%2Fcallback"
-        ),
-        forward
-    );
-    assert_eq!(
-        notes("https://openrouter.ai/auth?callback_url=http%3A%2F%2Flocalhost%3A41234%2Fcallback"),
-        forward
-    );
+    for (parameter, host) in [
+        ("redirect_uri", "127.0.0.1"),
+        ("redirect_uri", "[::1]"),
+        ("callback_url", "localhost"),
+    ] {
+        let mut url = url::Url::parse("https://example.org/auth").unwrap();
+        url.query_pairs_mut()
+            .append_pair(parameter, &format!("http://{host}:41234/callback"));
+        assert_eq!(
+            notes(url.as_str()),
+            [
+                "open on this machine, or run on the browser machine (HOST = this SSH host):"
+                    .to_owned(),
+                format!(r#"ssh -N -L "41234:{host}:41234" HOST"#),
+            ]
+        );
+    }
 }
