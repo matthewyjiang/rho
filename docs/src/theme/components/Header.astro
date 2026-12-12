@@ -120,13 +120,17 @@ const shouldRenderSearch =
   }
   .tb__tools {
     grid-area: tools;
-    reading-flow: flex-visual;
     display: flex;
     align-items: center;
     gap: 0.25rem;
   }
-  .tb__search {
-    order: -1;
+  @supports (reading-flow: flex-visual) {
+    .tb__tools {
+      reading-flow: flex-visual;
+    }
+    .tb__search {
+      order: -1;
+    }
   }
   .tb__icon {
     display: inline-grid;
@@ -161,7 +165,7 @@ const shouldRenderSearch =
       margin-inline-start: 0.25rem;
     }
     /* Leave room for Starlight's fixed sidebar menu button. */
-    :global([data-has-sidebar]) .tb__cta {
+    :global([data-has-sidebar]) .tb__tools {
       margin-inline-end: calc(var(--sl-menu-button-size) + 0.5rem);
     }
     .tb__nav {

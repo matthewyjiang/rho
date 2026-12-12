@@ -75,7 +75,6 @@ const { pitch, action } = Astro.props
   @media (max-width: 50rem) {
     .hero {
       grid-template-columns: minmax(0, 1fr);
-      reading-flow: grid-rows;
       gap: 1.5rem;
       margin-top: 1.5rem;
     }
@@ -83,11 +82,16 @@ const { pitch, action } = Astro.props
       font-size: min(12vw, 3.5rem);
       gap: 0.35rem;
     }
-    .jump {
-      display: inline-flex;
-    }
-    section {
-      order: 1;
+    @supports (reading-flow: grid-rows) {
+      .hero {
+        reading-flow: grid-rows;
+      }
+      .jump {
+        display: inline-flex;
+      }
+      section {
+        order: 1;
+      }
     }
   }
 </style>
