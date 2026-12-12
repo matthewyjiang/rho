@@ -608,15 +608,9 @@ struct App {
     info_tree_deferred: bool,
     /// Last `/spend` reports; outlives the overlay.
     spend: spend_overlay::SpendCache,
-    usage_limits_live: std::collections::BTreeMap<
-        crate::usage_limits::UsageProviderKind,
-        limits_command::LiveUsage,
-    >,
+    pending_limits: Option<limits_command::PendingLimits>,
     /// Open `/diff` popup state; dropped once its picker closes.
     diff_viewer: Option<diff_viewer::DiffViewer>,
-    /// Built on first `/limits` use; constructing a client loads TLS roots,
-    /// which startup should not pay for a feature that may never run.
-    usage_limits_client: std::sync::OnceLock<reqwest::Client>,
     usage: UsageUi,
     model_metadata: Option<ModelMetadata>,
     prompt_history: prompt_history::PromptHistory,

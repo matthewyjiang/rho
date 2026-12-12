@@ -478,6 +478,21 @@ pub fn load_kimi_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<
     })
 }
 
+/// Persist an OAuth rotation only if the sign-in it refreshed is still current.
+/// A logout or a replacement login wins over a late refresh.
+pub fn save_refreshed_kimi_tokens(
+    store: &dyn CredentialStore,
+    previous: &KimiTokens,
+    refreshed: &KimiTokens,
+) -> CredentialResult<()> {
+    save_refreshed_tokens(
+        store,
+        crate::provider::KIMI_TOKENS_ACCOUNT,
+        previous,
+        refreshed,
+    )
+}
+
 pub fn save_kimi_tokens(store: &dyn CredentialStore, tokens: &KimiTokens) -> CredentialResult<()> {
     let secret = serde_json::to_string(tokens)
         .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
@@ -508,6 +523,16 @@ pub fn load_xai_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<X
     serde_json::from_str(&secret).map(Some).map_err(|err| {
         CredentialError::InvalidData(format!("invalid stored SpaceXSI token JSON: {err}"))
     })
+}
+
+/// Persist an OAuth rotation only if the sign-in it refreshed is still current.
+/// A logout or a replacement login wins over a late refresh.
+pub fn save_refreshed_xai_tokens(
+    store: &dyn CredentialStore,
+    previous: &XaiTokens,
+    refreshed: &XaiTokens,
+) -> CredentialResult<()> {
+    save_refreshed_tokens(store, XAI_TOKENS_ACCOUNT, previous, refreshed)
 }
 
 pub fn save_xai_tokens(store: &dyn CredentialStore, tokens: &XaiTokens) -> CredentialResult<()> {

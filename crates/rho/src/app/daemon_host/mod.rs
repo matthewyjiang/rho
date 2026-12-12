@@ -54,6 +54,7 @@ mod hooks_store;
 mod job_feed;
 mod job_records;
 mod jobs;
+mod limits;
 mod logins;
 mod machine;
 mod machine_forge;
@@ -120,6 +121,7 @@ pub(super) struct DaemonHost {
     /// Shared with the logins, which refresh the sessions' options once
     /// they saved a credential.
     sessions: Arc<Sessions>,
+    limits: crate::usage_limits::Limits,
     logins: Arc<Logins>,
     plugins: plugins::Plugins,
     /// The hooks files `rho/hooks/file/*` and `rho/hooks/config/*` write.
@@ -192,6 +194,7 @@ impl DaemonHost {
             socket,
             started_at,
             started: Instant::now(),
+            limits: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon)
                 .with_push(Arc::clone(&push))

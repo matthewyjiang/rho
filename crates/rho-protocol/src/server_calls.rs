@@ -74,6 +74,7 @@ pub(crate) enum ServiceCall {
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
     ListRuntimes(RuntimeListParams),
+    ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ListProviders(ProviderListParams),
     SaveAuthKey(AuthKeyParams),
     LogoutAuth(AuthLogoutParams),
@@ -367,6 +368,7 @@ impl ServiceCall {
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
+            | Self::ReadLimits(..)
             | Self::ListProviders(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
@@ -479,6 +481,7 @@ impl ServiceCall {
             | Self::DeleteSession(_)
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
+            | Self::ReadLimits(..)
             | Self::ListProviders(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
@@ -692,6 +695,9 @@ impl ServiceCall {
             }
             Self::ListRuntimes(params) => {
                 encode_result::<RuntimeList>(&service.list_runtimes(params).await?)
+            }
+            Self::ReadLimits(params, models) => {
+                encode_result::<LimitsRead>(&service.read_limits(params, models).await?)
             }
             Self::ListProviders(params) => {
                 encode_result::<ProviderList>(&service.list_providers(params).await?)

@@ -1,124 +1,76 @@
-//! Last-successful provider usage windows for `/limits` (OAuth endpoints and `agy usage`).
-//!
-//! This is a stale-while-revalidate snapshot: the overlay may show it
-//! immediately, then replace rows as live fetches complete. Errors are never
-//! stored as usage. Claude Code observations live in the claude-code cache,
-//! not here.
+//! One last good read and one in-flight refresh per source. Neither is
+//! persisted: the old label-only disk snapshot cannot identify a login.
 
-use std::{
-    fs::{self, File},
-    io::{self, Write},
-    path::{Path, PathBuf},
-};
+use std::future::Future;
+use std::sync::{Arc, Mutex, Weak};
 
-use serde::{Deserialize, Serialize};
+use rho_protocol::{LimitsOrigin, LimitsSample, LimitsSection};
+use tokio::sync::OnceCell;
 
-use super::usage_limits::{UsageLimitWindow, UsageProviderKind};
-
-const CACHE_VERSION: u32 = 1;
-const STATE_FILE_NAME: &str = "oauth-usage-limits.json";
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct UsageLimitsCache {
-    #[serde(default = "cache_version")]
-    pub version: u32,
-    #[serde(default)]
-    pub providers: Vec<CachedProviderLimits>,
+/// A private equality key, never a wire ID. A token rotation can miss the
+/// cache, but a different login must never hit it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Binding {
+    Machine,
+    Credentials([u8; 32]),
 }
 
-impl Default for UsageLimitsCache {
-    fn default() -> Self {
-        Self {
-            version: CACHE_VERSION,
-            providers: Vec::new(),
+#[derive(Default)]
+pub(crate) struct Slot {
+    cached: Mutex<Option<(Binding, LimitsSample)>>,
+    active: Mutex<Weak<Refresh>>,
+}
+
+struct Refresh {
+    binding: Binding,
+    result: OnceCell<Option<LimitsSection>>,
+}
+
+impl Slot {
+    pub(crate) fn last(&self, binding: Binding) -> Option<LimitsSample> {
+        let cached = self.cached.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, sample) = cached.as_ref().filter(|(key, _)| *key == binding)?;
+        let mut sample = sample.clone();
+        sample.origin = LimitsOrigin::Cached;
+        Some(sample)
+    }
+
+    pub(crate) fn remember(&self, binding: Binding, sample: &LimitsSample) {
+        if !sample.partial {
+            *self.cached.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((binding, sample.clone()));
         }
     }
-}
 
-fn cache_version() -> u32 {
-    CACHE_VERSION
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CachedProviderLimits {
-    pub provider: String,
-    pub fetched_at_unix: i64,
-    pub windows: Vec<UsageLimitWindow>,
-}
-
-impl UsageLimitsCache {
-    pub fn get(&self, kind: UsageProviderKind) -> Option<&CachedProviderLimits> {
-        let label = kind.label();
-        self.providers.iter().find(|entry| entry.provider == label)
-    }
-
-    pub fn upsert(
-        &mut self,
-        kind: UsageProviderKind,
-        windows: Vec<UsageLimitWindow>,
-        fetched_at_unix: i64,
-    ) {
-        let label = kind.label().to_string();
-        if let Some(existing) = self
-            .providers
-            .iter_mut()
-            .find(|entry| entry.provider == label)
-        {
-            existing.windows = windows;
-            existing.fetched_at_unix = fetched_at_unix;
-            return;
-        }
-        self.providers.push(CachedProviderLimits {
-            provider: label,
-            fetched_at_unix,
-            windows,
-        });
-        self.providers
-            .sort_by(|left, right| left.provider.cmp(&right.provider));
+    /// Concurrent clients can share a probe only for the same credentials.
+    /// Never queue an unbounded backlog of subprocesses or OAuth refreshes.
+    pub(crate) async fn refresh(
+        &self,
+        binding: Binding,
+        fetch: impl Future<Output = Option<LimitsSection>>,
+    ) -> Result<Option<LimitsSection>, Busy> {
+        let request = {
+            let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(request) = active.upgrade() {
+                if request.binding != binding {
+                    return Err(Busy);
+                }
+                request
+            } else {
+                let request = Arc::new(Refresh {
+                    binding,
+                    result: OnceCell::new(),
+                });
+                *active = Arc::downgrade(&request);
+                request
+            }
+        };
+        Ok(request.result.get_or_init(|| fetch).await.clone())
     }
 }
 
-pub fn default_path() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::rho_dir()?.join("cache").join(STATE_FILE_NAME))
-}
-
-pub fn load() -> UsageLimitsCache {
-    default_path()
-        .ok()
-        .and_then(|path| load_from(&path).ok())
-        .unwrap_or_default()
-}
-
-pub fn load_from(path: &Path) -> io::Result<UsageLimitsCache> {
-    let bytes = fs::read(path)?;
-    let cache = serde_json::from_slice::<UsageLimitsCache>(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if cache.version != CACHE_VERSION {
-        return Ok(UsageLimitsCache::default());
-    }
-    Ok(cache)
-}
-
-pub fn save(cache: &UsageLimitsCache) -> io::Result<()> {
-    let path = default_path().map_err(io::Error::other)?;
-    save_to(&path, cache)
-}
-
-pub fn save_to(path: &Path, cache: &UsageLimitsCache) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let encoded = serde_json::to_vec_pretty(cache)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let tmp = path.with_extension("json.tmp");
-    {
-        let mut file = File::create(&tmp)?;
-        file.write_all(&encoded)?;
-        file.sync_all()?;
-    }
-    fs::rename(&tmp, path)?;
-    Ok(())
-}
+#[derive(Debug)]
+pub(crate) struct Busy;
 
 #[cfg(test)]
 #[path = "usage_limits_cache_tests.rs"]

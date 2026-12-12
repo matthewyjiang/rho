@@ -92,6 +92,7 @@ pub use rho_tools as tools_lib;
 
 // Same pair as `rho_providers::tls`: keep the constructors crate-private here
 // rather than growing the published providers surface.
+#[cfg(test)]
 pub(crate) fn reqwest_client() -> reqwest::Client {
     rho_providers::ensure_rustls_ring_provider();
     reqwest::Client::new()

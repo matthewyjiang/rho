@@ -9616,6 +9616,215 @@
       ],
       "type": "object"
     },
+    "LimitsFailure": {
+      "anyOf": [
+        {
+          "enum": [
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "The read itself was throttled, not a measure of remaining quota.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsOrigin": {
+      "anyOf": [
+        {
+          "enum": [
+            "live",
+            "cached",
+            "observed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsReadParams": {
+      "properties": {
+        "refresh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsSectionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a passive snapshot. Refresh only on an explicit user action."
+        },
+        "scope": {
+          "$ref": "#/$defs/LimitsScope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "LimitsReadResponse": {
+      "properties": {
+        "sections": {
+          "description": "Snapshot in display order, or just the requested section (none if disconnected).",
+          "items": {
+            "$ref": "#/$defs/LimitsSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sections"
+      ],
+      "type": "object"
+    },
+    "LimitsSample": {
+      "properties": {
+        "at_unix": {
+          "description": "Unix seconds at the reading, never the time of a subsequent failure.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "origin": {
+          "$ref": "#/$defs/LimitsOrigin"
+        },
+        "partial": {
+          "description": "Known incomplete data. An optional meter not offered by a plan isn't missing data.",
+          "type": "boolean"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/LimitsWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "origin",
+        "at_unix",
+        "partial",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "LimitsScope": {
+      "anyOf": [
+        {
+          "const": "models",
+          "description": "The credential view of this connection's latest `rho/model/list` request.",
+          "type": "string"
+        },
+        {
+          "const": "stored",
+          "description": "This machine's configured credential store, without environment overrides.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which credentials the daemon uses. Neither choice supplies a command environment."
+    },
+    "LimitsSection": {
+      "properties": {
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A failed update can still return an earlier sample."
+        },
+        "id": {
+          "$ref": "#/$defs/LimitsSectionId"
+        },
+        "label": {
+          "type": "string"
+        },
+        "refreshable": {
+          "type": "boolean"
+        },
+        "sample": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsSample"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last useful reading. Missing is not the same as a successful empty reading."
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "refreshable"
+      ],
+      "type": "object"
+    },
+    "LimitsSectionId": {
+      "description": "Stable within a source view. Match by equality, not by display label.",
+      "type": "string"
+    },
+    "LimitsWindow": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "description": "A safe status such as a warning or overage, never a provider diagnostic.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observed_at_unix": {
+          "description": "Time of this individual observation, in Unix seconds.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "remaining_percent": {
+          "description": "Percentage left, from 0 to 100. Missing means unknown, not exhausted.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "resets_at_unix": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "LinkGrant": {
       "description": "What a linked machine may do on the machine that keeps the grant, which\nenforces it. A new link may start sessions, up to\n[`PermissionMode::Bypass`], in any folder ([`Self::default`]); the\nmachine that keeps it may lower it ([`super::MESH_GRANT_UPDATE`]). Protocol minors\nmay add fields, which a reader that does not know them ignores where it\nonly shows a grant. Where a grant is set or reported, a field it does\nnot know is refused instead ([`Self::from_value_strictly`]), and a kept\ngrant it cannot read allows nothing, as a newer rho's narrowing field\nmust never be dropped and leave a wider grant.",
       "properties": {
@@ -26264,6 +26473,14 @@
       },
       "result": {
         "$ref": "#/$defs/JobListResponse"
+      }
+    },
+    "rho/limits/read": {
+      "params": {
+        "$ref": "#/$defs/LimitsReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LimitsReadResponse"
       }
     },
     "rho/mcp/config/get": {

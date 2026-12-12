@@ -38,6 +38,18 @@ impl SettingsService for DaemonHost {
         self.sessions.settings().set_table(params).await
     }
 
+    fn limits_environment(&self, models: &ClientEnvironment) -> Option<ClientEnvironment> {
+        limits::project(models)
+    }
+
+    async fn read_limits(
+        &self,
+        params: LimitsReadParams,
+        models: Option<ClientEnvironment>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        limits::read(&self.limits, params, models).await
+    }
+
     async fn list_models(&self, params: ModelListParams) -> Result<ModelWatch, RpcError> {
         models::watch(params, &self.sessions).await
     }
