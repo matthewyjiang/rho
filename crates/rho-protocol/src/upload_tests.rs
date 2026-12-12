@@ -30,6 +30,9 @@ impl UploadSource for Source {
 
 #[derive(Default)]
 struct Receiver {
+    begin_error: Option<serde_json::Value>,
+    capacity: Option<Arc<tokio::sync::Semaphore>>,
+    abort_callers: Mutex<Vec<crate::ConnectionId>>,
     hold_begin: bool,
     begun: Notify,
     release: Notify,
@@ -65,11 +68,28 @@ impl HostService for Receiver {
 }
 
 impl UploadService for Receiver {
+    fn try_admit(&self) -> Result<impl Send + 'static, UploadLimit> {
+        self.capacity
+            .clone()
+            .map(|slots| slots.try_acquire_owned())
+            .transpose()
+            .map_err(|_| UploadLimit::Exceeded {
+                name: UploadBudget::ActiveOperations,
+                asked: 2,
+                limit: 1,
+            })
+    }
+
     async fn begin(
         &self,
         _: Caller,
         _: UploadBeginParams,
     ) -> Result<UploadBeginResponse, RpcError> {
+        if let Some(data) = &self.begin_error {
+            return Err(
+                RpcError::new(ErrorCode::InvalidParams, "private-value").with_data(data.clone())
+            );
+        }
         self.begun.notify_one();
         if self.hold_begin {
             self.release.notified().await;
@@ -121,8 +141,9 @@ impl UploadService for Receiver {
         })
     }
 
-    fn abort(&self, _: Caller, p: UploadAbortParams) -> Result<UploadAbortResponse, RpcError> {
+    fn abort(&self, caller: Caller, p: UploadAbortParams) -> Result<UploadAbortResponse, RpcError> {
         assert_eq!(p.upload, batch());
+        self.abort_callers.lock().unwrap().push(caller.connection);
         self.aborted.notify_one();
         Ok(UploadAbortResponse {})
     }
@@ -232,6 +253,10 @@ async fn cancelled_upload_drains_begin_and_aborts_on_the_same_connection() {
                 limit: 1
             })
         ));
+        // Consume the refused finish's abort before testing the late begin.
+        tokio::time::timeout(RESPONSE_DEADLINE, host.aborted.notified())
+            .await
+            .unwrap();
         if drop_future {
             drop(upload);
         } else {
@@ -441,7 +466,7 @@ async fn upload_budget_failures_survive_rpc_redaction() {
         .await
         .unwrap_err();
     assert!(
-        matches!(failure,UploadError::Limit(UploadLimit::Exceeded { name: UploadBudget::BodyBytes, asked, limit: UPLOAD_BODY_MAX_BYTES }) if asked > UPLOAD_BODY_MAX_BYTES)
+        matches!(failure,UploadError::Limit(UploadLimit::Exceeded { name: UploadBudget::BodyBytes, asked, limit }) if asked > limit && limit == UPLOAD_BODY_MAX_BYTES as u64)
     );
 
     let mut peer = Peer::connect(Arc::new(Receiver::default()));
@@ -461,8 +486,8 @@ async fn upload_budget_failures_survive_rpc_redaction() {
         error.data,
         Some(serde_json::json!(UploadLimit::Exceeded {
             name: UploadBudget::BodyBytes,
-            asked,
-            limit: UPLOAD_BODY_MAX_BYTES
+            asked: asked as u64,
+            limit: UPLOAD_BODY_MAX_BYTES as u64
         }))
     );
 }
@@ -522,3 +547,6 @@ async fn upload_cancel_at_eof_does_not_open_the_next_file() {
         .await;
     assert!(matches!(result, Err(UploadError::Cancelled)));
 }
+
+#[path = "upload_admission_tests.rs"]
+mod admission;

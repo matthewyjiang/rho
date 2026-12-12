@@ -49,6 +49,11 @@ impl TryFrom<String> for UploadId {
 impl UploadId {
     pub(crate) fn in_message(value: &serde_json::Value) -> Option<Self> {
         let id = value.get("upload")?.as_str()?;
+        // Admission failures inspect the handle on the reader. Never copy
+        // an unbounded string from an otherwise unvalidated message.
+        if id.len() != 36 {
+            return None;
+        }
         Self::try_from(id.to_owned()).ok()
     }
 
@@ -255,9 +260,17 @@ pub enum UploadBudget {
     ChunkBytes,
     BodyBytes,
     OutstandingOperations,
+    /// Safe storage left after accounting for reservations.
+    StorageBytes,
+    /// Storage allocated to one session.
+    SessionBytes,
+    /// Open batches.
+    ActiveBatches,
+    /// Data operations across all connections.
+    ActiveOperations,
 }
 
-/// Manifest and wire validation errors, free of user-provided strings.
+/// Upload validation and resource limits, free of user-provided strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 pub enum UploadLimit {
@@ -268,8 +281,8 @@ pub enum UploadLimit {
     #[error("upload {name:?}: asked {asked}, limit {limit}")]
     Exceeded {
         name: UploadBudget,
-        asked: usize,
-        limit: usize,
+        asked: u64,
+        limit: u64,
     },
 }
 
@@ -307,7 +320,11 @@ pub(crate) fn check_limit(
     limit: usize,
 ) -> Result<(), UploadLimit> {
     if asked > limit {
-        Err(UploadLimit::Exceeded { name, asked, limit })
+        Err(UploadLimit::Exceeded {
+            name,
+            asked: asked as u64,
+            limit: limit as u64,
+        })
     } else {
         Ok(())
     }
