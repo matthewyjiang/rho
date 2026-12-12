@@ -57,7 +57,11 @@ impl From<ClientError> for UploadError {
         match error {
             ClientError::Rpc { error, .. } => match error.error_code() {
                 Some(ErrorCode::MethodNotFound) => Self::Unsupported,
-                code => Self::Rejected(code),
+                code => error
+                    .data
+                    .and_then(|data| serde_json::from_value(data).ok())
+                    .map(Self::Limit)
+                    .unwrap_or(Self::Rejected(code)),
             },
             ClientError::DecodeResult { .. } => Self::InvalidResponse,
             _ => Self::Connection,
@@ -89,6 +93,18 @@ impl Drop for AbortOnDrop {
 }
 
 impl Client {
+    async fn upload_request<M: Method>(
+        &self,
+        params: &M::Params,
+        observe: Option<super::ObserveResult>,
+    ) -> Result<M::Result, UploadError> {
+        let value = self.request_observed::<M>(params, observe).await?;
+        if !value.is_object() {
+            return Err(UploadError::InvalidResponse);
+        }
+        serde_json::from_value(value).map_err(|_| UploadError::InvalidResponse)
+    }
+
     /// Publish one batch, without sending a prompt. Poll on a background
     /// executor. Dropping the future or resolving `cancel` requests abort;
     /// neither rolls back publication. There is no automatic retry.
@@ -117,11 +133,7 @@ impl Client {
         });
         let pending = abort.clone();
         let observe = Box::new(move |answer: &serde_json::Value| {
-            if let Some(id) = answer
-                .get("upload")
-                .and_then(|v| v.as_str())
-                .and_then(|s| UploadId::try_from(s.to_owned()).ok())
-            {
+            if let Some(id) = UploadId::in_message(answer) {
                 let _ = pending.upload.set(id);
             }
         });
@@ -129,7 +141,7 @@ impl Client {
         let begin = tokio::select! {
             biased;
             () = &mut cancel => return Err(UploadError::Cancelled),
-            result = self.request_observed::<UploadBegin>(&manifest, Some(observe)) => result?,
+            result = self.upload_request::<UploadBegin>(&manifest, Some(observe)) => result?,
         };
         if !(1..=UPLOAD_CHUNK_MAX_BYTES).contains(&begin.max_chunk_bytes) {
             return Err(UploadError::InvalidResponse);
@@ -150,7 +162,7 @@ impl Client {
         let answer = tokio::select! {
             biased;
             () = &mut cancel => return Err(UploadError::Cancelled),
-            result = self.request::<UploadFinish>(&finish) => result?,
+            result = self.upload_request::<UploadFinish>(&finish,None) => result?,
         };
         answer.check_size()?;
         let mut paths = HashSet::new();
@@ -201,7 +213,7 @@ impl Client {
                 offset,
                 data: UploadChunk::new(chunk)?,
             };
-            let reply = self.request::<UploadWrite>(&write).await?;
+            let reply = self.upload_request::<UploadWrite>(&write, None).await?;
             offset += len;
             if reply.next_offset != offset {
                 return Err(UploadError::InvalidResponse);

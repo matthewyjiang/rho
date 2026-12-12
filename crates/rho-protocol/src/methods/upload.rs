@@ -18,6 +18,12 @@ pub const UPLOAD_CHUNK_MAX_BYTES: u32 = HOST_STREAM_READ_MAX_BYTES;
 /// Reserve the same envelope for a manifest, digest list or result as for a chunk.
 pub const UPLOAD_BODY_MAX_BYTES: usize = UPLOAD_CHUNK_MAX_BYTES as usize / 3 * 4;
 
+// A finish has a fixed UUID, then 64 hex digits, quotes and a separator
+// per file (except the last separator).
+const FINISH_FIXED: usize =
+    r#"{"upload":"00000000-0000-0000-0000-000000000000","sha256":[]}"#.len() - 1;
+pub const UPLOAD_MAX_FILES: usize = (UPLOAD_BODY_MAX_BYTES - FINISH_FIXED) / 67;
+
 /// A connection-local batch handle, a lowercase hyphenated UUID.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "String")]
@@ -41,6 +47,11 @@ impl TryFrom<String> for UploadId {
 }
 
 impl UploadId {
+    pub(crate) fn in_message(value: &serde_json::Value) -> Option<Self> {
+        let id = value.get("upload")?.as_str()?;
+        Self::try_from(id.to_owned()).ok()
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -65,11 +76,7 @@ pub struct UploadBeginParams {
 impl UploadBeginParams {
     /// Validate the manifest before reserving space or opening a source.
     pub fn total_bytes(&self) -> Result<u64, UploadLimit> {
-        // Each finished SHA-256 takes 64 hex digits, quotes and a separator.
-        const FIXED: usize =
-            r#"{"upload":"00000000-0000-0000-0000-000000000000","sha256":[]}"#.len() - 1;
-        const MAX_FILES: usize = (UPLOAD_BODY_MAX_BYTES - FIXED) / 67;
-        check_limit("files", self.files.len(), MAX_FILES)?;
+        check_limit(UploadBudget::Files, self.files.len(), UPLOAD_MAX_FILES)?;
         if self.session.as_str().is_empty() || self.files.is_empty() {
             return Err(UploadLimit::Invalid);
         }
@@ -109,7 +116,11 @@ pub struct UploadChunk(Vec<u8>);
 
 impl UploadChunk {
     pub fn new(bytes: Vec<u8>) -> Result<Self, UploadLimit> {
-        check_limit("chunk bytes", bytes.len(), UPLOAD_CHUNK_MAX_BYTES as usize)?;
+        check_limit(
+            UploadBudget::ChunkBytes,
+            bytes.len(),
+            UPLOAD_CHUNK_MAX_BYTES as usize,
+        )?;
         if bytes.is_empty() {
             return Err(UploadLimit::Invalid);
         }
@@ -197,6 +208,15 @@ pub struct UploadFinishParams {
     pub sha256: Vec<UploadDigest>,
 }
 
+impl UploadFinishParams {
+    pub(crate) fn validate(&self) -> Result<(), UploadLimit> {
+        if self.sha256.is_empty() {
+            return Err(UploadLimit::Invalid);
+        }
+        check_limit(UploadBudget::Files, self.sha256.len(), UPLOAD_MAX_FILES)
+    }
+}
+
 /// A daemon-generated native absolute path and its file URI, not local paths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UploadedAttachment {
@@ -226,16 +246,28 @@ pub struct UploadAbortParams {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct UploadAbortResponse {}
 
+/// Only these names can reach diagnostics from remote limit errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum UploadBudget {
+    Files,
+    ChunkBytes,
+    BodyBytes,
+    OutstandingOperations,
+}
+
 /// Manifest and wire validation errors, free of user-provided strings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
 pub enum UploadLimit {
     #[error("invalid upload parameters")]
     Invalid,
     #[error("upload total exceeds the u64 byte range")]
     Overflow,
-    #[error("upload {name}: asked {asked}, limit {limit}")]
+    #[error("upload {name:?}: asked {asked}, limit {limit}")]
     Exceeded {
-        name: &'static str,
+        name: UploadBudget,
         asked: usize,
         limit: usize,
     },
@@ -255,11 +287,11 @@ fn check_upload_body(body: &impl Serialize) -> Result<(), UploadLimit> {
     }
     let mut size = Size::default();
     serde_json::to_writer(&mut size, body).map_err(|_| UploadLimit::Invalid)?;
-    check_limit("body bytes", size.0, UPLOAD_BODY_MAX_BYTES)
+    check_limit(UploadBudget::BodyBytes, size.0, UPLOAD_BODY_MAX_BYTES)
 }
 
 pub(crate) fn check_limit(
-    name: &'static str,
+    name: UploadBudget,
     asked: usize,
     limit: usize,
 ) -> Result<(), UploadLimit> {

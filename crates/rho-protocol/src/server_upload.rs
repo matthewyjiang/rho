@@ -91,19 +91,17 @@ impl Uploads {
             return;
         }
         let Ok(slot) = self.0.clone().try_lock_owned() else {
-            responder.send(Err(RpcError::new(
-                ErrorCode::InvalidRequest,
-                "outstanding upload operations: asked 2, limit 1",
-            )));
+            responder.send(Err(limit_error(UploadLimit::Exceeded {
+                name: UploadBudget::OutstandingOperations,
+                asked: 2,
+                limit: 1,
+            })));
             return;
         };
         calls.spawn(async move {
             let host = service.host().uploads();
             let upload = match call {
-                UploadCall::Write | UploadCall::Finish => params
-                    .get("upload")
-                    .and_then(Value::as_str)
-                    .and_then(|id| UploadId::try_from(id.to_owned()).ok()),
+                UploadCall::Write | UploadCall::Finish => UploadId::in_message(&params),
                 UploadCall::Begin | UploadCall::Abort => None,
             };
             let outcome = call.run(params, host, caller.clone()).await;
@@ -116,12 +114,19 @@ impl Uploads {
     }
 }
 
+fn limit_error(error: UploadLimit) -> RpcError {
+    RpcError::new(ErrorCode::InvalidParams, error.to_string()).with_data(serde_json::json!(error))
+}
+
 fn invalid() -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, "invalid upload parameters")
 }
 
 // Unlike ordinary parameter errors, never quote a value from a file transfer.
 fn decode<M: Method>(params: Value) -> Result<M::Params, RpcError> {
+    if !params.is_object() {
+        return Err(invalid());
+    }
     serde_json::from_value(params).map_err(|_| invalid())
 }
 
@@ -145,9 +150,7 @@ impl UploadCall {
         match self {
             Self::Begin => {
                 let params = decode::<UploadBegin>(params)?;
-                params
-                    .total_bytes()
-                    .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e.to_string()))?;
+                params.total_bytes().map_err(limit_error)?;
                 encode_result::<UploadBegin>(&host.begin(caller, params).await?)
             }
             Self::Write => {
@@ -160,9 +163,7 @@ impl UploadCall {
             }
             Self::Finish => {
                 let params = decode::<UploadFinish>(params)?;
-                if params.sha256.is_empty() {
-                    return Err(invalid());
-                }
+                params.validate().map_err(limit_error)?;
                 let response = host.finish(caller, params).await?;
                 response
                     .check_size()

@@ -182,6 +182,19 @@ where
                         while calls.try_join_next().is_some() {}
                         continue;
                     }
+                    Ok(Route::Upload(..)) if !matches!(id, crate::RequestId::Number(_)) => {
+                        let error = RpcError::new(
+                            ErrorCode::InvalidRequest,
+                            "uploads require numeric request ids",
+                        );
+                        (
+                            Response {
+                                id: None,
+                                outcome: Err(error),
+                            },
+                            context,
+                        )
+                    }
                     Ok(Route::Upload(call, params, caller)) => {
                         let responder = Responder::new(id, outbox, context);
                         uploads.dispatch(

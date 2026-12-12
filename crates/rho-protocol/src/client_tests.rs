@@ -636,3 +636,63 @@ fn dropping_the_io_fails_requests_already_sent() {
         "expected Closed, got {outcome:?}"
     );
 }
+
+// Covers: a connection-wide error must not consume a late begin, and an
+// unrecognizable handle must not start any file reads. Owner: client reader.
+#[cfg(not(target_family = "wasm"))]
+#[tokio::test]
+async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
+    struct Unopened;
+    impl crate::UploadSource for Unopened {
+        type Reader = tokio::io::Empty;
+        fn descriptor(&self) -> UploadFile {
+            UploadFile {
+                bytes: 0,
+                extension: None,
+            }
+        }
+        async fn open(self) -> std::io::Result<Self::Reader> {
+            panic!("opened after failed begin")
+        }
+    }
+    let (stream, server) = duplex(64 * 1024);
+    let daemon = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(server);
+        let mut reader = MessageReader::new(read);
+        accept_hello(&mut reader, &mut write).await;
+        let id = "01234567-89ab-cdef-0123-456789abcdef";
+        let first = read_request(&mut reader).await;
+        write_lines(
+            &mut write,
+            &[json!({"jsonrpc":"2.0","id":first.id,"result":[id,1]})],
+        )
+        .await;
+        let second = read_request(&mut reader).await;
+        write_lines(&mut write, &[
+            json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request"}}),
+            json!({"jsonrpc":"2.0","id":second.id,"result":{"upload":id,"max_chunk_bytes":1}}),
+        ]).await;
+        let abort = read_request(&mut reader).await;
+        assert_eq!(abort.method, HOST_UPLOAD_ABORT);
+        assert_eq!(abort.params, Some(json!({"upload":id})));
+    });
+    let (mut client, _, _) = Client::handshake(stream, client_hello()).await.unwrap();
+    client.features.insert(DaemonFeature::SessionUploads);
+    let upload = || {
+        client.upload_attachments(
+            SessionId::new("s"),
+            vec![Unopened],
+            std::future::pending(),
+            |_| {},
+        )
+    };
+    assert!(matches!(
+        upload().await,
+        Err(crate::UploadError::InvalidResponse)
+    ));
+    assert!(matches!(
+        upload().await,
+        Err(crate::UploadError::Rejected(_))
+    ));
+    daemon.await.unwrap();
+}

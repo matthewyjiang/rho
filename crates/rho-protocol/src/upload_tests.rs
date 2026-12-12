@@ -203,10 +203,14 @@ async fn cancelled_upload_drains_begin_and_aborts_on_the_same_connection() {
                 sha256: vec![UploadDigest::from([0; 32])],
             })
             .await;
-        assert_eq!(
-            overlap.unwrap_err().error_code(),
-            Some(ErrorCode::InvalidRequest)
-        );
+        assert!(matches!(
+            UploadError::from(overlap.unwrap_err()),
+            UploadError::Limit(UploadLimit::Exceeded {
+                name: UploadBudget::OutstandingOperations,
+                asked: 2,
+                limit: 1
+            })
+        ));
         if drop_future {
             drop(upload);
         } else {
@@ -303,6 +307,11 @@ async fn upload_frame_and_redaction() {
         params: Some(serde_json::to_value(&chunk).unwrap()),
     });
     assert!(!format!("{chunk:?} {message:?}").contains("////"));
+    let notification = crate::Notification {
+        method: HOST_UPLOAD_FINISH.into(),
+        params: Some(serde_json::json!({"sha256":[UploadDigest::from([0;32])]})),
+    };
+    assert!(!format!("{notification:?}").contains("00000000"));
     let mut wire = Vec::new();
     crate::MessageWriter::new(&mut wire)
         .write(&message)
@@ -320,6 +329,12 @@ async fn malformed_uploads_never_reach_the_writer() {
     let mut peer = Peer::connect(host.clone());
     peer.send(device_hello(1, "phone")).await;
     assert_eq!(peer.read().await, Some(answered(1)));
+    peer.send(json!({"jsonrpc":"2.0","id":"text","method":HOST_UPLOAD_FINISH,"params":{"upload":batch(),"sha256":[UploadDigest::from([0;32])]}}).to_string()).await;
+    assert_eq!(
+        peer.read().await,
+        Some(Seen::Response((None, Err(Some(ErrorCode::InvalidRequest)))))
+    );
+    assert!(host.finished.lock().unwrap().is_empty());
     for params in [
         json!({"upload":batch(),"file":0,"offset":0,"data":""}),
         json!({"upload":batch(),"file":0,"offset":0,"data":"AB=="}),
@@ -343,4 +358,25 @@ async fn malformed_uploads_never_reach_the_writer() {
             .unwrap();
     }
     assert!(host.deliveries.lock().unwrap().is_empty());
+}
+
+// Covers: the last admissible digest list fits the same wire budget as
+// the manifest; an independent finish must not bypass that limit.
+// Owner: upload wire validation.
+#[test]
+fn upload_finish_budget_tracks_serialized_size() {
+    let mut finish = UploadFinishParams {
+        upload: batch(),
+        sha256: vec![UploadDigest::from([0; 32]); UPLOAD_MAX_FILES],
+    };
+    assert!(serde_json::to_vec(&finish).unwrap().len() <= UPLOAD_BODY_MAX_BYTES);
+    finish.sha256.push(UploadDigest::from([0; 32]));
+    assert!(serde_json::to_vec(&finish).unwrap().len() > UPLOAD_BODY_MAX_BYTES);
+    assert!(matches!(
+        finish.validate(),
+        Err(UploadLimit::Exceeded {
+            name: UploadBudget::Files,
+            ..
+        })
+    ));
 }
