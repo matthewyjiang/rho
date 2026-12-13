@@ -85,6 +85,16 @@ impl ProxyLogin {
         Ok(!key.is_empty() || self.blank == Blank::Unreadable)
     }
 
+    pub(crate) fn lock(
+        repository: &ConfigRepository,
+    ) -> anyhow::Result<crate::config_writer::edit_lock::EditFileLock> {
+        let path = repository
+            .configured_path()?
+            .with_file_name(".cliproxyapi-login.lock");
+        crate::config_writer::edit_lock::acquire_lock_file(&path)
+            .context("could not start CLIProxyAPI login; check for another login in progress")
+    }
+
     /// Keep simultaneous logins from confirming the same profile while an earlier
     /// submission can still roll it back. Other config edits remain independent.
     pub(crate) fn commit(
@@ -93,11 +103,7 @@ impl ProxyLogin {
         key: &str,
         daemon_store: &rho_protocol::CredentialStoreStatus,
     ) -> anyhow::Result<(LoginTarget, crate::config_writer::edit_lock::EditFileLock)> {
-        let path = repository
-            .configured_path()?
-            .with_file_name(".cliproxyapi-login.lock");
-        let lock = crate::config_writer::edit_lock::acquire_lock_file(&path)
-            .context("could not start CLIProxyAPI login; check for another login in progress")?;
+        let lock = Self::lock(repository)?;
         let mut target = self.target.clone();
         if key.is_empty() {
             let current = Self::prepare(repository, self.setup.clone())?.blank;

@@ -21,7 +21,7 @@ mod startup_notice;
 pub(crate) mod wire;
 pub(crate) use client::ClientCredentialStore;
 pub(crate) use read_worker::read_off_workers;
-pub(crate) use selection::{SelectedBy, StoreSelection};
+pub(crate) use selection::{parse_environment, SelectedBy, StoreSelection};
 pub(crate) use startup_notice::{notifying_store, StartupKeyringNotice};
 
 const LEGACY_POLICY_FILE: &str = "credential-store";

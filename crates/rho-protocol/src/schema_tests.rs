@@ -98,6 +98,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("Budget", reads_as(unseen(), Budget::Unknown)),
         ("CardTone", reads_as(unseen(), CardTone::Unknown)),
         ("ChildRole", reads_as(unseen(), ChildRole::Unknown)),
+        (
+            "CliProxyApiKeyState",
+            reads_as(unseen(), CliProxyApiKeyState::Unknown),
+        ),
+        (
+            "CliProxyApiWire",
+            reads_as(unseen(), CliProxyApiWire::Unknown),
+        ),
         ("CodeWindow", reads_as(unseen(), CodeWindow::Unknown)),
         (
             "CommandAudience",

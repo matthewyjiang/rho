@@ -164,7 +164,14 @@ pub(super) async fn save_key(params: AuthKeyParams) -> Result<AuthKeyResponse, R
     tracing::info!(auth = %login.auth(), "saved an API key");
     let refreshed =
         super::models::refresh_after_sign_in(login.auth(), credentials.as_ref(), &config).await;
-    let unchecked = match check {
+    Ok(AuthKeyResponse {
+        unchecked: unchecked(check),
+        refreshed,
+    })
+}
+
+pub(super) fn unchecked(check: KeyCheck) -> Option<UncheckedKey> {
+    match check {
         KeyCheck::Accepted => None,
         KeyCheck::NoModelListing => Some(UncheckedKey {
             reason: UncheckedReason::NoModelListing,
@@ -178,11 +185,7 @@ pub(super) async fn save_key(params: AuthKeyParams) -> Result<AuthKeyResponse, R
             reason: UncheckedReason::Forbidden,
             message: "the key may not list the provider's models (HTTP 403 Forbidden), so rho could not ask about it".into(),
         }),
-    };
-    Ok(AuthKeyResponse {
-        unchecked,
-        refreshed,
-    })
+    }
 }
 
 /// Deletes `params.auth`'s saved credentials.
