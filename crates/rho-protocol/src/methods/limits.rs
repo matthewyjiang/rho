@@ -1,5 +1,5 @@
-//! Provider quota, not token totals or spend. Only a person's frontend on
-//! the daemon's own socket may read it. Earlier daemons answer MethodNotFound.
+//! Provider quota, not token totals or spend. A paired frontend can read
+//! only the monitored proxy for models it may use, with `stored` scope.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

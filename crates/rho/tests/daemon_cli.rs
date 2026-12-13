@@ -197,6 +197,9 @@ mod sync;
 #[cfg(unix)]
 #[path = "support/daemon_devices.rs"]
 mod devices;
+#[cfg(unix)]
+#[path = "support/daemon_limits.rs"]
+mod limits;
 // Unix: it links with a machine whose bridge `devices` sets up.
 #[cfg(unix)]
 #[path = "support/daemon_mesh.rs"]

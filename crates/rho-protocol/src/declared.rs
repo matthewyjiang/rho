@@ -232,7 +232,7 @@ const NEEDS_ANSWER: &[&str] = &[
     // whenever its event fires, so a model must not add one for itself.
     HOOKS_CONFIG_SET,
     HOOKS_FILE_SET,
-    // Quota reads can run a CLI and refresh stored credentials.
+    // Only a frontend may refresh quota. Local reads can also run a CLI.
     LIMITS_READ,
     // A put may keep a server's secret while pointing the server elsewhere,
     // and the revision of a put that fills a guessed secret tells whether
@@ -330,7 +330,7 @@ const FOR_LINKED_MACHINES: &[&str] = &[
 /// they may do is what the caller names, which only a process of this
 /// machine may. A linked machine never reaches them either, as none is in
 /// [`FOR_LINKED_MACHINES`].
-const LOCAL_ONLY: &[&str] = &[LIMITS_READ, SESSION_CONTROL_ACT];
+const LOCAL_ONLY: &[&str] = &[SESSION_CONTROL_ACT];
 
 /// `role` as the wire names it.
 fn role_name(role: ClientRole) -> &'static str {

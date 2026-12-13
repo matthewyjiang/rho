@@ -47,7 +47,16 @@ impl SettingsService for DaemonHost {
         params: LimitsReadParams,
         models: Option<ClientEnvironment>,
     ) -> Result<LimitsReadResponse, RpcError> {
-        limits::read(&self.limits, params, models).await
+        // Keep the collectors out of the shared dispatcher future: even
+        // unrelated session opens carry its largest branch on their stack.
+        Box::pin(limits::read(&self.limits, params, models)).await
+    }
+
+    async fn read_device_limits(
+        &self,
+        refresh: Option<rho_protocol::LimitsSectionId>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        Box::pin(self.limits.read_device(refresh)).await
     }
 
     async fn list_models(&self, params: ModelListParams) -> Result<ModelWatch, RpcError> {

@@ -168,13 +168,19 @@ impl Connection {
                         Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
                     }),
                     MODEL_LIST => decode_params::<ModelListMethod>(params).map(|params| {
-                        if declared.permit(LIMITS_READ).is_ok() {
+                        if caller.bridge_device().is_none() && declared.permit(LIMITS_READ).is_ok()
+                        {
                             self.limits_environment =
                                 service.limits_environment(&params.environment);
                         }
                         Route::Stream(StreamRequest::Watch(WatchRequest::Models(params)))
                     }),
                     LIMITS_READ => {
+                        if caller.bridge_device().is_some() {
+                            declared.permit(MODEL_LIST)?;
+                            declared.permit(SESSION_NEW)?;
+                            declared.permit(SESSION_PROMPT)?;
+                        }
                         let query = decode_params::<LimitsRead>(params).map_err(|_| {
                             RpcError::new(ErrorCode::InvalidParams, "invalid limits request")
                         })?;

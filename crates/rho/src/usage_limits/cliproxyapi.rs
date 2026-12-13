@@ -33,6 +33,12 @@ const LANES: usize = 4;
 const QUOTA_BYTES: usize = 64 * 1024;
 const WINDOW_BYTES: usize = 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Audience {
+    Local,
+    Device,
+}
+
 #[derive(Default)]
 pub(crate) struct Monitor {
     slot: Slot,
@@ -77,13 +83,27 @@ impl Problem {
 impl Monitor {
     pub(super) async fn read(
         &self,
+        audience: Audience,
         refresh: Option<LimitsSectionId>,
     ) -> Result<Option<LimitsSection>, RpcError> {
         let unknown = || RpcError::new(ErrorCode::InvalidParams, "unknown limits section");
         let deadline = Instant::now() + DEADLINE;
-        let current = self.activation(deadline).await;
+        let current = self.activation(audience, deadline).await;
         let active = match current {
             Ok(Some(active)) => active,
+            Err(Problem::TimedOut) if audience == Audience::Device => {
+                return Err(RpcError::new(
+                    ErrorCode::InternalError,
+                    Problem::TimedOut.note(),
+                ));
+            }
+            _ if audience == Audience::Device => {
+                return if refresh.is_some() {
+                    Err(unknown())
+                } else {
+                    Ok(None)
+                };
+            }
             Ok(None) if refresh.is_none() => return Ok(None),
             Err(_) if refresh.is_some() => {
                 return Err(RpcError::new(
@@ -110,6 +130,8 @@ impl Monitor {
         if requested != row.id {
             return Err(unknown());
         }
+        // Admission and publication belong to each caller. The shared pass
+        // belongs to the monitor, even if the initiating device loses access.
         let result = self
             .slot
             .refresh(
@@ -117,8 +139,11 @@ impl Monitor {
                 self.refresh(active, row.clone(), deadline),
             )
             .await;
-        match self.activation(deadline).await {
+        match self.activation(audience, deadline).await {
             Ok(current) if current != Some(active) => Ok(None),
+            Err(problem) if audience == Audience::Device => {
+                Err(RpcError::new(ErrorCode::InternalError, problem.note()))
+            }
             Ok(_) if result.is_ok() => Ok(result.ok().flatten()),
             Err(Problem::TimedOut) => {
                 let mut sample = LimitsSample::new(
@@ -178,12 +203,16 @@ impl Monitor {
         row.sample = Some(sample);
         Some(row)
     }
-    async fn activation(&self, deadline: Instant) -> Result<Option<Activation>, Problem> {
+    async fn activation(
+        &self,
+        audience: Audience,
+        deadline: Instant,
+    ) -> Result<Option<Activation>, Problem> {
         timeout_at(deadline, async {
             let permit = self.marker.clone().lock_owned().await;
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                Activation::current()
+                Activation::current(audience)
             })
             .await
             .map_err(|_| Problem::Unavailable)?
@@ -226,7 +255,7 @@ impl Monitor {
             .no_proxy()
             .build()
             .map_err(|_| Problem::Unavailable)?;
-        if self.activation(deadline).await? != Some(active) {
+        if self.activation(Audience::Local, deadline).await? != Some(active) {
             return Err(Problem::Unavailable);
         }
         let list = client.get(format!("{}/credentials", connection.root));
@@ -241,7 +270,7 @@ impl Monitor {
         }
         let mut bytes = 0;
         for batch in accounts.targets.chunks(LANES) {
-            if self.activation(deadline).await? != Some(active) {
+            if self.activation(Audience::Local, deadline).await? != Some(active) {
                 return Err(Problem::Unavailable);
             }
             if Instant::now() >= deadline {
