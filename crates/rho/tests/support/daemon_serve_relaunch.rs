@@ -177,54 +177,58 @@ async fn sample(case: &str) {
         .args(["daemon", "serve", "--http", &address])
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let start = Instant::now();
+    if case == "installed" {
+        let mut probe = sandbox.rho_at(&path, "fixed");
+        assert!(probe.arg("--version").status().unwrap().success());
+    }
     let observer = fs::File::options().access_mode(0x80).open(&path).unwrap();
     let image = path.clone();
-    let (started, check) = std::sync::mpsc::channel::<()>();
+    let (started, check) = std::sync::mpsc::channel::<Instant>();
     let (done, stop) = std::sync::mpsc::channel::<()>();
     let observer = std::thread::spawn(move || {
+        let origin: Instant = check.recv().unwrap();
         let mut trace = vec![];
-        let mut running = false;
+        let mut checks = 0;
         while let Err(std::sync::mpsc::TryRecvError::Empty) = stop.try_recv() {
-            let begin = start.elapsed();
-            let ids = holders(&observer);
-            running |= check.try_recv().is_ok();
-            let error = running.then(|| delete_error(&image));
-            let end = start.elapsed();
-            if trace
-                .last()
-                .is_none_or(|(_, _, e, h)| error != *e || ids != *h)
-            {
-                trace.push((begin, end, error, ids));
+            checks += 1;
+            if delete_error(&image) == Some(32) {
+                let hit = origin.elapsed();
+                let ids = holders(&observer);
+                let still_denied = delete_error(&image) == Some(32);
+                trace.push((hit, origin.elapsed(), ids, still_denied));
             }
         }
-        trace
+        (checks, trace)
     });
     let mut server = command.spawn().unwrap();
-    let spawned = start.elapsed();
-    started.send(()).unwrap();
+    let origin = Instant::now();
+    started.send(origin).unwrap();
     let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
     let listening = format!("rho daemon serve listening on ws://{address}/ws");
     assert_eq!(next_line(&mut stderr).await, listening);
-    let ready = start.elapsed();
+    let ready = origin.elapsed();
     write_newer_rho(&staged);
-    let written = start.elapsed();
+    let written = origin.elapsed();
     if case == "verify" {
         let mut probe = sandbox.rho_at(&staged, "fixed");
         assert!(probe.arg("--version").status().unwrap().success());
     }
-    let at = start.elapsed();
+    let at = origin.elapsed();
     let moved = fs::rename(&path, &aside);
     done.send(()).unwrap();
     let image = if moved.is_ok() { &aside } else { &path };
     let file = fs::File::options().access_mode(0x80).open(image).unwrap();
     let after = holders(&file);
-    let access = delete_error(image);
+    let (checks, trace) = observer.join().unwrap();
     let names: Vec<_> = after.into_iter().map(name).collect();
-    eprintln!("WPROBE {case} server={} spawned={spawned:?} ready={ready:?} staged={written:?} rename@{at:?}={moved:?} after={names:?} delete={access:?}", server.id().unwrap());
-    for (begin, end, error, pids) in observer.join().unwrap() {
+    eprintln!("WPROBE {case} server={} ready={ready:?} staged={written:?} rename@{at:?}={moved:?} after={names:?} checks={checks}", server.id().unwrap());
+    for (begin, end, pids, denied) in trace {
         let names: Vec<_> = pids.into_iter().map(name).collect();
-        eprintln!("WPROBE {begin:?}..{end:?} delete={error:?} ids={names:?}");
+        eprintln!(
+            "WPROBE 32 at {} us, query until {} us, ids={names:?} still_denied={denied}",
+            begin.as_micros(),
+            end.as_micros()
+        );
     }
     server.kill().await.unwrap();
 }
@@ -232,8 +236,8 @@ async fn sample(case: &str) {
 #[tokio::test]
 async fn isolate_image_sharing() {
     eprintln!("WPROBE test={}", std::process::id());
-    for _ in 0..6 {
-        for case in ["original", "verify"] {
+    for _ in 0..8 {
+        for case in ["original", "installed", "verify"] {
             sample(case).await;
         }
     }
