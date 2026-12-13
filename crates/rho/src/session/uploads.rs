@@ -1,6 +1,7 @@
 //! An upload owner is the same workspace and session identity the store
 //! leases. It exists independently of the lazy transcript and its layout.
 use std::{
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
 };
@@ -14,7 +15,7 @@ use crate::daemon::UploadDir as Dir;
 const ROOT: &str = "uploads";
 const PART: &str = ".part-";
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Owner(String);
 
 impl Owner {
@@ -27,32 +28,63 @@ impl Owner {
     }
 
     pub(crate) fn path(&self, home: &Path) -> PathBuf {
-        home.join(ROOT).join(&self.0)
+        crate::paths::without_verbatim_prefix(home.to_owned())
+            .join(ROOT)
+            .join(&self.0)
     }
 
     pub(crate) fn directory(&self, home: &Path) -> io::Result<Dir> {
         let root = ensure(&Dir::home(home)?, ROOT)?;
-        ensure(&root, &self.0)
+        let dir = ensure(&root, &self.0)?;
+        if retired(&root, &self.0)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(dir)
     }
 
+    /// Only after discard is certain. Keep the marker outside the owner so
+    /// failure to remove even its last directory is recoverable at startup.
     pub(crate) fn discard(&self, home: &Path) -> io::Result<()> {
-        let result: io::Result<_> = (|| {
-            let root = Dir::home(home)?.open(ROOT)?;
-            let owner = root.open(&self.0)?;
-            Ok((root, owner))
-        })();
-        let (root, owner) = match result {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        let root = match Dir::home(home)?.open(ROOT) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             other => other?,
         };
-        for name in owner.names()? {
-            if batch(&name) || partial(&name) {
-                remove(&owner, &name)?;
-            }
+        match root.open(&self.0) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            other => drop(other?),
         }
-        drop(owner);
-        root.rmdir(&self.0)
+        let marker = format!(".retired-{}", self.0);
+        if !retired(&root, &self.0)? {
+            root.file(&marker)?.sync_all()?;
+        }
+        retire(&root, &self.0, &marker)
     }
+}
+
+fn retired(root: &Dir, key: &str) -> io::Result<bool> {
+    match root.file_size(&format!(".retired-{key}")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Ok(0) => Ok(true),
+        Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+        Err(error) => Err(error),
+    }
+}
+
+fn retire(root: &Dir, key: &str, marker: &str) -> io::Result<()> {
+    match root.open(key) {
+        Ok(dir) => {
+            for name in dir.names()? {
+                if batch(&name) || partial(&name) {
+                    remove(&dir, &name)?;
+                }
+            }
+            drop(dir);
+            root.rmdir(key)?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    root.unlink(marker)
 }
 
 fn ensure(parent: &Dir, name: &str) -> io::Result<Dir> {
@@ -87,7 +119,14 @@ pub(crate) fn reconcile(home: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     };
-    for key in owners(&root)? {
+    for marker in root.names()? {
+        if let Some(key) = marker.strip_prefix(".retired-").filter(|key| is_owner(key)) {
+            if retired(&root, key)? {
+                retire(&root, key, &marker)?;
+            }
+        }
+    }
+    for key in root.names()?.into_iter().filter(|name| is_owner(name)) {
         let dir = root.open(&key)?;
         for name in dir.names()?.into_iter().filter(|name| partial(name)) {
             remove(&dir, &name)?;
@@ -138,28 +177,33 @@ impl Drop for Staging {
     }
 }
 
-fn owners(root: &Dir) -> io::Result<impl Iterator<Item = String>> {
-    Ok(root.names()?.into_iter().filter(|key| {
-        key.strip_prefix("session-")
-            .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-    }))
+fn is_owner(key: &str) -> bool {
+    key.strip_prefix("session-")
+        .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// One inventory per daemon. Only this daemon publishes; a CLI can
+/// remove a whole owner but never adds a file. Refresh owner names on
+/// admission without walking every previously accepted file again.
 #[derive(Default)]
-pub(crate) struct Usage {
-    pub(crate) session: u64,
-    pub(crate) total: u64,
-}
+pub(crate) struct Inventory(HashMap<Owner, u64>);
 
-impl Owner {
-    /// Count published directories, not catalog rows. This also sees CLI
-    /// deletion, including while the daemon had this session unloaded.
-    pub(crate) fn usage(&self, home: &Path, charge: impl Fn(u64) -> u64) -> io::Result<Usage> {
-        let root = Dir::home(home)?.open(ROOT)?;
-        let mut usage = Usage::default();
-        for key in owners(&root)? {
-            let dir = root.open(&key)?;
-            let mut bytes = 0u64;
+impl Inventory {
+    pub(crate) fn refresh(&mut self, home: &Path, charge: impl Fn(u64) -> u64) -> io::Result<()> {
+        let root = ensure(&Dir::home(home)?, ROOT)?;
+        let owners: HashSet<_> = root
+            .names()?
+            .into_iter()
+            .filter(|name| is_owner(name))
+            .map(Owner)
+            .collect();
+        self.0.retain(|key, _| owners.contains(key));
+        for owner in owners {
+            if self.0.contains_key(&owner) {
+                continue;
+            }
+            let dir = root.open(&owner.0)?;
+            let mut bytes = charge(0);
             for name in dir.names()?.into_iter().filter(|name| batch(name)) {
                 let files = dir.open(&name)?;
                 bytes = bytes.saturating_add(charge(0));
@@ -167,12 +211,25 @@ impl Owner {
                     bytes = bytes.saturating_add(charge(files.file_size(&file)?));
                 }
             }
-            if key == self.0 {
-                usage.session = bytes;
-            }
-            usage.total = usage.total.saturating_add(bytes);
+            self.0.insert(owner, bytes);
         }
-        Ok(usage)
+        Ok(())
+    }
+
+    pub(crate) fn total(&self) -> u64 {
+        self.0.values().copied().fold(0, u64::saturating_add)
+    }
+
+    pub(crate) fn bytes(&self, owner: &Owner) -> Option<u64> {
+        self.0.get(owner).copied()
+    }
+
+    pub(crate) fn release(&mut self, owner: &Owner, bytes: u64) {
+        *self.0.get_mut(owner).expect("registered upload owner") -= bytes;
+    }
+
+    pub(crate) fn record(&mut self, owner: Owner, bytes: u64) {
+        *self.0.entry(owner).or_default() += bytes;
     }
 }
 

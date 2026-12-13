@@ -64,6 +64,7 @@ enum Action {
 impl Dir {
     pub(crate) fn home(path: &Path) -> io::Result<Self> {
         // Path::components would silently normalize embedded dots and separators.
+        let path = crate::paths::without_verbatim_prefix(path.to_owned());
         let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
         let [drive, b':', b'\\', ..] = path.as_bytes() else {
             return Err(io::ErrorKind::InvalidInput.into());

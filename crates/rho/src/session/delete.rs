@@ -608,14 +608,16 @@ impl<'a> BatchDelete<'a> {
             }
         }
         cleanup_guard.clear_index()?;
-        unit.delete_from_disk()?;
-        if let Some(home) = self
+        let upload_home = self
             .session_root
             .parent()
             .filter(|home| super::session_root_in(home) == self.session_root)
-        {
+            .map(crate::paths::canonicalize)
+            .transpose()?;
+        unit.delete_from_disk()?;
+        if let Some(home) = upload_home {
             if let Err(error) =
-                super::uploads::Owner::new(&resolved.cwd, &resolved.id).discard(home)
+                super::uploads::Owner::new(&resolved.cwd, &resolved.id).discard(&home)
             {
                 tracing::warn!(kind = ?error.kind(), "could not remove deleted session uploads");
             }

@@ -9,12 +9,12 @@ use std::{
 
 use rho_protocol::{
     HostPath, RpcError, UploadBeginParams, UploadBudget, UploadDigest, UploadFinishParams,
-    UploadFinishResponse, UploadId, UploadWriteParams, UploadedAttachment,
+    UploadFinishResponse, UploadWriteParams, UploadedAttachment,
 };
 use sha2::{Digest, Sha256};
 
 use super::{check, invalid, storage_error, Batch, Sessions};
-use crate::session::uploads::{Owner, Staging};
+use crate::session::uploads::{Inventory, Owner, Staging};
 
 pub(super) const CHUNK: u32 = 256 * 1024;
 pub(super) const WRITERS: u64 = 4;
@@ -23,28 +23,28 @@ const STORAGE_BYTES: u64 = 2 * SESSION_BYTES;
 const FILES: u64 = 4096;
 
 #[derive(Default, Clone)]
-pub(super) struct Reservations {
-    active: Arc<Mutex<Vec<Claim>>>,
-}
+pub(super) struct Reservations(Arc<Mutex<Ledger>>);
 
-struct Claim {
-    id: UploadId,
-    owner: Owner,
-    bytes: u64,
+#[derive(Default)]
+struct Ledger {
+    inventory: Inventory,
+    pending: u64,
 }
 
 struct Reserved {
-    reservations: Reservations,
-    id: UploadId,
+    ledger: Arc<Mutex<Ledger>>,
+    owner: Owner,
+    bytes: u64,
+    published: bool,
 }
 
 impl Drop for Reserved {
     fn drop(&mut self) {
-        self.reservations
-            .active
-            .lock()
-            .unwrap()
-            .retain(|claim| claim.id != self.id);
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.pending -= self.bytes;
+        if !self.published {
+            ledger.inventory.release(&self.owner, self.bytes);
+        }
     }
 }
 
@@ -53,58 +53,57 @@ impl Reservations {
         &self,
         home: &Path,
         owner: Owner,
-        id: &UploadId,
         params: &UploadBeginParams,
-    ) -> Result<Reserved, RpcError> {
-        let mut active = self.active.lock().unwrap();
-        let disk = fs2::statvfs(owner.path(home)).map_err(storage_error)?;
+    ) -> Result<(Reserved, crate::daemon::UploadDir), RpcError> {
+        let mut ledger = self.0.lock().unwrap();
+        let disk = fs2::statvfs(home).map_err(storage_error)?;
         let block = disk.allocation_granularity().max(4096);
-        // Round data up separately; count directory entries and inodes even
-        // for empty files. Leave another full session for non-upload writes.
+        // Charge a metadata block per directory and slot even for empty files.
         let charge = |size: u64| size.div_ceil(block).saturating_add(1).saturating_mul(block);
-        let asked = params
+        ledger
+            .inventory
+            .refresh(home, charge)
+            .map_err(storage_error)?;
+        let bytes = params
             .files
             .iter()
             .fold(charge(0), |total, f| total.saturating_add(charge(f.bytes)));
-        let stored = owner.usage(home, charge).map_err(storage_error)?;
-        let reserved: u64 = active
-            .iter()
-            .filter(|claim| claim.owner == owner)
-            .map(|claim| claim.bytes)
-            .sum();
+        let existing = ledger.inventory.bytes(&owner);
+        let directory = if existing.is_some() { 0 } else { charge(0) };
+        let asked = bytes.saturating_add(directory);
         check(
             UploadBudget::SessionBytes,
             asked,
-            SESSION_BYTES
-                .saturating_sub(stored.session)
-                .saturating_sub(reserved),
+            SESSION_BYTES.saturating_sub(existing.unwrap_or_default()),
         )?;
-        let all: u64 = active.iter().map(|claim| claim.bytes).sum();
         let available = disk
             .available_space()
             .saturating_sub(SESSION_BYTES)
-            .min(STORAGE_BYTES.saturating_sub(stored.total));
+            .saturating_sub(ledger.pending);
         check(
             UploadBudget::StorageBytes,
             asked,
-            available.saturating_sub(all),
+            available.min(STORAGE_BYTES.saturating_sub(ledger.inventory.total())),
         )?;
-        active.push(Claim {
-            id: id.clone(),
-            owner,
-            bytes: asked,
-        });
-        Ok(Reserved {
-            reservations: self.clone(),
-            id: id.clone(),
-        })
+        let dir = owner.directory(home).map_err(storage_error)?;
+        ledger.pending += bytes;
+        ledger.inventory.record(owner.clone(), asked);
+        Ok((
+            Reserved {
+                ledger: Arc::clone(&self.0),
+                owner,
+                bytes,
+                published: false,
+            },
+            dir,
+        ))
     }
 }
 
 pub(super) struct Writer {
     file: Option<File>,
     staging: Staging,
-    _reserved: Reserved,
+    reserved: Reserved,
     response: UploadFinishResponse,
     digests: Vec<UploadDigest>,
     cancelled: rho_sdk::CancellationToken,
@@ -123,20 +122,19 @@ impl Writer {
         let home = &sessions.rho_home;
         let owner = batch.session.upload_owner();
         let path = owner.path(home);
-        let dir = owner.directory(home).map_err(storage_error)?;
-        let reserved = sessions
-            .uploads
-            .storage
-            .reserve(home, owner, &batch.id, &params)?;
         let target = path.join(batch.id.as_str());
         let mut files = Vec::with_capacity(params.files.len());
-        for (index, descriptor) in params.files.into_iter().enumerate() {
+        for (index, descriptor) in params.files.iter().enumerate() {
             let mut name = format!("{index:08x}");
-            if let Some(extension) = descriptor.extension {
+            if let Some(extension) = &descriptor.extension {
+                // NTFS components allow 255 UTF-16 units, common Unix filesystems
+                // 255 bytes. Both count our generated ASCII names identically.
+                if extension.len() > 255 - name.len() - 1 {
+                    return Err(invalid());
+                }
                 name.push('.');
-                name.push_str(&extension);
+                name.push_str(extension);
             }
-            check(UploadBudget::BodyBytes, name.len() as u64, 255)?;
             let path = target.join(name);
             let raw = path.to_str().ok_or_else(invalid)?;
             let attachment = UploadedAttachment::new(HostPath::new(raw), descriptor.bytes)?;
@@ -151,11 +149,12 @@ impl Writer {
         }
         let response = UploadFinishResponse { files };
         response.check_size()?;
+        let (reserved, dir) = sessions.uploads.storage.reserve(home, owner, &params)?;
         let staging = Staging::create(dir, batch.id.as_str()).map_err(storage_error)?;
         let mut writer = Self {
             file: None,
             staging,
-            _reserved: reserved,
+            reserved,
             response,
             digests: vec![],
             cancelled: batch.cancelled.clone(),
@@ -235,8 +234,9 @@ impl Writer {
         Ok(())
     }
 
-    pub(super) fn publish(self) -> Result<UploadFinishResponse, RpcError> {
+    pub(super) fn publish(mut self) -> Result<UploadFinishResponse, RpcError> {
         self.staging.publish().map_err(storage_error)?;
+        self.reserved.published = true;
         Ok(self.response)
     }
 }

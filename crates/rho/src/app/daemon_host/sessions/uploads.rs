@@ -1,6 +1,6 @@
 //! A connection owns at most one sequential writer. The reader can cancel
 //! it without taking its disk lock. Only the drainer removes its registration.
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use futures_util::FutureExt;
 use rho_protocol::{
@@ -41,7 +41,13 @@ impl Default for Batches {
     }
 }
 
+enum Decision {
+    Cancel,
+    Publish,
+}
+
 struct Batch {
+    decision: OnceLock<Decision>,
     connection: ConnectionId,
     id: UploadId,
     session: Arc<LoadedSession>,
@@ -117,7 +123,7 @@ impl Sessions {
             .iter()
             .filter(|batch| std::ptr::eq(batch.session.as_ref(), session))
             .map(|batch| {
-                batch.cancelled.cancel();
+                batch.cancel();
                 batch.drained.clone()
             })
             .collect();
@@ -138,6 +144,16 @@ impl Sessions {
 }
 
 impl Batch {
+    fn cancel(&self) {
+        let _ = self.decision.set(Decision::Cancel);
+        self.cancelled.cancel();
+    }
+
+    fn commit(&self, caller: &Caller) -> Result<(), RpcError> {
+        self.live(caller)?;
+        self.decision.set(Decision::Publish).map_err(|_| invalid())
+    }
+
     fn current(&self, sessions: &Sessions) -> Result<(), RpcError> {
         if sessions.stopping.is_cancelled()
             || !sessions
@@ -163,7 +179,7 @@ impl Batch {
             () = caller.left() => (),
             () = sessions.stopping.cancelled() => (),
         }
-        self.cancelled.cancel();
+        self.cancel();
         tokio::task::spawn_blocking(move || {
             self.writer
                 .lock()
@@ -186,7 +202,7 @@ impl Batch {
         caller: Caller,
         work: impl FnOnce(&Self, &Caller, &mut Option<Writer>) -> Result<T, RpcError> + Send + 'static,
     ) -> Result<T, RpcError> {
-        struct CancelOnDrop(Option<CancellationToken>);
+        struct CancelOnDrop(Option<Arc<Batch>>);
         impl Drop for CancelOnDrop {
             fn drop(&mut self) {
                 if let Some(signal) = self.0.take() {
@@ -194,7 +210,7 @@ impl Batch {
                 }
             }
         }
-        let mut cancel = CancelOnDrop(Some(self.cancelled.clone()));
+        let mut cancel = CancelOnDrop(Some(Arc::clone(&self)));
         let drained = self.drained.clone();
         let (answer, active) = tokio::task::spawn_blocking(move || {
             let mut writer = self.writer.lock().unwrap();
@@ -241,6 +257,7 @@ impl UploadService for Service {
         let session = sessions.loaded().get(&id).cloned().ok_or_else(invalid)?;
         session.permit_upload()?;
         let batch = Arc::new(Batch {
+            decision: OnceLock::new(),
             connection: caller.connection,
             id: UploadId::try_from(Uuid::new_v4().to_string()).expect("canonical UUID"),
             session,
@@ -309,7 +326,7 @@ impl UploadService for Service {
                 writer.verify(params)?;
                 batch.session.permit_upload()?;
                 batch.current(&host)?;
-                batch.live(caller)?;
+                batch.commit(caller)?;
                 writer.publish()
             })
             .await
@@ -321,7 +338,7 @@ impl UploadService for Service {
         params: UploadAbortParams,
     ) -> Result<UploadAbortResponse, RpcError> {
         if let Ok(batch) = self.sessions(&caller)?.uploading(&caller, &params.upload) {
-            batch.cancelled.cancel();
+            batch.cancel();
         }
         Ok(UploadAbortResponse::default())
     }

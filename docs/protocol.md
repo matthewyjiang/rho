@@ -441,8 +441,8 @@ Both counts are unsigned 64-bit integers. Host budgets are `storage_bytes`
 The private daemon store uses `RHO_HOME/uploads/session-<hash>/`, keyed by
 workspace and resolved session ID, not by a client pathname. Each batch has
 its own generated directory. Only a verified batch is renamed into place;
-startup cleans reserved staging names, never published directories inferred
-orphaned from a missing job or index entry. A saved session keeps its files
+startup cleans reserved staging names and retries explicitly marked retirements.
+A missing job or index entry is never proof of deletion. A saved session keeps its files
 through ordinary unload. Discarding an unsaved session or deleting its
 transcript (including a cascading deletion) retires that owner's files.
 Forking a conversation does not copy the parent's attachments. Tool access

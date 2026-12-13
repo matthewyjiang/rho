@@ -58,3 +58,24 @@ fn owner_checks_refuse_links_and_shared_directories() -> io::Result<()> {
     assert!(outside.is_dir());
     Ok(())
 }
+
+// Covers: only an explicit retirement authorizes retry after failed cleanup.
+// Owner: session attachment recovery.
+#[test]
+fn locked_retirement_is_recoverable_at_startup() -> io::Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path().canonicalize()?;
+    let owner = Owner::new(Path::new("workspace"), "gone");
+    let key = Uuid::new_v4().to_string();
+    let files = owner.directory(&root)?.create(&key)?;
+    files.file("payload")?;
+    let obstacle = files.create("unexpected")?;
+    assert!(owner.discard(&root).is_err());
+    assert!(owner.directory(&root).is_err());
+    drop(obstacle);
+    files.rmdir("unexpected")?;
+    drop(files);
+    reconcile(&root)?;
+    assert!(!owner.path(&root).exists());
+    Ok(())
+}

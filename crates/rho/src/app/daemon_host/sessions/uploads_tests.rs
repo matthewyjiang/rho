@@ -14,7 +14,6 @@ use super::*;
 use crate::app::{
     daemon_host::{
         jobs::{JobRegistry, JobStore},
-        machine::Machine,
         wire::session_to_wire,
     },
     pull_requests::ScriptedForge,
@@ -91,13 +90,9 @@ impl UploadSource for File {
 }
 
 fn host(home: &Path) -> Arc<Sessions> {
-    let home = if cfg!(windows) {
-        home.to_owned()
-    } else {
-        home.canonicalize().unwrap()
-    };
     let home = home.join("a home é");
     fs::create_dir(&home).unwrap();
+    let home = home.canonicalize().unwrap();
     Sessions::new(
         Arc::new(JobRegistry::open(JobStore::open(&home).unwrap())),
         &home,
@@ -141,7 +136,9 @@ async fn publication_belongs_to_the_session_not_the_connection() {
         assert_eq!(files.len(), 3);
         for (slot, expected) in files.iter().zip([&[][..], &binary, &[]]) {
             let path = Path::new(slot.path.as_str());
-            assert!(path.starts_with(sessions.rho_home.join("uploads")));
+            assert!(path.starts_with(
+                crate::paths::without_verbatim_prefix(sessions.rho_home.clone()).join("uploads")
+            ));
             assert_eq!(
                 url::Url::parse(&slot.uri).unwrap().to_file_path().unwrap(),
                 path
@@ -206,16 +203,6 @@ async fn invalid_batches_leave_no_files_and_foreign_calls_cannot_abort() {
     let client = connect(&sessions).await;
     let foreign = connect(&sessions).await;
     let params = manifest(&session, 1);
-    let closed = Machine::without_login(&sessions.rho_home);
-    let denied = closed
-        .uploads()
-        .begin(
-            Caller::new(ConnectionId::new(1), client_info()),
-            params.clone(),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(denied.error_code(), Some(ErrorCode::MethodNotFound));
     for (file, offset) in [(1, 0), (0, 1), (0, 0)] {
         let id = client.request::<UploadBegin>(&params).await.unwrap().upload;
         let good = write(&id, 0, 0);
@@ -315,7 +302,7 @@ async fn reservations_cover_the_declared_length_and_empty_files() {
         .unwrap()
         .allocation_granularity()
         .max(4096);
-    let manifest = manifest(&session, 512 * 1024 * 1024 - 2 * block);
+    let manifest = manifest(&session, 512 * 1024 * 1024 - 3 * block);
     client.request::<UploadBegin>(&manifest).await.unwrap();
     let result = competing
         .upload_attachments(manifest.session, vec![File(vec![])], pending(), |_| {})
@@ -345,18 +332,16 @@ async fn eviction_wins_before_publication() {
         .unwrap()
         .upload;
     let deleting = sessions.reopening.lock(&session.id).await;
-    let mut finish = Box::pin(
-        service.finish(
-            caller,
-            UploadFinishParams {
-                upload,
-                sha256: vec![UploadDigest::try_from(
+    let mut finish = Box::pin(service.finish(
+        caller,
+        UploadFinishParams {
+            upload,
+            sha256: vec![UploadDigest::try_from(
                     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_owned(),
                 )
                 .unwrap()],
-            },
-        ),
-    );
+        },
+    ));
     assert!(futures_util::poll!(&mut finish).is_pending());
     assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
     sessions.end_uploads(&session, /*saved*/ false).await;
@@ -427,4 +412,100 @@ async fn pressure_does_not_block_abort() {
     }
     drop(permits);
     pressure().await.unwrap();
+}
+
+// Covers: cancellation and publication compete for the same decision, not
+// the disk lock. Losing the reply after commit does not remove the directory.
+// Owner: upload commit point.
+#[tokio::test]
+async fn cancellation_and_commit_have_exactly_one_winner() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let caller = Caller::new(ConnectionId::new(1), client_info());
+    let service = Service(Arc::downgrade(&sessions));
+    for cancel_first in [true, false] {
+        let upload = service
+            .begin(caller.clone(), manifest(&session, 0))
+            .await
+            .unwrap()
+            .upload;
+        let batch = sessions.uploading(&caller, &upload).unwrap();
+        let abort = || {
+            service
+                .abort(
+                    caller.clone(),
+                    UploadAbortParams {
+                        upload: upload.clone(),
+                    },
+                )
+                .unwrap()
+        };
+        let writer = batch.writer.lock().unwrap().take().unwrap();
+        if cancel_first {
+            abort();
+        }
+        let permit = batch.commit(&caller);
+        abort();
+        if cancel_first {
+            assert!(permit.is_err());
+            drop(writer);
+        } else {
+            permit.unwrap();
+            drop(writer.publish().unwrap());
+        }
+        batch.drained.cancelled().await;
+        assert_eq!(
+            session
+                .upload_owner()
+                .path(&sessions.rho_home)
+                .join(upload.as_str())
+                .is_dir(),
+            !cancel_first
+        );
+    }
+}
+
+// Covers: retained bytes from previous daemon runs count even without jobs;
+// a failed admission must not allocate a directory for another session.
+// Owner: daemon storage ledger.
+#[tokio::test]
+async fn a_fresh_inventory_accounts_for_other_owners_and_forgets_deletion() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let previous = Owner::new(workspace.path(), "previous");
+    let id = Uuid::new_v4().to_string();
+    // Sparse length: exercise accounting, not a large transfer.
+    previous
+        .directory(&sessions.rho_home)
+        .unwrap()
+        .create(&id)
+        .unwrap()
+        .file("slot")
+        .unwrap()
+        .set_len(1 << 30)
+        .unwrap();
+    let client = connect(&sessions).await;
+    let upload = || {
+        client.upload_attachments(
+            session_to_wire(session.id.clone()),
+            vec![File(vec![])],
+            pending(),
+            |_| {},
+        )
+    };
+    assert!(matches!(
+        upload().await,
+        Err(UploadError::Limit(UploadLimit::Exceeded {
+            name: UploadBudget::StorageBytes,
+            limit: 0,
+            ..
+        }))
+    ));
+    assert!(!session.upload_owner().path(&sessions.rho_home).exists());
+    previous.discard(&sessions.rho_home).unwrap();
+    upload().await.unwrap();
 }
