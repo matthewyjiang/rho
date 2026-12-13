@@ -1,5 +1,40 @@
 # Changelog
 
+## [3.22.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.21.0...rho-coding-agent-v3.22.0) (2026-12-13)
+
+
+### Features
+
+* **daemon:** send session attachments over existing frontend connections ([#2554](https://github.com/matthewyjiang/rho/issues/2554)) ([c0f7562](https://github.com/matthewyjiang/rho/commit/c0f75625bff0748dc90e566d342fb7e070bc6136))
+* **daemon:** store verified attachment batches for the lifetime of a session ([#2546](https://github.com/matthewyjiang/rho/issues/2546)) ([3ee6633](https://github.com/matthewyjiang/rho/commit/3ee6633f472d5b51d30cca791380485d53819622))
+* **limits:** monitor CLIProxyAPI quota on explicit daemon opt-in ([#2552](https://github.com/matthewyjiang/rho/issues/2552)) ([e173083](https://github.com/matthewyjiang/rho/commit/e173083b3c80194d94041edb8fd4434c4935d88a))
+* **limits:** share monitored CLIProxyAPI quota with paired model users ([#2553](https://github.com/matthewyjiang/rho/issues/2553)) ([799991e](https://github.com/matthewyjiang/rho/commit/799991ec81e1cf2e51cbda35e9753bdd25a834c0))
+* **login:** set up CLIProxyAPI from first launch or login ([#2541](https://github.com/matthewyjiang/rho/issues/2541)) ([42b1ab7](https://github.com/matthewyjiang/rho/commit/42b1ab7829967fd3f1b18d86119eb520c9764145))
+* **protocol:** read provider limits through the daemon ([#2542](https://github.com/matthewyjiang/rho/issues/2542)) ([d52fd56](https://github.com/matthewyjiang/rho/commit/d52fd564a7ff3031ad8914267b0dd5f0a85a490a))
+* **providers:** add an opt-in CLIProxyAPI profile ([#2539](https://github.com/matthewyjiang/rho/issues/2539)) ([9aa592b](https://github.com/matthewyjiang/rho/commit/9aa592beb8bc5786ca8d604c40b81f5565646216))
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **cli:** show the port to forward for loopback logins over SSH ([#2532](https://github.com/matthewyjiang/rho/issues/2532)) ([fe28c78](https://github.com/matthewyjiang/rho/commit/fe28c787c8c279c503908095a69e88517b2e0d57))
+* **cli:** start detached turns before printing the worktree hint ([#2538](https://github.com/matthewyjiang/rho/issues/2538)) ([2d60515](https://github.com/matthewyjiang/rho/commit/2d605155a328eb20b65abbbac8cecbd2bc8778b2)), closes [#2447](https://github.com/matthewyjiang/rho/issues/2447)
+* **daemon:** honor agent model and reasoning overrides in started sessions ([#2527](https://github.com/matthewyjiang/rho/issues/2527)) ([ca6cdc6](https://github.com/matthewyjiang/rho/commit/ca6cdc6136d0e237928dad666ddcb0eba8101666))
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+* **daemon:** keep unsaved uploads owned when retirement fails ([#2550](https://github.com/matthewyjiang/rho/issues/2550)) ([52d5d17](https://github.com/matthewyjiang/rho/commit/52d5d17bb01fd020bd8a27ecd4dc532c54466338))
+* **daemon:** preserve lead folders when discarding unsaved sessions ([#2533](https://github.com/matthewyjiang/rho/issues/2533)) ([c02cf51](https://github.com/matthewyjiang/rho/commit/c02cf51f39224b49ed67d5c87f3f0b5514aa1746))
+* **daemon:** reject unsupported runtime modes before adding a worktree ([#2537](https://github.com/matthewyjiang/rho/issues/2537)) ([71fd590](https://github.com/matthewyjiang/rho/commit/71fd590b4c068d95f2fe673de9223d4db0d3c290)), closes [#2494](https://github.com/matthewyjiang/rho/issues/2494)
+* **tui:** carry a confirmed model pick into an immediate /new ([#2544](https://github.com/matthewyjiang/rho/issues/2544)) ([d4d8844](https://github.com/matthewyjiang/rho/commit/d4d884496ae3c93cfd7787b8f83baf096cc9c21c))
+* **tui:** let Esc cancel provider login before the first prompt ([#2535](https://github.com/matthewyjiang/rho/issues/2535)) ([30044e5](https://github.com/matthewyjiang/rho/commit/30044e52ab82f8dc8e1f49fafd7124b2f12e30f8))
+* **tui:** show subagents that reach the rail after the turn ends ([#2545](https://github.com/matthewyjiang/rho/issues/2545)) ([57a8066](https://github.com/matthewyjiang/rho/commit/57a8066b76e530a286e76f6951bd25d43b48160c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.14.0 to 3.15.0
+
 ## [3.21.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.20.0...rho-coding-agent-v3.21.0) (2026-12-12)
 
 
