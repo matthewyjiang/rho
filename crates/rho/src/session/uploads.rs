@@ -4,6 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use sha2::{Digest, Sha256};
@@ -13,6 +14,7 @@ use super::layout::workspace_key;
 use crate::daemon::UploadDir as Dir;
 
 const ROOT: &str = "uploads";
+const DISCARD_STAGE: &str = ".discarding-";
 const PART: &str = ".part-";
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -33,6 +35,10 @@ impl Owner {
             .join(&self.0)
     }
 
+    pub(crate) fn exists(&self, home: &Path) -> bool {
+        Dir::home(&self.path(home)).is_ok()
+    }
+
     pub(crate) fn directory(&self, home: &Path) -> io::Result<Dir> {
         let root = ensure(&Dir::home(home)?, ROOT)?;
         match root.file_size(&format!(".retired-{}", self.0)) {
@@ -41,6 +47,7 @@ impl Owner {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn discard(&self, home: &Path) -> io::Result<()> {
         if let Some(retirement) = self.prepare(home, &Evidence::Discarded)? {
             retirement.commit()?;
@@ -48,7 +55,19 @@ impl Owner {
         Ok(())
     }
 
+    pub(crate) fn stage_discard(&self, home: &Path) -> io::Result<Option<Retirement>> {
+        self.stage(home, &Evidence::Discarded)
+    }
+
     fn prepare(&self, home: &Path, evidence: &Evidence) -> io::Result<Option<Retirement>> {
+        let mut staged = self.stage(home, evidence)?;
+        if let Some(retirement) = &mut staged {
+            retirement.publish()?;
+        }
+        Ok(staged)
+    }
+
+    fn stage(&self, home: &Path, evidence: &Evidence) -> io::Result<Option<Retirement>> {
         // Locate an existing owner without following links or requiring
         // private permissions on an unrelated, pre-existing uploads folder.
         match Dir::home(&self.path(home)) {
@@ -60,41 +79,32 @@ impl Owner {
         let marker = format!(".retired-{}", self.0);
         // Under the same session lease, a new delete supersedes an interrupted one.
         match root.file_size(&marker) {
-            Ok(_) => root.unlink(&marker)?,
+            Ok(_) if matches!(evidence, Evidence::Deleting { .. }) => root.unlink(&marker)?,
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
         }
-        let temp = format!(".retiring-{}", Uuid::new_v4());
-        let file = root.file(&temp)?;
-        let write = || -> io::Result<()> {
-            serde_json::to_writer(&file, evidence)?;
-            file.sync_all()?;
-            drop(file);
-            root.publish_file(&temp, &marker)
-        };
-        if let Err(error) = write() {
-            let _ = root.unlink(&temp);
-            return Err(error);
-        }
-        if let Err(error) = root.sync() {
-            // Only a saved session still has a transcript to retry against.
-            if matches!(evidence, Evidence::Deleting { .. }) {
-                let _ = root.unlink(&marker);
-            }
-            return Err(error);
-        }
-        let deletion = match evidence {
+        let (prefix, deletion) = match evidence {
             Evidence::Deleting {
                 cwd, transcript, ..
-            } => Some(Deletion::new(home, cwd, transcript)),
-            Evidence::Discarded => None,
+            } => (".retiring-", Some(Deletion::new(home, cwd, transcript))),
+            Evidence::Discarded => (DISCARD_STAGE, None),
         };
-        Ok(Some(Retirement {
+        let temp = format!("{prefix}{}", Uuid::new_v4());
+        let file = root.file(&temp)?;
+        let staged = Retirement {
             deletion,
-            root,
+            root: Arc::new(root),
             key: self.0.clone(),
             marker,
-        }))
+            temp: Some(temp),
+        };
+        let result = serde_json::to_writer(&file, evidence)
+            .map_err(io::Error::from)
+            .and_then(|()| file.sync_all());
+        drop(file);
+        result?;
+        Ok(Some(staged))
     }
 }
 
@@ -174,20 +184,64 @@ impl Deletion {
     }
 }
 
-pub(super) struct Retirement {
+pub(crate) struct Retirement {
+    // Temporary files never authorize retirement.
+    temp: Option<String>,
     deletion: Option<Deletion>,
-    root: Dir,
+    root: Arc<Dir>,
     key: String,
     marker: String,
 }
 
+impl Drop for Retirement {
+    fn drop(&mut self) {
+        let Some(temp) = self.temp.take() else {
+            return;
+        };
+        let root = Arc::clone(&self.root);
+        let rollback = move || {
+            let _ = root.unlink(&temp);
+        };
+        // A refused or cancelled delete can drop staged evidence on a
+        // runtime worker. Never publish it, even if cleanup is interrupted.
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn_blocking(rollback);
+            }
+            Err(_) => rollback(),
+        }
+    }
+}
+
 impl Retirement {
+    fn publish(&mut self) -> io::Result<()> {
+        if let Some(temp) = &self.temp {
+            self.root.publish_file(temp, &self.marker)?;
+            self.temp = None;
+        }
+        if let Err(error) = self.root.sync() {
+            if self.deletion.is_some() {
+                let _ = self.root.unlink(&self.marker);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn discard(&mut self) -> io::Result<()> {
+        self.publish()?;
+        if retire(&self.root, &self.key, &self.marker).is_err() {
+            tracing::warn!("marked session uploads await cleanup at startup");
+        }
+        Ok(())
+    }
+
     pub(super) fn cancel(self) -> io::Result<()> {
         self.root.unlink(&self.marker)
     }
 
     pub(super) fn commit(self) -> io::Result<()> {
-        if let Some(deletion) = self.deletion {
+        if let Some(deletion) = &self.deletion {
             deletion.sync()?;
         }
         retire(&self.root, &self.key, &self.marker)
@@ -234,7 +288,7 @@ fn retire(root: &Dir, key: &str, marker: &str) -> io::Result<()> {
     match root.open(key) {
         Ok(dir) => {
             for name in dir.names()? {
-                if batch(&name) || partial(&name) {
+                if uuid_name(&name) || partial(&name) {
                     remove(&dir, &name)?;
                 }
             }
@@ -259,12 +313,12 @@ fn ensure(parent: &Dir, name: &str) -> io::Result<Dir> {
     }
 }
 
-fn batch(name: &str) -> bool {
+fn uuid_name(name: &str) -> bool {
     Uuid::try_parse(name).is_ok_and(|id| id.to_string() == name)
 }
 
 fn partial(name: &str) -> bool {
-    name.strip_prefix(PART).is_some_and(batch)
+    name.strip_prefix(PART).is_some_and(uuid_name)
 }
 
 fn remove(parent: &Dir, name: &str) -> io::Result<()> {
@@ -288,6 +342,11 @@ pub(crate) fn reconcile(home: &Path) -> io::Result<()> {
     for marker in root.names()? {
         if let Some(key) = marker.strip_prefix(".retired-").filter(|key| is_owner(key)) {
             let cleanup = recover(home, &root, key, &marker);
+            result = result.and(cleanup);
+        } else if marker.strip_prefix(DISCARD_STAGE).is_some_and(uuid_name) {
+            // Only this daemon stages discards. A standalone saved-session
+            // delete can still be using its .retiring-* temporary file.
+            let cleanup = root.file_size(&marker).and_then(|_| root.unlink(&marker));
             result = result.and(cleanup);
         }
     }
@@ -385,7 +444,7 @@ impl Inventory {
             for name in dir
                 .names()?
                 .into_iter()
-                .filter(|name| batch(name) || partial(name))
+                .filter(|name| uuid_name(name) || partial(name))
             {
                 let files = dir.open(&name)?;
                 bytes = bytes.saturating_add(charge(0));

@@ -62,32 +62,48 @@ impl Sessions {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
-                self.end_uploads(session, engine.is_saved()).await;
+                let staged = if engine.is_saved() {
+                    Ok(None)
+                } else {
+                    self.stage_discard(session).await
+                };
+                self.drain_uploads(session).await;
+                let retired = match staged {
+                    Ok(None) => true,
+                    Ok(Some(mut retirement)) => matches!(
+                        tokio::task::spawn_blocking(move || retirement.discard()).await,
+                        Ok(Ok(()))
+                    ),
+                    Err(_) => false,
+                };
                 engine.shutdown().await;
+                return retired;
             }
+            true
         });
-        let drained = tokio::time::timeout_at(
-            stop_requested + DRAIN_TIMEOUT,
-            futures_util::future::join(
-                futures_util::future::join_all(teardowns),
-                // The unload decides under the lock `begin_stop` took, so a
-                // session it took from `loaded` is torn down under this.
-                self.unloading.write(),
-            ),
-        )
-        .await;
-        if drained.is_err() {
+        let deadline = stop_requested + DRAIN_TIMEOUT;
+        let (teardowns, unloads, pending) = tokio::join!(
+            tokio::time::timeout_at(deadline, futures_util::future::join_all(teardowns)),
+            tokio::time::timeout_at(deadline, self.unloading.write()),
+            tokio::time::timeout_at(deadline, self.finish_discards()),
+        );
+        let drained = teardowns.is_ok() && unloads.is_ok();
+        if !drained {
             tracing::warn!(
                 timeout = ?DRAIN_TIMEOUT,
                 "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
             );
+        }
+        if !matches!(pending, Ok(true)) || teardowns.is_ok_and(|retired| retired.contains(&false)) {
+            tracing::warn!("could not retire discarded session uploads at shutdown");
         }
         // After the sessions, which close their contexts as they tear down.
         if let Some(browsers) = &self.browsers {
             browsers.close().await;
         }
         self.jobs.close();
-        drained.is_ok()
+        // Restart depends on runtime teardown, not upload storage availability.
+        drained
     }
 
     /// `Ok` until the daemon starts stopping, then the refusal every new

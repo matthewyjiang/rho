@@ -292,7 +292,7 @@ impl Sessions {
                 return Err(stopping());
             }
         }
-        self.end_uploads(session, /*saved*/ true).await;
+        self.drain_uploads(session).await;
         let rho = engine.take();
         drop(engine);
         drop(held);

@@ -127,41 +127,64 @@ impl Sessions {
         // session's file until it is torn down.
         let _unloading = self.unloading.read().await;
         let _reopening = self.reopening.lock(id).await;
-        let idle_since = {
-            let mut turn = session.turn();
-            let busy = matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                || turn.hold.is_some()
-                || session.feed.followed()
-                || session.runtime_keeps_loaded()
-                || session.waits_on_word();
-            let now = Instant::now();
-            let idle_since = match turn.residency {
-                Residency::Unloaded => return false,
-                Residency::InUse | Residency::IdleSince(_) if busy => {
-                    turn.residency = Residency::InUse;
+        let mut staged = None;
+        let (idle_since, runtime) = loop {
+            {
+                let mut turn = session.turn();
+                let busy = matches!(self.jobs.session_job(id), SessionJob::Busy(_))
+                    || turn.hold.is_some()
+                    || session.feed.followed()
+                    || session.runtime_keeps_loaded()
+                    || session.waits_on_word();
+                let now = Instant::now();
+                let idle_since = match turn.residency {
+                    Residency::Unloaded => return false,
+                    Residency::InUse | Residency::IdleSince(_) if busy => {
+                        turn.residency = Residency::InUse;
+                        return false;
+                    }
+                    Residency::InUse => {
+                        turn.residency = Residency::IdleSince(now);
+                        return false;
+                    }
+                    Residency::IdleSince(since) if now.duration_since(since) < grace => {
+                        return false;
+                    }
+                    Residency::IdleSince(since) => since,
+                };
+                let Ok(mut slot) = session.engine.try_lock() else {
                     return false;
+                };
+                if staged.is_some() || slot.as_ref().is_none_or(Engine::is_saved) {
+                    if !self.evict(&mut [(id, session, &mut *turn)]) {
+                        return false;
+                    }
+                    break (idle_since, slot.take());
                 }
-                Residency::InUse => {
-                    turn.residency = Residency::IdleSince(now);
-                    return false;
-                }
-                Residency::IdleSince(since) if now.duration_since(since) < grace => {
-                    return false;
-                }
-                Residency::IdleSince(since) => since,
-            };
-            // A session the stop did not drain is torn down before the
-            // stop's wait on `unloading`.
-            if !self.evict(&mut [(id, session, &mut *turn)]) {
-                return false;
             }
-            idle_since
+            // Recheck idleness and the actual engine after staging. A prompt,
+            // attach or stop may have won while the turn lock was free.
+            let Ok(retirement) = self.stage_discard(session).await else {
+                tracing::warn!("keeping idle session whose uploads could not be retired");
+                return false;
+            };
+            staged = Some(retirement);
         };
-        // Free: no turn runs, and none starts on an unloaded session.
-        let runtime = session.engine.lock().await.take();
         // Evicted, so no turn can save it now. `None`: the stop took it.
         let saved = runtime.as_ref().is_none_or(Engine::is_saved);
-        self.end_uploads(session, saved).await;
+        if let Some(retirement) = staged.flatten().filter(|_| !saved) {
+            self.record_discards(id, vec![retirement], std::iter::empty());
+        }
+        self.drain_uploads(session).await;
+        if !saved {
+            match self.retire_discarded(id).await {
+                Ok(true) => {
+                    self.complete_discards(id);
+                }
+                Ok(false) => (),
+                Err(_) => tracing::warn!("could not retire discarded session uploads"),
+            }
+        }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }

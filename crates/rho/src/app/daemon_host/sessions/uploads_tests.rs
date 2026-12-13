@@ -92,6 +92,10 @@ impl UploadSource for File {
 fn host(home: &Path) -> Arc<Sessions> {
     let home = home.join("a home é");
     fs::create_dir(&home).unwrap();
+    host_in(&home)
+}
+
+fn host_in(home: &Path) -> Arc<Sessions> {
     let home = home.canonicalize().unwrap();
     Sessions::new(
         Arc::new(JobRegistry::open(JobStore::open(&home).unwrap())),
@@ -257,15 +261,7 @@ async fn departure_and_abort_release_disk_and_reservations() {
             .await
             .unwrap();
         let batch = sessions.uploads.active.lock().unwrap()[0].clone();
-        let (locked, release) = tokio::sync::oneshot::channel();
-        let (start, held) = tokio::sync::oneshot::channel();
-        let blocked = Arc::clone(&batch);
-        let disk = tokio::task::spawn_blocking(move || {
-            let _writer = blocked.writer.lock().unwrap();
-            start.send(()).unwrap();
-            release.blocking_recv().unwrap();
-        });
-        held.await.unwrap();
+        let (locked, disk) = block_writer(&batch).await;
         if disconnect {
             drop(client);
         } else {
@@ -343,8 +339,12 @@ async fn eviction_wins_before_publication() {
         },
     ));
     assert!(futures_util::poll!(&mut finish).is_pending());
+    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
     assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
-    sessions.end_uploads(&session, /*saved*/ false).await;
+    sessions.record_discards(&session.id, vec![staged], std::iter::empty());
+    sessions.drain_uploads(&session).await;
+    sessions.retire_discarded(&session.id).await.unwrap();
+    sessions.complete_discards(&session.id);
     drop(deleting);
     assert!(finish.await.is_err());
     assert!(!session.upload_owner().path(&sessions.rho_home).exists());
@@ -556,4 +556,339 @@ async fn incomplete_cleanup_does_not_refund_the_charge() {
     drop(staging);
     crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
     assert!(dir.names().unwrap().is_empty());
+}
+
+async fn block_writer(
+    batch: &Arc<Batch>,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (locked, release) = tokio::sync::oneshot::channel();
+    let (start, held) = tokio::sync::oneshot::channel();
+    let blocked = Arc::clone(batch);
+    let disk = tokio::task::spawn_blocking(move || {
+        let _writer = blocked.writer.lock().unwrap();
+        start.send(()).unwrap();
+        release.blocking_recv().unwrap();
+    });
+    held.await.unwrap();
+    (locked, disk)
+}
+
+// The catalog resolves the process-wide RHO_HOME. Give each delete test its
+// own store without changing the environment of other library tests.
+fn delete_host() -> Option<Arc<Sessions>> {
+    const CHILD: &str = "RHO_UPLOAD_DELETE_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().expect("named test thread");
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return Some(host_in(&crate::paths::rho_dir().unwrap()));
+    }
+    let home = TempDir::new().unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, name)
+        .env("RHO_HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(
+        home.path().join("sessions").exists(),
+        "delete test did not run"
+    );
+    None
+}
+
+fn marker(sessions: &Sessions, session: &LoadedSession) -> std::path::PathBuf {
+    let owner = session.upload_owner().path(&sessions.rho_home);
+    owner.with_file_name(format!(
+        ".retired-{}",
+        owner.file_name().unwrap().to_str().unwrap()
+    ))
+}
+
+// Covers: failed upload retirement must leave the unsaved session deletable.
+// Owner: daemon session deletion.
+#[tokio::test]
+async fn failed_retirement_keeps_the_unsaved_session_for_retry() {
+    let Some(sessions) = delete_host() else {
+        return;
+    };
+    let workspace = TempDir::new().unwrap();
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let id = session_to_wire(session.id.clone());
+    let files = client
+        .upload_attachments(
+            id.clone(),
+            vec![File(vec![42; CHUNK as usize])],
+            pending(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let path = Path::new(files[0].path.as_str());
+    let marker = marker(&sessions, &session);
+    fs::create_dir(&marker).unwrap();
+    let delete = || {
+        sessions.delete(wire::SessionDeleteParams {
+            session: id.clone(),
+            unless_attached: true,
+            work: wire::DeleteWork::Refuse,
+        })
+    };
+    let first = delete().await.map(|_| ()).map_err(|e| e.error_code());
+    assert_eq!(first, Err(Some(ErrorCode::InternalError)));
+    sessions.sweep(Duration::ZERO).await;
+    sessions.sweep(Duration::ZERO).await;
+    assert!(Arc::ptr_eq(&sessions.loaded()[&session.id], &session));
+    assert!(session.engine.try_lock().unwrap().is_some());
+    assert!(fs::read(path).unwrap() == vec![42; CHUNK as usize]);
+    fs::remove_dir(marker).unwrap();
+    delete().await.unwrap();
+    assert!(!path.exists());
+}
+
+// Covers: an attachment-refused discard must not become startup
+// evidence. A failure after eviction still belongs to that delete.
+// Owner: daemon upload retirement.
+#[tokio::test]
+async fn discard_only_takes_effect_at_eviction() {
+    let Some(sessions) = delete_host() else {
+        return;
+    };
+    let workspace = TempDir::new().unwrap();
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let id = session_to_wire(session.id.clone());
+    let files = client
+        .upload_attachments(id.clone(), vec![File(vec![42])], pending(), |_| {})
+        .await
+        .unwrap();
+    let path = Path::new(files[0].path.as_str());
+    let params = wire::SessionDeleteParams {
+        session: id,
+        unless_attached: true,
+        work: wire::DeleteWork::Refuse,
+    };
+    let engine = session.engine.lock().await;
+    let mut deleting = Box::pin(sessions.delete(params.clone()));
+    assert!(futures_util::poll!(&mut deleting).is_pending());
+    let attached = session
+        .feed
+        .attach(super::super::feed::ResumeFrom::default());
+    drop(engine);
+    assert_eq!(
+        deleting.await.unwrap_err().error_code(),
+        Some(ErrorCode::SessionInUse)
+    );
+    drop(attached);
+    assert!(!marker(&sessions, &session).exists());
+    assert_eq!(fs::read(path).unwrap(), [42]);
+
+    client
+        .request::<UploadBegin>(&manifest(&session, 1))
+        .await
+        .unwrap();
+    let batch = sessions.uploads.active.lock().unwrap()[0].clone();
+    let (locked, disk) = block_writer(&batch).await;
+    let child = super::super::test_sessions::load_owned(
+        &sessions,
+        &workspace,
+        super::super::Owner::Forked(session.id.clone()),
+    )
+    .await;
+    let history = &sessions.background_history;
+    history
+        .load(&child.id)
+        .observe(&[super::super::background_history::Sighting::new(
+            wire::BackgroundWork {
+                item: wire::BackgroundItem::Process {
+                    id: "finished".into(),
+                },
+                title: "finished".into(),
+                status: wire::BackgroundStatus::Completed,
+                exit_code: Some(0),
+            },
+            std::time::Instant::now(),
+        )]);
+    let marker = marker(&sessions, &session);
+    let mut deleting = Box::pin(sessions.delete(params.clone()));
+    tokio::select! {
+        result = &mut deleting => panic!("deletion did not drain the active writer: {result:?}"),
+        () = batch.cancelled.cancelled() => (),
+    }
+    fs::create_dir(&marker).unwrap();
+    locked.send(()).unwrap();
+    disk.await.unwrap();
+    assert_eq!(
+        deleting.await.unwrap_err().error_code(),
+        Some(ErrorCode::InternalError)
+    );
+    assert_eq!(fs::read(path).unwrap(), [42]);
+    assert_eq!(history.ended(&child.id).work.len(), 1);
+    fs::remove_dir(marker).unwrap();
+    sessions.delete(params).await.unwrap();
+    assert!(history.ended(&child.id).work.is_empty());
+    assert!(!path.exists());
+}
+
+// Covers: upload I/O failure does not veto an otherwise drained restart.
+// The saved owner's receipt stays valid either way.
+// Owner: daemon session teardown.
+#[tokio::test]
+async fn retirement_failure_does_not_veto_restart_or_remove_saved_files() {
+    for (denied, defer) in [(false, false), (true, false), (false, true)] {
+        let home = TempDir::new().unwrap();
+        let workspace = TempDir::new().unwrap();
+        let sessions = host(home.path());
+        let client = connect(&sessions).await;
+        let unsaved = load(&sessions, &workspace, Load::Unsaved).await;
+        let saved = load(&sessions, &workspace, Load::Saved).await;
+        let mut paths = Vec::new();
+        for session in [&saved, &unsaved] {
+            let files = client
+                .upload_attachments(
+                    session_to_wire(session.id.clone()),
+                    vec![File(vec![42])],
+                    pending(),
+                    |_| {},
+                )
+                .await
+                .unwrap();
+            paths.push(Path::new(files[0].path.as_str()).to_owned());
+        }
+        let obstacle = paths[1].parent().unwrap().join("obstacle");
+        if defer {
+            fs::create_dir(&obstacle).unwrap();
+        }
+        if denied {
+            fs::create_dir(marker(&sessions, &unsaved)).unwrap();
+        }
+        assert!(sessions.stop(tokio::time::Instant::now()).await);
+        if defer {
+            assert!(marker(&sessions, &unsaved).is_file());
+            fs::remove_dir(obstacle).unwrap();
+            crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+        }
+        assert_eq!(fs::read(&paths[0]).unwrap(), [42]);
+        assert_eq!(paths[1].exists(), denied);
+    }
+}
+
+// Covers: a stalled runtime must not starve a retry after another owner's eviction.
+// Owner: daemon shutdown.
+#[tokio::test(start_paused = true)]
+async fn shutdown_retries_pending_discards_while_other_engines_drain() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let files = client
+        .upload_attachments(
+            session_to_wire(session.id.clone()),
+            vec![File(vec![42])],
+            pending(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let path = Path::new(files[0].path.as_str());
+    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
+    assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
+    sessions.record_discards(&session.id, vec![staged], std::iter::empty());
+    sessions.drain_uploads(&session).await;
+    let obstacle = marker(&sessions, &session);
+    fs::create_dir(&obstacle).unwrap();
+    assert!(sessions.retire_discarded(&session.id).await.is_err());
+    assert!(path.exists());
+    fs::remove_dir(obstacle).unwrap();
+
+    let stalled = load(&sessions, &workspace, Load::Unsaved).await;
+    let _engine = stalled.engine.lock().await;
+    let _other_unload = sessions.unloading.read().await;
+    assert!(!sessions.stop(tokio::time::Instant::now()).await);
+    assert!(!path.exists());
+}
+
+// Covers: Stop must not cancel a queued first prompt when retirement is refused.
+// Owner: daemon delete preflight.
+#[tokio::test]
+async fn retirement_precedes_stop_and_only_applies_to_upload_owners() {
+    use crate::app::daemon_host::jobs::TurnRecord;
+    let Some(sessions) = delete_host() else {
+        return;
+    };
+    let workspace = TempDir::new().unwrap();
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let id = session_to_wire(session.id.clone());
+    client
+        .upload_attachments(id.clone(), vec![File(vec![42])], pending(), |_| {})
+        .await
+        .unwrap();
+    fs::create_dir(marker(&sessions, &session)).unwrap();
+    sessions
+        .jobs
+        .start_turn(
+            &session.job,
+            TurnRecord::starting(/*key*/ None),
+            crate::caller_context::CallerContext::ROOT,
+        )
+        .unwrap();
+    let cancel = session.turn().cancel.clone();
+    tokio::select! {
+        result = sessions.delete(wire::SessionDeleteParams {session: id, unless_attached: false, work: wire::DeleteWork::Stop}) => assert_eq!(result.unwrap_err().error_code(), Some(ErrorCode::InternalError)),
+        () = cancel.cancelled() => panic!("refused delete cancelled the pending turn"),
+    }
+    assert!(!cancel.is_cancelled());
+}
+
+// Covers: users without an upload store can discard unsaved sessions.
+// Owner: daemon upload ownership.
+#[tokio::test]
+async fn unrelated_uploads_file_does_not_block_discard() {
+    let Some(sessions) = delete_host() else {
+        return;
+    };
+    let workspace = TempDir::new().unwrap();
+    let path = sessions.rho_home.join("uploads");
+    fs::write(&path, [42]).unwrap();
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    sessions
+        .delete(wire::SessionDeleteParams {
+            session: session_to_wire(session.id.clone()),
+            unless_attached: true,
+            work: wire::DeleteWork::Refuse,
+        })
+        .await
+        .unwrap();
+    assert_eq!(fs::read(path).unwrap(), [42]);
+}
+
+// Covers: a refused begin cannot make an existing retirement subject to
+// unsaved discard, even if a turn holds the saved engine at delete preflight.
+// Owner: daemon upload ownership, not saved-store deletion.
+#[tokio::test]
+async fn refused_begin_does_not_claim_a_saved_owner() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Saved).await;
+    let client = connect(&sessions).await;
+    session
+        .upload_owner()
+        .directory(&sessions.rho_home)
+        .unwrap();
+    let marker = marker(&sessions, &session);
+    fs::create_dir(&marker).unwrap();
+    assert!(client
+        .request::<UploadBegin>(&manifest(&session, 1))
+        .await
+        .is_err());
+    let _engine = session.engine.lock().await;
+    assert!(sessions.stage_discard(&session).await.unwrap().is_none());
+    assert!(marker.is_dir());
 }

@@ -1,5 +1,6 @@
 //! A connection owns at most one sequential writer. The reader can cancel
 //! it without taking its disk lock. Only the drainer removes its registration.
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use futures_util::FutureExt;
@@ -9,11 +10,14 @@ use rho_protocol::{
     UploadFinishResponse, UploadId, UploadLimit, UploadService, UploadWriteParams,
     UploadWriteResponse,
 };
-use rho_sdk::CancellationToken;
+use rho_sdk::{CancellationToken, SessionId};
 use uuid::Uuid;
 
 use super::{reopen::parse_session, LoadedSession, Sessions};
-use crate::session::{uploads::Owner, SessionPersistence};
+use crate::session::{
+    uploads::{Owner, Retirement},
+    SessionPersistence,
+};
 
 #[cfg(test)]
 #[path = "uploads_tests.rs"]
@@ -25,10 +29,23 @@ use writer::{Reservations, Writer, CHUNK};
 #[derive(Default)]
 pub(in crate::app::daemon_host) struct Service(Weak<Sessions>);
 
+struct Discards {
+    pending: Arc<Mutex<Vec<Retirement>>>,
+    // A retried cascade can no longer discover the evicted children in
+    // `loaded`. Their histories go only when the store delete succeeds.
+    children: Vec<SessionId>,
+}
+
 pub(super) struct Batches {
     operations: Arc<tokio::sync::Semaphore>,
     active: Mutex<Vec<Arc<Batch>>>,
     storage: Reservations,
+    // The guard moves into the blocking begin: even cancelling its request
+    // cannot let a discard miss the owner it is creating.
+    opened: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<bool>>>>,
+    // Evicted unsaved owners until their marker is durable, keyed by the
+    // delete target (which may own several unsaved forks).
+    discarded: Mutex<HashMap<SessionId, Discards>>,
 }
 
 impl Default for Batches {
@@ -36,6 +53,8 @@ impl Default for Batches {
         Self {
             operations: Arc::new(tokio::sync::Semaphore::new(writer::WRITERS as usize)),
             storage: Reservations::default(),
+            opened: Mutex::default(),
+            discarded: Mutex::default(),
             active: Mutex::default(),
         }
     }
@@ -114,7 +133,7 @@ impl Sessions {
             .ok_or_else(invalid)
     }
 
-    pub(super) async fn end_uploads(&self, session: &LoadedSession, saved: bool) {
+    pub(super) async fn drain_uploads(&self, session: &LoadedSession) {
         let draining: Vec<_> = self
             .uploads
             .active
@@ -127,20 +146,120 @@ impl Sessions {
                 batch.drained.clone()
             })
             .collect();
+        self.uploads.opened.lock().unwrap().remove(&session.id);
         for done in draining {
             done.cancelled().await;
         }
-        if !saved && session.persistence == SessionPersistence::Saved {
-            let home = self.rho_home.clone();
-            let owner = session.upload_owner();
-            if !matches!(
-                tokio::task::spawn_blocking(move || owner.discard(&home)).await,
-                Ok(Ok(()))
-            ) {
-                tracing::warn!("could not remove discarded session uploads");
-            }
-        }
     }
+
+    pub(super) async fn stage_discard(
+        &self,
+        session: &LoadedSession,
+    ) -> Result<Option<Retirement>, RpcError> {
+        let Some(opened) = self
+            .uploads
+            .opened
+            .lock()
+            .unwrap()
+            .get(&session.id)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        if !*opened.lock().await {
+            return Ok(None);
+        }
+        let home = self.rho_home.clone();
+        let owner = session.upload_owner();
+        tokio::task::spawn_blocking(move || owner.stage_discard(&home))
+            .await
+            .map_err(|_| retirement_error())?
+            .map_err(|_| retirement_error())
+    }
+
+    /// Only call after eviction, before releasing the reopen lock. A late
+    /// rename failure still has an owner for another delete or daemon stop.
+    pub(super) fn record_discards(
+        &self,
+        target: &SessionId,
+        staged: Vec<Retirement>,
+        children: impl Iterator<Item = SessionId>,
+    ) {
+        if staged.is_empty() {
+            return;
+        }
+        let mut discarded = self.uploads.discarded.lock().unwrap();
+        let mut children: Vec<_> = children.collect();
+        if let Some(previous) = discarded.remove(target) {
+            children.extend(previous.children);
+        }
+        discarded.insert(
+            target.clone(),
+            Discards {
+                pending: Arc::new(Mutex::new(staged)),
+                children,
+            },
+        );
+    }
+
+    pub(super) fn complete_discards(&self, target: &SessionId) -> Vec<SessionId> {
+        self.uploads
+            .discarded
+            .lock()
+            .unwrap()
+            .remove(target)
+            .map(|discard| discard.children)
+            .unwrap_or_default()
+    }
+
+    pub(super) async fn retire_discarded(&self, target: &SessionId) -> Result<bool, RpcError> {
+        let Some(pending) = self
+            .uploads
+            .discarded
+            .lock()
+            .unwrap()
+            .get(target)
+            .map(|discard| Arc::clone(&discard.pending))
+        else {
+            return Ok(false);
+        };
+        tokio::task::spawn_blocking(move || {
+            let mut pending = pending.lock().unwrap();
+            pending.retain_mut(|retirement| retirement.discard().is_err());
+            pending
+                .is_empty()
+                .then_some(())
+                .ok_or_else(retirement_error)
+        })
+        .await
+        .map_err(|_| retirement_error())??;
+        Ok(true)
+    }
+
+    pub(super) async fn finish_discards(&self) -> bool {
+        let ids: Vec<_> = self
+            .uploads
+            .discarded
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        // An eviction records its owner before draining writers. Wait for
+        // that target's teardown, never another session's runtime or worktree.
+        let retries = ids.iter().map(|id| async move {
+            let _reopening = self.reopening.lock(id).await;
+            self.retire_discarded(id).await.is_ok()
+        });
+        futures_util::future::join_all(retries)
+            .await
+            .into_iter()
+            .all(|retired| retired)
+    }
+}
+
+fn retirement_error() -> RpcError {
+    RpcError::new(ErrorCode::InternalError, "could not retire session uploads")
 }
 
 impl Batch {
@@ -255,6 +374,7 @@ impl UploadService for Service {
         let sessions = self.sessions(&caller)?;
         let id = parse_session(&params.session)?;
         let session = sessions.loaded().get(&id).cloned().ok_or_else(invalid)?;
+        let _reopening = sessions.reopening.lock(&id).await;
         session.permit_upload()?;
         let batch = Arc::new(Batch {
             decision: OnceLock::new(),
@@ -265,7 +385,7 @@ impl UploadService for Service {
             drained: CancellationToken::new(),
             writer: Mutex::default(),
         });
-        {
+        let mut opened = {
             let mut active = sessions.uploads.active.lock().unwrap();
             batch.current(&sessions)?;
             if active
@@ -279,12 +399,32 @@ impl UploadService for Service {
                 active.len() as u64 + 1,
                 writer::WRITERS,
             )?;
+            let opened = Arc::clone(
+                sessions
+                    .uploads
+                    .opened
+                    .lock()
+                    .unwrap()
+                    .entry(id)
+                    .or_default(),
+            )
+            .try_lock_owned()
+            .map_err(|_| invalid())?;
             active.push(Arc::clone(&batch));
-        }
+            opened
+        };
         tokio::spawn(Arc::clone(&batch).drain(Arc::clone(&sessions), caller.clone()));
+        let host = Arc::clone(&sessions);
         batch
             .run(caller, move |batch, caller, writer| {
-                *writer = Some(Writer::begin(&sessions, batch, params)?);
+                batch.current(&host)?;
+                let owner = batch.session.upload_owner();
+                let absent = !*opened && !owner.exists(&host.rho_home);
+                let begin = Writer::begin(&host, batch, params);
+                // Rollback removes staging, not a newly created owner. A
+                // refused begin must not claim an older retirement instead.
+                *opened |= begin.is_ok() || (absent && owner.exists(&host.rho_home));
+                *writer = Some(begin?);
                 batch.live(caller)?;
                 Ok(UploadBeginResponse {
                     upload: batch.id.clone(),

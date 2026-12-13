@@ -249,7 +249,10 @@ impl Sessions {
                 continue;
             };
             let held = self.hold_to_delete(child.clone(), session, &params);
-            holds.push((held.map_err(|error| in_owned(error, owner))?, Some(owner)));
+            holds.push((
+                held.map_err(|error| delete_error(error, Some(owner)))?,
+                Some(owner),
+            ));
         }
         if let Some(session) = &loaded {
             holds.push((
@@ -269,15 +272,44 @@ impl Sessions {
             })
             .await?;
         }
-        let mut taken = Vec::with_capacity(holds.len());
+        // Complete every fallible preflight before Stop cancels the first
+        // turn. A queued prompt may still make its first save meanwhile.
+        let retried = self.retire_discarded(&id).await?;
+        let mut checked = Vec::with_capacity(holds.len());
         for (hold, owner) in holds {
-            let held = self.take_to_delete(hold, &params).await;
-            taken.push(held.map_err(|error| match owner {
-                Some(owner) => in_owned(error, owner),
-                None => error,
-            })?);
+            // A saved transcript's own deletion supersedes an interrupted
+            // delete intent. Don't stage a discard over that evidence.
+            let saved = hold
+                .session
+                .engine
+                .try_lock()
+                .is_ok_and(|slot| slot.as_ref().is_some_and(Engine::is_saved));
+            let staged = if saved {
+                None
+            } else {
+                self.stage_discard(&hold.session)
+                    .await
+                    .map_err(|error| delete_error(error, owner))?
+            };
+            checked.push((hold, owner, staged));
         }
-        let unloaded = self.unload_to_delete(taken, params.unless_attached).await?;
+        let mut taken = Vec::with_capacity(checked.len());
+        let mut discards = Vec::new();
+        for (hold, owner, staged) in checked {
+            let held = self.take_to_delete(hold, &params).await;
+            let held = held.map_err(|error| delete_error(error, owner))?;
+            if held
+                .runtime
+                .as_ref()
+                .is_some_and(|engine| !engine.is_saved())
+            {
+                discards.extend(staged);
+            }
+            taken.push(held);
+        }
+        let unloaded = self
+            .unload_to_delete(&id, taken, discards, params.unless_attached)
+            .await?;
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {
@@ -299,17 +331,18 @@ impl Sessions {
             ExactDelete::Deleted(outcome) => outcome.deleted_child_session_count,
             // A session loaded before it saved anything has no files: it is
             // gone once unloaded.
-            ExactDelete::NothingSaved if loaded.is_some() => 0,
+            ExactDelete::NothingSaved if loaded.is_some() || retried => 0,
             ExactDelete::NothingSaved => return Err(not_found(&id)),
         };
         // A T3 wake watcher's recorded wait, the pull requests a session
         // linked, and its ended background work go with it and the sessions
         // it owns.
-        let owned = unloaded
-            .iter()
-            .map(|session| &session.id)
-            .filter(|owned| **owned != id);
-        for gone in std::iter::once(&id).chain(owned) {
+        let mut gone = self.complete_discards(&id);
+        gone.extend(unloaded.iter().map(|session| session.id.clone()));
+        gone.push(id.clone());
+        gone.sort();
+        gone.dedup();
+        for gone in &gone {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
             self.background_history.forget(gone);
@@ -442,7 +475,9 @@ impl Sessions {
     /// to one meanwhile and `unless_attached`, or the daemon began to stop.
     async fn unload_to_delete(
         &self,
+        target: &SessionId,
         mut taken: Vec<HeldToDelete>,
+        staged: Vec<crate::session::uploads::Retirement>,
         unless_attached: bool,
     ) -> Result<Vec<Arc<LoadedSession>>, RpcError> {
         {
@@ -468,13 +503,28 @@ impl Sessions {
                 return Err(stopping());
             }
         }
+        self.record_discards(
+            target,
+            staged,
+            taken
+                .iter()
+                .map(|held| &held.id)
+                .filter(|id| *id != target)
+                .cloned(),
+        );
         let mut sessions = Vec::with_capacity(taken.len());
         for held in &mut taken {
             let (session, runtime, hold) = held.unloaded();
-            self.end_uploads(&session, runtime.is_saved()).await;
+            self.drain_uploads(&session).await;
             runtime.shutdown().await;
             drop(hold);
             sessions.push(session);
+        }
+        if let Err(error) = self.retire_discarded(target).await {
+            for session in sessions {
+                session.feed.close(DetachReason::Lagged);
+            }
+            return Err(error);
         }
         Ok(sessions)
     }
@@ -549,7 +599,10 @@ impl Sessions {
 /// `error`, which a session the delete reached refused it with, said of
 /// that session by what `owner`, its own owner, makes it: neither forks nor
 /// subagents' sessions are listed, so the person knows them so.
-fn in_owned(error: RpcError, owner: &Owner) -> RpcError {
+fn delete_error(error: RpcError, owner: Option<&Owner>) -> RpcError {
+    let Some(owner) = owner else {
+        return error;
+    };
     let message = match owner {
         Owner::Forked(id) => format!("a side chat forked from session {id}: {}", error.message),
         Owner::Delegated(id) => format!("a subagent's session of session {id}: {}", error.message),

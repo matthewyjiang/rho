@@ -134,3 +134,46 @@ fn inherited_allow_entry_is_refused_before_creation() -> io::Result<()> {
     assert!(!home.join(ROOT).exists());
     Ok(())
 }
+
+// Covers: an interrupted daemon discard leaves only a temporary file, not
+// permission to retire the owner or disturb a live standalone delete.
+// Owner: exclusive startup reconciliation.
+#[test]
+fn startup_cleans_only_abandoned_discard_staging() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().canonicalize()?;
+    let cwd = home.join("work");
+    let owner = Owner::new(&cwd, "unsaved");
+    let id = Uuid::new_v4().to_string();
+    let mut batch = Staging::create(owner.directory(&home)?, &id)?;
+    batch.files().file("slot")?.write_all(&[42])?;
+    batch.publish()?;
+    drop(batch);
+    let mut staged = owner.stage_discard(&home)?.unwrap();
+    // Simulate exit without rollback, releasing the pinned directory too.
+    let abandoned = home.join(ROOT).join(staged.temp.take().unwrap());
+    drop(staged);
+    assert!(abandoned.is_file());
+
+    let unrelated = format!("{DISCARD_STAGE}{id}.backup");
+    Dir::home(&home)?.open(ROOT)?.file(&unrelated)?;
+    let saved = Owner::new(&cwd, "saved");
+    saved.directory(&home)?;
+    let mut standalone = saved
+        .stage(
+            &home,
+            &Evidence::Deleting {
+                cwd,
+                id: "saved".into(),
+                transcript: "saved.jsonl".into(),
+            },
+        )?
+        .unwrap();
+    reconcile(&home)?;
+    standalone.publish()?;
+    standalone.cancel()?;
+    assert_eq!(fs::read(owner.path(&home).join(id).join("slot"))?, [42]);
+    assert!(!abandoned.exists());
+    assert!(home.join(ROOT).join(unrelated).is_file());
+    Ok(())
+}
