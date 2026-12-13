@@ -1,6 +1,4 @@
-//! The built-in lead flow's models: what a `lead`'s `orchestrator` and its
-//! `pr-worker`s run on, driven through the native `sessions` tool by the
-//! fixture's scripts.
+//! Model selection and public replies in the built-in lead flow.
 
 use pretty_assertions::{assert_eq, assert_ne};
 use rho_protocol::{
@@ -121,4 +119,145 @@ async fn an_orchestrator_runs_on_its_leads_model_and_its_workers_on_the_chosen_o
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+/// Read one live turn, keeping even empty chunks distinct from no chunks.
+async fn lead_reply(follower: &mut Follower) -> (Vec<String>, String) {
+    use rho_protocol::{SessionEvent, TurnOutcome};
+
+    let start = follower.events.len();
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+    let mut chunks = Vec::new();
+    for (_, event) in &follower.events[start..] {
+        match event {
+            SessionEvent::AgentMessageChunk { text, .. } => chunks.push(text.clone()),
+            SessionEvent::TurnEnded { outcome, .. } => match outcome {
+                TurnOutcome::Answered { text, .. } => return (chunks, text.clone()),
+                other => panic!("expected an answer, got {other:?}"),
+            },
+            _ => {}
+        }
+    }
+    unreachable!("read through TurnEnded")
+}
+
+// Covers: a lead that resolves a blocked report by prompting its sender
+// keeps only that reply private, live and on replay. A refused prompt must
+// still tell the person what went wrong.
+// Owner: daemon lead turn delivery.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_successful_recovery_of_a_blocked_orchestrator_is_private() {
+    use super::{notified_times, report, told, worker};
+    use crate::sessions::REPLY;
+    use rho_protocol::SessionEvent;
+
+    for (kind, action, prompt) in [
+        ("blocked", "quiet_handoff", "Use the alternate CI job"),
+        ("blocked", "quiet_handoff", ""),
+        ("needs_decision", "quiet_handoff", "Wait for approval"),
+        ("blocked", "prompt", "Use the alternate CI job"),
+    ] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("bypass");
+        let client = sandbox.start_daemon("tool-call").await;
+        let lead = new_lead(&sandbox, &client).await.session;
+        let (mut live, _) = Follower::attach(&sandbox, &lead, Vec::new(), None).await;
+        let work = workspace_named(&sandbox, "worker-work");
+        let retry = workspace_named(&sandbox, "retry-work");
+        let steps = [
+            vec![worker("worker", &work)],
+            vec![report(kind)],
+            vec![worker("retry", &retry)],
+            vec![report("done")],
+        ];
+        let start = native(json!({
+            "action": "new",
+            "workspace": workspace_named(&sandbox, "orchestrator-work"),
+            "agent": "orchestrator",
+            "prompt": script(&steps),
+        }));
+        let mut resume = native(json!({
+            "action": action, "session": "$NOTIFIED_SESSION", "prompt": prompt,
+        }));
+        resume["id"] = json!("resume");
+        sandbox
+            .prompt_tool_call(&client, &lead, &json!({"script": [[start], [resume], []]}))
+            .await;
+        let (chunks, initial) = lead_reply(&mut live).await;
+        let orchestrator = session_in(
+            &children(&sandbox, &client, &lead, Children::Started, 1).await,
+            None,
+        );
+        assert!(initial.contains(orchestrator.as_str()));
+        assert_eq!(chunks.concat(), initial);
+        children(&sandbox, &client, &orchestrator, Children::Started, 1).await;
+        std::fs::write(work.join("go"), "").unwrap();
+
+        let before = live.events.len();
+        let (chunks, recovery) = lead_reply(&mut live).await;
+        let settled = live.events[before..]
+            .iter()
+            .filter_map(|(_, event)| match event {
+                SessionEvent::ToolCall(call) => call.status,
+                _ => None,
+            })
+            .next_back();
+        let refused = prompt.is_empty() || kind == "needs_decision";
+        assert_eq!(
+            settled,
+            Some(if refused {
+                rho_protocol::ToolStatus::Failed
+            } else {
+                rho_protocol::ToolStatus::Completed
+            })
+        );
+        if action == "prompt" {
+            children(&sandbox, &client, &orchestrator, Children::Started, 2).await;
+        }
+        if refused || action == "prompt" {
+            assert!(!recovery.is_empty());
+            assert_eq!(chunks.concat(), recovery);
+            continue;
+        }
+        assert_eq!((chunks, recovery), (Vec::new(), String::new()));
+        // Only the recovery prompt can start the retry. Hold its report
+        // until the lead has finished handling the blocked notice.
+        children(&sandbox, &client, &orchestrator, Children::Started, 2).await;
+        std::fs::write(retry.join("go"), "").unwrap();
+        let (chunks, done) = lead_reply(&mut live).await;
+        assert_eq!(
+            (chunks.concat(), done),
+            (REPLY.to_owned(), REPLY.to_owned())
+        );
+        let notices = notified_times(&sandbox, &client, &lead, 2).await;
+        assert_eq!(
+            told(&notices),
+            ["blocked", "done"]
+                .map(|kind| {
+                    (
+                        orchestrator.to_string(),
+                        format!("completed, reporting {kind}"),
+                    )
+                })
+                .to_vec()
+        );
+        live.leave().await;
+        drop(client);
+        let _client = restart(&sandbox).await;
+        let (mut replay, attached) = Follower::attach(&sandbox, &lead, Vec::new(), None).await;
+        for _ in 0..attached.replay_events {
+            replay.read_until(|_| true).await;
+        }
+        let replayed: String = replay
+            .events
+            .iter()
+            .filter_map(|(_, event)| match event {
+                SessionEvent::AgentMessageChunk { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replayed, initial + REPLY);
+    }
 }

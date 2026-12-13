@@ -14,7 +14,7 @@ use crate::{
         ProviderCancellationMode, ProviderTurnContext,
     },
     run::RunCommand,
-    session::{RunStart, SessionCore, SessionState},
+    session::{RunStart, SessionCore},
     steering::SteeringQueue,
     CancellationToken, Error, ModelCallProfile, ProviderError, RunEvent, RunId,
 };
@@ -53,6 +53,7 @@ mod tool_turn;
 use async_jobs::{
     await_all_jobs, await_first_job, forward_job_notice, harvest_ready_jobs, AsyncJobSet, AwaitJobs,
 };
+use boundary_input::Collected;
 use compaction::{maybe_compact, recover_context_overflow, OverflowRecovery};
 use compaction_limit::CompactionLimit;
 use model_call_timer::ModelCallTimer;
@@ -67,7 +68,7 @@ pub(in crate::orchestration) use steering_control::{
     handle_outcome as handle_steering_outcome,
 };
 use stream_capture::{capture_provider_event, StreamCapture};
-use terminal::{commit_terminal, commit_terminal_history, send_terminal, TerminalKind};
+use terminal::{commit_terminal, commit_terminal_history, TerminalKind};
 use tool_turn::{
     final_assistant_content, resolve_tool_turn_result, run_staged_tool_turn, split_tool_calls,
     StagedToolTurn,
@@ -195,6 +196,7 @@ async fn execute_turn_loop(
     // (which deep-clone every tool's JSON schema) once. The advertised subset
     // is chosen per step below, so visibility changes reach the next request.
     let registered_specs = runtime.tools.specs();
+    let mut sync_turn = None;
     let mut preserve_from = None;
     // End of the prefix a pending-call compaction already rewrote while the
     // same async jobs kept running. Cleared once no job runs.
@@ -215,6 +217,11 @@ async fn execute_turn_loop(
         }
         let tool_specs = runtime.advertised_specs(&registered_specs);
         control.pending_outputs.drain_finished(&mut history);
+        // Compaction can replace the entire step. Only its original content
+        // can qualify a tool, never a rewritten call or result.
+        let terminal_call = sync_turn
+            .take()
+            .and_then(|index| boundary_input::terminal_call(&history, index));
         let request_scope = ProviderRequestScope {
             runtime: &runtime,
             session_id: core.id(),
@@ -268,8 +275,37 @@ async fn execute_turn_loop(
                 &events,
             );
             match accepting_commands(control.commands, control.steering, checkpoint).await {
-                Ok(true) => compaction_estimate = None,
-                Ok(false) => {}
+                Ok(Collected::Applied) => compaction_estimate = None,
+                Ok(Collected::FinishAfterTool(id))
+                    if terminal_call
+                        .as_ref()
+                        .is_some_and(|call| call.retained(&id, &history)) =>
+                {
+                    let finish = boundary_input::prepare_finish(
+                        &history,
+                        &mut control,
+                        &mut checkpoints,
+                        &core,
+                        &runtime,
+                    )
+                    .await;
+                    match finish {
+                        Ok(true) => {
+                            return terminal::complete(
+                                &core,
+                                history,
+                                Vec::new(),
+                                accumulated_usage,
+                                StopReason::EndTurn,
+                                &events,
+                            )
+                            .await
+                        }
+                        Ok(false) => {}
+                        Err(error) => return control.terminate(core, history, error).await,
+                    }
+                }
+                Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {}
                 Err(error) => {
                     return control.terminate(core, history, error).await;
                 }
@@ -459,6 +495,14 @@ async fn execute_turn_loop(
         }
 
         if !sync_calls.is_empty() || (!spawned_async && was_steered) {
+            if runtime.boundary_inputs.is_some()
+                && sync_calls.len() == 1
+                && !spawned_async
+                && !was_steered
+                && model_stop_reason.is_none()
+            {
+                sync_turn = Some(history.len() - 1);
+            }
             let mut tool_turn = StagedToolTurn::model_requested(sync_calls);
             let model_tool_result =
                 run_staged_tool_turn(&core, &runtime, &mut tool_turn, &mut history, &mut control)
@@ -550,11 +594,11 @@ async fn execute_turn_loop(
                 &events,
             );
             match accepting_commands(control.commands, control.steering, checkpoint).await {
-                Ok(true) => {
+                Ok(Collected::Applied) => {
                     preserve_from = Some(input_start);
                     continue;
                 }
-                Ok(false) => {
+                Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {
                     // A steer that arrived with the reply applies too.
                     drain_commands(control.commands, control.steering);
                     if control.steering.has_staged() {
@@ -567,44 +611,30 @@ async fn execute_turn_loop(
             }
         }
         let content = final_assistant_content(&history);
-        let revision = core.commit(history)?;
-        let outcome = RunOutcome::new(
+        return terminal::complete(
+            &core,
+            history,
             content,
             accumulated_usage,
             StopReason::from_final_turn(model_stop_reason),
-            revision,
-        );
-        core.set_state(SessionState::Completed);
-        send_terminal(
             &events,
-            RunEvent::Completed {
-                outcome: outcome.clone(),
-            },
         )
         .await;
-        return Ok(outcome);
     }
 
     async_jobs
         .interrupt(&mut pending_outputs, &mut history, hooks, &events)
         .await;
     let last_content = final_assistant_content(&history);
-    let revision = core.commit(history)?;
-    let outcome = RunOutcome::new(
+    terminal::complete(
+        &core,
+        history,
         last_content,
         accumulated_usage,
         StopReason::MaxSteps,
-        revision,
-    );
-    core.set_state(SessionState::Completed);
-    send_terminal(
         &events,
-        RunEvent::Completed {
-            outcome: outcome.clone(),
-        },
     )
-    .await;
-    Ok(outcome)
+    .await
 }
 
 pub(super) struct RunControl<'a> {

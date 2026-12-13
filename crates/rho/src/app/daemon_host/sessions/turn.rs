@@ -806,6 +806,9 @@ async fn run_daemon_turn(
     view.session
         .feed
         .publish(notice.map(|text| wire::SessionEvent::Notice { text }));
+    if matches!(start, TurnStart::Continue) {
+        runtime.begin_delivery();
+    }
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, start, config)).await?;
     Ok(match ended {
         TurnOutcome::Completed(run) => Ran::Completed(outcome::finished(&run)),

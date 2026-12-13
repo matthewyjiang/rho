@@ -147,7 +147,8 @@ impl SessionRuntime {
             self.storage.cwd(),
             self.build.host.environment.project_trust(),
         )?;
-        let definition = catalog.find(&task.agent_id)?.definition.clone();
+        let entry = catalog.find(&task.agent_id)?;
+        let definition = entry.definition.clone();
         let model_override = task.model_override.clone();
         let cwd = self.storage.cwd().to_path_buf();
         let added_dirs = self.added_dirs.clone();
@@ -158,13 +159,15 @@ impl SessionRuntime {
             task,
             process_config,
             |base| {
-                bind_delegated_agent(
+                let mut bound = bind_delegated_agent(
                     definition,
                     model_override.as_deref().map(ModelOverride::Reference),
                     &build.launch.agent,
                     base,
                     build.host.environment.credentials().as_ref(),
-                )
+                )?;
+                bound.origin = Some(entry.metadata.origin);
+                Ok(bound)
             },
             async |agent, config, id| {
                 Box::pin(build_session(
@@ -362,7 +365,8 @@ pub(in crate::app) fn loaded_agent_with(
     // The child's current definition, with the instructions the session
     // was rebound with.
     let catalog = catalog()?;
-    let current = &catalog.find(&saved.id)?.definition;
+    let entry = catalog.find(&saved.id)?;
+    let current = &entry.definition;
     let read = || stored.stored_system_prompt();
     let definition = reopened(&saved, current, Instructions::Rendered(&read))?;
     let stored_id = saved.id;
@@ -375,7 +379,8 @@ pub(in crate::app) fn loaded_agent_with(
         model: &saved.model,
         auth: &saved.auth,
     });
-    let bound = bind(definition, selection, launch_agent, &config)?;
+    let mut bound = bind(definition, selection, launch_agent, &config)?;
+    bound.origin = (bound.definition() == current).then_some(entry.metadata.origin);
     let config = bound
         .rho_config()
         .cloned()

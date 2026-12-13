@@ -171,6 +171,14 @@ impl Batch {
     pub(crate) fn offered(&self) {
         let Self(reserved) = self;
         reserved.iter().for_each(Reserved::offered);
+        for source in reserved {
+            if let Reserved::Peers(inbox, batch) = source {
+                let mixed = reserved
+                    .iter()
+                    .any(|other| !matches!(other, Reserved::Peers(..)) && !other.is_empty());
+                inbox.offer_handoff(if mixed { &[] } else { &batch.notices });
+            }
+        }
     }
 
     /// Whether each source gave it a result, in their order.

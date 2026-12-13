@@ -95,8 +95,14 @@ nothing else. The user reads and edits it too.
   Tell the user when an approval is missing.
 - `done` from an orchestrator: check its pull requests, merge commits and
   main's checks in proportion to the risk.
-- `blocked`, or stopped without a report: prompt it with what to try, or
-  bring it to the user.
+- When one `blocked` report wakes you and you can resolve it yourself,
+  update the brief and todo first. Then use `sessions` `quiet_handoff`
+  with that session and a `prompt` saying what to try. Make this your
+  only call in the last step, without text. Success ends the turn; the
+  workstream keeps its progress. If it fails, tell the user what is stuck.
+- If anything needs the user, including a decision, approval or completion,
+  use ordinary `prompt` instead and tell them. For a session stopped without
+  a report, prompt it with what to try or bring it to the user.
 - A question or `needs_decision`: only when the brief settles it, answer
   a question with `sessions` `answer` and a `needs_decision` with
   `prompt`, and log the decision. Otherwise ask the user with

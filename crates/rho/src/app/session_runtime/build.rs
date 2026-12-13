@@ -452,7 +452,7 @@ pub(super) async fn build_session(
         model_requests: build.host.model_requests.clone(),
         extend_tools: |mut tools: AppToolSet| {
             if let Some(inbox) = &build.host.peer_sessions {
-                tools.bind_peer_sessions(inbox.clone());
+                tools.bind_peer_sessions(inbox.for_agent(agent));
             }
             if let Some(report) = &build.host.starter_report {
                 tools.add_bundle(crate::tools::report_to_starter::report_to_starter_bundle(

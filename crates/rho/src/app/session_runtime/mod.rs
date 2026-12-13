@@ -306,6 +306,14 @@ impl SessionRuntime {
         self.built.session.id()
     }
 
+    pub(crate) fn begin_delivery(&self) {
+        if self.agent.builtin_lead() {
+            if let Some(inbox) = self.peer_sessions() {
+                inbox.begin_lead_delivery();
+            }
+        }
+    }
+
     /// The id of the agent the session runs as now, which an `/agent:`
     /// rebind changes.
     pub(crate) fn agent_id(&self) -> &crate::agent::AgentId {

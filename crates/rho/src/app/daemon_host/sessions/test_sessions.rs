@@ -25,6 +25,30 @@ use crate::{
     session_environment::SessionEnvironment,
 };
 
+// The catalog resolves the process-wide RHO_HOME. Give each delete test its
+// own store without changing the environment of other library tests.
+pub(super) fn isolated_delete_home() -> Option<PathBuf> {
+    const CHILD: &str = "RHO_SESSION_DELETE_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().expect("named test thread");
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return Some(crate::paths::rho_dir().unwrap());
+    }
+    let home = TempDir::new().unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, name)
+        .env("RHO_HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(
+        home.path().join("sessions").exists(),
+        "delete test did not run"
+    );
+    None
+}
+
 /// How a test session is loaded.
 #[derive(Clone, Copy)]
 pub(super) enum Load {

@@ -931,14 +931,20 @@ fn bind_agent(
     environment: &SessionEnvironment,
 ) -> anyhow::Result<BoundAgent> {
     let catalog = AgentCatalog::discover(cwd, environment.project_trust())?;
-    let definition = match wanted {
-        Wanted::Current(id) => catalog.find(id)?.definition.clone(),
+    let (entry, definition) = match wanted {
+        Wanted::Current(id) => {
+            let entry = catalog.find(id)?;
+            (entry, entry.definition.clone())
+        }
         Wanted::Saved {
             agent,
             instructions,
         } => {
-            let current = &catalog.find(&agent.id)?.definition;
-            agent_reopen::reopened(agent, current, instructions)?
+            let entry = catalog.find(&agent.id)?;
+            (
+                entry,
+                agent_reopen::reopened(agent, &entry.definition, instructions)?,
+            )
         }
     };
     let definition = Arc::new(definition);
@@ -951,7 +957,7 @@ fn bind_agent(
         }
         .into());
     }
-    AgentBinder::bind_with_credentials(
+    let mut bound = AgentBinder::bind_with_credentials(
         definition,
         AgentInvocation {
             role: AgentRole::DaemonRoot,
@@ -960,7 +966,9 @@ fn bind_agent(
         config,
         /*model_override*/ None,
         environment.credentials().as_ref(),
-    )
+    )?;
+    bound.origin = (bound.definition() == &entry.definition).then_some(entry.metadata.origin);
+    Ok(bound)
 }
 
 #[cfg(test)]

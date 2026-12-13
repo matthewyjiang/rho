@@ -181,6 +181,7 @@ impl BoundRuntime {
 
 #[derive(Clone, Debug)]
 pub(crate) struct BoundAgent {
+    pub(super) origin: Option<crate::agent::AgentOrigin>,
     definition: Arc<AgentDefinition>,
     fingerprint: AgentFingerprint,
     runtime: BoundRuntime,
@@ -188,6 +189,11 @@ pub(crate) struct BoundAgent {
 }
 
 impl BoundAgent {
+    pub(super) fn builtin_lead(&self) -> bool {
+        self.id().as_str() == crate::agent::LEAD_AGENT_ID
+            && self.origin == Some(crate::agent::AgentOrigin::BuiltIn)
+    }
+
     pub(crate) fn id(&self) -> &AgentId {
         &self.definition.id
     }
@@ -460,6 +466,7 @@ impl AgentBinder {
             }
         };
         Ok(BoundAgent {
+            origin: None,
             definition,
             fingerprint,
             runtime,
@@ -547,6 +554,7 @@ impl AgentBinder {
             }
         };
         Ok(BoundAgent {
+            origin: None,
             definition,
             fingerprint,
             runtime,
