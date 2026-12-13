@@ -32,6 +32,7 @@ struct Ledger {
 }
 
 struct Reserved {
+    staging: Staging,
     ledger: Arc<Mutex<Ledger>>,
     owner: Owner,
     bytes: u64,
@@ -40,9 +41,17 @@ struct Reserved {
 
 impl Drop for Reserved {
     fn drop(&mut self) {
+        let removed = !self.published
+            && match self.staging.rollback() {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(kind = ?error.kind(), "retaining charge for unfinished upload");
+                    false
+                }
+            };
         let mut ledger = self.ledger.lock().unwrap();
         ledger.pending -= self.bytes;
-        if !self.published {
+        if removed {
             ledger.inventory.release(&self.owner, self.bytes);
         }
     }
@@ -54,7 +63,8 @@ impl Reservations {
         home: &Path,
         owner: Owner,
         params: &UploadBeginParams,
-    ) -> Result<(Reserved, crate::daemon::UploadDir), RpcError> {
+        id: &str,
+    ) -> Result<Reserved, RpcError> {
         let mut ledger = self.0.lock().unwrap();
         let disk = fs2::statvfs(home).map_err(storage_error)?;
         let block = disk.allocation_granularity().max(4096);
@@ -86,23 +96,22 @@ impl Reservations {
             available.min(STORAGE_BYTES.saturating_sub(ledger.inventory.total())),
         )?;
         let dir = owner.directory(home).map_err(storage_error)?;
+        ledger.inventory.record(owner.clone(), directory);
+        let staging = Staging::create(dir, id).map_err(storage_error)?;
         ledger.pending += bytes;
-        ledger.inventory.record(owner.clone(), asked);
-        Ok((
-            Reserved {
-                ledger: Arc::clone(&self.0),
-                owner,
-                bytes,
-                published: false,
-            },
-            dir,
-        ))
+        ledger.inventory.record(owner.clone(), bytes);
+        Ok(Reserved {
+            staging,
+            ledger: Arc::clone(&self.0),
+            owner,
+            bytes,
+            published: false,
+        })
     }
 }
 
 pub(super) struct Writer {
     file: Option<File>,
-    staging: Staging,
     reserved: Reserved,
     response: UploadFinishResponse,
     digests: Vec<UploadDigest>,
@@ -122,6 +131,11 @@ impl Writer {
         let home = &sessions.rho_home;
         let owner = batch.session.upload_owner();
         let path = owner.path(home);
+        let workspace =
+            crate::paths::canonicalize(&batch.session.workspace).map_err(storage_error)?;
+        if path.starts_with(&workspace) || workspace.starts_with(&path) {
+            return Err(invalid());
+        }
         let target = path.join(batch.id.as_str());
         let mut files = Vec::with_capacity(params.files.len());
         for (index, descriptor) in params.files.iter().enumerate() {
@@ -149,11 +163,12 @@ impl Writer {
         }
         let response = UploadFinishResponse { files };
         response.check_size()?;
-        let (reserved, dir) = sessions.uploads.storage.reserve(home, owner, &params)?;
-        let staging = Staging::create(dir, batch.id.as_str()).map_err(storage_error)?;
+        let reserved = sessions
+            .uploads
+            .storage
+            .reserve(home, owner, &params, batch.id.as_str())?;
         let mut writer = Self {
             file: None,
-            staging,
             reserved,
             response,
             digests: vec![],
@@ -173,7 +188,13 @@ impl Writer {
             }
             if self.file.is_none() {
                 let name = filename(slot)?;
-                self.file = Some(self.staging.files().file(name).map_err(storage_error)?);
+                self.file = Some(
+                    self.reserved
+                        .staging
+                        .files()
+                        .file(name)
+                        .map_err(storage_error)?,
+                );
             }
             if self.offset != slot.bytes {
                 break;
@@ -222,7 +243,7 @@ impl Writer {
         if self.digests.len() != self.response.files.len() || params.sha256 != self.digests {
             return Err(invalid());
         }
-        let dir = self.staging.files();
+        let dir = self.reserved.staging.files();
         if dir.names().map_err(storage_error)?.len() != self.digests.len() {
             return Err(invalid());
         }
@@ -235,7 +256,7 @@ impl Writer {
     }
 
     pub(super) fn publish(mut self) -> Result<UploadFinishResponse, RpcError> {
-        self.staging.publish().map_err(storage_error)?;
+        self.reserved.staging.publish().map_err(storage_error)?;
         self.reserved.published = true;
         Ok(self.response)
     }

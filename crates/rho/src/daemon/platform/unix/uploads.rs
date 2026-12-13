@@ -28,7 +28,49 @@ fn checked(result: libc::c_int) -> io::Result<()> {
     }
 }
 
+// macOS allow entries can grant access independently of the Unix mode.
+// Reject an extended ACL on the parent before creating inheriting objects.
+#[cfg(target_os = "macos")]
+fn no_extended_acl(file: &File) -> io::Result<()> {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn acl_get_fd(fd: libc::c_int) -> *mut c_void;
+        fn acl_get_entry(
+            acl: *mut c_void,
+            entry_id: libc::c_int,
+            entry: *mut *mut c_void,
+        ) -> libc::c_int;
+        fn acl_free(acl: *mut c_void) -> libc::c_int;
+    }
+    // SAFETY: file remains open and the entry borrows the returned ACL
+    // only until the single free. Darwin ACL_FIRST_ENTRY is zero.
+    unsafe {
+        let acl = acl_get_fd(file.as_raw_fd());
+        if acl.is_null() {
+            let error = io::Error::last_os_error();
+            return if error.raw_os_error() == Some(libc::ENOENT) {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
+        let mut entry = std::ptr::null_mut();
+        let result = acl_get_entry(acl, 0, &mut entry);
+        let error = io::Error::last_os_error();
+        acl_free(acl);
+        if result == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if error.raw_os_error() != Some(libc::EINVAL) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 fn private(file: &File) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    no_extended_acl(file)?;
     let meta = file.metadata()?;
     // SAFETY: geteuid has no preconditions.
     if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
@@ -49,6 +91,8 @@ impl Dir {
             };
             dir = Self(dir.at(&component(name)?, libc::O_DIRECTORY)?);
         }
+        #[cfg(target_os = "macos")]
+        no_extended_acl(&dir.0)?;
         Ok(dir)
     }
 
@@ -70,6 +114,9 @@ impl Dir {
     pub(crate) fn open(&self, name: &str) -> io::Result<Self> {
         let dir = self.at(&component(name.as_ref())?, libc::O_DIRECTORY)?;
         private(&dir)?;
+        if self.0.metadata()?.dev() != dir.metadata()?.dev() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         Ok(Self(dir))
     }
 

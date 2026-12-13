@@ -614,11 +614,15 @@ impl<'a> BatchDelete<'a> {
             .filter(|home| super::session_root_in(home) == self.session_root)
             .map(crate::paths::canonicalize)
             .transpose()?;
+        let retirement = upload_home
+            .map(|home| {
+                super::uploads::Owner::new(&resolved.cwd, &resolved.id).prepare_retirement(&home)
+            })
+            .transpose()?
+            .flatten();
         unit.delete_from_disk()?;
-        if let Some(home) = upload_home {
-            if let Err(error) =
-                super::uploads::Owner::new(&resolved.cwd, &resolved.id).discard(&home)
-            {
+        if let Some(retirement) = retirement {
+            if let Err(error) = retirement.commit() {
                 tracing::warn!(kind = ?error.kind(), "could not remove deleted session uploads");
             }
         }

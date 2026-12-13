@@ -16,12 +16,13 @@ fn collision_and_startup_never_erase_a_published_directory() -> io::Result<()> {
     let id = Uuid::new_v4().to_string();
     let target = owner.path(home).join(&id);
     let part = format!("{PART}{id}");
-    let first = Staging::create(owner.directory(home)?, &id)?;
+    let mut first = Staging::create(owner.directory(home)?, &id)?;
     first.files().file("first")?.write_all(b"only")?;
     first.publish()?;
-    let second = Staging::create(owner.directory(home)?, &id)?;
+    let mut second = Staging::create(owner.directory(home)?, &id)?;
     second.files().file("second")?.write_all(b"new")?;
     assert!(second.publish().is_err());
+    drop(second);
     assert!(!owner.path(home).join(&part).exists());
     owner.directory(home)?.create(&part)?.file("unfinished")?;
     other.directory(home)?.create(&id)?;
@@ -77,5 +78,39 @@ fn locked_retirement_is_recoverable_at_startup() -> io::Result<()> {
     drop(files);
     reconcile(&root)?;
     assert!(!owner.path(&root).exists());
+    Ok(())
+}
+
+// Covers: an uncommitted deletion never authorizes startup to destroy files.
+// Owner: durable retirement evidence.
+#[test]
+fn pending_intent_is_not_a_deletion() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().canonicalize()?;
+    let owner = Owner::new(Path::new("work"), "retained");
+    let batch = Uuid::new_v4().to_string();
+    owner.directory(&home)?.create(&batch)?.file("slot")?;
+    drop(owner.prepare_retirement(&home)?.unwrap());
+    reconcile(&home)?;
+    assert!(owner.path(&home).join(&batch).join("slot").is_file());
+    owner.discard(&home)?;
+    assert!(!owner.path(&home).exists());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn inherited_allow_entry_is_refused_before_creation() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().canonicalize()?;
+    let status = std::process::Command::new("/bin/chmod")
+        .args(["+a", "everyone allow read,file_inherit,directory_inherit"])
+        .arg(&home)
+        .status()?;
+    assert!(status.success());
+    assert!(Owner::new(Path::new("work"), "private")
+        .directory(&home)
+        .is_err());
+    assert!(!home.join(ROOT).exists());
     Ok(())
 }

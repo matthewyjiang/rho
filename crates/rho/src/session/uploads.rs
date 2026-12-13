@@ -42,29 +42,66 @@ impl Owner {
         Ok(dir)
     }
 
-    /// Only after discard is certain. Keep the marker outside the owner so
-    /// failure to remove even its last directory is recoverable at startup.
     pub(crate) fn discard(&self, home: &Path) -> io::Result<()> {
+        if let Some(retirement) = self.prepare_retirement(home)? {
+            retirement.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Reserve the marker inode while a saved transcript is still retryable.
+    /// A zero-length marker is intent only and must never trigger cleanup.
+    pub(crate) fn prepare_retirement(&self, home: &Path) -> io::Result<Option<Retirement>> {
+        if !self.path(home).try_exists()? {
+            return Ok(None);
+        }
         let root = match Dir::home(home)?.open(ROOT) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => other?,
         };
         match root.open(&self.0) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => drop(other?),
         }
         let marker = format!(".retired-{}", self.0);
-        if !retired(&root, &self.0)? {
-            root.file(&marker)?.sync_all()?;
+        // Only the lease holder may replace uncommitted intent.
+        match root.file_size(&marker) {
+            Ok(0) => root.unlink(&marker)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            _ => return Err(io::ErrorKind::AlreadyExists.into()),
         }
-        retire(&root, &self.0, &marker)
+        let file = root.file(&marker)?;
+        file.sync_all()?;
+        Ok(Some(Retirement {
+            root,
+            key: self.0.clone(),
+            marker,
+            file,
+        }))
+    }
+}
+
+pub(crate) struct Retirement {
+    root: Dir,
+    key: String,
+    marker: String,
+    file: std::fs::File,
+}
+
+impl Retirement {
+    pub(crate) fn commit(self) -> io::Result<()> {
+        self.file.set_len(1)?;
+        self.file.sync_all()?;
+        drop(self.file);
+        retire(&self.root, &self.key, &self.marker)
     }
 }
 
 fn retired(root: &Dir, key: &str) -> io::Result<bool> {
     match root.file_size(&format!(".retired-{key}")) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Ok(0) => Ok(true),
+        Ok(0) => Ok(false),
+        Ok(1) => Ok(true),
         Ok(_) => Err(io::ErrorKind::InvalidData.into()),
         Err(error) => Err(error),
     }
@@ -119,27 +156,37 @@ pub(crate) fn reconcile(home: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         other => other?,
     };
+    let mut result = Ok(());
     for marker in root.names()? {
         if let Some(key) = marker.strip_prefix(".retired-").filter(|key| is_owner(key)) {
-            if retired(&root, key)? {
-                retire(&root, key, &marker)?;
-            }
+            let cleanup = retired(&root, key).and_then(|committed| {
+                if committed {
+                    retire(&root, key, &marker)
+                } else {
+                    Ok(())
+                }
+            });
+            result = result.and(cleanup);
         }
     }
     for key in root.names()?.into_iter().filter(|name| is_owner(name)) {
-        let dir = root.open(&key)?;
-        for name in dir.names()?.into_iter().filter(|name| partial(name)) {
-            remove(&dir, &name)?;
-        }
+        let cleanup = root.open(&key).and_then(|dir| {
+            let mut cleaned = Ok(());
+            for name in dir.names()?.into_iter().filter(|name| partial(name)) {
+                cleaned = cleaned.and(remove(&dir, &name));
+            }
+            cleaned
+        });
+        result = result.and(cleanup);
     }
-    Ok(())
+    result
 }
 
 pub(crate) struct Staging {
     owner: Dir,
     name: String,
     files: Option<Dir>,
-    published: bool,
+    finished: bool,
 }
 
 impl Staging {
@@ -150,7 +197,7 @@ impl Staging {
             owner,
             name,
             files: Some(files),
-            published: false,
+            finished: false,
         })
     }
 
@@ -158,19 +205,26 @@ impl Staging {
         self.files.as_ref().expect("unpublished batch")
     }
 
-    pub(crate) fn publish(mut self) -> io::Result<()> {
+    pub(crate) fn publish(&mut self) -> io::Result<()> {
         self.files.take();
         self.owner.publish(&self.name, &self.name[PART.len()..])?;
-        self.published = true;
+        self.finished = true;
         Ok(())
+    }
+}
+
+impl Staging {
+    pub(crate) fn rollback(&mut self) -> io::Result<()> {
+        self.files.take();
+        self.finished = true;
+        remove(&self.owner, &self.name)
     }
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
-        if !self.published {
-            self.files.take();
-            if let Err(error) = remove(&self.owner, &self.name) {
+        if !self.finished {
+            if let Err(error) = self.rollback() {
                 tracing::warn!(kind = ?error.kind(), "could not clean upload staging");
             }
         }
@@ -204,7 +258,11 @@ impl Inventory {
             }
             let dir = root.open(&owner.0)?;
             let mut bytes = charge(0);
-            for name in dir.names()?.into_iter().filter(|name| batch(name)) {
+            for name in dir
+                .names()?
+                .into_iter()
+                .filter(|name| batch(name) || partial(name))
+            {
                 let files = dir.open(&name)?;
                 bytes = bytes.saturating_add(charge(0));
                 for file in files.names()? {

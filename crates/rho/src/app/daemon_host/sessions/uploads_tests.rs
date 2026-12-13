@@ -509,3 +509,51 @@ async fn a_fresh_inventory_accounts_for_other_owners_and_forgets_deletion() {
     previous.discard(&sessions.rho_home).unwrap();
     upload().await.unwrap();
 }
+
+// Covers: a custom Rho home under the active workspace is not a private destination.
+// Owner: daemon placement policy.
+#[tokio::test]
+async fn nested_store_is_refused_before_placement() {
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(workspace.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    assert!(client
+        .request::<UploadBegin>(&manifest(&session, 1))
+        .await
+        .is_err());
+    assert!(!sessions.rho_home.join("uploads").exists());
+}
+
+// Covers: failed unlink cannot release a whole declaration while its bytes
+// remain on disk. Cold accounting must not overlook the abandoned partial.
+// Owner: storage ledger and startup recovery.
+#[tokio::test]
+async fn incomplete_cleanup_does_not_refund_the_charge() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let params = manifest(&session, 300 * 1024 * 1024);
+    let upload = client.request::<UploadBegin>(&params).await.unwrap().upload;
+    let done = sessions.uploads.active.lock().unwrap()[0].drained.clone();
+    let dir = session
+        .upload_owner()
+        .directory(&sessions.rho_home)
+        .unwrap();
+    let staging = dir.open(&format!(".part-{}", upload.as_str())).unwrap();
+    staging.create("obstacle").unwrap();
+    client
+        .request::<UploadAbort>(&UploadAbortParams { upload })
+        .await
+        .unwrap();
+    done.cancelled().await;
+    assert!(client.request::<UploadBegin>(&params).await.is_err());
+    let mut inventory = crate::session::uploads::Inventory::default();
+    assert!(inventory.refresh(&sessions.rho_home, |n| n + 1).is_err());
+    staging.rmdir("obstacle").unwrap();
+    drop(staging);
+    crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+    assert!(dir.names().unwrap().is_empty());
+}
