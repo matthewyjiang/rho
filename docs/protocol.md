@@ -415,7 +415,28 @@ batches, including on `Caller::left()` (which may precede completion of running
 calls). Signal abort without blocking the reader; drain and remove private
 staging off the reader. Recheck session policy, connection and result size
 (`UploadFinishResponse::check_size`) before publishing atomically against
-cancellation and deletion. Enforce aggregate resource limits before enabling.
+cancellation and deletion.
+
+Before enabling uploads, implement `UploadService::try_admit` with a shared,
+nonblocking capacity check. Return an owned permit or an `UploadLimit`; the
+default adds no aggregate limit. This runs after JSON buffering, parsing,
+authorization and per-connection admission, but before spawning a task or
+decoding base64. The task holds the permit through service completion.
+A refused write or finish with a valid handle signals abort for that caller
+and handle only. Abort bypasses both gates.
+
+The permit bounds concurrent work, not retained resources. Before enabling
+uploads, also enforce open-batch and storage budgets across calls and
+connections. Reserve capacity at begin and keep accounting for it between
+requests. Include published files in storage usage until they are removed.
+
+For a budget refusal, return `UploadLimit::Exceeded { name, asked, limit }`
+(convert with `.into()` in service methods returning `RpcError`). For example,
+`error.data` might be `{"exceeded":{"name":"active_operations","asked":2,"limit":1}}`.
+Both counts are unsigned 64-bit integers. Host budgets are `storage_bytes`
+(safe space after reservations), `session_bytes`, `active_batches` and
+`active_operations` (across connections). The client exposes known limits as
+`UploadError::Limit`; unknown names are rejected without forwarding remote text.
 
 ### Content blocks
 
