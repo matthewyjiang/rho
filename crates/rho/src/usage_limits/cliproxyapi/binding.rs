@@ -59,17 +59,17 @@ impl Inference {
         }
         let _scope = config.providers.thread_scope()?;
         // The proxy always offers keyless selection too. Check the daemon's
-        // endpoint-scoped chat model, not a login, default session or client list.
-        Ok(
-            catalog::default_model_for_provider(CliProxyApi::NAME).is_some_and(|model| {
-                catalog::resolve_model_selection_for_provider(
-                    CliProxyApi::NAME,
-                    &model,
-                    catalog::SelectionAuthContext::none(),
-                )
-                .is_ok()
-            }),
-        )
+        // endpoint-scoped chat models, not a login, default session or client list.
+        let models =
+            rho_providers::model::provider_models::cached_provider_models(CliProxyApi::NAME);
+        Ok(models.iter().any(|row| {
+            catalog::resolve_model_selection_for_provider(
+                CliProxyApi::NAME,
+                &row.model,
+                catalog::SelectionAuthContext::none(),
+            )
+            .is_ok()
+        }))
     }
 }
 

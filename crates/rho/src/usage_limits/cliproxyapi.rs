@@ -91,6 +91,12 @@ impl Monitor {
         let current = self.activation(audience, deadline).await;
         let active = match current {
             Ok(Some(active)) => active,
+            Err(Problem::TimedOut) if audience == Audience::Device => {
+                return Err(RpcError::new(
+                    ErrorCode::InternalError,
+                    Problem::TimedOut.note(),
+                ));
+            }
             _ if audience == Audience::Device => {
                 return if refresh.is_some() {
                     Err(unknown())
@@ -124,16 +130,20 @@ impl Monitor {
         if requested != row.id {
             return Err(unknown());
         }
+        // Admission and publication belong to each caller. The shared pass
+        // belongs to the monitor, even if the initiating device loses access.
         let result = self
             .slot
             .refresh(
                 active.binding(),
-                self.refresh(audience, active, row.clone(), deadline),
+                self.refresh(active, row.clone(), deadline),
             )
             .await;
         match self.activation(audience, deadline).await {
             Ok(current) if current != Some(active) => Ok(None),
-            Err(_) if audience == Audience::Device => Ok(None),
+            Err(problem) if audience == Audience::Device => {
+                Err(RpcError::new(ErrorCode::InternalError, problem.note()))
+            }
             Ok(_) if result.is_ok() => Ok(result.ok().flatten()),
             Err(Problem::TimedOut) => {
                 let mut sample = LimitsSample::new(
@@ -154,7 +164,6 @@ impl Monitor {
 
     async fn refresh(
         &self,
-        audience: Audience,
         active: Activation,
         mut row: LimitsSection,
         deadline: Instant,
@@ -169,7 +178,7 @@ impl Monitor {
             return Some(row);
         }
         let mut sample = LimitsSample::new(LimitsOrigin::Live, now_unix(), Vec::new());
-        let pass = self.collect(audience, active, &mut sample, deadline);
+        let pass = self.collect(active, &mut sample, deadline);
         if let Err(problem) = timeout_at(deadline, pass)
             .await
             .unwrap_or(Err(Problem::TimedOut))
@@ -234,7 +243,6 @@ impl Monitor {
 
     async fn collect(
         &self,
-        audience: Audience,
         active: Activation,
         sample: &mut LimitsSample,
         deadline: Instant,
@@ -247,7 +255,7 @@ impl Monitor {
             .no_proxy()
             .build()
             .map_err(|_| Problem::Unavailable)?;
-        if self.activation(audience, deadline).await? != Some(active) {
+        if self.activation(Audience::Local, deadline).await? != Some(active) {
             return Err(Problem::Unavailable);
         }
         let list = client.get(format!("{}/credentials", connection.root));
@@ -262,7 +270,7 @@ impl Monitor {
         }
         let mut bytes = 0;
         for batch in accounts.targets.chunks(LANES) {
-            if self.activation(audience, deadline).await? != Some(active) {
+            if self.activation(Audience::Local, deadline).await? != Some(active) {
                 return Err(Problem::Unavailable);
             }
             if Instant::now() >= deadline {
