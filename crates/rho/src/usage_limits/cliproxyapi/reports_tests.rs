@@ -13,7 +13,7 @@ fn discover_only_unambiguous_plugin_accounts() {
         {"auth_index":"c","disabled":false,"supports_quota":true,"quota_plugin_id":"../bad"},
         {"auth_index":"d","disabled":false,"supports_quota":true,"quota_plugin_id":"ok","requires_sign_in":true},
         {"auth_index":"e","disabled":false,"supports_quota":true,"quota_plugin_id":"ok","status":"disabled"},
-        {"auth_index":"f","disabled":false,"supports_quota":true,"quota_plugin_id":"quota.v8","unavailable":true,"runtime_only":true}
+        {"metadata":{"noise":[1,2,3,{"other":false}]},"auth_index":"f","disabled":false,"supports_quota":true,"quota_plugin_id":"quota.v8","unavailable":true,"runtime_only":true}
     ]}"#;
     let dense = format!(
         r#"{{"files":[{}{{"auth_index":"first","disabled":false,"supports_quota":true,"quota_plugin_id":"ok"}},{{"auth_index":"first","disabled":true}}]}}"#,

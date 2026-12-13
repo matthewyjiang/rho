@@ -38,6 +38,7 @@ pub(crate) struct Monitor {
     slot: Slot,
     throttle: Backoff,
     worker: Arc<tokio::sync::Mutex<()>>,
+    marker: Arc<tokio::sync::Mutex<()>>,
 }
 
 type Backoff = Mutex<Option<(Activation, Instant, Duration)>>;
@@ -79,10 +80,17 @@ impl Monitor {
         refresh: Option<LimitsSectionId>,
     ) -> Result<Option<LimitsSection>, RpcError> {
         let unknown = || RpcError::new(ErrorCode::InvalidParams, "unknown limits section");
-        let current = tokio::task::spawn_blocking(Activation::current).await;
+        let deadline = Instant::now() + DEADLINE;
+        let current = self.activation(deadline).await;
         let active = match current {
-            Ok(Ok(Some(active))) => active,
-            Ok(Ok(None)) if refresh.is_none() => return Ok(None),
+            Ok(Some(active)) => active,
+            Ok(None) if refresh.is_none() => return Ok(None),
+            Err(_) if refresh.is_some() => {
+                return Err(RpcError::new(
+                    ErrorCode::InternalError,
+                    "could not read limits activation",
+                ))
+            }
             _ if refresh.is_some() => return Err(unknown()),
             _ => {
                 let mut row = LimitsSection::new(
@@ -104,18 +112,37 @@ impl Monitor {
         }
         let result = self
             .slot
-            .refresh(active.binding(), self.refresh(active, row.clone()))
+            .refresh(
+                active.binding(),
+                self.refresh(active, row.clone(), deadline),
+            )
             .await;
-        if !current_activation(active).await {
-            return Ok(None);
+        match self.activation(deadline).await {
+            Ok(current) if current != Some(active) => Ok(None),
+            Ok(_) if result.is_ok() => Ok(result.ok().flatten()),
+            Err(Problem::TimedOut) => {
+                let mut sample = LimitsSample::new(
+                    LimitsOrigin::Live,
+                    now_unix(),
+                    vec![notice("Monitor".into(), Problem::TimedOut.note())],
+                );
+                sample.partial = true;
+                row.sample = Some(sample);
+                Ok(Some(row))
+            }
+            _ => {
+                row.failure = Some(LimitsFailure::Unavailable);
+                Ok(Some(row))
+            }
         }
-        Ok(result.unwrap_or_else(|_| {
-            row.failure = Some(LimitsFailure::Unavailable);
-            Some(row)
-        }))
     }
 
-    async fn refresh(&self, active: Activation, mut row: LimitsSection) -> Option<LimitsSection> {
+    async fn refresh(
+        &self,
+        active: Activation,
+        mut row: LimitsSection,
+        deadline: Instant,
+    ) -> Option<LimitsSection> {
         if self
             .throttle
             .lock()
@@ -126,7 +153,6 @@ impl Monitor {
             return Some(row);
         }
         let mut sample = LimitsSample::new(LimitsOrigin::Live, now_unix(), Vec::new());
-        let deadline = Instant::now() + DEADLINE;
         let pass = self.collect(active, &mut sample, deadline);
         if let Err(problem) = timeout_at(deadline, pass)
             .await
@@ -152,13 +178,21 @@ impl Monitor {
         row.sample = Some(sample);
         Some(row)
     }
-}
+    async fn activation(&self, deadline: Instant) -> Result<Option<Activation>, Problem> {
+        timeout_at(deadline, async {
+            let permit = self.marker.clone().lock_owned().await;
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                Activation::current()
+            })
+            .await
+            .map_err(|_| Problem::Unavailable)?
+            .map_err(|_| Problem::Unavailable)
+        })
+        .await
+        .map_err(|_| Problem::TimedOut)?
+    }
 
-async fn current_activation(active: Activation) -> bool {
-    matches!(tokio::task::spawn_blocking(Activation::current).await, Ok(Ok(Some(current))) if current == active)
-}
-
-impl Monitor {
     // A timeout cannot cancel a keyring call or a blocking parser. Its worker
     // keeps the permit until it exits so later refreshes cannot pile up.
     async fn blocking<T: Send + 'static>(
@@ -192,7 +226,7 @@ impl Monitor {
             .no_proxy()
             .build()
             .map_err(|_| Problem::Unavailable)?;
-        if !current_activation(active).await {
+        if self.activation(deadline).await? != Some(active) {
             return Err(Problem::Unavailable);
         }
         let list = client.get(format!("{}/credentials", connection.root));
@@ -207,7 +241,7 @@ impl Monitor {
         }
         let mut bytes = 0;
         for batch in accounts.targets.chunks(LANES) {
-            if !current_activation(active).await {
+            if self.activation(deadline).await? != Some(active) {
                 return Err(Problem::Unavailable);
             }
             if Instant::now() >= deadline {

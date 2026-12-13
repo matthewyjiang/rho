@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt};
 
 use rho_protocol::{LimitsOrigin, LimitsSample, LimitsWindow};
 use serde::{
-    de::{IgnoredAny, SeqAccess, Visitor},
+    de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
     Deserialize, Deserializer,
 };
 use serde_json::Value;
@@ -19,8 +19,6 @@ struct Inventory {
 
 // Reduce one credential at a time. A malformed entry cannot erase other
 // accounts, and even ineligible rows must participate in collision checks.
-#[derive(Deserialize)]
-#[serde(from = "Value")]
 struct Entry {
     index: Option<String>,
     eligibility: Eligibility,
@@ -30,6 +28,73 @@ enum Eligibility {
     Disabled,
     Unsupported,
     Plugin(String),
+}
+
+// Retain only scalar eligibility fields. Even one unrelated metadata array
+// can hold millions of items inside the wire budget.
+enum Projection {
+    Row,
+    Scalar,
+}
+
+impl<'de> DeserializeSeed<'de> for Projection {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Value, D::Error> {
+        de.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Projection {
+    type Value = Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("credential metadata")
+    }
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Value, M::Error> {
+        let mut row = serde_json::Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if matches!(self, Self::Row)
+                && matches!(
+                    key.as_str(),
+                    "auth_index"
+                        | "quota_plugin_id"
+                        | "supports_quota"
+                        | "disabled"
+                        | "status"
+                        | "requires_sign_in"
+                )
+            {
+                let value = map.next_value_seed(Self::Scalar)?;
+                if row.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("ambiguous credential"));
+                }
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(Value::Object(row))
+    }
+    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Value, S::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Value::Null)
+    }
+    fn visit_str<E>(self, text: &str) -> Result<Value, E> {
+        Ok(Value::from(text))
+    }
+    fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
 }
 
 impl From<Value> for Entry {
@@ -89,8 +154,8 @@ fn read_files<'de, D: Deserializer<'de>>(de: D) -> Result<Files, D::Error> {
         }
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Files, A::Error> {
             let mut files = Files::default();
-            while let Some(entry) = seq.next_element::<Entry>()? {
-                files.insert(entry);
+            while let Some(entry) = seq.next_element_seed(Projection::Row)? {
+                files.insert(Entry::from(entry));
                 if files.retained > super::MAX_LINE_BYTES {
                     while seq.next_element::<IgnoredAny>()?.is_some() {}
                     break;
