@@ -359,14 +359,16 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
             serde_json::json!({}),
         ))
     };
-    struct StripProse;
-    impl crate::Compactor for StripProse {
+    struct RewriteStep;
+    impl crate::Compactor for RewriteStep {
         fn compact<'a>(&'a self, request: crate::CompactionRequest) -> crate::CompactionFuture<'a> {
             let mut messages = request.messages().to_vec();
             if let [.., Message::EnrichedAssistant(reply), Message::ToolResult(result)] =
                 messages.as_mut_slice()
             {
-                if result.id == "last" {
+                if result.id == "removed" {
+                    messages.truncate(messages.len() - 2);
+                } else if result.id == "last" {
                     std::sync::Arc::make_mut(reply)
                         .content
                         .retain(|block| matches!(block, ContentBlock::ToolCall(_)));
@@ -379,6 +381,7 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
     for (blocks, requested, steer_after, expected) in [
         (vec![call("last")], "last", None, ""),
         (vec![call("last")], "first", None, "continued"),
+        (vec![call("removed")], "removed", None, "continued"),
         (vec![call("last")], "last", Some(1), "continued"),
         (vec![call("last")], "last", Some(2), "continued"),
         (vec![prose.clone(), call("last")], "last", None, "continued"),
@@ -395,7 +398,7 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
         );
         let runtime = Rho::builder()
             .provider(provider.clone())
-            .compactor(StripProse)
+            .compactor(RewriteStep)
             .compaction_policy(crate::CompactionPolicy::at_context_tokens(
                 std::num::NonZeroU64::MIN,
             ))

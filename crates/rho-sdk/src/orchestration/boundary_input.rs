@@ -7,9 +7,24 @@ pub(super) enum Collected {
     FinishAfterTool(String),
 }
 
+pub(super) struct TerminalCall {
+    id: String,
+    step: [Message; 2],
+}
+
+impl TerminalCall {
+    pub(super) fn retained(&self, id: &str, history: &[Message]) -> bool {
+        self.id == id
+            && history
+                .windows(self.step.len())
+                .rev()
+                .any(|pair| pair == self.step)
+    }
+}
+
 /// The index comes only from the immediately preceding model sync batch.
 /// Require its exact unmodified suffix: steering or other results disqualify it.
-pub(super) fn terminal_call(history: &[Message], index: usize) -> Option<String> {
+pub(super) fn terminal_call(history: &[Message], index: usize) -> Option<TerminalCall> {
     let [assistant, Message::ToolResult(result)] = &history[index..] else {
         return None;
     };
@@ -28,7 +43,10 @@ pub(super) fn terminal_call(history: &[Message], index: usize) -> Option<String>
                     .any(|block| matches!(block, ContentBlock::ToolCall(call) if &call.id == id))
             })
         }))
-    .then(|| id.clone())
+    .then(|| TerminalCall {
+        id: id.clone(),
+        step: [assistant.clone(), Message::ToolResult(result.clone())],
+    })
 }
 
 /// Keep the checkpoint the skipped request would have saved. A steer may

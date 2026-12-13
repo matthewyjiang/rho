@@ -276,7 +276,11 @@ async fn execute_turn_loop(
             );
             match accepting_commands(control.commands, control.steering, checkpoint).await {
                 Ok(Collected::Applied) => compaction_estimate = None,
-                Ok(Collected::FinishAfterTool(id)) if terminal_call.as_ref() == Some(&id) => {
+                Ok(Collected::FinishAfterTool(id))
+                    if terminal_call
+                        .as_ref()
+                        .is_some_and(|call| call.retained(&id, &history)) =>
+                {
                     let finish = boundary_input::prepare_finish(
                         &history,
                         &mut control,
