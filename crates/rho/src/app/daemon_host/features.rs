@@ -56,11 +56,12 @@ fn always() -> BTreeSet<DaemonFeature> {
 }
 
 impl super::DaemonHost {
-    /// What this daemon names in a hello now: [`always`], and
-    /// [`DaemonFeature::Push`] only while push is set up, so an app offers
-    /// push only then.
+    /// Name optional services only when they are ready to take calls.
     pub(super) fn features_now(&self) -> BTreeSet<DaemonFeature> {
         let mut features = always();
+        if self.machine.uploads.available() {
+            features.insert(DaemonFeature::SessionUploads);
+        }
         if self.push.is_on() {
             features.insert(DaemonFeature::Push);
         }

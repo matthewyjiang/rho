@@ -771,3 +771,6 @@ fn kill(pid: u32) {
         .args(["/F", "/PID", &pid.to_string()])
         .output();
 }
+
+#[path = "support/daemon_uploads.rs"]
+mod uploads;

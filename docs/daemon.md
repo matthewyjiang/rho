@@ -221,6 +221,40 @@ A reopened session reads the current `config.toml`. It keeps the model, reasonin
 
 To change the idle period, run the daemon yourself with `rho daemon run --unload-idle-after 10m`.
 
+### Session attachments
+
+A full frontend can send files to a loaded, save-enabled session that permits
+attachments. This includes a new session before its first save. Resolve and
+attach to the final session first, including after changing worktrees or
+forking. Sending uses the existing daemon connection, either directly, over
+SSH forwarding, or through a paired WebSocket bridge. The bridge needs no SSH.
+Agents, observers and linked machines cannot upload. Uploading grants no
+extra tool permissions and does not copy files to a separate runtime.
+
+The daemon stores a verified batch together under `RHO_HOME/uploads`, not
+in the project. Only the generated links need to go in the prompt or steer.
+The model can request a separate tool read under the usual policy. Cancel
+before publication or disconnect to abandon unfinished work. Cleanup is
+asynchronous. A finished batch stays even after a lost reply, failed send,
+rewind or saved session unload. Sending again can make another copy. Delete
+the owning session to remove its files. Forks reference the original files.
+
+Discarding an unsaved session also removes its files. On startup the daemon
+removes abandoned partial batches and completes recorded retirements. If it
+crashes after publication but before the first save or recorded discard, a
+complete batch can remain and count against storage. An absent session in
+the catalog alone is not evidence that the files are safe to delete.
+
+The daemon grants 256 KiB per chunk, up to 4,096 files per batch, one open
+batch per connection and four batches and four data operations daemon-wide.
+It reserves at most 512 MiB per session and 1 GiB in total, leaving at least
+512 MiB free at admission after outstanding reservations. Charges round up
+to allocation units (at least 4 KiB) and include a unit per file and directory,
+even for empty files. A 512 MiB file therefore does not fit. Storage can still
+run out during a write. On a limit error, compare the requested and available
+amounts: let other transfers finish, reduce the batch or free storage before
+trying again. See the [wire contract](protocol.md#session-attachments).
+
 ## Environment
 
 Commands a session runs use the environment of the terminal or editor you prompted from, not the daemon's. `PATH`, mise shims, `SSH_AUTH_SOCK`, and an active virtualenv work as they do in your shell. Each prompt sends the current environment, so after `mise use` or `export FOO=bar`, the next prompt's commands see the change.
