@@ -6,7 +6,10 @@ use rho_protocol::{
 };
 use tempfile::TempDir;
 
-use super::super::{test_sessions::load_browsing, Sessions};
+use super::super::{
+    test_sessions::{isolated_delete_home, load_browsing},
+    Sessions,
+};
 use crate::{
     app::{
         daemon_host::jobs::{JobRegistry, JobStore},
@@ -24,10 +27,14 @@ use crate::{
 // Owner: daemon browser watches
 #[tokio::test]
 async fn a_watch_the_daemon_cannot_start_says_why() {
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    // Looking up the missing session reconciles the catalog under RHO_HOME.
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let root = TempDir::new().unwrap();
     let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
+        Arc::new(JobRegistry::open(JobStore::open(&home).unwrap())),
+        &home,
         ScriptedForge::new(),
     );
     let browser =
