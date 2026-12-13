@@ -379,8 +379,11 @@ impl UploadService for Service {
         batch
             .run(caller, move |batch, caller, writer| {
                 batch.current(&host)?;
-                *writer = Some(Writer::begin(&host, batch, params)?);
-                *opened = true;
+                let begin = Writer::begin(&host, batch, params);
+                // Reservation can create the owner before opening the first
+                // file fails. Rollback removes the batch, not that owner.
+                *opened |= begin.is_ok() || batch.session.upload_owner().exists(&host.rho_home);
+                *writer = Some(begin?);
                 batch.live(caller)?;
                 Ok(UploadBeginResponse {
                     upload: batch.id.clone(),

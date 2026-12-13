@@ -67,25 +67,32 @@ impl Sessions {
                 } else {
                     self.stage_discard(session).await
                 };
-                let retired = staged.is_ok();
-                if let Ok(Some(retirement)) = staged {
-                    self.record_discards(&session.id, vec![retirement]);
-                }
                 self.drain_uploads(session).await;
+                let retired = match staged {
+                    Ok(None) => true,
+                    Ok(Some(mut retirement)) => matches!(
+                        tokio::task::spawn_blocking(move || retirement.discard()).await,
+                        Ok(Ok(()))
+                    ),
+                    Err(_) => false,
+                };
                 engine.shutdown().await;
                 return retired;
             }
             true
         });
         let drained = tokio::time::timeout_at(stop_requested + DRAIN_TIMEOUT, async {
-            let (retired, _unloading) = futures_util::future::join(
+            let (retired, pending) = futures_util::future::join(
                 futures_util::future::join_all(teardowns),
                 // The unload decides under the lock `begin_stop` took, so a
                 // session it took from `loaded` is torn down under this.
-                self.unloading.write(),
+                async {
+                    let _unloading = self.unloading.write().await;
+                    self.finish_discards().await
+                },
             )
             .await;
-            self.finish_discards().await && retired.into_iter().all(|ok| ok)
+            pending && retired.into_iter().all(|ok| ok)
         })
         .await;
         if drained.is_err() {

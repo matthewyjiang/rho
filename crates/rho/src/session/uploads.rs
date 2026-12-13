@@ -33,6 +33,10 @@ impl Owner {
             .join(&self.0)
     }
 
+    pub(crate) fn exists(&self, home: &Path) -> bool {
+        Dir::home(&self.path(home)).is_ok()
+    }
+
     pub(crate) fn directory(&self, home: &Path) -> io::Result<Dir> {
         let root = ensure(&Dir::home(home)?, ROOT)?;
         match root.file_size(&format!(".retired-{}", self.0)) {
