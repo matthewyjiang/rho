@@ -45,6 +45,7 @@ pub(crate) struct Credentials {
 
 pub(crate) struct Limits {
     slots: BTreeMap<UsageProviderKind, Slot>,
+    monitor: super::cliproxyapi::Monitor,
     client: OnceLock<Result<reqwest::Client, reqwest::Error>>,
 }
 
@@ -57,6 +58,7 @@ impl Default for Limits {
                 .map(|kind| (kind, Slot::default()))
                 .collect(),
             client: OnceLock::new(),
+            monitor: Default::default(),
         }
     }
 }
@@ -151,12 +153,7 @@ impl Limits {
                 return Ok(LimitsReadResponse::new(sections));
             }
         }
-        if refresh.is_some() {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "unknown limits section",
-            ));
-        }
+        sections.extend(self.monitor.read(refresh).await?);
         Ok(LimitsReadResponse::new(sections))
     }
 

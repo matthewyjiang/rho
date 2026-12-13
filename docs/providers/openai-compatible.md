@@ -28,9 +28,19 @@ api = "chat-completions"
 
 Use the complete HTTP or HTTPS API base, including any path prefix. Rho appends `/models` for discovery and `/responses` (default, `api = "responses"`) or `/chat/completions` for turns. Use the final URL, not a redirect. Select an advertised ID as-is, for example `/model cliproxyapi/team/pinned/alias`. Use `/refresh-models` to fetch the list again.
 
-Never enter a management key or put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
+Never enter a management key at inference login or put keys in TOML or in the URL. Keys and model lists are specific to the API base, including its path. Changing just the wire API keeps the same key. Changing the base requires a separate login if the new endpoint needs a key.
 
 Already using `[providers.custom.cliproxyapi]`? Keep that table for your existing settings, credentials, environment override and Chat Completions default. The two tables cannot coexist. The new profile does not inherit the custom key or `RHO_CLIPROXYAPI_API_KEY`.
+
+### Optional daemon quota monitoring
+
+On the daemon machine, run `rho daemon cliproxyapi setup` in an interactive terminal. Enter the **full management root**, for example `https://gateway.example/team/v8/management`, then a dedicated management key. Both inputs are hidden. Press `Esc` to cancel before saving. Use HTTPS or a literal loopback address such as `http://127.0.0.1:8317/v8/management`. Use the final address, without redirects, query strings, user info or fragments.
+
+Only enable this if you trust that service and its quota plugins. The key can have administrative powers. Rho keeps the address and key together in the daemon's configured credential store, not in `config.toml`. Setup makes no requests. It allows local frontends with answer access on the daemon socket to refresh limits for **all current and future eligible accounts**. Paired devices cannot use this command.
+
+Open `/limits` or `/usage` to refresh **CLIProxyAPI (daemon)**. Each refresh lists credentials and requests normalized quota from each enabled, signed-in credential's advertised v8 plugin. No provider login is needed. Older services, missing plugin IDs, ambiguous indices and declarative-only probes aren't queried for quota. Rho never falls back to the generic v0 quota route, which can change credentials. Account numbers only distinguish entries within this reading. A missing percentage is unknown, not zero. A partial result can include unavailable accounts or skipped work after throttling or a size or time limit. No background polling or account history is kept.
+
+Changing inference hosts, signing in or logging out does **not** change this monitor. Run `rho daemon cliproxyapi forget` to disable it and delete the management credential. To change the service or key, forget it first, then run setup again.
 
 ## Define a host
 

@@ -18,7 +18,7 @@ mod mcp;
 
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
-    DaemonTokenCommand,
+    DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use machines::{MachinesCommand, VouchSetting};
 pub use mcp::{
