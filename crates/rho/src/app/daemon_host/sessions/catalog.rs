@@ -249,7 +249,10 @@ impl Sessions {
                 continue;
             };
             let held = self.hold_to_delete(child.clone(), session, &params);
-            holds.push((held.map_err(|error| in_owned(error, owner))?, Some(owner)));
+            holds.push((
+                held.map_err(|error| delete_error(error, Some(owner)))?,
+                Some(owner),
+            ));
         }
         if let Some(session) = &loaded {
             holds.push((
@@ -274,17 +277,27 @@ impl Sessions {
         let retried = self.retire_discarded(&id).await?;
         let mut checked = Vec::with_capacity(holds.len());
         for (hold, owner) in holds {
-            let staged = self.stage_discard(&hold.session).await?;
+            // A saved transcript's own deletion supersedes an interrupted
+            // delete intent. Don't stage a discard over that evidence.
+            let saved = hold
+                .session
+                .engine
+                .try_lock()
+                .is_ok_and(|slot| slot.as_ref().is_some_and(Engine::is_saved));
+            let staged = if saved {
+                None
+            } else {
+                self.stage_discard(&hold.session)
+                    .await
+                    .map_err(|error| delete_error(error, owner))?
+            };
             checked.push((hold, owner, staged));
         }
         let mut taken = Vec::with_capacity(checked.len());
         let mut discards = Vec::new();
         for (hold, owner, staged) in checked {
             let held = self.take_to_delete(hold, &params).await;
-            let held = held.map_err(|error| match owner {
-                Some(owner) => in_owned(error, owner),
-                None => error,
-            })?;
+            let held = held.map_err(|error| delete_error(error, owner))?;
             if held
                 .runtime
                 .as_ref()
@@ -577,7 +590,10 @@ impl Sessions {
 /// `error`, which a session the delete reached refused it with, said of
 /// that session by what `owner`, its own owner, makes it: neither forks nor
 /// subagents' sessions are listed, so the person knows them so.
-fn in_owned(error: RpcError, owner: &Owner) -> RpcError {
+fn delete_error(error: RpcError, owner: Option<&Owner>) -> RpcError {
+    let Some(owner) = owner else {
+        return error;
+    };
     let message = match owner {
         Owner::Forked(id) => format!("a side chat forked from session {id}: {}", error.message),
         Owner::Delegated(id) => format!("a subagent's session of session {id}: {}", error.message),

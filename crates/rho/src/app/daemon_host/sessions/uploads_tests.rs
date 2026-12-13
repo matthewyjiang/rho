@@ -257,15 +257,7 @@ async fn departure_and_abort_release_disk_and_reservations() {
             .await
             .unwrap();
         let batch = sessions.uploads.active.lock().unwrap()[0].clone();
-        let (locked, release) = tokio::sync::oneshot::channel();
-        let (start, held) = tokio::sync::oneshot::channel();
-        let blocked = Arc::clone(&batch);
-        let disk = tokio::task::spawn_blocking(move || {
-            let _writer = blocked.writer.lock().unwrap();
-            start.send(()).unwrap();
-            release.blocking_recv().unwrap();
-        });
-        held.await.unwrap();
+        let (locked, disk) = block_writer(&batch).await;
         if disconnect {
             drop(client);
         } else {
@@ -559,6 +551,24 @@ async fn incomplete_cleanup_does_not_refund_the_charge() {
     assert!(dir.names().unwrap().is_empty());
 }
 
+async fn block_writer(
+    batch: &Arc<Batch>,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (locked, release) = tokio::sync::oneshot::channel();
+    let (start, held) = tokio::sync::oneshot::channel();
+    let blocked = Arc::clone(batch);
+    let disk = tokio::task::spawn_blocking(move || {
+        let _writer = blocked.writer.lock().unwrap();
+        start.send(()).unwrap();
+        release.blocking_recv().unwrap();
+    });
+    held.await.unwrap();
+    (locked, disk)
+}
+
 fn marker(sessions: &Sessions, session: &LoadedSession) -> std::path::PathBuf {
     let owner = session.upload_owner().path(&sessions.rho_home);
     owner.with_file_name(format!(
@@ -652,15 +662,7 @@ async fn discard_only_takes_effect_at_eviction() {
         .await
         .unwrap();
     let batch = sessions.uploads.active.lock().unwrap()[0].clone();
-    let (locked, release) = tokio::sync::oneshot::channel();
-    let (start, held) = tokio::sync::oneshot::channel();
-    let blocked = Arc::clone(&batch);
-    let disk = tokio::task::spawn_blocking(move || {
-        let _writer = blocked.writer.lock().unwrap();
-        start.send(()).unwrap();
-        release.blocking_recv().unwrap();
-    });
-    held.await.unwrap();
+    let (locked, disk) = block_writer(&batch).await;
     let marker = marker(&sessions, &session);
     let mut deleting = Box::pin(sessions.delete(params.clone()));
     tokio::select! {
@@ -774,4 +776,34 @@ async fn unrelated_uploads_file_does_not_block_discard() {
         .await
         .unwrap();
     assert_eq!(fs::read(path).unwrap(), [42]);
+}
+
+// Covers: only the saved store may supersede an interrupted deletion marker.
+// Owner: daemon session deletion preflight.
+#[tokio::test]
+async fn saved_owner_does_not_require_unsaved_discard() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Saved).await;
+    let client = connect(&sessions).await;
+    session
+        .upload_owner()
+        .directory(&sessions.rho_home)
+        .unwrap();
+    let marker = marker(&sessions, &session);
+    fs::create_dir(&marker).unwrap();
+    assert!(client
+        .request::<UploadBegin>(&manifest(&session, 1))
+        .await
+        .is_err());
+    sessions
+        .delete(wire::SessionDeleteParams {
+            session: session_to_wire(session.id.clone()),
+            unless_attached: false,
+            work: wire::DeleteWork::Refuse,
+        })
+        .await
+        .unwrap();
+    assert!(marker.is_dir());
 }
