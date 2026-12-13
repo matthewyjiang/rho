@@ -128,12 +128,20 @@ impl Dir {
             .map(|(_, size)| size)
     }
 
+    pub(crate) fn publish_file(&self, from: &str, to: &str) -> io::Result<()> {
+        self.rename(from, to, Kind::File)
+    }
+
     pub(crate) fn publish(&self, from: &str, to: &str) -> io::Result<()> {
+        self.rename(from, to, Kind::Directory)
+    }
+
+    fn rename(&self, from: &str, to: &str, kind: Kind) -> io::Result<()> {
         component(to)?;
         if from.eq_ignore_ascii_case(to) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let (source, _) = self.child(from, Kind::Directory, Action::MoveOrRemove)?;
+        let (source, _) = self.child(from, kind, Action::MoveOrRemove)?;
         let name: Vec<_> = to.encode_utf16().collect();
         let bytes = size_of_val(name.as_slice());
         // Pointer-aligned storage including the variable-length FileName. Zero

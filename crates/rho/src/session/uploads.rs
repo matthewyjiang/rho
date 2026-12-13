@@ -49,14 +49,14 @@ impl Owner {
     }
 
     fn prepare(&self, home: &Path, evidence: &Evidence) -> io::Result<Option<Retirement>> {
-        let root = match Dir::home(home)?.open(ROOT) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            other => other?,
-        };
-        match root.open(&self.0) {
+        // Locate an existing owner without following links or requiring
+        // private permissions on an unrelated, pre-existing uploads folder.
+        match Dir::home(&self.path(home)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => drop(other?),
         }
+        let root = Dir::home(home)?.open(ROOT)?;
+        drop(root.open(&self.0)?);
         let marker = format!(".retired-{}", self.0);
         // Under the same session lease, a new delete supersedes an interrupted one.
         match root.file_size(&marker) {
@@ -64,9 +64,18 @@ impl Owner {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
         }
-        let file = root.file(&marker)?;
-        serde_json::to_writer(&file, evidence)?;
-        file.sync_all()?;
+        let temp = format!(".retiring-{}", Uuid::new_v4());
+        let file = root.file(&temp)?;
+        let write = || -> io::Result<()> {
+            serde_json::to_writer(&file, evidence)?;
+            file.sync_all()?;
+            drop(file);
+            root.publish_file(&temp, &marker)
+        };
+        if let Err(error) = write() {
+            let _ = root.unlink(&temp);
+            return Err(error);
+        }
         Ok(Some(Retirement {
             root,
             key: self.0.clone(),
@@ -129,6 +138,10 @@ pub(super) struct Retirement {
 }
 
 impl Retirement {
+    pub(super) fn cancel(self) -> io::Result<()> {
+        self.root.unlink(&self.marker)
+    }
+
     pub(super) fn commit(self) -> io::Result<()> {
         retire(&self.root, &self.key, &self.marker)
     }
@@ -155,12 +168,11 @@ fn recover(home: &Path, root: &Dir, key: &str, marker: &str) -> io::Result<()> {
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let _lease = super::lease::acquire(&store, &cwd, &id, super::lease::LeasePurpose::Delete)
-        .map_err(|_| io::ErrorKind::WouldBlock)?;
     // A missing workspace or an inaccessible ancestor isn't evidence of deletion.
     if !std::fs::metadata(&workspace)?.is_dir() {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    let _lease = super::lease::lock_existing(&store, &cwd, &id)?;
     match std::fs::symlink_metadata(store.join(transcript)) {
         Ok(_) => root.unlink(marker),
         Err(error) if error.kind() == io::ErrorKind::NotFound => retire(root, key, marker),

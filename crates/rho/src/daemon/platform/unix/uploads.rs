@@ -148,6 +148,10 @@ impl Dir {
         Ok(file)
     }
 
+    pub(crate) fn publish_file(&self, from: &str, to: &str) -> io::Result<()> {
+        self.publish(from, to)
+    }
+
     pub(crate) fn publish(&self, from: &str, to: &str) -> io::Result<()> {
         let fd = self.0.as_raw_fd();
         let from = component(from.as_ref())?;

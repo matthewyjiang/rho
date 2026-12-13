@@ -609,7 +609,19 @@ impl<'a> BatchDelete<'a> {
         }
         cleanup_guard.clear_index()?;
         let retirement = super::uploads::prepare_delete(self.session_root, &resolved)?;
-        unit.delete_from_disk()?;
+        if let Err(error) = unit.delete_from_disk() {
+            if let Some(retirement) = retirement {
+                let cleanup = match fs::symlink_metadata(&resolved.path) {
+                    Ok(_) => retirement.cancel(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => retirement.commit(),
+                    Err(e) => Err(e),
+                };
+                if let Err(error) = cleanup {
+                    tracing::warn!(kind = ?error.kind(), "attachment retirement needs reconciliation");
+                }
+            }
+            return Err(error);
+        }
         if let Some(retirement) = retirement {
             if let Err(error) = retirement.commit() {
                 tracing::warn!(kind = ?error.kind(), "could not remove deleted session uploads");

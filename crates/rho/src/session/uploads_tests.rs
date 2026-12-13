@@ -102,6 +102,12 @@ fn pending_intent_is_not_a_deletion() -> io::Result<()> {
     let batch = Uuid::new_v4().to_string();
     owner.directory(&home)?.create(&batch)?.file("slot")?;
     drop(prepare_delete(&store, &resolved).unwrap().unwrap());
+    let offline = home.join("offline");
+    fs::rename(&store, &offline)?;
+    assert!(reconcile(&home).is_err());
+    assert!(!store.exists());
+    assert!(owner.path(&home).join(&batch).join("slot").is_file());
+    fs::rename(&offline, &store)?;
     reconcile(&home)?;
     assert!(owner.path(&home).join(&batch).join("slot").is_file());
     drop(prepare_delete(&store, &resolved).unwrap().unwrap());
