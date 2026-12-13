@@ -146,10 +146,10 @@ impl Sessions {
                 batch.drained.clone()
             })
             .collect();
+        self.uploads.opened.lock().unwrap().remove(&session.id);
         for done in draining {
             done.cancelled().await;
         }
-        self.uploads.opened.lock().unwrap().remove(&session.id);
     }
 
     pub(super) async fn stage_discard(

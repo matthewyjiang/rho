@@ -707,11 +707,11 @@ async fn discard_only_takes_effect_at_eviction() {
     assert!(!path.exists());
 }
 
-// Covers: shutdown must not report a clean drain when an unsaved owner's
-// marker is denied. The saved owner's receipt stays valid either way.
+// Covers: upload I/O failure does not veto an otherwise drained restart.
+// The saved owner's receipt stays valid either way.
 // Owner: daemon session teardown.
 #[tokio::test]
-async fn stop_reports_unretired_uploads_without_removing_saved_files() {
+async fn retirement_failure_does_not_veto_restart_or_remove_saved_files() {
     for (denied, defer) in [(false, false), (true, false), (false, true)] {
         let home = TempDir::new().unwrap();
         let workspace = TempDir::new().unwrap();
@@ -739,7 +739,7 @@ async fn stop_reports_unretired_uploads_without_removing_saved_files() {
         if denied {
             fs::create_dir(marker(&sessions, &unsaved)).unwrap();
         }
-        assert_eq!(sessions.stop(tokio::time::Instant::now()).await, !denied);
+        assert!(sessions.stop(tokio::time::Instant::now()).await);
         if defer {
             assert!(marker(&sessions, &unsaved).is_file());
             fs::remove_dir(obstacle).unwrap();

@@ -109,7 +109,8 @@ impl Sessions {
             browsers.close().await;
         }
         self.jobs.close();
-        matches!(drained, Ok(true))
+        // Restart depends on runtime teardown, not upload storage availability.
+        drained.is_ok()
     }
 
     /// `Ok` until the daemon starts stopping, then the refusal every new
