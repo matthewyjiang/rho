@@ -109,6 +109,7 @@ impl Reading {
                 }
             }
         }
+        let mut problem = self.problem;
         let mut bytes = 0;
         for account in self.accounts {
             let start = sample.windows.len();
@@ -119,6 +120,15 @@ impl Reading {
                     .len();
                 if bytes > WINDOW_BYTES {
                     sample.windows.truncate(start);
+                    if matches!(
+                        problem,
+                        Some(Problem::Size {
+                            budget: "windows",
+                            ..
+                        })
+                    ) {
+                        problem = None;
+                    }
                     sample.windows.push(notice(
                         "Monitor".into(),
                         format!("windows: {bytes} B > {WINDOW_BYTES} B"),
@@ -128,7 +138,7 @@ impl Reading {
                 }
             }
         }
-        if let Some(problem) = self.problem {
+        if let Some(problem) = problem {
             sample.partial = true;
             sample
                 .windows
