@@ -335,17 +335,15 @@ async fn eviction_wins_before_publication() {
         },
     ));
     assert!(futures_util::poll!(&mut finish).is_pending());
+    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
     assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
+    sessions.record_discards(&session.id, vec![staged], std::iter::empty());
     sessions.drain_uploads(&session).await;
+    sessions.retire_discarded(&session.id).await.unwrap();
+    sessions.complete_discards(&session.id);
     drop(deleting);
     assert!(finish.await.is_err());
-    assert!(session
-        .upload_owner()
-        .directory(&sessions.rho_home)
-        .unwrap()
-        .names()
-        .unwrap()
-        .is_empty());
+    assert!(!session.upload_owner().path(&sessions.rho_home).exists());
 }
 
 // Covers: separate connections share both operation and idle-batch budgets;

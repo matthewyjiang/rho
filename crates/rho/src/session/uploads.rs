@@ -4,6 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use sha2::{Digest, Sha256};
@@ -92,7 +93,7 @@ impl Owner {
         };
         let staged = Retirement {
             deletion,
-            root,
+            root: Arc::new(root),
             key: self.0.clone(),
             marker,
             temp: Some(temp),
@@ -186,15 +187,27 @@ pub(crate) struct Retirement {
     // Startup ignores this file until eviction authorizes publication.
     temp: Option<String>,
     deletion: Option<Deletion>,
-    root: Dir,
+    root: Arc<Dir>,
     key: String,
     marker: String,
 }
 
 impl Drop for Retirement {
     fn drop(&mut self) {
-        if let Some(temp) = &self.temp {
-            let _ = self.root.unlink(temp);
+        let Some(temp) = self.temp.take() else {
+            return;
+        };
+        let root = Arc::clone(&self.root);
+        let rollback = move || {
+            let _ = root.unlink(&temp);
+        };
+        // A refused or cancelled delete can drop staged evidence on a
+        // runtime worker. Never publish it, even if cleanup is interrupted.
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn_blocking(rollback);
+            }
+            Err(_) => rollback(),
         }
     }
 }
