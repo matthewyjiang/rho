@@ -8,7 +8,7 @@ fn discover_only_unambiguous_plugin_accounts() {
     let inventory = br#"{"files":[
         {"auth_index":"a","disabled":false,"supports_quota":true,"quota_plugin_id":"ok"},
         {"auth_index":"a","disabled":true},
-        {"auth_index":"bad","disabled":"false","quota_plugin_id":"ok"},
+        {"auth_index":"bad","disabled":"false","quota_plugin_id":"ok","supports_quota":true},
         {"auth_index":"b","disabled":false,"supports_quota":true,"quota_probe":{}},
         {"auth_index":"c","disabled":false,"supports_quota":true,"quota_plugin_id":"../bad"},
         {"auth_index":"d","disabled":false,"supports_quota":true,"quota_plugin_id":"ok","requires_sign_in":true},
@@ -22,11 +22,18 @@ fn discover_only_unambiguous_plugin_accounts() {
     let Ok(invalid) = accounts(dense.as_bytes()) else {
         panic!("expected unambiguous inventory")
     };
-    assert!(invalid.incomplete && invalid.targets.is_empty());
+    assert!(invalid.skipped.ambiguous == 1 && invalid.targets.is_empty());
     let Ok(accounts) = accounts(inventory) else {
         panic!("expected discovery")
     };
-    assert!(accounts.incomplete);
+    assert_eq!(
+        (
+            accounts.skipped.ambiguous,
+            accounts.skipped.unsupported,
+            accounts.skipped.invalid
+        ),
+        (1, 2, 1)
+    );
     assert_eq!(
         accounts
             .targets
@@ -55,7 +62,7 @@ fn keep_unknown_separate_from_zero_and_summary() {
         sample
             .windows
             .iter()
-            .map(|w| (w.remaining_percent, w.resets_at_unix))
+            .map(|w| (w.window.remaining_percent, w.window.resets_at_unix))
             .collect::<Vec<_>>(),
         [
             (Some(0.0), None),
@@ -76,5 +83,5 @@ fn keep_unknown_separate_from_zero_and_summary() {
     let Ok(summary) = report(1, br#"{"summary":[{"key":"bill","value":100}]}"#) else {
         panic!("expected empty report")
     };
-    assert!(!summary.partial && summary.windows[0].remaining_percent.is_none());
+    assert!(!summary.partial && summary.windows.is_empty());
 }
