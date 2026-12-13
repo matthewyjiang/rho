@@ -101,10 +101,6 @@ impl Uploads {
             responder.send(outcome);
             return;
         }
-        let upload = match call {
-            UploadCall::Write | UploadCall::Finish => UploadId::in_message(&params),
-            UploadCall::Begin | UploadCall::Abort => None,
-        };
         let host = service.host().uploads();
         let admission = self
             .0
@@ -119,15 +115,14 @@ impl Uploads {
         let permit = match admission {
             Ok(permit) => permit,
             Err(error) => {
-                if let Some(upload) = upload {
-                    let _ = host.abort(caller, UploadAbortParams { upload });
-                }
+                call.abort_rejected(params, caller, host);
                 responder.send(Err(error.into()));
                 return;
             }
         };
         calls.spawn(async move {
             let host = service.host().uploads();
+            let upload = call.pending_upload(&params);
             let outcome = call.run(params, host, caller.clone()).await;
             if let (Err(_), Some(upload)) = (&outcome, upload) {
                 let _ = host.abort(caller, UploadAbortParams { upload });
@@ -164,6 +159,21 @@ impl UploadCall {
             HOST_UPLOAD_FINISH => Some(Self::Finish),
             HOST_UPLOAD_ABORT => Some(Self::Abort),
             _ => None,
+        }
+    }
+
+    fn pending_upload(&self, params: &Value) -> Option<UploadId> {
+        match self {
+            Self::Write | Self::Finish => UploadId::in_message(params),
+            Self::Begin | Self::Abort => None,
+        }
+    }
+
+    pub(crate) fn abort_rejected(self, params: Value, caller: Caller, host: &impl UploadService) {
+        let upload = self.pending_upload(&params);
+        drop(params);
+        if let Some(upload) = upload {
+            let _ = host.abort(caller, UploadAbortParams { upload });
         }
     }
 

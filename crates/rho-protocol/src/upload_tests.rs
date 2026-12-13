@@ -32,6 +32,7 @@ impl UploadSource for Source {
 struct Receiver {
     begin_error: Option<serde_json::Value>,
     capacity: Option<Arc<tokio::sync::Semaphore>>,
+    pending_owner: Mutex<Option<crate::ConnectionId>>,
     abort_callers: Mutex<Vec<crate::ConnectionId>>,
     hold_begin: bool,
     begun: Notify,
@@ -42,6 +43,15 @@ struct Receiver {
     duplicate_uri: bool,
     deliveries: Mutex<Vec<UploadWriteParams>>,
     finished: Mutex<Vec<UploadDigest>>,
+}
+
+impl Receiver {
+    fn end_batch(&self, caller: &Caller) {
+        let mut owner = self.pending_owner.lock().unwrap();
+        if *owner == Some(caller.connection) {
+            *owner = None;
+        }
+    }
 }
 
 impl crate::SettingsService for Receiver {}
@@ -82,7 +92,7 @@ impl UploadService for Receiver {
 
     async fn begin(
         &self,
-        _: Caller,
+        caller: Caller,
         _: UploadBeginParams,
     ) -> Result<UploadBeginResponse, RpcError> {
         if let Some(data) = &self.begin_error {
@@ -94,6 +104,16 @@ impl UploadService for Receiver {
         if self.hold_begin {
             self.release.notified().await;
         }
+        let mut owner = self.pending_owner.lock().unwrap();
+        if owner.is_some() {
+            return Err(UploadLimit::Exceeded {
+                name: UploadBudget::ActiveBatches,
+                asked: 2,
+                limit: 1,
+            }
+            .into());
+        }
+        *owner = Some(caller.connection);
         Ok(UploadBeginResponse {
             upload: batch(),
             max_chunk_bytes: 2,
@@ -112,9 +132,10 @@ impl UploadService for Receiver {
 
     async fn finish(
         &self,
-        _: Caller,
+        caller: Caller,
         p: UploadFinishParams,
     ) -> Result<UploadFinishResponse, RpcError> {
+        self.end_batch(&caller);
         *self.finished.lock().unwrap() = p.sha256;
         if self.oversized_result {
             return Ok(UploadFinishResponse {
@@ -143,6 +164,7 @@ impl UploadService for Receiver {
 
     fn abort(&self, caller: Caller, p: UploadAbortParams) -> Result<UploadAbortResponse, RpcError> {
         assert_eq!(p.upload, batch());
+        self.end_batch(&caller);
         self.abort_callers.lock().unwrap().push(caller.connection);
         self.aborted.notify_one();
         Ok(UploadAbortResponse {})
@@ -366,6 +388,81 @@ async fn upload_frame_and_redaction() {
     assert_eq!(wire.len() - 1, UPLOAD_BODY_MAX_BYTES + 193);
     assert!(wire.len() - 1 <= crate::MAX_LINE_BYTES);
 }
+
+// Covers: rejecting a string request ID must free only the sender's pending batch.
+// Owner: protocol connection.
+#[tokio::test]
+async fn invalid_upload_request_id_releases_the_callers_batch() {
+    use serde_json::json;
+
+    async fn reject(peer: &mut Peer, method: &str, params: serde_json::Value) {
+        peer.send(json!({"jsonrpc":"2.0","id":"text","method":method,"params":params}).to_string())
+            .await;
+        assert_eq!(
+            peer.read().await,
+            Some(Seen::Response((
+                Some(RequestId::String("text".into())),
+                Err(Some(ErrorCode::InvalidRequest))
+            )))
+        );
+    }
+
+    let capacity = Arc::new(tokio::sync::Semaphore::new(1));
+    let host = Arc::new(Receiver {
+        capacity: Some(capacity.clone()),
+        ..Receiver::default()
+    });
+    let mut owner = Peer::connect(host.clone());
+    let mut other = Peer::connect(host.clone());
+    for peer in [&mut owner, &mut other] {
+        peer.send(device_hello(1, "phone")).await;
+        assert_eq!(peer.read().await, Some(answered(1)));
+    }
+    let begin = |id| {
+        request_with_params(
+            id,
+            HOST_UPLOAD_BEGIN,
+            json!({"session":"s","files":[{"bytes":1}]}),
+        )
+    };
+    owner.send(begin(2)).await;
+    assert_eq!(owner.read().await, Some(answered(2)));
+
+    let write = json!({"upload":batch(),"file":0,"offset":0,"data":"AA=="});
+    let finish = json!({"upload":batch(),"sha256":[UploadDigest::from([0;32])]});
+    reject(&mut other, HOST_UPLOAD_WRITE, write.clone()).await;
+    for (method, params) in [
+        (HOST_UPLOAD_BEGIN, json!({"upload":batch()})),
+        (HOST_UPLOAD_ABORT, json!({"upload":batch()})),
+        (
+            HOST_UPLOAD_WRITE,
+            json!({"upload":format!("{}x", batch().as_str())}),
+        ),
+    ] {
+        reject(&mut owner, method, params).await;
+    }
+    owner.send(begin(3)).await;
+    assert_eq!(
+        owner.read().await,
+        Some(Seen::Response((
+            Some(RequestId::Number(3)),
+            Err(Some(ErrorCode::InvalidParams))
+        )))
+    );
+    for (id, method, params) in [
+        (4, HOST_UPLOAD_WRITE, write),
+        (5, HOST_UPLOAD_FINISH, finish),
+    ] {
+        let held = capacity.try_acquire().unwrap();
+        reject(&mut owner, method, params).await;
+        drop(held);
+        owner.send(begin(id)).await;
+        assert_eq!(owner.read().await, Some(answered(id)));
+    }
+    assert!(host.deliveries.lock().unwrap().is_empty());
+    assert!(host.finished.lock().unwrap().is_empty());
+}
+
 // Covers: malformed writes invalidate only the caller's batch and never echo
 // payloads in diagnostics. Owner: protocol host dispatch.
 #[tokio::test]
@@ -375,15 +472,6 @@ async fn malformed_uploads_never_reach_the_writer() {
     let mut peer = Peer::connect(host.clone());
     peer.send(device_hello(1, "phone")).await;
     assert_eq!(peer.read().await, Some(answered(1)));
-    peer.send(json!({"jsonrpc":"2.0","id":"text","method":HOST_UPLOAD_FINISH,"params":{"upload":batch(),"sha256":[UploadDigest::from([0;32])]}}).to_string()).await;
-    assert_eq!(
-        peer.read().await,
-        Some(Seen::Response((
-            Some(RequestId::String("text".into())),
-            Err(Some(ErrorCode::InvalidRequest))
-        )))
-    );
-    assert!(host.finished.lock().unwrap().is_empty());
     peer.send(request_with_params(
         2,
         HOST_UPLOAD_BEGIN,
