@@ -52,6 +52,31 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
         DaemonCommand::Bridge { command } => daemon_http::cli::bridge(&command, cli).await,
+        DaemonCommand::CliProxyApi { command } => {
+            use crate::{cli::ProxyMonitorCommand, usage_limits::cliproxyapi};
+            anyhow::ensure!(
+                cli.config.is_none(),
+                "monitoring uses the daemon's config, not --config"
+            );
+            match command {
+                ProxyMonitorCommand::Setup => {
+                    eprintln!("This daemon's /limits will query all current and future eligible accounts.\nOnly continue if you trust the v8 management service and its quota plugins.\nThis monitor stays on that service even if you change inference providers.");
+                    let root = super::secret_input::read("management URL ending in /v8/management")
+                        .await?;
+                    let setup = cliproxyapi::Setup::prepare(&root)?;
+                    let key =
+                        super::secret_input::read("dedicated management key to enable monitoring")
+                            .await?;
+                    setup.save(key)?;
+                    println!("enabled CLIProxyAPI monitoring for this daemon");
+                }
+                ProxyMonitorCommand::Forget => {
+                    cliproxyapi::forget()?;
+                    println!("CLIProxyAPI monitoring is off for this daemon");
+                }
+            }
+            Ok(())
+        }
         DaemonCommand::Push { command } => crate::app::push::cli::push(&command).await,
     }
 }

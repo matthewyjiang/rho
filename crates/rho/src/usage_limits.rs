@@ -1,3 +1,4 @@
+pub(crate) mod cliproxyapi;
 mod collector;
 pub(crate) mod probe;
 pub(crate) use collector::{Credentials, Limits, Profiles};
