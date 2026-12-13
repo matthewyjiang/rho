@@ -124,6 +124,8 @@ impl Dir {
         let child = component(name.as_ref())?;
         // SAFETY: live directory and terminated child name.
         checked(unsafe { libc::mkdirat(self.0.as_raw_fd(), child.as_ptr(), 0o700) })?;
+        #[cfg(target_os = "linux")]
+        self.0.sync_all()?;
         self.open(name)
     }
 
@@ -149,24 +151,31 @@ impl Dir {
     }
 
     pub(crate) fn publish_file(&self, from: &str, to: &str) -> io::Result<()> {
-        self.publish(from, to)
-    }
-
-    pub(crate) fn publish(&self, from: &str, to: &str) -> io::Result<()> {
         let fd = self.0.as_raw_fd();
         let from = component(from.as_ref())?;
         let to = component(to.as_ref())?;
         // SAFETY: both names are terminated and relative to the live directory.
         #[cfg(target_os = "linux")]
-        return checked(unsafe {
-            libc::renameat2(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_NOREPLACE)
-        });
+        {
+            checked(unsafe {
+                libc::renameat2(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_NOREPLACE)
+            })?;
+            self.0.sync_all()
+        }
         #[cfg(target_os = "macos")]
-        return checked(unsafe {
-            libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL)
-        });
+        {
+            checked(unsafe {
+                libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL)
+            })
+        }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub(crate) fn publish(&self, from: &str, to: &str) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        self.open(from)?.0.sync_all()?;
+        self.publish_file(from, to)
     }
 
     pub(crate) fn unlink(&self, name: &str) -> io::Result<()> {
