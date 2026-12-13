@@ -177,53 +177,54 @@ async fn sample(case: &str) {
         .args(["daemon", "serve", "--http", &address])
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    if case == "prestage" {
-        write_newer_rho(&staged);
-    }
     let start = Instant::now();
+    let observer = fs::File::options().access_mode(0x80).open(&path).unwrap();
+    let image = path.clone();
+    let (started, check) = std::sync::mpsc::channel::<()>();
+    let (done, stop) = std::sync::mpsc::channel::<()>();
+    let observer = std::thread::spawn(move || {
+        let mut trace = vec![];
+        let mut running = false;
+        while let Err(std::sync::mpsc::TryRecvError::Empty) = stop.try_recv() {
+            let begin = start.elapsed();
+            let ids = holders(&observer);
+            running |= check.try_recv().is_ok();
+            let error = running.then(|| delete_error(&image));
+            let end = start.elapsed();
+            if trace
+                .last()
+                .is_none_or(|(_, _, e, h)| error != *e || ids != *h)
+            {
+                trace.push((begin, end, error, ids));
+            }
+        }
+        trace
+    });
     let mut server = command.spawn().unwrap();
+    let spawned = start.elapsed();
+    started.send(()).unwrap();
     let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
     let listening = format!("rho daemon serve listening on ws://{address}/ws");
     assert_eq!(next_line(&mut stderr).await, listening);
     let ready = start.elapsed();
-    let mut trace = vec![];
-    if case == "sample" {
-        let file = fs::File::options().access_mode(0x80).open(&path).unwrap();
-        std::thread::scope(|scope| {
-            let copy = scope.spawn(|| write_newer_rho(&staged));
-            while !copy.is_finished() {
-                let error = delete_error(&path);
-                let ids = holders(&file);
-                if !trace.iter().any(|(_, e, h)| error == *e && ids == *h) {
-                    trace.push((start.elapsed(), error, ids));
-                }
-            }
-        });
-    } else if case != "prestage" {
-        write_newer_rho(&staged);
+    write_newer_rho(&staged);
+    let written = start.elapsed();
+    if case == "verify" {
+        let mut probe = sandbox.rho_at(&staged, "fixed");
+        assert!(probe.arg("--version").status().unwrap().success());
     }
-    let _control = match case {
-        "deny" => Some(
-            fs::File::options()
-                .read(true)
-                .share_mode(3)
-                .open(&path)
-                .unwrap(),
-        ),
-        "share" => Some(fs::File::open(&path).unwrap()),
-        _ => None,
-    };
     let at = start.elapsed();
     let moved = fs::rename(&path, &aside);
+    done.send(()).unwrap();
     let image = if moved.is_ok() { &aside } else { &path };
     let file = fs::File::options().access_mode(0x80).open(image).unwrap();
     let after = holders(&file);
     let access = delete_error(image);
     let names: Vec<_> = after.into_iter().map(name).collect();
-    eprintln!("WPROBE {case} server={} ready={ready:?} rename@{at:?}={moved:?} after={names:?} delete={access:?}", server.id().unwrap());
-    for (time, error, pids) in trace {
+    eprintln!("WPROBE {case} server={} spawned={spawned:?} ready={ready:?} staged={written:?} rename@{at:?}={moved:?} after={names:?} delete={access:?}", server.id().unwrap());
+    for (begin, end, error, pids) in observer.join().unwrap() {
         let names: Vec<_> = pids.into_iter().map(name).collect();
-        eprintln!("WPROBE at={time:?} delete={error:?} ids={names:?}");
+        eprintln!("WPROBE {begin:?}..{end:?} delete={error:?} ids={names:?}");
     }
     server.kill().await.unwrap();
 }
@@ -232,11 +233,9 @@ async fn sample(case: &str) {
 async fn isolate_image_sharing() {
     eprintln!("WPROBE test={}", std::process::id());
     for _ in 0..6 {
-        for case in ["original", "sample", "prestage"] {
+        for case in ["original", "verify"] {
             sample(case).await;
         }
     }
-    sample("deny").await;
-    sample("share").await;
     panic!("Diagnostic only: print file-scoped observations; do not merge");
 }
