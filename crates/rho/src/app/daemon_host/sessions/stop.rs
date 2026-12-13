@@ -81,19 +81,15 @@ impl Sessions {
             }
             true
         });
-        let drained = tokio::time::timeout_at(stop_requested + DRAIN_TIMEOUT, async {
-            let (retired, pending) = futures_util::future::join(
+        let deadline = stop_requested + DRAIN_TIMEOUT;
+        let drained = tokio::time::timeout_at(
+            deadline,
+            futures_util::future::join(
                 futures_util::future::join_all(teardowns),
-                // The unload decides under the lock `begin_stop` took, so a
-                // session it took from `loaded` is torn down under this.
-                async {
-                    let _unloading = self.unloading.write().await;
-                    self.finish_discards().await
-                },
-            )
-            .await;
-            pending && retired.into_iter().all(|ok| ok)
-        })
+                // Wait for concurrent unloads before retrying their retirements.
+                self.unloading.write(),
+            ),
+        )
         .await;
         if drained.is_err() {
             tracing::warn!(
@@ -101,16 +97,20 @@ impl Sessions {
                 "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
             );
         }
-        if matches!(drained, Ok(false)) {
-            tracing::warn!("could not retire discarded session uploads at shutdown");
+        if let Ok((retired, _unloading)) = &drained {
+            let pending = tokio::time::timeout_at(deadline, self.finish_discards()).await;
+            if !matches!(pending, Ok(true)) || retired.contains(&false) {
+                tracing::warn!("could not retire discarded session uploads at shutdown");
+            }
         }
+        let drained = drained.is_ok();
         // After the sessions, which close their contexts as they tear down.
         if let Some(browsers) = &self.browsers {
             browsers.close().await;
         }
         self.jobs.close();
         // Restart depends on runtime teardown, not upload storage availability.
-        drained.is_ok()
+        drained
     }
 
     /// `Ok` until the daemon starts stopping, then the refusal every new
