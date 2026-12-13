@@ -215,9 +215,13 @@ async fn execute_turn_loop(
         if let Err(error) = harvest_ready_jobs(&mut control).await {
             return control.terminate(core, history, error).await;
         }
-        let previous_sync_turn = sync_turn.take().filter(|index| history.len() == index + 2);
         let tool_specs = runtime.advertised_specs(&registered_specs);
         control.pending_outputs.drain_finished(&mut history);
+        // Compaction can replace the entire step. Only its original content
+        // can qualify a tool, never a rewritten call or result.
+        let terminal_call = sync_turn
+            .take()
+            .and_then(|index| boundary_input::terminal_call(&history, index));
         let request_scope = ProviderRequestScope {
             runtime: &runtime,
             session_id: core.id(),
@@ -272,10 +276,8 @@ async fn execute_turn_loop(
             );
             match accepting_commands(control.commands, control.steering, checkpoint).await {
                 Ok(Collected::Applied) => compaction_estimate = None,
-                Ok(Collected::FinishAfterTool(id)) => {
+                Ok(Collected::FinishAfterTool(id)) if terminal_call.as_ref() == Some(&id) => {
                     let finish = boundary_input::prepare_finish(
-                        previous_sync_turn.and_then(|_| history.len().checked_sub(2)),
-                        &id,
                         &history,
                         &mut control,
                         &mut checkpoints,
@@ -299,7 +301,7 @@ async fn execute_turn_loop(
                         Err(error) => return control.terminate(core, history, error).await,
                     }
                 }
-                Ok(Collected::Empty) => {}
+                Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {}
                 Err(error) => {
                     return control.terminate(core, history, error).await;
                 }
@@ -489,7 +491,8 @@ async fn execute_turn_loop(
         }
 
         if !sync_calls.is_empty() || (!spawned_async && was_steered) {
-            if sync_calls.len() == 1
+            if runtime.boundary_inputs.is_some()
+                && sync_calls.len() == 1
                 && !spawned_async
                 && !was_steered
                 && model_stop_reason.is_none()

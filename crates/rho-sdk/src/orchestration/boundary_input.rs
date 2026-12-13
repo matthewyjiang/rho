@@ -9,41 +9,37 @@ pub(super) enum Collected {
 
 /// The index comes only from the immediately preceding model sync batch.
 /// Require its exact unmodified suffix: steering or other results disqualify it.
-fn matches_tool(history: &[Message], index: usize, id: &str) -> bool {
+pub(super) fn terminal_call(history: &[Message], index: usize) -> Option<String> {
     let [assistant, Message::ToolResult(result)] = &history[index..] else {
-        return false;
+        return None;
     };
     let Some([ContentBlock::ToolCall(call)]) = assistant.completed_assistant_content() else {
-        return false;
+        return None;
     };
-    call.execution == crate::tool::ToolExecutionMode::Sync
-        && call.id == id
-        && result.id == id
+    let id = &call.id;
+    (call.execution == crate::tool::ToolExecutionMode::Sync
+        && &result.id == id
         && result.status == crate::model::ToolResultStatus::Succeeded
         && result.images.is_empty()
         && !history[..index].iter().any(|message| {
             message.completed_assistant_content().is_some_and(|blocks| {
                 blocks
                     .iter()
-                    .any(|block| matches!(block, ContentBlock::ToolCall(call) if call.id == id))
+                    .any(|block| matches!(block, ContentBlock::ToolCall(call) if &call.id == id))
             })
-        })
+        }))
+    .then(|| id.clone())
 }
 
 /// Keep the checkpoint the skipped request would have saved. A steer may
 /// arrive with the host reply or during persistence; check both windows.
 pub(super) async fn prepare_finish(
-    previous_sync_turn: Option<usize>,
-    id: &str,
     history: &[Message],
     control: &mut RunControl<'_>,
     checkpoints: &mut checkpoint::Checkpoints,
     core: &SessionCore,
     runtime: &Rho,
 ) -> Result<bool, Error> {
-    if !previous_sync_turn.is_some_and(|index| matches_tool(history, index, id)) {
-        return Ok(false);
-    }
     drain_commands(control.commands, control.steering);
     if control.steering.has_staged() || control.steering.has_applied() {
         return Ok(false);

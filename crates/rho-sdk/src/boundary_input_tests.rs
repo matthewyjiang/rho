@@ -359,6 +359,22 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
             serde_json::json!({}),
         ))
     };
+    struct StripProse;
+    impl crate::Compactor for StripProse {
+        fn compact<'a>(&'a self, request: crate::CompactionRequest) -> crate::CompactionFuture<'a> {
+            let mut messages = request.messages().to_vec();
+            if let [.., Message::EnrichedAssistant(reply), Message::ToolResult(result)] =
+                messages.as_mut_slice()
+            {
+                if result.id == "last" {
+                    std::sync::Arc::make_mut(reply)
+                        .content
+                        .retain(|block| matches!(block, ContentBlock::ToolCall(_)));
+                }
+            }
+            Box::pin(async move { crate::CompactionOutput::new(messages) })
+        }
+    }
     let prose = ContentBlock::Text("earlier progress".into());
     for (blocks, requested, steer_after, expected) in [
         (vec![call("last")], "last", None, ""),
@@ -379,6 +395,10 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
         );
         let runtime = Rho::builder()
             .provider(provider.clone())
+            .compactor(StripProse)
+            .compaction_policy(crate::CompactionPolicy::at_context_tokens(
+                std::num::NonZeroU64::MIN,
+            ))
             .tool(ScriptedTool::new(
                 ToolSpec {
                     name: "work".into(),
