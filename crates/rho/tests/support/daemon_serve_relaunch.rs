@@ -96,3 +96,147 @@ async fn a_replaced_server_hands_its_address_to_the_new_rho() {
     assert_eq!(next_line(&mut stderr).await, listening);
     assert_eq!(status_without_token(&address).await, 401);
 }
+
+use std::{
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    path::Path,
+    time::Instant,
+};
+use windows_sys::{
+    Wdk::Storage::FileSystem::{FileProcessIdsUsingFileInformation, NtQueryInformationFile},
+    Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+            IO::IO_STATUS_BLOCK,
+        },
+    },
+};
+
+fn holders(file: &fs::File) -> Vec<u32> {
+    let mut info = IO_STATUS_BLOCK::default();
+    let mut data = [0usize; 128];
+    // Count (ULONG) followed by an aligned array of ULONG_PTRs.
+    let status = unsafe {
+        NtQueryInformationFile(
+            file.as_raw_handle(),
+            &mut info,
+            data.as_mut_ptr().cast(),
+            std::mem::size_of_val(&data) as u32,
+            FileProcessIdsUsingFileInformation,
+        )
+    };
+    if status != 0 {
+        return vec![status as u32];
+    }
+    data.iter()
+        .skip(1)
+        .take(data[0] as u32 as usize)
+        .map(|&pid| pid as u32)
+        .collect()
+}
+
+fn name(pid: u32) -> String {
+    let mut buf = [0u16; 1024];
+    let mut n = buf.len() as u32;
+    let ok = unsafe {
+        let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if proc.is_null() {
+            return format!("{pid}:unavailable");
+        }
+        let ok = QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut n);
+        CloseHandle(proc);
+        ok
+    };
+    if ok == 0 {
+        return format!("{pid}:unknown");
+    }
+    let path = String::from_utf16_lossy(&buf[..n as usize]);
+    format!("{pid}:{}", path.rsplit('\\').next().unwrap())
+}
+
+fn delete_error(path: &Path) -> Option<i32> {
+    fs::File::options()
+        .access_mode(0x10000)
+        .open(path)
+        .err()
+        .and_then(|e| e.raw_os_error())
+}
+
+async fn sample(case: &str) {
+    let sandbox = Sandbox::new();
+    let install = Install::new();
+    let path = install.rho();
+    let aside = install.dir.path().join("rho.old.exe");
+    let staged = install.dir.path().join("rho.new.exe");
+    let address = format!("127.0.0.1:{}", free_port());
+    let mut command = tokio::process::Command::from(sandbox.rho_at(&path, "fixed"));
+    command
+        .args(["daemon", "serve", "--http", &address])
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if case == "prestage" {
+        write_newer_rho(&staged);
+    }
+    let start = Instant::now();
+    let mut server = command.spawn().unwrap();
+    let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
+    let listening = format!("rho daemon serve listening on ws://{address}/ws");
+    assert_eq!(next_line(&mut stderr).await, listening);
+    let ready = start.elapsed();
+    let mut trace = vec![];
+    if case == "sample" {
+        let file = fs::File::options().access_mode(0x80).open(&path).unwrap();
+        std::thread::scope(|scope| {
+            let copy = scope.spawn(|| write_newer_rho(&staged));
+            while !copy.is_finished() {
+                let error = delete_error(&path);
+                let ids = holders(&file);
+                if !trace.iter().any(|(_, e, h)| error == *e && ids == *h) {
+                    trace.push((start.elapsed(), error, ids));
+                }
+            }
+        });
+    } else if case != "prestage" {
+        write_newer_rho(&staged);
+    }
+    let _control = match case {
+        "deny" => Some(
+            fs::File::options()
+                .read(true)
+                .share_mode(3)
+                .open(&path)
+                .unwrap(),
+        ),
+        "share" => Some(fs::File::open(&path).unwrap()),
+        _ => None,
+    };
+    let at = start.elapsed();
+    let moved = fs::rename(&path, &aside);
+    let image = if moved.is_ok() { &aside } else { &path };
+    let file = fs::File::options().access_mode(0x80).open(image).unwrap();
+    let after = holders(&file);
+    let access = delete_error(image);
+    let names: Vec<_> = after.into_iter().map(name).collect();
+    eprintln!("WPROBE {case} server={} ready={ready:?} rename@{at:?}={moved:?} after={names:?} delete={access:?}", server.id().unwrap());
+    for (time, error, pids) in trace {
+        let names: Vec<_> = pids.into_iter().map(name).collect();
+        eprintln!("WPROBE at={time:?} delete={error:?} ids={names:?}");
+    }
+    server.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn isolate_image_sharing() {
+    eprintln!("WPROBE test={}", std::process::id());
+    for _ in 0..6 {
+        for case in ["original", "sample", "prestage"] {
+            sample(case).await;
+        }
+    }
+    sample("deny").await;
+    sample("share").await;
+    panic!("Diagnostic only: print file-scoped observations; do not merge");
+}
