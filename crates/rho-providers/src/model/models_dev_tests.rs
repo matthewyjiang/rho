@@ -2219,7 +2219,7 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
         "market": {"models": {
             "gpt-test": {"name":"Resold", "reasoning":false, "cost":{"input":9}},
             "solo": {"reasoning":false},
-            "team/model": {"name":"Nested", "reasoning":false}
+            "openai/gpt-test": {"name":"Nested", "reasoning":false}
         }}
     });
     let mut canonical = json!({
@@ -2235,8 +2235,13 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
         );
         assert_eq!(model_display_name(provider, "gpt-test"), None);
         hydrate_catalog_with_canonical(&api, &canonical);
-        for id in ["gpt-test", "openai/gpt-test"] {
-            let row = current_model_metadata(provider, id).unwrap();
+        for id in [
+            "gpt-test",
+            "openai/gpt-test",
+            "work/gpt-test",
+            "work/openai/gpt-test",
+        ] {
+            let row = current_model_metadata(provider, id).unwrap_or_else(|| panic!("{id}"));
             assert_eq!(
                 row.cost_default.unwrap().input_micros_per_m,
                 Some(1_500_000)
@@ -2254,16 +2259,35 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
             );
             assert_eq!(row.reasoning_capabilities(), ReasoningCapabilities::Unknown);
         }
-        let row = current_model_metadata(provider, "qwen-test").unwrap();
-        assert_eq!(
-            (row.effective_context_window, row.cost_default),
-            (Some(262_144), None)
-        );
-        assert_eq!(
-            model_display_name(provider, "market/team/model").as_deref(),
-            Some("Nested")
-        );
-        for id in ["solo", "team/model", "pinned/gpt-test", "GPT-test"] {
+        for id in ["qwen-test", "home/alibaba/qwen-test"] {
+            let row = current_model_metadata(provider, id).unwrap();
+            assert_eq!(
+                (row.effective_context_window, row.cost_default),
+                (Some(262_144), None)
+            );
+        }
+        for (id, name) in [
+            ("market/gpt-test", "Resold"),
+            ("market/openai/gpt-test", "Nested"),
+        ] {
+            assert_eq!(model_display_name(provider, id).as_deref(), Some(name));
+        }
+        // Discovery ranks aliases by exact hits, not by inferred metadata.
+        assert!(has_catalog_row(provider, "openai/gpt-test"));
+        assert!(!has_catalog_row(provider, "work/gpt-test"));
+        for id in [
+            "solo",
+            "work/solo",
+            "team/model",
+            "GPT-test",
+            "work/market/gpt-test",
+            "work/wrong/gpt-test",
+            "work/home/openai/gpt-test",
+            "/gpt-test",
+            "work//gpt-test",
+            "work/ gpt-test",
+            "work/gpt-test/",
+        ] {
             assert_eq!(cached_model_metadata(provider, id), None, "{id}");
         }
         assert_eq!(hydrate_catalog_from_api(&json!({})), 0);
@@ -2271,6 +2295,7 @@ fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
         canonical["another/gpt-test"] = json!({"name":"Different"});
         hydrate_catalog_with_canonical(&api, &canonical);
         assert_eq!(cached_model_metadata(provider, "gpt-test"), None);
+        assert_eq!(cached_model_metadata(provider, "work/gpt-test"), None);
         assert_eq!(model_display_name(provider, "gpt-test"), None);
         with_provider_models_cache_dir_for_tests(cache.path().to_path_buf(), || {
             provider_models::replace_cached_aliased_provider_models_for_tests(
