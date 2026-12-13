@@ -344,7 +344,8 @@ async fn eviction_wins_before_publication() {
     ));
     assert!(futures_util::poll!(&mut finish).is_pending());
     assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
-    sessions.end_uploads(&session, /*saved*/ false).await;
+    sessions.drain_uploads(&session).await;
+    session.upload_owner().discard(&sessions.rho_home).unwrap();
     drop(deleting);
     assert!(finish.await.is_err());
     assert!(!session.upload_owner().path(&sessions.rho_home).exists());
@@ -556,4 +557,138 @@ async fn incomplete_cleanup_does_not_refund_the_charge() {
     drop(staging);
     crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
     assert!(dir.names().unwrap().is_empty());
+}
+
+fn marker(sessions: &Sessions, session: &LoadedSession) -> std::path::PathBuf {
+    let owner = session.upload_owner().path(&sessions.rho_home);
+    owner.with_file_name(format!(
+        ".retired-{}",
+        owner.file_name().unwrap().to_str().unwrap()
+    ))
+}
+
+// Covers: failed upload retirement must leave the unsaved session deletable.
+// Owner: daemon session deletion.
+#[tokio::test]
+async fn failed_retirement_keeps_the_unsaved_session_for_retry() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let id = session_to_wire(session.id.clone());
+    let files = client
+        .upload_attachments(
+            id.clone(),
+            vec![File(vec![42; CHUNK as usize])],
+            pending(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let path = Path::new(files[0].path.as_str());
+    let marker = marker(&sessions, &session);
+    fs::create_dir(&marker).unwrap();
+    let delete = || {
+        sessions.delete(wire::SessionDeleteParams {
+            session: id.clone(),
+            unless_attached: true,
+            work: wire::DeleteWork::Refuse,
+        })
+    };
+    let first = delete().await.map(|_| ()).map_err(|e| e.error_code());
+    assert_eq!(first, Err(Some(ErrorCode::InternalError)));
+    sessions.sweep(Duration::ZERO).await;
+    sessions.sweep(Duration::ZERO).await;
+    assert!(Arc::ptr_eq(&sessions.loaded()[&session.id], &session));
+    assert!(session.engine.try_lock().unwrap().is_some());
+    assert!(fs::read(path).unwrap() == vec![42; CHUNK as usize]);
+    fs::remove_dir(marker).unwrap();
+    delete().await.unwrap();
+    assert!(!path.exists());
+}
+
+// Covers: a cancelled or attachment-refused discard must not become
+// startup evidence. A failure after eviction still belongs to that delete.
+// Owner: daemon upload retirement.
+#[tokio::test]
+async fn discard_only_takes_effect_at_eviction() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let id = session_to_wire(session.id.clone());
+    let files = client
+        .upload_attachments(id.clone(), vec![File(vec![42])], pending(), |_| {})
+        .await
+        .unwrap();
+    let path = Path::new(files[0].path.as_str());
+    let params = wire::SessionDeleteParams {
+        session: id,
+        unless_attached: true,
+        work: wire::DeleteWork::Refuse,
+    };
+    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
+    crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+    drop(staged);
+    let engine = session.engine.lock().await;
+    let mut deleting = Box::pin(sessions.delete(params.clone()));
+    assert!(futures_util::poll!(&mut deleting).is_pending());
+    let attached = session
+        .feed
+        .attach(super::super::feed::ResumeFrom::default());
+    drop(engine);
+    assert_eq!(
+        deleting.await.unwrap_err().error_code(),
+        Some(ErrorCode::SessionInUse)
+    );
+    drop(attached);
+    crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+    assert_eq!(fs::read(path).unwrap(), [42]);
+
+    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
+    let marker = marker(&sessions, &session);
+    fs::create_dir(&marker).unwrap();
+    assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
+    sessions.record_discards(&session.id, vec![staged]);
+    assert!(sessions.retire_discarded(&session.id).await.is_err());
+    assert_eq!(fs::read(path).unwrap(), [42]);
+    fs::remove_dir(marker).unwrap();
+    sessions.delete(params).await.unwrap();
+    assert!(!path.exists());
+}
+
+// Covers: shutdown must not report a clean drain when an unsaved owner's
+// marker is denied. The saved owner's receipt stays valid either way.
+// Owner: daemon session teardown.
+#[tokio::test]
+async fn stop_reports_unretired_uploads_without_removing_saved_files() {
+    for denied in [false, true] {
+        let home = TempDir::new().unwrap();
+        let workspace = TempDir::new().unwrap();
+        let sessions = host(home.path());
+        let client = connect(&sessions).await;
+        let unsaved = load(&sessions, &workspace, Load::Unsaved).await;
+        let saved = load(&sessions, &workspace, Load::Saved).await;
+        let mut paths = Vec::new();
+        for session in [&saved, &unsaved] {
+            let files = client
+                .upload_attachments(
+                    session_to_wire(session.id.clone()),
+                    vec![File(vec![42])],
+                    pending(),
+                    |_| {},
+                )
+                .await
+                .unwrap();
+            paths.push(Path::new(files[0].path.as_str()).to_owned());
+        }
+        if denied {
+            fs::create_dir(marker(&sessions, &unsaved)).unwrap();
+        }
+        assert_eq!(sessions.stop(tokio::time::Instant::now()).await, !denied);
+        assert_eq!(fs::read(&paths[0]).unwrap(), [42]);
+        assert_eq!(paths[1].exists(), denied);
+    }
 }

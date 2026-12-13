@@ -1,5 +1,6 @@
 //! A connection owns at most one sequential writer. The reader can cancel
 //! it without taking its disk lock. Only the drainer removes its registration.
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use futures_util::FutureExt;
@@ -9,11 +10,14 @@ use rho_protocol::{
     UploadFinishResponse, UploadId, UploadLimit, UploadService, UploadWriteParams,
     UploadWriteResponse,
 };
-use rho_sdk::CancellationToken;
+use rho_sdk::{CancellationToken, SessionId};
 use uuid::Uuid;
 
 use super::{reopen::parse_session, LoadedSession, Sessions};
-use crate::session::{uploads::Owner, SessionPersistence};
+use crate::session::{
+    uploads::{Owner, Retirement},
+    SessionPersistence,
+};
 
 #[cfg(test)]
 #[path = "uploads_tests.rs"]
@@ -25,10 +29,15 @@ use writer::{Reservations, Writer, CHUNK};
 #[derive(Default)]
 pub(in crate::app::daemon_host) struct Service(Weak<Sessions>);
 
+type Discards = Arc<Mutex<Vec<Retirement>>>;
+
 pub(super) struct Batches {
     operations: Arc<tokio::sync::Semaphore>,
     active: Mutex<Vec<Arc<Batch>>>,
     storage: Reservations,
+    // Evicted unsaved owners until their marker is durable, keyed by the
+    // delete target (which may own several unsaved forks).
+    discarded: Mutex<HashMap<SessionId, Discards>>,
 }
 
 impl Default for Batches {
@@ -36,6 +45,7 @@ impl Default for Batches {
         Self {
             operations: Arc::new(tokio::sync::Semaphore::new(writer::WRITERS as usize)),
             storage: Reservations::default(),
+            discarded: Mutex::default(),
             active: Mutex::default(),
         }
     }
@@ -90,7 +100,7 @@ impl Service {
 }
 
 impl LoadedSession {
-    fn upload_owner(&self) -> Owner {
+    pub(super) fn upload_owner(&self) -> Owner {
         Owner::new(&self.workspace, self.id.as_str())
     }
 
@@ -114,7 +124,7 @@ impl Sessions {
             .ok_or_else(invalid)
     }
 
-    pub(super) async fn end_uploads(&self, session: &LoadedSession, saved: bool) {
+    pub(super) async fn drain_uploads(&self, session: &LoadedSession) {
         let draining: Vec<_> = self
             .uploads
             .active
@@ -130,17 +140,73 @@ impl Sessions {
         for done in draining {
             done.cancelled().await;
         }
-        if !saved && session.persistence == SessionPersistence::Saved {
-            let home = self.rho_home.clone();
-            let owner = session.upload_owner();
-            if !matches!(
-                tokio::task::spawn_blocking(move || owner.discard(&home)).await,
-                Ok(Ok(()))
-            ) {
-                tracing::warn!("could not remove discarded session uploads");
-            }
+    }
+
+    pub(super) async fn stage_discard(
+        &self,
+        session: &LoadedSession,
+    ) -> Result<Option<Retirement>, RpcError> {
+        if session.persistence != SessionPersistence::Saved {
+            return Ok(None);
+        }
+        let home = self.rho_home.clone();
+        let owner = session.upload_owner();
+        tokio::task::spawn_blocking(move || owner.stage_discard(&home))
+            .await
+            .map_err(|_| retirement_error())?
+            .map_err(|_| retirement_error())
+    }
+
+    /// Only call after eviction, before releasing the reopen lock. A late
+    /// rename failure still has an owner for another delete or daemon stop.
+    pub(super) fn record_discards(&self, target: &SessionId, staged: Vec<Retirement>) {
+        if !staged.is_empty() {
+            self.uploads
+                .discarded
+                .lock()
+                .unwrap()
+                .insert(target.clone(), Arc::new(Mutex::new(staged)));
         }
     }
+
+    pub(super) async fn retire_discarded(&self, target: &SessionId) -> Result<bool, RpcError> {
+        let Some(pending) = self.uploads.discarded.lock().unwrap().get(target).cloned() else {
+            return Ok(false);
+        };
+        tokio::task::spawn_blocking(move || {
+            let mut pending = pending.lock().unwrap();
+            while let Some(retirement) = pending.last_mut() {
+                retirement.discard()?;
+                pending.pop();
+            }
+            Ok::<_, std::io::Error>(())
+        })
+        .await
+        .map_err(|_| retirement_error())?
+        .map_err(|_| retirement_error())?;
+        self.uploads.discarded.lock().unwrap().remove(target);
+        Ok(true)
+    }
+
+    pub(super) async fn finish_discards(&self) -> bool {
+        let ids: Vec<_> = self
+            .uploads
+            .discarded
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        let mut retired = true;
+        for id in ids {
+            retired &= self.retire_discarded(&id).await.is_ok();
+        }
+        retired
+    }
+}
+
+fn retirement_error() -> RpcError {
+    RpcError::new(ErrorCode::InternalError, "could not retire session uploads")
 }
 
 impl Batch {

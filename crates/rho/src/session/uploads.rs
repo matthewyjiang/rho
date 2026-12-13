@@ -48,7 +48,23 @@ impl Owner {
         Ok(())
     }
 
+    pub(crate) fn stage_discard(&self, home: &Path) -> io::Result<Option<Retirement>> {
+        self.stage(home, &Evidence::Discarded)
+    }
+
     fn prepare(&self, home: &Path, evidence: &Evidence) -> io::Result<Option<Retirement>> {
+        let mut staged = self.stage(home, evidence)?;
+        if let Some(retirement) = &mut staged {
+            retirement.publish()?;
+        }
+        Ok(staged)
+    }
+
+    fn stage(&self, home: &Path, evidence: &Evidence) -> io::Result<Option<Retirement>> {
+        if matches!(std::fs::symlink_metadata(home.join(ROOT)), Err(error) if error.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(None);
+        }
         // Locate an existing owner without following links or requiring
         // private permissions on an unrelated, pre-existing uploads folder.
         match Dir::home(&self.path(home)) {
@@ -60,41 +76,32 @@ impl Owner {
         let marker = format!(".retired-{}", self.0);
         // Under the same session lease, a new delete supersedes an interrupted one.
         match root.file_size(&marker) {
-            Ok(_) => root.unlink(&marker)?,
+            Ok(_) if matches!(evidence, Evidence::Deleting { .. }) => root.unlink(&marker)?,
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
         }
         let temp = format!(".retiring-{}", Uuid::new_v4());
         let file = root.file(&temp)?;
-        let write = || -> io::Result<()> {
-            serde_json::to_writer(&file, evidence)?;
-            file.sync_all()?;
-            drop(file);
-            root.publish_file(&temp, &marker)
-        };
-        if let Err(error) = write() {
-            let _ = root.unlink(&temp);
-            return Err(error);
-        }
-        if let Err(error) = root.sync() {
-            // Only a saved session still has a transcript to retry against.
-            if matches!(evidence, Evidence::Deleting { .. }) {
-                let _ = root.unlink(&marker);
-            }
-            return Err(error);
-        }
         let deletion = match evidence {
             Evidence::Deleting {
                 cwd, transcript, ..
             } => Some(Deletion::new(home, cwd, transcript)),
             Evidence::Discarded => None,
         };
-        Ok(Some(Retirement {
+        let staged = Retirement {
             deletion,
             root,
             key: self.0.clone(),
             marker,
-        }))
+            temp: Some(temp),
+        };
+        let result = serde_json::to_writer(&file, evidence)
+            .map_err(io::Error::from)
+            .and_then(|()| file.sync_all());
+        drop(file);
+        result?;
+        Ok(Some(staged))
     }
 }
 
@@ -174,20 +181,52 @@ impl Deletion {
     }
 }
 
-pub(super) struct Retirement {
+pub(crate) struct Retirement {
+    // Startup ignores this file until eviction authorizes publication.
+    temp: Option<String>,
     deletion: Option<Deletion>,
     root: Dir,
     key: String,
     marker: String,
 }
 
+impl Drop for Retirement {
+    fn drop(&mut self) {
+        if let Some(temp) = &self.temp {
+            let _ = self.root.unlink(temp);
+        }
+    }
+}
+
 impl Retirement {
+    fn publish(&mut self) -> io::Result<()> {
+        if let Some(temp) = &self.temp {
+            self.root.publish_file(temp, &self.marker)?;
+            self.temp = None;
+        }
+        if let Err(error) = self.root.sync() {
+            if self.deletion.is_some() {
+                let _ = self.root.unlink(&self.marker);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn discard(&mut self) -> io::Result<()> {
+        self.publish()?;
+        if retire(&self.root, &self.key, &self.marker).is_err() {
+            tracing::warn!("marked session uploads await cleanup at startup");
+        }
+        Ok(())
+    }
+
     pub(super) fn cancel(self) -> io::Result<()> {
         self.root.unlink(&self.marker)
     }
 
     pub(super) fn commit(self) -> io::Result<()> {
-        if let Some(deletion) = self.deletion {
+        if let Some(deletion) = &self.deletion {
             deletion.sync()?;
         }
         retire(&self.root, &self.key, &self.marker)

@@ -62,19 +62,34 @@ impl Sessions {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
-                self.end_uploads(session, engine.is_saved()).await;
+                self.drain_uploads(session).await;
+                let retired = if engine.is_saved()
+                    || session.persistence != crate::session::SessionPersistence::Saved
+                {
+                    true
+                } else {
+                    let home = self.rho_home.clone();
+                    let owner = session.upload_owner();
+                    matches!(
+                        tokio::task::spawn_blocking(move || owner.discard(&home)).await,
+                        Ok(Ok(()))
+                    )
+                };
                 engine.shutdown().await;
+                return retired;
             }
+            true
         });
-        let drained = tokio::time::timeout_at(
-            stop_requested + DRAIN_TIMEOUT,
-            futures_util::future::join(
+        let drained = tokio::time::timeout_at(stop_requested + DRAIN_TIMEOUT, async {
+            let (retired, _unloading) = futures_util::future::join(
                 futures_util::future::join_all(teardowns),
                 // The unload decides under the lock `begin_stop` took, so a
                 // session it took from `loaded` is torn down under this.
                 self.unloading.write(),
-            ),
-        )
+            )
+            .await;
+            self.finish_discards().await && retired.into_iter().all(|ok| ok)
+        })
         .await;
         if drained.is_err() {
             tracing::warn!(
@@ -82,12 +97,15 @@ impl Sessions {
                 "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
             );
         }
+        if matches!(drained, Ok(false)) {
+            tracing::warn!("could not retire discarded session uploads at shutdown");
+        }
         // After the sessions, which close their contexts as they tear down.
         if let Some(browsers) = &self.browsers {
             browsers.close().await;
         }
         self.jobs.close();
-        drained.is_ok()
+        matches!(drained, Ok(true))
     }
 
     /// `Ok` until the daemon starts stopping, then the refusal every new

@@ -277,7 +277,10 @@ impl Sessions {
                 None => error,
             })?);
         }
-        let unloaded = self.unload_to_delete(taken, params.unless_attached).await?;
+        let retried = self.retire_discarded(&id).await?;
+        let unloaded = self
+            .unload_to_delete(&id, taken, params.unless_attached)
+            .await?;
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {
@@ -299,7 +302,7 @@ impl Sessions {
             ExactDelete::Deleted(outcome) => outcome.deleted_child_session_count,
             // A session loaded before it saved anything has no files: it is
             // gone once unloaded.
-            ExactDelete::NothingSaved if loaded.is_some() => 0,
+            ExactDelete::NothingSaved if loaded.is_some() || retried => 0,
             ExactDelete::NothingSaved => return Err(not_found(&id)),
         };
         // A T3 wake watcher's recorded wait, the pull requests a session
@@ -442,9 +445,22 @@ impl Sessions {
     /// to one meanwhile and `unless_attached`, or the daemon began to stop.
     async fn unload_to_delete(
         &self,
+        target: &SessionId,
         mut taken: Vec<HeldToDelete>,
         unless_attached: bool,
     ) -> Result<Vec<Arc<LoadedSession>>, RpcError> {
+        let mut staged = Vec::new();
+        for held in &taken {
+            if held
+                .runtime
+                .as_ref()
+                .is_some_and(|engine| !engine.is_saved())
+            {
+                if let Some(retirement) = self.stage_discard(&held.session).await? {
+                    staged.push(retirement);
+                }
+            }
+        }
         {
             // Again, under the locks that evict: a client that attached
             // while the checks waited is not detached by the delete, and one
@@ -468,13 +484,20 @@ impl Sessions {
                 return Err(stopping());
             }
         }
+        self.record_discards(target, staged);
         let mut sessions = Vec::with_capacity(taken.len());
         for held in &mut taken {
             let (session, runtime, hold) = held.unloaded();
-            self.end_uploads(&session, runtime.is_saved()).await;
+            self.drain_uploads(&session).await;
             runtime.shutdown().await;
             drop(hold);
             sessions.push(session);
+        }
+        if let Err(error) = self.retire_discarded(target).await {
+            for session in sessions {
+                session.feed.close(DetachReason::Lagged);
+            }
+            return Err(error);
         }
         Ok(sessions)
     }
