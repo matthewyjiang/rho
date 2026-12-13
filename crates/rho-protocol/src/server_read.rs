@@ -182,7 +182,10 @@ where
                         while calls.try_join_next().is_some() {}
                         continue;
                     }
-                    Ok(Route::Upload(..)) if !matches!(id, crate::RequestId::Number(_)) => {
+                    Ok(Route::Upload(call, params, caller))
+                        if !matches!(id, crate::RequestId::Number(_)) =>
+                    {
+                        call.abort_rejected(params, caller, service.host().uploads());
                         let error = RpcError::new(
                             ErrorCode::InvalidRequest,
                             "uploads require numeric request ids",
