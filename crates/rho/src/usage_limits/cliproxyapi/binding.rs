@@ -226,7 +226,13 @@ impl Snapshot {
         store
             .set_secret(&active.account(), &saved)
             .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-        ensure!(Self::current()? == *self, Changed);
+        // A manual profile edit need not respect the config lock. Report a
+        // clean conflict only after removing the uncommitted credential.
+        if Self::current().as_ref().ok() != Some(self) {
+            ensure!(Activation::read(&file)? == self.active, STORE_ERROR);
+            cleanup(&file, self.active).map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
+            anyhow::bail!(Changed);
+        }
         write_atomically(&file, &marker)?;
         Ok(cleanup(&file, Some(active)).is_err())
     }

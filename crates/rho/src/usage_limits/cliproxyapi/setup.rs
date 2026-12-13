@@ -100,16 +100,24 @@ impl Setup {
 impl Validated {
     pub(crate) async fn enable(self) -> Result<MonitorEnableResponse, RpcError> {
         self.snapshot.check().await?;
-        tokio::task::spawn_blocking(move || self.snapshot.install(self.connection))
-            .await.map_err(|_| RpcError::new(ErrorCode::InternalError,"could not confirm monitor setup; check settings before retrying"))?
-            .map(MonitorEnableResponse::new)
-            .map_err(|error| {
-                if error.downcast_ref::<std::io::Error>().is_some_and(|err| err.kind() == std::io::ErrorKind::WouldBlock) || error.is::<binding::Changed>() {
-                    stale()
-                } else {
-                    RpcError::new(ErrorCode::CredentialStoreUnavailable,"could not confirm monitor setup; check settings and credential store before retrying")
-                }
-            })
+        let installed = tokio::task::spawn_blocking(move || self.snapshot.install(self.connection))
+            .await
+            .map_err(|_| {
+                RpcError::new(
+                    ErrorCode::InternalError,
+                    "could not confirm monitor setup; check settings before retrying",
+                )
+            })?;
+        installed.map(MonitorEnableResponse::new).map_err(|error| {
+            let busy = error.downcast_ref::<std::io::Error>()
+                .is_some_and(|err| err.kind() == std::io::ErrorKind::WouldBlock);
+            if busy || error.is::<binding::Changed>() {
+                stale()
+            } else {
+                RpcError::new(ErrorCode::CredentialStoreUnavailable,
+                    "could not confirm monitor setup; credential cleanup may be pending; check settings and storage before retrying")
+            }
+        })
     }
 }
 
