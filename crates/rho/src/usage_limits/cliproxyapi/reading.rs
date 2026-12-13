@@ -32,40 +32,41 @@ impl Account {
         format!("{provider} {}", self.number)
     }
 
-    fn failure(&self, problem: &Problem, audience: Audience) -> LimitsWindow {
-        notice(self.label(audience), problem.note(audience))
+    fn account_notice(&self, audience: Audience) -> Option<LimitsWindow> {
+        let note = match &self.report {
+            Ok(report) if report.windows.is_empty() => "no windows reported".into(),
+            Ok(_) => return None,
+            Err(problem) => problem.note(audience),
+        };
+        Some(notice(self.label(audience), note))
     }
 
     pub fn bytes(&self) -> Result<usize, Problem> {
-        let windows = match &self.report {
-            Ok(report) => serde_json::to_vec(
-                &report
-                    .windows
-                    .iter()
-                    .map(|meter| &meter.window)
-                    .collect::<Vec<_>>(),
-            ),
-            Err(problem) => serde_json::to_vec(&[self.failure(problem, Audience::Device)]),
+        let windows = if let Some(notice) = self.account_notice(Audience::Device) {
+            serde_json::to_vec(&[notice])
+        } else {
+            let meters = self.report.iter().flat_map(|report| &report.windows);
+            serde_json::to_vec(&meters.map(|meter| &meter.window).collect::<Vec<_>>())
         };
         windows.map(|v| v.len()).map_err(|_| Problem::Unavailable)
     }
 
     fn append(self, sample: &mut LimitsSample, audience: Audience) {
+        if let Some(notice) = self.account_notice(audience) {
+            sample.partial |= self.report.is_err();
+            sample.windows.push(notice);
+            return;
+        }
         let account = self.label(audience);
-        let report = match self.report {
-            Ok(report) => report,
-            Err(ref problem) => {
-                sample.partial = true;
-                sample.windows.push(self.failure(problem, audience));
-                return;
-            }
-        };
+        let Ok(report) = self.report else { return };
         sample.partial |= report.partial;
+        let mut seen = std::collections::HashSet::new();
         for (index, meter) in report.windows.into_iter().enumerate() {
             let mut window = meter.window;
             if audience == Audience::Local {
                 window.label = match meter.kind {
-                    Some(kind) => format!("{account} / {kind}"),
+                    Some(kind) if seen.insert(kind) => format!("{account} / {kind}"),
+                    Some(kind) => format!("{account} / {kind} ({})", index + 1),
                     None => format!("{account} / Window {}", index + 1),
                 };
             }
@@ -97,7 +98,7 @@ impl Reading {
                 for (count, reason) in [
                     (self.skipped.unsupported, "no usable quota plugin"),
                     (self.skipped.ambiguous, "ambiguous index"),
-                    (self.skipped.invalid, "invalid index"),
+                    (self.skipped.invalid, "invalid index or eligibility"),
                 ] {
                     if count != 0 {
                         sample.windows.push(notice(

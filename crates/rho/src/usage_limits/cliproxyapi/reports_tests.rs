@@ -10,21 +10,27 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
         Audience, Problem,
     };
     use rho_protocol::{LimitsSection, LimitsSectionId};
-    let Ok(report)=report(1,br#"{"groups":[
+    let body=br#"{"groups":[
         {"displayName":"API allowance","buckets":[{"remainingFraction":0.99}]},
+        {"displayName":"API allowance","buckets":[{"window":"5h"},{"window":"week"},{"window":"week"}]},
         {"displayName":"private","buckets":[{"description":"Vibe Code allowance","remainingFraction":1},{"window":"weekly private","remainingFraction":1}]}
-    ]}"#) else {panic!("expected quota")};
+    ]}"#;
     let mut reading = Reading::new();
     reading.skipped.unsupported = 4;
     reading.accounts.push(Account {
         number: 1,
         provider: Some("Mistral"),
-        report: Ok(report),
+        report: report(1, body),
     });
     reading.accounts.push(Account {
         number: 2,
         provider: Some("Claude"),
         report: Err(Problem::Plugin),
+    });
+    reading.accounts.push(Account {
+        number: 3,
+        provider: Some("Claude"),
+        report: report(3, b"{}"),
     });
     let project = |audience| {
         let mut row = LimitsSection::new(LimitsSectionId::new("test".into()), "test".into());
@@ -40,9 +46,13 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
         [
             "Monitor",
             "Mistral 1 / API allowance",
+            "Mistral 1 / 5-hour",
+            "Mistral 1 / Weekly",
+            "Mistral 1 / Weekly (4)",
             "Mistral 1 / Vibe Code allowance",
-            "Mistral 1 / Window 3",
-            "Claude 2"
+            "Mistral 1 / Window 6",
+            "Claude 2",
+            "Claude 3"
         ]
     );
     assert!(local[0].note.as_deref().unwrap().starts_with("4 skipped"));
@@ -54,14 +64,19 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
             "Account 1 / Window 1",
             "Account 1 / Window 2",
             "Account 1 / Window 3",
-            "Account 2"
+            "Account 1 / Window 4",
+            "Account 1 / Window 5",
+            "Account 1 / Window 6",
+            "Account 2",
+            "Account 3"
         ]
     );
     assert_eq!(
         device[0].note.as_deref(),
         Some("unsupported or ambiguous accounts")
     );
-    assert_eq!(device[4].note.as_deref(), Some("unavailable"));
+    assert_eq!(device[7].note.as_deref(), Some("unavailable"));
+    assert_eq!(device[8].note.as_deref(), Some("no windows reported"));
 }
 
 // Covers: the proxy resolves the first matching index, even a disabled duplicate.
@@ -71,7 +86,7 @@ fn discover_only_unambiguous_plugin_accounts() {
     let inventory = br#"{"files":[
         {"auth_index":"a","disabled":false,"supports_quota":true,"quota_plugin_id":"ok"},
         {"auth_index":"a","disabled":true},
-        {"auth_index":"bad","disabled":"false","quota_plugin_id":"ok"},
+        {"auth_index":"bad","disabled":"false","quota_plugin_id":"ok","supports_quota":true},
         {"auth_index":"b","disabled":false,"supports_quota":true,"quota_probe":{}},
         {"auth_index":"c","disabled":false,"supports_quota":true,"quota_plugin_id":"../bad"},
         {"auth_index":"d","disabled":false,"supports_quota":true,"quota_plugin_id":"ok","requires_sign_in":true},
@@ -90,8 +105,12 @@ fn discover_only_unambiguous_plugin_accounts() {
         panic!("expected discovery")
     };
     assert_eq!(
-        (accounts.skipped.ambiguous, accounts.skipped.unsupported),
-        (1, 3)
+        (
+            accounts.skipped.ambiguous,
+            accounts.skipped.unsupported,
+            accounts.skipped.invalid
+        ),
+        (1, 2, 1)
     );
     assert_eq!(
         accounts
@@ -142,5 +161,5 @@ fn keep_unknown_separate_from_zero_and_summary() {
     let Ok(summary) = report(1, br#"{"summary":[{"key":"bill","value":100}]}"#) else {
         panic!("expected empty report")
     };
-    assert!(!summary.partial && summary.windows[0].window.remaining_percent.is_none());
+    assert!(!summary.partial && summary.windows.is_empty());
 }

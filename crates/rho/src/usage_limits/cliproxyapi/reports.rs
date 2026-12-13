@@ -26,6 +26,7 @@ struct Entry {
 
 enum Eligibility {
     Disabled,
+    Invalid,
     Unsupported,
     Plugin {
         id: String,
@@ -109,13 +110,14 @@ impl From<Value> for Entry {
             || entry["requires_sign_in"] == true
         {
             Eligibility::Disabled
-        } else if entry["disabled"] == false
-            && entry["supports_quota"] == true
-            && entry
+        } else if entry["disabled"] != false
+            || entry
                 .get("requires_sign_in")
-                .is_none_or(|value| value == false)
-            && entry.get("status").is_none_or(Value::is_string)
+                .is_some_and(|value| value != false)
+            || entry.get("status").is_some_and(|value| !value.is_string())
         {
+            Eligibility::Invalid
+        } else if entry["supports_quota"] == true {
             match entry["quota_plugin_id"]
                 .as_str()
                 .filter(|plugin| safe_segment(plugin))
@@ -213,7 +215,7 @@ impl Files {
                     provider,
                 })
             }
-            Eligibility::Plugin { .. } => {
+            Eligibility::Plugin { .. } | Eligibility::Invalid => {
                 self.skipped.invalid += 1;
                 None
             }
@@ -291,9 +293,9 @@ pub(super) struct Meter {
 
 fn kind(group: &Value, bucket: &Value) -> Option<&'static str> {
     [
+        &bucket["window"],
         &bucket["description"],
         &group["displayName"],
-        &bucket["window"],
     ]
     .into_iter()
     .filter_map(Value::as_str)
@@ -359,21 +361,16 @@ pub(super) fn report(number: usize, bytes: &[u8]) -> Result<Report, Problem> {
     {
         return Err(Problem::Unavailable);
     }
-    if sample.windows.is_empty() {
-        if sample.partial
+    if sample.windows.is_empty()
+        && (sample.partial
             || object.get("summary").is_some_and(|v| !v.is_array())
             || object.get("subscription").is_some_and(|v| !v.is_object())
             || object
                 .get("serverTimeOffsetMs")
                 .is_some_and(|v| !v.is_i64())
-            || object.contains_key("error")
-        {
-            return Err(Problem::Unavailable);
-        }
-        sample.windows.push(Meter {
-            window: notice(format!("Account {number}"), "no windows reported".into()),
-            kind: None,
-        });
+            || object.contains_key("error"))
+    {
+        return Err(Problem::Unavailable);
     }
     Ok(sample)
 }
