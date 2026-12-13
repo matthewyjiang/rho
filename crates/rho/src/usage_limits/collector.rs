@@ -78,6 +78,17 @@ impl UsageProviderKind {
 }
 
 impl Limits {
+    pub(crate) async fn read_device(
+        &self,
+        refresh: Option<LimitsSectionId>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        let section = self
+            .monitor
+            .read(super::cliproxyapi::Audience::Device, refresh)
+            .await?;
+        Ok(LimitsReadResponse::new(section.into_iter().collect()))
+    }
+
     pub(crate) async fn read(
         &self,
         refresh: Option<LimitsSectionId>,
@@ -153,7 +164,11 @@ impl Limits {
                 return Ok(LimitsReadResponse::new(sections));
             }
         }
-        sections.extend(self.monitor.read(refresh).await?);
+        sections.extend(
+            self.monitor
+                .read(super::cliproxyapi::Audience::Local, refresh)
+                .await?,
+        );
         Ok(LimitsReadResponse::new(sections))
     }
 

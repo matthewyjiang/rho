@@ -60,7 +60,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             );
             match command {
                 ProxyMonitorCommand::Setup => {
-                    eprintln!("This daemon's /limits will query all current and future eligible accounts.\nOnly continue if you trust the v8 management service and its quota plugins.\nThis monitor stays on that service even if you change inference providers.");
+                    eprintln!("This daemon's /limits will query all current and future eligible accounts.\nOnly continue if you trust the v8 management service and its quota plugins.\nIf a CLIProxyAPI inference profile is configured, use its management service: paired frontends that can use its models can read and refresh this quota. Without a profile, monitoring stays local.\nThis monitor stays on that service even if you change inference providers.");
                     let root = super::secret_input::read("management URL ending in /v8/management")
                         .await?;
                     let setup = cliproxyapi::Setup::prepare(&root)?;

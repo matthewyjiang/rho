@@ -18,7 +18,7 @@ use crate::{
     login_relay::LoginStream,
     server_codec::{encode_result, unsupported},
     server_outbox::Responder,
-    RpcError,
+    ErrorCode, RpcError,
 };
 
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
@@ -106,7 +106,7 @@ pub trait SettingsService: Send + Sync {
         None
     }
 
-    /// Handles `rho/limits/read`. The second argument comes from this connection's
+    /// Handles local `rho/limits/read`. The second argument comes from this connection's
     /// most recent model list, never from the limits request.
     fn read_limits(
         &self,
@@ -114,6 +114,18 @@ pub trait SettingsService: Send + Sync {
         _models: Option<ClientEnvironment>,
     ) -> impl Future<Output = Result<LimitsReadResponse, RpcError>> + Send {
         unsupported(LIMITS_READ)
+    }
+
+    /// Handles a paired frontend's stored limits separately. Only serve the
+    /// monitor for models the device may use, never local credential or CLI sources.
+    fn read_device_limits(
+        &self,
+        _refresh: Option<LimitsSectionId>,
+    ) -> impl Future<Output = Result<LimitsReadResponse, RpcError>> + Send {
+        std::future::ready(Err(RpcError::new(
+            ErrorCode::LocalOnly,
+            "limits are local only",
+        )))
     }
 
     /// Handles `rho/model/refresh`: fetch the provider model lists and the

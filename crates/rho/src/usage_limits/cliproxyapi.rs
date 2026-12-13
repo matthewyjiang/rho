@@ -33,6 +33,12 @@ const LANES: usize = 4;
 const QUOTA_BYTES: usize = 64 * 1024;
 const WINDOW_BYTES: usize = 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Audience {
+    Local,
+    Device,
+}
+
 #[derive(Default)]
 pub(crate) struct Monitor {
     slot: Slot,
@@ -77,13 +83,21 @@ impl Problem {
 impl Monitor {
     pub(super) async fn read(
         &self,
+        audience: Audience,
         refresh: Option<LimitsSectionId>,
     ) -> Result<Option<LimitsSection>, RpcError> {
         let unknown = || RpcError::new(ErrorCode::InvalidParams, "unknown limits section");
         let deadline = Instant::now() + DEADLINE;
-        let current = self.activation(deadline).await;
+        let current = self.activation(audience, deadline).await;
         let active = match current {
             Ok(Some(active)) => active,
+            _ if audience == Audience::Device => {
+                return if refresh.is_some() {
+                    Err(unknown())
+                } else {
+                    Ok(None)
+                };
+            }
             Ok(None) if refresh.is_none() => return Ok(None),
             Err(_) if refresh.is_some() => {
                 return Err(RpcError::new(
@@ -114,11 +128,12 @@ impl Monitor {
             .slot
             .refresh(
                 active.binding(),
-                self.refresh(active, row.clone(), deadline),
+                self.refresh(audience, active, row.clone(), deadline),
             )
             .await;
-        match self.activation(deadline).await {
+        match self.activation(audience, deadline).await {
             Ok(current) if current != Some(active) => Ok(None),
+            Err(_) if audience == Audience::Device => Ok(None),
             Ok(_) if result.is_ok() => Ok(result.ok().flatten()),
             Err(Problem::TimedOut) => {
                 let mut sample = LimitsSample::new(
@@ -139,6 +154,7 @@ impl Monitor {
 
     async fn refresh(
         &self,
+        audience: Audience,
         active: Activation,
         mut row: LimitsSection,
         deadline: Instant,
@@ -153,7 +169,7 @@ impl Monitor {
             return Some(row);
         }
         let mut sample = LimitsSample::new(LimitsOrigin::Live, now_unix(), Vec::new());
-        let pass = self.collect(active, &mut sample, deadline);
+        let pass = self.collect(audience, active, &mut sample, deadline);
         if let Err(problem) = timeout_at(deadline, pass)
             .await
             .unwrap_or(Err(Problem::TimedOut))
@@ -178,12 +194,16 @@ impl Monitor {
         row.sample = Some(sample);
         Some(row)
     }
-    async fn activation(&self, deadline: Instant) -> Result<Option<Activation>, Problem> {
+    async fn activation(
+        &self,
+        audience: Audience,
+        deadline: Instant,
+    ) -> Result<Option<Activation>, Problem> {
         timeout_at(deadline, async {
             let permit = self.marker.clone().lock_owned().await;
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                Activation::current()
+                Activation::current(audience)
             })
             .await
             .map_err(|_| Problem::Unavailable)?
@@ -214,6 +234,7 @@ impl Monitor {
 
     async fn collect(
         &self,
+        audience: Audience,
         active: Activation,
         sample: &mut LimitsSample,
         deadline: Instant,
@@ -226,7 +247,7 @@ impl Monitor {
             .no_proxy()
             .build()
             .map_err(|_| Problem::Unavailable)?;
-        if self.activation(deadline).await? != Some(active) {
+        if self.activation(audience, deadline).await? != Some(active) {
             return Err(Problem::Unavailable);
         }
         let list = client.get(format!("{}/credentials", connection.root));
@@ -241,7 +262,7 @@ impl Monitor {
         }
         let mut bytes = 0;
         for batch in accounts.targets.chunks(LANES) {
-            if self.activation(deadline).await? != Some(active) {
+            if self.activation(audience, deadline).await? != Some(active) {
                 return Err(Problem::Unavailable);
             }
             if Instant::now() >= deadline {

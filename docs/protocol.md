@@ -1109,7 +1109,11 @@ The daemon keeps the provider model lists every client picks models from, and fe
 
 ### Provider limits
 
-`rho/limits/read` reads remaining quota, not token totals or spend. It requires `answer` on the daemon's own socket, even for a snapshot. Bridge devices and linked machines cannot call it. A daemon without this method returns `MethodNotFound`.
+`rho/limits/read` reads remaining quota, not token totals or spend. It requires `answer`, even for a snapshot. Agents and linked machines cannot call it. Older daemons can return `LocalOnly` to a paired device or `MethodNotFound` if they have no limits method.
+
+**Paired frontends:** Send `{"scope":"stored"}`. The daemon returns at most the anonymous [CLIProxyAPI monitor](providers/openai-compatible.md) associated at setup with its current inference profile. The device must be allowed to list models and start and prompt sessions, and the daemon must have a selectable model for that profile. No prior call or separate login is needed. On explicit user action send `{"scope":"stored","refresh":"<returned id>"}`. No other section, client environment or `models` scope is available. This path never runs a provider CLI. The daemon rechecks the association and model availability before returning a refresh. Revocation uses the same bridge cutoff as model requests; already forwarded calls can finish during close.
+
+**Local socket:**
 
 Send `{"scope":"stored"}` for the machine's saved credentials, or `{"scope":"models"}` for the credential overrides and store choice of this connection's last `rho/model/list` request. Send that request first on the same connection for `models`; a missing context is `InvalidParams`, not a fallback to another account. Neither scope takes secrets, commands, paths or an environment.
 

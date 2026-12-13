@@ -815,8 +815,8 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
         ),
         (
-            "even a paired frontend cannot read quota",
-            vec![device_hello(1, "phone"), request_line(2, LIMITS_READ)],
+            "a service without device limits never serves local quota to a paired frontend",
+            vec![device_hello(1, "phone"), request_with_params(2, LIMITS_READ, serde_json::json!({"scope":"stored"}))],
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
         ),
         (

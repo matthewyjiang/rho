@@ -50,6 +50,13 @@ impl SettingsService for DaemonHost {
         limits::read(&self.limits, params, models).await
     }
 
+    async fn read_device_limits(
+        &self,
+        refresh: Option<rho_protocol::LimitsSectionId>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        self.limits.read_device(refresh).await
+    }
+
     async fn list_models(&self, params: ModelListParams) -> Result<ModelWatch, RpcError> {
         models::watch(params, &self.sessions).await
     }

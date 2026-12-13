@@ -696,6 +696,15 @@ impl ServiceCall {
             Self::ListRuntimes(params) => {
                 encode_result::<RuntimeList>(&service.list_runtimes(params).await?)
             }
+            Self::ReadLimits(params, _) if caller.bridge_device().is_some() => {
+                if params.scope != LimitsScope::Stored {
+                    return Err(RpcError::new(
+                        ErrorCode::LocalOnly,
+                        "only stored limits are available to devices",
+                    ));
+                }
+                encode_result::<LimitsRead>(&service.read_device_limits(params.refresh).await?)
+            }
             Self::ReadLimits(params, models) => {
                 encode_result::<LimitsRead>(&service.read_limits(params, models).await?)
             }
