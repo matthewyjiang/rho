@@ -87,6 +87,7 @@ pub(super) struct Machine {
     devices: Devices,
     /// Answers `rho/mesh/*`.
     mesh: Mesh,
+    uploads: super::sessions::uploads::Service,
 }
 
 impl Machine {
@@ -215,6 +216,7 @@ impl Machine {
             devices: Devices::new(std::sync::Arc::default()),
             // None; the daemon's machine hands over its identity.
             mesh: Mesh::default(),
+            uploads: super::sessions::uploads::Service::default(),
         }
     }
 
@@ -294,6 +296,10 @@ impl Machine {
 }
 
 impl HostService for Machine {
+    fn uploads(&self) -> &impl rho_protocol::UploadService {
+        &self.uploads
+    }
+
     fn restart_asked(&self, caller: &Caller) {
         log_call(caller, DAEMON_RESTART, []);
     }

@@ -62,6 +62,7 @@ impl Sessions {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
+                self.end_uploads(session, engine.is_saved()).await;
                 engine.shutdown().await;
             }
         });

@@ -63,7 +63,12 @@ fn delete_takes_child_sessions_recursively() {
         ),
     ];
     for (label, targets, expected_deleted, expected_gone) in cases {
-        let sessions = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let root = home.path().canonicalize().unwrap();
+        #[cfg(windows)]
+        let root = home.path().to_owned();
+        let sessions = crate::session::session_root_in(&root);
         let subagents = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
         // A subagent can run in another workspace, such as a worktree.
@@ -111,14 +116,26 @@ fn delete_takes_child_sessions_recursively() {
                 None => SessionOrigin::Interactive.into(),
             };
             let session =
-                Session::create_with_id_in_root(sessions.path(), cwd, id, None, provenance)
-                    .unwrap();
-            (name, session.path().to_path_buf())
+                Session::create_with_id_in_root(&sessions, cwd, id, None, provenance).unwrap();
+            let owner = crate::session::uploads::Owner::new(cwd, id);
+            let batch = uuid::Uuid::new_v4().to_string();
+            owner
+                .directory(&root)
+                .unwrap()
+                .create(&batch)
+                .unwrap()
+                .file("slot")
+                .unwrap();
+            (
+                name,
+                session.path().to_path_buf(),
+                owner.path(&root).join(batch).join("slot"),
+            )
         });
         let targets = targets.iter().copied().map(target).collect::<Vec<_>>();
 
         let outcome = delete_targets_in_roots(
-            sessions.path(),
+            &sessions,
             subagents.path(),
             &targets,
             &DeleteOptions::default(),
@@ -137,8 +154,11 @@ fn delete_takes_child_sessions_recursively() {
             .collect::<Vec<_>>();
         let gone = paths
             .iter()
-            .filter(|(_, path)| !path.exists())
-            .map(|(name, _)| *name)
+            .filter(|(name, path, upload)| {
+                assert_eq!(path.exists(), upload.exists(), "{label}: {name}");
+                !path.exists()
+            })
+            .map(|(name, ..)| *name)
             .collect::<Vec<_>>();
         assert_eq!(
             (deleted, failed, gone),

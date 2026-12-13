@@ -167,6 +167,9 @@ impl DaemonHost {
         store_environment: Option<CredentialStoreBackend>,
         this_machine: ThisMachine,
     ) -> Self {
+        if let Err(error) = crate::session::uploads::reconcile(rho_home) {
+            tracing::warn!(kind = ?error.kind(), "could not reconcile upload staging");
+        }
         let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
         sessions.resume_after_restart(interrupted_by_restart);

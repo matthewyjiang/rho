@@ -609,6 +609,17 @@ impl<'a> BatchDelete<'a> {
         }
         cleanup_guard.clear_index()?;
         unit.delete_from_disk()?;
+        if let Some(home) = self
+            .session_root
+            .parent()
+            .filter(|home| super::session_root_in(home) == self.session_root)
+        {
+            if let Err(error) =
+                super::uploads::Owner::new(&resolved.cwd, &resolved.id).discard(home)
+            {
+                tracing::warn!(kind = ?error.kind(), "could not remove deleted session uploads");
+            }
+        }
         drop(cleanup_guard);
         self.removed
             .push((workspace_key(&resolved.cwd), resolved.id.clone()));

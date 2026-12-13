@@ -49,6 +49,7 @@ pub(crate) mod tree;
 #[cfg(test)]
 #[path = "session_tree_tests.rs"]
 mod tree_tests;
+pub(crate) mod uploads;
 #[cfg(test)]
 #[path = "session_version_tests.rs"]
 mod version_tests;

@@ -438,6 +438,17 @@ Both counts are unsigned 64-bit integers. Host budgets are `storage_bytes`
 `active_operations` (across connections). The client exposes known limits as
 `UploadError::Limit`; unknown names are rejected without forwarding remote text.
 
+The private daemon store uses `RHO_HOME/uploads/session-<hash>/`, keyed by
+workspace and resolved session ID, not by a client pathname. Each batch has
+its own generated directory. Only a verified batch is renamed into place;
+startup cleans reserved staging names, never published directories inferred
+orphaned from a missing job or index entry. A saved session keeps its files
+through ordinary unload. Discarding an unsaved session or deleting its
+transcript (including a cascading deletion) retires that owner's files.
+Forking a conversation does not copy the parent's attachments. Tool access
+to those paths still follows the session's normal permissions. The service
+is not available to direct callers or advertised by the daemon.
+
 ### Content blocks
 
 A prompt's `content`, and a `user_message` event's, is a list of blocks, each with a `type`:
