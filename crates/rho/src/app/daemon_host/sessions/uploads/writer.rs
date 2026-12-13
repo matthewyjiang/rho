@@ -143,9 +143,11 @@ impl Writer {
             if let Some(extension) = &descriptor.extension {
                 // NTFS components allow 255 UTF-16 units, common Unix filesystems
                 // 255 bytes. Both count our generated ASCII names identically.
-                if extension.len() > 255 - name.len() - 1 {
-                    return Err(invalid());
-                }
+                check(
+                    UploadBudget::ExtensionBytes,
+                    extension.len() as u64,
+                    255 - name.len() as u64 - 1,
+                )?;
                 name.push('.');
                 name.push_str(extension);
             }

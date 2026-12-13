@@ -221,6 +221,43 @@ A reopened session reads the current `config.toml`. It keeps the model, reasonin
 
 To change the idle period, run the daemon yourself with `rho daemon run --unload-idle-after 10m`.
 
+### Session attachments
+
+A full frontend can send files to a loaded, save-enabled session that permits
+attachments. This includes a new session before its first save. Resolve and
+attach to the final session first, including after changing worktrees or
+forking. Sending uses the existing daemon connection, either directly, over
+SSH forwarding, or through a paired WebSocket bridge. The bridge needs no SSH.
+Agents, observers and linked machines cannot upload. Uploading grants no
+extra tool permissions and does not copy files to a separate runtime.
+The workspace and the session's upload directory must not contain one another.
+For example, with the default store, open a project folder rather than the
+entire home directory.
+
+The daemon stores a verified batch together under `RHO_HOME/uploads`, not
+in the project. Only the generated links need to go in the prompt or steer.
+The model can request a separate tool read under the usual policy. Cancel
+before publication or disconnect to abandon unfinished work. Cleanup is
+asynchronous. A finished batch stays even after a lost reply, failed send,
+rewind or saved session unload. Sending again can make another copy. Delete
+the owning session to remove its files. Forks reference the original files.
+
+Discarding an unsaved session also removes its files. On startup the daemon
+removes abandoned partial batches and completes recorded retirements. If it
+crashes after publication but before the first save or recorded discard, a
+complete batch can remain and count against storage. An absent session in
+the catalog alone is not evidence that the files are safe to delete.
+
+The daemon grants 256 KiB per chunk, up to 4,096 files per batch, one open
+batch per connection and four batches and four data operations daemon-wide.
+It reserves at most 512 MiB per session and 1 GiB in total, leaving at least
+512 MiB free at admission after outstanding reservations. Charges round up
+to allocation units (at least 4 KiB) and include a unit per file and directory,
+even for empty files. A 512 MiB file therefore does not fit. Storage can still
+run out during a write. On a limit error, compare the requested and available
+amounts: let other transfers finish, reduce the batch or free storage before
+trying again. See the [wire contract](protocol.md#session-attachments).
+
 ## Environment
 
 Commands a session runs use the environment of the terminal or editor you prompted from, not the daemon's. `PATH`, mise shims, `SSH_AUTH_SOCK`, and an active virtualenv work as they do in your shell. Each prompt sends the current environment, so after `mise use` or `export FOO=bar`, the next prompt's commands see the change.
@@ -296,7 +333,7 @@ The daemon reads these from its own environment only when it starts: `RHO_LOG`, 
 
 ## Updates {#upgrading-in-place}
 
-When you update Rho, the running daemon notices the new executable and switches to it once nothing is running. It doesn't interrupt your work. While it waits, `rho daemon status` shows `upgrade  pending to <version> (<N> in progress)`. Running turns, subagents, workflow runs, background processes, logins in progress, and questions waiting for an answer all keep it waiting.
+When you update Rho, the running daemon notices the new executable and switches to it once nothing is running. It doesn't interrupt your work. While it waits, `rho daemon status` shows `upgrade  pending to <version> (<N> in progress)`. Running turns, subagents, workflow runs, background processes, active session uploads, logins in progress, and questions waiting for an answer all keep it waiting.
 
 `rho daemon restart` switches right away and interrupts running turns. Each TUI turn continues once the TUI reattaches to its session, which it does by itself: the daemon shows a notice and starts a turn that tells the model the restart cut its last turn short. That message is saved as the turn's user message, marked as rho's ([who wrote a user message](/protocol#who-wrote-a-user-message)), so a reopened Rho session can show it as rho's notice rather than as yours; a reopened [Claude Code session](#external-agent-sessions) shows the notice instead. A Claude Code turn the restart cut short before Claude got your prompt continues with that prompt rather than the note. Antigravity sessions don't continue. The daemon waits for that attach because a session's environment and credentials come only from its client. A prompt the restart cut off before the daemon saved it, while the TUI still waited for its answer, doesn't continue either: the daemon refuses it as stopping, and the TUI sends it again to the restarted daemon. Only sessions whose client takes turns the daemon starts, as the TUI does, continue, and only turns without a time limit: a `rho run --detach` session stays `interrupted`. So does a session no TUI reattaches to, and every turn that a stop, a crash, or a cancel ends. A session an agent opened with `sessions new` doesn't continue either, since no client attaches to it to continue its turn, even one started as an agent with `starter_hears: reports`, which takes the daemon's turns otherwise. Instead, the session whose `sessions` call started the interrupted turn is told it was `interrupted`, as it is told of any started turn's end, once a client that takes the daemon's turns opens that session again, as the TUI or Rho UI do when they show it. That holds after a stop or a crash too. Its agent can then prompt the session again.
 

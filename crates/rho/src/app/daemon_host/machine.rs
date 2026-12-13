@@ -87,7 +87,7 @@ pub(super) struct Machine {
     devices: Devices,
     /// Answers `rho/mesh/*`.
     mesh: Mesh,
-    uploads: super::sessions::uploads::Service,
+    pub(super) uploads: super::sessions::uploads::Service,
 }
 
 impl Machine {
@@ -164,7 +164,11 @@ enum ShellFailed {
 
 impl Machine {
     /// The machine of `daemon`, whose home is `rho_home`.
-    pub(super) fn new(rho_home: &Path, daemon: Daemon) -> Self {
+    pub(super) fn new(
+        rho_home: &Path,
+        daemon: Daemon,
+        uploads: super::sessions::uploads::Service,
+    ) -> Self {
         #[cfg(unix)]
         let login = match crate::daemon::login_account() {
             Ok(account) => Some(Login {
@@ -179,7 +183,10 @@ impl Machine {
         };
         #[cfg(not(unix))]
         let login = None;
-        Self::with_login(rho_home, login, daemon)
+        Self {
+            uploads,
+            ..Self::with_login(rho_home, login, daemon)
+        }
     }
 
     /// A machine with no login shell, whose calls run with the daemon's

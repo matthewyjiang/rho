@@ -257,6 +257,8 @@ pub struct UploadAbortResponse {}
 #[non_exhaustive]
 pub enum UploadBudget {
     Files,
+    /// Bytes available for a suffix in a generated file name.
+    ExtensionBytes,
     ChunkBytes,
     BodyBytes,
     OutstandingOperations,

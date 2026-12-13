@@ -25,7 +25,7 @@ mod tests;
 mod writer;
 use writer::{Reservations, Writer, CHUNK};
 
-/// No production host supplies sessions until both transports are qualified.
+/// Only a daemon that recovered staging at exclusive startup accepts uploads.
 #[derive(Default)]
 pub(in crate::app::daemon_host) struct Service(Weak<Sessions>);
 
@@ -96,6 +96,22 @@ fn check(name: UploadBudget, asked: u64, limit_value: u64) -> Result<(), RpcErro
 }
 
 impl Service {
+    pub(in crate::app::daemon_host) fn start(sessions: &Arc<Sessions>) -> Self {
+        if let Err(error) = crate::session::uploads::reconcile(&sessions.rho_home) {
+            tracing::warn!(kind = ?error.kind(), "uploads disabled: could not reconcile staging");
+            return Self::default();
+        }
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            Self(Arc::downgrade(sessions))
+        } else {
+            Self::default()
+        }
+    }
+
+    pub(in crate::app::daemon_host) fn available(&self) -> bool {
+        self.0.upgrade().is_some()
+    }
+
     fn sessions(&self, caller: &Caller) -> Result<Arc<Sessions>, RpcError> {
         let sessions = self
             .0
@@ -122,6 +138,15 @@ impl LoadedSession {
 }
 
 impl Sessions {
+    pub(super) fn has_active_upload(&self, session: &LoadedSession) -> bool {
+        self.uploads
+            .active
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|batch| std::ptr::eq(batch.session.as_ref(), session))
+    }
+
     fn uploading(&self, caller: &Caller, id: &UploadId) -> Result<Arc<Batch>, RpcError> {
         self.uploads
             .active
@@ -388,12 +413,11 @@ impl UploadService for Service {
         let mut opened = {
             let mut active = sessions.uploads.active.lock().unwrap();
             batch.current(&sessions)?;
-            if active
+            let owned = active
                 .iter()
-                .any(|entry| entry.connection == caller.connection)
-            {
-                return Err(invalid());
-            }
+                .filter(|entry| entry.connection == caller.connection)
+                .count();
+            check(UploadBudget::ActiveBatches, owned as u64 + 1, 1)?;
             check(
                 UploadBudget::ActiveBatches,
                 active.len() as u64 + 1,

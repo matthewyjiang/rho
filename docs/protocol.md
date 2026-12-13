@@ -373,7 +373,7 @@ A daemon built without the browser, or from before these methods, answers each w
 
 ### Session attachments
 
-These methods are reserved, **not enabled**. Require `session_uploads` in
+Require `session_uploads` in
 this connection's hello answer and a frontend declaring `answer`. Use the same
 connection over a socket, SSH forwarding or the paired WebSocket bridge.
 A linked machine cannot call them. No new endpoint or destination argument.
@@ -384,10 +384,16 @@ UI thread. Implement `UploadSource` only for user selections, checking identity
 when opening each regular file and for changes through EOF. Keep the original
 draft until dispatch is confirmed. Never infer a selection from a received link.
 If unsupported or interrupted, do not send a partial message or retry silently.
+Recheck on reconnect. If the feature is missing or a method is unknown, keep
+the draft. Offer to remove the attachments or update an older remote daemon.
+On a current daemon, check the startup log for failed staging recovery and
+resolve the storage problem before restarting. Do not create a new session
+just to test for support.
 
 1. Begin with an ordered, nonempty list of `{bytes, extension?}`. Bytes are
-   unsigned 64-bit lengths. Omit unsafe extensions; only ASCII letters and
-   digits are accepted, without a dot. The daemon chooses unique names.
+   unsigned 64-bit lengths. Send an extension only if it contains 1–246 ASCII
+   letters or digits, without a dot. Omit other extensions. The daemon reserves
+   nine bytes of a 255-byte component for the generated name and dot.
 2. Write nonempty chunks in file order, skipping empty files. Number files
    and offsets from zero. Use standard padded base64, at most the granted
    raw bytes. Wait for each exact next offset before continuing. One data
@@ -401,6 +407,18 @@ If unsupported or interrupted, do not send a partial message or retry silently.
    the begin reply arrives later. Abort never undoes publication. A published
    batch lives until session deletion or discard, even if confirmation is lost
    or dispatch fails. Another explicit send can make a second copy.
+
+Replace just the selected slots with `ContentBlock::ResourceLink` in order.
+Use the returned `uri` and include the exact native `path` in the description
+(the model sees the description, or the name when absent). A Windows path
+stays a Windows path even on a Unix client. Never open it locally. Leave inline
+resources and images as they are. Use `SessionPromptParams.content` or,
+with `steer_attachments`, `SessionSteerQuery.attachments`. On a connection
+with `session_uploads`, use `with_expected_turn` for a delayed steer. A stale
+turn is a refusal, not permission to redirect the steer. A receipt means staged,
+not applied. When supported, use a stable idempotency key per prepared send;
+check `rho/session/prompt_sent` for an uncertain prompt. Never reuse a key for
+edited input. If unresolved, check the conversation before sending again.
 
 The wire ceiling is 12,533,760 raw bytes per chunk, not per file: 16,711,680
 base64 bytes plus a 64 KiB envelope reserve. The same body budget bounds the
@@ -433,7 +451,7 @@ requests. Include published files in storage usage until they are removed.
 For a budget refusal, return `UploadLimit::Exceeded { name, asked, limit }`
 (convert with `.into()` in service methods returning `RpcError`). For example,
 `error.data` might be `{"exceeded":{"name":"active_operations","asked":2,"limit":1}}`.
-Both counts are unsigned 64-bit integers. Host budgets are `storage_bytes`
+Both counts are unsigned 64-bit integers. Host budgets are `extension_bytes` (suffix length), `storage_bytes`
 (safe space after reservations), `session_bytes`, `active_batches` and
 `active_operations` (across connections). The client exposes known limits as
 `UploadError::Limit`; unknown names are rejected without forwarding remote text.
@@ -447,7 +465,8 @@ through ordinary unload. Discarding an unsaved session or deleting its
 transcript (including a cascading deletion) retires that owner's files.
 Forking a conversation does not copy the parent's attachments. Tool access
 to those paths still follows the session's normal permissions. The service
-is not available to direct callers or advertised by the daemon.
+is enabled on Linux, macOS and Windows after staging recovery succeeds.
+See [daemon attachment limits and retention](daemon.md#session-attachments).
 
 ### Content blocks
 
