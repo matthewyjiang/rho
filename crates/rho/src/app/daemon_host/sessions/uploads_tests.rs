@@ -598,28 +598,8 @@ async fn block_writer(
     (locked, disk)
 }
 
-// The catalog resolves the process-wide RHO_HOME. Give each delete test its
-// own store without changing the environment of other library tests.
 fn delete_host() -> Option<Arc<Sessions>> {
-    const CHILD: &str = "RHO_UPLOAD_DELETE_TEST";
-    let thread = std::thread::current();
-    let name = thread.name().expect("named test thread");
-    if std::env::var(CHILD).as_deref() == Ok(name) {
-        return Some(host_in(&crate::paths::rho_dir().unwrap()));
-    }
-    let home = TempDir::new().unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture"])
-        .env(CHILD, name)
-        .env("RHO_HOME", home.path())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    assert!(
-        home.path().join("sessions").exists(),
-        "delete test did not run"
-    );
-    None
+    super::super::test_sessions::isolated_delete_home().map(|home| host_in(&home))
 }
 
 fn marker(sessions: &Sessions, session: &LoadedSession) -> std::path::PathBuf {
