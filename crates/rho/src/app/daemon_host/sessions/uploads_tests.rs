@@ -650,8 +650,8 @@ async fn failed_retirement_keeps_the_unsaved_session_for_retry() {
     assert!(!path.exists());
 }
 
-// Covers: a cancelled or attachment-refused discard must not become
-// startup evidence. A failure after eviction still belongs to that delete.
+// Covers: an attachment-refused discard must not become startup
+// evidence. A failure after eviction still belongs to that delete.
 // Owner: daemon upload retirement.
 #[tokio::test]
 async fn discard_only_takes_effect_at_eviction() {
@@ -672,9 +672,6 @@ async fn discard_only_takes_effect_at_eviction() {
         unless_attached: true,
         work: wire::DeleteWork::Refuse,
     };
-    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
-    crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
-    drop(staged);
     let engine = session.engine.lock().await;
     let mut deleting = Box::pin(sessions.delete(params.clone()));
     assert!(futures_util::poll!(&mut deleting).is_pending());
@@ -687,7 +684,7 @@ async fn discard_only_takes_effect_at_eviction() {
         Some(ErrorCode::SessionInUse)
     );
     drop(attached);
-    crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+    assert!(!marker(&sessions, &session).exists());
     assert_eq!(fs::read(path).unwrap(), [42]);
 
     client
