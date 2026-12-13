@@ -129,14 +129,12 @@ impl Draft {
                 "omit the key to keep the current sign-in",
             ));
         }
-        if key.is_some() && draft.preview.key_state == CliProxyApiKeyState::Environment {
-            return Err(RpcError::new(
-                ErrorCode::EnvironmentOverride,
-                "the client environment overrides this endpoint's key",
-            ));
-        }
+        // ApiKeyAuth::resolve reports the overriding variable, even if no
+        // store has been chosen yet.
         if draft.preview.key_state == CliProxyApiKeyState::StoreUnavailable
-            || (key.is_some() && draft.preview.store.selected_by == StoreSelectedBy::Default)
+            || (key.is_some()
+                && draft.preview.key_state != CliProxyApiKeyState::Environment
+                && draft.preview.store.selected_by == StoreSelectedBy::Default)
         {
             return Err(RpcError::new(
                 ErrorCode::CredentialStoreUnavailable,
@@ -154,7 +152,7 @@ pub(super) async fn set(
 ) -> Result<CliProxyApiSetResponse, RpcError> {
     let (lock, config, draft, params) = off_workers(move || {
         let repository = repository();
-        let lock = ProxyLogin::lock(&repository).map_err(|_| conflict())?;
+        let lock = ProxyLogin::lock(&repository).map_err(config_error)?;
         let mut config = repository.load().map_err(config_error)?;
         let draft = Draft::confirmed(&config, &params, daemon)?;
         draft
@@ -211,7 +209,6 @@ fn commit(
         })
         .map_err(config_error)??;
     providers.activate().map_err(config_error)?;
-    AppCredentialStore::note_changed();
     let Some((login, check)) = replacement else {
         return Ok(None);
     };
@@ -238,7 +235,13 @@ fn endpoint(proxy: CliProxyApi<'_>) -> Result<CliProxyApiEndpoint, RpcError> {
     Ok(CliProxyApiEndpoint::new(proxy.base_url.as_str(), api))
 }
 
-fn config_error(_: anyhow::Error) -> RpcError {
+fn config_error(error: anyhow::Error) -> RpcError {
+    if error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|source| source.kind() == std::io::ErrorKind::WouldBlock)
+    {
+        return conflict();
+    }
     RpcError::new(
         ErrorCode::InternalError,
         "could not load or edit CLIProxyAPI configuration",
