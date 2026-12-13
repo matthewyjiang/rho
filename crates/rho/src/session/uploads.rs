@@ -249,7 +249,12 @@ fn retire(root: &Dir, key: &str, marker: &str) -> io::Result<()> {
 
 fn ensure(parent: &Dir, name: &str) -> io::Result<Dir> {
     match parent.create(name) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => parent.open(name),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let child = parent.open(name)?;
+            // A prior mkdir may have succeeded but failed to sync its parent.
+            parent.sync()?;
+            Ok(child)
+        }
         result => result,
     }
 }
