@@ -385,8 +385,10 @@ when opening each regular file and for changes through EOF. Keep the original
 draft until dispatch is confirmed. Never infer a selection from a received link.
 If unsupported or interrupted, do not send a partial message or retry silently.
 Recheck on reconnect. If the feature is missing or a method is unknown, keep
-the draft and ask the user to update the remote daemon or remove the files.
-Do not create a new session just to test for support.
+the draft. Offer to remove the attachments or update an older remote daemon.
+On a current daemon, check the startup log for failed staging recovery and
+resolve the storage problem before restarting. Do not create a new session
+just to test for support.
 
 1. Begin with an ordered, nonempty list of `{bytes, extension?}`. Bytes are
    unsigned 64-bit lengths. Send an extension only if it contains 1–246 ASCII

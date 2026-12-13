@@ -141,7 +141,7 @@ async fn deliver(sandbox: &Sandbox, client: &Client) {
         .unwrap_err();
     assert_eq!(error.error_code(), Some(ErrorCode::NotSteerable));
     assert!(path.exists());
-    client
+    let receipt = client
         .request::<SessionSteerQueried>(&steer.with_expected_turn(turn))
         .await
         .unwrap();
@@ -154,22 +154,55 @@ async fn deliver(sandbox: &Sandbox, client: &Client) {
     let (mut replay, _) = Follower::attach(sandbox, &session, Vec::new(), None).await;
     replay.read_until(is_state(JobState::Completed)).await;
     let replayed = replay.leave().await;
-    let records = sandbox.session_records(&session);
     let digest = hex::encode(Sha256::digest(&bytes));
+    let records = serde_json::to_string(&sandbox.session_records(&session)).unwrap();
     for text in [
-        serde_json::to_string(&events).unwrap(),
-        serde_json::to_string(&replayed).unwrap(),
-        serde_json::to_string(&records).unwrap(),
+        &serde_json::to_string(&events).unwrap(),
+        &serde_json::to_string(&replayed).unwrap(),
+        &records,
     ] {
-        let mut rest = text.as_str();
-        for _ in 0..2 {
-            for expected in [first.uri.as_str(), "inline-control", last.uri.as_str()] {
-                rest = rest.split_once(expected).expect("ordered attachment").1;
-            }
-        }
         // Base64 of a run of 0xa7, anywhere in the binary.
         assert!(!text.contains("p6enp6enp6enp6en") && !text.contains(&digest));
     }
+    for file in &files {
+        assert!(records.contains(&file.uri));
+    }
+    let remote = |file: &rho_protocol::UploadedAttachment| ContentBlock::Text {
+        text: format!("```resource {}\n{}\n```", file.uri, file.path.as_str()),
+    };
+    let sent = |text| {
+        vec![
+            ContentBlock::Text { text },
+            remote(first),
+            ContentBlock::Text {
+                text: "```resource file:///note\ninline-control\n```".into(),
+            },
+            remote(last),
+        ]
+    };
+    let prompt = sent(ask.to_string());
+    let steer = sent("compare".into());
+    for history in [&events, &replayed] {
+        let messages: Vec<_> = history
+            .iter()
+            .filter_map(|(_, event)| match event {
+                SessionEvent::UserMessage { content, .. } => Some(content),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            messages == [&prompt, &steer],
+            "unexpected prompt or steer contents"
+        );
+    }
+    let applied: Vec<_> = events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            SessionEvent::UserMessage { steer, .. } => Some(steer.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(applied, vec![None, Some(&receipt.id)]);
     client
         .request::<SessionDelete>(&SessionDeleteParams {
             session,
