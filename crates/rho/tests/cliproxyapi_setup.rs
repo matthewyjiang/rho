@@ -91,7 +91,7 @@ fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.inject_key(&Key::Esc)?;
     tui.wait_for_text_gone("blank: keep current key", settle)?;
     tui.submit_text("hello original endpoint")?;
-    tui.wait_for_text("answered", settle)?;
+    wait_for_completed_reply(&mut tui, /*expected_replies*/ 1, settle)?;
     *first_key.lock().unwrap() = "retired".into();
     let next_key = "fixture-next";
     let second_key = Arc::new(Mutex::new(next_key.into()));
@@ -113,14 +113,7 @@ fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.wait_for_text("updated CLIProxyAPI sign-in for the current model", settle)?;
     if reversal == Reversal::AfterPrompt {
         tui.submit_text("hello new endpoint")?;
-        tui.wait_for_screen("reply from the new endpoint", settle, |screen| {
-            screen
-                .contents()
-                .lines()
-                .filter(|line| line.trim() == "answered")
-                .count()
-                == 2
-        })?;
+        wait_for_completed_reply(&mut tui, /*expected_replies*/ 2, settle)?;
     }
     *second_key.lock().unwrap() = "retired".into();
     *first_key.lock().unwrap() = key.into();
@@ -128,18 +121,11 @@ fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     assert!(current.contains(&next));
     std::fs::write(&home.config_path, current.replace(&next, &base))?;
     tui.submit_text("hello after file edit")?;
-    tui.wait_for_screen("reply after external edit", settle, |screen| {
-        screen
-            .contents()
-            .lines()
-            .filter(|line| line.trim() == "answered")
-            .count()
-            == if reversal == Reversal::AfterPrompt {
-                3
-            } else {
-                2
-            }
-    })?;
+    let expected_replies = match reversal {
+        Reversal::AfterPrompt => 3,
+        Reversal::BeforePrompt => 2,
+    };
+    wait_for_completed_reply(&mut tui, expected_replies, settle)?;
     tui.submit_text("/logout cliproxyapi")?;
     tui.wait_for_text("deleted stored credentials for cliproxyapi", settle)?;
     tui.submit_text("/login cliproxyapi")?;
@@ -152,4 +138,26 @@ fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.wait_for_text_gone("blank: no key", settle)?;
     assert_eq!(tui.quit_with_exit_command()?, 0);
     Ok(())
+}
+
+// Login and logout are refused mid-turn. Only the footer after the latest
+// reply counts, even when the session title also says "answered".
+fn wait_for_completed_reply(
+    tui: &mut PtyHarness,
+    expected_replies: usize,
+    settle: WaitTimeout,
+) -> anyhow::Result<()> {
+    tui.wait_for_screen("completed fixture reply", settle, |screen| {
+        let mut replies = 0;
+        let mut finished = false;
+        for line in screen.contents().lines().map(str::trim) {
+            if line == "answered" {
+                replies += 1;
+                finished = false;
+            } else if line.starts_with("Worked for ") {
+                finished = true;
+            }
+        }
+        replies == expected_replies && finished
+    })
 }
