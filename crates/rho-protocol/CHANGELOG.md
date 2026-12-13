@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.22.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.21.0...rho-protocol-v1.22.0) (2026-12-13)
+
+
+### Features
+
+* **daemon:** send session attachments over existing frontend connections ([#2554](https://github.com/matthewyjiang/rho/issues/2554)) ([c0f7562](https://github.com/matthewyjiang/rho/commit/c0f75625bff0748dc90e566d342fb7e070bc6136))
+* **limits:** share monitored CLIProxyAPI quota with paired model users ([#2553](https://github.com/matthewyjiang/rho/issues/2553)) ([799991e](https://github.com/matthewyjiang/rho/commit/799991ec81e1cf2e51cbda35e9753bdd25a834c0))
+* **protocol:** read provider limits through the daemon ([#2542](https://github.com/matthewyjiang/rho/issues/2542)) ([d52fd56](https://github.com/matthewyjiang/rho/commit/d52fd564a7ff3031ad8914267b0dd5f0a85a490a))
+* **protocol:** stream attachment batches to a session ([#2534](https://github.com/matthewyjiang/rho/issues/2534)) ([5980282](https://github.com/matthewyjiang/rho/commit/5980282e4eebfdaa540235e07b602cae2a4cc213))
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+* **protocol:** abort unfinished uploads on invalid request ids ([#2549](https://github.com/matthewyjiang/rho/issues/2549)) ([b62dae3](https://github.com/matthewyjiang/rho/commit/b62dae356f304678dd29003c348958d8219b7b47))
+* **protocol:** gate upload work across connections and preserve budget errors ([#2536](https://github.com/matthewyjiang/rho/issues/2536)) ([e5e4fb4](https://github.com/matthewyjiang/rho/commit/e5e4fb49593bfdbf19447c3776d1b7df986f78cb))
+
 ## [1.21.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.20.0...rho-protocol-v1.21.0) (2026-12-12)
 
 
