@@ -449,7 +449,7 @@ requests. Include published files in storage usage until they are removed.
 For a budget refusal, return `UploadLimit::Exceeded { name, asked, limit }`
 (convert with `.into()` in service methods returning `RpcError`). For example,
 `error.data` might be `{"exceeded":{"name":"active_operations","asked":2,"limit":1}}`.
-Both counts are unsigned 64-bit integers. Host budgets are `storage_bytes`
+Both counts are unsigned 64-bit integers. Host budgets are `extension_bytes` (suffix length), `storage_bytes`
 (safe space after reservations), `session_bytes`, `active_batches` and
 `active_operations` (across connections). The client exposes known limits as
 `UploadError::Limit`; unknown names are rejected without forwarding remote text.

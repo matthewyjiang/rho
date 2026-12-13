@@ -166,10 +166,12 @@ async fn publication_belongs_to_the_session_not_the_connection() {
             }
         }
         let client = connect(&sessions).await;
+        assert_eq!(sessions.upgrade_blockers(), 0);
         let unfinished = client
             .request::<UploadBegin>(&manifest(&session, 1))
             .await
             .unwrap();
+        assert_eq!(sessions.upgrade_blockers(), 1);
         sessions.sweep(Duration::ZERO).await;
         sessions.sweep(Duration::ZERO).await;
         assert!(!sessions.loaded().contains_key(&session.id));
@@ -298,6 +300,17 @@ async fn reservations_cover_the_declared_length_and_empty_files() {
         .unwrap()
         .allocation_granularity()
         .max(4096);
+    let mut too_long = manifest(&session, 0);
+    too_long.files[0].extension = Some("x".repeat(247));
+    let error = client.request::<UploadBegin>(&too_long).await.unwrap_err();
+    assert!(matches!(
+        UploadError::from(error),
+        UploadError::Limit(UploadLimit::Exceeded {
+            name: UploadBudget::ExtensionBytes,
+            asked: 247,
+            limit: 246,
+        })
+    ));
     let manifest = manifest(&session, 512 * 1024 * 1024 - 3 * block);
     client.request::<UploadBegin>(&manifest).await.unwrap();
     let second = client.request::<UploadBegin>(&manifest).await.unwrap_err();

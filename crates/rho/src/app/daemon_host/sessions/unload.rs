@@ -239,9 +239,9 @@ impl Sessions {
     /// own a restart would cut short, which keeps an upgrade waiting
     /// (#1713): background work their prompts started, unless a client held
     /// its results (`rho/session/background/hold`), a queued settings
-    /// change, or, for one a client follows, nothing saved yet, so a
-    /// restarted daemon could not reopen it for that client. Turns under way
-    /// are the job registry's to count.
+    /// change, an open upload, or a followed session with nothing saved yet
+    /// that a restarted daemon could not reopen. Turns under way are the job
+    /// registry's to count.
     pub(in crate::app::daemon_host) fn upgrade_blockers(&self) -> usize {
         // Collected first: the turn lock comes before `loaded`, never after.
         let loaded: Vec<_> = self
@@ -253,7 +253,7 @@ impl Sessions {
             .iter()
             .filter(|(id, session)| {
                 !matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                    && session.keeps_upgrade_waiting()
+                    && (session.keeps_upgrade_waiting() || self.has_active_upload(session))
             })
             .count()
     }

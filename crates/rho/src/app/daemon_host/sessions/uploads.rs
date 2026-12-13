@@ -138,6 +138,15 @@ impl LoadedSession {
 }
 
 impl Sessions {
+    pub(super) fn has_active_upload(&self, session: &LoadedSession) -> bool {
+        self.uploads
+            .active
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|batch| std::ptr::eq(batch.session.as_ref(), session))
+    }
+
     fn uploading(&self, caller: &Caller, id: &UploadId) -> Result<Arc<Batch>, RpcError> {
         self.uploads
             .active
