@@ -159,3 +159,7 @@ pub(super) fn failure(row: &mut LimitsSection, audience: Audience, problem: Prob
         reading.publish(row, audience);
     }
 }
+
+#[cfg(test)]
+#[path = "reading_tests.rs"]
+mod tests;

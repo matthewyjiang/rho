@@ -210,7 +210,13 @@ impl Monitor {
                 | Problem::Incomplete
                 | Problem::TimedOut
                 | Problem::Unsupported => sample.problem = Some(problem),
-                _ => return Err(problem),
+                Problem::Unavailable
+                | Problem::Denied
+                | Problem::Credential
+                | Problem::Connection
+                | Problem::Redirect
+                | Problem::Server
+                | Problem::Plugin => return Err(problem),
             }
         }
         Ok(sample)
