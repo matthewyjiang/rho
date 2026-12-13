@@ -278,7 +278,7 @@ fn acquire(
         Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
         SecurityDescriptor: owner
             .as_ref()
-            .map_or(ptr::null_mut(), |o| o.attributes().lpSecurityDescriptor),
+            .map_or(ptr::null(), |o| o.attributes().lpSecurityDescriptor.cast()),
         SecurityQualityOfService: ptr::null_mut(),
     };
     let mut access = match kind {
