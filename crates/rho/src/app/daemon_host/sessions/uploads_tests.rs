@@ -811,6 +811,7 @@ async fn shutdown_retries_pending_discards_while_other_engines_drain() {
 
     let stalled = load(&sessions, &workspace, Load::Unsaved).await;
     let _engine = stalled.engine.lock().await;
+    let _other_unload = sessions.unloading.read().await;
     assert!(!sessions.stop(tokio::time::Instant::now()).await);
     assert!(!path.exists());
 }

@@ -245,11 +245,16 @@ impl Sessions {
             .keys()
             .cloned()
             .collect();
-        let mut retired = true;
-        for id in ids {
-            retired &= self.retire_discarded(&id).await.is_ok();
-        }
-        retired
+        // An eviction records its owner before draining writers. Wait for
+        // that target's teardown, never another session's runtime or worktree.
+        let retries = ids.iter().map(|id| async move {
+            let _reopening = self.reopening.lock(id).await;
+            self.retire_discarded(id).await.is_ok()
+        });
+        futures_util::future::join_all(retries)
+            .await
+            .into_iter()
+            .all(|retired| retired)
     }
 }
 
