@@ -5,6 +5,25 @@
 use super::*;
 
 impl SettingsService for DaemonHost {
+    async fn get_cliproxyapi(
+        &self,
+        params: CliProxyApiGetParams,
+    ) -> Result<CliProxyApiGetResponse, RpcError> {
+        cliproxyapi::get(params, self.store_environment).await
+    }
+
+    async fn set_cliproxyapi(
+        &self,
+        params: CliProxyApiSetParams,
+    ) -> Result<CliProxyApiSetResponse, RpcError> {
+        Box::pin(cliproxyapi::set(
+            params,
+            self.store_environment,
+            &self.sessions,
+        ))
+        .await
+    }
+
     async fn config_schema(&self) -> Result<ConfigSchema, RpcError> {
         Ok(self.sessions.settings().schema())
     }

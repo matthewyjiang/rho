@@ -76,6 +76,8 @@ pub(crate) enum ServiceCall {
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ListProviders(ProviderListParams),
+    GetCliProxyApi(CliProxyApiGetParams),
+    SetCliProxyApi(CliProxyApiSetParams),
     SaveAuthKey(AuthKeyParams),
     LogoutAuth(AuthLogoutParams),
     ListAuths(AuthListParams),
@@ -249,6 +251,12 @@ impl ServiceCall {
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
+            AUTH_CLIPROXYAPI_GET => {
+                decode_params::<CliProxyApiGet>(params).map(Self::GetCliProxyApi)
+            }
+            AUTH_CLIPROXYAPI_SET => {
+                decode_params::<CliProxyApiSet>(params).map(Self::SetCliProxyApi)
+            }
             AUTH_KEY => decode_params::<AuthKey>(params).map(Self::SaveAuthKey),
             AUTH_LOGOUT => decode_params::<AuthLogout>(params).map(Self::LogoutAuth),
             AUTH_LIST => decode_params::<AuthList>(params).map(Self::ListAuths),
@@ -370,6 +378,8 @@ impl ServiceCall {
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ListProviders(_)
+            | Self::GetCliProxyApi(_)
+            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
@@ -483,6 +493,8 @@ impl ServiceCall {
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ListProviders(_)
+            | Self::GetCliProxyApi(_)
+            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
@@ -710,6 +722,12 @@ impl ServiceCall {
             }
             Self::ListProviders(params) => {
                 encode_result::<ProviderList>(&service.list_providers(params).await?)
+            }
+            Self::GetCliProxyApi(params) => {
+                encode_result::<CliProxyApiGet>(&service.get_cliproxyapi(params).await?)
+            }
+            Self::SetCliProxyApi(params) => {
+                encode_result::<CliProxyApiSet>(&service.set_cliproxyapi(params).await?)
             }
             Self::SaveAuthKey(params) => {
                 encode_result::<AuthKey>(&service.save_auth_key(params).await?)

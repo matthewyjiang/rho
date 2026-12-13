@@ -10,7 +10,18 @@ use super::{
     intern, intern_custom_openai_compatible_providers, leak_str, lock_write, publish,
     CustomProviderSpec, OpenAiCompatibleApi, ProviderDescriptor,
 };
-use crate::model::ModelError;
+use crate::{
+    credentials::{CredentialResult, CredentialStore},
+    model::ModelError,
+};
+
+/// Where inference would get its credential for one CLIProxyAPI base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliProxyApiKey {
+    Keyless,
+    Stored,
+    Environment,
+}
 
 /// An explicitly configured CLIProxyAPI endpoint. Not a reserved provider name.
 #[derive(Clone, Copy)]
@@ -21,6 +32,19 @@ pub struct CliProxyApi<'a> {
 
 impl CliProxyApi<'_> {
     pub const NAME: &'static str = "cliproxyapi";
+
+    /// Inspect a proposed base without publishing or permanently interning it.
+    pub fn key_source(self, store: &dyn CredentialStore) -> CredentialResult<CliProxyApiKey> {
+        let (account, variable) = credentials(&digest(self.base_url.as_str()));
+        let present = |value: String| !value.trim().is_empty();
+        if store.environment_variable(&variable).is_some_and(present) {
+            Ok(CliProxyApiKey::Environment)
+        } else if store.get_secret_fresh(&account)?.is_some_and(present) {
+            Ok(CliProxyApiKey::Stored)
+        } else {
+            Ok(CliProxyApiKey::Keyless)
+        }
+    }
 
     pub(super) fn is_endpoint_key(name: &str) -> bool {
         name.split_once(':').is_some_and(|(provider, hash)| {
@@ -87,12 +111,16 @@ pub(crate) struct BoundEndpoint {
 
 impl BoundEndpoint {
     pub(super) fn credentials(self) -> (&'static str, &'static str) {
-        let hash = self.hash;
-        (
-            leak_str(format!("provider:cliproxyapi:inference:{hash}")),
-            leak_str(format!("RHO__CLIPROXYAPI_{hash}_API_KEY")),
-        )
+        let (account, variable) = credentials(self.hash);
+        (leak_str(account), leak_str(variable))
     }
+}
+
+fn credentials(hash: &str) -> (String, String) {
+    (
+        format!("provider:cliproxyapi:inference:{hash}"),
+        format!("RHO__CLIPROXYAPI_{hash}_API_KEY"),
+    )
 }
 
 impl ProviderDescriptor {

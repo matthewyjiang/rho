@@ -576,3 +576,104 @@ async fn the_provider_list_offers_the_daemons_custom_providers() {
         fixture.sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: a frontend can opt in without a descriptor, but cannot reuse a
+// stale confirmation or another base's key. Owner: real daemon auth RPCs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cliproxyapi_setup_confirms_only_the_previewed_destination() {
+    use rho_protocol::{
+        methods::{CliProxyApiGet, CliProxyApiSet},
+        CliProxyApiEndpoint, CliProxyApiGetParams, CliProxyApiKeyState, CliProxyApiSetParams,
+        CliProxyApiWire,
+    };
+    let valid = Arc::new(Mutex::new(FIRST_KEY.to_owned()));
+    let fixture = Fixture::start(&valid, &[]).await;
+    let client = fixture.sandbox.connect().await;
+    let environment = fixture.sandbox.client_environment();
+    let path = &fixture.sandbox.isolated.config_path;
+    let original = std::fs::read(path).unwrap();
+    let address = spawn_provider(valid);
+    let get = CliProxyApiGetParams::new(environment.clone());
+    let candidate = CliProxyApiEndpoint::new(
+        format!("http://{address}/team/v1"),
+        CliProxyApiWire::Responses,
+    );
+    let inspect = get.clone().with_candidate(candidate.clone());
+    let preview = client
+        .request::<CliProxyApiGet>(&inspect)
+        .await
+        .unwrap()
+        .preview
+        .unwrap();
+    assert_eq!(preview.current, None);
+    assert_eq!(preview.key_state, CliProxyApiKeyState::Keyless);
+    let confirm = CliProxyApiSetParams::new(environment.clone(), preview);
+    let refused = confirm.clone().with_key(WRONG_KEY);
+    assert!(!format!("{refused:?}").contains(WRONG_KEY));
+    let error = client
+        .request::<CliProxyApiSet>(&refused)
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), Some(ErrorCode::KeyRefused));
+    assert!(!error.to_string().contains(WRONG_KEY));
+    assert_eq!(std::fs::read(path).unwrap(), original);
+
+    let saved = client
+        .request::<CliProxyApiSet>(&confirm.clone().with_key(FIRST_KEY))
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.refreshed[0].outcome,
+        ModelRefreshOutcome::Refreshed { models: 1 }
+    );
+    let installed = client
+        .request::<CliProxyApiGet>(&get)
+        .await
+        .unwrap()
+        .preview
+        .unwrap();
+    assert_eq!(installed.current, Some(candidate));
+    assert_eq!(installed.key_state, CliProxyApiKeyState::Stored);
+    assert_eq!(
+        client
+            .request::<CliProxyApiSet>(&confirm)
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::ConfigConflict)
+    );
+    let other = get.with_candidate(CliProxyApiEndpoint::new(
+        format!("http://{address}/other/v1"),
+        CliProxyApiWire::ChatCompletions,
+    ));
+    let other = client
+        .request::<CliProxyApiGet>(&other)
+        .await
+        .unwrap()
+        .preview
+        .unwrap();
+    assert_eq!(other.key_state, CliProxyApiKeyState::Keyless);
+    std::fs::write(
+        path,
+        format!("[providers.custom.cliproxyapi]\nbase_url = 'http://{address}/legacy/v1'\n"),
+    )
+    .unwrap();
+    let legacy = std::fs::read(path).unwrap();
+    assert_eq!(
+        client
+            .request::<CliProxyApiGet>(&inspect)
+            .await
+            .unwrap()
+            .preview,
+        None
+    );
+    assert_eq!(
+        client
+            .request::<CliProxyApiSet>(&CliProxyApiSetParams::new(environment, other))
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::ConfigConflict)
+    );
+    assert_eq!(std::fs::read(path).unwrap(), legacy);
+}

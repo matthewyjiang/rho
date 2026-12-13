@@ -15,3 +15,50 @@ fn the_methods_that_need_answer_are_in_name_order() {
         );
     }
 }
+
+// Covers: only a person's frontend may inspect or commit inference setup.
+// Owner: daemon protocol admission, before decoding a proposed destination.
+#[test]
+fn cliproxyapi_setup_requires_a_frontend_on_the_selected_machine() {
+    for (opener, role, capabilities, expected) in [
+        (
+            Opener::Device,
+            ClientRole::Frontend,
+            BTreeSet::from([ClientCapability::Answer]),
+            Ok(()),
+        ),
+        (
+            Opener::Device,
+            ClientRole::Frontend,
+            BTreeSet::new(),
+            Err(ErrorCode::CapabilityRequired),
+        ),
+        (
+            Opener::Client,
+            ClientRole::Agent,
+            BTreeSet::new(),
+            Err(ErrorCode::CapabilityRequired),
+        ),
+        (
+            Opener::LinkedMachine,
+            ClientRole::Agent,
+            BTreeSet::new(),
+            Err(ErrorCode::NotForLinkedMachines),
+        ),
+    ] {
+        let client = Declared {
+            role,
+            capabilities,
+            opener,
+        };
+        for method in [AUTH_CLIPROXYAPI_GET, AUTH_CLIPROXYAPI_SET] {
+            assert_eq!(
+                client
+                    .permit(method)
+                    .map_err(|error| error.error_code().unwrap()),
+                expected,
+                "{method} for {client:?}"
+            );
+        }
+    }
+}

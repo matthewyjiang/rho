@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 #[path = "cliproxyapi.rs"]
 mod cliproxyapi;
 pub(crate) use cliproxyapi::BoundEndpoint;
-pub use cliproxyapi::CliProxyApi;
+pub use cliproxyapi::{CliProxyApi, CliProxyApiKey};
 
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 

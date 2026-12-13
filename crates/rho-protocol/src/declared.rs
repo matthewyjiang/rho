@@ -217,6 +217,9 @@ const NEEDS_ANSWER: &[&str] = &[
     AGENTS_FILE_DELETE,
     AGENTS_FILE_SET,
     AGENTS_MODEL_SET,
+    // Preview reveals whether a destination has a key; save chooses where turns go.
+    AUTH_CLIPROXYAPI_GET,
+    AUTH_CLIPROXYAPI_SET,
     // Driving a session's browser acts for the person watching it; watching
     // stays open.
     BROWSER_CLOSE,

@@ -99,6 +99,8 @@
 //! | [`LIMITS_READ`] | [`LimitsReadParams`] | [`LimitsReadResponse`] |
 //! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
+//! | [`AUTH_CLIPROXYAPI_GET`] | [`CliProxyApiGetParams`] | [`CliProxyApiGetResponse`] |
+//! | [`AUTH_CLIPROXYAPI_SET`] | [`CliProxyApiSetParams`] | [`CliProxyApiSetResponse`] |
 //! | [`AUTH_KEY`] | [`AuthKeyParams`] | [`AuthKeyResponse`] |
 //! | [`AUTH_LOGOUT`] | [`AuthLogoutParams`] | [`AuthLogoutResponse`] |
 //! | [`AUTH_LOGIN`] | [`AuthLoginParams`] | [`AuthLoginResponse`] |
@@ -187,6 +189,7 @@ mod auth;
 mod background;
 mod browser;
 mod catalog;
+mod cliproxyapi;
 mod compression;
 mod config;
 mod config_table;
@@ -259,6 +262,7 @@ pub use auth::*;
 pub use background::*;
 pub use browser::*;
 pub use catalog::*;
+pub use cliproxyapi::*;
 pub use compression::*;
 pub use config::*;
 pub use config_table::*;
@@ -740,6 +744,8 @@ protocol! {
         LimitsRead = LIMITS_READ: LimitsReadParams => LimitsReadResponse,
         ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
+        CliProxyApiGet = AUTH_CLIPROXYAPI_GET: CliProxyApiGetParams => CliProxyApiGetResponse,
+        CliProxyApiSet = AUTH_CLIPROXYAPI_SET: CliProxyApiSetParams => CliProxyApiSetResponse,
         AuthKey = AUTH_KEY: AuthKeyParams => AuthKeyResponse,
         AuthLogout = AUTH_LOGOUT: AuthLogoutParams => AuthLogoutResponse,
         AuthLogin = AUTH_LOGIN: AuthLoginParams => AuthLoginResponse,

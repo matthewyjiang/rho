@@ -782,6 +782,13 @@ impl ProxySetup {
         Ok(Some(Self { previous, proposed }))
     }
 
+    pub(crate) fn destination(&self) -> CliProxyApi<'_> {
+        CliProxyApi {
+            base_url: &self.proposed.base_url,
+            api: self.proposed.api,
+        }
+    }
+
     pub(crate) fn base(&self) -> &str {
         self.proposed.base_url.as_str()
     }

@@ -31,6 +31,24 @@ use crate::{
 /// unless overridden, so a daemon without settings implements none of
 /// them.
 pub trait SettingsService: Send + Sync {
+    /// Previews CLIProxyAPI inference setup without contacting the host.
+    fn get_cliproxyapi(
+        &self,
+        params: CliProxyApiGetParams,
+    ) -> impl Future<Output = Result<CliProxyApiGetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AUTH_CLIPROXYAPI_GET)
+    }
+
+    /// Confirms CLIProxyAPI inference setup. Never log the supplied key.
+    fn set_cliproxyapi(
+        &self,
+        params: CliProxyApiSetParams,
+    ) -> impl Future<Output = Result<CliProxyApiSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AUTH_CLIPROXYAPI_SET)
+    }
+
     /// Answers `rho/config/schema`: every agent setting.
     fn config_schema(&self) -> impl Future<Output = Result<ConfigSchema, RpcError>> + Send {
         unsupported(CONFIG_SCHEMA)

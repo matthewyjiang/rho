@@ -2638,6 +2638,187 @@
       ],
       "type": "object"
     },
+    "CliProxyApiEndpoint": {
+      "description": "The full inference API base on the selected machine, including any prefix.",
+      "properties": {
+        "api": {
+          "$ref": "#/$defs/CliProxyApiWire"
+        },
+        "base_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_url",
+        "api"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiGetParams": {
+      "description": "Params of [`AUTH_CLIPROXYAPI_GET`]. Needs capability `answer`.",
+      "properties": {
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProxyApiEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit for the saved endpoint, or the daemon's defaults before opt-in."
+        },
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        }
+      },
+      "required": [
+        "environment"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiGetResponse": {
+      "description": "Result of [`AUTH_CLIPROXYAPI_GET`].",
+      "properties": {
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProxyApiPreview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent only for a legacy custom host. Use its normal sign-in instead."
+        }
+      },
+      "type": "object"
+    },
+    "CliProxyApiKeyState": {
+      "anyOf": [
+        {
+          "enum": [
+            "keyless",
+            "stored"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "environment",
+          "description": "A client environment override wins. A replacement is refused.",
+          "type": "string"
+        },
+        {
+          "const": "store_unavailable",
+          "description": "The store could not be read. Resolve this before confirming.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What leaving the key field blank means at the previewed destination."
+    },
+    "CliProxyApiPreview": {
+      "description": "Show the destination and key state together. Re-read after changing the\ndestination or choosing a store. Never transfer a key between drafts.",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProxyApiEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when the daemon is not yet configured."
+        },
+        "destination": {
+          "$ref": "#/$defs/CliProxyApiEndpoint"
+        },
+        "key_state": {
+          "$ref": "#/$defs/CliProxyApiKeyState"
+        },
+        "store": {
+          "$ref": "#/$defs/CredentialStoreStatus",
+          "description": "The store effective for the asking client's sessions."
+        }
+      },
+      "required": [
+        "destination",
+        "key_state",
+        "store"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiSetParams": {
+      "description": "Params of [`AUTH_CLIPROXYAPI_SET`]. Needs capability `answer`.",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        },
+        "key": {
+          "description": "An optional nonblank replacement inference key. Omit to keep the\npreviewed state. To clear an installed key use `rho/auth/logout`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preview": {
+          "$ref": "#/$defs/CliProxyApiPreview",
+          "description": "The preview the user confirmed. A stale preview is refused."
+        }
+      },
+      "required": [
+        "environment",
+        "preview"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiSetResponse": {
+      "description": "Result of [`AUTH_CLIPROXYAPI_SET`]. The profile is saved even when its\nmodels could not be discovered.",
+      "properties": {
+        "refreshed": {
+          "items": {
+            "$ref": "#/$defs/ModelListRefresh"
+          },
+          "type": "array"
+        },
+        "unchecked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UncheckedKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "refreshed"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiWire": {
+      "anyOf": [
+        {
+          "enum": [
+            "responses",
+            "chat-completions"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The API used for turns. Both discover models at the same base."
+    },
     "ClientCapability": {
       "description": "Something a connection declares it does, which the daemon then lets it\ndo. A method that needs a capability the connection did not declare is\nrefused with [`crate::ErrorCode::CapabilityRequired`]. The daemon reads\nit, so it has no `Unknown`.",
       "oneOf": [
@@ -25937,6 +26118,22 @@
       },
       "result": {
         "$ref": "#/$defs/AuthChooseStoreResponse"
+      }
+    },
+    "rho/auth/cliproxyapi/get": {
+      "params": {
+        "$ref": "#/$defs/CliProxyApiGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CliProxyApiGetResponse"
+      }
+    },
+    "rho/auth/cliproxyapi/set": {
+      "params": {
+        "$ref": "#/$defs/CliProxyApiSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CliProxyApiSetResponse"
       }
     },
     "rho/auth/key": {
