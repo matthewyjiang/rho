@@ -119,7 +119,7 @@ impl fmt::Debug for MonitorValidateParams {
 }
 
 /// Counts refer to advertised plugin coverage, not successful quota reads.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum MonitorValidateResponse {
@@ -136,10 +136,18 @@ pub enum MonitorValidateResponse {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum MonitorFailure {
+    TooLarge {
+        budget: String,
+        limit: usize,
+        observed: usize,
+    },
+    TimedOut {
+        seconds: u64,
+    },
     Certificate,
     Connection,
     Denied,

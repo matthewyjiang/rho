@@ -294,6 +294,15 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("ModelRuntime", reads_as(unseen(), ModelRuntime::Unknown)),
         (
+            "MonitorFailure",
+            reads_as(unseen_kind(), MonitorFailure::Unknown),
+        ),
+        ("MonitorState", reads_as(unseen(), MonitorState::Unknown)),
+        (
+            "MonitorValidateResponse",
+            reads_as(json!({"status":"new"}), MonitorValidateResponse::Unknown),
+        ),
+        (
             "NotificationDelivery",
             reads_as(unseen(), NotificationDelivery::Unknown),
         ),

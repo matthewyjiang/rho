@@ -152,6 +152,10 @@ pub(super) struct Connection {
     pub key: String,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("monitor setup changed")]
+pub(super) struct Changed;
+
 #[derive(PartialEq, Eq)]
 pub(crate) struct Snapshot {
     backend: CredentialStoreBackend,
@@ -197,7 +201,7 @@ impl Snapshot {
         let file = path()?;
         let _lock = acquire_edit_lock(&file)?;
         let _config = acquire_edit_lock(&Config::default_path()?)?;
-        ensure!(Self::current()? == *self, "monitor setup changed");
+        ensure!(Self::current()? == *self, Changed);
         cleanup(&file, self.active)?;
         let active = Activation {
             inference: self.inference,
@@ -222,7 +226,7 @@ impl Snapshot {
         store
             .set_secret(&active.account(), &saved)
             .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-        ensure!(Self::current()? == *self, "monitor setup changed");
+        ensure!(Self::current()? == *self, Changed);
         write_atomically(&file, &marker)?;
         Ok(cleanup(&file, Some(active)).is_err())
     }
@@ -246,13 +250,25 @@ fn cleanup(file: &Path, current: Option<Activation>) -> anyhow::Result<()> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
     }
-    for line in fs::read_to_string(&pending)?.lines() {
-        let record = Activation::parse(line)?;
-        if current.is_none_or(|a| a.nonce != record.nonce) {
-            open_credential_store(record.backend)
-                .and_then(|store| store.delete_secret(&record.account()))
-                .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
+    let journal = fs::read_to_string(&pending)?;
+    let mut retained = Vec::new();
+    for line in journal.lines() {
+        match Activation::parse(line) {
+            Ok(record) if current.is_some_and(|a| a.nonce == record.nonce) => {}
+            Ok(record)
+                if open_credential_store(record.backend)
+                    .and_then(|store| store.delete_secret(&record.account()))
+                    .is_ok() => {}
+            _ => retained.push(line.to_owned()),
         }
+    }
+    if !retained.is_empty() {
+        // Forget must still recognize the active marker if cleanup failed.
+        if let Some(active) = current {
+            retained.push(active.marker());
+        }
+        write_atomically(&pending, &retained.join("\n"))?;
+        anyhow::bail!(STORE_ERROR);
     }
     fs::remove_file(pending)?;
     Ok(())

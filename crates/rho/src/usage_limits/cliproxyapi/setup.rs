@@ -101,8 +101,15 @@ impl Validated {
     pub(crate) async fn enable(self) -> Result<MonitorEnableResponse, RpcError> {
         self.snapshot.check().await?;
         tokio::task::spawn_blocking(move || self.snapshot.install(self.connection))
-            .await.ok().and_then(Result::ok).map(MonitorEnableResponse::new)
-            .ok_or_else(|| RpcError::new(ErrorCode::CredentialStoreUnavailable,"could not confirm monitor setup; check settings and credential store before retrying"))
+            .await.map_err(|_| RpcError::new(ErrorCode::InternalError,"could not confirm monitor setup; check settings before retrying"))?
+            .map(MonitorEnableResponse::new)
+            .map_err(|error| {
+                if error.downcast_ref::<std::io::Error>().is_some_and(|err| err.kind() == std::io::ErrorKind::WouldBlock) || error.is::<binding::Changed>() {
+                    stale()
+                } else {
+                    RpcError::new(ErrorCode::CredentialStoreUnavailable,"could not confirm monitor setup; check settings and credential store before retrying")
+                }
+            })
     }
 }
 
@@ -112,9 +119,21 @@ impl Problem {
             Self::Unsupported => MonitorFailure::Unsupported,
             Self::Denied => MonitorFailure::Denied,
             Self::Redirect => MonitorFailure::Redirect,
-            Self::Connection | Self::TimedOut => MonitorFailure::Connection,
+            Self::Connection => MonitorFailure::Connection,
+            Self::TimedOut => MonitorFailure::TimedOut {
+                seconds: DEADLINE.as_secs(),
+            },
             Self::Certificate => MonitorFailure::Certificate,
-            Self::Incomplete | Self::Size { .. } => MonitorFailure::Incomplete,
+            Self::Incomplete => MonitorFailure::Incomplete,
+            Self::Size {
+                budget,
+                limit,
+                observed,
+            } => MonitorFailure::TooLarge {
+                budget: budget.into(),
+                limit,
+                observed,
+            },
             Self::Throttled(_) => MonitorFailure::RateLimited,
             Self::Unavailable | Self::Server | Self::Credential | Self::Plugin => {
                 MonitorFailure::Service

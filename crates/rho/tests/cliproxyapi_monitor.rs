@@ -286,10 +286,27 @@ async fn confirm_only_the_tested_monitor() -> anyhow::Result<()> {
         }
     ));
     assert_eq!(std::fs::read(&marker)?, previous);
+    let store = FileCredentialStore::with_rho_home(home.rho_home())?;
+    let pending = marker.with_extension("pending");
+    let nonce = uuid::Uuid::new_v4();
+    let account = format!("monitoring:cliproxyapi:{nonce}");
+    let interrupted = format!("file:{nonce}");
+    store.set_secret(&account, "before-switch")?;
+    std::fs::write(
+        &pending,
+        format!("{interrupted}\n{}", std::fs::read_to_string(&marker)?),
+    )?;
     owner.request::<MonitorEnable>(&ready().await?).await?;
+    assert!(store.get_secret_fresh(&account)?.is_none());
     assert_ne!(std::fs::read(&marker)?, previous);
     let stale = ready().await?;
-    assert!(home
+    // A broken locator must not leave either accessible record behind.
+    store.set_secret(&account, "after-switch")?;
+    std::fs::write(
+        &pending,
+        format!("bad\n{}\n{interrupted}", std::fs::read_to_string(&marker)?),
+    )?;
+    assert!(!home
         .command(env!("CARGO_BIN_EXE_rho"))
         .args(["daemon", "cliproxyapi", "forget"])
         .output()?
@@ -297,7 +314,8 @@ async fn confirm_only_the_tested_monitor() -> anyhow::Result<()> {
         .success());
     assert!(owner.request::<MonitorEnable>(&stale).await.is_err());
     assert!(!marker.exists());
-    let store = FileCredentialStore::with_rho_home(home.rho_home())?;
+    assert_eq!(std::fs::read_to_string(pending)?, "bad");
+    assert!(store.get_secret_fresh(&account)?.is_none());
     assert!(!std::fs::read_to_string(store.secrets_path())?.contains(KEY));
     assert_eq!(
         proxy.lock().unwrap().calls,
