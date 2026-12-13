@@ -341,3 +341,99 @@ async fn accepted_input_survives_event_consumer_loss() {
     ));
     assert_eq!(core.persistence_snapshot().history(), expected);
 }
+
+// Covers: the host can suppress a redundant step, but cannot hide other
+// assistant content, consume a steer, or finish on a stale call id.
+// Owner: SDK orchestration.
+#[tokio::test]
+async fn finish_after_tool_requires_an_idle_matching_model_turn() {
+    use crate::{
+        model::{ToolCall, ToolSpec},
+        tool::{ScriptedTool, ScriptedToolOutcome, ToolOutput},
+        StopReason,
+    };
+    let call = |id: &str| {
+        ContentBlock::ToolCall(ToolCall::new(
+            id.into(),
+            "work".into(),
+            serde_json::json!({}),
+        ))
+    };
+    let prose = ContentBlock::Text("earlier progress".into());
+    for (blocks, requested, steer, expected) in [
+        (vec![call("last")], "last", false, ""),
+        (vec![call("last")], "first", false, "continued"),
+        (vec![call("last")], "last", true, "continued"),
+        (
+            vec![prose.clone(), call("last")],
+            "last",
+            false,
+            "continued",
+        ),
+        (
+            vec![call("other"), call("last")],
+            "last",
+            false,
+            "continued",
+        ),
+    ] {
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("scripted", "test", "model"),
+            [
+                vec![prose.clone(), call("first")],
+                blocks,
+                vec![ContentBlock::Text("continued".into())],
+            ]
+            .map(|content| ScriptedTurn::completed(ModelResponse::Assistant(content))),
+        );
+        let runtime = Rho::builder()
+            .provider(provider.clone())
+            .tool(ScriptedTool::new(
+                ToolSpec {
+                    name: "work".into(),
+                    description: "work".into(),
+                    input_schema: serde_json::json!({"type":"object"}),
+                },
+                ScriptedToolOutcome::Success(ToolOutput::text("ok")),
+            ))
+            .build()
+            .unwrap();
+        let session = runtime.session(SessionOptions::default()).await.unwrap();
+        let (source, mut requests) = boundary_input_channel();
+        session.set_boundary_inputs(Some(source)).unwrap();
+        let mut run = session.start(UserInput::text("work")).await.unwrap();
+        let mut completed = Vec::new();
+        loop {
+            tokio::select! {
+                Some(request) = requests.recv() => {
+                    if request.boundary() == InputBoundary::BeforeProvider && provider.recorded_requests().len() == 2 {
+                        if steer {
+                            run.request_steer_retractable(UserInput::text("more")).unwrap().await.unwrap();
+                        }
+                        request.finish_after_tool(requested.into());
+                    } else {
+                        assert!(request.respond(None).await);
+                    }
+                }
+                event = run.next_event() => match event {
+                    Some(RunEvent::Completed { outcome }) => completed.push(outcome),
+                    Some(_) => {}
+                    None => break,
+                }
+            }
+        }
+        let outcome = run.outcome().await.unwrap();
+        assert_eq!(outcome.stop_reason(), StopReason::EndTurn);
+        assert_eq!(outcome.text(), expected);
+        if expected.is_empty() {
+            assert!(outcome.content().is_empty());
+            assert_eq!(provider.recorded_requests().len(), 2);
+            let history = session.history();
+            assert_eq!(history[1].completed_assistant_content().unwrap()[0], prose);
+            assert!(
+                matches!(history.last(), Some(Message::ToolResult(result)) if result.id == "last" && result.content == "ok")
+            );
+        }
+        assert_eq!(completed, vec![outcome]);
+    }
+}

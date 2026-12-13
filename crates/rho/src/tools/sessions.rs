@@ -59,6 +59,7 @@ impl Route {
             .get("anchor")
             .is_some_and(|anchor| !anchor.is_null());
         Some(match name {
+            "quiet_handoff" => Self::Control(Control::Prompt),
             "search" => Self::History(HistoryAction::Search),
             "recall" => Self::History(HistoryAction::Recall),
             "read" if anchored => Self::History(HistoryAction::Read),
@@ -219,7 +220,23 @@ impl Tool for Sessions {
                 };
                 format!("Search, read and drive rho sessions.\n{HISTORY_SEARCH}{recall}{HISTORY_READ}{CONTROL}{told}")
             },
-            input_schema: input_schema(self.recall.as_ref()),
+            input_schema: {
+                let mut schema = input_schema(self.recall.as_ref());
+                if self
+                    .binding
+                    .peers
+                    .get()
+                    .is_some_and(|inbox| inbox.builtin_lead)
+                {
+                    let action = &mut schema["properties"]["action"];
+                    action["enum"]
+                        .as_array_mut()
+                        .expect("sessions actions")
+                        .push("quiet_handoff".into());
+                    action["description"] = format!("{} quiet_handoff: prompt the sole blocked reporter and end this automatic turn if successful. Use alone without text, only when nothing needs the user.", action["description"].as_str().unwrap_or_default()).into();
+                }
+                schema
+            },
         }
     }
 
@@ -241,6 +258,8 @@ impl Tool for Sessions {
     ) -> ToolPrepareFuture<'a> {
         Box::pin(async move {
             let invalid = |error: String| ToolError::new(ToolErrorKind::InvalidArguments, error);
+            let handoff = (invocation.arguments()["action"] == "quiet_handoff")
+                .then(|| invocation.id().as_str().to_owned());
             let request = match Action::parse(invocation.into_arguments())
                 .map_err(|error| invalid(error.to_string()))?
             {
@@ -257,7 +276,8 @@ impl Tool for Sessions {
                         .map_err(|error| invalid(error.to_string()))?;
                     return Ok(self.prepare_recall(recall, request));
                 }
-                Action::Control(call) => {
+                Action::Control(mut call) => {
+                    call.handoff = handoff;
                     let peers = self.binding.peers.get().cloned();
                     return control::prepare(
                         call,

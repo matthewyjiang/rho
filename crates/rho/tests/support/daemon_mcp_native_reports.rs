@@ -319,6 +319,30 @@ fn told(notices: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Works until `go` appears in its workspace, then reports.
+fn worker(id: &str, workspace: &std::path::Path) -> serde_json::Value {
+    let wait = format!(
+        "while [ ! -e {} ]; do sleep 0.02; done",
+        workspace.join("go").display()
+    );
+    let steps = [
+        vec![tool_call(
+            "process",
+            "process",
+            json!({"action": "start", "command": wait}),
+        )],
+        vec![report("done")],
+    ];
+    let mut call = native(json!({
+        "action": "new",
+        "workspace": workspace,
+        "agent": "pr-worker",
+        "prompt": script(&steps),
+    }));
+    call["id"] = json!(id);
+    call
+}
+
 // Covers: the lead's flow for a workstream, on the built-in agents. A new
 // `lead` starts an `orchestrator`, which starts two `pr-worker`s. Each
 // worker's first turn ends without a report while its work runs, and tells
@@ -338,29 +362,6 @@ async fn a_two_worker_workstream_wakes_the_lead_once() {
     );
     let client = sandbox.start_daemon("tool-call").await;
     let lead = new_lead(&sandbox, &client).await.session;
-    // Works until `go` appears in its workspace, then reports.
-    let worker = |id: &str, workspace: &std::path::Path| {
-        let wait = format!(
-            "while [ ! -e {} ]; do sleep 0.02; done",
-            workspace.join("go").display()
-        );
-        let steps = [
-            vec![tool_call(
-                "process",
-                "process",
-                json!({"action": "start", "command": wait}),
-            )],
-            vec![report("done")],
-        ];
-        let mut call = native(json!({
-            "action": "new",
-            "workspace": workspace,
-            "agent": "pr-worker",
-            "prompt": script(&steps),
-        }));
-        call["id"] = json!(id);
-        call
-    };
     let orchestrator_steps = [
         vec![worker("first", &first_work), worker("second", &second_work)],
         vec![],

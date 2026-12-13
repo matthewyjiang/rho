@@ -181,6 +181,7 @@ impl BoundRuntime {
 
 #[derive(Clone, Debug)]
 pub(crate) struct BoundAgent {
+    pub(super) origin: Option<crate::agent::AgentOrigin>,
     definition: Arc<AgentDefinition>,
     fingerprint: AgentFingerprint,
     runtime: BoundRuntime,
@@ -460,6 +461,7 @@ impl AgentBinder {
             }
         };
         Ok(BoundAgent {
+            origin: None,
             definition,
             fingerprint,
             runtime,
@@ -547,6 +549,7 @@ impl AgentBinder {
             }
         };
         Ok(BoundAgent {
+            origin: None,
             definition,
             fingerprint,
             runtime,

@@ -70,6 +70,7 @@ const DETAIL_CHARS: usize = 160;
 /// clones share the notices.
 #[derive(Clone, Default)]
 pub(crate) struct PeerInbox {
+    pub(crate) builtin_lead: bool,
     shared: Arc<Shared>,
 }
 
@@ -82,6 +83,7 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
+    handoff: Handoff,
     /// The latest notice of each started session, oldest first.
     notices: Vec<PeerNotice>,
     /// What runs once the notices waiting, and those they replaced, are
@@ -275,7 +277,76 @@ pub(crate) struct Expectation {
     session: Addressed,
 }
 
+#[derive(Default)]
+enum Handoff {
+    #[default]
+    Disabled,
+    AwaitingReport,
+    Blocked(rho_sdk::SessionId),
+    Resumed(String),
+}
+
 impl PeerInbox {
+    pub(crate) fn for_agent(agent: &crate::app::agent_binding::BoundAgent) -> Self {
+        Self {
+            builtin_lead: agent.id().as_str() == crate::agent::LEAD_AGENT_ID
+                && agent.origin == Some(crate::agent::AgentOrigin::BuiltIn),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn begin_lead_delivery(&self) {
+        if self.builtin_lead {
+            self.state().handoff = Handoff::AwaitingReport;
+        }
+    }
+
+    /// Only a lone, local blocked report on the first boundary can be handed back.
+    pub(crate) fn offer_handoff(&self, notices: &[PeerNotice]) {
+        let mut state = self.state();
+        state.handoff = match (&state.handoff, notices) {
+            (Handoff::AwaitingReport, [notice])
+                if matches!(
+                    notice.event,
+                    PeerEvent::TurnEnded(PeerTurnEnd::Answered {
+                        stop: AnswerStop::EndTurn,
+                        report: Some(ReportKind::Blocked),
+                        ..
+                    })
+                ) =>
+            {
+                notice
+                    .session
+                    .local()
+                    .cloned()
+                    .map_or(Handoff::Disabled, Handoff::Blocked)
+            }
+            _ => Handoff::Disabled,
+        };
+    }
+
+    pub(crate) fn can_hand_back(&self, session: &str) -> bool {
+        matches!(&self.state().handoff, Handoff::Blocked(id) if id.as_str() == session)
+    }
+
+    pub(crate) fn resumed(&self, call: String) {
+        let mut state = self.state();
+        if matches!(state.handoff, Handoff::Blocked(_)) {
+            state.handoff = Handoff::Resumed(call);
+        }
+    }
+
+    pub(crate) fn take_handoff(&self) -> Option<String> {
+        let mut state = self.state();
+        if let Handoff::Resumed(call) = &mut state.handoff {
+            let call = std::mem::take(call);
+            state.handoff = Handoff::Disabled;
+            Some(call)
+        } else {
+            None
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         // Each change is whole once its line runs, so a panic cannot leave
         // one half-changed.
@@ -393,7 +464,9 @@ impl PeerInbox {
 
     /// A turn of the session began: it has heard from nobody yet.
     pub(crate) fn turn_began(&self) {
-        self.state().heard.clear();
+        let mut state = self.state();
+        state.heard.clear();
+        state.handoff = Handoff::Disabled;
     }
 
     /// Takes every notice that waits, oldest first.
