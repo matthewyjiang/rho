@@ -379,10 +379,12 @@ impl UploadService for Service {
         batch
             .run(caller, move |batch, caller, writer| {
                 batch.current(&host)?;
+                let owner = batch.session.upload_owner();
+                let absent = !*opened && !owner.exists(&host.rho_home);
                 let begin = Writer::begin(&host, batch, params);
-                // Reservation can create the owner before opening the first
-                // file fails. Rollback removes the batch, not that owner.
-                *opened |= begin.is_ok() || batch.session.upload_owner().exists(&host.rho_home);
+                // Rollback removes staging, not a newly created owner. A
+                // refused begin must not claim an older retirement instead.
+                *opened |= begin.is_ok() || (absent && owner.exists(&host.rho_home));
                 *writer = Some(begin?);
                 batch.live(caller)?;
                 Ok(UploadBeginResponse {

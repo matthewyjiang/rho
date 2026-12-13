@@ -778,10 +778,11 @@ async fn unrelated_uploads_file_does_not_block_discard() {
     assert_eq!(fs::read(path).unwrap(), [42]);
 }
 
-// Covers: only the saved store may supersede an interrupted deletion marker.
-// Owner: daemon session deletion preflight.
+// Covers: a refused begin cannot make an existing retirement subject to
+// unsaved discard, even if a turn holds the saved engine at delete preflight.
+// Owner: daemon upload ownership, not saved-store deletion.
 #[tokio::test]
-async fn saved_owner_does_not_require_unsaved_discard() {
+async fn refused_begin_does_not_claim_a_saved_owner() {
     let home = TempDir::new().unwrap();
     let workspace = TempDir::new().unwrap();
     let sessions = host(home.path());
@@ -797,13 +798,7 @@ async fn saved_owner_does_not_require_unsaved_discard() {
         .request::<UploadBegin>(&manifest(&session, 1))
         .await
         .is_err());
-    sessions
-        .delete(wire::SessionDeleteParams {
-            session: session_to_wire(session.id.clone()),
-            unless_attached: false,
-            work: wire::DeleteWork::Refuse,
-        })
-        .await
-        .unwrap();
+    let _engine = session.engine.lock().await;
+    assert!(sessions.stage_discard(&session).await.unwrap().is_none());
     assert!(marker.is_dir());
 }
