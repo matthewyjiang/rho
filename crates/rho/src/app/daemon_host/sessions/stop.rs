@@ -82,28 +82,30 @@ impl Sessions {
             true
         });
         let deadline = stop_requested + DRAIN_TIMEOUT;
-        let drained = tokio::time::timeout_at(
-            deadline,
-            futures_util::future::join(
-                futures_util::future::join_all(teardowns),
-                // Wait for concurrent unloads before retrying their retirements.
-                self.unloading.write(),
-            ),
-        )
-        .await;
-        if drained.is_err() {
+        // Once all evictions finish, retry their pending markers independently
+        // of any unrelated turn still saving. Only runtime drain gates restart.
+        let (teardowns, unloads) = tokio::join!(
+            tokio::time::timeout_at(deadline, futures_util::future::join_all(teardowns)),
+            async {
+                let _unloading = tokio::time::timeout_at(deadline, self.unloading.write())
+                    .await
+                    .ok()?;
+                Some(matches!(
+                    tokio::time::timeout_at(deadline, self.finish_discards()).await,
+                    Ok(true)
+                ))
+            },
+        );
+        let drained = teardowns.is_ok() && unloads.is_some();
+        if !drained {
             tracing::warn!(
                 timeout = ?DRAIN_TIMEOUT,
                 "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
             );
         }
-        if let Ok((retired, _unloading)) = &drained {
-            let pending = tokio::time::timeout_at(deadline, self.finish_discards()).await;
-            if !matches!(pending, Ok(true)) || retired.contains(&false) {
-                tracing::warn!("could not retire discarded session uploads at shutdown");
-            }
+        if unloads == Some(false) || teardowns.is_ok_and(|retired| retired.contains(&false)) {
+            tracing::warn!("could not retire discarded session uploads at shutdown");
         }
-        let drained = drained.is_ok();
         // After the sessions, which close their contexts as they tear down.
         if let Some(browsers) = &self.browsers {
             browsers.close().await;

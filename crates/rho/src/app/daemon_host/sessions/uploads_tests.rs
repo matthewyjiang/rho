@@ -92,6 +92,10 @@ impl UploadSource for File {
 fn host(home: &Path) -> Arc<Sessions> {
     let home = home.join("a home é");
     fs::create_dir(&home).unwrap();
+    host_in(&home)
+}
+
+fn host_in(home: &Path) -> Arc<Sessions> {
     let home = home.canonicalize().unwrap();
     Sessions::new(
         Arc::new(JobRegistry::open(JobStore::open(&home).unwrap())),
@@ -572,6 +576,30 @@ async fn block_writer(
     (locked, disk)
 }
 
+// The catalog resolves the process-wide RHO_HOME. Give each delete test its
+// own store without changing the environment of other library tests.
+fn delete_host() -> Option<Arc<Sessions>> {
+    const CHILD: &str = "RHO_UPLOAD_DELETE_TEST";
+    let thread = std::thread::current();
+    let name = thread.name().expect("named test thread");
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return Some(host_in(&crate::paths::rho_dir().unwrap()));
+    }
+    let home = TempDir::new().unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, name)
+        .env("RHO_HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(
+        home.path().join("sessions").exists(),
+        "delete test did not run"
+    );
+    None
+}
+
 fn marker(sessions: &Sessions, session: &LoadedSession) -> std::path::PathBuf {
     let owner = session.upload_owner().path(&sessions.rho_home);
     owner.with_file_name(format!(
@@ -584,9 +612,10 @@ fn marker(sessions: &Sessions, session: &LoadedSession) -> std::path::PathBuf {
 // Owner: daemon session deletion.
 #[tokio::test]
 async fn failed_retirement_keeps_the_unsaved_session_for_retry() {
-    let home = TempDir::new().unwrap();
+    let Some(sessions) = delete_host() else {
+        return;
+    };
     let workspace = TempDir::new().unwrap();
-    let sessions = host(home.path());
     let session = load(&sessions, &workspace, Load::Unsaved).await;
     let client = connect(&sessions).await;
     let id = session_to_wire(session.id.clone());
@@ -626,9 +655,10 @@ async fn failed_retirement_keeps_the_unsaved_session_for_retry() {
 // Owner: daemon upload retirement.
 #[tokio::test]
 async fn discard_only_takes_effect_at_eviction() {
-    let home = TempDir::new().unwrap();
+    let Some(sessions) = delete_host() else {
+        return;
+    };
     let workspace = TempDir::new().unwrap();
-    let sessions = host(home.path());
     let session = load(&sessions, &workspace, Load::Unsaved).await;
     let client = connect(&sessions).await;
     let id = session_to_wire(session.id.clone());
@@ -750,14 +780,50 @@ async fn retirement_failure_does_not_veto_restart_or_remove_saved_files() {
     }
 }
 
+// Covers: a stalled runtime must not starve a retry after another owner's eviction.
+// Owner: daemon shutdown.
+#[tokio::test(start_paused = true)]
+async fn shutdown_retries_pending_discards_while_other_engines_drain() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let files = client
+        .upload_attachments(
+            session_to_wire(session.id.clone()),
+            vec![File(vec![42])],
+            pending(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let path = Path::new(files[0].path.as_str());
+    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
+    assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
+    sessions.record_discards(&session.id, vec![staged], std::iter::empty());
+    sessions.drain_uploads(&session).await;
+    let obstacle = marker(&sessions, &session);
+    fs::create_dir(&obstacle).unwrap();
+    assert!(sessions.retire_discarded(&session.id).await.is_err());
+    assert!(path.exists());
+    fs::remove_dir(obstacle).unwrap();
+
+    let stalled = load(&sessions, &workspace, Load::Unsaved).await;
+    let _engine = stalled.engine.lock().await;
+    assert!(!sessions.stop(tokio::time::Instant::now()).await);
+    assert!(!path.exists());
+}
+
 // Covers: Stop must not cancel a queued first prompt when retirement is refused.
 // Owner: daemon delete preflight.
 #[tokio::test]
 async fn retirement_precedes_stop_and_only_applies_to_upload_owners() {
     use crate::app::daemon_host::jobs::TurnRecord;
-    let home = TempDir::new().unwrap();
+    let Some(sessions) = delete_host() else {
+        return;
+    };
     let workspace = TempDir::new().unwrap();
-    let sessions = host(home.path());
     let session = load(&sessions, &workspace, Load::Unsaved).await;
     let client = connect(&sessions).await;
     let id = session_to_wire(session.id.clone());
@@ -786,9 +852,10 @@ async fn retirement_precedes_stop_and_only_applies_to_upload_owners() {
 // Owner: daemon upload ownership.
 #[tokio::test]
 async fn unrelated_uploads_file_does_not_block_discard() {
-    let home = TempDir::new().unwrap();
+    let Some(sessions) = delete_host() else {
+        return;
+    };
     let workspace = TempDir::new().unwrap();
-    let sessions = host(home.path());
     let path = sessions.rho_home.join("uploads");
     fs::write(&path, [42]).unwrap();
     let session = load(&sessions, &workspace, Load::Unsaved).await;
