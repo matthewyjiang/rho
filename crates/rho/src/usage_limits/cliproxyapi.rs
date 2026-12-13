@@ -4,7 +4,10 @@
 mod binding;
 mod reports;
 
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use futures_util::future::join_all;
 use reqwest::{header::RETRY_AFTER, Response, StatusCode};
@@ -15,19 +18,18 @@ use rho_protocol::{
 use tokio::time::{timeout_at, Instant};
 
 use super::now_unix;
-use crate::usage_limits_cache::{Binding, Slot};
+use crate::usage_limits_cache::Slot;
 pub(crate) use binding::{forget, Setup};
 use binding::{Activation, Connection};
 use reports::{notice, Target};
 
 const LABEL: &str = "CLIProxyAPI (daemon)";
-// One existing CP4 HTTP deadline for the pass, not one per account. Four
-// simultaneous requests overlapped 200 loopback reads in 62 ms (median).
+// One CP4 deadline for the whole pass, not one per account. Batches bound
+// both simultaneous plugin calls and work started before a throttle arrives.
 const DEADLINE: Duration = Duration::from_secs(30);
 const LANES: usize = 4;
-// A 200-bucket fixture fits in 16 KiB; use agy's 64 KiB report budget.
-// 10,000 projected windows used 883,026 bytes; leave room for the RPC
-// envelope below MAX_LINE_BYTES even when the input is much larger.
+// Use agy's report budget per account. Leave headroom below the RPC line
+// ceiling for serialization, framing and operator-visible budget notices.
 const QUOTA_BYTES: usize = 64 * 1024;
 const WINDOW_BYTES: usize = 1024 * 1024;
 
@@ -35,6 +37,7 @@ const WINDOW_BYTES: usize = 1024 * 1024;
 pub(crate) struct Monitor {
     slot: Slot,
     throttle: Backoff,
+    worker: Arc<tokio::sync::Mutex<()>>,
 }
 
 type Backoff = Mutex<Option<(Activation, Instant, Duration)>>;
@@ -90,8 +93,7 @@ impl Monitor {
                 return Ok(Some(row));
             }
         };
-        let binding = active.identity();
-        let id = LimitsSectionId::new(format!("cliproxyapi:{}", hex::encode(binding)));
+        let id = active.section_id();
         let mut row = LimitsSection::new(id, LABEL.into());
         row.refreshable = true;
         let Some(requested) = refresh else {
@@ -102,10 +104,7 @@ impl Monitor {
         }
         let result = self
             .slot
-            .refresh(
-                Binding::Credentials(binding),
-                self.refresh(active, row.clone()),
-            )
+            .refresh(active.binding(), self.refresh(active, row.clone()))
             .await;
         if !current_activation(active).await {
             return Ok(None);
@@ -127,7 +126,12 @@ impl Monitor {
             return Some(row);
         }
         let mut sample = LimitsSample::new(LimitsOrigin::Live, now_unix(), Vec::new());
-        if let Err(problem) = collect(active, &mut sample, &self.throttle).await {
+        let deadline = Instant::now() + DEADLINE;
+        let pass = self.collect(active, &mut sample, deadline);
+        if let Err(problem) = timeout_at(deadline, pass)
+            .await
+            .unwrap_or(Err(Problem::TimedOut))
+        {
             if let Problem::Throttled(wait) = problem {
                 *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((active, Instant::now(), wait));
@@ -154,101 +158,114 @@ async fn current_activation(active: Activation) -> bool {
     matches!(tokio::task::spawn_blocking(Activation::current).await, Ok(Ok(Some(current))) if current == active)
 }
 
-async fn collect(
-    active: Activation,
-    sample: &mut LimitsSample,
-    throttle: &Backoff,
-) -> Result<(), Problem> {
-    let connection = tokio::task::spawn_blocking(move || active.load())
+impl Monitor {
+    // A timeout cannot cancel a keyring call or a blocking parser. Its worker
+    // keeps the permit until it exits so later refreshes cannot pile up.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        run: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Problem> {
+        let permit = self
+            .worker
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| Problem::Unavailable)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            run()
+        })
         .await
-        .ok()
-        .flatten()
-        .ok_or(Problem::Unavailable)?;
-    let client = crate::web_client::no_redirect_builder()
-        .no_proxy()
-        .build()
-        .map_err(|_| Problem::Unavailable)?;
-    let deadline = Instant::now() + DEADLINE;
-    if !current_activation(active).await {
-        return Err(Problem::Unavailable);
+        .map_err(|_| Problem::Unavailable)
     }
-    let list = client.get(format!("{}/credentials", connection.root));
-    let body = timeout_at(
-        deadline,
-        receive(list, &connection, "inventory", MAX_LINE_BYTES),
-    )
-    .await
-    .map_err(|_| Problem::TimedOut)??;
-    let accounts = tokio::task::spawn_blocking(move || reports::accounts(&body))
-        .await
-        .map_err(|_| Problem::Unavailable)??;
-    if accounts.incomplete {
-        sample.partial = true;
-        sample.windows.push(notice(
-            "Monitor".into(),
-            "unsupported or ambiguous accounts".into(),
-        ));
-    }
-    let mut bytes = 0;
-    for batch in accounts.targets.chunks(LANES) {
+
+    async fn collect(
+        &self,
+        active: Activation,
+        sample: &mut LimitsSample,
+        deadline: Instant,
+    ) -> Result<(), Problem> {
+        let connection = self
+            .blocking(move || active.load())
+            .await?
+            .ok_or(Problem::Unavailable)?;
+        let client = crate::web_client::no_redirect_builder()
+            .no_proxy()
+            .build()
+            .map_err(|_| Problem::Unavailable)?;
         if !current_activation(active).await {
             return Err(Problem::Unavailable);
         }
-        if Instant::now() >= deadline {
-            return Err(Problem::TimedOut);
+        let list = client.get(format!("{}/credentials", connection.root));
+        let body = receive(list, &connection, "inventory", MAX_LINE_BYTES).await?;
+        let accounts = self.blocking(move || reports::accounts(&body)).await??;
+        if accounts.incomplete {
+            sample.partial = true;
+            sample.windows.push(notice(
+                "Monitor".into(),
+                "unsupported or ambiguous accounts".into(),
+            ));
         }
-        let requests = batch.iter().map(|target| async {
-            let fetch = quota(&client, &connection, target);
-            timeout_at(deadline, fetch)
-                .await
-                .unwrap_or(Err(Problem::TimedOut))
-        });
-        let reports = join_all(requests).await;
-        let retry = reports
-            .iter()
-            .filter_map(|report| match report {
-                Err(Problem::Throttled(wait)) => Some(*wait),
-                _ => None,
-            })
-            .max();
-        if let Some(wait) = retry {
-            *throttle.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some((active, Instant::now(), wait));
-        }
-        let mut expired = false;
-        for (target, result) in batch.iter().zip(reports) {
-            let windows = match result {
-                Ok(report) => {
-                    sample.partial |= report.partial;
-                    report.windows
-                }
-                Err(Problem::Denied) => return Err(Problem::Denied),
-                Err(problem) => {
-                    sample.partial = true;
-                    expired |= matches!(problem, Problem::TimedOut);
-                    vec![notice(format!("Account {}", target.number), problem.note())]
-                }
-            };
-            bytes += serde_json::to_vec(&windows)
-                .map_err(|_| Problem::Unavailable)?
-                .len();
-            if bytes > WINDOW_BYTES {
-                return Err(Problem::Size {
-                    budget: "windows",
-                    limit: WINDOW_BYTES,
-                    observed: bytes,
-                });
+        let mut bytes = 0;
+        for batch in accounts.targets.chunks(LANES) {
+            if !current_activation(active).await {
+                return Err(Problem::Unavailable);
             }
-            sample.windows.extend(windows);
+            if Instant::now() >= deadline {
+                return Err(Problem::TimedOut);
+            }
+            let requests = batch.iter().map(|target| async {
+                let fetch = quota(&client, &connection, target);
+                timeout_at(deadline, fetch)
+                    .await
+                    .unwrap_or(Err(Problem::TimedOut))
+            });
+            let reports = join_all(requests).await;
+            let retry = reports
+                .iter()
+                .filter_map(|report| match report {
+                    Err(Problem::Throttled(wait)) => Some(*wait),
+                    _ => None,
+                })
+                .max();
+            if let Some(wait) = retry {
+                *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((active, Instant::now(), wait));
+            }
+            let mut expired = false;
+            for (target, result) in batch.iter().zip(reports) {
+                let windows = match result {
+                    Ok(report) => {
+                        sample.partial |= report.partial;
+                        report.windows
+                    }
+                    Err(Problem::Denied) => return Err(Problem::Denied),
+                    Err(problem) => {
+                        sample.partial = true;
+                        expired |= matches!(problem, Problem::TimedOut);
+                        vec![notice(format!("Account {}", target.number), problem.note())]
+                    }
+                };
+                bytes += serde_json::to_vec(&windows)
+                    .map_err(|_| Problem::Unavailable)?
+                    .len();
+                if bytes > WINDOW_BYTES {
+                    return Err(Problem::Size {
+                        budget: "windows",
+                        limit: WINDOW_BYTES,
+                        observed: bytes,
+                    });
+                }
+                sample.windows.extend(windows);
+            }
+            if retry.is_some() {
+                break;
+            }
+            if expired {
+                return Err(Problem::TimedOut);
+            }
         }
-        if retry.is_some() {
-            break;
-        }
-        if expired {
-            return Err(Problem::TimedOut);
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 async fn quota(

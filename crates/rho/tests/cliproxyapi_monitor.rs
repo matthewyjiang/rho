@@ -274,7 +274,17 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
     );
     assert_eq!(proxy.lock().unwrap().calls.len(), 3);
     assert!(!home.daemon_log().contains("private-"));
+    // Simulate exit between writing the credential and committing setup.
+    let marker = home.rho_home().join("cliproxyapi-monitor");
+    let pending = marker.with_extension("pending");
+    std::fs::rename(marker, &pending)?;
+    assert!(local
+        .request::<LimitsRead>(&snapshot)
+        .await?
+        .sections
+        .is_empty());
     assert!(forget()?.status.success());
+    assert!(!pending.exists());
     assert_eq!(
         store.get_secret(&account)?.as_deref(),
         Some("private-inference-key")

@@ -15,6 +15,14 @@ fn discover_only_unambiguous_plugin_accounts() {
         {"auth_index":"e","disabled":false,"supports_quota":true,"quota_plugin_id":"ok","status":"disabled"},
         {"auth_index":"f","disabled":false,"supports_quota":true,"quota_plugin_id":"quota.v8","unavailable":true,"runtime_only":true}
     ]}"#;
+    let dense = format!(
+        r#"{{"files":[{}{{"auth_index":"first","disabled":false,"supports_quota":true,"quota_plugin_id":"ok"}},{{"auth_index":"first","disabled":true}}]}}"#,
+        "0,".repeat(10000)
+    );
+    let Ok(invalid) = accounts(dense.as_bytes()) else {
+        panic!("expected unambiguous inventory")
+    };
+    assert!(invalid.incomplete && invalid.targets.is_empty());
     let Ok(accounts) = accounts(inventory) else {
         panic!("expected discovery")
     };
@@ -57,6 +65,14 @@ fn keep_unknown_separate_from_zero_and_summary() {
             (Some(25.0), None)
         ]
     );
+    for body in [
+        r#"{"summary":false}"#,
+        r#"{"summary":null}"#,
+        r#"{"serverTimeOffsetMs":"0"}"#,
+        r#"{"subscription":[]}"#,
+    ] {
+        assert!(report(1, body.as_bytes()).is_err());
+    }
     let Ok(summary) = report(1, br#"{"summary":[{"key":"bill","value":100}]}"#) else {
         panic!("expected empty report")
     };

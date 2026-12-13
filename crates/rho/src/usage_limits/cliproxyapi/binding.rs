@@ -1,9 +1,14 @@
 //! A private activation per rho home. The URL and key are one immutable
 //! credential: no config edit or inference login can send the key elsewhere.
 
-use std::{fs, io::ErrorKind, path::PathBuf};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{ensure, Context};
+use rho_protocol::LimitsSectionId;
 use rho_providers::credentials::{open_credential_store, CredentialStoreBackend};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     config_writer::{edit_lock::acquire_edit_lock, write_atomically},
     credential_store,
+    usage_limits_cache::Binding,
 };
 
 const STORE_ERROR: &str = "could not access the daemon's CLIProxyAPI monitoring credential";
@@ -31,8 +37,13 @@ pub(super) struct Activation {
 
 impl Activation {
     pub(super) fn current() -> anyhow::Result<Option<Self>> {
-        let marker = match fs::read_to_string(path()?) {
-            Ok(marker) => marker,
+        Self::read(&path()?)
+    }
+
+    fn read(file: &Path) -> anyhow::Result<Option<Self>> {
+        let marker = match fs::symlink_metadata(file) {
+            Ok(metadata) if metadata.is_file() => fs::read_to_string(file)?,
+            Ok(_) => anyhow::bail!("invalid monitor activation"),
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
@@ -50,8 +61,14 @@ impl Activation {
         format!("monitoring:cliproxyapi:{}", self.nonce)
     }
 
-    pub(super) fn identity(self) -> [u8; 32] {
-        Sha256::digest(format!("{}:{}", self.backend.as_str(), self.nonce)).into()
+    pub(super) fn section_id(self) -> LimitsSectionId {
+        let public = Sha256::digest(format!("section:{}:{}", self.backend.as_str(), self.nonce));
+        LimitsSectionId::new(format!("cliproxyapi:{}", hex::encode(public)))
+    }
+
+    pub(super) fn binding(self) -> Binding {
+        let digest = Sha256::digest(format!("monitor:{}:{}", self.backend.as_str(), self.nonce));
+        Binding::Credentials(digest.into())
     }
 
     pub(super) fn load(self) -> Option<Connection> {
@@ -84,7 +101,10 @@ pub(crate) struct Setup {
 impl Setup {
     pub(crate) fn prepare(root: &str) -> anyhow::Result<Self> {
         let root = management_root(root).context("expected an HTTPS management URL ending in /v8/management (HTTP only on literal loopback)")?;
-        ensure!(Activation::current()?.is_none(), ALREADY_SET);
+        ensure!(
+            !path()?.try_exists()? && !path()?.with_extension("pending").try_exists()?,
+            ALREADY_SET
+        );
         Ok(Self {
             root,
             backend: credential_store::saved_policy_backend(None)?.unwrap_or_default(),
@@ -98,7 +118,10 @@ impl Setup {
         );
         let file = path()?;
         let _lock = acquire_edit_lock(&file)?;
-        ensure!(Activation::current()?.is_none(), ALREADY_SET);
+        ensure!(
+            !path()?.try_exists()? && !path()?.with_extension("pending").try_exists()?,
+            ALREADY_SET
+        );
         ensure!(
             credential_store::saved_policy_backend(None)?.unwrap_or_default() == self.backend,
             "credential store changed during setup; start again"
@@ -113,28 +136,35 @@ impl Setup {
             root: self.root.into(),
             key,
         })?;
+        // Keyring writes can fail after the value was stored. Keep the locator
+        // recoverable by forget, but invisible to the daemon, until committed.
+        let pending = file.with_extension("pending");
+        write_atomically(
+            &pending,
+            &format!("{}:{}", active.backend.as_str(), active.nonce),
+        )?;
         store
             .set_secret(&active.account(), &saved)
-            .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-        let marker = format!("{}:{}", active.backend.as_str(), active.nonce);
-        if let Err(error) = write_atomically(&file, &marker) {
-            store
-                .delete_secret(&active.account())
-                .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-            return Err(error);
-        }
-        Ok(())
+            .map_err(|_| anyhow::anyhow!(STORE_ERROR))
+            .context("setup incomplete; run rho daemon cliproxyapi forget to clean up")?;
+        fs::rename(pending, file)
+            .context("could not enable monitoring; run rho daemon cliproxyapi forget to clean up")
     }
 }
 
 pub(crate) fn forget() -> anyhow::Result<()> {
     let file = path()?;
     let _lock = acquire_edit_lock(&file)?;
-    if let Some(active) = Activation::current()? {
+    let pending = file.with_extension("pending");
+    if file.try_exists()? {
+        ensure!(!pending.try_exists()?, "conflicting monitor activations");
+        fs::rename(file, &pending)?;
+    }
+    if let Some(active) = Activation::read(&pending)? {
         open_credential_store(active.backend)
             .and_then(|store| store.delete_secret(&active.account()))
             .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-        fs::remove_file(file)?;
+        fs::remove_file(pending)?;
     }
     Ok(())
 }

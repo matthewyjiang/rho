@@ -1,14 +1,18 @@
-use std::collections::HashSet;
+use std::{collections::HashMap, fmt};
 
 use rho_protocol::{LimitsOrigin, LimitsSample, LimitsWindow};
-use serde::Deserialize;
+use serde::{
+    de::{IgnoredAny, SeqAccess, Visitor},
+    Deserialize, Deserializer,
+};
 use serde_json::Value;
 
 use super::{binding::safe_segment, Problem};
 
 #[derive(Deserialize)]
 struct Inventory {
-    files: Vec<Entry>,
+    #[serde(deserialize_with = "read_files")]
+    files: Files,
     has_more: Option<bool>,
     total: Option<usize>,
 }
@@ -68,48 +72,100 @@ pub(super) struct Accounts {
     pub incomplete: bool,
 }
 
+#[derive(Default)]
+struct Files {
+    rows: usize,
+    incomplete: bool,
+    retained: usize,
+    by_index: HashMap<String, Option<(usize, String)>>,
+}
+
+fn read_files<'de, D: Deserializer<'de>>(de: D) -> Result<Files, D::Error> {
+    struct Listing;
+    impl<'de> Visitor<'de> for Listing {
+        type Value = Files;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a list of credentials")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Files, A::Error> {
+            let mut files = Files::default();
+            while let Some(entry) = seq.next_element::<Entry>()? {
+                files.insert(entry);
+                if files.retained > super::MAX_LINE_BYTES {
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                    break;
+                }
+            }
+            Ok(files)
+        }
+    }
+    de.deserialize_seq(Listing)
+}
+
+impl Files {
+    fn insert(&mut self, entry: Entry) {
+        self.rows += 1;
+        let Some(index) = entry.index.filter(|s| !s.trim().is_empty()) else {
+            self.incomplete |= !matches!(entry.eligibility, Eligibility::Disabled);
+            return;
+        };
+        // Even disabled rows can shadow the first match in the plugin handler.
+        let candidate = match entry.eligibility {
+            Eligibility::Disabled => None,
+            Eligibility::Plugin(plugin)
+                if index.trim() == index && !index.chars().any(char::is_control) =>
+            {
+                Some((self.rows, plugin))
+            }
+            Eligibility::Plugin(_) | Eligibility::Unsupported => {
+                self.incomplete = true;
+                None
+            }
+        };
+        if let Some(previous) = self.by_index.get_mut(index.trim()) {
+            self.incomplete |= previous.is_some() || candidate.is_some();
+            *previous = None;
+        } else {
+            self.retained += size_of::<(String, Option<(usize, String)>)>()
+                + index.len()
+                + candidate.as_ref().map_or(0, |(_, plugin)| plugin.len());
+            self.by_index.insert(index.trim().to_owned(), candidate);
+        }
+    }
+}
+
 pub(super) fn accounts(bytes: &[u8]) -> Result<Accounts, Problem> {
     let inventory: Inventory = serde_json::from_slice(bytes).map_err(|_| Problem::Unsupported)?;
     let files = inventory.files;
-    if inventory.has_more == Some(true) || inventory.total.is_some_and(|n| n != files.len()) {
+    if files.retained > super::MAX_LINE_BYTES {
+        return Err(Problem::Size {
+            budget: "inventory index",
+            limit: super::MAX_LINE_BYTES,
+            observed: files.retained,
+        });
+    }
+    if inventory.has_more == Some(true) || inventory.total.is_some_and(|n| n != files.rows) {
         return Err(Problem::Incomplete);
     }
-    // The plugin handler resolves the first matching index, including disabled
-    // credentials. Find ambiguities before filtering or starting any request.
-    let mut seen = HashSet::new();
-    let mut ambiguous = HashSet::new();
-    for index in files.iter().filter_map(|f| f.index.as_deref()) {
-        if !seen.insert(index.trim()) {
-            ambiguous.insert(index.trim().to_owned());
-        }
-    }
-    let mut targets = Vec::new();
-    let mut incomplete = false;
-    for file in files {
-        if matches!(file.eligibility, Eligibility::Disabled) {
-            continue;
-        }
-        let (Some(index), Eligibility::Plugin(plugin)) = (file.index, file.eligibility) else {
-            incomplete = true;
-            continue;
-        };
-        if index.is_empty()
-            || index.trim() != index
-            || index.chars().any(char::is_control)
-            || ambiguous.contains(&index)
-        {
-            incomplete = true;
-            continue;
-        }
-        targets.push(Target {
-            index,
-            plugin,
-            number: targets.len() + 1,
-        });
+    let mut targets: Vec<_> = files
+        .by_index
+        .into_iter()
+        .filter_map(|(index, candidate)| {
+            let (number, plugin) = candidate?;
+            Some(Target {
+                index,
+                plugin,
+                number,
+            })
+        })
+        .collect();
+    targets.sort_unstable_by_key(|t| t.number);
+    for (ordinal, target) in targets.iter_mut().enumerate() {
+        target.number = ordinal + 1;
     }
     Ok(Accounts {
         targets,
-        incomplete,
+        incomplete: files.incomplete,
     })
 }
 
@@ -159,7 +215,14 @@ pub(super) fn report(number: usize, bytes: &[u8]) -> Result<LimitsSample, Proble
         return Err(Problem::Unavailable);
     }
     if sample.windows.is_empty() {
-        if sample.partial {
+        if sample.partial
+            || object.get("summary").is_some_and(|v| !v.is_array())
+            || object.get("subscription").is_some_and(|v| !v.is_object())
+            || object
+                .get("serverTimeOffsetMs")
+                .is_some_and(|v| !v.is_i64())
+            || object.contains_key("error")
+        {
             return Err(Problem::Unavailable);
         }
         sample.windows.push(notice(
