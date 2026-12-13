@@ -460,6 +460,10 @@ fn load_model_metadata(
 /// Whether models.dev has a row for exactly this id, without alias fallback.
 /// Discovery uses it to choose which of a model's ids to list.
 pub(super) fn has_catalog_row(provider: &str, model: &str) -> bool {
+    if crate::provider::provider_descriptor(provider).is_some_and(|d| d.bound_endpoint.is_some()) {
+        // Inferring a route's metadata must not change which alias discovery keeps.
+        return cliproxyapi::has_exact_row(model);
+    }
     row_from_catalog_source(provider, model, None, CacheFreshness::AllowStale).is_some()
 }
 
