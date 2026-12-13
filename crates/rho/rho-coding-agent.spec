@@ -1,6 +1,6 @@
 # Fedora package published to mjiang-extras by
-# .github/workflows/publish-fedora-package.yml, which rewrites Version from the
-# release tag and builds with `rpmbuild --nocheck`. Mirrors the PKGBUILD.
+# .github/workflows/publish-fedora-package.yml using `rpmbuild --nocheck`.
+# PRs build the checkout. Tagged builds set Version from the tag and fetch Source0.
 
 # The release profile strips symbols, so the -debuginfo package would be empty.
 %global debug_package %{nil}
