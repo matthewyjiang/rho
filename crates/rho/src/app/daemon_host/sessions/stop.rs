@@ -62,19 +62,16 @@ impl Sessions {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
-                self.drain_uploads(session).await;
-                let retired = if engine.is_saved()
-                    || session.persistence != crate::session::SessionPersistence::Saved
-                {
-                    true
+                let staged = if engine.is_saved() {
+                    Ok(None)
                 } else {
-                    let home = self.rho_home.clone();
-                    let owner = session.upload_owner();
-                    matches!(
-                        tokio::task::spawn_blocking(move || owner.discard(&home)).await,
-                        Ok(Ok(()))
-                    )
+                    self.stage_discard(session).await
                 };
+                let retired = staged.is_ok();
+                if let Ok(Some(retirement)) = staged {
+                    self.record_discards(&session.id, vec![retirement]);
+                }
+                self.drain_uploads(session).await;
                 engine.shutdown().await;
                 return retired;
             }

@@ -41,6 +41,7 @@ impl Owner {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn discard(&self, home: &Path) -> io::Result<()> {
         if let Some(retirement) = self.prepare(home, &Evidence::Discarded)? {
             retirement.commit()?;
@@ -61,10 +62,6 @@ impl Owner {
     }
 
     fn stage(&self, home: &Path, evidence: &Evidence) -> io::Result<Option<Retirement>> {
-        if matches!(std::fs::symlink_metadata(home.join(ROOT)), Err(error) if error.kind() == io::ErrorKind::NotFound)
-        {
-            return Ok(None);
-        }
         // Locate an existing owner without following links or requiring
         // private permissions on an unrelated, pre-existing uploads folder.
         match Dir::home(&self.path(home)) {

@@ -269,17 +269,33 @@ impl Sessions {
             })
             .await?;
         }
-        let mut taken = Vec::with_capacity(holds.len());
+        // Complete every fallible preflight before Stop cancels the first
+        // turn. A queued prompt may still make its first save meanwhile.
+        let retried = self.retire_discarded(&id).await?;
+        let mut checked = Vec::with_capacity(holds.len());
         for (hold, owner) in holds {
+            let staged = self.stage_discard(&hold.session).await?;
+            checked.push((hold, owner, staged));
+        }
+        let mut taken = Vec::with_capacity(checked.len());
+        let mut discards = Vec::new();
+        for (hold, owner, staged) in checked {
             let held = self.take_to_delete(hold, &params).await;
-            taken.push(held.map_err(|error| match owner {
+            let held = held.map_err(|error| match owner {
                 Some(owner) => in_owned(error, owner),
                 None => error,
-            })?);
+            })?;
+            if held
+                .runtime
+                .as_ref()
+                .is_some_and(|engine| !engine.is_saved())
+            {
+                discards.extend(staged);
+            }
+            taken.push(held);
         }
-        let retried = self.retire_discarded(&id).await?;
         let unloaded = self
-            .unload_to_delete(&id, taken, params.unless_attached)
+            .unload_to_delete(&id, taken, discards, params.unless_attached)
             .await?;
         let deleted = {
             let id = id.clone();
@@ -447,20 +463,9 @@ impl Sessions {
         &self,
         target: &SessionId,
         mut taken: Vec<HeldToDelete>,
+        staged: Vec<crate::session::uploads::Retirement>,
         unless_attached: bool,
     ) -> Result<Vec<Arc<LoadedSession>>, RpcError> {
-        let mut staged = Vec::new();
-        for held in &taken {
-            if held
-                .runtime
-                .as_ref()
-                .is_some_and(|engine| !engine.is_saved())
-            {
-                if let Some(retirement) = self.stage_discard(&held.session).await? {
-                    staged.push(retirement);
-                }
-            }
-        }
         {
             // Again, under the locks that evict: a client that attached
             // while the checks waited is not detached by the delete, and one

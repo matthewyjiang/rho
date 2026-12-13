@@ -35,6 +35,9 @@ pub(super) struct Batches {
     operations: Arc<tokio::sync::Semaphore>,
     active: Mutex<Vec<Arc<Batch>>>,
     storage: Reservations,
+    // The guard moves into the blocking begin: even cancelling its request
+    // cannot let a discard miss the owner it is creating.
+    opened: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<bool>>>>,
     // Evicted unsaved owners until their marker is durable, keyed by the
     // delete target (which may own several unsaved forks).
     discarded: Mutex<HashMap<SessionId, Discards>>,
@@ -45,6 +48,7 @@ impl Default for Batches {
         Self {
             operations: Arc::new(tokio::sync::Semaphore::new(writer::WRITERS as usize)),
             storage: Reservations::default(),
+            opened: Mutex::default(),
             discarded: Mutex::default(),
             active: Mutex::default(),
         }
@@ -100,7 +104,7 @@ impl Service {
 }
 
 impl LoadedSession {
-    pub(super) fn upload_owner(&self) -> Owner {
+    fn upload_owner(&self) -> Owner {
         Owner::new(&self.workspace, self.id.as_str())
     }
 
@@ -140,13 +144,24 @@ impl Sessions {
         for done in draining {
             done.cancelled().await;
         }
+        self.uploads.opened.lock().unwrap().remove(&session.id);
     }
 
     pub(super) async fn stage_discard(
         &self,
         session: &LoadedSession,
     ) -> Result<Option<Retirement>, RpcError> {
-        if session.persistence != SessionPersistence::Saved {
+        let Some(opened) = self
+            .uploads
+            .opened
+            .lock()
+            .unwrap()
+            .get(&session.id)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        if !*opened.lock().await {
             return Ok(None);
         }
         let home = self.rho_home.clone();
@@ -175,15 +190,14 @@ impl Sessions {
         };
         tokio::task::spawn_blocking(move || {
             let mut pending = pending.lock().unwrap();
-            while let Some(retirement) = pending.last_mut() {
-                retirement.discard()?;
-                pending.pop();
-            }
-            Ok::<_, std::io::Error>(())
+            pending.retain_mut(|retirement| retirement.discard().is_err());
+            pending
+                .is_empty()
+                .then_some(())
+                .ok_or_else(retirement_error)
         })
         .await
-        .map_err(|_| retirement_error())?
-        .map_err(|_| retirement_error())?;
+        .map_err(|_| retirement_error())??;
         self.uploads.discarded.lock().unwrap().remove(target);
         Ok(true)
     }
@@ -321,6 +335,7 @@ impl UploadService for Service {
         let sessions = self.sessions(&caller)?;
         let id = parse_session(&params.session)?;
         let session = sessions.loaded().get(&id).cloned().ok_or_else(invalid)?;
+        let _reopening = sessions.reopening.lock(&id).await;
         session.permit_upload()?;
         let batch = Arc::new(Batch {
             decision: OnceLock::new(),
@@ -331,7 +346,7 @@ impl UploadService for Service {
             drained: CancellationToken::new(),
             writer: Mutex::default(),
         });
-        {
+        let mut opened = {
             let mut active = sessions.uploads.active.lock().unwrap();
             batch.current(&sessions)?;
             if active
@@ -345,12 +360,27 @@ impl UploadService for Service {
                 active.len() as u64 + 1,
                 writer::WRITERS,
             )?;
+            let opened = Arc::clone(
+                sessions
+                    .uploads
+                    .opened
+                    .lock()
+                    .unwrap()
+                    .entry(id)
+                    .or_default(),
+            )
+            .try_lock_owned()
+            .map_err(|_| invalid())?;
             active.push(Arc::clone(&batch));
-        }
+            opened
+        };
         tokio::spawn(Arc::clone(&batch).drain(Arc::clone(&sessions), caller.clone()));
+        let host = Arc::clone(&sessions);
         batch
             .run(caller, move |batch, caller, writer| {
-                *writer = Some(Writer::begin(&sessions, batch, params)?);
+                batch.current(&host)?;
+                *writer = Some(Writer::begin(&host, batch, params)?);
+                *opened = true;
                 batch.live(caller)?;
                 Ok(UploadBeginResponse {
                     upload: batch.id.clone(),

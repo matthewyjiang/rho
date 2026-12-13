@@ -647,12 +647,33 @@ async fn discard_only_takes_effect_at_eviction() {
     crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
     assert_eq!(fs::read(path).unwrap(), [42]);
 
-    let staged = sessions.stage_discard(&session).await.unwrap().unwrap();
+    client
+        .request::<UploadBegin>(&manifest(&session, 1))
+        .await
+        .unwrap();
+    let batch = sessions.uploads.active.lock().unwrap()[0].clone();
+    let (locked, release) = tokio::sync::oneshot::channel();
+    let (start, held) = tokio::sync::oneshot::channel();
+    let blocked = Arc::clone(&batch);
+    let disk = tokio::task::spawn_blocking(move || {
+        let _writer = blocked.writer.lock().unwrap();
+        start.send(()).unwrap();
+        release.blocking_recv().unwrap();
+    });
+    held.await.unwrap();
     let marker = marker(&sessions, &session);
+    let mut deleting = Box::pin(sessions.delete(params.clone()));
+    tokio::select! {
+        result = &mut deleting => panic!("deletion did not drain the active writer: {result:?}"),
+        () = batch.cancelled.cancelled() => (),
+    }
     fs::create_dir(&marker).unwrap();
-    assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
-    sessions.record_discards(&session.id, vec![staged]);
-    assert!(sessions.retire_discarded(&session.id).await.is_err());
+    locked.send(()).unwrap();
+    disk.await.unwrap();
+    assert_eq!(
+        deleting.await.unwrap_err().error_code(),
+        Some(ErrorCode::InternalError)
+    );
     assert_eq!(fs::read(path).unwrap(), [42]);
     fs::remove_dir(marker).unwrap();
     sessions.delete(params).await.unwrap();
@@ -664,7 +685,7 @@ async fn discard_only_takes_effect_at_eviction() {
 // Owner: daemon session teardown.
 #[tokio::test]
 async fn stop_reports_unretired_uploads_without_removing_saved_files() {
-    for denied in [false, true] {
+    for (denied, defer) in [(false, false), (true, false), (false, true)] {
         let home = TempDir::new().unwrap();
         let workspace = TempDir::new().unwrap();
         let sessions = host(home.path());
@@ -684,11 +705,73 @@ async fn stop_reports_unretired_uploads_without_removing_saved_files() {
                 .unwrap();
             paths.push(Path::new(files[0].path.as_str()).to_owned());
         }
+        let obstacle = paths[1].parent().unwrap().join("obstacle");
+        if defer {
+            fs::create_dir(&obstacle).unwrap();
+        }
         if denied {
             fs::create_dir(marker(&sessions, &unsaved)).unwrap();
         }
         assert_eq!(sessions.stop(tokio::time::Instant::now()).await, !denied);
+        if defer {
+            assert!(marker(&sessions, &unsaved).is_file());
+            fs::remove_dir(obstacle).unwrap();
+            crate::session::uploads::reconcile(&sessions.rho_home).unwrap();
+        }
         assert_eq!(fs::read(&paths[0]).unwrap(), [42]);
         assert_eq!(paths[1].exists(), denied);
     }
+}
+
+// Covers: Stop must not cancel a queued first prompt when retirement is refused.
+// Owner: daemon delete preflight.
+#[tokio::test]
+async fn retirement_precedes_stop_and_only_applies_to_upload_owners() {
+    use crate::app::daemon_host::jobs::TurnRecord;
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    let client = connect(&sessions).await;
+    let id = session_to_wire(session.id.clone());
+    client
+        .upload_attachments(id.clone(), vec![File(vec![42])], pending(), |_| {})
+        .await
+        .unwrap();
+    fs::create_dir(marker(&sessions, &session)).unwrap();
+    sessions
+        .jobs
+        .start_turn(
+            &session.job,
+            TurnRecord::starting(/*key*/ None),
+            crate::caller_context::CallerContext::ROOT,
+        )
+        .unwrap();
+    let cancel = session.turn().cancel.clone();
+    tokio::select! {
+        result = sessions.delete(wire::SessionDeleteParams {session: id, unless_attached: false, work: wire::DeleteWork::Stop}) => assert_eq!(result.unwrap_err().error_code(), Some(ErrorCode::InternalError)),
+        () = cancel.cancelled() => panic!("refused delete cancelled the pending turn"),
+    }
+    assert!(!cancel.is_cancelled());
+}
+
+// Covers: users without an upload store can discard unsaved sessions.
+// Owner: daemon upload ownership.
+#[tokio::test]
+async fn unrelated_uploads_file_does_not_block_discard() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let sessions = host(home.path());
+    let path = sessions.rho_home.join("uploads");
+    fs::write(&path, [42]).unwrap();
+    let session = load(&sessions, &workspace, Load::Unsaved).await;
+    sessions
+        .delete(wire::SessionDeleteParams {
+            session: session_to_wire(session.id.clone()),
+            unless_attached: true,
+            work: wire::DeleteWork::Refuse,
+        })
+        .await
+        .unwrap();
+    assert_eq!(fs::read(path).unwrap(), [42]);
 }
