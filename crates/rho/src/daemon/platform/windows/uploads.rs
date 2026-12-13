@@ -31,7 +31,7 @@ use windows_sys::{
             BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_GENERIC_READ,
             FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TRAVERSE, READ_CONTROL, SYNCHRONIZE, VOLUME_NAME_NT,
+            FILE_SHARE_WRITE, FILE_TRAVERSE, SYNCHRONIZE, VOLUME_NAME_NT,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -115,6 +115,11 @@ impl Dir {
 
     pub(crate) fn file(&self, name: &str) -> io::Result<File> {
         self.child(name, Kind::File, Action::Create)
+            .map(|(file, _)| file)
+    }
+
+    pub(crate) fn reader(&self, name: &str) -> io::Result<File> {
+        self.child(name, Kind::File, Action::Open)
             .map(|(file, _)| file)
     }
 
@@ -271,7 +276,7 @@ fn acquire(
     let mut access = match kind {
         Kind::Home => FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_LIST_DIRECTORY | SYNCHRONIZE,
         Kind::Directory => FILE_GENERIC_READ | FILE_TRAVERSE,
-        Kind::File => FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
+        Kind::File => FILE_GENERIC_READ,
     };
     if action == Action::MoveOrRemove {
         access |= DELETE;

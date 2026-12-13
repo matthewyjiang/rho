@@ -608,18 +608,7 @@ impl<'a> BatchDelete<'a> {
             }
         }
         cleanup_guard.clear_index()?;
-        let upload_home = self
-            .session_root
-            .parent()
-            .filter(|home| super::session_root_in(home) == self.session_root)
-            .map(crate::paths::canonicalize)
-            .transpose()?;
-        let retirement = upload_home
-            .map(|home| {
-                super::uploads::Owner::new(&resolved.cwd, &resolved.id).prepare_retirement(&home)
-            })
-            .transpose()?
-            .flatten();
+        let retirement = super::uploads::prepare_delete(self.session_root, &resolved)?;
         unit.delete_from_disk()?;
         if let Some(retirement) = retirement {
             if let Err(error) = retirement.commit() {

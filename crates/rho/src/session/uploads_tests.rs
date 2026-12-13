@@ -19,6 +19,7 @@ fn collision_and_startup_never_erase_a_published_directory() -> io::Result<()> {
     let mut first = Staging::create(owner.directory(home)?, &id)?;
     first.files().file("first")?.write_all(b"only")?;
     first.publish()?;
+    drop(first);
     let mut second = Staging::create(owner.directory(home)?, &id)?;
     second.files().file("second")?.write_all(b"new")?;
     assert!(second.publish().is_err());
@@ -87,13 +88,25 @@ fn locked_retirement_is_recoverable_at_startup() -> io::Result<()> {
 fn pending_intent_is_not_a_deletion() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let home = temp.path().canonicalize()?;
-    let owner = Owner::new(Path::new("work"), "retained");
+    let cwd = home.join("work");
+    let store = super::super::session_root_in(&home);
+    let session =
+        super::super::Session::create_with_id_in_root_for_test(&store, &cwd, "retained").unwrap();
+    let resolved = super::super::persistence::ResolvedSession {
+        cwd: cwd.clone(),
+        id: "retained".to_owned(),
+        path: session.path().to_owned(),
+    };
+    drop(session);
+    let owner = Owner::new(&cwd, "retained");
     let batch = Uuid::new_v4().to_string();
     owner.directory(&home)?.create(&batch)?.file("slot")?;
-    drop(owner.prepare_retirement(&home)?.unwrap());
+    drop(prepare_delete(&store, &resolved).unwrap().unwrap());
     reconcile(&home)?;
     assert!(owner.path(&home).join(&batch).join("slot").is_file());
-    owner.discard(&home)?;
+    drop(prepare_delete(&store, &resolved).unwrap().unwrap());
+    fs::remove_file(resolved.path)?;
+    reconcile(&home)?;
     assert!(!owner.path(&home).exists());
     Ok(())
 }

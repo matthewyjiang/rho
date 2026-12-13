@@ -135,13 +135,17 @@ impl Dir {
     }
 
     pub(crate) fn file_size(&self, name: &str) -> io::Result<u64> {
+        Ok(self.reader(name)?.metadata()?.len())
+    }
+
+    pub(crate) fn reader(&self, name: &str) -> io::Result<File> {
         let file = self.at(&component(name.as_ref())?, libc::O_NONBLOCK)?;
         private(&file)?;
         let meta = file.metadata()?;
         if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o111 != 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(meta.len())
+        Ok(file)
     }
 
     pub(crate) fn publish(&self, from: &str, to: &str) -> io::Result<()> {

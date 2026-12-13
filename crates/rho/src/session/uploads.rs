@@ -35,26 +35,20 @@ impl Owner {
 
     pub(crate) fn directory(&self, home: &Path) -> io::Result<Dir> {
         let root = ensure(&Dir::home(home)?, ROOT)?;
-        let dir = ensure(&root, &self.0)?;
-        if retired(&root, &self.0)? {
-            return Err(io::ErrorKind::PermissionDenied.into());
+        match root.file_size(&format!(".retired-{}", self.0)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => ensure(&root, &self.0),
+            _ => Err(io::ErrorKind::PermissionDenied.into()),
         }
-        Ok(dir)
     }
 
     pub(crate) fn discard(&self, home: &Path) -> io::Result<()> {
-        if let Some(retirement) = self.prepare_retirement(home)? {
+        if let Some(retirement) = self.prepare(home, &Evidence::Discarded)? {
             retirement.commit()?;
         }
         Ok(())
     }
 
-    /// Reserve the marker inode while a saved transcript is still retryable.
-    /// A zero-length marker is intent only and must never trigger cleanup.
-    pub(crate) fn prepare_retirement(&self, home: &Path) -> io::Result<Option<Retirement>> {
-        if !self.path(home).try_exists()? {
-            return Ok(None);
-        }
+    fn prepare(&self, home: &Path, evidence: &Evidence) -> io::Result<Option<Retirement>> {
         let root = match Dir::home(home)?.open(ROOT) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => other?,
@@ -64,45 +58,112 @@ impl Owner {
             other => drop(other?),
         }
         let marker = format!(".retired-{}", self.0);
-        // Only the lease holder may replace uncommitted intent.
+        // Under the same session lease, a new delete supersedes an interrupted one.
         match root.file_size(&marker) {
-            Ok(0) => root.unlink(&marker)?,
+            Ok(_) => root.unlink(&marker)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            _ => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(e) => return Err(e),
         }
         let file = root.file(&marker)?;
+        serde_json::to_writer(&file, evidence)?;
         file.sync_all()?;
         Ok(Some(Retirement {
             root,
             key: self.0.clone(),
             marker,
-            file,
         }))
     }
 }
 
-pub(crate) struct Retirement {
+/// A durable delete intent identifies a specific transcript. Recovery checks
+/// that exact path under the same lease, never the job list or catalog.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Evidence {
+    Discarded,
+    Deleting {
+        cwd: PathBuf,
+        id: String,
+        transcript: PathBuf,
+    },
+}
+
+pub(super) fn prepare_delete(
+    session_root: &Path,
+    resolved: &super::persistence::ResolvedSession,
+) -> anyhow::Result<Option<Retirement>> {
+    let Some(home) = session_root
+        .parent()
+        .filter(|home| super::session_root_in(home) == session_root)
+    else {
+        return Ok(None);
+    };
+    let prepare = || -> io::Result<_> {
+        let home = crate::paths::canonicalize(home)?;
+        match std::fs::symlink_metadata(home.join(ROOT)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Ok(_) => (),
+            Err(error) => return Err(error),
+        }
+        let transcript = resolved
+            .path
+            .strip_prefix(session_root)
+            .map_err(|_| io::ErrorKind::InvalidInput)?
+            .to_owned();
+        let evidence = Evidence::Deleting {
+            cwd: resolved.cwd.clone(),
+            id: resolved.id.clone(),
+            transcript,
+        };
+        Owner::new(&resolved.cwd, &resolved.id).prepare(&home, &evidence)
+    };
+    prepare().map_err(|error| {
+        tracing::warn!(kind = ?error.kind(), "could not prepare session attachment deletion");
+        anyhow::anyhow!("could not prepare session attachment deletion")
+    })
+}
+
+pub(super) struct Retirement {
     root: Dir,
     key: String,
     marker: String,
-    file: std::fs::File,
 }
 
 impl Retirement {
-    pub(crate) fn commit(self) -> io::Result<()> {
-        self.file.set_len(1)?;
-        self.file.sync_all()?;
-        drop(self.file);
+    pub(super) fn commit(self) -> io::Result<()> {
         retire(&self.root, &self.key, &self.marker)
     }
 }
 
-fn retired(root: &Dir, key: &str) -> io::Result<bool> {
-    match root.file_size(&format!(".retired-{key}")) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Ok(0) => Ok(false),
-        Ok(1) => Ok(true),
-        Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+fn recover(home: &Path, root: &Dir, key: &str, marker: &str) -> io::Result<()> {
+    let evidence = serde_json::from_reader(root.reader(marker)?)?;
+    let Evidence::Deleting {
+        cwd,
+        id,
+        transcript,
+    } = evidence
+    else {
+        return retire(root, key, marker);
+    };
+    let store = super::session_root_in(home);
+    let workspace = super::layout::session_dir_in_root(&store, &cwd);
+    if Owner::new(&cwd, &id).0 != key
+        || !transcript
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        || super::layout::session_id_from_path(&transcript).as_deref() != Some(id.as_str())
+        || !store.join(&transcript).starts_with(&workspace)
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let _lease = super::lease::acquire(&store, &cwd, &id, super::lease::LeasePurpose::Delete)
+        .map_err(|_| io::ErrorKind::WouldBlock)?;
+    // A missing workspace or an inaccessible ancestor isn't evidence of deletion.
+    if !std::fs::metadata(&workspace)?.is_dir() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    match std::fs::symlink_metadata(store.join(transcript)) {
+        Ok(_) => root.unlink(marker),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => retire(root, key, marker),
         Err(error) => Err(error),
     }
 }
@@ -159,13 +220,7 @@ pub(crate) fn reconcile(home: &Path) -> io::Result<()> {
     let mut result = Ok(());
     for marker in root.names()? {
         if let Some(key) = marker.strip_prefix(".retired-").filter(|key| is_owner(key)) {
-            let cleanup = retired(&root, key).and_then(|committed| {
-                if committed {
-                    retire(&root, key, &marker)
-                } else {
-                    Ok(())
-                }
-            });
+            let cleanup = recover(home, &root, key, &marker);
             result = result.and(cleanup);
         }
     }
