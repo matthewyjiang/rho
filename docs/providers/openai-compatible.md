@@ -44,6 +44,10 @@ Earlier setups and setups without this profile stay local-only. To associate one
 
 Open `/limits` or `/usage` to refresh **CLIProxyAPI (daemon)**. Each refresh lists credentials and requests normalized quota from each enabled, signed-in credential's advertised v8 plugin. No provider login is needed. Older services, missing plugin IDs, ambiguous indices and declarative-only probes aren't queried for quota. Rho never falls back to the generic v0 quota route, which can change credentials. Account numbers only distinguish entries within this reading. A missing percentage is unknown, not zero. A partial result can include unavailable accounts or skipped work after throttling or a size or time limit. No background polling or account history is kept.
 
+The dashboard can show more accounts than Rho. For example, it can read Claude and Codex usage through separate provider requests even when the v8 credential list advertises no quota plugin for them. The local `/limits` view counts skipped entries by reason. Check that the server advertises `supports_quota` and a `quota_plugin_id` for each account you expect. Rho shows recognized provider and window names locally and uses numbers when it cannot identify them. It never guesses a window from its reset time.
+
+If setup succeeds but the first refresh fails, check the daemon's access to its credential store, the final management address, and certificate trust on the daemon machine. For access denials, check the dedicated management key and the server's access rules. Paired devices still see anonymous results without these local diagnostics.
+
 Changing inference hosts, signing in or logging out does **not** change this monitor. Run `rho daemon cliproxyapi forget` to disable it and delete the management credential. To change the service or key, forget it first, then run setup again.
 
 ## Define a host

@@ -15,15 +15,23 @@ pub(crate) enum Binding {
     Credentials([u8; 32]),
 }
 
-#[derive(Default)]
-pub(crate) struct Slot {
+pub(crate) struct Slot<T = Option<LimitsSection>> {
     cached: Mutex<Option<(Binding, LimitsSample)>>,
-    active: Mutex<Weak<Refresh>>,
+    active: Mutex<Weak<Refresh<T>>>,
 }
 
-struct Refresh {
+impl<T> Default for Slot<T> {
+    fn default() -> Self {
+        Self {
+            cached: Mutex::default(),
+            active: Mutex::default(),
+        }
+    }
+}
+
+struct Refresh<T> {
     binding: Binding,
-    result: OnceCell<Option<LimitsSection>>,
+    result: OnceCell<T>,
 }
 
 impl Slot {
@@ -41,14 +49,16 @@ impl Slot {
                 Some((binding, sample.clone()));
         }
     }
+}
 
+impl<T: Clone> Slot<T> {
     /// Concurrent clients can share a probe only for the same credentials.
     /// Never queue an unbounded backlog of subprocesses or OAuth refreshes.
     pub(crate) async fn refresh(
         &self,
         binding: Binding,
-        fetch: impl Future<Output = Option<LimitsSection>>,
-    ) -> Result<Option<LimitsSection>, Busy> {
+        fetch: impl Future<Output = T>,
+    ) -> Result<T, Busy> {
         let request = {
             let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(request) = active.upgrade() {

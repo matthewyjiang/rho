@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt};
 
-use rho_protocol::{LimitsOrigin, LimitsSample, LimitsWindow};
+use rho_protocol::LimitsWindow;
 use serde::{
     de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
     Deserialize, Deserializer,
@@ -27,7 +27,10 @@ struct Entry {
 enum Eligibility {
     Disabled,
     Unsupported,
-    Plugin(String),
+    Plugin {
+        id: String,
+        provider: Option<&'static str>,
+    },
 }
 
 // Retain only scalar eligibility fields. Even one unrelated metadata array
@@ -56,6 +59,7 @@ impl<'de> Visitor<'de> for Projection {
                 && matches!(
                     key.as_str(),
                     "auth_index"
+                        | "quota_provider"
                         | "quota_plugin_id"
                         | "supports_quota"
                         | "disabled"
@@ -116,7 +120,15 @@ impl From<Value> for Entry {
                 .as_str()
                 .filter(|plugin| safe_segment(plugin))
             {
-                Some(plugin) => Eligibility::Plugin(plugin.into()),
+                Some(plugin) => Eligibility::Plugin {
+                    id: plugin.into(),
+                    provider: match entry["quota_provider"].as_str() {
+                        Some("claude") => Some("Claude"),
+                        Some("codex") => Some("Codex"),
+                        Some("mistral") => Some("Mistral"),
+                        _ => None,
+                    },
+                },
                 None => Eligibility::Unsupported,
             }
         } else {
@@ -130,19 +142,33 @@ pub(super) struct Target {
     pub index: String,
     pub plugin: String,
     pub number: usize,
+    pub provider: Option<&'static str>,
 }
 
 pub(super) struct Accounts {
     pub targets: Vec<Target>,
-    pub incomplete: bool,
+    pub skipped: Skipped,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Skipped {
+    pub unsupported: usize,
+    pub invalid: usize,
+    pub ambiguous: usize,
 }
 
 #[derive(Default)]
 struct Files {
     rows: usize,
-    incomplete: bool,
+    skipped: Skipped,
     retained: usize,
-    by_index: HashMap<String, Option<(usize, String)>>,
+    by_index: HashMap<String, Option<Candidate>>,
+}
+
+struct Candidate {
+    position: usize,
+    plugin: String,
+    provider: Option<&'static str>,
 }
 
 fn read_files<'de, D: Deserializer<'de>>(de: D) -> Result<Files, D::Error> {
@@ -171,29 +197,39 @@ impl Files {
     fn insert(&mut self, entry: Entry) {
         self.rows += 1;
         let Some(index) = entry.index.filter(|s| !s.trim().is_empty()) else {
-            self.incomplete |= !matches!(entry.eligibility, Eligibility::Disabled);
+            self.skipped.invalid +=
+                usize::from(!matches!(entry.eligibility, Eligibility::Disabled));
             return;
         };
         // Even disabled rows can shadow the first match in the plugin handler.
         let candidate = match entry.eligibility {
             Eligibility::Disabled => None,
-            Eligibility::Plugin(plugin)
+            Eligibility::Plugin { id, provider }
                 if index.trim() == index && !index.chars().any(char::is_control) =>
             {
-                Some((self.rows, plugin))
+                Some(Candidate {
+                    position: self.rows,
+                    plugin: id,
+                    provider,
+                })
             }
-            Eligibility::Plugin(_) | Eligibility::Unsupported => {
-                self.incomplete = true;
+            Eligibility::Plugin { .. } => {
+                self.skipped.invalid += 1;
+                None
+            }
+            Eligibility::Unsupported => {
+                self.skipped.unsupported += 1;
                 None
             }
         };
         if let Some(previous) = self.by_index.get_mut(index.trim()) {
-            self.incomplete |= previous.is_some() || candidate.is_some();
+            self.skipped.ambiguous +=
+                usize::from(previous.is_some()) + usize::from(candidate.is_some());
             *previous = None;
         } else {
-            self.retained += size_of::<(String, Option<(usize, String)>)>()
+            self.retained += size_of::<(String, Option<Candidate>)>()
                 + index.len()
-                + candidate.as_ref().map_or(0, |(_, plugin)| plugin.len());
+                + candidate.as_ref().map_or(0, |c| c.plugin.len());
             self.by_index.insert(index.trim().to_owned(), candidate);
         }
     }
@@ -216,11 +252,12 @@ pub(super) fn accounts(bytes: &[u8]) -> Result<Accounts, Problem> {
         .by_index
         .into_iter()
         .filter_map(|(index, candidate)| {
-            let (number, plugin) = candidate?;
+            let candidate = candidate?;
             Some(Target {
                 index,
-                plugin,
-                number,
+                plugin: candidate.plugin,
+                number: candidate.position,
+                provider: candidate.provider,
             })
         })
         .collect();
@@ -230,7 +267,7 @@ pub(super) fn accounts(bytes: &[u8]) -> Result<Accounts, Problem> {
     }
     Ok(Accounts {
         targets,
-        incomplete: files.incomplete,
+        skipped: files.skipped,
     })
 }
 
@@ -240,10 +277,50 @@ pub(super) fn notice(label: String, note: String) -> LimitsWindow {
     window
 }
 
-pub(super) fn report(number: usize, bytes: &[u8]) -> Result<LimitsSample, Problem> {
+#[derive(Clone, Default)]
+pub(super) struct Report {
+    pub partial: bool,
+    pub windows: Vec<Meter>,
+}
+
+#[derive(Clone)]
+pub(super) struct Meter {
+    pub window: LimitsWindow,
+    pub kind: Option<&'static str>,
+}
+
+fn kind(group: &Value, bucket: &Value) -> Option<&'static str> {
+    [
+        &bucket["description"],
+        &group["displayName"],
+        &bucket["window"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .find_map(|name| {
+        [
+            "API allowance",
+            "Vibe Code allowance",
+            "Weekly Fable",
+            "Weekly",
+            "Daily",
+            "Monthly",
+            "5-hour",
+        ]
+        .into_iter()
+        .find(|kind| name.eq_ignore_ascii_case(kind))
+        .or(match name {
+            "5h" | "five-hour" | "five_hour" => Some("5-hour"),
+            "week" => Some("Weekly"),
+            _ => None,
+        })
+    })
+}
+
+pub(super) fn report(number: usize, bytes: &[u8]) -> Result<Report, Problem> {
     let response: Value = serde_json::from_slice(bytes).map_err(|_| Problem::Unavailable)?;
     let object = response.as_object().ok_or(Problem::Unavailable)?;
-    let mut sample = LimitsSample::new(LimitsOrigin::Live, super::now_unix(), Vec::new());
+    let mut sample = Report::default();
     if let Some(groups) = object.get("groups") {
         for group in groups.as_array().ok_or(Problem::Unavailable)? {
             let Some(buckets) = group.get("buckets").and_then(Value::as_array) else {
@@ -269,7 +346,10 @@ pub(super) fn report(number: usize, bytes: &[u8]) -> Result<LimitsSample, Proble
                         .map(|dt| dt.timestamp());
                     sample.partial |= meter.resets_at_unix.is_none();
                 }
-                sample.windows.push(meter);
+                sample.windows.push(Meter {
+                    window: meter,
+                    kind: kind(group, bucket),
+                });
             }
         }
     } else if !object.is_empty()
@@ -290,10 +370,10 @@ pub(super) fn report(number: usize, bytes: &[u8]) -> Result<LimitsSample, Proble
         {
             return Err(Problem::Unavailable);
         }
-        sample.windows.push(notice(
-            format!("Account {number}"),
-            "no windows reported".into(),
-        ));
+        sample.windows.push(Meter {
+            window: notice(format!("Account {number}"), "no windows reported".into()),
+            kind: None,
+        });
     }
     Ok(sample)
 }

@@ -2,6 +2,7 @@
 //! only for one refresh: a proxy can reuse a file's index for another login.
 
 mod binding;
+mod reading;
 mod reports;
 
 use std::{
@@ -21,7 +22,8 @@ use super::now_unix;
 use crate::usage_limits_cache::Slot;
 pub(crate) use binding::{forget, Setup};
 use binding::{Activation, Connection};
-use reports::{notice, Target};
+use reading::{Account, Reading};
+use reports::{notice, Report, Skipped, Target};
 
 const LABEL: &str = "CLIProxyAPI (daemon)";
 // One CP4 deadline for the whole pass, not one per account. Batches bound
@@ -41,7 +43,7 @@ pub(super) enum Audience {
 
 #[derive(Default)]
 pub(crate) struct Monitor {
-    slot: Slot,
+    slot: Slot<Result<Reading, Problem>>,
     throttle: Backoff,
     worker: Arc<tokio::sync::Mutex<()>>,
     marker: Arc<tokio::sync::Mutex<()>>,
@@ -49,11 +51,17 @@ pub(crate) struct Monitor {
 
 type Backoff = Mutex<Option<(Activation, Instant, Duration)>>;
 
+#[derive(Clone)]
 enum Problem {
     Unsupported,
     Incomplete,
     Unavailable,
     Denied,
+    Credential,
+    Connection,
+    Redirect,
+    Server,
+    Plugin,
     Throttled(Duration),
     TimedOut,
     Size {
@@ -64,11 +72,10 @@ enum Problem {
 }
 
 impl Problem {
-    fn note(&self) -> String {
+    fn note(&self, audience: Audience) -> String {
         match self {
             Self::Unsupported => "v8 plugin quota unsupported".into(),
             Self::Incomplete => "incomplete account list".into(),
-            Self::Unavailable | Self::Denied => "unavailable".into(),
             Self::Throttled(_) => "rate limited".into(),
             Self::TimedOut => format!("refresh exceeded {} s", DEADLINE.as_secs()),
             Self::Size {
@@ -76,6 +83,14 @@ impl Problem {
                 limit,
                 observed,
             } => format!("{budget}: {observed} B > {limit} B"),
+            _ if audience == Audience::Device => "unavailable".into(),
+            Self::Denied => "access denied; check the management key and access rules".into(),
+            Self::Credential => "could not read the saved monitoring credential".into(),
+            Self::Connection => "connection failed; check the address and TLS trust".into(),
+            Self::Redirect => "redirect refused; use the final management address".into(),
+            Self::Server => "management request failed; check the service".into(),
+            Self::Plugin => "quota request failed; check the plugin".into(),
+            Self::Unavailable => "unavailable".into(),
         }
     }
 }
@@ -94,7 +109,7 @@ impl Monitor {
             Err(Problem::TimedOut) if audience == Audience::Device => {
                 return Err(RpcError::new(
                     ErrorCode::InternalError,
-                    Problem::TimedOut.note(),
+                    Problem::TimedOut.note(audience),
                 ));
             }
             _ if audience == Audience::Device => {
@@ -134,22 +149,27 @@ impl Monitor {
         // belongs to the monitor, even if the initiating device loses access.
         let result = self
             .slot
-            .refresh(
-                active.binding(),
-                self.refresh(active, row.clone(), deadline),
-            )
+            .refresh(active.binding(), self.refresh(active, deadline))
             .await;
         match self.activation(audience, deadline).await {
             Ok(current) if current != Some(active) => Ok(None),
-            Err(problem) if audience == Audience::Device => {
-                Err(RpcError::new(ErrorCode::InternalError, problem.note()))
+            Err(problem) if audience == Audience::Device => Err(RpcError::new(
+                ErrorCode::InternalError,
+                problem.note(audience),
+            )),
+            Ok(_) => {
+                match result {
+                    Ok(Ok(reading)) => reading.publish(&mut row, audience),
+                    Ok(Err(problem)) => reading::failure(&mut row, audience, problem),
+                    Err(_) => row.failure = Some(LimitsFailure::Unavailable),
+                }
+                Ok(Some(row))
             }
-            Ok(_) if result.is_ok() => Ok(result.ok().flatten()),
             Err(Problem::TimedOut) => {
                 let mut sample = LimitsSample::new(
                     LimitsOrigin::Live,
                     now_unix(),
-                    vec![notice("Monitor".into(), Problem::TimedOut.note())],
+                    vec![notice("Monitor".into(), Problem::TimedOut.note(audience))],
                 );
                 sample.partial = true;
                 row.sample = Some(sample);
@@ -162,22 +182,16 @@ impl Monitor {
         }
     }
 
-    async fn refresh(
-        &self,
-        active: Activation,
-        mut row: LimitsSection,
-        deadline: Instant,
-    ) -> Option<LimitsSection> {
+    async fn refresh(&self, active: Activation, deadline: Instant) -> Result<Reading, Problem> {
         if self
             .throttle
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some_and(|(last, since, wait)| last == active && since.elapsed() < wait)
         {
-            row.failure = Some(LimitsFailure::RateLimited);
-            return Some(row);
+            return Err(Problem::Throttled(DEADLINE));
         }
-        let mut sample = LimitsSample::new(LimitsOrigin::Live, now_unix(), Vec::new());
+        let mut sample = Reading::new();
         let pass = self.collect(active, &mut sample, deadline);
         if let Err(problem) = timeout_at(deadline, pass)
             .await
@@ -186,22 +200,20 @@ impl Monitor {
             if let Problem::Throttled(wait) = problem {
                 *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((active, Instant::now(), wait));
-                if sample.windows.is_empty() {
-                    row.failure = Some(LimitsFailure::RateLimited);
-                    return Some(row);
+                if sample.accounts.is_empty() && sample.skipped == Skipped::default() {
+                    return Err(problem);
                 }
             }
-            if matches!(problem, Problem::Denied | Problem::Unavailable) {
-                row.failure = Some(LimitsFailure::Unavailable);
-                return Some(row);
+            match problem {
+                Problem::Throttled(_)
+                | Problem::Size { .. }
+                | Problem::Incomplete
+                | Problem::TimedOut
+                | Problem::Unsupported => sample.problem = Some(problem),
+                _ => return Err(problem),
             }
-            sample.partial = true;
-            sample
-                .windows
-                .push(notice("Monitor".into(), problem.note()));
         }
-        row.sample = Some(sample);
-        Some(row)
+        Ok(sample)
     }
     async fn activation(
         &self,
@@ -244,13 +256,13 @@ impl Monitor {
     async fn collect(
         &self,
         active: Activation,
-        sample: &mut LimitsSample,
+        sample: &mut Reading,
         deadline: Instant,
     ) -> Result<(), Problem> {
         let connection = self
             .blocking(move || active.load())
             .await?
-            .ok_or(Problem::Unavailable)?;
+            .ok_or(Problem::Credential)?;
         let client = crate::web_client::no_redirect_builder()
             .no_proxy()
             .build()
@@ -261,13 +273,7 @@ impl Monitor {
         let list = client.get(format!("{}/credentials", connection.root));
         let body = receive(list, &connection, "inventory", MAX_LINE_BYTES).await?;
         let accounts = self.blocking(move || reports::accounts(&body)).await??;
-        if accounts.incomplete {
-            sample.partial = true;
-            sample.windows.push(notice(
-                "Monitor".into(),
-                "unsupported or ambiguous accounts".into(),
-            ));
-        }
+        sample.skipped = accounts.skipped;
         let mut bytes = 0;
         for batch in accounts.targets.chunks(LANES) {
             if self.activation(Audience::Local, deadline).await? != Some(active) {
@@ -296,21 +302,16 @@ impl Monitor {
             }
             let mut expired = false;
             for (target, result) in batch.iter().zip(reports) {
-                let windows = match result {
-                    Ok(report) => {
-                        sample.partial |= report.partial;
-                        report.windows
-                    }
-                    Err(Problem::Denied) => return Err(Problem::Denied),
-                    Err(problem) => {
-                        sample.partial = true;
-                        expired |= matches!(problem, Problem::TimedOut);
-                        vec![notice(format!("Account {}", target.number), problem.note())]
-                    }
+                if matches!(result, Err(Problem::Denied)) {
+                    return Err(Problem::Denied);
+                }
+                expired |= matches!(result, Err(Problem::TimedOut));
+                let account = Account {
+                    number: target.number,
+                    provider: target.provider,
+                    report: result,
                 };
-                bytes += serde_json::to_vec(&windows)
-                    .map_err(|_| Problem::Unavailable)?
-                    .len();
+                bytes += account.bytes()?;
                 if bytes > WINDOW_BYTES {
                     return Err(Problem::Size {
                         budget: "windows",
@@ -318,7 +319,7 @@ impl Monitor {
                         observed: bytes,
                     });
                 }
-                sample.windows.extend(windows);
+                sample.accounts.push(account);
             }
             if retry.is_some() {
                 break;
@@ -335,14 +336,19 @@ async fn quota(
     client: &reqwest::Client,
     connection: &Connection,
     target: &Target,
-) -> Result<LimitsSample, Problem> {
+) -> Result<Report, Problem> {
     let request = client
         .post(format!(
             "{}/plugins/{}/quota",
             connection.root, target.plugin
         ))
         .json(&serde_json::json!({ "auth_index": target.index }));
-    let body = receive(request, connection, "quota", QUOTA_BYTES).await?;
+    let body = receive(request, connection, "quota", QUOTA_BYTES)
+        .await
+        .map_err(|problem| match problem {
+            Problem::Server => Problem::Plugin,
+            other => other,
+        })?;
     reports::report(target.number, &body)
 }
 
@@ -356,7 +362,7 @@ async fn receive(
         .bearer_auth(&connection.key)
         .send()
         .await
-        .map_err(|_| Problem::Unavailable)?;
+        .map_err(|_| Problem::Connection)?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::TOO_MANY_REQUESTS => {
@@ -366,7 +372,8 @@ async fn receive(
         }
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Problem::Denied),
         StatusCode::NOT_FOUND | StatusCode::NOT_IMPLEMENTED => return Err(Problem::Unsupported),
-        _ => return Err(Problem::Unavailable),
+        status if status.is_redirection() => return Err(Problem::Redirect),
+        _ => return Err(Problem::Server),
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| Problem::Unavailable)? {

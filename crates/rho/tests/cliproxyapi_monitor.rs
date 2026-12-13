@@ -80,9 +80,19 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
         );
     }
     assert!(proxy.lock().unwrap().calls.is_empty());
-    proxy.lock().unwrap().files = vec![credential("private-zero"), credential("private-error")];
+    let mut labeled = credential("private-zero");
+    labeled["quota_provider"] = json!("mistral");
+    let mut failed = credential("private-error");
+    failed["quota_provider"] = json!("private-provider");
+    proxy.lock().unwrap().files = vec![labeled, failed];
     tui.submit_text("/limits")?;
-    for text in ["0% left", "partial", "unknown", "unavailable"] {
+    for text in [
+        "Mistral 1",
+        "0% left",
+        "partial",
+        "unknown",
+        "check the plugin",
+    ] {
         tui.wait_for_text(text, STEP)?;
     }
     tui.inject_key(&Key::Esc)?;
@@ -118,7 +128,7 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
                 .note
                 .as_ref()
                 .unwrap()
-                .contains("unsupported")
+                .contains("invalid index")
     );
     assert_eq!(
         std::mem::take(&mut proxy.lock().unwrap().calls),
