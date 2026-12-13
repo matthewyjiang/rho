@@ -83,15 +83,14 @@ impl Owner {
             }
             return Err(error);
         }
-        let workspace = match evidence {
-            Evidence::Deleting { cwd, .. } => Some(super::layout::session_dir_in_root(
-                &super::session_root_in(home),
-                cwd,
-            )),
+        let deletion = match evidence {
+            Evidence::Deleting {
+                cwd, transcript, ..
+            } => Some(Deletion::new(home, cwd, transcript)),
             Evidence::Discarded => None,
         };
         Ok(Some(Retirement {
-            workspace,
+            deletion,
             root,
             key: self.0.clone(),
             marker,
@@ -146,8 +145,37 @@ pub(super) fn prepare_delete(
     })
 }
 
+struct Deletion {
+    workspace: PathBuf,
+    transcript: PathBuf,
+}
+
+impl Deletion {
+    fn new(home: &Path, cwd: &Path, transcript: &Path) -> Self {
+        let store = super::session_root_in(home);
+        Self {
+            workspace: super::layout::session_dir_in_root(&store, cwd),
+            transcript: store.join(transcript),
+        }
+    }
+
+    fn sync(&self) -> io::Result<()> {
+        let parent = self.transcript.parent().ok_or(io::ErrorKind::InvalidData)?;
+        // A failed recursive removal may have unlinked only the transcript.
+        if parent != self.workspace {
+            match std::fs::symlink_metadata(parent) {
+                Ok(meta) if meta.is_dir() => crate::daemon::sync_dir(parent)?,
+                Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error),
+            }
+        }
+        crate::daemon::sync_dir(&self.workspace)
+    }
+}
+
 pub(super) struct Retirement {
-    workspace: Option<PathBuf>,
+    deletion: Option<Deletion>,
     root: Dir,
     key: String,
     marker: String,
@@ -159,8 +187,8 @@ impl Retirement {
     }
 
     pub(super) fn commit(self) -> io::Result<()> {
-        if let Some(workspace) = self.workspace {
-            crate::daemon::sync_dir(&workspace)?;
+        if let Some(deletion) = self.deletion {
+            deletion.sync()?;
         }
         retire(&self.root, &self.key, &self.marker)
     }
@@ -177,25 +205,25 @@ fn recover(home: &Path, root: &Dir, key: &str, marker: &str) -> io::Result<()> {
         return retire(root, key, marker);
     };
     let store = super::session_root_in(home);
-    let workspace = super::layout::session_dir_in_root(&store, &cwd);
+    let deletion = Deletion::new(home, &cwd, &transcript);
     if Owner::new(&cwd, &id).0 != key
         || !transcript
             .components()
             .all(|part| matches!(part, std::path::Component::Normal(_)))
         || super::layout::session_id_from_path(&transcript).as_deref() != Some(id.as_str())
-        || !store.join(&transcript).starts_with(&workspace)
+        || !deletion.transcript.starts_with(&deletion.workspace)
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
     // A missing workspace or an inaccessible ancestor isn't evidence of deletion.
-    if !std::fs::metadata(&workspace)?.is_dir() {
+    if !std::fs::metadata(&deletion.workspace)?.is_dir() {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let _lease = super::lease::lock_existing(&store, &cwd, &id)?;
-    match std::fs::symlink_metadata(store.join(transcript)) {
+    match std::fs::symlink_metadata(&deletion.transcript) {
         Ok(_) => root.unlink(marker),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            crate::daemon::sync_dir(&workspace)?;
+            deletion.sync()?;
             retire(root, key, marker)
         }
         Err(error) => Err(error),
