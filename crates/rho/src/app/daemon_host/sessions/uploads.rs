@@ -404,12 +404,11 @@ impl UploadService for Service {
         let mut opened = {
             let mut active = sessions.uploads.active.lock().unwrap();
             batch.current(&sessions)?;
-            if active
+            let owned = active
                 .iter()
-                .any(|entry| entry.connection == caller.connection)
-            {
-                return Err(invalid());
-            }
+                .filter(|entry| entry.connection == caller.connection)
+                .count();
+            check(UploadBudget::ActiveBatches, owned as u64 + 1, 1)?;
             check(
                 UploadBudget::ActiveBatches,
                 active.len() as u64 + 1,

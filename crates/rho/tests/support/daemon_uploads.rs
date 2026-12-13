@@ -1,8 +1,5 @@
 //! Session attachments through a paired bridge and the production host.
-use super::{
-    devices::{connect_over_bridge, serve_bridge},
-    sessions::{answer, blue, first_request, is_state, settled_job, Follower, Sandbox},
-};
+use super::sessions::{answer, blue, first_request, is_state, settled_job, Follower, Sandbox};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionDelete, SessionPrompt, SessionSteerQueried, UploadBegin},
@@ -11,7 +8,7 @@ use rho_protocol::{
     TurnId, UploadBeginParams, UploadFile, UploadSource,
 };
 use sha2::{Digest, Sha256};
-use std::{fs, future::pending, io::Cursor, path::Path, process::Stdio};
+use std::{fs, future::pending, io::Cursor, path::Path};
 
 struct Source(Vec<u8>);
 impl UploadSource for Source {
@@ -27,11 +24,12 @@ impl UploadSource for Source {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn token(sandbox: &Sandbox) -> String {
     let rotated = sandbox
         .rho("fixed")
         .args(["daemon", "token", "rotate", "desk"])
-        .stdout(Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .output()
         .unwrap();
     assert!(rotated.status.success());
@@ -41,8 +39,10 @@ fn token(sandbox: &Sandbox) -> String {
 // Covers: an authenticated bridge frontend can send a file larger than one frame without
 // putting it into the conversation, and deleting the session removes it.
 // Owner: daemon host and bridge integration.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_paired_frontend_sends_only_session_links() {
+    use super::devices::{connect_over_bridge, serve_bridge};
     let sandbox = Sandbox::new();
     let token = token(&sandbox);
     let _local = sandbox.start_titling_daemon("tool-call").await;
@@ -50,6 +50,15 @@ async fn a_paired_frontend_sends_only_session_links() {
     let (client, _) = connect_over_bridge(&address, &token, "").await;
     deliver(&sandbox, &client).await;
     bridge.kill().await.unwrap();
+}
+
+// The pairing fixture is Unix-only. Exercise native paths over the daemon pipe.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pipe_frontend_sends_only_session_links() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_titling_daemon("tool-call").await;
+    deliver(&sandbox, &client).await;
 }
 
 async fn deliver(sandbox: &Sandbox, client: &Client) {

@@ -300,6 +300,15 @@ async fn reservations_cover_the_declared_length_and_empty_files() {
         .max(4096);
     let manifest = manifest(&session, 512 * 1024 * 1024 - 3 * block);
     client.request::<UploadBegin>(&manifest).await.unwrap();
+    let second = client.request::<UploadBegin>(&manifest).await.unwrap_err();
+    assert!(matches!(
+        UploadError::from(second),
+        UploadError::Limit(UploadLimit::Exceeded {
+            name: UploadBudget::ActiveBatches,
+            asked: 2,
+            limit: 1,
+        })
+    ));
     let result = competing
         .upload_attachments(manifest.session, vec![File(vec![])], pending(), |_| {})
         .await;

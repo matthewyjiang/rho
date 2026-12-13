@@ -230,6 +230,9 @@ forking. Sending uses the existing daemon connection, either directly, over
 SSH forwarding, or through a paired WebSocket bridge. The bridge needs no SSH.
 Agents, observers and linked machines cannot upload. Uploading grants no
 extra tool permissions and does not copy files to a separate runtime.
+The workspace and the session's upload directory must not contain one another.
+For example, with the default store, open a project folder rather than the
+entire home directory.
 
 The daemon stores a verified batch together under `RHO_HOME/uploads`, not
 in the project. Only the generated links need to go in the prompt or steer.
