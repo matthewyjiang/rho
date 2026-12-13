@@ -77,7 +77,10 @@ impl Owner {
             return Err(error);
         }
         if let Err(error) = root.sync() {
-            let _ = root.unlink(&marker);
+            // Only a saved session still has a transcript to retry against.
+            if matches!(evidence, Evidence::Deleting { .. }) {
+                let _ = root.unlink(&marker);
+            }
             return Err(error);
         }
         let workspace = match evidence {
