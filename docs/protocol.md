@@ -389,8 +389,9 @@ the draft and ask the user to update the remote daemon or remove the files.
 Do not create a new session just to test for support.
 
 1. Begin with an ordered, nonempty list of `{bytes, extension?}`. Bytes are
-   unsigned 64-bit lengths. Omit unsafe extensions; only ASCII letters and
-   digits are accepted, without a dot. The daemon chooses unique names.
+   unsigned 64-bit lengths. Send an extension only if it contains 1–246 ASCII
+   letters or digits, without a dot. Omit other extensions. The daemon reserves
+   nine bytes of a 255-byte component for the generated name and dot.
 2. Write nonempty chunks in file order, skipping empty files. Number files
    and offsets from zero. Use standard padded base64, at most the granted
    raw bytes. Wait for each exact next offset before continuing. One data

@@ -143,8 +143,15 @@ impl Writer {
             if let Some(extension) = &descriptor.extension {
                 // NTFS components allow 255 UTF-16 units, common Unix filesystems
                 // 255 bytes. Both count our generated ASCII names identically.
-                if extension.len() > 255 - name.len() - 1 {
-                    return Err(invalid());
+                let limit = 255 - name.len() - 1;
+                if extension.len() > limit {
+                    return Err(RpcError::new(
+                        rho_protocol::ErrorCode::InvalidParams,
+                        format!(
+                            "upload extension bytes: asked {}, limit {limit}",
+                            extension.len()
+                        ),
+                    ));
                 }
                 name.push('.');
                 name.push_str(extension);
