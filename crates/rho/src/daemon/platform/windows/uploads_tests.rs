@@ -7,7 +7,7 @@ use super::Dir;
 #[test]
 fn cleanup_refuses_inherited_acls_and_hard_links() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
-    let home = Dir::home(temp.path())?;
+    let home = Dir::home(&crate::paths::canonicalize(temp.path())?)?;
     let ordinary = temp.path().join("ordinary");
     fs::create_dir(&ordinary)?;
     assert!(home.open("ordinary").is_err());
@@ -36,7 +36,7 @@ fn cleanup_refuses_inherited_acls_and_hard_links() -> io::Result<()> {
 #[test]
 fn home_rejects_intermediate_junction_and_normalization() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
-    let root = temp.path();
+    let root = &crate::paths::canonicalize(temp.path())?;
     fs::create_dir_all(root.join("real").join("home"))?;
     let output = Command::new("cmd.exe")
         .current_dir(root)

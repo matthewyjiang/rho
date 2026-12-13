@@ -8,9 +8,7 @@ use std::{fs, io::Write};
 #[test]
 fn collision_and_startup_never_erase_a_published_directory() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
-    let home = temp.path();
-    #[cfg(unix)]
-    let home = &home.canonicalize()?;
+    let home = &crate::paths::canonicalize(temp.path())?;
     let owner = Owner::new(Path::new("first"), "../not-a-component");
     let other = Owner::new(Path::new("second"), "../not-a-component");
     let id = Uuid::new_v4().to_string();
@@ -102,12 +100,15 @@ fn pending_intent_is_not_a_deletion() -> io::Result<()> {
     let batch = Uuid::new_v4().to_string();
     owner.directory(&home)?.create(&batch)?.file("slot")?;
     drop(prepare_delete(&store, &resolved).unwrap().unwrap());
+    // Take only this workspace offline. The store root also contains the
+    // shared index, which Windows cannot rename while its database is open.
+    let workspace = super::super::layout::session_dir_in_root(&store, &cwd);
     let offline = home.join("offline");
-    fs::rename(&store, &offline)?;
+    fs::rename(&workspace, &offline).expect("move the transcript workspace offline");
     assert!(reconcile(&home).is_err());
-    assert!(!store.exists());
+    assert!(!workspace.exists());
     assert!(owner.path(&home).join(&batch).join("slot").is_file());
-    fs::rename(&offline, &store)?;
+    fs::rename(&offline, &workspace).expect("restore the transcript workspace");
     reconcile(&home)?;
     assert!(owner.path(&home).join(&batch).join("slot").is_file());
     drop(prepare_delete(&store, &resolved).unwrap().unwrap());

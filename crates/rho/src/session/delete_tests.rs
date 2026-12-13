@@ -64,10 +64,7 @@ fn delete_takes_child_sessions_recursively() {
     ];
     for (label, targets, expected_deleted, expected_gone) in cases {
         let home = tempfile::tempdir().unwrap();
-        #[cfg(unix)]
-        let root = home.path().canonicalize().unwrap();
-        #[cfg(windows)]
-        let root = home.path().to_owned();
+        let root = crate::paths::canonicalize(home.path()).unwrap();
         let sessions = crate::session::session_root_in(&root);
         let subagents = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
