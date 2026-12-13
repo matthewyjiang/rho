@@ -76,7 +76,19 @@ impl Owner {
             let _ = root.unlink(&temp);
             return Err(error);
         }
+        if let Err(error) = root.sync() {
+            let _ = root.unlink(&marker);
+            return Err(error);
+        }
+        let workspace = match evidence {
+            Evidence::Deleting { cwd, .. } => Some(super::layout::session_dir_in_root(
+                &super::session_root_in(home),
+                cwd,
+            )),
+            Evidence::Discarded => None,
+        };
         Ok(Some(Retirement {
+            workspace,
             root,
             key: self.0.clone(),
             marker,
@@ -132,6 +144,7 @@ pub(super) fn prepare_delete(
 }
 
 pub(super) struct Retirement {
+    workspace: Option<PathBuf>,
     root: Dir,
     key: String,
     marker: String,
@@ -143,6 +156,9 @@ impl Retirement {
     }
 
     pub(super) fn commit(self) -> io::Result<()> {
+        if let Some(workspace) = self.workspace {
+            crate::daemon::sync_dir(&workspace)?;
+        }
         retire(&self.root, &self.key, &self.marker)
     }
 }
@@ -175,7 +191,10 @@ fn recover(home: &Path, root: &Dir, key: &str, marker: &str) -> io::Result<()> {
     let _lease = super::lease::lock_existing(&store, &cwd, &id)?;
     match std::fs::symlink_metadata(store.join(transcript)) {
         Ok(_) => root.unlink(marker),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => retire(root, key, marker),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            crate::daemon::sync_dir(&workspace)?;
+            retire(root, key, marker)
+        }
         Err(error) => Err(error),
     }
 }
@@ -278,9 +297,11 @@ impl Staging {
         self.finished = true;
         Ok(())
     }
-}
 
-impl Staging {
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        self.owner.sync()
+    }
+
     pub(crate) fn rollback(&mut self) -> io::Result<()> {
         self.files.take();
         self.finished = true;

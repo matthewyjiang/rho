@@ -128,6 +128,11 @@ impl Dir {
             .map(|(_, size)| size)
     }
 
+    // Directory handles cannot be flushed like file handles on Windows.
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        Ok(())
+    }
+
     pub(crate) fn publish_file(&self, from: &str, to: &str) -> io::Result<()> {
         self.rename(from, to, Kind::File)
     }

@@ -257,7 +257,10 @@ impl Writer {
 
     pub(super) fn publish(mut self) -> Result<UploadFinishResponse, RpcError> {
         self.reserved.staging.publish().map_err(storage_error)?;
+        // The rename transferred ownership. Failure to confirm durability
+        // withholds the receipt but cannot undo that transfer or its charge.
         self.reserved.published = true;
+        self.reserved.staging.sync().map_err(storage_error)?;
         Ok(self.response)
     }
 }

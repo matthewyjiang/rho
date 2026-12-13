@@ -150,6 +150,10 @@ impl Dir {
         Ok(file)
     }
 
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        self.0.sync_all()
+    }
+
     pub(crate) fn publish_file(&self, from: &str, to: &str) -> io::Result<()> {
         let fd = self.0.as_raw_fd();
         let from = component(from.as_ref())?;
@@ -159,8 +163,7 @@ impl Dir {
         {
             checked(unsafe {
                 libc::renameat2(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_NOREPLACE)
-            })?;
-            self.0.sync_all()
+            })
         }
         #[cfg(target_os = "macos")]
         {
