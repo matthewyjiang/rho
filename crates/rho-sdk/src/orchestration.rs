@@ -215,7 +215,7 @@ async fn execute_turn_loop(
         if let Err(error) = harvest_ready_jobs(&mut control).await {
             return control.terminate(core, history, error).await;
         }
-        let previous_sync_turn = sync_turn.take();
+        let previous_sync_turn = sync_turn.take().filter(|index| history.len() == index + 2);
         let tool_specs = runtime.advertised_specs(&registered_specs);
         control.pending_outputs.drain_finished(&mut history);
         let request_scope = ProviderRequestScope {
@@ -272,9 +272,9 @@ async fn execute_turn_loop(
             );
             match accepting_commands(control.commands, control.steering, checkpoint).await {
                 Ok(Collected::Applied) => compaction_estimate = None,
-                Ok(Collected::FinishAfterTool(id)) if compaction_estimate.is_some() => {
+                Ok(Collected::FinishAfterTool(id)) => {
                     let finish = boundary_input::prepare_finish(
-                        previous_sync_turn,
+                        previous_sync_turn.and_then(|_| history.len().checked_sub(2)),
                         &id,
                         &history,
                         &mut control,
@@ -299,7 +299,7 @@ async fn execute_turn_loop(
                         Err(error) => return control.terminate(core, history, error).await,
                     }
                 }
-                Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {}
+                Ok(Collected::Empty) => {}
                 Err(error) => {
                     return control.terminate(core, history, error).await;
                 }

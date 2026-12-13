@@ -195,8 +195,28 @@ async fn only_successful_recovery_of_a_blocked_orchestrator_is_private() {
         children(&sandbox, &client, &orchestrator, Children::Started, 1).await;
         std::fs::write(work.join("go"), "").unwrap();
 
+        let before = live.events.len();
         let (chunks, recovery) = lead_reply(&mut live).await;
-        if prompt.is_empty() || kind == "needs_decision" || action == "prompt" {
+        let settled = live.events[before..]
+            .iter()
+            .filter_map(|(_, event)| match event {
+                SessionEvent::ToolCall(call) => call.status,
+                _ => None,
+            })
+            .next_back();
+        let refused = prompt.is_empty() || kind == "needs_decision";
+        assert_eq!(
+            settled,
+            Some(if refused {
+                rho_protocol::ToolStatus::Failed
+            } else {
+                rho_protocol::ToolStatus::Completed
+            })
+        );
+        if action == "prompt" {
+            children(&sandbox, &client, &orchestrator, Children::Started, 2).await;
+        }
+        if refused || action == "prompt" {
             assert!(!recovery.is_empty());
             assert_eq!(chunks.concat(), recovery);
             continue;

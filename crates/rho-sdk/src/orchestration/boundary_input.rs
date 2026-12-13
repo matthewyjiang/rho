@@ -45,7 +45,7 @@ pub(super) async fn prepare_finish(
         return Ok(false);
     }
     drain_commands(control.commands, control.steering);
-    if control.steering.has_staged() {
+    if control.steering.has_staged() || control.steering.has_applied() {
         return Ok(false);
     }
     let save = checkpoints.save(core, runtime, history);

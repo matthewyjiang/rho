@@ -287,18 +287,15 @@ enum Handoff {
 }
 
 impl PeerInbox {
-    pub(crate) fn for_agent(agent: &crate::app::agent_binding::BoundAgent) -> Self {
+    pub(crate) fn for_agent(&self, agent: &crate::app::agent_binding::BoundAgent) -> Self {
         Self {
-            builtin_lead: agent.id().as_str() == crate::agent::LEAD_AGENT_ID
-                && agent.origin == Some(crate::agent::AgentOrigin::BuiltIn),
-            ..Self::default()
+            builtin_lead: agent.builtin_lead(),
+            shared: self.shared.clone(),
         }
     }
 
     pub(crate) fn begin_lead_delivery(&self) {
-        if self.builtin_lead {
-            self.state().handoff = Handoff::AwaitingReport;
-        }
+        self.state().handoff = Handoff::AwaitingReport;
     }
 
     /// Only a lone, local blocked report on the first boundary can be handed back.

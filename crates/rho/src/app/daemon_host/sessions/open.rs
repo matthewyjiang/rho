@@ -714,7 +714,7 @@ async fn open_runtime(
     let (pull_requests, peer_sessions) = match background_wait {
         BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
-            Some(PeerInbox::for_agent(&agent)),
+            Some(PeerInbox::default()),
         ),
         BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None),
     };
@@ -967,7 +967,7 @@ fn bind_agent(
         /*model_override*/ None,
         environment.credentials().as_ref(),
     )?;
-    bound.origin = Some(entry.metadata.origin);
+    bound.origin = (bound.definition() == &entry.definition).then_some(entry.metadata.origin);
     Ok(bound)
 }
 

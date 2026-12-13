@@ -189,6 +189,11 @@ pub(crate) struct BoundAgent {
 }
 
 impl BoundAgent {
+    pub(super) fn builtin_lead(&self) -> bool {
+        self.id().as_str() == crate::agent::LEAD_AGENT_ID
+            && self.origin == Some(crate::agent::AgentOrigin::BuiltIn)
+    }
+
     pub(crate) fn id(&self) -> &AgentId {
         &self.definition.id
     }

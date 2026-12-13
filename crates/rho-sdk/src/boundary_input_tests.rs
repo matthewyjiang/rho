@@ -360,22 +360,13 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
         ))
     };
     let prose = ContentBlock::Text("earlier progress".into());
-    for (blocks, requested, steer, expected) in [
-        (vec![call("last")], "last", false, ""),
-        (vec![call("last")], "first", false, "continued"),
-        (vec![call("last")], "last", true, "continued"),
-        (
-            vec![prose.clone(), call("last")],
-            "last",
-            false,
-            "continued",
-        ),
-        (
-            vec![call("other"), call("last")],
-            "last",
-            false,
-            "continued",
-        ),
+    for (blocks, requested, steer_after, expected) in [
+        (vec![call("last")], "last", None, ""),
+        (vec![call("last")], "first", None, "continued"),
+        (vec![call("last")], "last", Some(1), "continued"),
+        (vec![call("last")], "last", Some(2), "continued"),
+        (vec![prose.clone(), call("last")], "last", None, "continued"),
+        (vec![call("other"), call("last")], "last", None, "continued"),
     ] {
         let provider = ScriptedProvider::new(
             ModelIdentity::new("scripted", "test", "model"),
@@ -406,10 +397,11 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
         loop {
             tokio::select! {
                 Some(request) = requests.recv() => {
-                    if request.boundary() == InputBoundary::BeforeProvider && provider.recorded_requests().len() == 2 {
-                        if steer {
-                            run.request_steer_retractable(UserInput::text("more")).unwrap().await.unwrap();
-                        }
+                    let calls = provider.recorded_requests().len();
+                    if request.boundary() == InputBoundary::BeforeProvider && steer_after == Some(calls) {
+                        run.request_steer_retractable(UserInput::text("more")).unwrap().await.unwrap();
+                    }
+                    if request.boundary() == InputBoundary::BeforeProvider && calls == 2 {
                         request.finish_after_tool(requested.into());
                     } else {
                         assert!(request.respond(None).await);
