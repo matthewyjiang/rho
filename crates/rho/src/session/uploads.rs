@@ -14,6 +14,7 @@ use super::layout::workspace_key;
 use crate::daemon::UploadDir as Dir;
 
 const ROOT: &str = "uploads";
+const DISCARD_STAGE: &str = ".discarding-";
 const PART: &str = ".part-";
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -83,14 +84,14 @@ impl Owner {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
         }
-        let temp = format!(".retiring-{}", Uuid::new_v4());
-        let file = root.file(&temp)?;
-        let deletion = match evidence {
+        let (prefix, deletion) = match evidence {
             Evidence::Deleting {
                 cwd, transcript, ..
-            } => Some(Deletion::new(home, cwd, transcript)),
-            Evidence::Discarded => None,
+            } => (".retiring-", Some(Deletion::new(home, cwd, transcript))),
+            Evidence::Discarded => (DISCARD_STAGE, None),
         };
+        let temp = format!("{prefix}{}", Uuid::new_v4());
+        let file = root.file(&temp)?;
         let staged = Retirement {
             deletion,
             root: Arc::new(root),
@@ -184,7 +185,7 @@ impl Deletion {
 }
 
 pub(crate) struct Retirement {
-    // Startup ignores this file until eviction authorizes publication.
+    // Temporary files never authorize retirement.
     temp: Option<String>,
     deletion: Option<Deletion>,
     root: Arc<Dir>,
@@ -287,7 +288,7 @@ fn retire(root: &Dir, key: &str, marker: &str) -> io::Result<()> {
     match root.open(key) {
         Ok(dir) => {
             for name in dir.names()? {
-                if batch(&name) || partial(&name) {
+                if uuid_name(&name) || partial(&name) {
                     remove(&dir, &name)?;
                 }
             }
@@ -312,12 +313,12 @@ fn ensure(parent: &Dir, name: &str) -> io::Result<Dir> {
     }
 }
 
-fn batch(name: &str) -> bool {
+fn uuid_name(name: &str) -> bool {
     Uuid::try_parse(name).is_ok_and(|id| id.to_string() == name)
 }
 
 fn partial(name: &str) -> bool {
-    name.strip_prefix(PART).is_some_and(batch)
+    name.strip_prefix(PART).is_some_and(uuid_name)
 }
 
 fn remove(parent: &Dir, name: &str) -> io::Result<()> {
@@ -341,6 +342,11 @@ pub(crate) fn reconcile(home: &Path) -> io::Result<()> {
     for marker in root.names()? {
         if let Some(key) = marker.strip_prefix(".retired-").filter(|key| is_owner(key)) {
             let cleanup = recover(home, &root, key, &marker);
+            result = result.and(cleanup);
+        } else if marker.strip_prefix(DISCARD_STAGE).is_some_and(uuid_name) {
+            // Only this daemon stages discards. A standalone saved-session
+            // delete can still be using its .retiring-* temporary file.
+            let cleanup = root.file_size(&marker).and_then(|_| root.unlink(&marker));
             result = result.and(cleanup);
         }
     }
@@ -438,7 +444,7 @@ impl Inventory {
             for name in dir
                 .names()?
                 .into_iter()
-                .filter(|name| batch(name) || partial(name))
+                .filter(|name| uuid_name(name) || partial(name))
             {
                 let files = dir.open(&name)?;
                 bytes = bytes.saturating_add(charge(0));
