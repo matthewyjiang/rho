@@ -49,7 +49,7 @@ impl Read {
                     None => Err(LOST.to_owned()),
                 })
             }
-            Self::Jobs => jobs.read(target, daemon).await,
+            Self::Jobs => jobs.read(target, daemon, views).await,
             Self::Processes(output) => {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();
