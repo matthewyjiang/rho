@@ -173,11 +173,17 @@ impl Sessions {
         // Evicted, so no turn can save it now. `None`: the stop took it.
         let saved = runtime.as_ref().is_none_or(Engine::is_saved);
         if let Some(retirement) = staged.flatten().filter(|_| !saved) {
-            self.record_discards(id, vec![retirement]);
+            self.record_discards(id, vec![retirement], std::iter::empty());
         }
         self.drain_uploads(session).await;
-        if self.retire_discarded(id).await.is_err() {
-            tracing::warn!("could not retire discarded session uploads");
+        if !saved {
+            match self.retire_discarded(id).await {
+                Ok(true) => {
+                    self.complete_discards(id);
+                }
+                Ok(false) => (),
+                Err(_) => tracing::warn!("could not retire discarded session uploads"),
+            }
         }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;

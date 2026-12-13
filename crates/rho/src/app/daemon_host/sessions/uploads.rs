@@ -29,7 +29,12 @@ use writer::{Reservations, Writer, CHUNK};
 #[derive(Default)]
 pub(in crate::app::daemon_host) struct Service(Weak<Sessions>);
 
-type Discards = Arc<Mutex<Vec<Retirement>>>;
+struct Discards {
+    pending: Arc<Mutex<Vec<Retirement>>>,
+    // A retried cascade can no longer discover the evicted children in
+    // `loaded`. Their histories go only when the store delete succeeds.
+    children: Vec<SessionId>,
+}
 
 pub(super) struct Batches {
     operations: Arc<tokio::sync::Semaphore>,
@@ -174,18 +179,48 @@ impl Sessions {
 
     /// Only call after eviction, before releasing the reopen lock. A late
     /// rename failure still has an owner for another delete or daemon stop.
-    pub(super) fn record_discards(&self, target: &SessionId, staged: Vec<Retirement>) {
-        if !staged.is_empty() {
-            self.uploads
-                .discarded
-                .lock()
-                .unwrap()
-                .insert(target.clone(), Arc::new(Mutex::new(staged)));
+    pub(super) fn record_discards(
+        &self,
+        target: &SessionId,
+        staged: Vec<Retirement>,
+        children: impl Iterator<Item = SessionId>,
+    ) {
+        if staged.is_empty() {
+            return;
         }
+        let mut discarded = self.uploads.discarded.lock().unwrap();
+        let mut children: Vec<_> = children.collect();
+        if let Some(previous) = discarded.remove(target) {
+            children.extend(previous.children);
+        }
+        discarded.insert(
+            target.clone(),
+            Discards {
+                pending: Arc::new(Mutex::new(staged)),
+                children,
+            },
+        );
+    }
+
+    pub(super) fn complete_discards(&self, target: &SessionId) -> Vec<SessionId> {
+        self.uploads
+            .discarded
+            .lock()
+            .unwrap()
+            .remove(target)
+            .map(|discard| discard.children)
+            .unwrap_or_default()
     }
 
     pub(super) async fn retire_discarded(&self, target: &SessionId) -> Result<bool, RpcError> {
-        let Some(pending) = self.uploads.discarded.lock().unwrap().get(target).cloned() else {
+        let Some(pending) = self
+            .uploads
+            .discarded
+            .lock()
+            .unwrap()
+            .get(target)
+            .map(|discard| Arc::clone(&discard.pending))
+        else {
             return Ok(false);
         };
         tokio::task::spawn_blocking(move || {
@@ -198,7 +233,6 @@ impl Sessions {
         })
         .await
         .map_err(|_| retirement_error())??;
-        self.uploads.discarded.lock().unwrap().remove(target);
         Ok(true)
     }
 

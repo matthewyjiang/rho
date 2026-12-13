@@ -337,11 +337,12 @@ impl Sessions {
         // A T3 wake watcher's recorded wait, the pull requests a session
         // linked, and its ended background work go with it and the sessions
         // it owns.
-        let owned = unloaded
-            .iter()
-            .map(|session| &session.id)
-            .filter(|owned| **owned != id);
-        for gone in std::iter::once(&id).chain(owned) {
+        let mut gone = self.complete_discards(&id);
+        gone.extend(unloaded.iter().map(|session| session.id.clone()));
+        gone.push(id.clone());
+        gone.sort();
+        gone.dedup();
+        for gone in &gone {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
             self.background_history.forget(gone);
@@ -502,7 +503,15 @@ impl Sessions {
                 return Err(stopping());
             }
         }
-        self.record_discards(target, staged);
+        self.record_discards(
+            target,
+            staged,
+            taken
+                .iter()
+                .map(|held| &held.id)
+                .filter(|id| *id != target)
+                .cloned(),
+        );
         let mut sessions = Vec::with_capacity(taken.len());
         for held in &mut taken {
             let (session, runtime, hold) = held.unloaded();

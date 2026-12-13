@@ -337,10 +337,15 @@ async fn eviction_wins_before_publication() {
     assert!(futures_util::poll!(&mut finish).is_pending());
     assert!(sessions.evict(&mut [(&session.id, &session, &mut *session.turn())]));
     sessions.drain_uploads(&session).await;
-    session.upload_owner().discard(&sessions.rho_home).unwrap();
     drop(deleting);
     assert!(finish.await.is_err());
-    assert!(!session.upload_owner().path(&sessions.rho_home).exists());
+    assert!(session
+        .upload_owner()
+        .directory(&sessions.rho_home)
+        .unwrap()
+        .names()
+        .unwrap()
+        .is_empty());
 }
 
 // Covers: separate connections share both operation and idle-batch budgets;
@@ -663,6 +668,26 @@ async fn discard_only_takes_effect_at_eviction() {
         .unwrap();
     let batch = sessions.uploads.active.lock().unwrap()[0].clone();
     let (locked, disk) = block_writer(&batch).await;
+    let child = super::super::test_sessions::load_owned(
+        &sessions,
+        &workspace,
+        super::super::Owner::Forked(session.id.clone()),
+    )
+    .await;
+    let history = &sessions.background_history;
+    history
+        .load(&child.id)
+        .observe(&[super::super::background_history::Sighting::new(
+            wire::BackgroundWork {
+                item: wire::BackgroundItem::Process {
+                    id: "finished".into(),
+                },
+                title: "finished".into(),
+                status: wire::BackgroundStatus::Completed,
+                exit_code: Some(0),
+            },
+            std::time::Instant::now(),
+        )]);
     let marker = marker(&sessions, &session);
     let mut deleting = Box::pin(sessions.delete(params.clone()));
     tokio::select! {
@@ -677,8 +702,10 @@ async fn discard_only_takes_effect_at_eviction() {
         Some(ErrorCode::InternalError)
     );
     assert_eq!(fs::read(path).unwrap(), [42]);
+    assert_eq!(history.ended(&child.id).work.len(), 1);
     fs::remove_dir(marker).unwrap();
     sessions.delete(params).await.unwrap();
+    assert!(history.ended(&child.id).work.is_empty());
     assert!(!path.exists());
 }
 
