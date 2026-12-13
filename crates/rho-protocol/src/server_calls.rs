@@ -76,6 +76,9 @@ pub(crate) enum ServiceCall {
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ListProviders(ProviderListParams),
+    MonitorGet(MonitorGetParams),
+    MonitorValidate(MonitorValidateParams),
+    MonitorEnable(MonitorEnableParams),
     GetCliProxyApi(CliProxyApiGetParams),
     SetCliProxyApi(CliProxyApiSetParams),
     SaveAuthKey(AuthKeyParams),
@@ -251,6 +254,15 @@ impl ServiceCall {
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
+            LIMITS_CLIPROXYAPI_GET => decode_params::<MonitorGet>(params)
+                .map(Self::MonitorGet)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid monitor request")),
+            LIMITS_CLIPROXYAPI_VALIDATE => decode_params::<MonitorValidate>(params)
+                .map(Self::MonitorValidate)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid monitor request")),
+            LIMITS_CLIPROXYAPI_ENABLE => decode_params::<MonitorEnable>(params)
+                .map(Self::MonitorEnable)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid monitor request")),
             AUTH_CLIPROXYAPI_GET => {
                 decode_params::<CliProxyApiGet>(params).map(Self::GetCliProxyApi)
             }
@@ -378,6 +390,9 @@ impl ServiceCall {
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ListProviders(_)
+            | Self::MonitorGet(_)
+            | Self::MonitorValidate(_)
+            | Self::MonitorEnable(_)
             | Self::GetCliProxyApi(_)
             | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
@@ -493,6 +508,9 @@ impl ServiceCall {
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ListProviders(_)
+            | Self::MonitorGet(_)
+            | Self::MonitorValidate(_)
+            | Self::MonitorEnable(_)
             | Self::GetCliProxyApi(_)
             | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
@@ -723,6 +741,15 @@ impl ServiceCall {
             Self::ListProviders(params) => {
                 encode_result::<ProviderList>(&service.list_providers(params).await?)
             }
+            Self::MonitorGet(params) => {
+                encode_result::<MonitorGet>(&service.get_monitor(caller.connection, params).await?)
+            }
+            Self::MonitorValidate(params) => encode_result::<MonitorValidate>(
+                &service.validate_monitor(caller.connection, params).await?,
+            ),
+            Self::MonitorEnable(params) => encode_result::<MonitorEnable>(
+                &service.enable_monitor(caller.connection, params).await?,
+            ),
             Self::GetCliProxyApi(params) => {
                 encode_result::<CliProxyApiGet>(&service.get_cliproxyapi(params).await?)
             }

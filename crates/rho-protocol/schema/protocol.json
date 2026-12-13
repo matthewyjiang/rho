@@ -13309,6 +13309,208 @@
         }
       ]
     },
+    "MonitorEnableParams": {
+      "properties": {
+        "validation": {
+          "description": "One-use validation on the same connection only.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "validation"
+      ],
+      "type": "object"
+    },
+    "MonitorEnableResponse": {
+      "properties": {
+        "cleanup_pending": {
+          "description": "Enabled, but the old credential could not be removed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cleanup_pending"
+      ],
+      "type": "object"
+    },
+    "MonitorFailure": {
+      "anyOf": [
+        {
+          "enum": [
+            "certificate",
+            "connection",
+            "denied",
+            "unsupported",
+            "redirect",
+            "rate_limited",
+            "incomplete",
+            "service"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "MonitorGetParams": {
+      "description": "A new get discards this connection's previous draft, including its key.",
+      "properties": {
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MonitorGetResponse": {
+      "properties": {
+        "inference_base": {
+          "description": "Compare with the intended inference base before asking for a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonitorPreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/MonitorState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "MonitorPreview": {
+      "properties": {
+        "destination": {
+          "description": "Show this entire normalized management root before key entry.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "destination",
+        "id"
+      ],
+      "type": "object"
+    },
+    "MonitorState": {
+      "anyOf": [
+        {
+          "enum": [
+            "off",
+            "current_profile"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A standalone monitor or one associated with another inference base.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Association, not an access grant. Device visibility also requires selectable models."
+    },
+    "MonitorValidateParams": {
+      "properties": {
+        "key": {
+          "description": "Dedicated management key, not an inference credential. Never log.",
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "preview",
+        "key"
+      ],
+      "type": "object"
+    },
+    "MonitorValidateResponse": {
+      "anyOf": [
+        {
+          "properties": {
+            "eligible": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "ready",
+              "type": "string"
+            },
+            "validation": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "validation",
+            "eligible",
+            "skipped"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/MonitorFailure"
+            },
+            "status": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Counts refer to advertised plugin coverage, not successful quota reads."
+    },
     "NewSessionMark": {
       "description": "The mark [`SESSION_MARK`] sets, each kind as [`SessionMark`]'s of the\nsame name. The daemon stamps the time a mark is `at`; only a snooze's\nend is the client's.",
       "oneOf": [
@@ -26670,6 +26872,30 @@
       },
       "result": {
         "$ref": "#/$defs/JobListResponse"
+      }
+    },
+    "rho/limits/cliproxyapi/enable": {
+      "params": {
+        "$ref": "#/$defs/MonitorEnableParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MonitorEnableResponse"
+      }
+    },
+    "rho/limits/cliproxyapi/get": {
+      "params": {
+        "$ref": "#/$defs/MonitorGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MonitorGetResponse"
+      }
+    },
+    "rho/limits/cliproxyapi/validate": {
+      "params": {
+        "$ref": "#/$defs/MonitorValidateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MonitorValidateResponse"
       }
     },
     "rho/limits/read": {

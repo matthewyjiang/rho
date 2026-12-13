@@ -5,6 +5,30 @@
 use super::*;
 
 impl SettingsService for DaemonHost {
+    async fn get_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorGetParams,
+    ) -> Result<MonitorGetResponse, RpcError> {
+        Box::pin(self.monitor.get(owner, params)).await
+    }
+
+    async fn validate_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorValidateParams,
+    ) -> Result<MonitorValidateResponse, RpcError> {
+        Box::pin(self.monitor.validate(owner, params)).await
+    }
+
+    async fn enable_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorEnableParams,
+    ) -> Result<MonitorEnableResponse, RpcError> {
+        Box::pin(self.monitor.enable(owner, params)).await
+    }
+
     async fn get_cliproxyapi(
         &self,
         params: CliProxyApiGetParams,

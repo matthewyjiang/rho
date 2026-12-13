@@ -35,6 +35,7 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
     }));
     let root = monitor::serve(proxy.clone()).await?;
     monitor::setup(home, &root, Key::Enter)?;
+    assert_eq!(std::mem::take(&mut proxy.lock().unwrap().calls), ["list"]);
     let owner = sandbox.start_daemon("fixed").await;
     let (_bridge, address) = devices::serve_bridge(&sandbox).await;
     let pairing = owner
@@ -54,6 +55,27 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
         .json()
         .await?;
     let (phone, _) = devices::connect_over_bridge(&address, &device.token, &device.name).await;
+    use rho_protocol::{
+        methods::{MonitorEnable, MonitorGet, MonitorValidate},
+        MonitorEnableParams, MonitorGetParams, MonitorPreview, MonitorValidateParams,
+    };
+    let preview = MonitorPreview::new(root, "not-a-preview".into());
+    for error in [
+        phone
+            .request::<MonitorGet>(&MonitorGetParams::default())
+            .await
+            .unwrap_err(),
+        phone
+            .request::<MonitorValidate>(&MonitorValidateParams::new(&preview, monitor::KEY))
+            .await
+            .unwrap_err(),
+        phone
+            .request::<MonitorEnable>(&MonitorEnableParams::new("not-a-validation"))
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.error_code(), Some(ErrorCode::LocalOnly));
+    }
     let snapshot = LimitsReadParams::snapshot(LimitsScope::Stored);
     assert!(phone
         .request::<LimitsRead>(&snapshot)
