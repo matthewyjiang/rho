@@ -22,7 +22,7 @@ use tokio::{
 use super::{on_connection, Target, LOST};
 use crate::{
     app::daemon_client::{Daemon, Link},
-    tui::daemon_events::DaemonView,
+    tui::{daemon_events::DaemonView, daemon_jobs::apply_job_change},
 };
 
 /// The control worker's job reads: the list a follow keeps current, while
@@ -55,13 +55,14 @@ impl JobsFollow {
         &self,
         mut target: watch::Receiver<Target>,
         daemon: &Daemon,
+        views: &mpsc::UnboundedSender<DaemonView>,
     ) -> DaemonView {
         let mut followed = self.followed.lock().await;
         if let Some(view) = followed.as_ref().and_then(Followed::view) {
             return view;
         }
         *followed = None;
-        let answer = on_connection(&mut target, daemon, |link| ask(daemon, link)).await;
+        let answer = on_connection(&mut target, daemon, |link| ask(daemon, link, views)).await;
         DaemonView::Jobs(match answer {
             Some(Ok(Listed::Followed(follow))) => {
                 let jobs = lock(&follow.list).jobs.clone();
@@ -91,7 +92,11 @@ impl Drop for Followed {
 
 /// Lists the daemon's jobs on `link`, following them when it can. `/jobs`
 /// shows finished jobs too, so the follow keeps them.
-async fn ask(daemon: &Daemon, link: Arc<Link>) -> Result<Listed, ClientError> {
+async fn ask(
+    daemon: &Daemon,
+    link: Arc<Link>,
+    views: &mpsc::UnboundedSender<DaemonView>,
+) -> Result<Listed, ClientError> {
     if !link.follows_jobs() {
         let list = link.request::<JobList>(&JobListParams {}).await?;
         return Ok(Listed::Once(list));
@@ -105,9 +110,13 @@ async fn ask(daemon: &Daemon, link: Arc<Link>) -> Result<Listed, ClientError> {
     let list = Arc::new(Mutex::new(answer));
     let applying = tokio::spawn({
         let list = Arc::clone(&list);
+        let views = views.clone();
         async move {
             while let Some(changed) = changes.recv().await {
-                lock(&list).apply(changed);
+                let parents = apply_job_change(&mut lock(&list), changed);
+                for parent in parents {
+                    let _ = views.send(DaemonView::SubagentAdded(parent));
+                }
             }
         }
     });

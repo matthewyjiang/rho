@@ -10,7 +10,8 @@
 //! turn runs or the last list named a run the rails show, the only times
 //! one can start or change, at most once per [`RAIL_POLL`]. A daemon that
 //! follows the list sends its changes by itself (`daemon_requests/jobs_follow.rs`), and
-//! a read then asks nothing of it.
+//! a read then asks nothing of it. A subagent added to the followed list
+//! after the turn's last read wakes its session's rail.
 //!
 //! The daemon delivers results itself. A finished subagent row leaves when
 //! the transcript shows its result, or [`ENDED_RETENTION`] after its run
@@ -22,7 +23,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rho_protocol::{JobId, JobKind, JobState, JobSummary};
+use rho_protocol::{
+    JobChangedParams, JobId, JobKind, JobListResponse, JobState, JobSummary, SessionId,
+};
 
 use super::{
     daemon_job, daemon_started::StartedSessions, daemon_subagents::SubagentRuns,
@@ -108,6 +111,32 @@ impl DaemonRail {
     pub(super) fn shows_runs(&self) -> bool {
         self.jobs.shows
     }
+}
+
+/// Applies a push and returns the sessions whose rails gained a subagent.
+/// Its parent may arrive in the same push. Updates to a known job, such
+/// as elapsed time, leave the regular rail refresh in charge.
+pub(super) fn apply_job_change(
+    list: &mut JobListResponse,
+    change: JobChangedParams,
+) -> Vec<SessionId> {
+    let parents: HashSet<_> = change
+        .jobs
+        .iter()
+        .filter(|job| {
+            job.kind == JobKind::Subagent && !list.jobs.iter().any(|known| known.id == job.id)
+        })
+        .filter_map(|job| job.parent.clone())
+        .collect();
+    list.apply(change);
+    if parents.is_empty() {
+        return Vec::new();
+    }
+    list.jobs
+        .iter()
+        .filter(|job| job.kind == JobKind::Session && parents.contains(&job.id))
+        .filter_map(|job| job.session.clone())
+        .collect()
 }
 
 /// The jobs of `kind` the session `session` started itself that a rail
