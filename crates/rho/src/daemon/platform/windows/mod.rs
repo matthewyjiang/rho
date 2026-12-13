@@ -4,9 +4,8 @@
 //! the bridge's scheduled task (`service`).
 //!
 //! The daemon's files live in the rho home, under the user's profile, and
-//! are private by the profile's access control list: nothing here narrows
-//! it further. The pipes are not files, so each carries its own security
-//! descriptor (see `security`).
+//! ordinarily protected by the profile ACL. Uploads and pipes additionally
+//! carry their own protected security descriptors (see `security`).
 
 mod account;
 mod endpoint;
@@ -18,6 +17,7 @@ mod process;
 mod restart;
 mod security;
 mod service;
+pub(crate) mod uploads;
 
 pub(crate) use account::{account_lock_path, lock_account_file};
 pub(in crate::daemon) use endpoint::{

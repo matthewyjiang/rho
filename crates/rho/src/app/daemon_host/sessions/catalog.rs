@@ -471,6 +471,7 @@ impl Sessions {
         let mut sessions = Vec::with_capacity(taken.len());
         for held in &mut taken {
             let (session, runtime, hold) = held.unloaded();
+            self.end_uploads(&session, runtime.is_saved()).await;
             runtime.shutdown().await;
             drop(hold);
             sessions.push(session);

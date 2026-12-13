@@ -3686,3 +3686,27 @@ pub(super) fn own_process_group(command: &mut Command) {
     #[cfg(windows)]
     let _ = command;
 }
+
+// Covers: a frontend cannot bypass upload discovery by calling begin directly.
+// Owner: production daemon service wiring.
+#[tokio::test]
+async fn session_uploads_are_closed_on_the_daemon_socket() {
+    use rho_protocol::{methods::UploadBegin, DaemonFeature, UploadBeginParams, UploadFile};
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    assert!(!client
+        .daemon_features()
+        .contains(&DaemonFeature::SessionUploads));
+    let answer = client
+        .request::<UploadBegin>(&UploadBeginParams {
+            session: SessionId::new("not-loaded"),
+            files: vec![UploadFile {
+                bytes: 1,
+                extension: None,
+            }],
+        })
+        .await;
+    assert!(
+        matches!(answer, Err(ClientError::Rpc {error, ..}) if error.error_code() == Some(ErrorCode::MethodNotFound))
+    );
+}

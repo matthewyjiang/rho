@@ -12,6 +12,7 @@ mod local;
 mod memory;
 mod process;
 mod service;
+pub(crate) mod uploads;
 mod user_scope;
 
 pub(crate) use account::{account_lock_path, lock_account_file, login_account};

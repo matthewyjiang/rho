@@ -179,6 +179,7 @@ mod tree;
 mod turn;
 mod unload;
 mod unloaded;
+pub(super) mod uploads;
 mod workflows;
 mod worktree;
 
@@ -227,6 +228,7 @@ pub(super) struct Sessions {
     /// delete holds a session's until its files are gone, so a reopen then
     /// finds nothing saved.
     reopening: ReopenLocks,
+    uploads: uploads::Batches,
     /// The daemon-wide budget the sessions' subagents share, and their jobs.
     subagents: Subagents,
     /// The daemon's settings, which sessions open and turn with.
@@ -300,6 +302,7 @@ struct LoadedSession {
     /// What runs the session, which never changes while it is loaded: read
     /// without the engine's lock, which a turn holds.
     runtime: crate::agent::AgentRuntime,
+    persistence: crate::session::SessionPersistence,
     /// Where a steer reaches the running turn of an agent of another
     /// runtime.
     acp_steers: acp_steer::AcpSteers,
@@ -540,6 +543,7 @@ impl LoadedSession {
             child_questions,
             own_questions,
             handle,
+            persistence: engine.persistence(),
             workspace: engine.workspace_root().to_path_buf(),
             live: Mutex::new(live),
             mcp: Mutex::new(mcp),
@@ -770,6 +774,7 @@ impl Sessions {
             jobs,
             loaded: Mutex::default(),
             reopening: ReopenLocks::default(),
+            uploads: uploads::Batches::default(),
             stopping,
             stop_told: std::sync::OnceLock::new(),
             unloading: tokio::sync::RwLock::new(()),

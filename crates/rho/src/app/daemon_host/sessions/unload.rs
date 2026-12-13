@@ -93,7 +93,7 @@ impl Sessions {
     /// Marks each loaded session idle, or unloads or discards it once it was
     /// idle for `grace`. Once one leaves, the memory its transcript took goes
     /// back to the system.
-    async fn sweep(&self, grace: Duration) {
+    pub(super) async fn sweep(&self, grace: Duration) {
         let sessions: Vec<_> = self
             .loaded()
             .iter()
@@ -161,6 +161,7 @@ impl Sessions {
         let runtime = session.engine.lock().await.take();
         // Evicted, so no turn can save it now. `None`: the stop took it.
         let saved = runtime.as_ref().is_none_or(Engine::is_saved);
+        self.end_uploads(session, saved).await;
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }
