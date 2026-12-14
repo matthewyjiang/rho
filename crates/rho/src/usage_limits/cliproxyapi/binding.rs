@@ -277,7 +277,7 @@ fn cleanup(file: &Path, current: Option<Activation>) -> anyhow::Result<()> {
             retained.push(active.marker());
         }
         write_atomically(&pending, &retained.join("\n"))?;
-        anyhow::bail!(STORE_ERROR);
+        anyhow::bail!("could not finish credential cleanup; check cliproxyapi-monitor.pending and the credential store");
     }
     fs::remove_file(pending)?;
     Ok(())

@@ -50,6 +50,8 @@ The dashboard can show more accounts than Rho. For example, it can read Claude a
 
 For a certificate error, check the hostname, validity, complete server chain and issuing CA trust on the daemon machine. For connection failures, check the address, port, service and network from that machine. If setup succeeds but the first refresh fails, check the daemon's access to its credential store, the final management address, and certificate trust on the daemon machine. For access denials, check the dedicated management key and the server's access rules. Paired devices still see anonymous results without these local diagnostics.
 
+If credential cleanup fails, Rho keeps the affected credential references in `cliproxyapi-monitor.pending` in the daemon's Rho home. Check that the credential store is available. If the file is damaged, restore it from a matching backup before trying again. Deleting it can leave credentials behind.
+
 Changing inference hosts, signing in or logging out does **not** change this monitor. Run `rho daemon cliproxyapi forget` to disable it and delete the management credential. To change the service or key, forget it first, then run setup again.
 
 ## Define a host

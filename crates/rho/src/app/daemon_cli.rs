@@ -109,17 +109,27 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
 fn monitor_failure(failure: rho_protocol::MonitorFailure) -> String {
     use rho_protocol::MonitorFailure::*;
     match failure {
-        TooLarge {budget,limit,observed} => return format!("{budget}: {observed} B > {limit} B"),
-        TimedOut {seconds} => return format!("management test exceeded {seconds} s"),
-        Certificate => "certificate verification failed; check the hostname, validity, chain and daemon trust store",
-        Connection => "connection failed; check the address, port and network from the daemon machine",
+        TooLarge {
+            budget,
+            limit,
+            observed,
+        } => return format!("{budget}: {observed} B > {limit} B"),
+        TimedOut { seconds } => return format!("management test exceeded {seconds} s"),
+        Certificate => {
+            "certificate verification failed; check the hostname, validity, chain \
+             and daemon trust store"
+        }
+        Connection => {
+            "connection failed; check the address, port and network from the daemon machine"
+        }
         Denied => "access denied; check the management key and access rules",
         Unsupported => "no eligible quota plugins; check the management URL and v8 plugin support",
         Redirect => "redirect refused; use the final management address",
         RateLimited => "rate limited; retry later",
         Incomplete => "incomplete account list; check the management service",
         _ => "management check failed; check the service",
-    }.into()
+    }
+    .into()
 }
 
 /// Why [`connect`] reached no daemon: the socket path is over the

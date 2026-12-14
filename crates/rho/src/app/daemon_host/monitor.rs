@@ -4,8 +4,8 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use rho_protocol::{
-    ConnectionId, MonitorEnableParams, MonitorEnableResponse, MonitorGetParams, MonitorGetResponse,
-    MonitorPreview, MonitorValidateParams, MonitorValidateResponse, RpcError,
+    ConnectionId, ErrorCode, MonitorEnableParams, MonitorEnableResponse, MonitorGetParams,
+    MonitorGetResponse, MonitorPreview, MonitorValidateParams, MonitorValidateResponse, RpcError,
 };
 use uuid::Uuid;
 
@@ -45,7 +45,10 @@ impl Drafts {
         let mut result = MonitorGetResponse::new(snapshot.state(), snapshot.base.clone(), None);
         if let Some(address) = params.address {
             if snapshot.base.is_none() {
-                return Err(stale());
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "set up CLIProxyAPI inference before previewing monitoring",
+                ));
             }
             let setup = Setup::prepare(snapshot, &address)?;
             result.preview = Some(MonitorPreview::new(

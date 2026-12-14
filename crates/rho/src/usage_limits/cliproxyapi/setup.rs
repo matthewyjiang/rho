@@ -49,7 +49,10 @@ impl Snapshot {
 
 impl Setup {
     pub(crate) fn prepare(snapshot: Snapshot, address: &str) -> Result<Self, RpcError> {
-        let root = binding::destination(address).ok_or_else(|| RpcError::new(ErrorCode::InvalidParams,"use the dashboard management.html or /v8/management URL over HTTPS (HTTP only on literal loopback)"))?;
+        const INVALID_ADDRESS: &str = "use the HTTPS management.html or /v8/management URL \
+            (HTTP only on literal loopback)";
+        let root = binding::destination(address)
+            .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, INVALID_ADDRESS))?;
         Ok(Self { snapshot, root })
     }
 
@@ -109,13 +112,15 @@ impl Validated {
                 )
             })?;
         installed.map(MonitorEnableResponse::new).map_err(|error| {
-            let busy = error.downcast_ref::<std::io::Error>()
+            let busy = error
+                .downcast_ref::<std::io::Error>()
                 .is_some_and(|err| err.kind() == std::io::ErrorKind::WouldBlock);
             if busy || error.is::<binding::Changed>() {
                 stale()
             } else {
-                RpcError::new(ErrorCode::CredentialStoreUnavailable,
-                    "could not confirm monitor setup; credential cleanup may be pending; check settings and storage before retrying")
+                const STORE_ERROR: &str = "could not confirm monitor setup; check \
+                    cliproxyapi-monitor.pending and the credential store before retrying";
+                RpcError::new(ErrorCode::CredentialStoreUnavailable, STORE_ERROR)
             }
         })
     }
