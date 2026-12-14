@@ -96,6 +96,9 @@
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
+//! | [`LIMITS_CLIPROXYAPI_GET`] | [`MonitorGetParams`] | [`MonitorGetResponse`] |
+//! | [`LIMITS_CLIPROXYAPI_VALIDATE`] | [`MonitorValidateParams`] | [`MonitorValidateResponse`] |
+//! | [`LIMITS_CLIPROXYAPI_ENABLE`] | [`MonitorEnableParams`] | [`MonitorEnableResponse`] |
 //! | [`LIMITS_READ`] | [`LimitsReadParams`] | [`LimitsReadResponse`] |
 //! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
@@ -231,6 +234,7 @@ mod mesh_join;
 mod mesh_live;
 mod mesh_notices;
 mod models;
+mod monitor;
 mod options;
 mod origin;
 mod outcome;
@@ -304,6 +308,7 @@ pub use mesh_join::*;
 pub use mesh_live::*;
 pub use mesh_notices::*;
 pub use models::*;
+pub use monitor::*;
 pub use options::*;
 pub use origin::*;
 pub use outcome::*;
@@ -741,6 +746,9 @@ protocol! {
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
+        MonitorGet = LIMITS_CLIPROXYAPI_GET: MonitorGetParams => MonitorGetResponse,
+        MonitorValidate = LIMITS_CLIPROXYAPI_VALIDATE: MonitorValidateParams => MonitorValidateResponse,
+        MonitorEnable = LIMITS_CLIPROXYAPI_ENABLE: MonitorEnableParams => MonitorEnableResponse,
         LimitsRead = LIMITS_READ: LimitsReadParams => LimitsReadResponse,
         ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,

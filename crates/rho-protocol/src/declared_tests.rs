@@ -51,6 +51,23 @@ fn cliproxyapi_setup_requires_a_frontend_on_the_selected_machine() {
             capabilities,
             opener,
         };
+        for method in [
+            LIMITS_CLIPROXYAPI_GET,
+            LIMITS_CLIPROXYAPI_VALIDATE,
+            LIMITS_CLIPROXYAPI_ENABLE,
+        ] {
+            let monitor = match opener {
+                Opener::Device => Err(ErrorCode::LocalOnly),
+                Opener::LinkedMachine | Opener::Client => expected,
+            };
+            assert_eq!(
+                client
+                    .permit(method)
+                    .map_err(|error| error.error_code().unwrap()),
+                monitor,
+                "{method} for {client:?}"
+            );
+        }
         for method in [AUTH_CLIPROXYAPI_GET, AUTH_CLIPROXYAPI_SET] {
             assert_eq!(
                 client

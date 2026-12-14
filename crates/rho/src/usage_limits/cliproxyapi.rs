@@ -4,6 +4,7 @@
 mod binding;
 mod reading;
 mod reports;
+mod setup;
 
 use std::{
     sync::{Arc, Mutex},
@@ -20,10 +21,11 @@ use tokio::time::{timeout_at, Instant};
 
 use super::now_unix;
 use crate::usage_limits_cache::Slot;
-pub(crate) use binding::{forget, Setup};
+pub(crate) use binding::{forget, Snapshot};
 use binding::{Activation, Connection};
 use reading::{Account, Reading};
 use reports::{notice, Report, Skipped, Target};
+pub(crate) use setup::{stale, Setup, Validated};
 
 const LABEL: &str = "CLIProxyAPI (daemon)";
 // One CP4 deadline for the whole pass, not one per account. Batches bound
@@ -59,6 +61,7 @@ enum Problem {
     Denied,
     Credential,
     Connection,
+    Certificate,
     Redirect,
     Server,
     Plugin,
@@ -86,6 +89,9 @@ impl Problem {
             _ if audience == Audience::Device => "unavailable".into(),
             Self::Denied => "access denied; check the management key and access rules".into(),
             Self::Credential => "could not read the saved monitoring credential".into(),
+            Self::Certificate => {
+                "certificate not trusted; check the hostname and daemon trust store".into()
+            }
             Self::Connection => "connection failed; check the address and TLS trust".into(),
             Self::Redirect => "redirect refused; use the final management address".into(),
             Self::Server => "management request failed; check the service".into(),
@@ -213,6 +219,7 @@ impl Monitor {
                 Problem::Unavailable
                 | Problem::Denied
                 | Problem::Credential
+                | Problem::Certificate
                 | Problem::Connection
                 | Problem::Redirect
                 | Problem::Server
@@ -269,15 +276,11 @@ impl Monitor {
             .blocking(move || active.load())
             .await?
             .ok_or(Problem::Credential)?;
-        let client = crate::web_client::no_redirect_builder()
-            .no_proxy()
-            .build()
-            .map_err(|_| Problem::Unavailable)?;
+        let client = management_client()?;
         if self.activation(Audience::Local, deadline).await? != Some(active) {
             return Err(Problem::Unavailable);
         }
-        let list = client.get(format!("{}/credentials", connection.root));
-        let body = receive(list, &connection, "inventory", MAX_LINE_BYTES).await?;
+        let body = inventory(&client, &connection).await?;
         let accounts = self.blocking(move || reports::accounts(&body)).await??;
         sample.skipped = accounts.skipped;
         let mut bytes = 0;
@@ -338,6 +341,18 @@ impl Monitor {
     }
 }
 
+fn management_client() -> Result<reqwest::Client, Problem> {
+    crate::web_client::no_redirect_builder()
+        .no_proxy()
+        .build()
+        .map_err(|_| Problem::Unavailable)
+}
+
+async fn inventory(client: &reqwest::Client, connection: &Connection) -> Result<Vec<u8>, Problem> {
+    let list = client.get(format!("{}/credentials", connection.root));
+    receive(list, connection, "inventory", MAX_LINE_BYTES).await
+}
+
 async fn quota(
     client: &reqwest::Client,
     connection: &Connection,
@@ -368,7 +383,7 @@ async fn receive(
         .bearer_auth(&connection.key)
         .send()
         .await
-        .map_err(|_| Problem::Connection)?;
+        .map_err(setup::connection_problem)?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::TOO_MANY_REQUESTS => {

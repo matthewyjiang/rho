@@ -71,6 +71,7 @@ mod mcp_secrets;
 mod mcp_status;
 mod mesh;
 mod models;
+mod monitor;
 mod plugins;
 mod providers;
 mod push;
@@ -123,6 +124,7 @@ pub(super) struct DaemonHost {
     /// they saved a credential.
     sessions: Arc<Sessions>,
     limits: crate::usage_limits::Limits,
+    monitor: monitor::Drafts,
     logins: Arc<Logins>,
     plugins: plugins::Plugins,
     /// The hooks files `rho/hooks/file/*` and `rho/hooks/config/*` write.
@@ -197,6 +199,7 @@ impl DaemonHost {
             started_at,
             started: Instant::now(),
             limits: Default::default(),
+            monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon, uploads)
                 .with_push(Arc::clone(&push))
@@ -400,8 +403,7 @@ impl Service for DaemonHost {
         self.left();
         #[cfg(feature = "browser")]
         self.sessions.browser_connection_left(connection);
-        #[cfg(not(feature = "browser"))]
-        let _ = connection;
+        self.monitor.discard(connection);
     }
 
     fn refused_newer(&self, client: ProtocolVersion) -> RestartCost {

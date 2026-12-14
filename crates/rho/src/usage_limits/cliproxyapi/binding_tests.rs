@@ -28,3 +28,25 @@ fn accept_only_explicit_secure_v8_management_roots() {
     }
     assert!(management_root("https://example.invalid/v0/management").is_none());
 }
+
+// Covers: a dashboard preview preserves the proxy prefix but never its hash route.
+// Owner: shared management input parser.
+#[test]
+fn dashboard_is_only_an_alias_at_setup() {
+    let prefix = "https://example.invalid/team";
+    let dashboard = format!("{prefix}/management.html#/quota");
+    assert_eq!(
+        super::destination(&dashboard).unwrap().as_str(),
+        format!("{prefix}/v8/management")
+    );
+    assert!(management_root(&dashboard).is_none());
+    for suffix in [
+        "",
+        "/",
+        "/management.html?secret",
+        "/../management.html",
+        "/v8/management#/quota",
+    ] {
+        assert!(super::destination(&format!("{prefix}{suffix}")).is_none());
+    }
+}

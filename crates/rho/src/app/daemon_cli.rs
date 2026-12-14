@@ -61,13 +61,38 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             match command {
                 ProxyMonitorCommand::Setup => {
                     eprintln!("This daemon's /limits will query all current and future eligible accounts.\nOnly continue if you trust the v8 management service and its quota plugins.\nIf a CLIProxyAPI inference profile is configured, use its management service: paired frontends that can use its models can read and refresh this quota. Without a profile, monitoring stays local.\nThis monitor stays on that service even if you change inference providers.");
-                    let root = super::secret_input::read("management URL ending in /v8/management")
-                        .await?;
-                    let setup = cliproxyapi::Setup::prepare(&root)?;
-                    let key =
-                        super::secret_input::read("dedicated management key to enable monitoring")
-                            .await?;
-                    setup.save(key)?;
+                    use super::secret_input::read_for;
+                    let snapshot = cliproxyapi::Snapshot::inspect().await?;
+                    anyhow::ensure!(snapshot.state() == rho_protocol::MonitorState::Off, "monitoring is already configured; use rho daemon cliproxyapi forget before replacing it");
+                    if let Some(base) = &snapshot.base {
+                        eprintln!("Inference profile: {base}");
+                    }
+                    let root = read_for(
+                        "management URL ending in /management.html or /v8/management",
+                        "preview",
+                    )
+                    .await?;
+                    let setup = cliproxyapi::Setup::prepare(snapshot, &root)?;
+                    eprintln!(
+                        "Test management access at {} (read only, no save)",
+                        setup.destination()
+                    );
+                    let key = read_for("dedicated management key", "test").await?;
+                    let ready = setup
+                        .validate(key)
+                        .await?
+                        .map_err(|failure| anyhow::anyhow!("{}", monitor_failure(failure)))?;
+                    eprintln!(
+                        "Quota plugins: {} eligible, {} skipped",
+                        ready.eligible, ready.skipped
+                    );
+                    anyhow::ensure!(
+                        read_for("enable to turn on monitoring", "confirm").await? == "enable",
+                        "cancelled"
+                    );
+                    if ready.enable().await?.cleanup_pending {
+                        eprintln!("credential cleanup pending; check the daemon credential store");
+                    }
                     println!("enabled CLIProxyAPI monitoring for this daemon");
                 }
                 ProxyMonitorCommand::Forget => {
@@ -79,6 +104,32 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Push { command } => crate::app::push::cli::push(&command).await,
     }
+}
+
+fn monitor_failure(failure: rho_protocol::MonitorFailure) -> String {
+    use rho_protocol::MonitorFailure::*;
+    match failure {
+        TooLarge {
+            budget,
+            limit,
+            observed,
+        } => return format!("{budget}: {observed} B > {limit} B"),
+        TimedOut { seconds } => return format!("management test exceeded {seconds} s"),
+        Certificate => {
+            "certificate verification failed; check the hostname, validity, chain \
+             and daemon trust store"
+        }
+        Connection => {
+            "connection failed; check the address, port and network from the daemon machine"
+        }
+        Denied => "access denied; check the management key and access rules",
+        Unsupported => "no eligible quota plugins; check the management URL and v8 plugin support",
+        Redirect => "redirect refused; use the final management address",
+        RateLimited => "rate limited; retry later",
+        Incomplete => "incomplete account list; check the management service",
+        _ => "management check failed; check the service",
+    }
+    .into()
 }
 
 /// Why [`connect`] reached no daemon: the socket path is over the

@@ -34,9 +34,11 @@ Already using `[providers.custom.cliproxyapi]`? Keep that table for your existin
 
 ### Optional daemon quota monitoring
 
-On the daemon machine, run `rho daemon cliproxyapi setup` in an interactive terminal. Enter the **full management root**, for example `https://gateway.example/team/v8/management`, then a dedicated management key. Both inputs are hidden. Press `Esc` to cancel before saving. Use HTTPS or a literal loopback address such as `http://127.0.0.1:8317/v8/management`. Use the final address, without redirects, query strings, user info or fragments.
+On the daemon machine, run `rho daemon cliproxyapi setup` in an interactive terminal. Enter the dashboard address (`https://gateway.example/team/management.html#/quota`) or the full management root (`https://gateway.example/team/v8/management`). Both select the same prefixed root. Rho drops the dashboard fragment. Don't enter just the host, a query, user info or a fragment on an API root. Use HTTPS or a literal loopback address such as `http://127.0.0.1:8317/v8/management`.
 
-Only enable this if you trust that service and its quota plugins. The key can have administrative powers. Rho keeps the address and key together in the daemon's configured credential store, not in `config.toml`. Setup makes no requests. It allows local frontends with answer access on the daemon socket to refresh limits for **all current and future eligible accounts**. Paired devices cannot use this command.
+Check the displayed destination **before** entering a separate, hidden management key. Press Enter to test: Rho reads the v8 credential list to count advertised quota plugins. It doesn't follow redirects, invoke plugins or save the key during the test. At least one eligible account is required. Review any gaps and type `enable` to save. Press `Esc` to cancel. A failed check leaves inference and any existing monitoring alone.
+
+Only enable this if you trust that service and its quota plugins. The key can have administrative powers. Rho keeps the address and key together in the daemon's configured credential store, not in `config.toml`. It allows local frontends with answer access on the daemon socket to refresh limits for **all current and future eligible accounts**. Paired devices cannot use this command.
 
 If `[providers.cliproxyapi]` is configured at setup, **use the management service for that proxy**. Setup associates it with the current inference base, including the path. Rho cannot verify that two independent addresses belong together. Paired frontends with answer access that can use the daemon's models there can [read and refresh](../protocol.md#provider-limits) anonymous quota for all those accounts. This requires a selectable model in the daemon's list, not a separate sign-in. Removing a saved key alone doesn't revoke access if models remain selectable without it. Revoke the device to end its access.
 
@@ -46,7 +48,9 @@ Open `/limits` or `/usage` to refresh **CLIProxyAPI (daemon)**. Each refresh lis
 
 The dashboard can show more accounts than Rho. For example, it can read Claude and Codex usage through separate provider requests even when the v8 credential list advertises no quota plugin for them. The local `/limits` view counts skipped entries by reason. Check that the server advertises `supports_quota` and a `quota_plugin_id` for each account you expect. Rho shows recognized provider and window names locally and uses numbers when it cannot identify them. It never guesses a window from its reset time.
 
-If setup succeeds but the first refresh fails, check the daemon's access to its credential store, the final management address, and certificate trust on the daemon machine. For access denials, check the dedicated management key and the server's access rules. Paired devices still see anonymous results without these local diagnostics.
+For a certificate error, check the hostname, validity, complete server chain and issuing CA trust on the daemon machine. For connection failures, check the address, port, service and network from that machine. If setup succeeds but the first refresh fails, check the daemon's access to its credential store, the final management address, and certificate trust on the daemon machine. For access denials, check the dedicated management key and the server's access rules. Paired devices still see anonymous results without these local diagnostics.
+
+If credential cleanup fails, Rho keeps the affected credential references in `cliproxyapi-monitor.pending` in the daemon's Rho home. Check that the credential store is available. If the file is damaged, restore it from a matching backup before trying again. Deleting it can leave credentials behind.
 
 Changing inference hosts, signing in or logging out does **not** change this monitor. Run `rho daemon cliproxyapi forget` to disable it and delete the management credential. To change the service or key, forget it first, then run setup again.
 

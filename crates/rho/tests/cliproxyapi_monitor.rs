@@ -57,6 +57,7 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
         &home.config_path,
         format!("{original}\n[providers.cliproxyapi]\nbase_url = '{inference}'\n"),
     )?;
+    proxy.lock().unwrap().files = vec![credential("private-first")];
     setup(&home, &root, Key::Esc)?;
     assert!(local
         .request::<LimitsRead>(&snapshot)
@@ -79,7 +80,10 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
             Some(ErrorCode::CapabilityRequired)
         );
     }
-    assert!(proxy.lock().unwrap().calls.is_empty());
+    assert_eq!(
+        std::mem::take(&mut proxy.lock().unwrap().calls),
+        ["list", "list"]
+    );
     let mut labeled = credential("private-zero");
     labeled["quota_provider"] = json!("mistral");
     let mut failed = credential("private-error");
@@ -165,7 +169,7 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
             .error_code(),
         Some(ErrorCode::InvalidParams)
     );
-    assert_eq!(proxy.lock().unwrap().calls.len(), 3);
+    assert_eq!(proxy.lock().unwrap().calls.len(), 4);
     assert!(!home.daemon_log().contains("private-"));
     // Simulate exit between writing the credential and committing setup.
     let marker = home.rho_home().join("cliproxyapi-monitor");
@@ -183,5 +187,139 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
         Some("private-inference-key")
     );
     assert!(!std::fs::read_to_string(store.secrets_path())?.contains(KEY));
+    Ok(())
+}
+
+// Covers: testing is not consent, and a successful test cannot authorize a
+// different socket, stale profile or replacement after a concurrent forget.
+// Owner: local daemon setup and its credential store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirm_only_the_tested_monitor() -> anyhow::Result<()> {
+    use rho_protocol::{
+        methods::{MonitorEnable, MonitorGet, MonitorValidate},
+        MonitorEnableParams, MonitorFailure, MonitorGetParams, MonitorState, MonitorValidateParams,
+        MonitorValidateResponse,
+    };
+    let home = IsolatedHome::new()?;
+    let proxy = Arc::new(Mutex::new(Proxy::default()));
+    let root = serve(proxy.clone()).await?;
+    let mut tui = PtyHarness::spawn_named(&plan(&home), "monitor-confirm")?;
+    tui.wait_for_text("gpt-5.5", STEP)?;
+    let owner = connect(&home, ClientHello::frontend).await?;
+    let other = connect(&home, ClientHello::frontend).await?;
+    let original = std::fs::read_to_string(&home.config_path)?;
+    let config = format!(
+        "{original}\n[providers.cliproxyapi]\nbase_url = '{}/v1'\n",
+        root.strip_suffix(PREFIX).unwrap()
+    );
+    std::fs::write(&home.config_path, &config)?;
+    let address =
+        MonitorGetParams::preview(root.replace("/v8/management", "/management.html#/quota"));
+    let preview = async || -> anyhow::Result<_> {
+        let preview = owner
+            .request::<MonitorGet>(&address)
+            .await?
+            .preview
+            .unwrap();
+        assert_eq!(preview.destination, root);
+        Ok(preview)
+    };
+    let test = async || -> anyhow::Result<_> {
+        let params = MonitorValidateParams::new(&preview().await?, KEY);
+        assert!(!format!("{params:?}").contains(KEY));
+        Ok(owner.request::<MonitorValidate>(&params).await?)
+    };
+    assert!(matches!(
+        test().await?,
+        MonitorValidateResponse::Failed {
+            reason: MonitorFailure::Unsupported
+        }
+    ));
+    proxy.lock().unwrap().files = vec![credential("private-one"), json!({"disabled":false})];
+    let ready = async || -> anyhow::Result<_> {
+        let MonitorValidateResponse::Ready {
+            validation,
+            eligible: 1,
+            skipped: 1,
+        } = test().await?
+        else {
+            anyhow::bail!("expected partial coverage")
+        };
+        Ok(MonitorEnableParams::new(validation))
+    };
+    let first = ready().await?;
+    assert_eq!(
+        other
+            .request::<MonitorGet>(&MonitorGetParams::default())
+            .await?
+            .state,
+        MonitorState::Off
+    );
+    assert_eq!(
+        other
+            .request::<MonitorEnable>(&first)
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::ConfigConflict)
+    );
+    std::fs::write(&home.config_path, &original)?;
+    assert_eq!(
+        owner
+            .request::<MonitorEnable>(&first)
+            .await
+            .unwrap_err()
+            .error_code(),
+        Some(ErrorCode::ConfigConflict)
+    );
+    std::fs::write(&home.config_path, &config)?;
+    let install = ready().await?;
+    owner.request::<MonitorEnable>(&install).await?;
+    assert!(owner.request::<MonitorEnable>(&install).await.is_err());
+    let marker = home.rho_home().join("cliproxyapi-monitor");
+    let previous = std::fs::read(&marker)?;
+    let denied = MonitorValidateParams::new(&preview().await?, "invalid");
+    assert!(matches!(
+        owner.request::<MonitorValidate>(&denied).await?,
+        MonitorValidateResponse::Failed {
+            reason: MonitorFailure::Denied
+        }
+    ));
+    assert_eq!(std::fs::read(&marker)?, previous);
+    let store = FileCredentialStore::with_rho_home(home.rho_home())?;
+    let pending = marker.with_extension("pending");
+    let nonce = uuid::Uuid::new_v4();
+    let account = format!("monitoring:cliproxyapi:{nonce}");
+    let interrupted = format!("file:{nonce}");
+    store.set_secret(&account, "before-switch")?;
+    std::fs::write(
+        &pending,
+        format!("{interrupted}\n{}", std::fs::read_to_string(&marker)?),
+    )?;
+    owner.request::<MonitorEnable>(&ready().await?).await?;
+    assert!(store.get_secret_fresh(&account)?.is_none());
+    assert_ne!(std::fs::read(&marker)?, previous);
+    let stale = ready().await?;
+    // A broken locator must not leave either accessible record behind.
+    store.set_secret(&account, "after-switch")?;
+    std::fs::write(
+        &pending,
+        format!("bad\n{}\n{interrupted}", std::fs::read_to_string(&marker)?),
+    )?;
+    assert!(!home
+        .command(env!("CARGO_BIN_EXE_rho"))
+        .args(["daemon", "cliproxyapi", "forget"])
+        .output()?
+        .status
+        .success());
+    assert!(owner.request::<MonitorEnable>(&stale).await.is_err());
+    assert!(!marker.exists());
+    assert_eq!(std::fs::read_to_string(pending)?, "bad");
+    assert!(store.get_secret_fresh(&account)?.is_none());
+    assert!(!std::fs::read_to_string(store.secrets_path())?.contains(KEY));
+    assert_eq!(
+        proxy.lock().unwrap().calls,
+        ["list", "list", "list", "wrong credential", "list", "list"]
+    );
     Ok(())
 }

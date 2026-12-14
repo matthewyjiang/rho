@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context};
-use rho_protocol::LimitsSectionId;
+use rho_protocol::{LimitsSectionId, MonitorState};
 use rho_providers::{
     credentials::{open_credential_store, CredentialStoreBackend},
     model::catalog,
@@ -27,8 +27,6 @@ use crate::{
 };
 
 const STORE_ERROR: &str = "could not access the daemon's CLIProxyAPI monitoring credential";
-const ALREADY_SET: &str =
-    "monitoring is already configured; run rho daemon cliproxyapi forget before replacing it";
 
 fn path() -> anyhow::Result<PathBuf> {
     Ok(crate::paths::rho_dir()?.join("cliproxyapi-monitor"))
@@ -94,6 +92,10 @@ impl Activation {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
+        Self::parse(&marker).map(Some)
+    }
+
+    fn parse(marker: &str) -> anyhow::Result<Self> {
         let (backend, nonce) = marker
             .split_once(':')
             .context("invalid monitor activation")?;
@@ -106,12 +108,12 @@ impl Activation {
             }
             None => (nonce, None),
         };
-        Ok(Some(Self {
+        Ok(Self {
             inference,
             backend: CredentialStoreBackend::parse(backend)
                 .map_err(|_| anyhow::anyhow!(STORE_ERROR))?,
             nonce: nonce.parse()?,
-        }))
+        })
     }
 
     fn account(self) -> String {
@@ -150,45 +152,56 @@ pub(super) struct Connection {
     pub key: String,
 }
 
-pub(crate) struct Setup {
-    root: Url,
+#[derive(Debug, thiserror::Error)]
+#[error("monitor setup changed")]
+pub(super) struct Changed;
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct Snapshot {
     backend: CredentialStoreBackend,
+    active: Option<Activation>,
     inference: Option<Inference>,
+    pub(crate) base: Option<String>,
+    // Forget must also invalidate a draft started with monitoring off.
+    epoch: Option<Uuid>,
 }
 
-impl Setup {
-    pub(crate) fn prepare(root: &str) -> anyhow::Result<Self> {
-        let root = management_root(root).context("expected an HTTPS management URL ending in /v8/management (HTTP only on literal loopback)")?;
-        ensure!(
-            !path()?.try_exists()? && !path()?.with_extension("pending").try_exists()?,
-            ALREADY_SET
-        );
+impl Snapshot {
+    pub(crate) fn current() -> anyhow::Result<Self> {
+        let file = path()?;
+        let epoch = match fs::read_to_string(file.with_extension("epoch")) {
+            Ok(id) => Some(id.parse()?),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        let config = Config::load(None)?;
         Ok(Self {
-            root,
-            inference: Inference::configured(&Config::load(None)?),
             backend: credential_store::saved_policy_backend(None)?.unwrap_or_default(),
+            inference: Inference::configured(&config),
+            base: config
+                .providers
+                .proxy()
+                .map(|proxy| proxy.base_url.as_str().to_owned()),
+            active: Activation::read(&file)?,
+            epoch,
         })
     }
 
-    pub(crate) fn save(self, key: String) -> anyhow::Result<()> {
-        ensure!(
-            !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()),
-            "invalid management key"
-        );
+    pub(crate) fn state(&self) -> MonitorState {
+        match self.active {
+            None => MonitorState::Off,
+            Some(active) if self.inference.is_some() && self.inference == active.inference => {
+                MonitorState::CurrentProfile
+            }
+            Some(_) => MonitorState::Other,
+        }
+    }
+
+    pub(super) fn install(&self, connection: Connection) -> anyhow::Result<bool> {
         let file = path()?;
         let _lock = acquire_edit_lock(&file)?;
-        ensure!(
-            !path()?.try_exists()? && !path()?.with_extension("pending").try_exists()?,
-            ALREADY_SET
-        );
-        ensure!(
-            credential_store::saved_policy_backend(None)?.unwrap_or_default() == self.backend,
-            "credential store changed during setup; start again"
-        );
-        ensure!(
-            Inference::configured(&Config::load(None)?) == self.inference,
-            "CLIProxyAPI profile changed during setup; start again"
-        );
+        ensure!(Self::current()? == *self, Changed);
+        cleanup(&file, self.active)?;
         let active = Activation {
             inference: self.inference,
             backend: self.backend,
@@ -197,42 +210,107 @@ impl Setup {
         let store =
             open_credential_store(self.backend).map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
         let saved = serde_json::to_string(&Saved {
-            root: self.root.into(),
-            key,
+            root: connection.root.into(),
+            key: connection.key,
         })?;
-        // Keyring writes can fail after the value was stored. Keep the locator
-        // recoverable by forget, but invisible to the daemon, until committed.
+        let marker = active.marker();
+        // Journal both locators before touching the keyring. Either side of
+        // the atomic switch, only the inactive credential needs cleanup.
         let pending = file.with_extension("pending");
-        let mut marker = format!("{}:{}", active.backend.as_str(), active.nonce);
-        if let Some(profile) = active.inference {
+        let journal = match self.active {
+            Some(old) => format!("{marker}\n{}", old.marker()),
+            None => marker.clone(),
+        };
+        write_atomically(&pending, &journal)?;
+        store
+            .set_secret(&active.account(), &saved)
+            .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
+        if let Err(error) = self.activate(&file, &marker) {
+            ensure!(Activation::read(&file)? == self.active, STORE_ERROR);
+            cleanup(&file, self.active).map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
+            return Err(error);
+        }
+        Ok(cleanup(&file, Some(active)).is_err())
+    }
+
+    // Serialize the switch with profile edits, never the blocking keyring calls.
+    fn activate(&self, file: &Path, marker: &str) -> anyhow::Result<()> {
+        let _config = acquire_edit_lock(&Config::default_path()?)?;
+        ensure!(Self::current()? == *self, Changed);
+        write_atomically(file, marker)
+    }
+}
+
+impl Activation {
+    fn marker(self) -> String {
+        let mut marker = format!("{}:{}", self.backend.as_str(), self.nonce);
+        if let Some(profile) = self.inference {
             marker.push(':');
             marker.push_str(&hex::encode(profile.0));
         }
-        write_atomically(&pending, &marker)?;
-        store
-            .set_secret(&active.account(), &saved)
-            .map_err(|_| anyhow::anyhow!(STORE_ERROR))
-            .context("setup incomplete; run rho daemon cliproxyapi forget to clean up")?;
-        fs::rename(pending, file)
-            .context("could not enable monitoring; run rho daemon cliproxyapi forget to clean up")
+        marker
     }
+}
+
+fn cleanup(file: &Path, current: Option<Activation>) -> anyhow::Result<()> {
+    let pending = file.with_extension("pending");
+    match fs::symlink_metadata(&pending) {
+        Ok(metadata) => ensure!(metadata.is_file(), "invalid pending monitor activation"),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    }
+    let journal = fs::read_to_string(&pending)?;
+    let mut retained = Vec::new();
+    for line in journal.lines() {
+        match Activation::parse(line) {
+            Ok(record) if current.is_some_and(|a| a.nonce == record.nonce) => {}
+            Ok(record)
+                if open_credential_store(record.backend)
+                    .and_then(|store| store.delete_secret(&record.account()))
+                    .is_ok() => {}
+            _ => retained.push(line.to_owned()),
+        }
+    }
+    if !retained.is_empty() {
+        // Forget must still recognize the active marker if cleanup failed.
+        if let Some(active) = current {
+            retained.push(active.marker());
+        }
+        write_atomically(&pending, &retained.join("\n"))?;
+        anyhow::bail!("could not finish credential cleanup; check cliproxyapi-monitor.pending and the credential store");
+    }
+    fs::remove_file(pending)?;
+    Ok(())
 }
 
 pub(crate) fn forget() -> anyhow::Result<()> {
     let file = path()?;
     let _lock = acquire_edit_lock(&file)?;
-    let pending = file.with_extension("pending");
-    if file.try_exists()? {
-        ensure!(!pending.try_exists()?, "conflicting monitor activations");
-        fs::rename(file, &pending)?;
+    write_atomically(&file.with_extension("epoch"), &Uuid::new_v4().to_string())?;
+    if let Some(active) = Activation::read(&file)? {
+        // Disable before keyring access, even if cleanup of an interrupted
+        // replacement will need another attempt.
+        let pending = file.with_extension("pending");
+        if pending.try_exists()? {
+            let journal = fs::read_to_string(&pending)?;
+            ensure!(
+                journal.lines().any(|line| line == active.marker()),
+                "conflicting monitor activations"
+            );
+            fs::remove_file(&file)?;
+        } else {
+            fs::rename(&file, pending)?;
+        }
     }
-    if let Some(active) = Activation::read(&pending)? {
-        open_credential_store(active.backend)
-            .and_then(|store| store.delete_secret(&active.account()))
-            .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-        fs::remove_file(pending)?;
+    cleanup(&file, None)
+}
+
+pub(super) fn destination(input: &str) -> Option<Url> {
+    let address = input.split_once('#').map_or(input, |(address, _)| address);
+    if let Some(prefix) = address.strip_suffix("/management.html") {
+        return management_root(&format!("{prefix}/v8/management"));
     }
-    Ok(())
+    management_root(input)
 }
 
 pub(super) fn safe_segment(segment: &str) -> bool {

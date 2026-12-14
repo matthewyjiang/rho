@@ -31,6 +31,33 @@ use crate::{
 /// unless overridden, so a daemon without settings implements none of
 /// them.
 pub trait SettingsService: Send + Sync {
+    /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_GET`].
+    fn get_monitor(
+        &self,
+        _connection: crate::ConnectionId,
+        _params: MonitorGetParams,
+    ) -> impl Future<Output = Result<MonitorGetResponse, RpcError>> + Send {
+        unsupported(LIMITS_CLIPROXYAPI_GET)
+    }
+
+    /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_VALIDATE`].
+    fn validate_monitor(
+        &self,
+        _connection: crate::ConnectionId,
+        _params: MonitorValidateParams,
+    ) -> impl Future<Output = Result<MonitorValidateResponse, RpcError>> + Send {
+        unsupported(LIMITS_CLIPROXYAPI_VALIDATE)
+    }
+
+    /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_ENABLE`].
+    fn enable_monitor(
+        &self,
+        _connection: crate::ConnectionId,
+        _params: MonitorEnableParams,
+    ) -> impl Future<Output = Result<MonitorEnableResponse, RpcError>> + Send {
+        unsupported(LIMITS_CLIPROXYAPI_ENABLE)
+    }
+
     /// Previews CLIProxyAPI inference setup without contacting the host.
     fn get_cliproxyapi(
         &self,

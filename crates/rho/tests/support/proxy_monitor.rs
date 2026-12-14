@@ -115,6 +115,11 @@ pub(super) fn setup(home: &IsolatedHome, root: &str, confirm: Key) -> anyhow::Re
     cli.inject_key(&Key::Enter)?;
     cli.wait_for_text("enter dedicated management key", STEP)?;
     cli.type_text(KEY)?;
+    cli.inject_key(&Key::Enter)?;
+    cli.wait_for_text("enter enable", STEP)?;
+    if matches!(confirm, Key::Enter) {
+        cli.type_text("enable")?;
+    }
     cli.inject_key(&confirm)?;
     assert_eq!(
         cli.wait_for_exit(STEP)? == 0,
@@ -122,6 +127,8 @@ pub(super) fn setup(home: &IsolatedHome, root: &str, confirm: Key) -> anyhow::Re
         "{}",
         cli.screen().contents()
     );
-    assert!(!String::from_utf8_lossy(cli.raw_output()).contains("private-"));
+    let output = String::from_utf8_lossy(cli.raw_output());
+    assert!(output.contains(root));
+    assert!(!output.contains(KEY));
     Ok(())
 }
