@@ -20,8 +20,8 @@ use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTim
 // Owner: first-run provider picker and login over a real PTY.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cliproxyapi_setup() -> anyhow::Result<()> {
-    exercise(Reversal::AfterPrompt).await?;
-    exercise(Reversal::BeforePrompt).await
+    exercise(Reversal::BeforePrompt).await?;
+    exercise(Reversal::AfterPrompt).await
 }
 
 #[derive(PartialEq, Eq)]
@@ -195,6 +195,23 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         assert!(!activation.exists());
         assert!(proxy.lock().unwrap().calls.is_empty());
     }
+    tui.submit_text("/login cliproxyapi")?;
+    tui.wait_for_text(&base, settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("Chat Completions", settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("blank: keep current key", settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("Optional quota monitoring", settle)?;
+    if reversal == Reversal::AfterPrompt {
+        preview(&mut tui, &root, settle)?;
+        concurrent_turn(&mut tui, &home, &first_key, settle).await?;
+    } else {
+        std::fs::write(&home.config_path, &current)?;
+        tui.inject_key(&Key::Esc)?;
+        tui.wait_for_text("inference profile changed", settle)?;
+        std::fs::write(&home.config_path, current.replace(&next, &base))?;
+    }
     tui.submit_text("/logout cliproxyapi")?;
     tui.wait_for_text("deleted stored credentials for cliproxyapi", settle)?;
     tui.submit_text("/login cliproxyapi")?;
@@ -208,6 +225,56 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     assert_eq!(tui.quit_with_exit_command()?, 0);
     assert!(!String::from_utf8_lossy(tui.raw_output()).contains(KEY));
     Ok(())
+}
+
+async fn concurrent_turn(
+    tui: &mut PtyHarness,
+    home: &IsolatedHome,
+    key: &Mutex<String>,
+    settle: WaitTimeout,
+) -> anyhow::Result<()> {
+    use rho_protocol::{
+        methods::{JobList, SessionPrompt},
+        Client, ClientHello, ClientInfo, ContentBlock, JobListParams, PromptAuthor,
+        SessionPromptParams,
+    };
+    let socket = tokio::net::UnixStream::connect(home.daemon_socket().unwrap()).await?;
+    let (client, _events, _) = Client::handshake(
+        socket,
+        ClientHello::frontend(ClientInfo {
+            name: "second".into(),
+            version: "test".into(),
+        }),
+    )
+    .await?;
+    let jobs = client.request::<JobList>(&JobListParams {}).await?;
+    let session = jobs.jobs.into_iter().find_map(|job| job.session).unwrap();
+    let prompt = SessionPromptParams {
+        session,
+        author: PromptAuthor::Person,
+        content: vec![ContentBlock::Text {
+            text: "parallel prompt".into(),
+        }],
+        timeout_ms: None,
+        environment: Default::default(),
+        idempotency_key: None,
+        grant: None,
+    };
+    let turn = {
+        // Block the synthetic inference response while the attached TUI handles typing.
+        let _hold = key.lock().unwrap();
+        let turn = tokio::spawn(async move { client.request::<SessionPrompt>(&prompt).await });
+        tui.wait_for_text("parallel prompt", settle)?;
+        tui.type_text(KEY)?;
+        tui.wait_for_text(&"•".repeat(KEY.len()), settle)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("1 eligible, 0 skipped", settle)?;
+        tui.inject_key(&Key::Esc)?;
+        tui.wait_for_text_gone("1 eligible, 0 skipped", settle)?;
+        turn
+    };
+    turn.await??;
+    wait_for_completed_reply(tui, /*expected_replies*/ 4, settle)
 }
 
 fn preview(tui: &mut PtyHarness, root: &str, settle: WaitTimeout) -> anyhow::Result<()> {

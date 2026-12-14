@@ -1,7 +1,7 @@
 use ratatui::{layout::Position, style::Style};
 use rho_protocol::{MonitorFailure, MonitorState};
 
-use super::{Step, Wizard};
+use super::{Operation, Step, Wizard};
 use crate::tui::{
     line_editor_view::EditorPresentation,
     render::{push_wrapped_text, LineFill},
@@ -23,7 +23,7 @@ impl Wizard {
             );
             return;
         }
-        if let (Step::Address(editor) | Step::Key(_, editor), Some(window)) =
+        if let (Step::Address(_, editor) | Step::Key(_, _, editor), Some(window)) =
             (&mut self.step, frame.editor_window)
         {
             editor.retain_window(window);
@@ -37,7 +37,7 @@ impl Wizard {
         };
         let mut field = None;
         match &self.step {
-            Step::Offer => {
+            Step::Offer(state) => {
                 line("Optional quota monitoring", Theme::accent());
                 line("CLIProxyAPI inference saved. Monitor all eligible accounts, now and in the future.", Theme::text());
                 line(
@@ -48,9 +48,9 @@ impl Wizard {
                     "Trust the v8 server and plugins. Use a separate administrative key.",
                     Theme::text(),
                 );
-                line(association(self.state), Theme::dim());
+                line(association(*state), Theme::dim());
                 line(
-                    if self.state == MonitorState::Off {
+                    if *state == MonitorState::Off {
                         "Enter set up · Esc skip"
                     } else {
                         "Enter change · Esc keep current"
@@ -58,7 +58,7 @@ impl Wizard {
                     Theme::dim(),
                 );
             }
-            Step::Address(editor) => {
+            Step::Address(_, editor) => {
                 line("Dashboard or management URL", Theme::accent());
                 line(
                     "Use the full management.html or /v8/management URL.",
@@ -70,17 +70,17 @@ impl Wizard {
                     "Enter preview · Esc skip",
                 ));
             }
-            Step::Confirm(preview) => {
+            Step::Confirm(state, preview) => {
                 line("Confirm the destination on this machine", Theme::accent());
                 line(&format!("Inference: {}", self.base), Theme::text());
                 line(
                     &format!("Management: {}", preview.destination),
                     Theme::text(),
                 );
-                line(association(self.state), Theme::dim());
+                line(association(*state), Theme::dim());
                 line("Enter confirm destination · Esc skip", Theme::dim());
             }
-            Step::Key(preview, editor) => {
+            Step::Key(_, preview, editor) => {
                 line(
                     "Dedicated management key (not the inference key)",
                     Theme::accent(),
@@ -92,8 +92,17 @@ impl Wizard {
                 );
                 field = Some((editor, EditorPresentation::Masked, "Enter test · Esc skip"));
             }
-            Step::Testing(_) => line("Checking account coverage… · Esc skip", Theme::dim()),
+            Step::Waiting(operation, _) => line(
+                match operation {
+                    Operation::Inspecting => "Checking local monitoring… · Esc skip",
+                    Operation::Previewing => "Checking destination… · Esc skip",
+                    Operation::Testing => "Checking account coverage… · Esc skip",
+                    Operation::Saving => "Saving… · Esc stop waiting (save may still finish)",
+                },
+                Theme::dim(),
+            ),
             Step::Review {
+                state,
                 destination,
                 eligible,
                 skipped,
@@ -112,7 +121,7 @@ impl Wizard {
                     Theme::text(),
                 );
                 line(destination, Theme::text());
-                line(association(self.state), Theme::text());
+                line(association(*state), Theme::text());
                 line("e enable · r retry · Esc skip", Theme::dim());
             }
             Step::Retry(message) => {
