@@ -200,7 +200,6 @@ impl Snapshot {
     pub(super) fn install(&self, connection: Connection) -> anyhow::Result<bool> {
         let file = path()?;
         let _lock = acquire_edit_lock(&file)?;
-        let _config = acquire_edit_lock(&Config::default_path()?)?;
         ensure!(Self::current()? == *self, Changed);
         cleanup(&file, self.active)?;
         let active = Activation {
@@ -226,15 +225,19 @@ impl Snapshot {
         store
             .set_secret(&active.account(), &saved)
             .map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-        // A manual profile edit need not respect the config lock. Report a
-        // clean conflict only after removing the uncommitted credential.
-        if Self::current().as_ref().ok() != Some(self) {
+        if let Err(error) = self.activate(&file, &marker) {
             ensure!(Activation::read(&file)? == self.active, STORE_ERROR);
             cleanup(&file, self.active).map_err(|_| anyhow::anyhow!(STORE_ERROR))?;
-            anyhow::bail!(Changed);
+            return Err(error);
         }
-        write_atomically(&file, &marker)?;
         Ok(cleanup(&file, Some(active)).is_err())
+    }
+
+    // Serialize the switch with profile edits, never the blocking keyring calls.
+    fn activate(&self, file: &Path, marker: &str) -> anyhow::Result<()> {
+        let _config = acquire_edit_lock(&Config::default_path()?)?;
+        ensure!(Self::current()? == *self, Changed);
+        write_atomically(file, marker)
     }
 }
 
