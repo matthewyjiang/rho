@@ -226,10 +226,13 @@ impl Wizard {
                 if key.code == KeyCode::Char('e') && key.modifiers.is_empty() =>
             {
                 let params = MonitorEnableParams::new(std::mem::take(validation));
-                Step::Waiting(
-                    Operation::Saving,
-                    enable(self.link.clone(), self.base.clone(), params).boxed(),
-                )
+                // Queue the confirmed write before a buffered Esc can close
+                // this composer. Saving means we can only stop waiting.
+                let mut save = enable(self.link.clone(), self.base.clone(), params).boxed();
+                match save.as_mut().now_or_never() {
+                    Some(result) => result,
+                    None => Step::Waiting(Operation::Saving, save),
+                }
             }
             _ => return,
         };
