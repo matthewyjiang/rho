@@ -291,9 +291,11 @@ async fn preview(
             preview: Some(preview),
             ..
         }) if base == profile && state == expected => Step::Confirm(state, preview),
-        Err(error) if error.error_code() == Some(ErrorCode::InvalidParams) => {
-            Step::Retry("Enter the full HTTPS management.html or /v8/management URL. HTTP requires literal loopback.".into())
-        }
+        Err(error) if error.error_code() == Some(ErrorCode::InvalidParams) => Step::Retry(
+            "Enter the full HTTPS management.html or /v8/management URL. \
+                 HTTP requires literal loopback."
+                .into(),
+        ),
         Ok(_) => Step::Done(CHANGED.into()),
         Err(_) => Step::Retry(UNKNOWN.into()),
     }
@@ -342,7 +344,10 @@ async fn enable(link: Arc<Link>, base: String, params: MonitorEnableParams) -> S
                 Ok(state) => view::association(state),
                 Err(_) => "Current status unknown.",
             };
-            Step::Retry(format!("Save unconfirmed. {association} Check cliproxyapi-monitor.pending and the credential store before retrying."))
+            Step::Retry(format!(
+                "Save unconfirmed. {association} Check cliproxyapi-monitor.pending \
+                 and the credential store before retrying."
+            ))
         }
     }
 }

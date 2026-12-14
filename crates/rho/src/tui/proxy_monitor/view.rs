@@ -45,7 +45,10 @@ impl Wizard {
         match &self.step {
             Step::Offer(state) => {
                 line("Optional quota monitoring", Theme::accent());
-                line("CLIProxyAPI inference saved. Monitor all eligible accounts, now and in the future.", Theme::text());
+                line(
+                    "CLIProxyAPI inference saved. Monitor all eligible accounts, now and in the future.",
+                    Theme::text(),
+                );
                 line(
                     "Paired users with model access can view and refresh anonymous quota.",
                     Theme::text(),
@@ -162,16 +165,41 @@ pub(super) fn association(state: MonitorState) -> &'static str {
 }
 
 pub(super) fn failure(reason: MonitorFailure) -> String {
-    match reason {
-        MonitorFailure::TooLarge{budget,limit,observed} => return format!("{budget} exceeded {limit} bytes ({observed} received). Check the inventory size."),
-        MonitorFailure::TimedOut{seconds} => return format!("Test timed out after {seconds}s. Check the service and network from this machine."),
-        MonitorFailure::Certificate => "Certificate not trusted. Check the hostname, validity, full certificate chain and issuing CA trust on this machine.",
-        MonitorFailure::Connection => "Could not connect. Check the address, port, server and network from this machine.",
-        MonitorFailure::Denied => "Key denied. Check management access and enter the dedicated management key again.",
-        MonitorFailure::Unsupported => "No compatible plugin found. Check the management URL and v8 quota plugin on an eligible account.",
+    let message = match reason {
+        MonitorFailure::TooLarge {
+            budget,
+            limit,
+            observed,
+        } => {
+            return format!(
+                "{budget} exceeded {limit} bytes ({observed} received). Check the inventory size."
+            );
+        }
+        MonitorFailure::TimedOut { seconds } => {
+            return format!(
+                "Test timed out after {seconds}s. Check the service and network from this machine."
+            );
+        }
+        MonitorFailure::Certificate => {
+            "Certificate not trusted. Check the hostname, validity, full certificate chain \
+             and issuing CA trust on this machine."
+        }
+        MonitorFailure::Connection => {
+            "Could not connect. Check the address, port, server and network from this machine."
+        }
+        MonitorFailure::Denied => {
+            "Key denied. Check management access and enter the dedicated management key again."
+        }
+        MonitorFailure::Unsupported => {
+            "No compatible plugin found. Check the management URL and v8 quota plugin \
+             on an eligible account."
+        }
         MonitorFailure::Redirect => "Redirect refused. Enter the final management URL.",
         MonitorFailure::RateLimited => "Rate limited. Try again later.",
-        MonitorFailure::Incomplete | MonitorFailure::Service => "Could not confirm coverage. Check the service and account inventory.",
+        MonitorFailure::Incomplete | MonitorFailure::Service => {
+            "Could not confirm coverage. Check the service and account inventory."
+        }
         _ => super::UNKNOWN,
-    }.into()
+    };
+    message.into()
 }
