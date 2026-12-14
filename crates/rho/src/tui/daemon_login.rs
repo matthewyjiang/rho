@@ -109,22 +109,24 @@ impl App {
 
     pub(super) async fn commit_proxy_login(
         &mut self,
-        login: crate::app::endpoint_login::ProxyLogin,
+        sign_in: super::custom_provider_login::ProxySignIn,
         key: String,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
         let store = self.daemon_session().credential_store_status().await;
-        match store
-            .and_then(|store| login.commit(&self.info.services.config_repository, &key, &store))
-        {
+        match store.and_then(|store| {
+            sign_in
+                .login
+                .commit(&self.info.services.config_repository, &key, &store)
+        }) {
             Ok((target, _lock)) if key.is_empty() => {
-                self.finish_daemon_login(target, LoginModelLists::Unfetched, terminal)
+                self.finish_proxy_login(target, LoginModelLists::Unfetched, sign_in.base, terminal)
                     .await
             }
             Ok((target, _lock)) => {
-                self.save_daemon_api_key(target, key, Some(login), terminal)
+                self.save_daemon_api_key(target, key, Some(sign_in), terminal)
                     .await
             }
             Err(error) => {
@@ -140,7 +142,7 @@ impl App {
         &mut self,
         target: LoginTarget,
         key: String,
-        proxy: Option<crate::app::endpoint_login::ProxyLogin>,
+        proxy: Option<super::custom_provider_login::ProxySignIn>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.set_status(format!("checking the {} key", target.provider));
@@ -154,17 +156,20 @@ impl App {
                         target.provider, unchecked.message
                     )));
                 }
-                self.finish_daemon_login(
-                    target,
-                    LoginModelLists::Fetched(saved.refreshed),
-                    terminal,
-                )
-                .await
+                let lists = LoginModelLists::Fetched(saved.refreshed);
+                if let Some(sign_in) = proxy {
+                    self.finish_proxy_login(target, lists, sign_in.base, terminal)
+                        .await
+                } else {
+                    self.finish_daemon_login(target, lists, terminal).await
+                }
             }
             Err(error) => {
-                if let Some(login) = proxy {
+                if let Some(sign_in) = proxy {
                     self.proxy_login_error(
-                        login.key_failure(&self.info.services.config_repository, &error),
+                        sign_in
+                            .login
+                            .key_failure(&self.info.services.config_repository, &error),
                     );
                     return Ok(());
                 }
@@ -649,16 +654,34 @@ impl App {
         lists: LoginModelLists,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        self.refresh_login(&target, lists, terminal).await?;
+        self.resume_login(target, terminal).await
+    }
+
+    pub(super) async fn refresh_login(
+        &mut self,
+        target: &LoginTarget,
+        lists: LoginModelLists,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
         // The OS store caches reads, misses included.
         AppCredentialStore::reread_external_logins();
-        self.persist_default_login_auth(&target);
+        self.persist_default_login_auth(target);
         self.refresh_available_auths();
         let refreshed = match lists {
             LoginModelLists::Fetched(refreshed) => refreshed,
-            LoginModelLists::Unfetched => self.fetch_login_model_lists(&target, terminal).await?,
+            LoginModelLists::Unfetched => self.fetch_login_model_lists(target, terminal).await?,
         };
         self.show_model_list_refreshes(&refreshed);
         self.model_lists_refreshed();
+        Ok(())
+    }
+
+    pub(super) async fn resume_login(
+        &mut self,
+        target: LoginTarget,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
         if self.finish_decision_host_login(&target).await {
             return Ok(());
         }

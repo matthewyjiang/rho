@@ -34,9 +34,11 @@ Already using `[providers.custom.cliproxyapi]`? Keep that table for your existin
 
 ### Optional daemon quota monitoring
 
-On the daemon machine, run `rho daemon cliproxyapi setup` in an interactive terminal. Enter the dashboard address (`https://gateway.example/team/management.html#/quota`) or the full management root (`https://gateway.example/team/v8/management`). Both select the same prefixed root. Rho drops the dashboard fragment. Don't enter just the host, a query, user info or a fragment on an API root. Use HTTPS or a literal loopback address such as `http://127.0.0.1:8317/v8/management`.
+On first launch or in `/login cliproxyapi`, the local TUI offers monitoring **after saving inference**. Press `Esc` to skip it and keep any existing monitor, or `Enter` to set it up or change it. You can also run `rho daemon cliproxyapi setup` in an interactive terminal on the daemon machine.
 
-Check the displayed destination **before** entering a separate, hidden management key. Press Enter to test: Rho reads the v8 credential list to count advertised quota plugins. It doesn't follow redirects, invoke plugins or save the key during the test. At least one eligible account is required. Review any gaps and type `enable` to save. Press `Esc` to cancel. A failed check leaves inference and any existing monitoring alone.
+Enter the dashboard address (`https://gateway.example/team/management.html#/quota`) or the full management root (`https://gateway.example/team/v8/management`). Both select the same prefixed root. Rho drops the dashboard fragment. Don't enter just the host, a query, user info or a fragment on an API root. Use HTTPS or a literal loopback address such as `http://127.0.0.1:8317/v8/management`.
+
+Check the displayed destination **before** entering a separate, hidden management key. Press `Enter` to test: Rho reads the v8 credential list to count advertised quota plugins. It doesn't follow redirects, invoke plugins or save the key during the test. At least one eligible account is required. Review any gaps and press `e` in the TUI (type `enable` in the standalone command) to save. Press `Esc` to cancel before enabling. A failed check leaves inference and any existing monitoring alone.
 
 Only enable this if you trust that service and its quota plugins. The key can have administrative powers. Rho keeps the address and key together in the daemon's configured credential store, not in `config.toml`. It allows local frontends with answer access on the daemon socket to refresh limits for **all current and future eligible accounts**. Paired devices cannot use this command.
 

@@ -1,6 +1,6 @@
 //! Secret API-key collection for interactive provider login.
 
-use crate::app::endpoint_login::ProxyLogin;
+use super::custom_provider_login::ProxySignIn;
 use rho_providers::{model::catalog::LoginTarget, provider::AuthMode};
 
 use super::{
@@ -18,18 +18,13 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ApiKeySubmission {
     Proxy {
-        login: Box<ProxyLogin>,
+        login: Box<ProxySignIn>,
         key: String,
     },
     /// Store this key for the target's auth mode.
-    Save {
-        target: LoginTarget,
-        key: String,
-    },
+    Save { target: LoginTarget, key: String },
     /// No new key. Keep a reachable key, or run keyless when none exists.
-    LeaveUnset {
-        target: LoginTarget,
-    },
+    LeaveUnset { target: LoginTarget },
     /// Store the key already saved for `source`, an auth profile sharing keys
     /// with the target.
     Reuse {
@@ -63,7 +58,7 @@ enum KeyPurpose {
         target: LoginTarget,
         blank: BlankKey,
     },
-    Proxy(Box<ProxyLogin>),
+    Proxy(Box<ProxySignIn>),
 }
 
 impl SecretInput {
@@ -72,7 +67,7 @@ impl SecretInput {
         Self::with_blank(target, BlankKey::Reject)
     }
 
-    pub(super) fn proxy(login: ProxyLogin) -> Self {
+    pub(super) fn proxy(login: ProxySignIn) -> Self {
         Self {
             editor: LineEditor::new(""),
             purpose: KeyPurpose::Proxy(Box::new(login)),
@@ -93,7 +88,7 @@ impl SecretInput {
 
     pub(super) fn prompt(&self) -> String {
         match &self.purpose {
-            KeyPurpose::Proxy(login) => login.prompt().into(),
+            KeyPurpose::Proxy(sign_in) => sign_in.login.prompt().into(),
             KeyPurpose::Credential { target, blank } => match blank {
                 BlankKey::Reject => format!("enter {}", target.label),
                 BlankKey::LeaveUnset => "enter API key (optional)".into(),

@@ -287,6 +287,9 @@ impl App {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }
                 }
+                () = super::proxy_monitor::advance(self.input_ui.composer_mut()) => {
+                    self.draw_running_frame(terminal, &mut frame_scheduler)?;
+                }
                 // An attachment pasted during the turn, which a steer carries.
                 outcome = super::media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
                     self.finish_media_attach(outcome);

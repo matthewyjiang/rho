@@ -60,6 +60,9 @@ impl App {
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        if self.monitor_key(key, terminal).await? {
+            return Ok(());
+        }
         if self.handle_paste_burst_key(key) {
             return Ok(());
         }

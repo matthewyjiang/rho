@@ -15,6 +15,14 @@ use super::{
 };
 use crate::{app::endpoint_login::ProxyLogin, config::ProxySetup};
 
+/// Keep the proposed inference base for the monitor association, even if
+/// config changes between the login and the daemon's inspection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProxySignIn {
+    pub(super) login: ProxyLogin,
+    pub(super) base: String,
+}
+
 /// Picker value for a new Chat Completions host.
 ///
 /// Underscore-prefixed so it cannot collide with a validated host name, which
@@ -141,6 +149,7 @@ impl App {
     }
 
     pub(super) fn select_proxy_api(&mut self, mut setup: ProxySetup, value: &str) {
+        let base = setup.base().to_owned();
         let prepared = setup
             .set_api(value)
             .and_then(|()| ProxyLogin::prepare(&self.info.services.config_repository, setup));
@@ -148,7 +157,10 @@ impl App {
             Ok(login) => {
                 self.set_status(login.prompt());
                 self.input_ui
-                    .set_composer(ComposerMode::SecretInput(SecretInput::proxy(login)));
+                    .set_composer(ComposerMode::SecretInput(SecretInput::proxy(ProxySignIn {
+                        login,
+                        base,
+                    })));
             }
             Err(err) => self.proxy_login_error(err),
         }

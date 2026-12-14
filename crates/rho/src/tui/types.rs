@@ -244,6 +244,7 @@ pub(super) enum ComposerMode {
     Input,
     Picker(UiPicker),
     SecretInput(SecretInput),
+    ProxyMonitor(Box<super::proxy_monitor::Wizard>),
     /// A daemon's secret ask: a masked field whose value goes only to the
     /// daemon.
     SecretAsk(super::secret_ask::SecretAskComposer),
@@ -284,6 +285,7 @@ impl ComposerMode {
             Self::Input => false,
             Self::Picker(_)
             | Self::SecretInput(_)
+            | Self::ProxyMonitor(_)
             | Self::SecretAsk(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
@@ -302,6 +304,7 @@ impl ComposerMode {
         match self {
             Self::Input | Self::Picker(_) => true,
             Self::SecretInput(_)
+            | Self::ProxyMonitor(_)
             | Self::SecretAsk(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
