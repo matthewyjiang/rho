@@ -107,6 +107,10 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         let slow = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = format!("http://{}/v8/management", slow.local_addr()?);
         preview(&mut tui, &address, settle)?;
+        tui.resize_and_wait_repaint(12, 100)?;
+        tui.wait_for_text("Resize for setup", settle)?;
+        tui.resize_and_wait_repaint(48, 100)?;
+        tui.wait_for_text("Dedicated management key", settle)?;
         test_key(&mut tui, KEY, settle)?;
         tui.wait_for_text("Checking account coverage", settle)?;
         let (socket, _) = tokio::time::timeout(settle.duration, slow.accept()).await??;
@@ -194,19 +198,15 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     } else {
         assert!(!activation.exists());
         assert!(proxy.lock().unwrap().calls.is_empty());
-    }
-    tui.submit_text("/login cliproxyapi")?;
-    tui.wait_for_text(&base, settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("Chat Completions", settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("blank: keep current key", settle)?;
-    tui.inject_key(&Key::Enter)?;
-    tui.wait_for_text("Optional quota monitoring", settle)?;
-    if reversal == Reversal::AfterPrompt {
-        preview(&mut tui, &root, settle)?;
-        concurrent_turn(&mut tui, &home, &first_key, settle).await?;
-    } else {
+        tui.submit_text("/login cliproxyapi")?;
+        tui.wait_for_text(&base, settle)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("Chat Completions", settle)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("blank: keep current key", settle)?;
+        tui.inject_key(&Key::Enter)?;
+        tui.wait_for_text("Optional quota monitoring", settle)?;
+
         std::fs::write(&home.config_path, &current)?;
         tui.inject_key(&Key::Esc)?;
         tui.wait_for_text("inference profile changed", settle)?;
@@ -225,56 +225,6 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     assert_eq!(tui.quit_with_exit_command()?, 0);
     assert!(!String::from_utf8_lossy(tui.raw_output()).contains(KEY));
     Ok(())
-}
-
-async fn concurrent_turn(
-    tui: &mut PtyHarness,
-    home: &IsolatedHome,
-    key: &Mutex<String>,
-    settle: WaitTimeout,
-) -> anyhow::Result<()> {
-    use rho_protocol::{
-        methods::{JobList, SessionPrompt},
-        Client, ClientHello, ClientInfo, ContentBlock, JobListParams, PromptAuthor,
-        SessionPromptParams,
-    };
-    let socket = tokio::net::UnixStream::connect(home.daemon_socket().unwrap()).await?;
-    let (client, _events, _) = Client::handshake(
-        socket,
-        ClientHello::frontend(ClientInfo {
-            name: "second".into(),
-            version: "test".into(),
-        }),
-    )
-    .await?;
-    let jobs = client.request::<JobList>(&JobListParams {}).await?;
-    let session = jobs.jobs.into_iter().find_map(|job| job.session).unwrap();
-    let prompt = SessionPromptParams {
-        session,
-        author: PromptAuthor::Person,
-        content: vec![ContentBlock::Text {
-            text: "parallel prompt".into(),
-        }],
-        timeout_ms: None,
-        environment: Default::default(),
-        idempotency_key: None,
-        grant: None,
-    };
-    let turn = {
-        // Block the synthetic inference response while the attached TUI handles typing.
-        let _hold = key.lock().unwrap();
-        let turn = tokio::spawn(async move { client.request::<SessionPrompt>(&prompt).await });
-        tui.wait_for_text("parallel prompt", settle)?;
-        tui.type_text(KEY)?;
-        tui.wait_for_text(&"•".repeat(KEY.len()), settle)?;
-        tui.inject_key(&Key::Enter)?;
-        tui.wait_for_text("1 eligible, 0 skipped", settle)?;
-        tui.inject_key(&Key::Esc)?;
-        tui.wait_for_text_gone("1 eligible, 0 skipped", settle)?;
-        turn
-    };
-    turn.await??;
-    wait_for_completed_reply(tui, /*expected_replies*/ 4, settle)
 }
 
 fn preview(tui: &mut PtyHarness, root: &str, settle: WaitTimeout) -> anyhow::Result<()> {
@@ -313,4 +263,104 @@ fn wait_for_completed_reply(
         }
         replies == expected_replies && finished
     })
+}
+
+#[path = "support/scripted_host.rs"]
+mod scripted_host;
+
+// Covers: a question arriving mid-key cannot take over the field or lose the login continuation.
+// Owner: TUI composer delivery during a turn started by another client.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn question_waits_for_monitor() -> anyhow::Result<()> {
+    use rho_protocol::{
+        methods::{JobList, SessionPrompt},
+        Client, ClientHello, ClientInfo, ContentBlock, JobListParams, PromptAuthor,
+        SessionPromptParams,
+    };
+    use scripted_host::{Reply, ScriptedHost};
+    use serde_json::json;
+    let host = ScriptedHost::spawn(&["mock-model"], |body| {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        if last["role"] == "user" && last["content"].to_string().contains("parallel prompt") {
+            Reply::ToolCall {
+                name: "questionnaire",
+                arguments: json!({"questions":[{"id":"color","question":"Which color?","choices":["Red","Blue"]}]}),
+            }
+        } else {
+            Reply::Text("answered")
+        }
+    });
+    let table = host
+        .provider_table("cliproxyapi")
+        .replace("providers.custom.", "providers.");
+    let home = IsolatedHome::new()?;
+    std::fs::write(
+        &home.config_path,
+        format!("behavior.credential_store = 'file'\n{table}api = 'chat-completions'\n"),
+    )?;
+    let mut plan = RhoLaunchPlan::matrix(
+        env!("CARGO_BIN_EXE_rho"),
+        &home,
+        PtySize {
+            rows: 48,
+            cols: 100,
+        },
+    )
+    .with_arg("--model")
+    .with_arg("cliproxyapi/mock-model");
+    plan.env.retain(|(key, _)| key != "RHO_TUI_TEST_MODE");
+    let mut tui = PtyHarness::spawn_named(&plan, "monitor-question")?;
+    let settle = monitor::STEP;
+    tui.wait_for_text("mock-model", settle)?;
+    tui.submit_text("initial turn")?;
+    wait_for_completed_reply(&mut tui, /*expected_replies*/ 1, settle)?;
+    tui.submit_text("/login cliproxyapi")?;
+    tui.wait_for_text("http://127.0.0.1:", settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("Chat Completions", settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("blank: no key", settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("Optional quota monitoring", settle)?;
+    let proxy = Arc::new(Mutex::new(Proxy::default()));
+    proxy.lock().unwrap().files = vec![credential("one")];
+    let root = monitor::serve(proxy.clone()).await?;
+    preview(&mut tui, &root, settle)?;
+    let socket = tokio::net::UnixStream::connect(home.daemon_socket().unwrap()).await?;
+    let (client, _events, _) = Client::handshake(
+        socket,
+        ClientHello::frontend(ClientInfo {
+            name: "second".into(),
+            version: "test".into(),
+        }),
+    )
+    .await?;
+    let jobs = client.request::<JobList>(&JobListParams {}).await?;
+    let session = jobs.jobs.into_iter().find_map(|job| job.session).unwrap();
+    let prompt = SessionPromptParams {
+        session,
+        author: PromptAuthor::Person,
+        content: vec![ContentBlock::Text {
+            text: "parallel prompt".into(),
+        }],
+        timeout_ms: None,
+        environment: Default::default(),
+        idempotency_key: None,
+        grant: None,
+    };
+    client.request::<SessionPrompt>(&prompt).await?;
+    tui.wait_for_text("waiting for input", settle)?;
+    tui.wait_for_text("Dedicated management key", settle)?;
+    tui.type_text(KEY)?;
+    tui.wait_for_text(&"•".repeat(KEY.len()), settle)?;
+    tui.inject_key(&Key::Enter)?;
+    tui.wait_for_text("1 eligible, 0 skipped", settle)?;
+    tui.inject_key(&Key::Esc)?;
+    tui.wait_for_text("Enter submit", settle)?;
+    tui.inject_key(&Key::Enter)?;
+    wait_for_completed_reply(&mut tui, /*expected_replies*/ 2, settle)?;
+    assert!(!String::from_utf8_lossy(tui.raw_output()).contains(KEY));
+    assert!(host.models().iter().all(|model| model == "mock-model"));
+    assert_eq!(tui.quit_with_exit_command()?, 0);
+    Ok(())
 }

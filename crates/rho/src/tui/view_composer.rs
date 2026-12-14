@@ -82,12 +82,16 @@ pub(super) fn editor_frame(prompt: &str, viewport: EditorViewport, width: usize)
 impl App {
     /// Called only by the session/setup paint paths, after resolving the real
     /// field width. Other frame consumers must not retain the proposed window.
-    pub(super) fn retain_composer_window(&mut self, frame: &mut ComposerFrame, height: u16) {
+    pub(super) fn retain_composer_window(
+        &mut self,
+        frame: &mut ComposerFrame,
+        visible: std::ops::Range<usize>,
+    ) {
         if let ComposerMode::ProxyMonitor(wizard) = self.input_ui.composer_mut() {
-            wizard.retain_frame(frame, height);
+            wizard.retain_frame(frame, visible);
             return;
         }
-        if height == 0 {
+        if visible.is_empty() {
             return;
         }
         let Some(window) = frame.editor_window else {

@@ -404,7 +404,11 @@ impl App {
             layout,
             ..
         } = surface;
-        self.retain_composer_window(&mut composer, layout.composer.height);
+        let start = layout.composer_start;
+        self.retain_composer_window(
+            &mut composer,
+            start..start + usize::from(layout.composer.height),
+        );
         let composer_visible = composer
             .lines
             .into_iter()

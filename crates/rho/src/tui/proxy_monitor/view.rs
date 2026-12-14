@@ -10,15 +10,21 @@ use crate::tui::{
 };
 
 impl Wizard {
-    pub(in crate::tui) fn retain_frame(&mut self, frame: &mut ComposerFrame, height: u16) {
-        self.fully_visible = frame.lines.len() <= usize::from(height);
+    pub(in crate::tui) fn retain_frame(
+        &mut self,
+        frame: &mut ComposerFrame,
+        visible: std::ops::Range<usize>,
+    ) {
+        let height = visible.len();
+        self.fully_visible = visible.start == 0 && frame.lines.len() <= height;
         if !self.fully_visible {
+            let needed = frame.lines.len();
             frame.lines.fill(ratatui::text::Line::default());
-            frame.lines[usize::from(frame.cursor.y)] = ratatui::text::Line::styled(
-                format!(
-                    "Resize for setup · {} rows needed, {height} available · Esc skip",
-                    frame.lines.len()
-                ),
+            let Some(first) = frame.lines.get_mut(visible.start) else {
+                return;
+            };
+            *first = ratatui::text::Line::styled(
+                format!("Resize for setup · {needed} rows needed, {height} available · Esc skip"),
                 Theme::warning(),
             );
             return;
