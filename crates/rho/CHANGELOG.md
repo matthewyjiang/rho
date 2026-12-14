@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.23.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.22.0...rho-coding-agent-v3.23.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+* **limits:** validate CLIProxyAPI monitoring before enabling it ([#2565](https://github.com/matthewyjiang/rho/issues/2565)) ([c436d8f](https://github.com/matthewyjiang/rho/commit/c436d8fa520c679277d9a68b58e76558bc7dc88f))
+* **tui:** offer optional quota monitoring after CLIProxyAPI login ([#2567](https://github.com/matthewyjiang/rho/issues/2567)) ([7e6754f](https://github.com/matthewyjiang/rho/commit/7e6754f3555ebbc61daa076c763f831faaf2f7f8))
+
+
+### Bug Fixes
+
+* **limits:** identify local CLIProxyAPI windows and explain skipped accounts ([#2563](https://github.com/matthewyjiang/rho/issues/2563)) ([6860d03](https://github.com/matthewyjiang/rho/commit/6860d0354785ac572b9709081902e36586394f68))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.15.0 to 3.16.0
+
 ## [3.22.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.21.0...rho-coding-agent-v3.22.0) (2026-12-13)
 
 
