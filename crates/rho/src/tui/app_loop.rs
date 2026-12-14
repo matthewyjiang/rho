@@ -207,6 +207,9 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
+                () = super::proxy_monitor::advance(self.input_ui.composer_mut()) => {
+                    needs_redraw = true;
+                }
                 outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
                     self.finish_media_attach(outcome);
                     needs_redraw = true;
@@ -540,6 +543,7 @@ impl App {
             | ComposerMode::Panel(_)
             | ComposerMode::Side
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
             | ComposerMode::InteractivePending(_)

@@ -26,7 +26,7 @@ fn resolve_blank_optional_key(mut target: LoginTarget, has_reachable_key: bool) 
 #[derive(Clone, Debug)]
 pub(super) enum StoreChoiceNext {
     Proxy {
-        login: Box<crate::app::endpoint_login::ProxyLogin>,
+        login: Box<super::custom_provider_login::ProxySignIn>,
         key: String,
     },
     /// Continue login for a normal Rho provider after the store is chosen.
@@ -454,7 +454,7 @@ impl App {
     ) -> anyhow::Result<()> {
         match submission {
             ApiKeySubmission::Proxy { login, key } => {
-                let needs_store = match login.needs_store(&key) {
+                let needs_store = match login.login.needs_store(&key) {
                     Ok(value) => value,
                     Err(error) => {
                         self.proxy_login_error(error);

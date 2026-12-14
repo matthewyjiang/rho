@@ -394,7 +394,7 @@ impl App {
         &mut self,
         frame: &mut Frame<'_>,
         surface: DrawSurface<'_>,
-        composer: ComposerFrame,
+        mut composer: ComposerFrame,
         palette: PaletteFrame,
     ) {
         let DrawSurface {
@@ -404,9 +404,7 @@ impl App {
             layout,
             ..
         } = surface;
-        if layout.composer.height > 0 {
-            self.retain_composer_window(&composer);
-        }
+        self.retain_composer_window(&mut composer, layout.composer.height);
         let composer_visible = composer
             .lines
             .into_iter()
