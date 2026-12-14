@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.16.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.15.0...rho-providers-v3.16.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+* **providers:** resolve metadata for account-routed CLIProxyAPI models ([#2558](https://github.com/matthewyjiang/rho/issues/2558)) ([6b4692f](https://github.com/matthewyjiang/rho/commit/6b4692fde3c5a785ff43c174fd63339284ce85cf))
+
 ## [3.15.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.14.0...rho-providers-v3.15.0) (2026-12-13)
 
 
