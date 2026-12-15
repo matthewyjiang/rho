@@ -106,7 +106,7 @@ impl Linked {
     async fn start_with(grant: LinkGrant, caller: Caller, b_config: &str) -> Self {
         let b = Sandbox::new();
         b.set_config("bypass", b_config);
-        let b_client = b.start_daemon("tool-call").await;
+        let b_client = b.start_titling_daemon("tool-call").await;
         // Both sandboxes run on this host, whose name each takes.
         let b_id = named(&b_client, "b").await;
         let (bridge, bridge_address) = serve_bridge(&b).await;
