@@ -81,6 +81,7 @@ pub enum UsageProvider {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct UsageHistoryReadResponse {
     /// Half-open edges in Unix milliseconds. Combine only identical grids.
     pub edges_ms: Vec<i64>,
@@ -90,7 +91,18 @@ pub struct UsageHistoryReadResponse {
     pub providers: Vec<UsageSeries>,
 }
 
+impl UsageHistoryReadResponse {
+    pub fn empty(edges_ms: Vec<i64>) -> Self {
+        Self {
+            edges_ms,
+            sessions: UsageSessions::default(),
+            providers: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct UsageSeries {
     pub provider: UsageProvider,
     pub sessions: UsageSessions,
@@ -98,14 +110,26 @@ pub struct UsageSeries {
     pub buckets: Vec<UsageBucket>,
 }
 
+impl UsageSeries {
+    pub fn empty(provider: UsageProvider, bucket_count: usize) -> Self {
+        Self {
+            provider,
+            sessions: UsageSessions::default(),
+            buckets: vec![UsageBucket::default(); bucket_count],
+        }
+    }
+}
+
 /// Distinct known workspace/session pairs over the whole selection, including helpers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct UsageSessions {
     pub distinct: u64,
     pub missing_requests: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct UsageBucket {
     pub requests: u64,
     /// Recorded total or the sum of available parts, never both.
@@ -120,6 +144,7 @@ pub struct UsageBucket {
 
 /// Known subtotal and number of attempts without this measure.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct UsageTokens {
     pub tokens: u64,
     pub missing_requests: u64,
@@ -127,6 +152,7 @@ pub struct UsageTokens {
 
 /// The four request counts partition the bucket. Estimates use cached API rates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct UsageCost {
     pub reported_usd_micros: u64,
     pub estimated_usd_micros: u64,

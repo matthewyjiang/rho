@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use rho_protocol::{
     UsageBucket, UsageCost, UsageHistoryReadResponse, UsagePeriod, UsageProvider, UsageSeries,
-    UsageSessions, UsageTokens,
+    UsageSessions,
 };
 use rho_providers::{
     model::models_dev::CachedPrices,
@@ -21,11 +21,7 @@ pub(crate) fn load_usage_history(
     let edges_ms = period
         .edges_ms(now_ms)
         .ok_or_else(|| anyhow::anyhow!("invalid clock"))?;
-    let mut report = UsageHistoryReadResponse {
-        edges_ms,
-        sessions: UsageSessions::default(),
-        providers: Vec::new(),
-    };
+    let mut report = UsageHistoryReadResponse::empty(edges_ms);
     if !path.try_exists()? {
         return Ok(report);
     }
@@ -57,11 +53,9 @@ pub(crate) fn load_usage_history(
     while let Some(row) = rows.next()? {
         let priced = priced_row(row, &pricing)?;
         let provider = group(priced.provider);
-        let series = groups.entry(provider).or_insert_with(|| UsageSeries {
-            provider,
-            sessions: UsageSessions::default(),
-            buckets: vec![UsageBucket::default(); edges.len() - 1],
-        });
+        let series = groups
+            .entry(provider)
+            .or_insert_with(|| UsageSeries::empty(provider, edges.len() - 1));
         let time: i64 = row.get("occurred_at_ms")?;
         let index = edges.partition_point(|edge| *edge <= time) - 1;
         add_request(&mut series.buckets[index], priced)?;
@@ -121,13 +115,7 @@ fn add_request(bucket: &mut UsageBucket, row: PricedRow<'_>) -> anyhow::Result<(
     let total = usage
         .total_tokens
         .or_else(|| parts.iter().any(Option::is_some).then_some(known));
-    for (
-        UsageTokens {
-            tokens,
-            missing_requests,
-        },
-        count,
-    ) in [
+    for (metric, count) in [
         (&mut bucket.total, total),
         (&mut bucket.input, usage.input_tokens),
         (&mut bucket.output, usage.output_tokens),
@@ -135,8 +123,8 @@ fn add_request(bucket: &mut UsageBucket, row: PricedRow<'_>) -> anyhow::Result<(
         (&mut bucket.cache_write, usage.cache_write_tokens),
     ] {
         match count {
-            Some(count) => add(tokens, count)?,
-            None => *missing_requests += 1,
+            Some(count) => add(&mut metric.tokens, count)?,
+            None => metric.missing_requests += 1,
         }
     }
     add_cost(&mut bucket.cost, row.cost)

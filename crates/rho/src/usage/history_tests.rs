@@ -68,11 +68,8 @@ fn attempts_keep_one_identity_across_days_and_providers() {
     .unwrap();
     assert!(!serde_json::to_string(&result).unwrap().contains("private"));
     assert_eq!(
-        result.sessions,
-        UsageSessions {
-            distinct: 3,
-            missing_requests: 1
-        }
+        (result.sessions.distinct, result.sessions.missing_requests),
+        (3, 1)
     );
     let groups: Vec<_> = result
         .providers
@@ -80,7 +77,7 @@ fn attempts_keep_one_identity_across_days_and_providers() {
         .map(|p| {
             (
                 p.provider,
-                p.sessions,
+                (p.sessions.distinct, p.sessions.missing_requests),
                 p.buckets.iter().map(|b| b.requests).collect::<Vec<_>>(),
             )
         })
@@ -88,22 +85,8 @@ fn attempts_keep_one_identity_across_days_and_providers() {
     assert_eq!(
         groups,
         vec![
-            (
-                UsageProvider::Anthropic,
-                UsageSessions {
-                    distinct: 3,
-                    missing_requests: 0
-                },
-                vec![1, 1, 0, 0, 0, 0, 2]
-            ),
-            (
-                UsageProvider::Other,
-                UsageSessions {
-                    distinct: 1,
-                    missing_requests: 1
-                },
-                vec![0, 0, 0, 0, 0, 0, 2]
-            ),
+            (UsageProvider::Anthropic, (3, 0), vec![1, 1, 0, 0, 0, 0, 2]),
+            (UsageProvider::Other, (1, 1), vec![0, 0, 0, 0, 0, 0, 2]),
         ]
     );
 }
@@ -216,41 +199,26 @@ fn history_shares_spend_pricing_but_reports_coverage() {
         models_dev::write_cached_model_metadata_for_tests("anthropic", "fixture", &metadata);
         let result = load_usage_history(&path, UsagePeriod::Hours24, end).unwrap();
         let bucket = result.providers[0].buckets[23];
+        assert_eq!(bucket.requests, 4);
         assert_eq!(
-            bucket,
-            UsageBucket {
-                requests: 4,
-                total: UsageTokens {
-                    tokens: 16,
-                    missing_requests: 1
-                },
-                input: UsageTokens {
-                    tokens: 10,
-                    missing_requests: 2
-                },
-                output: UsageTokens {
-                    tokens: 2,
-                    missing_requests: 2
-                },
-                cache_read: UsageTokens {
-                    tokens: 4,
-                    missing_requests: 2
-                },
-                cache_write: UsageTokens {
-                    tokens: 0,
-                    missing_requests: 2
-                },
-                cost: UsageCost {
-                    reported_requests: 1,
-                    estimated_requests: 2,
-                    incomplete_estimates: 1,
-                    borrowed_estimates: 2,
-                    estimated_usd_micros: 21,
-                    unpriced_requests: 1,
-                    ..Default::default()
-                },
-            }
+            [
+                bucket.total,
+                bucket.input,
+                bucket.output,
+                bucket.cache_read,
+                bucket.cache_write
+            ]
+            .map(|metric| (metric.tokens, metric.missing_requests)),
+            [(16, 1), (10, 2), (2, 2), (4, 2), (0, 2)]
         );
+        let mut expected = UsageCost::default();
+        expected.reported_requests = 1;
+        expected.estimated_requests = 2;
+        expected.incomplete_estimates = 1;
+        expected.borrowed_estimates = 2;
+        expected.estimated_usd_micros = 21;
+        expected.unpriced_requests = 1;
+        assert_eq!(bucket.cost, expected);
         let now = chrono::DateTime::from_timestamp_millis(end)
             .unwrap()
             .naive_utc();
