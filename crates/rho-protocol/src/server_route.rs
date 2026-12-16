@@ -178,6 +178,7 @@ impl Connection {
                     USAGE_HISTORY_READ => {
                         declared.permit(SESSION_NEW)?;
                         declared.permit(SESSION_PROMPT)?;
+                        let params = params.filter(|value| value["period"].is_string());
                         let query = decode_params::<UsageHistoryRead>(params).map_err(|_| {
                             RpcError::new(ErrorCode::InvalidParams, "invalid usage history request")
                         })?;

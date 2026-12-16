@@ -1157,6 +1157,7 @@ Drop stale responses on navigation or connection change. Clear the key after tes
 
 `rho/usage/history/read` takes only `period`: `hours24`, `days7`, `days30` or `days90`.
 An older daemon returns `MethodNotFound`. A read failure is not an empty history.
+The daemon allows two concurrent scans; further reads fail immediately with `InternalError` rather than queuing.
 The Rust request is `client.request::<rho_protocol::methods::UsageHistoryRead>(&UsageHistoryReadParams::new(UsagePeriod::Days7)).await`.
 
 The source serves its own [usage ledger](/usage-ledger) to a directly connected

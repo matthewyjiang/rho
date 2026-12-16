@@ -111,6 +111,10 @@ const WORKTREE_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 // waiting a minute delays nothing it would remove.
 const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
 
+// Allow a local and a paired frontend to read together. Each scan sorts
+// independently and consumes a blocking worker even after disconnect.
+const HISTORY_READS: usize = 2;
+
 /// The daemon's protocol service.
 pub(super) struct DaemonHost {
     socket: PathBuf,
@@ -124,6 +128,7 @@ pub(super) struct DaemonHost {
     /// they saved a credential.
     sessions: Arc<Sessions>,
     limits: crate::usage_limits::Limits,
+    history_reads: Arc<tokio::sync::Semaphore>,
     monitor: monitor::Drafts,
     logins: Arc<Logins>,
     plugins: plugins::Plugins,
@@ -199,6 +204,7 @@ impl DaemonHost {
             started_at,
             started: Instant::now(),
             limits: Default::default(),
+            history_reads: Arc::new(tokio::sync::Semaphore::new(HISTORY_READS)),
             monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon, uploads)

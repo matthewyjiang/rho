@@ -11,14 +11,20 @@ use rho_providers::model::{ModelMetadata, ModelUsage};
 /// `Some(0)` is a real zero, such as a free model. A missing per-token rate
 /// (commonly cache reads) prices that component at zero.
 pub(crate) fn catalog_cost_usd_micros(usage: &ModelUsage, metadata: &ModelMetadata) -> Option<u64> {
-    catalog_estimate(usage, metadata).map(|estimate| estimate.micros)
+    catalog_estimate(usage, metadata).map(CatalogEstimate::saturating_micros)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CatalogEstimate {
-    pub micros: u64,
+    pub micros: u128,
     pub incomplete: bool,
     pub has_priced_tokens: bool,
+}
+
+impl CatalogEstimate {
+    pub fn saturating_micros(self) -> u64 {
+        u64::try_from(self.micros).unwrap_or(u64::MAX)
+    }
 }
 
 pub(super) fn catalog_estimate(
@@ -50,7 +56,7 @@ pub(super) fn catalog_estimate(
         micros += cost_component(tokens, rate);
     }
     Some(CatalogEstimate {
-        micros: micros.min(u64::MAX as u128) as u64,
+        micros,
         incomplete,
         has_priced_tokens,
     })

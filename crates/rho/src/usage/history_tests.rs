@@ -62,7 +62,10 @@ fn attempts_keep_one_identity_across_days_and_providers() {
         recorder.record(&event).unwrap();
         recorder.record(&event).unwrap();
     }
-    let result = history(&path, UsagePeriod::Days7, end, |_, _| RoutePricing::Unknown).unwrap();
+    let result = models_dev::with_models_dev_cache_dir_for_tests(dir.path().to_owned(), || {
+        load_usage_history(&path, UsagePeriod::Days7, end)
+    })
+    .unwrap();
     assert!(!serde_json::to_string(&result).unwrap().contains("private"));
     assert_eq!(
         result.sessions,
@@ -103,6 +106,49 @@ fn attempts_keep_one_identity_across_days_and_providers() {
             ),
         ]
     );
+}
+
+// Covers: a single attempt overflows before bucket addition.
+// Owner: history accounting; /spend retains its saturating arithmetic.
+#[test]
+fn unrepresentable_attempts_fail_the_snapshot() {
+    let max = i64::MAX as u64;
+    for usage in [
+        ModelUsage {
+            input_tokens: Some(max),
+            output_tokens: Some(max),
+            cache_read_tokens: Some(max),
+            ..Default::default()
+        },
+        ModelUsage {
+            input_tokens: Some(max),
+            ..Default::default()
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let mut event = UsageEvent::new(
+            "anthropic",
+            "overflow",
+            "agent",
+            RequestOutcome::Completed,
+            usage,
+        );
+        event.occurred_at_ms = DAY;
+        SqliteUsageRecorder::new(&path)
+            .unwrap()
+            .record(&event)
+            .unwrap();
+        models_dev::with_models_dev_cache_dir_for_tests(dir.path().to_owned(), || {
+            let mut metadata = ModelMetadata::default();
+            metadata.cost_default = Some(ModelCost {
+                input_micros_per_m: Some(3_000_000),
+                ..Default::default()
+            });
+            models_dev::write_cached_model_metadata_for_tests("anthropic", "overflow", &metadata);
+            assert!(load_usage_history(&path, UsagePeriod::Hours24, DAY + HOUR).is_err());
+        });
+    }
 }
 
 // Covers: false free estimates, fallback token double counting and filter-dependent prices.

@@ -18,26 +18,6 @@ pub(crate) fn load_usage_history(
     period: UsagePeriod,
     now_ms: i64,
 ) -> anyhow::Result<UsageHistoryReadResponse> {
-    let prices = CachedPrices::open();
-    history(path, period, now_ms, |provider, model| {
-        if group(provider) == UsageProvider::Ollama {
-            return RoutePricing::Local;
-        }
-        prices
-            .as_ref()
-            .and_then(|prices| prices.lookup(provider, model))
-            .map_or(RoutePricing::Unknown, |price| {
-                RoutePricing::Catalog(Arc::new(price))
-            })
-    })
-}
-
-fn history(
-    path: &Path,
-    period: UsagePeriod,
-    now_ms: i64,
-    mut price: impl FnMut(&str, &str) -> RoutePricing,
-) -> anyhow::Result<UsageHistoryReadResponse> {
     let edges_ms = period
         .edges_ms(now_ms)
         .ok_or_else(|| anyhow::anyhow!("invalid clock"))?;
@@ -52,7 +32,20 @@ fn history(
     let mut connection =
         open_ledger(path)?.ok_or_else(|| anyhow::anyhow!("ledger not initialized"))?;
     let snapshot = connection.transaction()?;
-    let pricing = resolve_route_pricing(&snapshot, LedgerRows::All, &mut price)?;
+    let pricing = {
+        let prices = CachedPrices::open();
+        resolve_route_pricing(&snapshot, LedgerRows::All, &mut |provider, model| {
+            if group(provider) == UsageProvider::Ollama {
+                return RoutePricing::Local;
+            }
+            prices
+                .as_ref()
+                .and_then(|prices| prices.lookup(provider, model))
+                .map_or(RoutePricing::Unknown, |price| {
+                    RoutePricing::Catalog(Arc::new(price))
+                })
+        })?
+    };
     let mut statement = snapshot.prepare(&format!(
         "SELECT {PRICED_COLUMNS}, occurred_at_ms, workspace_path, session_id FROM usage_events
          WHERE occurred_at_ms >= ?1 AND occurred_at_ms < ?2 ORDER BY workspace_path, session_id"
@@ -117,10 +110,17 @@ impl SessionCounter {
 fn add_request(bucket: &mut UsageBucket, row: PricedRow<'_>) -> anyhow::Result<()> {
     bucket.requests += 1;
     let usage = &row.usage;
-    let total = usage.total_tokens.or_else(|| {
-        (usage.total_input_tokens().is_some() || usage.output_tokens.is_some())
-            .then(|| row_tokens(usage))
-    });
+    let parts = [
+        usage.input_tokens,
+        usage.cache_read_tokens,
+        usage.cache_write_tokens,
+        usage.output_tokens,
+    ];
+    let known: u128 = parts.into_iter().flatten().map(u128::from).sum();
+    let known = u64::try_from(known)?;
+    let total = usage
+        .total_tokens
+        .or_else(|| parts.iter().any(Option::is_some).then_some(known));
     for (
         UsageTokens {
             tokens,
@@ -152,7 +152,10 @@ fn add_cost(cost: &mut UsageCost, price: RowCost) -> anyhow::Result<()> {
             if estimate.incomplete && !estimate.has_priced_tokens {
                 cost.unpriced_requests += 1;
             } else {
-                add(&mut cost.estimated_usd_micros, estimate.micros)?;
+                add(
+                    &mut cost.estimated_usd_micros,
+                    u64::try_from(estimate.micros)?,
+                )?;
                 cost.estimated_requests += 1;
                 cost.incomplete_estimates += u64::from(estimate.incomplete);
                 cost.borrowed_estimates += u64::from(borrowed);

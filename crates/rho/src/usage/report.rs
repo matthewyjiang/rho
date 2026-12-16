@@ -490,7 +490,9 @@ impl SpendTotals {
         };
         match cost {
             RowCost::Actual(micros) => totals.actual_usd_micros = micros,
-            RowCost::Computed { estimate, .. } => totals.computed_usd_micros = estimate.micros,
+            RowCost::Computed { estimate, .. } => {
+                totals.computed_usd_micros = estimate.saturating_micros()
+            }
             RowCost::Local => totals.local_requests = 1,
             RowCost::Unpriced => totals.unpriced_requests = 1,
         }
