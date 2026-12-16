@@ -85,6 +85,39 @@ impl SettingsService for DaemonHost {
         limits::project(models)
     }
 
+    async fn read_usage_history(
+        &self,
+        params: rho_protocol::UsageHistoryReadParams,
+    ) -> Result<rho_protocol::UsageHistoryReadResponse, RpcError> {
+        let permit = Arc::clone(&self.history_reads)
+            .try_acquire_owned()
+            .map_err(|_| {
+                RpcError::new(
+                    rho_protocol::ErrorCode::InternalError,
+                    format!(
+                        "usage history busy: requested 1 scan, all {HISTORY_READS} slots in use"
+                    ),
+                )
+            })?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            crate::usage::report::load_usage_history(
+                &crate::paths::usage_database_path()?,
+                params.period,
+                chrono::Utc::now().timestamp_millis(),
+            )
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
+            RpcError::new(
+                rho_protocol::ErrorCode::InternalError,
+                "usage history unavailable",
+            )
+        })
+    }
+
     async fn read_limits(
         &self,
         params: LimitsReadParams,

@@ -151,6 +151,14 @@ pub trait SettingsService: Send + Sync {
         None
     }
 
+    /// Aggregate this home's recorded requests for a direct frontend, including paired devices.
+    fn read_usage_history(
+        &self,
+        _params: UsageHistoryReadParams,
+    ) -> impl Future<Output = Result<UsageHistoryReadResponse, RpcError>> + Send {
+        unsupported(USAGE_HISTORY_READ)
+    }
+
     /// Handles local `rho/limits/read`. The second argument comes from this connection's
     /// most recent model list, never from the limits request.
     fn read_limits(

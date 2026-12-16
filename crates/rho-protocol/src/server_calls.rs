@@ -75,6 +75,7 @@ pub(crate) enum ServiceCall {
     PruneWorktrees(WorktreePruneParams),
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
+    ReadUsageHistory(UsageHistoryReadParams),
     ListProviders(ProviderListParams),
     MonitorGet(MonitorGetParams),
     MonitorValidate(MonitorValidateParams),
@@ -389,6 +390,7 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
+            | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
@@ -507,6 +509,7 @@ impl ServiceCall {
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
+            | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
@@ -725,6 +728,9 @@ impl ServiceCall {
             }
             Self::ListRuntimes(params) => {
                 encode_result::<RuntimeList>(&service.list_runtimes(params).await?)
+            }
+            Self::ReadUsageHistory(params) => {
+                encode_result::<UsageHistoryRead>(&service.read_usage_history(params).await?)
             }
             Self::ReadLimits(params, _) if caller.bridge_device().is_some() => {
                 if params.scope != LimitsScope::Stored {

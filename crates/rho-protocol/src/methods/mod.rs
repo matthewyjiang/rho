@@ -100,6 +100,7 @@
 //! | [`LIMITS_CLIPROXYAPI_VALIDATE`] | [`MonitorValidateParams`] | [`MonitorValidateResponse`] |
 //! | [`LIMITS_CLIPROXYAPI_ENABLE`] | [`MonitorEnableParams`] | [`MonitorEnableResponse`] |
 //! | [`LIMITS_READ`] | [`LimitsReadParams`] | [`LimitsReadResponse`] |
+//! | [`USAGE_HISTORY_READ`] | [`UsageHistoryReadParams`] | [`UsageHistoryReadResponse`] |
 //! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
 //! | [`AUTH_CLIPROXYAPI_GET`] | [`CliProxyApiGetParams`] | [`CliProxyApiGetResponse`] |
@@ -259,6 +260,7 @@ mod sync_journal;
 mod tool_output;
 mod tree;
 mod upload;
+mod usage;
 mod worktree;
 
 pub use agents::*;
@@ -333,6 +335,7 @@ pub use sync_journal::*;
 pub use tool_output::*;
 pub use tree::*;
 pub use upload::*;
+pub use usage::*;
 pub use worktree::*;
 
 /// A request method with typed params and result.
@@ -750,6 +753,7 @@ protocol! {
         MonitorValidate = LIMITS_CLIPROXYAPI_VALIDATE: MonitorValidateParams => MonitorValidateResponse,
         MonitorEnable = LIMITS_CLIPROXYAPI_ENABLE: MonitorEnableParams => MonitorEnableResponse,
         LimitsRead = LIMITS_READ: LimitsReadParams => LimitsReadResponse,
+        UsageHistoryRead = USAGE_HISTORY_READ: UsageHistoryReadParams => UsageHistoryReadResponse,
         ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
         CliProxyApiGet = AUTH_CLIPROXYAPI_GET: CliProxyApiGetParams => CliProxyApiGetResponse,

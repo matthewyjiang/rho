@@ -538,6 +538,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "UpdateRestarting",
             reads_as(unseen_kind(), UpdateRestarting::Unknown),
         ),
+        ("UsageProvider", reads_as(unseen(), UsageProvider::Unknown)),
         ("ValueSource", reads_as(unseen(), ValueSource::Unknown)),
         (
             "VouchRefusal",
