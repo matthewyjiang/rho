@@ -17,7 +17,15 @@ impl CachedPrices {
         let connection =
             Connection::open_with_flags(models_dev_sqlite_path(), OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .ok()?;
+        // Pin the snapshot now. An optional cache must not make a ledger
+        // reader wait once per distinct route behind a catalog writer.
+        connection.busy_timeout(std::time::Duration::ZERO).ok()?;
         connection.execute_batch("BEGIN").ok()?;
+        connection
+            .query_row("SELECT EXISTS (SELECT 1 FROM model_metadata)", [], |_| {
+                Ok(())
+            })
+            .ok()?;
         Some(Self(connection))
     }
 

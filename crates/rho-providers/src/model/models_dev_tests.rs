@@ -24,11 +24,13 @@ fn history_prices_leave_missing_and_incompatible_caches_alone() {
             .execute_batch("CREATE TABLE unrelated(id)")
             .unwrap();
         let before = std::fs::read(&path).unwrap();
-        assert_eq!(
-            CachedPrices::open().unwrap().lookup("openai", "sample"),
-            None
-        );
+        assert!(CachedPrices::open().is_none());
         assert_eq!(std::fs::read(&path).unwrap(), before);
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch("CREATE TABLE model_metadata(id); BEGIN EXCLUSIVE")
+            .unwrap();
+        assert!(CachedPrices::open().is_none());
     });
 }
 

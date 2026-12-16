@@ -82,8 +82,10 @@ including built-in price overrides and the applicable context tier. A route
 without a price may borrow the first priced route with the same model leaf in
 provider/model order across the ledger. Unlike `/spend`, this read uses UTC
 completed hours, never reads configured overrides or custom host settings,
-and does not discover aliases, initialize caches or contact providers. Estimates
-can differ and may change when cached rates change.
+and does not discover aliases, initialize caches or contact providers. A busy
+catalog leaves prices unavailable. Estimates can differ and may change when
+cached rates change. SQLite may create its usual WAL coordination files even
+when the ledger is opened read-only.
 
 Missing component counts or rates for nonzero components make an estimate
 incomplete. When incomplete and no positive token count has a rate, the
