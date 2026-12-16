@@ -277,6 +277,8 @@ const NEEDS_ANSWER: &[&str] = &[
     // comparing tells whether a guessed secret is right.
     SYNC_COMPARE,
     SYNC_EXPORT,
+    // Reveals activity across the entire home, not just the caller's sessions.
+    USAGE_HISTORY_READ,
 ];
 
 /// The methods a linked machine's connection may call, in name order: session

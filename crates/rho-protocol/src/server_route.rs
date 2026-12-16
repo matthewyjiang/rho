@@ -175,6 +175,17 @@ impl Connection {
                         }
                         Route::Stream(StreamRequest::Watch(WatchRequest::Models(params)))
                     }),
+                    USAGE_HISTORY_READ => {
+                        declared.permit(SESSION_NEW)?;
+                        declared.permit(SESSION_PROMPT)?;
+                        let query = decode_params::<UsageHistoryRead>(params).map_err(|_| {
+                            RpcError::new(ErrorCode::InvalidParams, "invalid usage history request")
+                        })?;
+                        Ok(Route::Call(
+                            Box::new(ServiceCall::ReadUsageHistory(query)),
+                            caller.for_call(),
+                        ))
+                    }
                     LIMITS_READ => {
                         if caller.bridge_device().is_some() {
                             declared.permit(MODEL_LIST)?;

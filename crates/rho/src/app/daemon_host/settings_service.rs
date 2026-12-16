@@ -85,6 +85,28 @@ impl SettingsService for DaemonHost {
         limits::project(models)
     }
 
+    async fn read_usage_history(
+        &self,
+        params: rho_protocol::UsageHistoryReadParams,
+    ) -> Result<rho_protocol::UsageHistoryReadResponse, RpcError> {
+        tokio::task::spawn_blocking(move || {
+            crate::usage::report::load_usage_history(
+                &crate::paths::usage_database_path()?,
+                params.period,
+                chrono::Utc::now().timestamp_millis(),
+            )
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
+            RpcError::new(
+                rho_protocol::ErrorCode::InternalError,
+                "usage history unavailable",
+            )
+        })
+    }
+
     async fn read_limits(
         &self,
         params: LimitsReadParams,

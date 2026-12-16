@@ -25640,6 +25640,252 @@
       ],
       "type": "object"
     },
+    "UsageBucket": {
+      "properties": {
+        "cache_read": {
+          "$ref": "#/$defs/UsageTokens"
+        },
+        "cache_write": {
+          "$ref": "#/$defs/UsageTokens"
+        },
+        "cost": {
+          "$ref": "#/$defs/UsageCost"
+        },
+        "input": {
+          "$ref": "#/$defs/UsageTokens",
+          "description": "Uncached input only."
+        },
+        "output": {
+          "$ref": "#/$defs/UsageTokens"
+        },
+        "requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "$ref": "#/$defs/UsageTokens",
+          "description": "Recorded total or the sum of available parts, never both."
+        }
+      },
+      "required": [
+        "requests",
+        "total",
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "cost"
+      ],
+      "type": "object"
+    },
+    "UsageCost": {
+      "description": "The four request counts partition the bucket. Estimates use cached API rates.",
+      "properties": {
+        "borrowed_estimates": {
+          "description": "Estimates using another route's price. May overlap incomplete estimates.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "estimated_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "estimated_usd_micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incomplete_estimates": {
+          "description": "Estimates missing component counts or applicable rates.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "local_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reported_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reported_usd_micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unpriced_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reported_usd_micros",
+        "estimated_usd_micros",
+        "reported_requests",
+        "estimated_requests",
+        "incomplete_estimates",
+        "borrowed_estimates",
+        "local_requests",
+        "unpriced_requests"
+      ],
+      "type": "object"
+    },
+    "UsageHistoryReadParams": {
+      "additionalProperties": false,
+      "properties": {
+        "period": {
+          "$ref": "#/$defs/UsagePeriod"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "type": "object"
+    },
+    "UsageHistoryReadResponse": {
+      "properties": {
+        "edges_ms": {
+          "description": "Half-open edges in Unix milliseconds. Combine only identical grids.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "description": "One series per active group. Empty when there were no recorded requests.",
+          "items": {
+            "$ref": "#/$defs/UsageSeries"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "$ref": "#/$defs/UsageSessions",
+          "description": "Across the entire period and all providers, not the sum of series counts."
+        }
+      },
+      "required": [
+        "edges_ms",
+        "sessions",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "UsagePeriod": {
+      "description": "Completed UTC hours or UTC dates ending with the last completed hour.",
+      "enum": [
+        "hours24",
+        "days7",
+        "days30",
+        "days90"
+      ],
+      "type": "string"
+    },
+    "UsageProvider": {
+      "anyOf": [
+        {
+          "enum": [
+            "ollama",
+            "ollama_cloud",
+            "open_ai",
+            "open_ai_codex",
+            "anthropic",
+            "google",
+            "github_copilot",
+            "xai",
+            "moonshot",
+            "poolside",
+            "open_router",
+            "kimi_code",
+            "qwen_token_plan",
+            "meta",
+            "open_code_go",
+            "open_code",
+            "mini_max",
+            "type_safe",
+            "mistral",
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Public built-in routes only. Custom and private routes share `Other`."
+    },
+    "UsageSeries": {
+      "properties": {
+        "buckets": {
+          "description": "One per interval, including empty intervals, oldest first.",
+          "items": {
+            "$ref": "#/$defs/UsageBucket"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "$ref": "#/$defs/UsageProvider"
+        },
+        "sessions": {
+          "$ref": "#/$defs/UsageSessions"
+        }
+      },
+      "required": [
+        "provider",
+        "sessions",
+        "buckets"
+      ],
+      "type": "object"
+    },
+    "UsageSessions": {
+      "description": "Distinct known workspace/session pairs over the whole selection, including helpers.",
+      "properties": {
+        "distinct": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "distinct",
+        "missing_requests"
+      ],
+      "type": "object"
+    },
+    "UsageTokens": {
+      "description": "Known subtotal and number of attempts without this measure.",
+      "properties": {
+        "missing_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tokens",
+        "missing_requests"
+      ],
+      "type": "object"
+    },
     "ValueSource": {
       "anyOf": [
         {
@@ -27801,6 +28047,14 @@
       },
       "result": {
         "$ref": "#/$defs/SyncStatusResponse"
+      }
+    },
+    "rho/usage/history/read": {
+      "params": {
+        "$ref": "#/$defs/UsageHistoryReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UsageHistoryReadResponse"
       }
     },
     "rho/worktree/prune": {

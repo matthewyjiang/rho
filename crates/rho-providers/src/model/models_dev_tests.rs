@@ -9,6 +9,29 @@ use crate::model::{
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
+// Covers: history must not initialize or migrate caches to estimate prices.
+// Owner: read-only models.dev lookup.
+#[test]
+fn history_prices_leave_missing_and_incompatible_caches_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    with_models_dev_cache_dir_for_tests(dir.path().to_owned(), || {
+        let path = models_dev_sqlite_path();
+        assert!(CachedPrices::open().is_none());
+        assert!(!path.exists());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE unrelated(id)")
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(
+            CachedPrices::open().unwrap().lookup("openai", "sample"),
+            None
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    });
+}
+
 fn catalog(api: &Value) -> super::document::ModelsDevCatalog {
     super::document::ModelsDevCatalog::from_json_value(api)
 }

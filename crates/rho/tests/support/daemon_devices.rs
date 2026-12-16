@@ -543,10 +543,25 @@ async fn a_device_opens_a_session_in_the_mode_it_asks_for() {
 // Owner: daemon device revoke.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_revoked_device_is_cut_off_after_the_answer() {
+    use rho_protocol::{methods::UsageHistoryRead, UsageHistoryReadParams, UsagePeriod};
+
     let bridge = Bridge::start().await;
     let (phone, name, phone_closed) = bridge
         .device("Test Phone", /*platform*/ None, /*forged*/ "")
         .await;
+    let history = UsageHistoryReadParams::new(UsagePeriod::Days7);
+    let snapshot = phone.request::<UsageHistoryRead>(&history).await.unwrap();
+    assert!(snapshot.providers.is_empty());
+    assert_eq!(snapshot.edges_ms.len(), 8);
+    let denied = bridge
+        .sandbox
+        .connect_as_agent()
+        .await
+        .request::<UsageHistoryRead>(&history)
+        .await
+        .map_err(rpc_error)
+        .unwrap_err();
+    assert_eq!(denied.error_code(), Some(ErrorCode::CapabilityRequired));
     let revoked = phone
         .request::<DeviceRevoke>(&DeviceRevokeParams::new(&name))
         .await
@@ -558,6 +573,7 @@ async fn a_revoked_device_is_cut_off_after_the_answer() {
         .expect("the bridge closes a revoked device's WebSocket")
         .unwrap();
     assert_eq!(closed, Some(CloseCode::Policy));
+    assert!(phone.request::<UsageHistoryRead>(&history).await.is_err());
     let after = bridge
         .client
         .request::<DeviceList>(&DeviceListParams::default())

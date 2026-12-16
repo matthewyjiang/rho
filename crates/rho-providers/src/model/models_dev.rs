@@ -19,6 +19,9 @@ mod document;
 mod hydrate;
 #[path = "models_dev_overrides.rs"]
 mod overrides;
+#[path = "models_dev_prices.rs"]
+mod prices;
+pub use prices::CachedPrices;
 #[path = "models_dev_sdk.rs"]
 mod sdk;
 pub use hydrate::{
@@ -674,19 +677,24 @@ fn cached_upstream_row(
     model: &str,
     freshness: CacheFreshness,
 ) -> Option<ModelMetadata> {
-    let cache_provider = provider;
-    let cache_model = model;
-    let (contents, cache_version): (String, i64) = with_models_dev_cache(|connection| {
-        connection.query_row(
-            "select metadata_json, cache_version from model_metadata
-             where provider = ?1 and model = ?2",
-            params![cache_provider, cache_model],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-    })
-    .ok()?
-    .ok()?;
+    let (contents, cache_version) =
+        with_models_dev_cache(|connection| cached_entry(connection, provider, model))
+            .ok()?
+            .ok()?;
     decode_cached_row(&contents, cache_version, freshness)
+}
+
+fn cached_entry(
+    connection: &Connection,
+    provider: &str,
+    model: &str,
+) -> rusqlite::Result<(String, i64)> {
+    connection.query_row(
+        "select metadata_json, cache_version from model_metadata
+         where provider = ?1 and model = ?2",
+        params![provider, model],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }
 
 fn decode_cached_row(

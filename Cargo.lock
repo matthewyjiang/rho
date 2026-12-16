@@ -5208,7 +5208,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.23.0"
+version = "1.24.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -5230,7 +5230,7 @@ dependencies = [
 
 [[package]]
 name = "rho-providers"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "async-io",

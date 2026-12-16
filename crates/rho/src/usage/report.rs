@@ -23,8 +23,16 @@ use chrono::{Duration, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use rho_providers::model::{ModelMetadata, ModelUsage};
 use rusqlite::{Connection, OpenFlags, Row};
 
-use super::{migrations::SCHEMA_VERSION, pricing::catalog_cost_usd_micros, UsageLedgerError};
+use super::{
+    migrations::SCHEMA_VERSION,
+    pricing::{catalog_estimate, CatalogEstimate},
+    UsageLedgerError,
+};
 use crate::sqlite_support::BUSY_TIMEOUT;
+
+#[path = "history.rs"]
+mod history;
+pub(crate) use history::load_usage_history;
 
 /// Time window a [`SpendReport`] covers. Windows other than
 /// [`Self::AllTime`] start at local midnight.
@@ -189,7 +197,7 @@ pub(crate) fn load_spend_reports<Tz: TimeZone>(
                 provider: priced.provider,
                 model: model_leaf(priced.model),
                 purpose: text_column(row, "purpose")?,
-                totals: priced.totals,
+                totals: priced.totals(),
             });
         }
         Ok::<_, UsageLedgerError>(())
@@ -220,7 +228,7 @@ pub(crate) fn load_session_spend(
     let mut rows = statement.query(scope.params())?;
     let mut totals = SpendTotals::default();
     while let Some(row) = rows.next()? {
-        totals += priced_row(row, &pricing)?.totals;
+        totals += priced_row(row, &pricing)?.totals();
     }
     Ok(totals)
 }
@@ -286,10 +294,22 @@ const PRICED_COLUMNS: &str = "provider, model, input_tokens, output_tokens, cach
 struct PricedRow<'r> {
     provider: &'r str,
     model: &'r str,
-    totals: SpendTotals,
+    usage: ModelUsage,
+    cost: RowCost,
 }
 
-type RoutePrices = HashMap<String, HashMap<String, RoutePricing>>;
+impl PricedRow<'_> {
+    fn totals(&self) -> SpendTotals {
+        SpendTotals::request(row_tokens(&self.usage), self.cost)
+    }
+}
+
+struct ResolvedPrice {
+    rate: RoutePricing,
+    borrowed: bool,
+}
+
+type RoutePrices = HashMap<String, HashMap<String, ResolvedPrice>>;
 
 /// Prices a row that selected [`PRICED_COLUMNS`]: the reported cost when
 /// present, else the route's catalog price.
@@ -311,16 +331,31 @@ fn priced_row<'r>(row: &'r Row<'_>, pricing: &RoutePrices) -> rusqlite::Result<P
     let cost = match count("cost_usd_micros")? {
         Some(micros) => RowCost::Actual(micros),
         None => match pricing.get(provider).and_then(|models| models.get(model)) {
-            Some(RoutePricing::Local) => RowCost::Local,
-            Some(RoutePricing::Catalog(metadata)) => catalog_cost_usd_micros(&usage, metadata)
-                .map_or(RowCost::Unpriced, RowCost::Computed),
-            Some(RoutePricing::Unknown) | None => RowCost::Unpriced,
+            Some(ResolvedPrice {
+                rate: RoutePricing::Local,
+                ..
+            }) => RowCost::Local,
+            Some(ResolvedPrice {
+                rate: RoutePricing::Catalog(metadata),
+                borrowed,
+            }) => catalog_estimate(&usage, metadata).map_or(RowCost::Unpriced, |estimate| {
+                RowCost::Computed {
+                    estimate,
+                    borrowed: *borrowed,
+                }
+            }),
+            Some(ResolvedPrice {
+                rate: RoutePricing::Unknown,
+                ..
+            })
+            | None => RowCost::Unpriced,
         },
     };
     Ok(PricedRow {
         provider,
         model,
-        totals: SpendTotals::request(row_tokens(&usage), cost),
+        usage,
+        cost,
     })
 }
 
@@ -331,7 +366,10 @@ fn text_column<'r>(row: &'r Row<'_>, column: &str) -> rusqlite::Result<&'r str> 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowCost {
     Actual(u64),
-    Computed(u64),
+    Computed {
+        estimate: CatalogEstimate,
+        borrowed: bool,
+    },
     Local,
     Unpriced,
 }
@@ -452,7 +490,7 @@ impl SpendTotals {
         };
         match cost {
             RowCost::Actual(micros) => totals.actual_usd_micros = micros,
-            RowCost::Computed(micros) => totals.computed_usd_micros = micros,
+            RowCost::Computed { estimate, .. } => totals.computed_usd_micros = estimate.micros,
             RowCost::Local => totals.local_requests = 1,
             RowCost::Unpriced => totals.unpriced_requests = 1,
         }
@@ -606,10 +644,13 @@ fn resolve_route_pricing(
         .collect();
     let mut pricing = RoutePrices::new();
     for ((provider, model, own), borrowed) in resolved.into_iter().zip(borrowed) {
-        pricing
-            .entry(provider)
-            .or_default()
-            .insert(model, borrowed.unwrap_or(own));
+        pricing.entry(provider).or_default().insert(
+            model,
+            ResolvedPrice {
+                borrowed: borrowed.is_some(),
+                rate: borrowed.unwrap_or(own),
+            },
+        );
     }
     Ok(pricing)
 }

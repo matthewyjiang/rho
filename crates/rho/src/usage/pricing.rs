@@ -11,6 +11,20 @@ use rho_providers::model::{ModelMetadata, ModelUsage};
 /// `Some(0)` is a real zero, such as a free model. A missing per-token rate
 /// (commonly cache reads) prices that component at zero.
 pub(crate) fn catalog_cost_usd_micros(usage: &ModelUsage, metadata: &ModelMetadata) -> Option<u64> {
+    catalog_estimate(usage, metadata).map(|estimate| estimate.micros)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CatalogEstimate {
+    pub micros: u64,
+    pub incomplete: bool,
+    pub has_priced_tokens: bool,
+}
+
+pub(super) fn catalog_estimate(
+    usage: &ModelUsage,
+    metadata: &ModelMetadata,
+) -> Option<CatalogEstimate> {
     let cache_read = usage.cache_read_tokens.unwrap_or_default();
     let inclusive = usage.inclusive_prompt_tokens().unwrap_or_default();
     // Always derive billed input from inclusive prompt size. Preferring
@@ -20,18 +34,26 @@ pub(crate) fn catalog_cost_usd_micros(usage: &ModelUsage, metadata: &ModelMetada
         .saturating_sub(cache_read)
         .saturating_sub(usage.cache_write_tokens.unwrap_or_default());
     let cost = metadata.cost_for_input_tokens(inclusive)?;
+    let components = [
+        (Some(input), cost.input_micros_per_m),
+        (usage.output_tokens, cost.output_micros_per_m),
+        (usage.cache_read_tokens, cost.cache_read_micros_per_m),
+        (usage.cache_write_tokens, cost.cache_write_micros_per_m),
+    ];
     let mut micros = 0u128;
-    micros += cost_component(input, cost.input_micros_per_m);
-    micros += cost_component(
-        usage.output_tokens.unwrap_or_default(),
-        cost.output_micros_per_m,
-    );
-    micros += cost_component(cache_read, cost.cache_read_micros_per_m);
-    micros += cost_component(
-        usage.cache_write_tokens.unwrap_or_default(),
-        cost.cache_write_micros_per_m,
-    );
-    Some(micros.min(u64::MAX as u128) as u64)
+    let mut incomplete = usage.input_tokens != Some(input);
+    let mut has_priced_tokens = false;
+    for (tokens, rate) in components {
+        incomplete |= tokens.is_none() || (tokens != Some(0) && rate.is_none());
+        let tokens = tokens.unwrap_or_default();
+        has_priced_tokens |= tokens > 0 && rate.is_some();
+        micros += cost_component(tokens, rate);
+    }
+    Some(CatalogEstimate {
+        micros: micros.min(u64::MAX as u128) as u64,
+        incomplete,
+        has_priced_tokens,
+    })
 }
 
 /// Dollars for `tokens` at a per-million rate; a missing rate is free.

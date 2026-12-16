@@ -80,6 +80,7 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/session/surface_action`: acting on a [surface](#surfaces)
   - `rho/sync/compare`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
   - `rho/sync/export`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
+  - `rho/usage/history/read`: reading recorded [usage history](#usage-history) across this home
 
 A role bounds the capabilities a hello may declare: an `agent` may not declare `answer`, and a hello that does gets `InvalidParams` and is not accepted. So an approval or a plan approval waits for a person, whichever agent drives the session. The one exception is a question, which the session that started the asking one may answer ([below](#a-session-answering-another-s-question)), and so may an agent outside any session, such as a host of `rho mcp serve` ([below](#an-agent-answering-a-question)). A role is declared, not proven. The socket is private to its user and any of that user's processes may declare any role, so this keeps a client to its part; it does not confine a process that can open the socket itself.
 
@@ -1151,6 +1152,46 @@ Use a single connection, one step at a time, after saving [inference](#cliproxya
 3. Only on explicit confirmation, `rho/limits/cliproxyapi/enable {validation}` consumes that successful test and installs the tested address and key. `{cleanup_pending: true}` means monitoring **is on** but credential cleanup is outstanding. Check the daemon's credential store. Refresh the [limits snapshot](#provider-limits) without probing quota.
 
 Drop stale responses on navigation or connection change. Clear the key after testing. On cancel, discard the draft with an empty get or disconnect. `InvalidParams` means check the input. On `ConfigConflict`, start over from inspection; don't replay secrets. If enable delivery or storage is uncertain, inspect before retrying. These calls never change inference.
+
+### Usage history
+
+`rho/usage/history/read` takes only `period`: `hours24`, `days7`, `days30` or `days90`.
+An older daemon returns `MethodNotFound`. A read failure is not an empty history.
+The Rust request is `client.request::<rho_protocol::methods::UsageHistoryRead>(&UsageHistoryReadParams::new(UsagePeriod::Days7)).await`.
+
+The source serves its own [usage ledger](/usage-ledger) to a directly connected
+`frontend` with `answer` allowed to start and prompt sessions. That includes the
+account's socket (also over SSH) and authenticated paired devices, not agents or
+linked machines in either direction. There is no forwarding or separate grant.
+The usual [bridge revocation](/bridge) interval applies: already dispatched
+replies may drain. Drop results on disconnect. The aggregates include activity
+in other projects and deleted sessions. Even without identifiers, repeated reads
+and small buckets can reveal activity patterns.
+
+- `edges_ms` gives the UTC intervals as Unix milliseconds, start inclusive, end
+  exclusive. The end is the daemon's clock rounded down to the hour. `hours24`
+  gives 24 completed hours. Daily periods start at midnight and include the date
+  of the last completed hour, so the last day may be partial. At midnight it is
+  yesterday. Validate with `UsagePeriod::edges_ms`. Combine only identical grids,
+  once per confirmed home.
+- `providers` has one series per active public provider group, with custom or
+  unrecognized routes grouped as `other`. Empty means no recorded requests.
+  Each series has one `buckets` entry per interval, oldest first, including
+  zeroes. Sum these entries for additive totals.
+- `sessions` at the top level and in each series counts `distinct` known
+  workspace/session pairs over the **whole period**, plus `missing_requests`
+  without a complete identity. Do not sum distinct counts across providers:
+  a session can use more than one.
+- Each bucket counts `requests`. `total`, `input` (uncached), `output`,
+  `cache_read` and `cache_write` each give known `tokens` and `missing_requests`.
+  The total uses the stored count, otherwise the sum of available components,
+  and is missing if none are known. Splits can be incomplete. Do not add cache
+  tokens to the total.
+- `cost` splits requests into `reported_requests`, `estimated_requests`,
+  `local_requests` and `unpriced_requests`. Add `reported_usd_micros` and
+  `estimated_usd_micros` for known API-equivalent cost, not a bill. Local is
+  known zero. `incomplete_estimates` and `borrowed_estimates` are overlapping
+  subsets of estimates. Show coverage: a missing measure is not zero.
 
 ### Provider limits
 
