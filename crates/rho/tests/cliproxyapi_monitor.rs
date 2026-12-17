@@ -104,7 +104,9 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
     tui.inject_key(&Key::Esc)?;
     tui.wait_for_text_gone("Usage limits", STEP)?;
     std::fs::write(&home.config_path, &original)?;
-    proxy.lock().unwrap().files = vec![credential("private-new")];
+    let mut replacement = credential("private-new");
+    replacement["quota_provider"] = json!("private-provider");
+    proxy.lock().unwrap().files = vec![replacement];
     tui.submit_text("/usage")?;
     tui.wait_for_text("64% left", STEP)?;
     assert!(!tui.screen().contents().contains("Claude 2"));
