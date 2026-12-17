@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.24.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.23.0...rho-protocol-v1.24.0) (2026-12-17)
+
+
+### Features
+
+* **daemon:** let direct frontends read aggregate usage history ([#2571](https://github.com/matthewyjiang/rho/issues/2571)) ([e21e482](https://github.com/matthewyjiang/rho/commit/e21e482513f34a9f41cb1a817f23b299d7dc8050))
+
 ## [1.23.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.22.0...rho-protocol-v1.23.0) (2026-12-14)
 
 
