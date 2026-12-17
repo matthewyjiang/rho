@@ -52,7 +52,7 @@ The two built-in reads use the v8 `requests/api-call` route with fixed usage URL
 
 The daemon keeps the last usable reading in memory, including partial results. Reopening Limits can show that reading and its original time without contacting the proxy. A failed refresh can leave the cached reading in place. A new reading replaces it entirely, even when the proxy confirms there are no accounts. Restarting the daemon, replacing the monitor or forgetting it starts fresh.
 
-The local `/limits` view counts skipped entries by reason. Rho shows recognized provider and window names locally and uses numbers when it cannot identify them. It never guesses a window from its reset time.
+The local `/limits` view counts skipped entries by reason. Rho shows recognized provider and window names locally and uses numbers when it cannot identify them or the names would exceed the window size limit. It never guesses a window from its reset time.
 
 For a certificate error, check the hostname, validity, complete server chain and issuing CA trust on the daemon machine. For connection failures, check the address, port, service and network from that machine. If setup succeeds but the first refresh fails, check the daemon's access to its credential store, the final management address, and certificate trust on the daemon machine. For access denials, check the dedicated management key and the server's access rules. Paired devices still see anonymous results without these local diagnostics.
 

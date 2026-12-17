@@ -12,6 +12,8 @@ pub(super) struct Reading {
     pub skipped: Skipped,
     pub accounts: Vec<Account>,
     pub problem: Option<Problem>,
+    // A completed batch can trigger backoff beyond the retained windows.
+    pub throttled: bool,
     at: i64,
 }
 
@@ -80,6 +82,7 @@ impl Reading {
             skipped: Skipped::default(),
             accounts: Vec::new(),
             problem: None,
+            throttled: false,
         }
     }
 
@@ -87,7 +90,6 @@ impl Reading {
     // supersedes the previous accounts. Diagnostics alone do not.
     pub fn failure(&self) -> Option<LimitsFailure> {
         let mut failed = self.problem.is_some() || self.skipped != Skipped::default();
-        let mut throttled = matches!(self.problem, Some(Problem::Throttled(_)));
         for account in &self.accounts {
             match &account.report {
                 Ok(report) => {
@@ -100,11 +102,10 @@ impl Reading {
                     }
                     failed |= report.partial;
                 }
-                Err(Problem::Throttled(_)) => throttled = true,
                 Err(_) => failed = true,
             }
         }
-        if throttled {
+        if self.throttled || matches!(self.problem, Some(Problem::Throttled(_))) {
             Some(LimitsFailure::RateLimited)
         } else {
             failed.then_some(LimitsFailure::Unavailable)
@@ -152,6 +153,7 @@ impl Reading {
             }
         }
         let mut problem = self.problem.as_ref();
+        let notices = sample.windows.len();
         let mut bytes = 0;
         for account in &self.accounts {
             let start = sample.windows.len();
@@ -161,7 +163,12 @@ impl Reading {
                     .expect("serializable windows")
                     .len();
                 if bytes > WINDOW_BYTES {
-                    sample.windows.truncate(start);
+                    // Collection already bounded the anonymous windows. Keep
+                    // all meters even when expanded local names won't fit.
+                    sample.windows.truncate(notices);
+                    for account in &self.accounts {
+                        account.append(&mut sample, Audience::Device);
+                    }
                     if matches!(
                         problem,
                         Some(Problem::Size {

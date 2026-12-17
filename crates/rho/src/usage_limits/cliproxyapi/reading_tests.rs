@@ -75,3 +75,33 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
     assert_eq!(device[7].note.as_deref(), Some("unavailable"));
     assert_eq!(device[8].note.as_deref(), Some("no windows reported"));
 }
+
+// Covers: expanded local names must not turn the only retained meter into a size notice.
+// Owner: monitor projection after the anonymous-window budget check.
+#[test]
+fn local_labels_yield_to_the_measurement() {
+    let buckets = "{},".repeat(16_999);
+    let body = format!(
+        r#"{{"groups":[{{"displayName":"Vibe Code allowance","buckets":[{buckets}{{"remainingFraction":0}}]}}]}}"#
+    );
+    let mut reading = Reading::new();
+    reading.accounts.push(Account {
+        number: 1,
+        provider: Some("Mistral"),
+        report: report(1, body.as_bytes()),
+    });
+    assert!(body.len() < super::super::QUOTA_BYTES);
+    assert!(reading.accounts[0]
+        .bytes()
+        .is_ok_and(|n| n <= super::WINDOW_BYTES));
+    let mut row = LimitsSection::new(LimitsSectionId::new("test".into()), "test".into());
+    reading.publish(
+        &mut row,
+        Audience::Local,
+        rho_protocol::LimitsOrigin::Cached,
+    );
+    let sample = row.sample.unwrap();
+    assert!(sample.partial);
+    assert_eq!(sample.windows[16_999].remaining_percent, Some(0.0));
+    assert!(sample.windows[17_000].note.is_some());
+}

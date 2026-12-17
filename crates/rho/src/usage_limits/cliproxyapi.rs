@@ -316,6 +316,7 @@ impl Monitor {
                 })
                 .max();
             if let Some(wait) = retry {
+                sample.throttled = true;
                 *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((active, Instant::now(), wait));
             }
