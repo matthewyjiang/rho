@@ -1208,6 +1208,8 @@ The reply's `sections` are in display order. Each has an opaque `id`, a `label`,
 
 A sample has `origin` (`live`, `cached` or `observed`), `at_unix` in seconds, `partial` and `windows`. Windows have a `label` and optional `remaining_percent` (0–100), `resets_at_unix`, `observed_at_unix` and `note`. Missing percentages are unknown; zero means exhausted. A complete sample with no windows is different from no sample. A failed read (`unavailable` or `rate_limited`) can still include a previous reading at its original time. A throttled read says nothing about quota left. Treat unfamiliar states as unknown, not live.
 
+For CLIProxyAPI, a snapshot can return the last usable reading for this monitor as `cached`, including partial results. The daemon keeps one reading in memory and checks access on each request. A failed refresh can return `failure` alongside the unchanged cached sample. Never combine account numbers across readings: every refresh uses a new inventory.
+
 ### Setting up a machine
 
 A machine needs setup while the agent `model` setting has no value ([above](#settings)). A setup screen reads the agent settings with `rho/config/get`, which subscribes it to their changes, reads `rho/provider/list`, signs in, picks a model from `rho/model/list`, and ends with `rho/config/set` on `model`; the `rho/config/changed` that follows ends setup on every client that read the agent settings.

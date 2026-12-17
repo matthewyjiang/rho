@@ -31,7 +31,7 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
     });
     let project = |audience| {
         let mut row = LimitsSection::new(LimitsSectionId::new("test".into()), "test".into());
-        reading.clone().publish(&mut row, audience);
+        reading.publish(&mut row, audience, rho_protocol::LimitsOrigin::Live);
         let sample = row.sample.unwrap();
         assert!(sample.partial);
         assert!(!serde_json::to_string(&sample).unwrap().contains("private"));

@@ -5,6 +5,7 @@ mod binding;
 mod builtin;
 mod reading;
 mod reports;
+mod retention;
 mod setup;
 
 use std::{
@@ -26,6 +27,7 @@ pub(crate) use binding::{forget, Snapshot};
 use binding::{Activation, Connection};
 use reading::{Account, Reading};
 use reports::{notice, Report, Skipped, Target};
+use retention::{Refresh, Retained};
 pub(crate) use setup::{stale, Setup, Validated};
 
 const LABEL: &str = "CLIProxyAPI (daemon)";
@@ -46,7 +48,8 @@ pub(super) enum Audience {
 
 #[derive(Default)]
 pub(crate) struct Monitor {
-    slot: Slot<Result<Reading, Problem>>,
+    slot: Slot<Refresh>,
+    last: Retained,
     throttle: Backoff,
     worker: Arc<tokio::sync::Mutex<()>>,
     marker: Arc<tokio::sync::Mutex<()>>,
@@ -147,6 +150,7 @@ impl Monitor {
         let mut row = LimitsSection::new(id, LABEL.into());
         row.refreshable = true;
         let Some(requested) = refresh else {
+            self.last.publish(active, audience, &mut row);
             return Ok(Some(row));
         };
         if requested != row.id {
@@ -156,7 +160,12 @@ impl Monitor {
         // belongs to the monitor, even if the initiating device loses access.
         let result = self
             .slot
-            .refresh(active.binding(), self.refresh(active, deadline))
+            .refresh(active.binding(), async {
+                // Commit inside the shared pass. Waiters may finish their
+                // authorization checks after a newer pass has already run.
+                let result = self.refresh(active, deadline).await;
+                self.last.complete(active, result)
+            })
             .await;
         match self.activation(audience, deadline).await {
             Ok(current) if current != Some(active) => Ok(None),
@@ -165,11 +174,9 @@ impl Monitor {
                 problem.note(audience),
             )),
             Ok(_) => {
-                match result {
-                    Ok(Ok(reading)) => reading.publish(&mut row, audience),
-                    Ok(Err(problem)) => reading::failure(&mut row, audience, problem),
-                    Err(_) => row.failure = Some(LimitsFailure::Unavailable),
-                }
+                result
+                    .unwrap_or(Refresh::Busy)
+                    .publish(&self.last, active, audience, &mut row);
                 Ok(Some(row))
             }
             Err(Problem::TimedOut) => {
@@ -236,13 +243,15 @@ impl Monitor {
     ) -> Result<Option<Activation>, Problem> {
         timeout_at(deadline, async {
             let permit = self.marker.clone().lock_owned().await;
-            tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                Activation::current(audience)
-            })
-            .await
-            .map_err(|_| Problem::Unavailable)?
-            .map_err(|_| Problem::Unavailable)
+            let (_permit, current) =
+                tokio::task::spawn_blocking(move || (permit, Activation::current(audience)))
+                    .await
+                    .map_err(|_| Problem::Unavailable)?;
+            if audience == Audience::Local {
+                self.last
+                    .invalidate_unless(current.as_ref().ok().copied().flatten());
+            }
+            current.map_err(|_| Problem::Unavailable)
         })
         .await
         .map_err(|_| Problem::TimedOut)?
