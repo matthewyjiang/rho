@@ -90,6 +90,11 @@ fn local_labels_yield_to_the_measurement() {
         provider: Some("Mistral"),
         report: report(1, body.as_bytes()),
     });
+    reading.accounts.push(Account {
+        number: 2,
+        provider: None,
+        report: Err(Problem::Plugin),
+    });
     assert!(body.len() < super::super::QUOTA_BYTES);
     assert!(reading.accounts[0]
         .bytes()
@@ -103,5 +108,9 @@ fn local_labels_yield_to_the_measurement() {
     let sample = row.sample.unwrap();
     assert!(sample.partial);
     assert_eq!(sample.windows[16_999].remaining_percent, Some(0.0));
-    assert!(sample.windows[17_000].note.is_some());
+    assert_eq!(
+        sample.windows[17_000].note,
+        Some(Problem::Plugin.note(Audience::Local))
+    );
+    assert!(sample.windows[17_001].note.is_some());
 }

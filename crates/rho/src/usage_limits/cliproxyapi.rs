@@ -306,6 +306,12 @@ impl Monitor {
                 timeout_at(deadline, fetch)
                     .await
                     .unwrap_or(Err(Problem::TimedOut))
+                    .inspect_err(|problem| {
+                        // A passive reader need not wait for slower siblings.
+                        if matches!(problem, Problem::Denied) {
+                            self.last.invalidate_unless(None);
+                        }
+                    })
             });
             let reports = join_all(requests).await;
             let retry = reports

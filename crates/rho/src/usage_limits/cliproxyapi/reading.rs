@@ -128,6 +128,30 @@ impl Reading {
         }
     }
 
+    fn compact(&self, sample: &mut LimitsSample, notices: usize) {
+        // Shorten meter names first. Only shorten diagnostics too if they
+        // still exceed the budget; collection already bounded that form.
+        for diagnostics in [Audience::Local, Audience::Device] {
+            sample.windows.truncate(notices);
+            for account in &self.accounts {
+                let audience = if account.report.is_err() {
+                    diagnostics
+                } else {
+                    Audience::Device
+                };
+                account.append(sample, audience);
+            }
+            if diagnostics == Audience::Device
+                || serde_json::to_vec(&sample.windows[notices..])
+                    .expect("serializable windows")
+                    .len()
+                    <= WINDOW_BYTES
+            {
+                break;
+            }
+        }
+    }
+
     pub fn publish(&self, row: &mut LimitsSection, audience: Audience, origin: LimitsOrigin) {
         let mut sample = LimitsSample::new(origin, self.at, Vec::new());
         if self.skipped != Skipped::default() {
@@ -163,12 +187,7 @@ impl Reading {
                     .expect("serializable windows")
                     .len();
                 if bytes > WINDOW_BYTES {
-                    // Collection already bounded the anonymous windows. Keep
-                    // all meters even when expanded local names won't fit.
-                    sample.windows.truncate(notices);
-                    for account in &self.accounts {
-                        account.append(&mut sample, Audience::Device);
-                    }
+                    self.compact(&mut sample, notices);
                     if matches!(
                         problem,
                         Some(Problem::Size {
