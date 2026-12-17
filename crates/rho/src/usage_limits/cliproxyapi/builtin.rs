@@ -125,9 +125,15 @@ struct Reply {
     body: String,
 }
 
+fn number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+        .filter(|v| v.is_finite())
+}
+
 fn remaining(used: &Value) -> Option<f64> {
-    used.as_f64()
-        .or_else(|| used.as_str()?.trim().parse().ok())
+    number(used)
         .filter(|p| (0.0..=100.0).contains(p))
         .map(|p| 100.0 - p)
 }
@@ -244,37 +250,29 @@ struct CodexWindow {
 }
 
 fn positive_integer(value: &Value) -> Option<i64> {
-    if let Some(n) = value
-        .as_i64()
-        .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
-    {
-        return (n > 0).then_some(n);
-    }
-    let n = value
-        .as_f64()
-        .or_else(|| value.as_str()?.trim().parse().ok())?;
+    let n = number(value)?;
     (n > 0.0 && n < i64::MAX as f64 && n.fract() == 0.0).then_some(n as i64)
 }
 
 impl CodexWindow {
     fn reset(&self, now: i64) -> Option<i64> {
-        let epoch =
-            positive_integer(&self.reset_at).map(
-                |v| {
-                    if v >= 100_000_000_000 {
-                        v / 1000
-                    } else {
-                        v
-                    }
-                },
-            );
-        let valid = |t: &i64| chrono::DateTime::from_timestamp(*t, 0).is_some();
+        let valid = |seconds: f64| {
+            let unix = seconds.floor() as i64;
+            chrono::DateTime::from_timestamp(unix, 0).map(|t| t.timestamp())
+        };
+        let epoch = number(&self.reset_at).filter(|v| *v > 0.0).map(|v| {
+            if v >= 100_000_000_000.0 {
+                v / 1000.0
+            } else {
+                v
+            }
+        });
         epoch
-            .filter(valid)
+            .and_then(valid)
             .or_else(|| timestamp(&self.reset_at))
             .or_else(|| {
-                now.checked_add(positive_integer(&self.reset_after)?)
-                    .filter(valid)
+                let offset = number(&self.reset_after).filter(|v| *v > 0.0)?;
+                valid(now as f64 + offset)
             })
     }
 }
