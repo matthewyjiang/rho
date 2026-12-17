@@ -118,7 +118,7 @@ fn one_weekly_fable_meter() {
 fn codex_duration_not_position() {
     let bytes = reply(json!({"rate_limit":{"allowed":false,
         "primary_window":{"limit_window_seconds":"604800","used_percent":"100","reset_at":"1798761600000"},
-        "secondary_window":{"limit_window_seconds":18000,"used_percent":101,"reset_at":1798761600}}}));
+        "secondary_window":{"limit_window_seconds":18000.0,"used_percent":101,"reset_at":1798761600.0}}}));
     let Ok(report) = (Builtin::Codex { account: None }).report(1, &bytes, 1798761540) else {
         panic!("expected usage")
     };
@@ -137,7 +137,7 @@ fn codex_duration_not_position() {
 
     let bytes = reply(json!({"rate_limit":{
         "primary_window":[100,18000,1798761600,null],
-        "secondary_window":{"limit_window_seconds":18000,"used_percent":25,"reset_after_seconds":"60"}}}));
+        "secondary_window":{"limit_window_seconds":18000,"used_percent":25,"reset_at":i64::MAX,"reset_after_seconds":"60.0"}}}));
     let Ok(report) = (Builtin::Codex { account: None }).report(1, &bytes, 1798761540) else {
         panic!("expected partial usage")
     };

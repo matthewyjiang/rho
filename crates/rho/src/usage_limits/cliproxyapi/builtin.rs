@@ -244,10 +244,16 @@ struct CodexWindow {
 }
 
 fn positive_integer(value: &Value) -> Option<i64> {
-    value
+    if let Some(n) = value
         .as_i64()
-        .or_else(|| value.as_str()?.trim().parse().ok())
-        .filter(|v| *v > 0)
+        .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
+    {
+        return (n > 0).then_some(n);
+    }
+    let n = value
+        .as_f64()
+        .or_else(|| value.as_str()?.trim().parse().ok())?;
+    (n > 0.0 && n < i64::MAX as f64 && n.fract() == 0.0).then_some(n as i64)
 }
 
 impl CodexWindow {
@@ -262,10 +268,14 @@ impl CodexWindow {
                     }
                 },
             );
+        let valid = |t: &i64| chrono::DateTime::from_timestamp(*t, 0).is_some();
         epoch
+            .filter(valid)
             .or_else(|| timestamp(&self.reset_at))
-            .or_else(|| now.checked_add(positive_integer(&self.reset_after)?))
-            .filter(|t| chrono::DateTime::from_timestamp(*t, 0).is_some())
+            .or_else(|| {
+                now.checked_add(positive_integer(&self.reset_after)?)
+                    .filter(valid)
+            })
     }
 }
 
