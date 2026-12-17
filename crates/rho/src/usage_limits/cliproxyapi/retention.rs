@@ -67,6 +67,8 @@ impl Refresh {
                 row.failure = Some(failure);
                 if row.sample.is_none() {
                     reading.publish(row, audience, LimitsOrigin::Live);
+                } else {
+                    reading.warn_budget();
                 }
             }
             Self::Failed(problem) => reading::failure(row, audience, problem),

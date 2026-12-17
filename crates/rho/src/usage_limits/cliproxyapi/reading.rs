@@ -111,6 +111,19 @@ impl Reading {
         }
     }
 
+    // The wire has no place for a new diagnostic beside an unchanged sample.
+    pub fn warn_budget(&self) {
+        let errors = self.accounts.iter().filter_map(|a| a.report.as_ref().err());
+        if let Some(problem) = self
+            .problem
+            .iter()
+            .chain(errors)
+            .find(|p| matches!(p, Problem::Size { .. } | Problem::TimedOut))
+        {
+            tracing::warn!("CLIProxyAPI monitor: {}", problem.note(Audience::Local));
+        }
+    }
+
     pub fn publish(&self, row: &mut LimitsSection, audience: Audience, origin: LimitsOrigin) {
         let mut sample = LimitsSample::new(origin, self.at, Vec::new());
         if self.skipped != Skipped::default() {

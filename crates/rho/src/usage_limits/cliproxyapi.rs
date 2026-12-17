@@ -319,11 +319,12 @@ impl Monitor {
                 *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((active, Instant::now(), wait));
             }
+            // A size cutoff must not mask a completed denial later in this batch.
+            if reports.iter().any(|r| matches!(r, Err(Problem::Denied))) {
+                return Err(Problem::Denied);
+            }
             let mut expired = false;
             for (target, result) in batch.iter().zip(reports) {
-                if matches!(result, Err(Problem::Denied)) {
-                    return Err(Problem::Denied);
-                }
                 expired |= matches!(result, Err(Problem::TimedOut));
                 let account = Account {
                     number: target.number,
