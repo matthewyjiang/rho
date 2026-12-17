@@ -7,7 +7,7 @@ use serde::{
 };
 use serde_json::Value;
 
-use super::{binding::safe_segment, Problem};
+use super::{binding::safe_segment, builtin::Builtin, Problem};
 
 #[derive(Deserialize)]
 struct Inventory {
@@ -28,16 +28,40 @@ enum Eligibility {
     Disabled,
     Invalid,
     Unsupported,
+    Supported(Route),
+}
+
+pub(super) enum Route {
+    Builtin(Builtin),
     Plugin {
         id: String,
         provider: Option<&'static str>,
     },
 }
 
+impl Route {
+    pub fn provider(&self) -> Option<&'static str> {
+        match self {
+            Self::Builtin(Builtin::Claude) => Some("Claude"),
+            Self::Builtin(Builtin::Codex { .. }) => Some("Codex"),
+            Self::Plugin { provider, .. } => *provider,
+        }
+    }
+
+    fn retained(&self) -> usize {
+        match self {
+            Self::Builtin(Builtin::Claude) => 0,
+            Self::Builtin(Builtin::Codex { account }) => account.as_ref().map_or(0, String::len),
+            Self::Plugin { id, .. } => id.len(),
+        }
+    }
+}
+
 // Retain only scalar eligibility fields. Even one unrelated metadata array
 // can hold millions of items inside the wire budget.
 enum Projection {
     Row,
+    Claims,
     Scalar,
 }
 
@@ -56,19 +80,21 @@ impl<'de> Visitor<'de> for Projection {
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Value, M::Error> {
         let mut row = serde_json::Map::new();
         while let Some(key) = map.next_key::<String>()? {
-            if matches!(self, Self::Row)
-                && matches!(
-                    key.as_str(),
-                    "auth_index"
-                        | "quota_provider"
-                        | "quota_plugin_id"
-                        | "supports_quota"
-                        | "disabled"
-                        | "status"
-                        | "requires_sign_in"
+            let field = match (&self, key.as_str()) {
+                (
+                    Self::Row,
+                    "auth_index" | "quota_provider" | "quota_plugin_id" | "supports_quota"
+                    | "disabled" | "status" | "requires_sign_in" | "provider" | "type"
+                    | "account_type",
                 )
-            {
-                let value = map.next_value_seed(Self::Scalar)?;
+                | (Self::Row | Self::Claims, "chatgpt_account_id" | "chatgptAccountId") => {
+                    Some(Self::Scalar)
+                }
+                (Self::Row, "id_token") => Some(Self::Claims),
+                _ => None,
+            };
+            if let Some(field) = field {
+                let value = map.next_value_seed(field)?;
                 if row.insert(key, value).is_some() {
                     return Err(serde::de::Error::custom("ambiguous credential"));
                 }
@@ -83,7 +109,11 @@ impl<'de> Visitor<'de> for Projection {
         Ok(Value::Null)
     }
     fn visit_str<E>(self, text: &str) -> Result<Value, E> {
-        Ok(Value::from(text))
+        Ok(if matches!(self, Self::Scalar) {
+            Value::from(text)
+        } else {
+            Value::Null
+        })
     }
     fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
         Ok(Value::Bool(value))
@@ -102,11 +132,61 @@ impl<'de> Visitor<'de> for Projection {
     }
 }
 
+fn builtin(row: &Value) -> Eligibility {
+    let Some(provider) = row
+        .get("provider")
+        .or_else(|| row.get("type"))
+        .and_then(Value::as_str)
+    else {
+        return Eligibility::Unsupported;
+    };
+    if !provider.eq_ignore_ascii_case("claude") && !provider.eq_ignore_ascii_case("codex") {
+        return Eligibility::Unsupported;
+    }
+    if ["type", "quota_provider"]
+        .iter()
+        .filter_map(|k| row.get(k))
+        .any(|v| !v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(provider)))
+        || row.get("account_type").is_some_and(|v| v != "oauth")
+        || row.get("supports_quota").is_some_and(|v| v != false)
+        || row.get("quota_plugin_id").is_some()
+        || !row["auth_index"].as_str().is_some_and(safe_segment)
+    {
+        return Eligibility::Invalid;
+    }
+    if provider.eq_ignore_ascii_case("claude") {
+        return Eligibility::Supported(Route::Builtin(Builtin::Claude));
+    }
+    // v8 returns decoded claims, not a JWT. The proxy expands $TOKEN$ in
+    // every header value, so only accept a single unambiguous opaque ID.
+    if row.get("id_token").is_some_and(|v| !v.is_object()) {
+        return Eligibility::Invalid;
+    }
+    let mut account = None;
+    for source in [row, &row["id_token"]] {
+        for key in ["chatgpt_account_id", "chatgptAccountId"] {
+            if let Some(value) = source.get(key) {
+                let Some(id) = value.as_str().filter(|s| safe_segment(s)) else {
+                    return Eligibility::Invalid;
+                };
+                if account.replace(id).is_some_and(|old| old != id) {
+                    return Eligibility::Invalid;
+                }
+            }
+        }
+    }
+    Eligibility::Supported(Route::Builtin(Builtin::Codex {
+        account: account.map(str::to_owned),
+    }))
+}
+
 impl From<Value> for Entry {
     fn from(entry: Value) -> Self {
         let index = entry["auth_index"].as_str().map(str::to_owned);
         let eligibility = if entry["disabled"] == true
-            || entry["status"] == "disabled"
+            || entry["status"]
+                .as_str()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("disabled"))
             || entry["requires_sign_in"] == true
         {
             Eligibility::Disabled
@@ -122,7 +202,7 @@ impl From<Value> for Entry {
                 .as_str()
                 .filter(|plugin| safe_segment(plugin))
             {
-                Some(plugin) => Eligibility::Plugin {
+                Some(plugin) => Eligibility::Supported(Route::Plugin {
                     id: plugin.into(),
                     provider: match entry["quota_provider"].as_str() {
                         Some("claude") => Some("Claude"),
@@ -130,11 +210,11 @@ impl From<Value> for Entry {
                         Some("mistral") => Some("Mistral"),
                         _ => None,
                     },
-                },
+                }),
                 None => Eligibility::Unsupported,
             }
         } else {
-            Eligibility::Unsupported
+            builtin(&entry)
         };
         Self { index, eligibility }
     }
@@ -142,9 +222,8 @@ impl From<Value> for Entry {
 
 pub(super) struct Target {
     pub index: String,
-    pub plugin: String,
+    pub route: Route,
     pub number: usize,
-    pub provider: Option<&'static str>,
 }
 
 pub(super) struct Accounts {
@@ -169,8 +248,7 @@ struct Files {
 
 struct Candidate {
     position: usize,
-    plugin: String,
-    provider: Option<&'static str>,
+    route: Route,
 }
 
 fn read_files<'de, D: Deserializer<'de>>(de: D) -> Result<Files, D::Error> {
@@ -203,19 +281,18 @@ impl Files {
                 usize::from(!matches!(entry.eligibility, Eligibility::Disabled));
             return;
         };
-        // Even disabled rows can shadow the first match in the plugin handler.
+        // Even disabled rows can shadow the first match in the proxy.
         let candidate = match entry.eligibility {
             Eligibility::Disabled => None,
-            Eligibility::Plugin { id, provider }
+            Eligibility::Supported(route)
                 if index.trim() == index && !index.chars().any(char::is_control) =>
             {
                 Some(Candidate {
                     position: self.rows,
-                    plugin: id,
-                    provider,
+                    route,
                 })
             }
-            Eligibility::Plugin { .. } | Eligibility::Invalid => {
+            Eligibility::Supported(_) | Eligibility::Invalid => {
                 self.skipped.invalid += 1;
                 None
             }
@@ -231,7 +308,7 @@ impl Files {
         } else {
             self.retained += size_of::<(String, Option<Candidate>)>()
                 + index.len()
-                + candidate.as_ref().map_or(0, |c| c.plugin.len());
+                + candidate.as_ref().map_or(0, |c| c.route.retained());
             self.by_index.insert(index.trim().to_owned(), candidate);
         }
     }
@@ -257,9 +334,8 @@ pub(super) fn accounts(bytes: &[u8]) -> Result<Accounts, Problem> {
             let candidate = candidate?;
             Some(Target {
                 index,
-                plugin: candidate.plugin,
+                route: candidate.route,
                 number: candidate.position,
-                provider: candidate.provider,
             })
         })
         .collect();
@@ -289,6 +365,32 @@ pub(super) struct Report {
 pub(super) struct Meter {
     pub window: LimitsWindow,
     pub kind: Option<&'static str>,
+}
+
+impl Report {
+    pub fn push(
+        &mut self,
+        number: usize,
+        kind: Option<&'static str>,
+        remaining: Option<f64>,
+        reset: Option<i64>,
+    ) {
+        let n = self.windows.len() + 1;
+        let mut window = LimitsWindow::new(format!("Account {number} / Window {n}"));
+        window.remaining_percent = remaining;
+        window.resets_at_unix = reset;
+        if remaining.is_none() {
+            window.note = Some("unknown".into());
+            self.partial = true;
+        }
+        self.windows.push(Meter { window, kind });
+    }
+}
+
+pub(super) fn timestamp(value: &Value) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(value.as_str()?)
+        .ok()
+        .map(|dt| dt.timestamp())
 }
 
 fn kind(group: &Value, bucket: &Value) -> Option<&'static str> {
@@ -330,28 +432,14 @@ pub(super) fn report(number: usize, bytes: &[u8]) -> Result<Report, Problem> {
                 continue;
             };
             for bucket in buckets {
-                let n = sample.windows.len() + 1;
-                let mut meter = LimitsWindow::new(format!("Account {number} / Window {n}"));
-                meter.remaining_percent = bucket
+                let remaining = bucket
                     .get("remainingFraction")
                     .and_then(Value::as_f64)
                     .filter(|f| (0.0..=1.0).contains(f))
                     .map(|f| f * 100.0);
-                if meter.remaining_percent.is_none() {
-                    meter.note = Some("unknown".into());
-                    sample.partial = true;
-                }
-                if let Some(reset) = bucket.get("resetTime") {
-                    meter.resets_at_unix = reset
-                        .as_str()
-                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                        .map(|dt| dt.timestamp());
-                    sample.partial |= meter.resets_at_unix.is_none();
-                }
-                sample.windows.push(Meter {
-                    window: meter,
-                    kind: kind(group, bucket),
-                });
+                let reset = bucket.get("resetTime").and_then(timestamp);
+                sample.partial |= bucket.get("resetTime").is_some() && reset.is_none();
+                sample.push(number, kind(group, bucket), remaining, reset);
             }
         }
     } else if !object.is_empty()

@@ -54,7 +54,7 @@ impl Wizard {
                     Theme::text(),
                 );
                 line(
-                    "Trust the v8 server and plugins. Use a separate administrative key.",
+                    "Trust the v8 server and its plugins to check usage, including Claude and Codex.",
                     Theme::text(),
                 );
                 line(association(*state), Theme::dim());
@@ -91,7 +91,7 @@ impl Wizard {
             }
             Step::Key(_, preview, editor) => {
                 line(
-                    "Dedicated management key (not the inference key)",
+                    "Dedicated management key (administrative, not the inference key)",
                     Theme::accent(),
                 );
                 line(&preview.destination, Theme::text());
@@ -119,9 +119,9 @@ impl Wizard {
             } => {
                 line(
                     if *skipped == 0 {
-                        "Plugin coverage"
+                        "Quota coverage"
                     } else {
-                        "Partial plugin coverage"
+                        "Partial quota coverage"
                     },
                     Theme::accent(),
                 );
@@ -191,8 +191,7 @@ pub(super) fn failure(reason: MonitorFailure) -> String {
             "Key denied. Check management access and enter the dedicated management key again."
         }
         MonitorFailure::Unsupported => {
-            "No compatible plugin found. Check the management URL and v8 quota plugin \
-             on an eligible account."
+            "No eligible accounts. Check the management URL and v8 quota support."
         }
         MonitorFailure::Redirect => "Redirect refused. Enter the final management URL.",
         MonitorFailure::RateLimited => "Rate limited. Try again later.",

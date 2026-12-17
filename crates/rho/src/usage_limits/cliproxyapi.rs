@@ -2,6 +2,7 @@
 //! only for one refresh: a proxy can reuse a file's index for another login.
 
 mod binding;
+mod builtin;
 mod reading;
 mod reports;
 mod setup;
@@ -12,7 +13,7 @@ use std::{
 };
 
 use futures_util::future::join_all;
-use reqwest::{header::RETRY_AFTER, Response, StatusCode};
+use reqwest::{header::RETRY_AFTER, StatusCode};
 use rho_protocol::{
     ErrorCode, LimitsFailure, LimitsOrigin, LimitsSample, LimitsSection, LimitsSectionId, RpcError,
     MAX_LINE_BYTES,
@@ -29,7 +30,7 @@ pub(crate) use setup::{stale, Setup, Validated};
 
 const LABEL: &str = "CLIProxyAPI (daemon)";
 // One CP4 deadline for the whole pass, not one per account. Batches bound
-// both simultaneous plugin calls and work started before a throttle arrives.
+// both simultaneous quota calls and work started before a throttle arrives.
 const DEADLINE: Duration = Duration::from_secs(30);
 const LANES: usize = 4;
 // Use agy's report budget per account. Leave headroom below the RPC line
@@ -77,7 +78,7 @@ enum Problem {
 impl Problem {
     fn note(&self, audience: Audience) -> String {
         match self {
-            Self::Unsupported => "v8 plugin quota unsupported".into(),
+            Self::Unsupported => "v8 quota unsupported".into(),
             Self::Incomplete => "incomplete account list".into(),
             Self::Throttled(_) => "rate limited".into(),
             Self::TimedOut => format!("refresh exceeded {} s", DEADLINE.as_secs()),
@@ -317,7 +318,7 @@ impl Monitor {
                 expired |= matches!(result, Err(Problem::TimedOut));
                 let account = Account {
                     number: target.number,
-                    provider: target.provider,
+                    provider: target.route.provider(),
                     report: result,
                 };
                 bytes += account.bytes()?;
@@ -358,11 +359,16 @@ async fn quota(
     connection: &Connection,
     target: &Target,
 ) -> Result<Report, Problem> {
+    let id = match &target.route {
+        reports::Route::Plugin { id, .. } => id,
+        reports::Route::Builtin(route) => {
+            return route
+                .quota(client, connection, &target.index, target.number)
+                .await
+        }
+    };
     let request = client
-        .post(format!(
-            "{}/plugins/{}/quota",
-            connection.root, target.plugin
-        ))
+        .post(format!("{}/plugins/{id}/quota", connection.root))
         .json(&serde_json::json!({ "auth_index": target.index }));
     let body = receive(request, connection, "quota", QUOTA_BYTES)
         .await
@@ -388,7 +394,12 @@ async fn receive(
         StatusCode::OK => {}
         StatusCode::TOO_MANY_REQUESTS => {
             return Err(Problem::Throttled(
-                retry_after(&response).unwrap_or(DEADLINE),
+                response
+                    .headers()
+                    .get(RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(retry_after)
+                    .unwrap_or(DEADLINE),
             ))
         }
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Problem::Denied),
@@ -411,8 +422,7 @@ async fn receive(
     Ok(body)
 }
 
-fn retry_after(response: &Response) -> Option<Duration> {
-    let text = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+fn retry_after(text: &str) -> Option<Duration> {
     if let Ok(seconds) = text.parse() {
         return Some(Duration::from_secs(seconds));
     }

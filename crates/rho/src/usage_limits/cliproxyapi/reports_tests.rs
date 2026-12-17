@@ -34,14 +34,10 @@ fn discover_only_unambiguous_plugin_accounts() {
         ),
         (1, 2, 1)
     );
-    assert_eq!(
-        accounts
-            .targets
-            .iter()
-            .map(|t| (&*t.index, &*t.plugin))
-            .collect::<Vec<_>>(),
-        [("f", "quota.v8")]
-    );
+    assert_eq!(accounts.targets.len(), 1);
+    let target = &accounts.targets[0];
+    assert_eq!(target.index, "f");
+    assert!(matches!(&target.route,super::Route::Plugin {id,..} if id=="quota.v8"));
 }
 
 // Covers: a bad meter cannot erase its siblings or become an exhausted limit.
@@ -84,4 +80,47 @@ fn keep_unknown_separate_from_zero_and_summary() {
         panic!("expected empty report")
     };
     assert!(!summary.partial && summary.windows.is_empty());
+}
+
+// Covers: select exactly one trusted route; never send an ambiguous header or guessed plugin.
+// Owner: v8 inventory projection, also used by setup.
+#[test]
+fn builtin_routes_require_consistent_selectors() {
+    use super::{Builtin, Route};
+    let inventory=br#"{"files":[
+        {"auth_index":"a","disabled":false,"type":"claude"},
+        {"auth_index":"b","disabled":false,"provider":"codex","id_token":{"chatgpt_account_id":"acct-2"}},
+        {"auth_index":"c","disabled":false,"provider":"claude","supports_quota":true,"quota_plugin_id":"custom"},
+        {"auth_index":"d","disabled":false,"provider":"codex","id_token":{"chatgpt_account_id":"$TOKEN$"}},
+        {"auth_index":"e","disabled":false,"provider":"codex","chatgpt_account_id":"one","id_token":{"chatgpt_account_id":"two"}},
+        {"auth_index":"f","disabled":false,"type":"codex","provider":"claude"},
+        {"auth_index":"g","disabled":false,"provider":"claude","account_type":"api_key"},
+        {"auth_index":"h","disabled":false,"provider":"claude"},
+        {"auth_index":"h","disabled":true},
+        {"auth_index":"i","disabled":false,"provider":"codex","id_token":"not a claim object"},
+        {"auth_index":"j","disabled":false,"provider":"codex","requires_sign_in":true},
+        {"auth_index":"k","disabled":false,"provider":"codex","quota_plugin_id":"../bad"}
+    ]}"#;
+    let Ok(accounts) = accounts(inventory) else {
+        panic!("expected inventory")
+    };
+    let routes = accounts
+        .targets
+        .iter()
+        .map(|t| {
+            (
+                &*t.index,
+                match &t.route {
+                    Route::Builtin(Builtin::Claude) => "claude",
+                    Route::Builtin(Builtin::Codex { account }) => account.as_deref().unwrap(),
+                    Route::Plugin { id, .. } => id,
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(routes, [("a", "claude"), ("b", "acct-2"), ("c", "custom")]);
+    assert_eq!(
+        (accounts.skipped.invalid, accounts.skipped.ambiguous),
+        (6, 1)
+    );
 }

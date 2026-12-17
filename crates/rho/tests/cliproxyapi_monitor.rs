@@ -87,11 +87,13 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
     let mut labeled = credential("private-zero");
     labeled["quota_provider"] = json!("mistral");
     let mut failed = credential("private-error");
-    failed["quota_provider"] = json!("private-provider");
+    failed["provider"] = json!("claude");
+    failed["quota_provider"] = json!("claude");
     proxy.lock().unwrap().files = vec![labeled, failed];
     tui.submit_text("/limits")?;
     for text in [
         "Mistral 1",
+        "Claude 2",
         "0% left",
         "partial",
         "unknown",
@@ -105,7 +107,7 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
     proxy.lock().unwrap().files = vec![credential("private-new")];
     tui.submit_text("/usage")?;
     tui.wait_for_text("64% left", STEP)?;
-    assert!(!tui.screen().contents().contains("Account 2"));
+    assert!(!tui.screen().contents().contains("Claude 2"));
     assert!(!String::from_utf8_lossy(tui.raw_output()).contains("private-"));
     let mut calls = std::mem::take(&mut proxy.lock().unwrap().calls);
     calls[1..3].sort();
@@ -235,7 +237,10 @@ async fn confirm_only_the_tested_monitor() -> anyhow::Result<()> {
             reason: MonitorFailure::Unsupported
         }
     ));
-    proxy.lock().unwrap().files = vec![credential("private-one"), json!({"disabled":false})];
+    proxy.lock().unwrap().files = vec![
+        json!({"auth_index":"private-one", "disabled":false, "provider":"claude"}),
+        json!({"disabled":false}),
+    ];
     let ready = async || -> anyhow::Result<_> {
         let MonitorValidateResponse::Ready {
             validation,

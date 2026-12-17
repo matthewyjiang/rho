@@ -107,7 +107,7 @@ pub enum DaemonCommand {
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum ProxyMonitorCommand {
-    /// Trust a v8 management service and its quota plugins for all present and future eligible accounts.
+    /// Trust a v8 service to check quota for all present and future eligible accounts.
     Setup,
     /// Stop monitoring and delete the management key, without changing inference.
     Forget,

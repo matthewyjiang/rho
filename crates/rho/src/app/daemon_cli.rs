@@ -60,7 +60,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             );
             match command {
                 ProxyMonitorCommand::Setup => {
-                    eprintln!("This daemon's /limits will query all current and future eligible accounts.\nOnly continue if you trust the v8 management service and its quota plugins.\nIf a CLIProxyAPI inference profile is configured, use its management service: paired frontends that can use its models can read and refresh this quota. Without a profile, monitoring stays local.\nThis monitor stays on that service even if you change inference providers.");
+                    eprintln!("This daemon's /limits will query all current and future eligible accounts.\nTrust the v8 service and its plugins. It can contact Claude and Codex for usage.\nIf a CLIProxyAPI inference profile is configured, use its management service: paired frontends that can use its models can read and refresh this quota. Without a profile, monitoring stays local.\nThis monitor stays on that service even if you change inference providers.");
                     use super::secret_input::read_for;
                     let snapshot = cliproxyapi::Snapshot::inspect().await?;
                     anyhow::ensure!(snapshot.state() == rho_protocol::MonitorState::Off, "monitoring is already configured; use rho daemon cliproxyapi forget before replacing it");
@@ -83,7 +83,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
                         .await?
                         .map_err(|failure| anyhow::anyhow!("{}", monitor_failure(failure)))?;
                     eprintln!(
-                        "Quota plugins: {} eligible, {} skipped",
+                        "Quota monitoring: {} eligible, {} skipped",
                         ready.eligible, ready.skipped
                     );
                     anyhow::ensure!(
@@ -123,7 +123,7 @@ fn monitor_failure(failure: rho_protocol::MonitorFailure) -> String {
             "connection failed; check the address, port and network from the daemon machine"
         }
         Denied => "access denied; check the management key and access rules",
-        Unsupported => "no eligible quota plugins; check the management URL and v8 plugin support",
+        Unsupported => "no eligible accounts; check the management URL and v8 quota support",
         Redirect => "redirect refused; use the final management address",
         RateLimited => "rate limited; retry later",
         Incomplete => "incomplete account list; check the management service",
