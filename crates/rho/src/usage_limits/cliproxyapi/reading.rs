@@ -112,15 +112,18 @@ impl Reading {
     }
 
     // The wire has no place for a new diagnostic beside an unchanged sample.
-    pub fn warn_budget(&self) {
+    pub fn warn_budgets(&self) {
         let errors = self.accounts.iter().filter_map(|a| a.report.as_ref().err());
-        if let Some(problem) = self
-            .problem
-            .iter()
-            .chain(errors)
-            .find(|p| matches!(p, Problem::Size { .. } | Problem::TimedOut))
-        {
-            tracing::warn!("CLIProxyAPI monitor: {}", problem.note(Audience::Local));
+        let mut seen = std::collections::HashSet::new();
+        for problem in self.problem.iter().chain(errors) {
+            let budget = match problem {
+                Problem::Size { budget, .. } => *budget,
+                Problem::TimedOut => "refresh",
+                _ => continue,
+            };
+            if seen.insert(budget) {
+                tracing::warn!("CLIProxyAPI monitor: {}", problem.note(Audience::Local));
+            }
         }
     }
 

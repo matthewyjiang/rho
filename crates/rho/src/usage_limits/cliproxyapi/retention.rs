@@ -28,6 +28,7 @@ impl Retained {
             Ok(reading) => {
                 let reading = Arc::new(reading);
                 if let Some(failure) = reading.failure() {
+                    reading.warn_budgets();
                     return Refresh::Diagnostics(reading, failure);
                 }
                 *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((active, reading.clone()));
@@ -64,11 +65,10 @@ impl Refresh {
         match self {
             Self::Live(reading) => reading.publish(row, audience, LimitsOrigin::Live),
             Self::Diagnostics(reading, failure) => {
-                row.failure = Some(failure);
                 if row.sample.is_none() {
                     reading.publish(row, audience, LimitsOrigin::Live);
                 } else {
-                    reading.warn_budget();
+                    row.failure = Some(failure);
                 }
             }
             Self::Failed(problem) => reading::failure(row, audience, problem),
