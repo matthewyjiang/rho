@@ -1,5 +1,5 @@
 //! The CLI and the daemon both require a successful, read-only discovery
-//! before allowing a credential write. No plugin is invoked during setup.
+//! before allowing a credential write. No quota is read during setup.
 
 use rho_protocol::{ErrorCode, MonitorEnableResponse, MonitorFailure, RpcError};
 use tokio::time::timeout;

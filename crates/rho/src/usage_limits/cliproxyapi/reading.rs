@@ -96,7 +96,7 @@ impl Reading {
                 ));
             } else {
                 for (count, reason) in [
-                    (self.skipped.unsupported, "no usable quota plugin"),
+                    (self.skipped.unsupported, "no supported quota route"),
                     (self.skipped.ambiguous, "ambiguous index"),
                     (self.skipped.invalid, "invalid index or eligibility"),
                 ] {
