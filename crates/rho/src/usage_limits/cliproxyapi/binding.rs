@@ -126,7 +126,7 @@ impl Activation {
     }
 
     pub(super) fn binding(self) -> Binding {
-        let digest = Sha256::digest(format!("monitor:{}:{}", self.backend.as_str(), self.nonce));
+        let digest = Sha256::digest(format!("monitor:{}", self.marker()));
         Binding::Credentials(digest.into())
     }
 

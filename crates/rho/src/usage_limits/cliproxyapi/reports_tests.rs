@@ -5,6 +5,8 @@ use pretty_assertions::assert_eq;
 // Owner: v8 discovery, not UI filtering.
 #[test]
 fn discover_only_unambiguous_plugin_accounts() {
+    assert!(accounts(br#"{"files":[],"error":"unavailable"}"#).is_err());
+    assert!(accounts(br#"[[],null,null,null]"#).is_err());
     let inventory = br#"{"files":[
         {"auth_index":"a","disabled":false,"supports_quota":true,"quota_plugin_id":"ok"},
         {"auth_index":"a","disabled":true},

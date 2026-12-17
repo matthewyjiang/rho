@@ -5,6 +5,7 @@ mod binding;
 mod builtin;
 mod reading;
 mod reports;
+mod retention;
 mod setup;
 
 use std::{
@@ -26,6 +27,7 @@ pub(crate) use binding::{forget, Snapshot};
 use binding::{Activation, Connection};
 use reading::{Account, Reading};
 use reports::{notice, Report, Skipped, Target};
+use retention::{Refresh, Retained};
 pub(crate) use setup::{stale, Setup, Validated};
 
 const LABEL: &str = "CLIProxyAPI (daemon)";
@@ -46,13 +48,21 @@ pub(super) enum Audience {
 
 #[derive(Default)]
 pub(crate) struct Monitor {
-    slot: Slot<Result<Reading, Problem>>,
+    slot: Slot<Refresh>,
+    last: Retained,
     throttle: Backoff,
     worker: Arc<tokio::sync::Mutex<()>>,
     marker: Arc<tokio::sync::Mutex<()>>,
 }
 
 type Backoff = Mutex<Option<(Activation, Instant, Duration)>>;
+
+// These batch-wide outcomes must survive cancellation of the remaining lanes.
+#[derive(Default)]
+struct PassStatus {
+    denied: bool,
+    retry: Option<Duration>,
+}
 
 #[derive(Clone)]
 enum Problem {
@@ -147,6 +157,7 @@ impl Monitor {
         let mut row = LimitsSection::new(id, LABEL.into());
         row.refreshable = true;
         let Some(requested) = refresh else {
+            self.last.publish(active, audience, &mut row);
             return Ok(Some(row));
         };
         if requested != row.id {
@@ -156,7 +167,12 @@ impl Monitor {
         // belongs to the monitor, even if the initiating device loses access.
         let result = self
             .slot
-            .refresh(active.binding(), self.refresh(active, deadline))
+            .refresh(active.binding(), async {
+                // Commit inside the shared pass. Waiters may finish their
+                // authorization checks after a newer pass has already run.
+                let result = self.refresh(active, deadline).await;
+                self.last.complete(active, result)
+            })
             .await;
         match self.activation(audience, deadline).await {
             Ok(current) if current != Some(active) => Ok(None),
@@ -165,11 +181,9 @@ impl Monitor {
                 problem.note(audience),
             )),
             Ok(_) => {
-                match result {
-                    Ok(Ok(reading)) => reading.publish(&mut row, audience),
-                    Ok(Err(problem)) => reading::failure(&mut row, audience, problem),
-                    Err(_) => row.failure = Some(LimitsFailure::Unavailable),
-                }
+                result
+                    .unwrap_or(Refresh::Busy)
+                    .publish(&self.last, active, audience, &mut row);
                 Ok(Some(row))
             }
             Err(Problem::TimedOut) => {
@@ -199,11 +213,21 @@ impl Monitor {
             return Err(Problem::Throttled(DEADLINE));
         }
         let mut sample = Reading::new();
-        let pass = self.collect(active, &mut sample, deadline);
-        if let Err(problem) = timeout_at(deadline, pass)
+        let status = Mutex::new(PassStatus::default());
+        let pass = self.collect(active, &mut sample, &status, deadline);
+        let result = timeout_at(deadline, pass)
             .await
-            .unwrap_or(Err(Problem::TimedOut))
-        {
+            .unwrap_or(Err(Problem::TimedOut));
+        let status = status.into_inner().unwrap_or_else(|e| e.into_inner());
+        if let Some(wait) = status.retry {
+            sample.throttled = true;
+            *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((active, Instant::now(), wait));
+        }
+        if status.denied {
+            return Err(Problem::Denied);
+        }
+        if let Err(problem) = result {
             if let Problem::Throttled(wait) = problem {
                 *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((active, Instant::now(), wait));
@@ -236,13 +260,15 @@ impl Monitor {
     ) -> Result<Option<Activation>, Problem> {
         timeout_at(deadline, async {
             let permit = self.marker.clone().lock_owned().await;
-            tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                Activation::current(audience)
-            })
-            .await
-            .map_err(|_| Problem::Unavailable)?
-            .map_err(|_| Problem::Unavailable)
+            let (_permit, current) =
+                tokio::task::spawn_blocking(move || (permit, Activation::current(audience)))
+                    .await
+                    .map_err(|_| Problem::Unavailable)?;
+            if audience == Audience::Local {
+                self.last
+                    .invalidate_unless(current.as_ref().ok().copied().flatten());
+            }
+            current.map_err(|_| Problem::Unavailable)
         })
         .await
         .map_err(|_| Problem::TimedOut)?
@@ -271,6 +297,7 @@ impl Monitor {
         &self,
         active: Activation,
         sample: &mut Reading,
+        status: &Mutex<PassStatus>,
         deadline: Instant,
     ) -> Result<(), Problem> {
         let connection = self
@@ -297,24 +324,27 @@ impl Monitor {
                 timeout_at(deadline, fetch)
                     .await
                     .unwrap_or(Err(Problem::TimedOut))
+                    .inspect_err(|problem| {
+                        let mut status = status.lock().unwrap_or_else(|e| e.into_inner());
+                        match problem {
+                            Problem::Denied => {
+                                self.last.invalidate_unless(None);
+                                status.denied = true;
+                            }
+                            Problem::Throttled(wait) => {
+                                status.retry = status.retry.max(Some(*wait))
+                            }
+                            _ => {}
+                        }
+                    })
             });
             let reports = join_all(requests).await;
-            let retry = reports
-                .iter()
-                .filter_map(|report| match report {
-                    Err(Problem::Throttled(wait)) => Some(*wait),
-                    _ => None,
-                })
-                .max();
-            if let Some(wait) = retry {
-                *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some((active, Instant::now(), wait));
+            let status = status.lock().unwrap_or_else(|e| e.into_inner());
+            if status.denied {
+                return Err(Problem::Denied);
             }
             let mut expired = false;
             for (target, result) in batch.iter().zip(reports) {
-                if matches!(result, Err(Problem::Denied)) {
-                    return Err(Problem::Denied);
-                }
                 expired |= matches!(result, Err(Problem::TimedOut));
                 let account = Account {
                     number: target.number,
@@ -331,7 +361,7 @@ impl Monitor {
                 }
                 sample.accounts.push(account);
             }
-            if retry.is_some() {
+            if status.retry.is_some() {
                 break;
             }
             if expired {

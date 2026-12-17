@@ -15,6 +15,7 @@ struct Inventory {
     files: Files,
     has_more: Option<bool>,
     total: Option<usize>,
+    error: Option<IgnoredAny>,
 }
 
 // Reduce one credential at a time. A malformed entry cannot erase other
@@ -315,7 +316,13 @@ impl Files {
 }
 
 pub(super) fn accounts(bytes: &[u8]) -> Result<Accounts, Problem> {
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(Problem::Unsupported);
+    }
     let inventory: Inventory = serde_json::from_slice(bytes).map_err(|_| Problem::Unsupported)?;
+    if inventory.error.is_some() {
+        return Err(Problem::Unavailable);
+    }
     let files = inventory.files;
     if files.retained > super::MAX_LINE_BYTES {
         return Err(Problem::Size {

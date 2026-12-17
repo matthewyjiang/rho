@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use monitor::{credential, plan, serve, setup, Proxy, KEY, PREFIX, STEP};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::LimitsRead, Client, ClientHello, ClientInfo, ErrorCode, LimitsFailure,
+    methods::LimitsRead, Client, ClientHello, ClientInfo, ErrorCode, LimitsFailure, LimitsOrigin,
     LimitsReadParams, LimitsScope,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
@@ -123,11 +123,42 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
             "private-new"
         ]
     );
-    assert_eq!(local.request::<LimitsRead>(&snapshot).await?, cold);
+    let revisit = connect(&home, ClientHello::frontend).await?;
+    let cached = revisit.request::<LimitsRead>(&snapshot).await?;
+    let sample = cached.sections[0].sample.as_ref().unwrap();
+    assert_eq!(sample.origin, LimitsOrigin::Cached);
+    assert!(sample.partial);
+    assert_eq!(sample.windows.len(), 2);
+    assert_eq!(sample.windows[0].remaining_percent, Some(64.0));
+    proxy.lock().unwrap().files = vec![credential("private-error")];
+    let mut failed = cached.clone();
+    failed.sections[0].failure = Some(LimitsFailure::Unavailable);
+    assert_eq!(local.request::<LimitsRead>(&refresh).await?, failed);
+    assert_eq!(revisit.request::<LimitsRead>(&snapshot).await?, cached);
+    proxy.lock().unwrap().files.clear();
+    let mut empty = local.request::<LimitsRead>(&refresh).await?;
+    let sample = empty.sections[0].sample.as_mut().unwrap();
+    assert!(sample.windows.is_empty() && !sample.partial);
+    sample.origin = LimitsOrigin::Cached;
+    assert_eq!(revisit.request::<LimitsRead>(&snapshot).await?, empty);
+    assert_eq!(
+        std::mem::take(&mut proxy.lock().unwrap().calls),
+        ["list", "private-error", "list"]
+    );
     proxy.lock().unwrap().files = vec![
         json!({"supports_quota":true,"quota_probe":{}}),
         credential("private-redirect"),
     ];
+    let forget = || {
+        home.command(env!("CARGO_BIN_EXE_rho"))
+            .args(["daemon", "cliproxyapi", "forget"])
+            .output()
+    };
+    assert!(forget()?.status.success());
+    setup(&home, &root, Key::Enter)?;
+    let replaced = local.request::<LimitsRead>(&snapshot).await?;
+    assert!(replaced.sections[0].sample.is_none());
+    let refresh = LimitsReadParams::refresh(LimitsScope::Stored, replaced.sections[0].id.clone());
     let unsupported = local.request::<LimitsRead>(&refresh).await?;
     let sample = unsupported.sections[0].sample.as_ref().unwrap();
     assert!(
@@ -140,7 +171,7 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
     );
     assert_eq!(
         std::mem::take(&mut proxy.lock().unwrap().calls),
-        ["list", "private-redirect"]
+        ["list", "list", "private-redirect"]
     );
     proxy.lock().unwrap().files = vec![credential("private-big"), credential("private-limit")];
     let result = local.request::<LimitsRead>(&refresh).await?;
@@ -153,11 +184,6 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
         Some(LimitsFailure::RateLimited)
     );
     assert_eq!(proxy.lock().unwrap().calls.len(), 3);
-    let forget = || {
-        home.command(env!("CARGO_BIN_EXE_rho"))
-            .args(["daemon", "cliproxyapi", "forget"])
-            .output()
-    };
     assert!(forget()?.status.success());
     assert!(local
         .request::<LimitsRead>(&snapshot)

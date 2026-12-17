@@ -8,15 +8,15 @@ use super::{
 
 // Shared work contains only anonymous meters and closed diagnostic categories.
 // Each caller projects its own result after the second activation check.
-#[derive(Clone)]
 pub(super) struct Reading {
     pub skipped: Skipped,
     pub accounts: Vec<Account>,
     pub problem: Option<Problem>,
+    // A completed batch can trigger backoff beyond the retained windows.
+    pub throttled: bool,
     at: i64,
 }
 
-#[derive(Clone)]
 pub(super) struct Account {
     pub number: usize,
     pub provider: Option<&'static str>,
@@ -51,18 +51,18 @@ impl Account {
         windows.map(|v| v.len()).map_err(|_| Problem::Unavailable)
     }
 
-    fn append(self, sample: &mut LimitsSample, audience: Audience) {
+    fn append(&self, sample: &mut LimitsSample, audience: Audience) {
         if let Some(notice) = self.account_notice(audience) {
             sample.partial |= self.report.is_err();
             sample.windows.push(notice);
             return;
         }
         let account = self.label(audience);
-        let Ok(report) = self.report else { return };
+        let Ok(report) = &self.report else { return };
         sample.partial |= report.partial;
         let mut seen = std::collections::HashSet::new();
-        for (index, meter) in report.windows.into_iter().enumerate() {
-            let mut window = meter.window;
+        for (index, meter) in report.windows.iter().enumerate() {
+            let mut window = meter.window.clone();
             if audience == Audience::Local {
                 window.label = match meter.kind {
                     Some(kind) if seen.insert(kind) => format!("{account} / {kind}"),
@@ -82,11 +82,78 @@ impl Reading {
             skipped: Skipped::default(),
             accounts: Vec::new(),
             problem: None,
+            throttled: false,
         }
     }
 
-    pub fn publish(self, row: &mut LimitsSection, audience: Audience) {
-        let mut sample = LimitsSample::new(LimitsOrigin::Live, self.at, Vec::new());
+    // A complete empty inventory (or successful reports with no windows)
+    // supersedes the previous accounts. Diagnostics alone do not.
+    pub fn failure(&self) -> Option<LimitsFailure> {
+        let mut failed = self.problem.is_some() || self.skipped != Skipped::default();
+        for account in &self.accounts {
+            match &account.report {
+                Ok(report) => {
+                    if report
+                        .windows
+                        .iter()
+                        .any(|m| m.window.remaining_percent.is_some())
+                    {
+                        return None;
+                    }
+                    failed |= report.partial;
+                }
+                Err(_) => failed = true,
+            }
+        }
+        if self.throttled || matches!(self.problem, Some(Problem::Throttled(_))) {
+            Some(LimitsFailure::RateLimited)
+        } else {
+            failed.then_some(LimitsFailure::Unavailable)
+        }
+    }
+
+    // The wire has no place for a new diagnostic beside an unchanged sample.
+    pub fn warn_budgets(&self) {
+        let errors = self.accounts.iter().filter_map(|a| a.report.as_ref().err());
+        let mut seen = std::collections::HashSet::new();
+        for problem in self.problem.iter().chain(errors) {
+            let budget = match problem {
+                Problem::Size { budget, .. } => *budget,
+                Problem::TimedOut => "refresh",
+                _ => continue,
+            };
+            if seen.insert(budget) {
+                tracing::warn!("CLIProxyAPI monitor: {}", problem.note(Audience::Local));
+            }
+        }
+    }
+
+    fn compact(&self, sample: &mut LimitsSample, notices: usize) {
+        // Shorten meter names first. Only shorten diagnostics too if they
+        // still exceed the budget; collection already bounded that form.
+        for diagnostics in [Audience::Local, Audience::Device] {
+            sample.windows.truncate(notices);
+            for account in &self.accounts {
+                let audience = if account.report.is_err() {
+                    diagnostics
+                } else {
+                    Audience::Device
+                };
+                account.append(sample, audience);
+            }
+            if diagnostics == Audience::Device
+                || serde_json::to_vec(&sample.windows[notices..])
+                    .expect("serializable windows")
+                    .len()
+                    <= WINDOW_BYTES
+            {
+                break;
+            }
+        }
+    }
+
+    pub fn publish(&self, row: &mut LimitsSection, audience: Audience, origin: LimitsOrigin) {
+        let mut sample = LimitsSample::new(origin, self.at, Vec::new());
         if self.skipped != Skipped::default() {
             sample.partial = true;
             if audience == Audience::Device {
@@ -109,9 +176,10 @@ impl Reading {
                 }
             }
         }
-        let mut problem = self.problem;
+        let mut problem = self.problem.as_ref();
+        let notices = sample.windows.len();
         let mut bytes = 0;
-        for account in self.accounts {
+        for account in &self.accounts {
             let start = sample.windows.len();
             account.append(&mut sample, audience);
             if audience == Audience::Local {
@@ -119,7 +187,7 @@ impl Reading {
                     .expect("serializable windows")
                     .len();
                 if bytes > WINDOW_BYTES {
-                    sample.windows.truncate(start);
+                    self.compact(&mut sample, notices);
                     if matches!(
                         problem,
                         Some(Problem::Size {
@@ -151,12 +219,12 @@ impl Reading {
 pub(super) fn failure(row: &mut LimitsSection, audience: Audience, problem: Problem) {
     if matches!(problem, Problem::Throttled(_)) {
         row.failure = Some(LimitsFailure::RateLimited);
-    } else if audience == Audience::Device {
+    } else if audience == Audience::Device || row.sample.is_some() {
         row.failure = Some(LimitsFailure::Unavailable);
     } else {
         let mut reading = Reading::new();
         reading.problem = Some(problem);
-        reading.publish(row, audience);
+        reading.publish(row, audience, LimitsOrigin::Live);
     }
 }
 
