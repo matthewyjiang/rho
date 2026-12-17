@@ -558,7 +558,11 @@ async fn machines_that_dial_each_other_keep_one_link() {
     let mut mac = Machine::listening("mac").await;
     mac.ssh_to(&lab);
     mac.said(&["link", "lab.example"]).await;
+    // A peer's dial through a live bridge can start a replacement daemon
+    // while `daemon stop` is still waiting for the lock to clear.
+    tokio::join!(lab.stop_bridge(), mac.stop_bridge());
     tokio::join!(lab.stop_daemon(), mac.stop_daemon());
+    tokio::join!(lab.start_bridge(), mac.start_bridge());
     tokio::join!(lab.start_daemon(), mac.start_daemon());
 
     lab.sandbox
