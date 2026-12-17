@@ -57,6 +57,13 @@ pub(crate) struct Monitor {
 
 type Backoff = Mutex<Option<(Activation, Instant, Duration)>>;
 
+// These batch-wide outcomes must survive cancellation of the remaining lanes.
+#[derive(Default)]
+struct PassStatus {
+    denied: bool,
+    retry: Option<Duration>,
+}
+
 #[derive(Clone)]
 enum Problem {
     Unsupported,
@@ -206,11 +213,21 @@ impl Monitor {
             return Err(Problem::Throttled(DEADLINE));
         }
         let mut sample = Reading::new();
-        let pass = self.collect(active, &mut sample, deadline);
-        if let Err(problem) = timeout_at(deadline, pass)
+        let status = Mutex::new(PassStatus::default());
+        let pass = self.collect(active, &mut sample, &status, deadline);
+        let result = timeout_at(deadline, pass)
             .await
-            .unwrap_or(Err(Problem::TimedOut))
-        {
+            .unwrap_or(Err(Problem::TimedOut));
+        let status = status.into_inner().unwrap_or_else(|e| e.into_inner());
+        if let Some(wait) = status.retry {
+            sample.throttled = true;
+            *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((active, Instant::now(), wait));
+        }
+        if status.denied {
+            return Err(Problem::Denied);
+        }
+        if let Err(problem) = result {
             if let Problem::Throttled(wait) = problem {
                 *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((active, Instant::now(), wait));
@@ -280,6 +297,7 @@ impl Monitor {
         &self,
         active: Activation,
         sample: &mut Reading,
+        status: &Mutex<PassStatus>,
         deadline: Instant,
     ) -> Result<(), Problem> {
         let connection = self
@@ -307,27 +325,22 @@ impl Monitor {
                     .await
                     .unwrap_or(Err(Problem::TimedOut))
                     .inspect_err(|problem| {
-                        // A passive reader need not wait for slower siblings.
-                        if matches!(problem, Problem::Denied) {
-                            self.last.invalidate_unless(None);
+                        let mut status = status.lock().unwrap_or_else(|e| e.into_inner());
+                        match problem {
+                            Problem::Denied => {
+                                self.last.invalidate_unless(None);
+                                status.denied = true;
+                            }
+                            Problem::Throttled(wait) => {
+                                status.retry = status.retry.max(Some(*wait))
+                            }
+                            _ => {}
                         }
                     })
             });
             let reports = join_all(requests).await;
-            let retry = reports
-                .iter()
-                .filter_map(|report| match report {
-                    Err(Problem::Throttled(wait)) => Some(*wait),
-                    _ => None,
-                })
-                .max();
-            if let Some(wait) = retry {
-                sample.throttled = true;
-                *self.throttle.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some((active, Instant::now(), wait));
-            }
-            // A size cutoff must not mask a completed denial later in this batch.
-            if reports.iter().any(|r| matches!(r, Err(Problem::Denied))) {
+            let status = status.lock().unwrap_or_else(|e| e.into_inner());
+            if status.denied {
                 return Err(Problem::Denied);
             }
             let mut expired = false;
@@ -348,7 +361,7 @@ impl Monitor {
                 }
                 sample.accounts.push(account);
             }
-            if retry.is_some() {
+            if status.retry.is_some() {
                 break;
             }
             if expired {
