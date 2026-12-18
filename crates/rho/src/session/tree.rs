@@ -440,12 +440,22 @@ impl SessionTree {
 
     pub(super) fn load_with_entry_visitor(
         path: &Path,
-        mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
+        visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let file = fs::File::open(path)?;
-        let mut reader = BufReader::new(file);
+        Self::read(
+            BufReader::new(file),
+            session_id_from_path(path).as_deref(),
+            visit,
+        )
+    }
+
+    pub(super) fn read(
+        mut reader: impl BufRead,
+        expected_session_id: Option<&str>,
+        mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
         let mut tree = Self::default();
-        let expected_session_id = session_id_from_path(path);
         let mut line = String::new();
 
         loop {
@@ -463,11 +473,18 @@ impl SessionTree {
                 Err(error) => return Err(error.into()),
             };
             visit(&entry)?;
-            tree.apply_entry(entry, expected_session_id.as_deref())?;
+            tree.apply_entry(entry, expected_session_id)?;
         }
         tree.ensure_active_state()?;
         tree.validate_active_leaf()?;
         Ok(tree)
+    }
+
+    pub(super) fn export_times(&self) -> (u64, u64) {
+        (
+            self.created_at.unwrap_or_default(),
+            self.updated_at.unwrap_or_default(),
+        )
     }
 
     pub(crate) fn active_leaf_id(&self) -> Option<&NodeId> {

@@ -21,6 +21,16 @@ const INDEX_FILE_NAME: &str = "index.sqlite3";
 static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Connection>>>>> =
     OnceLock::new();
 
+/// A download may use an existing index but must never create or migrate one.
+pub(super) fn cached_index(session_root: &Path) -> Option<Arc<Mutex<Connection>>> {
+    INDEX_CONNECTIONS
+        .get()?
+        .lock()
+        .ok()?
+        .get(&session_root.join(INDEX_FILE_NAME))
+        .cloned()
+}
+
 /// Fsyncs the index WAL so every commit this process can read is durable.
 ///
 /// Index writes use synchronous=NORMAL, which may lose the newest commits on

@@ -59,6 +59,7 @@ enum Action {
     Open,
     Create,
     MoveOrRemove,
+    ReadTranscript,
 }
 
 impl Dir {
@@ -120,6 +121,13 @@ impl Dir {
 
     pub(crate) fn reader(&self, name: &str) -> io::Result<File> {
         self.child(name, Kind::File, Action::Open)
+            .map(|(file, _)| file)
+    }
+
+    // Session files inherit their directory ACL, unlike uploads. Keep the
+    // same relative open, reparse, spelling and single-link checks.
+    pub(crate) fn transcript(&self, name: &str) -> io::Result<File> {
+        self.child(name, Kind::File, Action::ReadTranscript)
             .map(|(file, _)| file)
     }
 
@@ -337,7 +345,7 @@ fn acquire(
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if kind != Kind::Home {
+    if kind != Kind::Home && action != Action::ReadTranscript {
         verify_upload(&file)?;
     }
     if parent.is_some() && action != Action::Create {

@@ -1,0 +1,159 @@
+//! An export reads only an already indexed transcript. Ordinary session
+//! resolution may create directories, reconcile the index or match a prefix.
+
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{self, Read, Write},
+    path::Path,
+};
+
+use rho_protocol::{
+    ErrorCode, RpcError, SessionWorkspaceDigest, TranscriptBudget, TranscriptFailure,
+};
+
+use super::{
+    display_rows::StoredDisplayRow,
+    index,
+    layout::{session_dir_in_root, session_root_in, SESSION_TRANSCRIPT_FILE_NAME},
+    persistence::SessionEntry,
+    tree::SessionTree,
+    Session, SessionExport,
+};
+use crate::daemon::UploadDir;
+
+// At 64 MiB of prose the tree loader and renderer added 199 MiB peak
+// RSS. Two concurrent downloads keep this path below half a GiB in that case.
+const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+// Short entries can cost much more than their text. Charge at least 1 KiB
+// of the source budget per node, display row or change of leaf.
+const ENTRIES: u64 = SOURCE_BYTES / 1024;
+
+impl Session {
+    pub(crate) fn saved_transcript(
+        home: &Path,
+        id: &str,
+        workspace: SessionWorkspaceDigest,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<SessionExport, RpcError> {
+        let root = session_root_in(home);
+        let (path, cwd, title) = index::transcript_binding(&root, id).map_err(|_| missing())?;
+        if cwd.to_str().map(SessionWorkspaceDigest::of) != Some(workspace) {
+            return Err(missing());
+        }
+        let directory = session_dir_in_root(&root, &cwd);
+        let mut file = open_exact(&directory, &path, id).ok_or_else(missing)?;
+        let before = file.metadata().map_err(|_| missing())?;
+        check(TranscriptBudget::SourceBytes, before.len(), SOURCE_BYTES)?;
+        let mut bytes = vec![0; before.len() as usize];
+        file.read_exact(&mut bytes)
+            .map_err(|_| TranscriptFailure::Unavailable)?;
+        let after = file.metadata().map_err(|_| missing())?;
+        if !bytes.ends_with(b"\n")
+            || before.len() != after.len()
+            || before.modified().ok() != after.modified().ok()
+        {
+            return Err(TranscriptFailure::Unavailable.into());
+        }
+        drop(file);
+        let mut entries = 0;
+        let mut expanded = before.len();
+        let tree = SessionTree::read(bytes.as_slice(), Some(id), |entry| {
+            if cancelled() {
+                return Err(RpcError::from(TranscriptFailure::Interrupted).into());
+            }
+            match entry {
+                SessionEntry::Session { cwd: stored, .. } => {
+                    if stored.as_os_str() != cwd.as_os_str() {
+                        return Err(missing().into());
+                    }
+                }
+                SessionEntry::Node { node } => {
+                    entries += 1 + node.display_messages.len() as u64;
+                    check(TranscriptBudget::Entries, entries, ENTRIES)?;
+                    // A display row can repeat a model message by index. Bill
+                    // repetitions before the loader resolves or clones them.
+                    let mut seen = HashSet::new();
+                    for row in &node.display_messages {
+                        if let StoredDisplayRow::Model(i) = row {
+                            if !seen.insert(*i) {
+                                let message = node
+                                    .transition
+                                    .model_messages()
+                                    .get(*i)
+                                    .ok_or_else(missing)?;
+                                let mut count = Count(0);
+                                serde_json::to_writer(&mut count, message)?;
+                                expanded += count.0;
+                                check(TranscriptBudget::SourceBytes, expanded, SOURCE_BYTES)?;
+                            }
+                        }
+                    }
+                }
+                SessionEntry::SetLeaf { .. } => {
+                    entries += 1;
+                    check(TranscriptBudget::Entries, entries, ENTRIES)?;
+                }
+            }
+            Ok(())
+        })
+        .map_err(|error| {
+            error
+                .downcast::<RpcError>()
+                .unwrap_or_else(|_| TranscriptFailure::Unavailable.into())
+        })?;
+        if tree.active_leaf_id().is_none() {
+            return Err(missing());
+        }
+        let (created, updated) = tree.export_times();
+        Self::export_tree(tree, id.to_owned(), cwd, created, updated, title)
+            .map_err(|_| TranscriptFailure::Unavailable.into())
+    }
+}
+
+fn check(budget: TranscriptBudget, asked: u64, limit: u64) -> Result<(), RpcError> {
+    if asked > limit {
+        return Err(TranscriptFailure::Limit {
+            budget,
+            asked,
+            limit,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+fn missing() -> RpcError {
+    RpcError::new(ErrorCode::SessionNotFound, "no matching saved session")
+}
+
+fn open_exact(directory: &Path, path: &Path, id: &str) -> Option<File> {
+    let name = path.file_name()?.to_str()?;
+    let parent = path.parent()?;
+    let (dir, unit) = if name == SESSION_TRANSCRIPT_FILE_NAME {
+        (parent.parent()?, parent.file_name()?.to_str()?)
+    } else {
+        (parent, name.strip_suffix(".jsonl")?)
+    };
+    let (stamp, stored) = unit.split_once('_')?;
+    if dir.as_os_str() != directory.as_os_str() || stamp.parse::<u64>().is_err() || stored != id {
+        return None;
+    }
+    let dir = UploadDir::home(parent).ok()?;
+    #[cfg(windows)]
+    return dir.transcript(name).ok();
+    #[cfg(not(windows))]
+    dir.reader(name).ok()
+}
+
+struct Count(u64);
+
+impl Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

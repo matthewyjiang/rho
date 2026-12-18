@@ -28,6 +28,26 @@ use schema::migrate_index;
 #[cfg(test)]
 use schema::{migrate_index_with_hook, validate_index_columns, INDEX_SCHEMA_VERSION};
 
+/// The binding already known to this daemon, without reconciliation, opening
+/// SQLite, or choosing between two workspaces. The file must still prove it.
+pub(super) fn transcript_binding(
+    root: &Path,
+    id: &str,
+) -> anyhow::Result<(PathBuf, PathBuf, Option<String>)> {
+    let db = connection::cached_index(root).ok_or_else(|| anyhow::anyhow!("no session index"))?;
+    let db = db.lock().expect("session index connection poisoned");
+    let mut query = db.prepare("SELECT path, cwd, title FROM sessions WHERE id = ?1 LIMIT 2")?;
+    let mut rows = query.query([id])?;
+    let row = rows
+        .next()?
+        .ok_or_else(|| anyhow::anyhow!("missing session"))?;
+    let path = row.get::<_, String>(0)?;
+    let cwd = row.get::<_, String>(1)?;
+    let title = row.get(2)?;
+    anyhow::ensure!(rows.next()?.is_none(), "ambiguous session");
+    Ok((path.into(), cwd.into(), title))
+}
+
 pub(super) fn list_workspace_sessions(
     session_root: &Path,
     cwd: &Path,

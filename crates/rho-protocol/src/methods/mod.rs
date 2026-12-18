@@ -61,6 +61,9 @@
 //! | [`SESSION_SURFACE_ACTION`] | [`SessionSurfaceActionParams`] | [`SessionSurfaceActionResponse`] |
 //! | [`SESSION_ATTACH`] | [`SessionAttachQuery`]: [`SessionAttachParams`], with an entry cursor, a window and a tool output deferral beside it | [`SessionAttachAnswer`]: [`SessionAttachResponse`], with where the replay resumed and what it left out beside it |
 //! | [`SESSION_OBSERVE`] | [`SessionObserveQuery`]: [`SessionObserveParams`], with an entry cursor, a window and a tool output deferral beside it | [`SessionAttachAnswer`] |
+//! | [`SESSION_EXPORT_BEGIN`] | [`SessionExportBeginParams`] | [`SessionExportBeginResponse`] |
+//! | [`SESSION_EXPORT_READ`] | [`SessionExportReadParams`] | [`SessionExportReadResponse`] |
+//! | [`SESSION_EXPORT_CLOSE`] | [`SessionExportCloseParams`] | [`SessionExportCloseResponse`] |
 //! | [`SESSION_HISTORY`] | [`SessionHistoryParams`] | [`SessionHistoryResponse`] |
 //! | [`SESSION_TOOL_OUTPUT`] | [`SessionToolOutputParams`] | [`SessionToolOutputResponse`] |
 //! | [`SESSION_DETACH`] | [`SessionDetachParams`] | [`SessionDetachResponse`] |
@@ -258,6 +261,7 @@ mod surface;
 mod sync;
 mod sync_journal;
 mod tool_output;
+pub(crate) mod transcript;
 mod tree;
 mod upload;
 mod usage;
@@ -333,6 +337,7 @@ pub use surface::*;
 pub use sync::*;
 pub use sync_journal::*;
 pub use tool_output::*;
+pub use transcript::*;
 pub use tree::*;
 pub use upload::*;
 pub use usage::*;
@@ -710,6 +715,9 @@ protocol! {
         SessionAttach = SESSION_ATTACH: SessionAttachParams as SessionAttachQuery => SessionAttachResponse as SessionAttachAnswer,
         // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionObserve = SESSION_OBSERVE: SessionObserveParams as SessionObserveQuery => SessionAttachResponse as SessionAttachAnswer,
+        SessionExportBegin = SESSION_EXPORT_BEGIN: SessionExportBeginParams => SessionExportBeginResponse,
+        SessionExportRead = SESSION_EXPORT_READ: SessionExportReadParams => SessionExportReadResponse,
+        SessionExportClose = SESSION_EXPORT_CLOSE: SessionExportCloseParams => SessionExportCloseResponse,
         SessionHistory = SESSION_HISTORY: SessionHistoryParams => SessionHistoryResponse,
         SessionToolOutput = SESSION_TOOL_OUTPUT: SessionToolOutputParams => SessionToolOutputResponse,
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,

@@ -207,7 +207,7 @@ impl DaemonHost {
             history_reads: Arc::new(tokio::sync::Semaphore::new(HISTORY_READS)),
             monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
-            machine: machine::Machine::new(rho_home, daemon, uploads)
+            machine: machine::Machine::new(rho_home, daemon, uploads, &sessions)
                 .with_push(Arc::clone(&push))
                 .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
             sessions,

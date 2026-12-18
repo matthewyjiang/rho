@@ -76,6 +76,7 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/mcp/login/complete`: signing an MCP server in ([below](#signing-in-to-an-mcp-server))
   - `rho/mcp/probe`: starting an MCP server to test it ([below](#testing-an-mcp-server))
   - `rho/session/answer`: answering a session's approvals and questions
+  - `rho/session/export/begin`, `rho/session/export/read` and `rho/session/export/close`: [downloading a transcript](#downloading-a-transcript)
   - `rho/session/hold`: holding the timeouts of a session's approvals and questions
   - `rho/session/surface_action`: acting on a [surface](#surfaces)
   - `rho/sync/compare`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
@@ -175,6 +176,9 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/session/inspect` | `session`, `report` | Reads a report about a loaded session between its turns: `context` (what fills the context window, by source), `hooks` (its hooks files read again and checked against the hooks it runs, and their recent activity; reading it never changes the session's hooks), `compaction` (its compaction settings as token counts, what its compactions removed, and what the latest one did and cost), or `provider_context` (the provider-native context in its conversation that its model cannot be sent, the model that produced it, whether the session may switch to that model, and whether compacting could summarize the conversation first; a daemon that [hands such history off before each turn](#context-handoffs) answers it empty, and `NEXT_MAJOR(rho-protocol): remove the provider_context report`). The `report` it answers with is presentation data whose shape follows the rho version; `rho/session/report` answers the same report as typed data. A session in a turn is `SessionBusy`; an unloaded one `SessionNotLoaded`. |
 | `rho/session/report` | `session`, `report` | Reads the report `rho/session/inspect` names, as it does, and answers it as `report`: typed data tagged by `type` (`SessionReportData` in `rho-protocol`, published in `schema/protocol.json`). A session in a turn is `SessionBusy`; an unloaded one `SessionNotLoaded`. A daemon that predates it answers `MethodNotFound`. |
 | `rho/session/tree` | `session` | Lists a loaded session's conversation tree, one row for each prompt, with each turn's workspace checkpoint, between its turns ([below](#the-conversation-tree-and-workspace-rewind)). A session in a turn is `SessionBusy`; an unloaded one `SessionNotLoaded`. A daemon that predates it answers `MethodNotFound`. |
+| `rho/session/export/begin` | `session`, `workspace_sha256`, `format`, `include_images`, `include_tools`, `include_timestamps` | `transfer` for [downloading a transcript](#downloading-a-transcript). |
+| `rho/session/export/read` | `transfer`, `offset` | `transfer`, `offset`, `data`, `complete`? |
+| `rho/session/export/close` | `transfer` | Empty. Cancels an outstanding read. |
 | `rho/session/history` | `session`, `through`, `max_bytes`, `defer_tool_output`? | `events`: the newest saved entries through entry `through` whose events fit in `max_bytes`, at least one, oldest first, and `earlier`, the newest entry left out, absent at the session's beginning ([below](#resuming-from-a-saved-entry)). An entry the conversation does not hold is `ConversationMoved`. A daemon without `replay_windows` answers `MethodNotFound`. |
 | `rho/session/tool_output` | `session`, `items` | `items`: the deferred tool output items whose refs `items` names, each whole with its `item` ref, in the order asked, as many as fit in one message ([below](#tool-output-on-demand)). An item the daemon no longer holds is `ToolOutputGone`. A daemon without `deferred_tool_output` answers `MethodNotFound`. |
 | `rho/session/rewind/preview` | `session`, `checkpoint` | Says what `rho/session/rewind` of `checkpoint` would do to the files as they are now, writing nothing ([below](#the-conversation-tree-and-workspace-rewind)). Refused as `rho/session/tree` is, and as the rewind would be. |
@@ -374,6 +378,37 @@ While the agent drives, the session's tabs render at the daemon's own size, 1280
 A connection runs its `input`, `navigate`, `tab`, `control`, `viewport`, and `close` requests one at a time, in the order it sent them, each once the one before has answered, while its other requests are answered meanwhile. So a client may send input without waiting for each answer, and a key's release never lands before its press. A mouse `moved` input is the exception: the daemon answers it as soon as it takes it, before the page sees it, and while the session's tabs are still taking an earlier move, only the newest move that came meanwhile, to whichever tab, goes to the page. A move that fails once taken, as when its tab closes meanwhile, goes unreported. Any other input sends the move still waiting before itself, so a press lands where the pointer last went. Requests from different connections have no order between them.
 
 A daemon built without the browser, or from before these methods, answers each with `MethodNotFound`, and a client shows no browser. An unknown session gets `SessionNotFound` and a tab the session does not have gets `InvalidParams`. In answers and events, a `state` or `driver` the client does not know reads as `unknown`.
+
+### Downloading a transcript
+
+Require `session_export` in the hello answer, a direct `frontend` with `answer`
+access and numeric request ids. Use the same connection throughout, over a local
+socket, SSH or a paired device's WebSocket. Linked machines cannot forward these
+calls. If the feature is absent or the method unknown, the daemon needs updating.
+
+Begin with the full session id and `workspace_sha256`, the 32 bytes of SHA-256
+of the exact UTF-8 `workspace` from the session's attach or observe answer. Do
+not normalize the path. This checks the daemon's own binding; it cannot grant
+access to a workspace. Choose `html`, `markdown` or `json` and send all three
+booleans. `include_tools` includes diffs. JSON uses the selected display content,
+not the legacy CLI export. No filename, destination or environment is accepted.
+
+Begin reserves one transfer on this connection. The first read takes the active
+branch of the saved transcript. It can include a running turn's saved checkpoints,
+not its live deltas or queued messages. Later turns and branch changes do not
+alter the download. The daemon does not attach, run a session, fetch attachments
+or save a file. An unsaved or ambiguous session, a workspace mismatch or a
+missing index binding is not a download. A session being changed may be busy.
+
+Read one chunk at a time from offset zero. Check the transfer id and offset on
+each reply. Decode `data` (standard padded base64, at most 256 KiB decoded),
+advance by its decoded byte count and hash the bytes in order. Only `complete`
+marks success: verify its `bytes` and `sha256` (32 bytes) against the whole
+result before publishing the local file. An empty chunk must have a receipt.
+Never retry or resume a transfer. On cancellation, send close even during a
+read. Close is idempotent. Closing the connection or five minutes without a
+pull ends the transfer. Discard partial output on any error, missing receipt,
+interruption, verification failure or connection change.
 
 ### Session attachments
 
@@ -1701,6 +1736,7 @@ Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC'
 | -32020 | `ProjectTrustMismatch` | The prompting client's project trust (the `RHO_TRUST_PROJECT_*` variables in its `environment`) is not the session's, so no turn started and the session is as it was. `data` names the variables only the session's trust has (`session_only`) and those only the client's has (`client_only`). Open another session, or prompt with the session's trust. |
 | -32029 | `SealRecipientGone` | The daemon holds no private key for the sealed bundle's recipient (`rho/sync/compare`, `rho/sync/import_keys`): it expired, a request already used it, or the daemon restarted. Nothing was opened; ask for a new recipient and export again. |
 | -32004 | `SessionBusy` | The session already has a turn under way (for a prompt or a delete), a settings change waiting or applying (for a delete), a delete under way, or, for a delete, background work running or a run it started unfinished; or another job, such as a subagent run, writes the saved session a prompt, an attach, or a delete would touch. |
+| -32090 | `SessionExportFailed` | A transcript download failed. `data.kind` names the reason: `interrupted`, `invalid_offset`, `unavailable`, `render` or `limit` (with `budget`, `asked` and `limit`). |
 | -32097 | `SessionControlFailed` | A `rho/session_control/act` action failed. The message is what its caller sees; `data` is `{"kind": ...}`, why ([a front end's session control](#a-front-end-s-session-control)). |
 | -32012 | `SessionInUse` | Another process, such as a TUI or a foreground `rho run`, has the session open, or, for a delete, a session it started, so the daemon cannot reopen or delete it. Also a subagent's session while a run of that subagent in the daemon writes it. |
 | -32003 | `SessionNotFound` | No session is saved under the id. |

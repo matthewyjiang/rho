@@ -268,6 +268,16 @@ impl Caller {
 /// of its own; the connection answers `rho/host/stream/read` and
 /// `rho/host/stream/close` itself.
 pub trait HostService: Send + Sync {
+    /// Open the exact saved branch for the first authorized read. Send a
+    /// receipt only on success; stop when the connection drops the receiver.
+    fn export_session(
+        &self,
+        _caller: Caller,
+        _params: SessionExportBeginParams,
+    ) -> impl Future<Output = Result<crate::TranscriptStream, RpcError>> + Send {
+        unsupported(SESSION_EXPORT_BEGIN)
+    }
+
     /// Hears who asked for `rho/daemon/restart`, just before
     /// [`crate::Service::restart`], so the daemon can log it: a person's
     /// frontend may ask on a connection whose hello was refused for its

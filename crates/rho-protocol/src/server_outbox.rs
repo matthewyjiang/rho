@@ -39,6 +39,9 @@ pub(crate) enum Outgoing {
     /// A response, which shares compression context with the rest of the
     /// stream or not.
     Response(Response, CompressionContext),
+    /// Transcript replies retain connection credits until written, so a
+    /// stopped reader cannot queue an artifact behind a blocked socket.
+    Export(Response, Vec<OwnedSemaphorePermit>),
     /// Holds its queue permit until written.
     Notification(jsonrpc::Notification, OwnedSemaphorePermit),
     /// [`crate::methods::DAEMON_STOPPING`] with this ending, which a
@@ -64,6 +67,7 @@ pub(crate) struct Responder {
     pub(crate) outbox: Outbox,
     /// Whether the answer shares compression context with the rest.
     context: CompressionContext,
+    permits: Vec<OwnedSemaphorePermit>,
 }
 
 impl Responder {
@@ -72,7 +76,13 @@ impl Responder {
             id: Some(id),
             outbox: outbox.clone(),
             context,
+            permits: Vec::new(),
         }
+    }
+
+    pub(crate) fn holding(mut self, permit: OwnedSemaphorePermit) -> Self {
+        self.permits.push(permit);
+        self
     }
 
     pub(crate) fn send(mut self, outcome: Result<Value, RpcError>) {
@@ -86,7 +96,12 @@ impl Responder {
                 id: Some(id),
                 outcome,
             };
-            let _ = self.outbox.send(Outgoing::Response(response, self.context));
+            let outgoing = if self.permits.is_empty() {
+                Outgoing::Response(response, self.context)
+            } else {
+                Outgoing::Export(response, std::mem::take(&mut self.permits))
+            };
+            let _ = self.outbox.send(outgoing);
         }
     }
 }
@@ -113,6 +128,7 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
     while let Some(outgoing) = inbox.recv().await {
         // The permit returns to the queue once the line is written.
         let mut _permit = None;
+        let _credits;
         let mut compressing = None;
         let (message, context) = match outgoing {
             Outgoing::Hello {
@@ -123,6 +139,13 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
                 (Message::Response(answer), CompressionContext::Shared)
             }
             Outgoing::Response(response, context) => (Message::Response(response), context),
+            Outgoing::Export(response, credits) => {
+                if *closing.borrow() {
+                    continue;
+                }
+                _credits = credits;
+                (Message::Response(response), CompressionContext::Sealed)
+            }
             Outgoing::Notification(notification, permit) => {
                 _permit = Some(permit);
                 let context = notification_context(&notification.method);

@@ -271,6 +271,9 @@ const NEEDS_ANSWER: &[&str] = &[
     MESH_UNLINK,
     // An approval or a plan approval waits for a person.
     SESSION_ANSWER,
+    SESSION_EXPORT_BEGIN,
+    SESSION_EXPORT_CLOSE,
+    SESSION_EXPORT_READ,
     SESSION_HOLD,
     SESSION_SURFACE_ACTION,
     // Exporting hands saved keys to whoever made the recipient key, and

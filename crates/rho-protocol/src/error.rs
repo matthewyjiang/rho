@@ -346,6 +346,8 @@ error_codes! {
         /// [`crate::SessionControlFailure`] saying which kind of failure it
         /// is, as whether it lasts.
         SessionControlFailed = -32097 => crate::SessionControlFailure,
+        /// A transcript download failed. Discard any bytes already received.
+        SessionExportFailed = -32090 => crate::TranscriptFailure,
         /// Another rho process, such as the TUI, has the session open, or,
         /// for a delete, a session it started, so the daemon cannot reopen
         /// or delete it (#1661). Close it there first. Also a subagent's

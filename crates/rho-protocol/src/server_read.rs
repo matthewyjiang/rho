@@ -62,6 +62,9 @@ where
     let mut accepted: Option<Arc<Accepted<Svc>>> = None;
     let mut lane = Lane::default();
     let uploads = crate::server_upload::Uploads::default();
+    let mut exports = crate::server_export::Exports::default();
+    // A pull and its concurrent close. Even refusals retain a credit until written.
+    let credits = Arc::new(tokio::sync::Semaphore::new(2));
     // The connection's host streams close once it stops reading, however
     // that happens, so none outlives it.
     let streams = LeaveOnDrop(HostStreams::default());
@@ -179,6 +182,39 @@ where
                             Schedule::InPlace => answered.await,
                         }
                         // A finished call stays in the set until joined.
+                        while calls.try_join_next().is_some() {}
+                        continue;
+                    }
+                    Ok(Route::Export(call, caller)) => {
+                        let credit = tokio::select! {
+                            () = &mut shutdown => return Ok(Stopped::Shutdown { accepted: true }),
+                            () = outbox.closed() => return Ok(Stopped::Left),
+                            credit = credits.clone().acquire_owned() => credit.expect("never closed"),
+                        };
+                        if !matches!(id, crate::RequestId::Number(_)) {
+                            let _ = outbox.send(Outgoing::Export(
+                                Response {
+                                    id: None,
+                                    outcome: Err(RpcError::new(
+                                        ErrorCode::InvalidRequest,
+                                        "transcript downloads require numeric request ids",
+                                    )),
+                                },
+                                vec![credit],
+                            ));
+                            continue;
+                        }
+                        let responder = Responder::new(id, outbox, context).holding(credit);
+                        match call {
+                            Ok(call) => exports.dispatch(
+                                call,
+                                caller,
+                                responder,
+                                Arc::clone(&service),
+                                calls,
+                            ),
+                            Err(error) => responder.send(Err(error)),
+                        }
                         while calls.try_join_next().is_some() {}
                         continue;
                     }

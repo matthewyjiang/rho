@@ -46,6 +46,9 @@ use serde_json::{json, Value};
 #[path = "support/daemon_sessions.rs"]
 mod sessions;
 
+#[path = "support/daemon_transcript.rs"]
+mod transcript;
+
 #[path = "support/daemon_setup.rs"]
 mod setup;
 
