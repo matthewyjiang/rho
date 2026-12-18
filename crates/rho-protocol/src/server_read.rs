@@ -204,7 +204,8 @@ where
                             ));
                             continue;
                         }
-                        let responder = Responder::new(id, outbox, context).holding(credit);
+                        let responder =
+                            Responder::new(id, outbox, context).with_export_credit(credit);
                         match call {
                             Ok(call) => exports.dispatch(
                                 call,

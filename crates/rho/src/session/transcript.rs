@@ -42,7 +42,7 @@ impl Session {
             return Err(missing());
         }
         let directory = session_dir_in_root(&root, &cwd);
-        let mut file = open_exact(&directory, &path, id).ok_or_else(missing)?;
+        let (mut file, stamp) = open_exact(&directory, &path, id).ok_or_else(missing)?;
         let before = file.metadata().map_err(|_| missing())?;
         check(TranscriptBudget::SourceBytes, before.len(), SOURCE_BYTES)?;
         let mut bytes = vec![0; before.len() as usize];
@@ -69,6 +69,13 @@ impl Session {
                     }
                 }
                 SessionEntry::Node { node } => {
+                    // A row without its own timestamp copies the node's string.
+                    // Validate it as decimal epoch seconds before resolving rows.
+                    anyhow::ensure!(
+                        node.timestamp.len() <= u64::MAX.ilog10() as usize + 1
+                            && node.timestamp.parse::<u64>().is_ok(),
+                        "invalid node timestamp"
+                    );
                     entries += 1 + node.display_messages.len() as u64;
                     check(TranscriptBudget::Entries, entries, ENTRIES)?;
                     // A display row can repeat a model message by index. Bill
@@ -105,7 +112,12 @@ impl Session {
         if tree.active_leaf_id().is_none() {
             return Err(missing());
         }
-        let (created, updated) = tree.export_times();
+        let modified = before
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|t| t.as_secs());
+        let (created, updated) = tree.export_times(Some(stamp), modified);
         Self::export_tree(tree, id.to_owned(), cwd, created, updated, title)
             .map_err(|_| TranscriptFailure::Unavailable.into())
     }
@@ -127,7 +139,7 @@ fn missing() -> RpcError {
     RpcError::new(ErrorCode::SessionNotFound, "no matching saved session")
 }
 
-fn open_exact(directory: &Path, path: &Path, id: &str) -> Option<File> {
+fn open_exact(directory: &Path, path: &Path, id: &str) -> Option<(File, u64)> {
     let name = path.file_name()?.to_str()?;
     let parent = path.parent()?;
     let (dir, unit) = if name == SESSION_TRANSCRIPT_FILE_NAME {
@@ -136,14 +148,16 @@ fn open_exact(directory: &Path, path: &Path, id: &str) -> Option<File> {
         (parent, name.strip_suffix(".jsonl")?)
     };
     let (stamp, stored) = unit.split_once('_')?;
-    if dir.as_os_str() != directory.as_os_str() || stamp.parse::<u64>().is_err() || stored != id {
+    if dir.as_os_str() != directory.as_os_str() || stored != id {
         return None;
     }
+    let stamp = stamp.parse().ok()?;
     let dir = UploadDir::home(parent).ok()?;
     #[cfg(windows)]
-    return dir.transcript(name).ok();
+    let file = dir.transcript(name).ok()?;
     #[cfg(not(windows))]
-    dir.reader(name).ok()
+    let file = dir.reader(name).ok()?;
+    Some((file, stamp))
 }
 
 struct Count(u64);
@@ -157,3 +171,7 @@ impl Write for Count {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod tests;

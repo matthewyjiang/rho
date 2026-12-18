@@ -480,11 +480,18 @@ impl SessionTree {
         Ok(tree)
     }
 
-    pub(super) fn export_times(&self) -> (u64, u64) {
-        (
-            self.created_at.unwrap_or_default(),
-            self.updated_at.unwrap_or_default(),
-        )
+    pub(super) fn export_times(&self, stamp: Option<u64>, modified: Option<u64>) -> (u64, u64) {
+        let updated = self
+            .updated_at
+            .filter(|time| *time != 0)
+            .or(modified)
+            .unwrap_or_default();
+        let created = self
+            .created_at
+            .or(stamp)
+            .filter(|time| *time != 0)
+            .unwrap_or(updated);
+        (created, updated)
     }
 
     pub(crate) fn active_leaf_id(&self) -> Option<&NodeId> {
@@ -756,17 +763,10 @@ impl SessionTree {
             .or_else(|| self.session_id.clone())
             .ok_or_else(|| anyhow::anyhow!("session file has invalid name: {}", path.display()))?;
         let (file_size, file_mtime) = super::persistence::session_file_stats(path);
-        let mut updated_at = self.updated_at.unwrap_or_default();
-        if updated_at == 0 {
-            updated_at = file_mtime.map(|mtime| mtime as u64).unwrap_or_default();
-        }
-        let mut created_at = self
-            .created_at
-            .or_else(|| super::persistence::timestamp_from_filename(path))
-            .unwrap_or(updated_at);
-        if created_at == 0 {
-            created_at = updated_at;
-        }
+        let (created_at, updated_at) = self.export_times(
+            super::persistence::timestamp_from_filename(path),
+            file_mtime.map(|mtime| mtime as u64),
+        );
 
         let (message_count, first_user_message, last_user_message) =
             if let Some(display) = self.active_display() {

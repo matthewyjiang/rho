@@ -30,8 +30,8 @@ use windows_sys::{
             GetVolumeInformationByHandleW, QueryDosDeviceW, SetFileInformationByHandle,
             BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_GENERIC_READ,
-            FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TRAVERSE, SYNCHRONIZE, VOLUME_NAME_NT,
+            FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, SYNCHRONIZE, VOLUME_NAME_NT,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -305,6 +305,10 @@ fn acquire(
         access |= FILE_GENERIC_WRITE;
     }
     let (options, share) = match kind {
+        Kind::File if action == Action::ReadTranscript => (
+            FILE_NON_DIRECTORY_FILE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        ),
         Kind::File => (FILE_NON_DIRECTORY_FILE, 0),
         Kind::Home | Kind::Directory => (FILE_DIRECTORY_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE),
     };

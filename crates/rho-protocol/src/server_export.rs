@@ -135,7 +135,7 @@ impl Exports {
                 };
                 let pull = Pull {
                     offset: params.offset,
-                    responder: responder.holding(permit),
+                    responder: responder.with_export_credit(permit),
                 };
                 if let Err(error) = active.pulls.try_send(pull) {
                     error

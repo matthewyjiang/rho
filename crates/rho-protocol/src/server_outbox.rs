@@ -67,7 +67,7 @@ pub(crate) struct Responder {
     pub(crate) outbox: Outbox,
     /// Whether the answer shares compression context with the rest.
     context: CompressionContext,
-    permits: Vec<OwnedSemaphorePermit>,
+    export_credits: Option<Vec<OwnedSemaphorePermit>>,
 }
 
 impl Responder {
@@ -76,12 +76,12 @@ impl Responder {
             id: Some(id),
             outbox: outbox.clone(),
             context,
-            permits: Vec::new(),
+            export_credits: None,
         }
     }
 
-    pub(crate) fn holding(mut self, permit: OwnedSemaphorePermit) -> Self {
-        self.permits.push(permit);
+    pub(crate) fn with_export_credit(mut self, permit: OwnedSemaphorePermit) -> Self {
+        self.export_credits.get_or_insert_default().push(permit);
         self
     }
 
@@ -96,10 +96,9 @@ impl Responder {
                 id: Some(id),
                 outcome,
             };
-            let outgoing = if self.permits.is_empty() {
-                Outgoing::Response(response, self.context)
-            } else {
-                Outgoing::Export(response, std::mem::take(&mut self.permits))
+            let outgoing = match self.export_credits.take() {
+                Some(credits) => Outgoing::Export(response, credits),
+                None => Outgoing::Response(response, self.context),
             };
             let _ = self.outbox.send(outgoing);
         }
