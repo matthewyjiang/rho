@@ -99,6 +99,9 @@ macro_rules! nobody_uses_it {
 #[path = "upload_tests.rs"]
 mod uploads;
 
+#[path = "export_tests.rs"]
+mod exports;
+
 /// A handshake hook a service heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Heard {
@@ -1125,6 +1128,14 @@ impl Service for HostingService {
 impl SettingsService for HostingService {}
 
 impl HostService for HostingService {
+    async fn export_session(
+        &self,
+        _: Caller,
+        _: SessionExportBeginParams,
+    ) -> Result<crate::TranscriptStream, RpcError> {
+        std::future::pending().await
+    }
+
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         let mut stream = caller.open_stream()?;
         tokio::spawn(async move {

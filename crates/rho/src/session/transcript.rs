@@ -118,15 +118,9 @@ impl Session {
                             }
                         };
                         // Every unresolved call can add a placeholder row.
-                        if let Some(blocks) = message.completed_assistant_content() {
-                            entries += blocks
-                                .iter()
-                                .filter(|block| {
-                                    matches!(block, rho_providers::model::ContentBlock::ToolCall(_))
-                                })
-                                .count() as u64;
-                            check(TranscriptBudget::Entries, entries, ENTRIES)?;
-                        }
+                        entries +=
+                            super::loaded_history::completed_tool_call_ids(message).count() as u64;
+                        check(TranscriptBudget::Entries, entries, ENTRIES)?;
                     }
                 }
                 SessionEntry::SetLeaf { .. } => {

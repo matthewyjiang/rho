@@ -41,14 +41,15 @@ pub(crate) enum ExportCall {
 
 impl ExportCall {
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
-        let params = params.unwrap_or_default();
+        let invalid = || RpcError::new(ErrorCode::InvalidParams, "invalid transcript request");
+        let params = params.filter(Value::is_object).ok_or_else(invalid)?;
         match method {
             SESSION_EXPORT_BEGIN => serde_json::from_value(params).map(Self::Begin),
             SESSION_EXPORT_READ => serde_json::from_value(params).map(Self::Read),
             SESSION_EXPORT_CLOSE => serde_json::from_value(params).map(Self::Close),
             _ => unreachable!(),
         }
-        .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid transcript request"))
+        .map_err(|_| invalid())
     }
 }
 
@@ -113,16 +114,23 @@ impl Exports {
                 ));
             }
             ExportCall::Close(params) => {
+                let closed = encode_result::<SessionExportClose>(&SessionExportCloseResponse {});
                 if self
                     .active
                     .as_ref()
                     .is_some_and(|t| t.id == params.transfer)
                 {
                     self.active = None;
+                    // Signal immediately, then acknowledge only once the cancelled
+                    // read has drained. The reader must remain free to detect EOF.
+                    let read = self.read.clone();
+                    calls.spawn(async move {
+                        drop(read.acquire().await.expect("never closed"));
+                        responder.send(closed);
+                    });
+                } else {
+                    responder.send(closed);
                 }
-                responder.send(encode_result::<SessionExportClose>(
-                    &SessionExportCloseResponse {},
-                ));
             }
             ExportCall::Read(params) => {
                 let Some(active) = self.active.as_ref().filter(|t| t.id == params.transfer) else {

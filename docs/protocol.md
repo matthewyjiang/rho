@@ -406,7 +406,8 @@ advance by its decoded byte count and hash the bytes in order. Only `complete`
 marks success: verify its `bytes` and `sha256` (32 bytes) against the whole
 result before publishing the local file. An empty chunk must have a receipt.
 Never retry or resume a transfer. On cancellation, send close even during a
-read. Close is idempotent. Closing the connection or five minutes without a
+read. Close is idempotent. A matching close interrupts the pending read and
+answers after its reply drains. Closing the connection or five minutes without a
 pull ends the transfer. Discard partial output on any error, missing receipt,
 interruption, verification failure or connection change.
 

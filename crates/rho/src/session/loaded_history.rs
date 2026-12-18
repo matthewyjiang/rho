@@ -65,17 +65,15 @@ pub(in crate::session) fn display_through(
     Ok(messages)
 }
 
-fn completed_tool_call_ids(message: &Message) -> Vec<&str> {
-    let Some(blocks) = message.completed_assistant_content() else {
-        return Vec::new();
-    };
-    blocks
-        .iter()
+pub(super) fn completed_tool_call_ids(message: &Message) -> impl Iterator<Item = &str> {
+    message
+        .completed_assistant_content()
+        .into_iter()
+        .flatten()
         .filter_map(|block| match block {
             ContentBlock::ToolCall(call) => Some(call.id.as_str()),
             ContentBlock::Text(_) | ContentBlock::Image(_) => None,
         })
-        .collect()
 }
 
 /// Loaded model history; see [`normalize_loaded_history_by`].
@@ -126,7 +124,6 @@ fn normalize_loaded_history_by<T>(
             continue;
         }
         let missing = completed_tool_call_ids(row)
-            .into_iter()
             .filter(|id| !answered.contains(*id))
             .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>();
