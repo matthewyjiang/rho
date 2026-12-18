@@ -1,22 +1,69 @@
-use std::{ops::Range, sync::OnceLock};
+use std::{borrow::Cow, ops::Range, sync::OnceLock};
 
 use katex::{KatexContext, OutputFormat, Settings};
-use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag};
+use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag, TagEnd};
 
-pub(super) fn to_html(text: &str) -> String {
+/// Remove actual Markdown images and their reference definitions together.
+/// The parser leaves image syntax inside code untouched.
+pub(super) fn without_images(text: Cow<'_, str>) -> Cow<'_, str> {
+    if !text.contains("![") {
+        return text;
+    }
+    let mut parser = Parser::new_ext(&text, DIALECT).into_offset_iter();
+    let mut ranges = Vec::new();
+    let mut definitions = Vec::new();
+    let mut linked = std::collections::HashSet::new();
+    while let Some((event, range)) = parser.next() {
+        let (id, image) = match event {
+            Event::Start(Tag::Image { id, .. }) => {
+                ranges.push(range);
+                (id, true)
+            }
+            Event::Start(Tag::Link { id, .. }) => (id, false),
+            _ => continue,
+        };
+        if let Some(def) = parser.reference_definitions().get(&id) {
+            if image {
+                definitions.push(def.span.clone());
+            } else {
+                linked.insert(def.span.start);
+            }
+        }
+    }
+    ranges.extend(
+        definitions
+            .into_iter()
+            .filter(|def| !linked.contains(&def.start)),
+    );
+    if ranges.is_empty() {
+        return text;
+    }
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut remaining = String::new();
+    let mut offset = 0;
+    for range in ranges {
+        if offset < range.start {
+            remaining.push_str(&text[offset..range.start]);
+        }
+        offset = offset.max(range.end);
+    }
+    remaining.push_str(&text[offset..]);
+    Cow::Owned(remaining)
+}
+
+const DIALECT: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_MATH);
+
+pub(super) fn write_html(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
     let prepared = prepare_math(text);
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_STRIKETHROUGH);
-    options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_MATH);
-
     let context = math_context();
     let mut settings = Settings {
         output: OutputFormat::Mathml,
         ..Settings::default()
     };
-    let parser = Parser::new_ext(&prepared.source, options)
+    let parser = Parser::new_ext(&prepared.source, DIALECT)
         .into_offset_iter()
         .map(|(event, range)| {
             if let Some(math) = prepared
@@ -29,6 +76,29 @@ pub(super) fn to_html(text: &str) -> String {
 
             match event {
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
+                Event::Start(Tag::Link {
+                    dest_url,
+                    link_type,
+                    ..
+                }) => {
+                    if matches!(
+                        link_type,
+                        pulldown_cmark::LinkType::Autolink | pulldown_cmark::LinkType::Email
+                    ) {
+                        Event::Text("".into())
+                    } else {
+                        Event::Text(format!("{dest_url} · ").into())
+                    }
+                }
+                Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => Event::Text("".into()),
+                Event::Start(Tag::Image { dest_url, .. }) => {
+                    let path = if dest_url.starts_with("data:") {
+                        "embedded image"
+                    } else {
+                        &dest_url
+                    };
+                    Event::Text(format!("Image: {path} ").into())
+                }
                 Event::InlineMath(tex) if is_ambiguous_inline_math(&prepared.source, range.end) => {
                     Event::Text(CowStr::Boxed(format!("${tex}$").into_boxed_str()))
                 }
@@ -51,9 +121,7 @@ pub(super) fn to_html(text: &str) -> String {
                 event => event,
             }
         });
-    let mut rendered = String::new();
-    html::push_html(&mut rendered, parser);
-    rendered
+    html::write_html_io(out, parser)
 }
 
 fn math_context() -> &'static KatexContext {
@@ -148,7 +216,7 @@ fn find_closing_delimiter(
 }
 
 fn protected_markdown_ranges(text: &str) -> Vec<Range<usize>> {
-    Parser::new(text)
+    Parser::new_ext(text, DIALECT)
         .into_offset_iter()
         .filter_map(|(event, range)| match event {
             Event::Code(_)
