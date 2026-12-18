@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.24.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.23.0...rho-agent-tools-v2.24.0) (2026-12-18)
+
+
+### Features
+
+* **daemon:** download saved session transcripts ([#2580](https://github.com/matthewyjiang/rho/issues/2580)) ([70d7906](https://github.com/matthewyjiang/rho/commit/70d7906facdd30fcacca64f136d7dffa7530ab86))
+
 ## [2.23.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.22.0...rho-agent-tools-v2.23.0) (2026-12-17)
 
 
