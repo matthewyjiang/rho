@@ -10,7 +10,7 @@ use rho_protocol::{
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Semaphore};
 
-use super::{locate::Located, reopen::parse_session, SessionJob, Sessions};
+use super::{reopen::parse_session, SessionJob, Sessions};
 use crate::{
     export::{render_transcript, ExportFormat, TranscriptOptions},
     session::{Session, SessionPersistence},
@@ -49,17 +49,15 @@ impl Sessions {
             asked: RENDERS as u64 + 1,
             limit: RENDERS as u64,
         })?;
-        let location = self.locate(&id).await;
-        match &location {
-            Located::Loaded(session) => {
+        let _reopening = self.reopening.try_lock(&id).ok_or_else(busy)?;
+        let loaded = self.loaded().get(&id).cloned();
+        match &loaded {
+            Some(session) => {
                 if session.persistence != SessionPersistence::Saved
                     || session.workspace.to_str().map(SessionWorkspaceDigest::of)
                         != Some(params.workspace_sha256)
                 {
-                    return Err(RpcError::new(
-                        ErrorCode::SessionNotFound,
-                        "no matching saved session",
-                    ));
+                    return Err(missing());
                 }
                 if session.turn().hold.is_some() {
                     return Err(busy());
@@ -70,8 +68,8 @@ impl Sessions {
                     }
                 }
             }
-            Located::Unloaded { run, .. } => {
-                if run.is_some() {
+            None => {
+                if self.subagents.feeds().run(&id).is_some() {
                     return Err(busy());
                 }
                 match self.jobs.session_job(&id) {
@@ -80,10 +78,7 @@ impl Sessions {
                         if job.workspace.to_str().map(SessionWorkspaceDigest::of)
                             != Some(params.workspace_sha256) =>
                     {
-                        return Err(RpcError::new(
-                            ErrorCode::SessionNotFound,
-                            "no matching saved session",
-                        ))
+                        return Err(missing())
                     }
                     SessionJob::Last(_) | SessionJob::New => {}
                 }
@@ -100,8 +95,11 @@ impl Sessions {
         })
         .await
         .map_err(|_| TranscriptFailure::Unavailable)?;
-        let (snapshot, send) = snapshot?;
-        if let Located::Loaded(session) = &location {
+        let (snapshot, send) = snapshot.map_err(|error| match error {
+            crate::session::SnapshotError::Missing => missing(),
+            crate::session::SnapshotError::Failed(failure) => failure.into(),
+        })?;
+        if let Some(session) = &loaded {
             if session.turn().hold.is_some()
                 || !self
                     .loaded()
@@ -134,6 +132,10 @@ impl Sessions {
         });
         Ok(receive)
     }
+}
+
+fn missing() -> RpcError {
+    RpcError::new(ErrorCode::SessionNotFound, "no matching saved session")
 }
 
 fn busy() -> RpcError {

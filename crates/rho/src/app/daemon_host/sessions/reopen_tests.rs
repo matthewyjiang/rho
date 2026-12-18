@@ -16,7 +16,8 @@ async fn reopens_of_a_session_take_turns_and_leave_no_lock_behind() {
     let locks = ReopenLocks::default();
     let (session, other_session) = (SessionId::new(), SessionId::new());
 
-    let first = locks.lock(&session).await;
+    let first = locks.try_lock(&session).unwrap();
+    assert!(locks.try_lock(&session).is_none());
     let mut second = pin!(locks.lock(&session));
     let second_while_first_holds = second.as_mut().now_or_never().is_some();
     let other = locks.lock(&other_session).now_or_never();

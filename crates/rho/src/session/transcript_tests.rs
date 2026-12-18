@@ -54,7 +54,7 @@ fn download_refuses_oversized_timestamps_before_they_are_copied() {
         fs::write(session.path(), format!("{header}\n{node}\n")).unwrap();
         assert_eq!(
             read().unwrap_err(),
-            RpcError::from(TranscriptFailure::Unavailable)
+            SnapshotError::Failed(TranscriptFailure::Unavailable)
         );
     }
 }

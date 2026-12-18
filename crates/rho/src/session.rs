@@ -80,6 +80,7 @@ use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
 pub(crate) use title::TitleRejected;
+pub(crate) use transcript::SnapshotError;
 pub(crate) use workspace_scope::Workspace;
 
 #[derive(Clone, Debug)]

@@ -8,9 +8,7 @@ use std::{
     path::Path,
 };
 
-use rho_protocol::{
-    ErrorCode, RpcError, SessionWorkspaceDigest, TranscriptBudget, TranscriptFailure,
-};
+use rho_protocol::{SessionWorkspaceDigest, TranscriptBudget, TranscriptFailure};
 
 use super::{
     display_rows::StoredDisplayRow,
@@ -22,6 +20,9 @@ use super::{
 };
 use crate::daemon::UploadDir;
 
+#[path = "transcript_preflight.rs"]
+mod preflight;
+
 // Account for both the parsed tree and the saved display projection while
 // capturing a snapshot, independently of the final output budget.
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
@@ -29,26 +30,41 @@ const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 // of the source budget per node, display row or change of leaf.
 const ENTRIES: u64 = SOURCE_BYTES / 1024;
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum SnapshotError {
+    #[error("no matching saved session")]
+    Missing,
+    #[error("could not capture a transcript")]
+    Failed(TranscriptFailure),
+}
+
+impl From<TranscriptFailure> for SnapshotError {
+    fn from(failure: TranscriptFailure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
 impl Session {
     pub(crate) fn saved_transcript(
         home: &Path,
         id: &str,
         workspace: SessionWorkspaceDigest,
         cancelled: impl Fn() -> bool,
-    ) -> Result<SessionExport, RpcError> {
+    ) -> Result<SessionExport, SnapshotError> {
         let root = session_root_in(home);
-        let (path, cwd, title) = index::transcript_binding(&root, id).map_err(|_| missing())?;
+        let (path, cwd, title) =
+            index::transcript_binding(&root, id).map_err(|_| SnapshotError::Missing)?;
         if cwd.to_str().map(SessionWorkspaceDigest::of) != Some(workspace) {
-            return Err(missing());
+            return Err(SnapshotError::Missing);
         }
         let directory = session_dir_in_root(&root, &cwd);
-        let (mut file, stamp) = open_exact(&directory, &path, id).ok_or_else(missing)?;
-        let before = file.metadata().map_err(|_| missing())?;
+        let (mut file, stamp) = open_exact(&directory, &path, id).ok_or(SnapshotError::Missing)?;
+        let before = file.metadata().map_err(|_| SnapshotError::Missing)?;
         check(TranscriptBudget::SourceBytes, before.len(), SOURCE_BYTES)?;
         let mut bytes = vec![0; before.len() as usize];
         file.read_exact(&mut bytes)
             .map_err(|_| TranscriptFailure::Unavailable)?;
-        let after = file.metadata().map_err(|_| missing())?;
+        let after = file.metadata().map_err(|_| SnapshotError::Missing)?;
         if !bytes.ends_with(b"\n")
             || before.len() != after.len()
             || before.modified().ok() != after.modified().ok()
@@ -56,16 +72,19 @@ impl Session {
             return Err(TranscriptFailure::Unavailable.into());
         }
         drop(file);
+        // An internally tagged SessionEntry buffers its fields before the
+        // tree visitor runs. Count rows without allocating them first.
+        preflight::check_rows(&bytes, &cancelled)?;
         let mut entries = 0;
         let mut expanded = before.len();
         let tree = SessionTree::read(bytes.as_slice(), Some(id), |entry| {
             if cancelled() {
-                return Err(RpcError::from(TranscriptFailure::Interrupted).into());
+                return Err(SnapshotError::from(TranscriptFailure::Interrupted).into());
             }
             match entry {
                 SessionEntry::Session { cwd: stored, .. } => {
                     if stored.as_os_str() != cwd.as_os_str() {
-                        return Err(missing().into());
+                        return Err(SnapshotError::Missing.into());
                     }
                 }
                 SessionEntry::Node { node } => {
@@ -82,7 +101,7 @@ impl Session {
                                     .transition
                                     .model_messages()
                                     .get(*i)
-                                    .ok_or_else(missing)?;
+                                    .ok_or(SnapshotError::Missing)?;
                                 if !seen.insert(*i) {
                                     let mut count = Count(0);
                                     serde_json::to_writer(&mut count, message)?;
@@ -119,11 +138,11 @@ impl Session {
         })
         .map_err(|error| {
             error
-                .downcast::<RpcError>()
+                .downcast::<SnapshotError>()
                 .unwrap_or_else(|_| TranscriptFailure::Unavailable.into())
         })?;
         if tree.active_leaf_id().is_none() {
-            return Err(missing());
+            return Err(SnapshotError::Missing);
         }
         let modified = before
             .modified()
@@ -146,7 +165,7 @@ fn validate_timestamp(timestamp: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn check(budget: TranscriptBudget, asked: u64, limit: u64) -> Result<(), RpcError> {
+fn check(budget: TranscriptBudget, asked: u64, limit: u64) -> Result<(), SnapshotError> {
     if asked > limit {
         return Err(TranscriptFailure::Limit {
             budget,
@@ -156,10 +175,6 @@ fn check(budget: TranscriptBudget, asked: u64, limit: u64) -> Result<(), RpcErro
         .into());
     }
     Ok(())
-}
-
-fn missing() -> RpcError {
-    RpcError::new(ErrorCode::SessionNotFound, "no matching saved session")
 }
 
 fn open_exact(directory: &Path, path: &Path, id: &str) -> Option<(File, u64)> {
