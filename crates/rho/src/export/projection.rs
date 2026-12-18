@@ -141,7 +141,16 @@ impl<'a> Transcript<'a> {
                     if let Some(mut display) = DisplayTranscript::from_display(text) {
                         display.0.retain_mut(|row| match row {
                             DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => true,
-                            DisplayRow::Notice(_) => options.tools,
+                            DisplayRow::Notice(text) => {
+                                if options.tools && !options.images {
+                                    if let Some((title, body)) = text.split_once('\n') {
+                                        let body =
+                                            super::markdown::without_images(Cow::Borrowed(body));
+                                        *text = format!("{title}\n{body}");
+                                    }
+                                }
+                                options.tools
+                            }
                             DisplayRow::Notification(row) => {
                                 if options.tools && !options.images {
                                     let body = std::mem::take(&mut row.card.body);

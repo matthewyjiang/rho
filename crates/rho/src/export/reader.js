@@ -30,7 +30,7 @@ addEventListener('resize',position);
 position();
 const input = $('.find input');
 const [prev,next] = all('.find button');
-let matches = [], active = 0, revealed;
+let results = [], count = 0, active = 0, revealed;
 function textNodes(block) {
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   const nodes = [];
@@ -45,10 +45,9 @@ function step(delta) {
     mark.replaceWith(mark.textContent);
     parent.normalize();
   }
-  const count = matches.length;
   prev.disabled = next.disabled = !count;
   active = count ? (active + delta + count) % count : 0;
-  const hit = matches[active];
+  const hit = results.find(result => result.end > active);
   const fold = hit?.block.closest('details');
   if (revealed && revealed !== fold) {
     revealed.open = false;
@@ -63,10 +62,12 @@ function step(delta) {
     revealed = fold;
   }
   // A tool can contain thousands of matches. Mark only the selected one.
+  const from = hit.offsets[active - hit.first];
+  const to = from + input.value.trim().length;
   let offset = 0;
   for (const node of textNodes(hit.block)) {
-    const start = Math.max(0, hit.start - offset);
-    const end = Math.min(node.length, hit.end - offset);
+    const start = Math.max(0, from - offset);
+    const end = Math.min(node.length, to - offset);
     offset += node.length;
     if (start < end) {
       const part = node.splitText(start);
@@ -76,21 +77,25 @@ function step(delta) {
       part.replaceWith(mark);
       mark.append(part);
     }
-    if (offset >= hit.end) break;
+    if (offset >= to) break;
   }
   $('mark.current')?.scrollIntoView({block:'center'});
   $('output').textContent = `${active+1} / ${count}`;
 }
 function find() {
-  matches = [];
+  results = [];
+  count = 0;
   active = 0;
   const q = input.value.trim();
   if (q) {
     const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-    for (const block of all('.title h1, main time, .prompt h2, .reply > *, .notice, summary span, .payload pre')) {
+    for (const block of all('main [data-search]')) {
       const text = textNodes(block).map(node=>node.data).join('');
-      for (const match of text.matchAll(pattern)) {
-        matches.push({block, start:match.index, end:match.index + match[0].length});
+      const offsets = Array.from(text.matchAll(pattern), match=>match.index);
+      if (offsets.length) {
+        const first = count;
+        count += offsets.length;
+        results.push({block, first, end:count, offsets});
       }
     }
   }

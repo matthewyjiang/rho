@@ -377,7 +377,7 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
     result.images.push(image("iVBORw0KGgp0b29s"));
     let export = export_with_messages(vec![
         message(Message::System("hidden-record".into())),
-        message(Message::System(concat!("[rho boundary transcript v1]\n",r#"[{"Message":{"title":"Test","sender":"A","recipient":"B","delivery":"received","body":"![chart](card-marker)","output":"![chart](literal-marker)","details":[]}}]"#).into())),
+        message(Message::System(concat!("[rho boundary transcript v1]\n",r#"[{"Notice":"Title\n![notice](notice-marker) `![literal](notice-code)`"},{"Message":{"title":"Test","sender":"A","recipient":"B","delivery":"received","body":"![chart](card-marker)","output":"![chart](literal-marker)","details":[]}}]"#).into())),
         message(Message::User(vec![
             ContentBlock::Text("visible-prompt ![inline-image](image-marker.png) `![literal](code-marker)`".into()),
             ContentBlock::Text("```md\n![example](resource-marker)\n```".into()),
@@ -449,6 +449,8 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
                 ("cell-example", true),
                 ("build-report.md", true),
                 ("shared-report.md", true),
+                ("notice-marker", tools && images),
+                ("notice-code", tools),
                 ("card-marker", tools && images),
                 ("literal-marker", tools),
                 ("resource-marker", true),

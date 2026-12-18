@@ -56,13 +56,16 @@ pub(super) fn write(transcript: &Transcript<'_>, out: &mut impl Write) -> anyhow
             escape(label.trim())
         )?;
     }
-    write!(out, "</nav><main><div class=\"title\"><h1>{title}</h1>")?;
+    write!(
+        out,
+        "</nav><main><div class=\"title\"><h1 data-search>{title}</h1>"
+    )?;
     if let Some(created) = transcript.created_at {
         let date = local_datetime(created).map_or_else(
             || created.to_string(),
             |d| d.format("%b %-d, %Y").to_string(),
         );
-        write!(out, "<time>{date}</time>")?;
+        write!(out, "<time data-search>{date}</time>")?;
     }
     writeln!(out, "</div>")?;
     let mut turn = 0;
@@ -94,7 +97,7 @@ fn time(out: &mut impl Write, timestamp: Option<u64>) -> io::Result<()> {
     if let Some(timestamp) = timestamp {
         write!(
             out,
-            r#"<time title="{}">{}</time>"#,
+            r#"<time data-search title="{}">{}</time>"#,
             format_datetime(timestamp),
             format_clock(timestamp)
         )?;
@@ -138,15 +141,19 @@ fn message(out: &mut impl Write, entry: &Entry<'_>) -> anyhow::Result<()> {
             author = false;
         }
         match block {
-            Block::Text(text) if user => write!(out, "<h2>{}</h2>", escape(text))?,
+            Block::Text(text) if user => write!(out, "<h2 data-search>{}</h2>", escape(text))?,
             Block::Text(text) => {
-                write!(out, "<div class=\"reply\">")?;
+                write!(out, "<div data-search class=\"reply\">")?;
                 markdown::write_html(out, text)?;
                 write!(out, "</div>")?;
             }
-            Block::Notice(text) => write!(out, "<pre class=\"notice\">{}</pre>", escape(text))?,
+            Block::Notice(text) => write!(
+                out,
+                "<pre data-search class=\"notice\">{}</pre>",
+                escape(text)
+            )?,
             Block::Image(attachment) => image(out, attachment)?,
-            Block::Aborted => write!(out, "<p>Operation aborted</p>")?,
+            Block::Aborted => write!(out, "<p data-search>Operation aborted</p>")?,
             Block::Tool { .. } => unreachable!(),
         }
         if user {
@@ -166,7 +173,7 @@ fn image(out: &mut impl Write, attachment: &Attachment<'_>) -> io::Result<()> {
             r#"<img alt="Attached image" src="data:{};base64,{}">"#,
             image.mime_type, image.data
         ),
-        Attachment::Unsupported => writeln!(out, "<p>Unsupported image</p>"),
+        Attachment::Unsupported => writeln!(out, "<p data-search>Unsupported image</p>"),
     }
 }
 
@@ -178,7 +185,7 @@ fn tool(
 ) -> anyhow::Result<()> {
     write!(
         out,
-        r#"<details class="tool"><summary><svg class="right" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg><span>"#
+        r#"<details class="tool"><summary><svg class="right" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg><span data-search>"#
     )?;
     if let Some(call) = call {
         write!(out, "{}", escape(&call.name))?;
@@ -194,7 +201,7 @@ fn tool(
     write!(out, "</span>")?;
     let status = result.map_or("no result", |r| r.status);
     if status != "ok" {
-        write!(out, "<strong>{status}</strong>")?;
+        write!(out, "<strong data-search>{status}</strong>")?;
     }
     time(out, timestamp)?;
     write!(out, "</summary><div class=\"payload\">")?;
@@ -211,7 +218,7 @@ fn tool(
                         .is_some_and(|args| args.len() == 1)
             })
         {
-            write!(out, "<pre><code class=\"language-diff\">")?;
+            write!(out, "<pre data-search><code class=\"language-diff\">")?;
             for line in patch.split_inclusive('\n') {
                 match line.as_bytes().first() {
                     Some(b'+') => write!(out, "<span class=\"add\">{}</span>", escape(line))?,
@@ -223,14 +230,18 @@ fn tool(
         } else {
             write!(
                 out,
-                "<pre><code class=\"language-json\">{}</code></pre>",
+                "<pre data-search><code class=\"language-json\">{}</code></pre>",
                 escape(&serde_json::to_string_pretty(&call.arguments)?)
             )?;
         }
     }
     if let Some(result) = result {
         time(out, result.timestamp)?;
-        write!(out, "<pre><code>{}</code></pre>", escape(result.content))?;
+        write!(
+            out,
+            "<pre data-search><code>{}</code></pre>",
+            escape(result.content)
+        )?;
         for attachment in &result.images {
             image(out, attachment)?;
         }
