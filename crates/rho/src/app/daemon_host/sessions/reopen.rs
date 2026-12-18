@@ -210,6 +210,19 @@ impl ReopenLocks {
         }
     }
 
+    /// A download may abandon its request, so it never registers a waiter.
+    pub(super) fn try_lock(&self, id: &SessionId) -> Option<ReopenGuard<'_>> {
+        let mut map = self.map();
+        let held = Arc::clone(map.entry(id.clone()).or_default())
+            .try_lock_owned()
+            .ok()?;
+        Some(ReopenGuard {
+            locks: self,
+            id: id.clone(),
+            held,
+        })
+    }
+
     fn map(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>> {
         // Only inserted into and removed from whole.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)

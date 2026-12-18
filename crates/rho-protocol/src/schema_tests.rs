@@ -510,6 +510,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("ToolStatus", reads_as(unseen(), ToolStatus::Unknown)),
         (
+            "TranscriptBudget",
+            reads_as(unseen(), TranscriptBudget::Unknown),
+        ),
+        (
+            "TranscriptFailure",
+            reads_as(unseen_kind(), TranscriptFailure::Unknown),
+        ),
+        (
             "TreeRowContent",
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),

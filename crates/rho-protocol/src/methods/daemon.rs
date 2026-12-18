@@ -356,6 +356,8 @@ pub enum DaemonFeature {
     HostStreamQueuedReads,
     /// It accepts session attachment batches via [`super::HOST_UPLOAD_BEGIN`].
     SessionUploads,
+    /// Direct frontends can download saved transcripts via [`super::SESSION_EXPORT_BEGIN`].
+    SessionExport,
     /// It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not
     /// name it answers it with [`crate::ErrorCode::MethodNotFound`].
     HostShellForeground,

@@ -4757,6 +4757,11 @@
           "type": "string"
         },
         {
+          "const": "session_export",
+          "description": "Direct frontends can download saved transcripts via [`super::SESSION_EXPORT_BEGIN`].",
+          "type": "string"
+        },
+        {
           "const": "host_shell_foreground",
           "description": "It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not\nname it answers it with [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
@@ -20130,6 +20135,121 @@
       ],
       "type": "object"
     },
+    "SessionExportBeginParams": {
+      "additionalProperties": false,
+      "description": "All choices are explicit. No preset or destination crosses the wire.",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/TranscriptFormat"
+        },
+        "include_images": {
+          "type": "boolean"
+        },
+        "include_timestamps": {
+          "type": "boolean"
+        },
+        "include_tools": {
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "workspace_sha256": {
+          "$ref": "#/$defs/SessionWorkspaceDigest"
+        }
+      },
+      "required": [
+        "session",
+        "workspace_sha256",
+        "format",
+        "include_images",
+        "include_tools",
+        "include_timestamps"
+      ],
+      "type": "object"
+    },
+    "SessionExportBeginResponse": {
+      "properties": {
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer"
+      ],
+      "type": "object"
+    },
+    "SessionExportCloseParams": {
+      "additionalProperties": false,
+      "properties": {
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer"
+      ],
+      "type": "object"
+    },
+    "SessionExportCloseResponse": {
+      "type": "object"
+    },
+    "SessionExportId": {
+      "description": "Names a reservation only on the connection that made it.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "SessionExportReadParams": {
+      "additionalProperties": false,
+      "properties": {
+        "offset": {
+          "description": "The number of decoded bytes received so far, starting at zero.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "SessionExportReadResponse": {
+      "properties": {
+        "complete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TranscriptReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "$ref": "#/$defs/TranscriptBytes"
+        },
+        "offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer",
+        "offset",
+        "data"
+      ],
+      "type": "object"
+    },
     "SessionForkParams": {
       "description": "Params of [`SESSION_FORK`]. The fork starts from the session's\nconversation as last saved and never writes back to it. It works in\nthe session's workspace as the agent the session was saved as, with its\nmodel, tools, and added directories, so a provider's prompt cache can\nserve the shared conversation. It opens in\n[`crate::PermissionMode::Supervised`], or in\n[`crate::PermissionMode::Plan`] when the session was saved in plan mode,\nand its first turn tells the model it works beside the session.\n\nA session that saved nothing is [`crate::ErrorCode::SessionNotFound`];\na fork, a subagent's or workflow node's session, or one rebound to\nanother agent is [`crate::ErrorCode::SessionOpenFailed`]; one another\nprocess has open is [`crate::ErrorCode::SessionInUse`]. The fork is\nsaved as the session's: [`super::SESSION_LIST`] leaves it out, and\n[`super::SESSION_DELETE`] of the session deletes it.",
       "properties": {
@@ -22834,6 +22954,18 @@
       ],
       "type": "object"
     },
+    "SessionWorkspaceDigest": {
+      "description": "Equality check on the daemon's exact workspace, not a path to open.",
+      "items": {
+        "format": "uint8",
+        "maximum": 255,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "maxItems": 32,
+      "minItems": 32,
+      "type": "array"
+    },
     "SessionWorktree": {
       "description": "A git worktree the daemon added for a session to work in (#1673).",
       "properties": {
@@ -24782,6 +24914,157 @@
       ],
       "description": "Where a tool call is."
     },
+    "TranscriptBudget": {
+      "anyOf": [
+        {
+          "enum": [
+            "chunk_bytes",
+            "output_bytes",
+            "source_bytes",
+            "entries",
+            "concurrent_exports"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "TranscriptBytes": {
+      "description": "A bounded base64 payload. Never print the contents in diagnostics.",
+      "type": "string"
+    },
+    "TranscriptFailure": {
+      "anyOf": [
+        {
+          "properties": {
+            "asked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "budget": {
+              "$ref": "#/$defs/TranscriptBudget"
+            },
+            "kind": {
+              "const": "limit",
+              "type": "string"
+            },
+            "limit": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "budget",
+            "asked",
+            "limit"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "interrupted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "invalid_offset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "render",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Typed data for [`ErrorCode::SessionExportFailed`]. A failed transfer\nnever resumes; discard its bytes and start a fresh export."
+    },
+    "TranscriptFormat": {
+      "enum": [
+        "html",
+        "markdown",
+        "json"
+      ],
+      "type": "string"
+    },
+    "TranscriptReceipt": {
+      "description": "SHA-256 of all decoded bytes, in order. Only this receipt marks success.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 32,
+          "minItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "bytes",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "TreeNodeId": {
       "description": "One node of a session's saved tree: what [`SESSION_REWIND`] takes, and\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspace`] take as a string until the\nnext major (see [`super::SessionChange::SelectNode`]).",
       "type": "string"
@@ -26598,6 +26881,12 @@
       },
       "name": "SessionControlFailed"
     },
+    "-32090": {
+      "data": {
+        "$ref": "#/$defs/TranscriptFailure"
+      },
+      "name": "SessionExportFailed"
+    },
     "-32012": {
       "name": "SessionInUse"
     },
@@ -27711,6 +28000,30 @@
       },
       "result": {
         "$ref": "#/$defs/SessionDetachResponse"
+      }
+    },
+    "rho/session/export/begin": {
+      "params": {
+        "$ref": "#/$defs/SessionExportBeginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionExportBeginResponse"
+      }
+    },
+    "rho/session/export/close": {
+      "params": {
+        "$ref": "#/$defs/SessionExportCloseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionExportCloseResponse"
+      }
+    },
+    "rho/session/export/read": {
+      "params": {
+        "$ref": "#/$defs/SessionExportReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionExportReadResponse"
       }
     },
     "rho/session/fork": {

@@ -39,6 +39,8 @@ pub(crate) enum Outgoing {
     /// A response, which shares compression context with the rest of the
     /// stream or not.
     Response(Response, CompressionContext),
+    /// Discard on shutdown; retain the producer's credits until written.
+    WhileConnected(Response, CompressionContext, Vec<OwnedSemaphorePermit>),
     /// Holds its queue permit until written.
     Notification(jsonrpc::Notification, OwnedSemaphorePermit),
     /// [`crate::methods::DAEMON_STOPPING`] with this ending, which a
@@ -64,6 +66,12 @@ pub(crate) struct Responder {
     pub(crate) outbox: Outbox,
     /// Whether the answer shares compression context with the rest.
     context: CompressionContext,
+    delivery: Delivery,
+}
+
+enum Delivery {
+    Drain,
+    WhileConnected(Vec<OwnedSemaphorePermit>),
 }
 
 impl Responder {
@@ -72,7 +80,16 @@ impl Responder {
             id: Some(id),
             outbox: outbox.clone(),
             context,
+            delivery: Delivery::Drain,
         }
+    }
+
+    pub(crate) fn while_connected(mut self, permit: OwnedSemaphorePermit) -> Self {
+        match &mut self.delivery {
+            Delivery::Drain => self.delivery = Delivery::WhileConnected(vec![permit]),
+            Delivery::WhileConnected(credits) => credits.push(permit),
+        }
+        self
     }
 
     pub(crate) fn send(mut self, outcome: Result<Value, RpcError>) {
@@ -86,7 +103,13 @@ impl Responder {
                 id: Some(id),
                 outcome,
             };
-            let _ = self.outbox.send(Outgoing::Response(response, self.context));
+            let outgoing = match &mut self.delivery {
+                Delivery::Drain => Outgoing::Response(response, self.context),
+                Delivery::WhileConnected(credits) => {
+                    Outgoing::WhileConnected(response, self.context, std::mem::take(credits))
+                }
+            };
+            let _ = self.outbox.send(outgoing);
         }
     }
 }
@@ -113,6 +136,7 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
     while let Some(outgoing) = inbox.recv().await {
         // The permit returns to the queue once the line is written.
         let mut _permit = None;
+        let _credits;
         let mut compressing = None;
         let (message, context) = match outgoing {
             Outgoing::Hello {
@@ -123,6 +147,13 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
                 (Message::Response(answer), CompressionContext::Shared)
             }
             Outgoing::Response(response, context) => (Message::Response(response), context),
+            Outgoing::WhileConnected(response, context, credits) => {
+                if *closing.borrow() {
+                    continue;
+                }
+                _credits = credits;
+                (Message::Response(response), context)
+            }
             Outgoing::Notification(notification, permit) => {
                 _permit = Some(permit);
                 let context = notification_context(&notification.method);

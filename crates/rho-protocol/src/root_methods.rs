@@ -2,6 +2,7 @@
 //! name order, so two changes that each add one merge cleanly: a list
 //! rustfmt wraps rewraps whole at one more name.
 
+pub use crate::methods::transcript::*;
 pub use crate::methods::AgentAccess;
 pub use crate::methods::AgentInfo;
 pub use crate::methods::AgentModel;

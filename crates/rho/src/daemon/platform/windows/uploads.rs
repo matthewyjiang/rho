@@ -30,8 +30,8 @@ use windows_sys::{
             GetVolumeInformationByHandleW, QueryDosDeviceW, SetFileInformationByHandle,
             BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_GENERIC_READ,
-            FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TRAVERSE, SYNCHRONIZE, VOLUME_NAME_NT,
+            FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, SYNCHRONIZE, VOLUME_NAME_NT,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -59,6 +59,7 @@ enum Action {
     Open,
     Create,
     MoveOrRemove,
+    ReadTranscript,
 }
 
 impl Dir {
@@ -81,12 +82,16 @@ impl Dir {
             scan: Mutex::new(()),
         };
         for name in path[3..].split('\\') {
-            component(name)?;
-            let (file, _) = acquire(Some(&dir.file), name, Kind::Home, Action::Open)?;
-            dir.ancestors.push(dir.file);
-            dir.file = Arc::new(file);
+            dir = dir.home_child(name)?;
         }
         Ok(dir)
+    }
+
+    pub(crate) fn home_child(mut self, name: &str) -> io::Result<Self> {
+        let (file, _) = self.child(name, Kind::Home, Action::Open)?;
+        self.ancestors.push(self.file);
+        self.file = Arc::new(file);
+        Ok(self)
     }
 
     pub(crate) fn open(&self, name: &str) -> io::Result<Self> {
@@ -120,6 +125,13 @@ impl Dir {
 
     pub(crate) fn reader(&self, name: &str) -> io::Result<File> {
         self.child(name, Kind::File, Action::Open)
+            .map(|(file, _)| file)
+    }
+
+    // Session files inherit their directory ACL, unlike uploads. Keep the
+    // same relative open, reparse, spelling and single-link checks.
+    pub(crate) fn transcript(&self, name: &str) -> io::Result<File> {
+        self.child(name, Kind::File, Action::ReadTranscript)
             .map(|(file, _)| file)
     }
 
@@ -203,6 +215,10 @@ impl Dir {
     }
 
     pub(crate) fn names(&self) -> io::Result<Vec<String>> {
+        self.names_up_to(usize::MAX)
+    }
+
+    pub(crate) fn names_up_to(&self, limit: usize) -> io::Result<Vec<String>> {
         // FILE_NAMES_INFORMATION with room for one maximum-length NTFS name.
         #[repr(C)]
         struct Entry {
@@ -215,6 +231,9 @@ impl Dir {
         let mut names = Vec::new();
         let mut restart = true;
         loop {
+            if names.len() == limit {
+                return Ok(names);
+            }
             let mut block = IO_STATUS_BLOCK::default();
             let mut entry = Entry {
                 next: 0,
@@ -297,6 +316,10 @@ fn acquire(
         access |= FILE_GENERIC_WRITE;
     }
     let (options, share) = match kind {
+        Kind::File if action == Action::ReadTranscript => (
+            FILE_NON_DIRECTORY_FILE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        ),
         Kind::File => (FILE_NON_DIRECTORY_FILE, 0),
         Kind::Home | Kind::Directory => (FILE_DIRECTORY_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE),
     };
@@ -337,7 +360,7 @@ fn acquire(
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if kind != Kind::Home {
+    if kind != Kind::Home && action != Action::ReadTranscript {
         verify_upload(&file)?;
     }
     if parent.is_some() && action != Action::Create {

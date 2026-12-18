@@ -45,6 +45,7 @@ mod summary_tests;
 #[path = "session_tests.rs"]
 mod tests;
 mod title;
+mod transcript;
 pub(crate) mod tree;
 #[cfg(test)]
 #[path = "session_tree_tests.rs"]
@@ -79,6 +80,7 @@ use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
 pub(crate) use persistence::NoSessionFound;
 pub(crate) use title::TitleRejected;
+pub(crate) use transcript::SnapshotError;
 pub(crate) use workspace_scope::Workspace;
 
 #[derive(Clone, Debug)]
@@ -491,6 +493,24 @@ impl Session {
             .ok()
             .flatten();
 
+        Self::export_tree(
+            tree,
+            record.summary.id,
+            record.summary.cwd,
+            record.summary.created_at,
+            record.summary.updated_at,
+            title,
+        )
+    }
+
+    fn export_tree(
+        tree: tree::SessionTree,
+        id: String,
+        cwd: PathBuf,
+        created_at: u64,
+        updated_at: u64,
+        title: Option<String>,
+    ) -> anyhow::Result<SessionExport> {
         let messages = match tree.active_leaf_id() {
             Some(active_leaf_id) => loaded_history::insert_interrupted_display_placeholders(
                 tree.projected_display(active_leaf_id)?,
@@ -498,10 +518,10 @@ impl Session {
             None => Vec::new(),
         };
         Ok(SessionExport {
-            id: record.summary.id,
-            cwd: record.summary.cwd,
-            created_at: record.summary.created_at,
-            updated_at: record.summary.updated_at,
+            id,
+            cwd,
+            created_at,
+            updated_at,
             title,
             messages: messages
                 .into_iter()

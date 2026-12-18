@@ -99,6 +99,9 @@ macro_rules! nobody_uses_it {
 #[path = "upload_tests.rs"]
 mod uploads;
 
+#[path = "export_tests.rs"]
+mod exports;
+
 /// A handshake hook a service heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Heard {
@@ -592,6 +595,9 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (USAGE_HISTORY_READ, None, CAPABILITY_REQUIRED),
                 (MCP_PROBE, None, CAPABILITY_REQUIRED),
                 (SESSION_ANSWER, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_BEGIN, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_CLOSE, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_READ, None, CAPABILITY_REQUIRED),
                 (SESSION_HOLD, None, CAPABILITY_REQUIRED),
                 (SYNC_COMPARE, None, CAPABILITY_REQUIRED),
                 (SYNC_EXPORT, None, CAPABILITY_REQUIRED),
@@ -1122,6 +1128,14 @@ impl Service for HostingService {
 impl SettingsService for HostingService {}
 
 impl HostService for HostingService {
+    async fn export_session(
+        &self,
+        _: Caller,
+        _: SessionExportBeginParams,
+    ) -> Result<crate::TranscriptStream, RpcError> {
+        std::future::pending().await
+    }
+
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         let mut stream = caller.open_stream()?;
         tokio::spawn(async move {

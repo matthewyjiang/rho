@@ -83,6 +83,7 @@ pub(crate) enum Route {
     /// connection keeps sending: an attach or observe, a login, a watched
     /// read, a job list, or a browser watch.
     Stream(StreamRequest),
+    Export(Result<crate::server_export::ExportCall, RpcError>, Caller),
     Upload(UploadCall, Value, Caller),
     /// `rho/session/detach`: the connection stops that session's forwarder
     /// and answers in place.
@@ -147,6 +148,11 @@ impl Connection {
                     ));
                 }
                 match method {
+                    SESSION_EXPORT_BEGIN | SESSION_EXPORT_READ | SESSION_EXPORT_CLOSE => {
+                        declared.permit(SESSION_OBSERVE)?;
+                        let call = crate::server_export::ExportCall::decode(method, params);
+                        Ok(Route::Export(call, caller.for_call()))
+                    }
                     SESSION_ATTACH => {
                         let query = decode_params::<SessionAttachQueried>(params)?;
                         declared.permit_setup(&query.params.setup)?;

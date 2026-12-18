@@ -44,6 +44,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::SteerAttachments,
         DaemonFeature::SteerRetries,
         DaemonFeature::StoppingNotice,
+        DaemonFeature::SessionExport,
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
         DaemonFeature::HeldQuestions,
