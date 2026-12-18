@@ -143,7 +143,7 @@ impl Session {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|t| t.as_secs());
-        let (created, updated) = tree.export_times(Some(stamp), modified);
+        let (created, updated) = tree.export_times(|| Some(stamp), modified);
         Self::export_tree(tree, id.to_owned(), cwd, created, updated, title)
             .map_err(|_| TranscriptFailure::Unavailable.into())
     }

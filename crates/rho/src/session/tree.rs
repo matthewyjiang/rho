@@ -480,7 +480,11 @@ impl SessionTree {
         Ok(tree)
     }
 
-    pub(super) fn export_times(&self, stamp: Option<u64>, modified: Option<u64>) -> (u64, u64) {
+    pub(super) fn export_times(
+        &self,
+        stamp: impl FnOnce() -> Option<u64>,
+        modified: Option<u64>,
+    ) -> (u64, u64) {
         let updated = self
             .updated_at
             .filter(|time| *time != 0)
@@ -488,7 +492,7 @@ impl SessionTree {
             .unwrap_or_default();
         let created = self
             .created_at
-            .or(stamp)
+            .or_else(stamp)
             .filter(|time| *time != 0)
             .unwrap_or(updated);
         (created, updated)
@@ -764,7 +768,7 @@ impl SessionTree {
             .ok_or_else(|| anyhow::anyhow!("session file has invalid name: {}", path.display()))?;
         let (file_size, file_mtime) = super::persistence::session_file_stats(path);
         let (created_at, updated_at) = self.export_times(
-            super::persistence::timestamp_from_filename(path),
+            || super::persistence::timestamp_from_filename(path),
             file_mtime.map(|mtime| mtime as u64),
         );
 

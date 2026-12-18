@@ -18,17 +18,22 @@ use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 const INDEX_FILE_NAME: &str = "index.sqlite3";
 
-static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Connection>>>>> =
-    OnceLock::new();
+struct CachedIndex {
+    connection: Arc<Mutex<Connection>>,
+    // Record identity at open, not after a home symlink might have moved.
+    canonical_root: Option<PathBuf>,
+}
 
-/// A download may use an existing index but must never create or migrate one.
-pub(super) fn cached_index(session_root: &Path) -> Option<Arc<Mutex<Connection>>> {
-    INDEX_CONNECTIONS
-        .get()?
-        .lock()
-        .ok()?
-        .get(&session_root.join(INDEX_FILE_NAME))
-        .cloned()
+static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, CachedIndex>>> = OnceLock::new();
+
+/// The daemon pins its canonical home, but a foreground session may have
+/// opened the same index under the original RHO_HOME spelling.
+pub(super) fn cached_index(root: &Path) -> Option<(PathBuf, Arc<Mutex<Connection>>)> {
+    let cache = INDEX_CONNECTIONS.get()?.lock().ok()?;
+    let (path, index) = cache
+        .iter()
+        .find(|(_, db)| db.canonical_root.as_deref() == Some(root))?;
+    Some((path.parent()?.to_owned(), Arc::clone(&index.connection)))
 }
 
 /// Fsyncs the index WAL so every commit this process can read is durable.
@@ -95,7 +100,7 @@ pub(in crate::session) fn open_index(
         .expect("session index cache poisoned")
         .get(&path)
     {
-        return Ok(Arc::clone(connection));
+        return Ok(Arc::clone(&connection.connection));
     }
     // Open without holding the cache lock: opening can wait on another
     // process's write lock, and that wait must not stall other index roots.
@@ -110,10 +115,15 @@ pub(in crate::session) fn open_index(
         ParentDirectoryPrivacy::EnforcePrivate,
         |connection| migrate_index(connection).map_err(IndexOpenError::from_migration),
     )?;
-    let opened = Arc::new(Mutex::new(database.into_connection()));
+    let opened = CachedIndex {
+        connection: Arc::new(Mutex::new(database.into_connection())),
+        canonical_root: session_root.canonicalize().ok(),
+    };
     // A racing opener may have won; keep its connection so every caller shares one.
     let mut connections = connections.lock().expect("session index cache poisoned");
-    Ok(Arc::clone(connections.entry(path).or_insert(opened)))
+    Ok(Arc::clone(
+        &connections.entry(path).or_insert(opened).connection,
+    ))
 }
 
 /// Open failures. SQLite errors stay a direct `source()` (not transparent) so

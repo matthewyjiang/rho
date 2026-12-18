@@ -399,6 +399,9 @@ not its live deltas or queued messages. Later turns and branch changes do not
 alter the download. The daemon does not attach, run a session, fetch attachments
 or save a file. An unsaved or ambiguous session, a workspace mismatch or a
 missing index binding is not a download. A session being changed may be busy.
+After a daemon restart a client must refresh the session and its workspace
+before starting a new export. The download only uses the daemon's current
+index binding; it never opens or repairs an index as a side effect.
 
 Read one chunk at a time from offset zero. Check the transfer id and offset on
 each reply. Decode `data` (standard padded base64, at most 256 KiB decoded),

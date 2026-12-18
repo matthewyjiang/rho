@@ -174,7 +174,7 @@ async fn serve<S: Service>(
 ) {
     let mut offset = 0;
     let mut source = None;
-    let open = service.host().export_session(caller, params);
+    let open = async { service.host().export_session(caller, params).await };
     tokio::pin!(open);
     while let Ok(Some(pull)) = tokio::time::timeout(IDLE, pulls.recv()).await {
         if pull.offset != offset {
