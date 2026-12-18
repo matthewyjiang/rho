@@ -1,17 +1,14 @@
 //! The only display data available to shareable formats. In particular,
 //! borrowing a whole Message would also expose provider and reasoning state.
 
-use std::{
-    borrow::Cow,
-    collections::{HashMap, VecDeque},
-};
+use std::{borrow::Cow, collections::HashMap};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rho_sdk::model::{ContentBlock, ImageContent, SemanticMessage, ToolCall, ToolResult};
 use serde::Serialize;
 
 use super::{SessionExport, TranscriptOptions};
-use crate::display_transcript::DisplayTranscript;
+use crate::display_transcript::{DisplayRow, DisplayTranscript};
 
 #[derive(Serialize)]
 pub(super) struct Transcript<'a> {
@@ -106,7 +103,7 @@ impl<'a> Transcript<'a> {
         let mut messages: Vec<Entry<'a>> = Vec::new();
         // Match only earlier calls, once each. Reused IDs must not replay a
         // previous result or swallow a second, unpaired output.
-        let mut pending: HashMap<&str, VecDeque<(usize, usize)>> = HashMap::new();
+        let mut pending: HashMap<&str, (usize, usize)> = HashMap::new();
         for entry in &export.messages {
             let timestamp = entry.timestamp.filter(|_| options.timestamps);
             let semantic = entry.message.semantic();
@@ -122,10 +119,7 @@ impl<'a> Transcript<'a> {
                 }
                 SemanticMessage::ToolResult(result) if options.tools => {
                     let output = Output::new(result, timestamp, options);
-                    if let Some((row, block)) = pending
-                        .get_mut(result.id.as_str())
-                        .and_then(VecDeque::pop_front)
-                    {
+                    if let Some((row, block)) = pending.remove(result.id.as_str()) {
                         let Block::Tool { result, .. } = &mut messages[row].blocks[block] else {
                             unreachable!("pending indexes only tool calls")
                         };
@@ -142,9 +136,20 @@ impl<'a> Transcript<'a> {
                     }
                     continue;
                 }
-                SemanticMessage::System(text) if options.tools => {
+                SemanticMessage::System(text) => {
                     // Only the host's display cards, never a system prompt.
-                    if let Some(display) = DisplayTranscript::from_display(text) {
+                    if let Some(mut display) = DisplayTranscript::from_display(text) {
+                        if !options.tools {
+                            display.0.retain(|row| {
+                                matches!(
+                                    row,
+                                    DisplayRow::Compaction(_) | DisplayRow::Handoff { .. }
+                                )
+                            });
+                        }
+                        if display.0.is_empty() {
+                            continue;
+                        }
                         messages.push(Entry {
                             role: Role::Notice,
                             timestamp,
@@ -153,23 +158,27 @@ impl<'a> Transcript<'a> {
                     }
                     continue;
                 }
-                SemanticMessage::System(_)
-                | SemanticMessage::BoundaryInput(_)
+                SemanticMessage::BoundaryInput(_)
                 | SemanticMessage::ToolResult(_)
                 | SemanticMessage::CompactionSummary(_)
                 | SemanticMessage::ModelContext(_)
                 | SemanticMessage::ReasoningShift(_) => continue,
             };
             let mut blocks = Vec::new();
-            for block in content {
+            let mut content = content.iter().peekable();
+            while let Some(block) = content.next() {
                 blocks.push(match block {
                     ContentBlock::Text(text) => {
-                        let text = if options.images {
-                            Cow::Borrowed(text.as_str())
-                        } else {
-                            super::markdown::without_images(text)
-                        };
-                        if text.is_empty() {
+                        // Providers can split a single code fence or image reference across text blocks.
+                        let mut text = Cow::Borrowed(text.as_str());
+                        while let Some(ContentBlock::Text(next)) = content.peek() {
+                            text.to_mut().push_str(next);
+                            content.next();
+                        }
+                        if !options.images {
+                            text = super::markdown::without_images(text);
+                        }
+                        if text.trim().is_empty() {
                             continue;
                         }
                         Block::Text(text)
@@ -178,10 +187,7 @@ impl<'a> Transcript<'a> {
                         Block::Image(Attachment::new(image))
                     }
                     ContentBlock::ToolCall(call) if options.tools => {
-                        pending
-                            .entry(&call.id)
-                            .or_default()
-                            .push_back((messages.len(), blocks.len()));
+                        pending.insert(&call.id, (messages.len(), blocks.len()));
                         Block::Tool {
                             call: Some(call),
                             result: None,
@@ -189,6 +195,9 @@ impl<'a> Transcript<'a> {
                     }
                     ContentBlock::Image(_) | ContentBlock::ToolCall(_) => continue,
                 });
+            }
+            if role == Role::User && blocks.is_empty() {
+                blocks.push(Block::Text(Cow::Borrowed("[Content omitted]")));
             }
             if aborted {
                 blocks.push(Block::Aborted);

@@ -102,13 +102,15 @@ fn pairs_tool_results_and_renders_orphans_standalone() {
             "bash",
             serde_json::json!({"command": "ls"}),
         )),
+        message(tool_call("call-1", "retry", serde_json::json!({}))),
         message(tool_result("call-1", "Cargo.toml\nsrc")),
         message(tool_result("call-9", "dangling")),
     ]);
 
     let html = render_html(&export);
 
-    assert_eq!(html.matches("<details class=\"tool\"").count(), 2);
+    assert_eq!(html.matches("<details class=\"tool\"").count(), 3);
+    assert!(html.find("retry").unwrap() < html.find("Cargo.toml").unwrap());
     assert!(html.contains("Cargo.toml\nsrc"));
     assert!(html.contains("dangling"));
 }
@@ -367,8 +369,18 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
         message(Message::user_text(
             "visible-prompt ![inline-image](image-marker.png) `![literal](code-marker)`",
         )),
-        message(Message::assistant_text(
-            "![ref][chart]\n\n[chart]: reference-marker.png",
+        message(Message::Assistant(
+            vec![
+                ContentBlock::Text("![ref][chart]\n\n".into()),
+                ContentBlock::Text("[chart]: reference-marker.png\n\n```md\n".into()),
+                ContentBlock::Text(
+                    "![example](fenced-marker.png)\n```\n\n[report](build-report.md)".into(),
+                ),
+            ]
+            .into(),
+        )),
+        message(Message::User(
+            vec![ContentBlock::Image(image("iVBORw0KGgp1c2Vy"))].into(),
         )),
         message(Message::AbortedAssistant(
             AbortedAssistant {
@@ -405,6 +417,9 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
                     timestamps,
                 },
             );
+            if format == ExportFormat::Html {
+                assert_eq!(doc.matches("<section id=").count(), 2);
+            }
             let marker = match format {
                 ExportFormat::Html => "<time",
                 ExportFormat::Markdown => &format_datetime(1_700_000_050),
@@ -415,6 +430,8 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
                 ("image-marker", images),
                 ("reference-marker", images),
                 ("code-marker", true),
+                ("fenced-marker", true),
+                ("build-report.md", true),
                 ("visible-reply", true),
                 ("hidden-", false),
                 ("iVBORw0KGgp1c2Vy", images),

@@ -5,11 +5,11 @@ use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag, TagEnd};
 
 /// Remove actual Markdown images and their reference definitions together.
 /// The parser leaves image syntax inside code untouched.
-pub(super) fn without_images(text: &str) -> Cow<'_, str> {
+pub(super) fn without_images(text: Cow<'_, str>) -> Cow<'_, str> {
     if !text.contains("![") {
-        return Cow::Borrowed(text);
+        return text;
     }
-    let mut parser = Parser::new(text).into_offset_iter();
+    let mut parser = Parser::new(&text).into_offset_iter();
     let mut ranges = Vec::new();
     while let Some((event, range)) = parser.next() {
         if let Event::Start(Tag::Image { id, .. }) = event {
@@ -22,7 +22,7 @@ pub(super) fn without_images(text: &str) -> Cow<'_, str> {
         }
     }
     if ranges.is_empty() {
-        return Cow::Borrowed(text);
+        return text;
     }
     ranges.sort_unstable_by_key(|range| range.start);
     let mut remaining = String::new();
@@ -63,9 +63,21 @@ pub(super) fn to_html(text: &str) -> String {
 
             match event {
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
-                Event::Start(Tag::Link { .. })
-                | Event::End(TagEnd::Link)
-                | Event::End(TagEnd::Image) => Event::Text("".into()),
+                Event::Start(Tag::Link {
+                    dest_url,
+                    link_type,
+                    ..
+                }) => {
+                    if matches!(
+                        link_type,
+                        pulldown_cmark::LinkType::Autolink | pulldown_cmark::LinkType::Email
+                    ) {
+                        Event::Text("".into())
+                    } else {
+                        Event::Text(format!("{dest_url} · ").into())
+                    }
+                }
+                Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => Event::Text("".into()),
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     let path = if dest_url.starts_with("data:") {
                         "embedded image"

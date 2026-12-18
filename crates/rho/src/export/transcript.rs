@@ -89,7 +89,7 @@ pub(super) fn write_markdown(
                         if let Some(time) = result.timestamp {
                             writeln!(out, "{}\n", super::format_datetime(time))?;
                         }
-                        fenced(out, "", &result.content)?;
+                        fenced(out, "", result.content)?;
                         for attachment in &result.images {
                             image(out, attachment)?;
                         }

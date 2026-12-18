@@ -230,7 +230,7 @@ fn tool(
     }
     if let Some(result) = result {
         time(out, result.timestamp)?;
-        write!(out, "<pre><code>{}</code></pre>", escape(&result.content))?;
+        write!(out, "<pre><code>{}</code></pre>", escape(result.content))?;
         for attachment in &result.images {
             image(out, attachment)?;
         }
