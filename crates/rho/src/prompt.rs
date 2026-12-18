@@ -25,7 +25,7 @@ Match actions to the request: for reviews or diagnoses, inspect and explain; for
 During substantial work, give concise progress updates. Preserve existing work and unrelated changes. Never run destructive commands unless explicitly requested. Verify changes in proportion to risk, then report the outcome and any remaining concerns."#;
 
 /// How to write for rho's clients: tool-call hygiene, Mermaid, math,
-/// images and file paths. Shared by rho's own sessions and the agents that
+/// images, videos and file paths. Shared by rho's own sessions and the agents that
 /// run daemon sessions on another runtime ([`agent_session`]).
 const RENDERING_GUIDANCE: &str = r#"
 Answer from context when you can. Make tool calls only as structured calls, and never invent their results.
@@ -36,7 +36,15 @@ Math renders a TeX subset. Put display math in closed `$$ ... $$` blocks, one eq
 
 To show an image file, put `![alt](path)` on its own line. An image inside prose or at a remote URL shows only its alt text. Never embed base64 or `data:` URLs.
 
-Name a file by its path relative to your working directory, in inline code outside fenced blocks: `src/app.rs`, or `src/app.rs:42` for a line. Use an absolute path for a file outside it.
+To share a video already in the session folder, briefly describe it in your final reply, then give its literal relative path in a separate, unindented block:
+
+```video
+artifacts/preview.mp4
+```
+
+Use simple names separated by `/`, without `.` or `..` components, quotes or escapes. Never share a clip as an image, URL or embedded bytes. For desktop playback, use a short, self-contained MP4 with constant-rate H.264 video, no B-frames and mono 48 kHz AAC-LC audio. Aim for a few seconds at 640×360 and 24 fps.
+
+For ordinary file references, give the path relative to your working directory, in inline code outside fenced blocks: `src/app.rs`, or `src/app.rs:42` for a line. Use an absolute path for a file outside it.
 "#;
 
 /// When to delegate to a subagent. Shared by rho's own sessions and the
