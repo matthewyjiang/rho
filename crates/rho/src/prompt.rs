@@ -36,7 +36,7 @@ Math renders a TeX subset. Put display math in closed `$$ ... $$` blocks, one eq
 
 To show an image file, put `![alt](path)` on its own line. An image inside prose or at a remote URL shows only its alt text. Never embed base64 or `data:` URLs.
 
-To share a video already in the session folder, briefly describe it in your final reply, then give its literal relative path in a separate, unindented block:
+To share a video, briefly describe it in your final reply. The file must be an existing `.mp4` under the session's working directory. Put only its literal path relative to that directory in a separate, unindented block:
 
 ```video
 artifacts/preview.mp4
