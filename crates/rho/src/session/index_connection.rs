@@ -26,14 +26,36 @@ struct CachedIndex {
 
 static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, CachedIndex>>> = OnceLock::new();
 
-/// The daemon pins its canonical home, but a foreground session may have
-/// opened the same index under the original RHO_HOME spelling.
-pub(super) fn cached_index(root: &Path) -> Option<(PathBuf, Arc<Mutex<Connection>>)> {
+/// The daemon pins its canonical home, but foreground sessions may have
+/// recorded other spellings. Keep all those names with the selected handle.
+pub(super) struct TranscriptIndex {
+    pub(super) db: Arc<Mutex<Connection>>,
+    roots: Vec<PathBuf>,
+}
+
+impl TranscriptIndex {
+    pub(super) fn relative<'p>(&self, path: &'p Path) -> Option<&'p Path> {
+        self.roots
+            .iter()
+            .filter_map(|root| path.strip_prefix(root).ok())
+            .min_by_key(|relative| relative.components().count())
+    }
+}
+
+pub(super) fn cached_index(root: &Path) -> Option<TranscriptIndex> {
     let cache = INDEX_CONNECTIONS.get()?.lock().ok()?;
-    let (path, index) = cache
-        .iter()
-        .find(|(_, db)| db.canonical_root.as_deref() == Some(root))?;
-    Some((path.parent()?.to_owned(), Arc::clone(&index.connection)))
+    let mut roots = vec![root.to_owned()];
+    let mut matched = None;
+    for (path, index) in cache.iter() {
+        if index.canonical_root.as_deref() == Some(root) {
+            roots.push(path.parent()?.to_owned());
+            matched = Some(&index.connection);
+        }
+    }
+    Some(TranscriptIndex {
+        db: Arc::clone(matched?),
+        roots,
+    })
 }
 
 /// Fsyncs the index WAL so every commit this process can read is durable.

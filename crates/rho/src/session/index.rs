@@ -34,9 +34,9 @@ pub(super) fn transcript_binding(
     root: &Path,
     id: &str,
 ) -> anyhow::Result<(PathBuf, PathBuf, Option<String>)> {
-    let (opened_root, db) =
+    let index =
         connection::cached_index(root).ok_or_else(|| anyhow::anyhow!("no session index"))?;
-    let db = db.lock().expect("session index connection poisoned");
+    let db = index.db.lock().expect("session index connection poisoned");
     let mut query = db.prepare("SELECT path, cwd, title FROM sessions WHERE id = ?1 LIMIT 2")?;
     let mut rows = query.query([id])?;
     let row = rows
@@ -47,9 +47,9 @@ pub(super) fn transcript_binding(
     let title = row.get(2)?;
     anyhow::ensure!(rows.next()?.is_none(), "ambiguous session");
     let path = PathBuf::from(path);
-    let relative = path
-        .strip_prefix(&opened_root)
-        .or_else(|_| path.strip_prefix(root))?;
+    let relative = index
+        .relative(&path)
+        .ok_or_else(|| anyhow::anyhow!("unbound session path"))?;
     Ok((root.join(relative), cwd.into(), title))
 }
 

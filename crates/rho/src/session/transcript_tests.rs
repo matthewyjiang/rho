@@ -58,3 +58,28 @@ fn download_refuses_oversized_timestamps_before_they_are_copied() {
         );
     }
 }
+
+// Covers: foreground writes and daemon search can open one index under
+// different spellings. The selected connection cannot decide which rows work.
+// Owner: saved transcript binding.
+#[cfg(unix)]
+#[test]
+fn cached_home_aliases_bind_to_the_same_saved_transcripts() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let home = base.join("real");
+    fs::create_dir(&home).unwrap();
+    let sessions = ["first", "second"].map(|name| {
+        let alias = base.join(name);
+        std::os::unix::fs::symlink(&home, &alias).unwrap();
+        let session = Session::create_in_root(&session_root_in(&alias), &home).unwrap();
+        session.append_message(&Message::user_text(name)).unwrap();
+        session
+    });
+    index::open_index(&session_root_in(&home)).unwrap();
+    let workspace = SessionWorkspaceDigest::of(home.to_str().unwrap());
+    for session in sessions {
+        let export = Session::saved_transcript(&home, session.id(), workspace, || false).unwrap();
+        assert_eq!(export.id, session.id());
+    }
+}
