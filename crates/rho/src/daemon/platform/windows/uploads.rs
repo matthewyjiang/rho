@@ -82,12 +82,16 @@ impl Dir {
             scan: Mutex::new(()),
         };
         for name in path[3..].split('\\') {
-            component(name)?;
-            let (file, _) = acquire(Some(&dir.file), name, Kind::Home, Action::Open)?;
-            dir.ancestors.push(dir.file);
-            dir.file = Arc::new(file);
+            dir = dir.home_child(name)?;
         }
         Ok(dir)
+    }
+
+    pub(crate) fn home_child(mut self, name: &str) -> io::Result<Self> {
+        let (file, _) = self.child(name, Kind::Home, Action::Open)?;
+        self.ancestors.push(self.file);
+        self.file = Arc::new(file);
+        Ok(self)
     }
 
     pub(crate) fn open(&self, name: &str) -> io::Result<Self> {
@@ -211,6 +215,10 @@ impl Dir {
     }
 
     pub(crate) fn names(&self) -> io::Result<Vec<String>> {
+        self.names_up_to(usize::MAX)
+    }
+
+    pub(crate) fn names_up_to(&self, limit: usize) -> io::Result<Vec<String>> {
         // FILE_NAMES_INFORMATION with room for one maximum-length NTFS name.
         #[repr(C)]
         struct Entry {
@@ -223,6 +231,9 @@ impl Dir {
         let mut names = Vec::new();
         let mut restart = true;
         loop {
+            if names.len() == limit {
+                return Ok(names);
+            }
             let mut block = IO_STATUS_BLOCK::default();
             let mut entry = Entry {
                 next: 0,

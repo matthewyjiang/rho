@@ -51,19 +51,34 @@ impl Session {
         workspace: SessionWorkspaceDigest,
         cancelled: impl Fn() -> bool,
     ) -> Result<SessionExport, SnapshotError> {
+        let checkpoint = || {
+            if cancelled() {
+                Err(TranscriptFailure::Interrupted)
+            } else {
+                Ok(())
+            }
+        };
+        checkpoint()?;
         let root = session_root_in(home);
-        let (path, cwd, title) =
-            index::transcript_binding(&root, id).map_err(|_| SnapshotError::Missing)?;
+        let index::TranscriptBinding { path, cwd, title } = index::transcript_binding(&root, id)
+            .map_err(|_| TranscriptFailure::Unavailable)?
+            .ok_or(SnapshotError::Missing)?;
+        checkpoint()?;
         if cwd.to_str().map(SessionWorkspaceDigest::of) != Some(workspace) {
             return Err(SnapshotError::Missing);
         }
         let directory = session_dir_in_root(&root, &cwd);
-        let (mut file, stamp) = open_exact(&directory, &path, id).ok_or(SnapshotError::Missing)?;
+        let (mut file, stamp) = open_exact(&directory, &path, id)?;
         let before = file.metadata().map_err(|_| SnapshotError::Missing)?;
         check(TranscriptBudget::SourceBytes, before.len(), SOURCE_BYTES)?;
+        checkpoint()?;
         let mut bytes = vec![0; before.len() as usize];
-        file.read_exact(&mut bytes)
-            .map_err(|_| TranscriptFailure::Unavailable)?;
+        for chunk in bytes.chunks_mut(rho_protocol::TRANSCRIPT_CHUNK_BYTES) {
+            checkpoint()?;
+            file.read_exact(chunk)
+                .map_err(|_| TranscriptFailure::Unavailable)?;
+        }
+        checkpoint()?;
         let after = file.metadata().map_err(|_| SnapshotError::Missing)?;
         if !bytes.ends_with(b"\n")
             || before.len() != after.len()
@@ -171,25 +186,50 @@ fn check(budget: TranscriptBudget, asked: u64, limit: u64) -> Result<(), Snapsho
     Ok(())
 }
 
-fn open_exact(directory: &Path, path: &Path, id: &str) -> Option<(File, u64)> {
-    let name = path.file_name()?.to_str()?;
-    let parent = path.parent()?;
-    let (dir, unit) = if name == SESSION_TRANSCRIPT_FILE_NAME {
-        (parent.parent()?, parent.file_name()?.to_str()?)
+fn open_exact(directory: &Path, path: &Path, id: &str) -> Result<(File, u64), SnapshotError> {
+    use SnapshotError::Missing;
+    let name = path.file_name().and_then(|v| v.to_str()).ok_or(Missing)?;
+    let folder = name == SESSION_TRANSCRIPT_FILE_NAME;
+    let entry = if folder {
+        path.parent().ok_or(Missing)?
     } else {
-        (parent, name.strip_suffix(".jsonl")?)
+        path
     };
-    let (stamp, stored) = unit.split_once('_')?;
-    if dir.as_os_str() != directory.as_os_str() || stored != id {
-        return None;
+    let expected = entry.file_name().and_then(|v| v.to_str()).ok_or(Missing)?;
+    let unit = if folder {
+        expected
+    } else {
+        expected.strip_suffix(".jsonl").ok_or(Missing)?
+    };
+    let (stamp, stored) = unit.split_once('_').ok_or(Missing)?;
+    if entry.parent().ok_or(Missing)?.as_os_str() != directory.as_os_str() || stored != id {
+        return Err(Missing);
     }
-    let stamp = stamp.parse().ok()?;
-    let dir = UploadDir::home(parent).ok()?;
+    let stamp = stamp.parse().map_err(|_| Missing)?;
+    let dir = UploadDir::home(directory).map_err(|_| Missing)?;
+    // SQLite keeps one row per (workspace, id). A restored second copy can
+    // hide behind that row. Inspect names only, relative to the same handle.
+    let names = dir
+        .names_up_to(ENTRIES as usize + 1)
+        .map_err(|_| TranscriptFailure::Unavailable)?;
+    check(TranscriptBudget::Entries, names.len() as u64, ENTRIES)?;
+    let mut matches = names.iter().filter(|name| {
+        name.split_once('_')
+            .is_some_and(|(_, tail)| tail == id || tail.strip_suffix(".jsonl") == Some(id))
+    });
+    if matches.next().map(String::as_str) != Some(expected) || matches.next().is_some() {
+        return Err(Missing);
+    }
+    let dir = if folder {
+        dir.home_child(unit).map_err(|_| Missing)?
+    } else {
+        dir
+    };
     #[cfg(windows)]
-    let file = dir.transcript(name).ok()?;
+    let file = dir.transcript(name).map_err(|_| Missing)?;
     #[cfg(not(windows))]
-    let file = dir.reader(name).ok()?;
-    Some((file, stamp))
+    let file = dir.reader(name).map_err(|_| Missing)?;
+    Ok((file, stamp))
 }
 
 struct Count(u64);

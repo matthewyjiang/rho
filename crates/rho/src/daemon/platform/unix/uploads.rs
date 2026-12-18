@@ -111,6 +111,13 @@ impl Dir {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 
+    pub(crate) fn home_child(&self, name: &str) -> io::Result<Self> {
+        let dir = self.at(&component(name.as_ref())?, libc::O_DIRECTORY)?;
+        #[cfg(target_os = "macos")]
+        no_extended_acl(&dir)?;
+        Ok(Self(dir))
+    }
+
     pub(crate) fn open(&self, name: &str) -> io::Result<Self> {
         let dir = self.at(&component(name.as_ref())?, libc::O_DIRECTORY)?;
         private(&dir)?;
@@ -196,6 +203,10 @@ impl Dir {
     }
 
     pub(crate) fn names(&self) -> io::Result<Vec<String>> {
+        self.names_up_to(usize::MAX)
+    }
+
+    pub(crate) fn names_up_to(&self, limit: usize) -> io::Result<Vec<String>> {
         let file = self.at(c".", libc::O_DIRECTORY)?;
         // SAFETY: the new descriptor has its own directory offset. fdopendir
         // takes ownership on success only.
@@ -209,6 +220,9 @@ impl Dir {
         // call, closed once below. A null entry with errno set is not EOF.
         unsafe {
             let result = loop {
+                if names.len() == limit {
+                    break Ok(names);
+                }
                 #[cfg(target_os = "linux")]
                 let errno = libc::__errno_location();
                 #[cfg(target_os = "macos")]

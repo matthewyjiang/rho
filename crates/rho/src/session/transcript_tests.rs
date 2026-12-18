@@ -83,3 +83,31 @@ fn cached_home_aliases_bind_to_the_same_saved_transcripts() {
         assert_eq!(export.id, session.id());
     }
 }
+
+// Covers: two copies under the same workspace collapse into one index row.
+// Owner: saved transcript binding.
+#[test]
+fn duplicate_saved_units_are_not_disambiguated_by_the_index() {
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().canonicalize().unwrap();
+    let root = session_root_in(&home);
+    let session = Session::create_in_root(&root, &home).unwrap();
+    session
+        .append_message(&Message::user_text("first"))
+        .unwrap();
+    let older = fs::read(session.path()).unwrap();
+    session
+        .append_message(&Message::user_text("latest"))
+        .unwrap();
+    let workspace = SessionWorkspaceDigest::of(home.to_str().unwrap());
+    let read = || Session::saved_transcript(&home, session.id(), workspace, || false);
+    read().unwrap();
+    let copy = session_dir_in_root(&root, &home).join(format!("1_{}", session.id()));
+    let legacy = copy.with_extension("jsonl");
+    fs::write(&legacy, &older).unwrap();
+    assert_eq!(read().unwrap_err(), SnapshotError::Missing);
+    fs::remove_file(legacy).unwrap();
+    fs::create_dir(&copy).unwrap();
+    fs::write(copy.join(SESSION_TRANSCRIPT_FILE_NAME), older).unwrap();
+    assert_eq!(read().unwrap_err(), SnapshotError::Missing);
+}

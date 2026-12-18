@@ -394,9 +394,10 @@ booleans. `include_tools` includes diffs. JSON uses the selected display content
 not the legacy CLI export. No filename, destination or environment is accepted.
 
 Begin reserves one transfer on this connection. The first read takes the active
-branch of the saved transcript. It can include a running turn's saved checkpoints,
-not its live deltas or queued messages. Later turns and branch changes do not
-alter the download. The daemon does not attach, run a session, fetch attachments
+branch from complete records visible in the saved transcript. It can include a
+running turn's checkpoints, not its live deltas or queued messages. This is a
+file snapshot, not a durability barrier for concurrent writes. Later turns and
+branch changes do not alter the download. The daemon does not attach, run a session, fetch attachments
 or save a file. An unsaved or ambiguous session, a workspace mismatch or a
 missing index binding is not a download. A session being changed may be busy.
 After a daemon restart a client must refresh the session and its workspace
