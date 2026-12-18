@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.25.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.24.0...rho-coding-agent-v3.25.0) (2026-12-18)
+
+
+### Features
+
+* **daemon:** download saved session transcripts ([#2580](https://github.com/matthewyjiang/rho/issues/2580)) ([70d7906](https://github.com/matthewyjiang/rho/commit/70d7906facdd30fcacca64f136d7dffa7530ab86))
+* **export:** share active transcripts in an offline reader ([#2579](https://github.com/matthewyjiang/rho/issues/2579)) ([faed9cc](https://github.com/matthewyjiang/rho/commit/faed9cca19caba8cdbe8343168e1b3e4150c970b))
+
+
+### Bug Fixes
+
+* **limits:** keep CLIProxyAPI quota when reopening Limits ([#2578](https://github.com/matthewyjiang/rho/issues/2578)) ([2c12b5d](https://github.com/matthewyjiang/rho/commit/2c12b5d20d55141ef73df14119c234e60703fd35))
+* **limits:** show Claude and Codex usage through CLIProxyAPI ([#2576](https://github.com/matthewyjiang/rho/issues/2576)) ([30286b2](https://github.com/matthewyjiang/rho/commit/30286b2e3383d5d046a641ddb44b5b1c713349f8))
+
 ## [3.24.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.23.0...rho-coding-agent-v3.24.0) (2026-12-17)
 
 
