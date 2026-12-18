@@ -192,20 +192,20 @@ where
                             credit = credits.clone().acquire_owned() => credit.expect("never closed"),
                         };
                         if !matches!(id, crate::RequestId::Number(_)) {
-                            let _ = outbox.send(Outgoing::Export(
+                            let _ = outbox.send(Outgoing::WhileConnected(
                                 Response {
-                                    id: None,
+                                    id: bounded_id(id),
                                     outcome: Err(RpcError::new(
                                         ErrorCode::InvalidRequest,
                                         "transcript downloads require numeric request ids",
                                     )),
                                 },
+                                context,
                                 vec![credit],
                             ));
                             continue;
                         }
-                        let responder =
-                            Responder::new(id, outbox, context).with_export_credit(credit);
+                        let responder = Responder::new(id, outbox, context).while_connected(credit);
                         match call {
                             Ok(call) => exports.dispatch(
                                 call,
@@ -231,7 +231,7 @@ where
                             Response {
                                 // Preserve correlation unless echoing the ID would itself
                                 // exceed the reply body budget.
-                                id: crate::methods::check_upload_body(&id).ok().map(|()| id),
+                                id: bounded_id(id),
                                 outcome: Err(error),
                             },
                             context,
@@ -365,4 +365,10 @@ impl Drop for LeaveOnDrop {
     fn drop(&mut self) {
         self.0.leave();
     }
+}
+
+// Keep a refusal correlated unless echoing the request id would itself
+// exceed the transfer response envelope.
+fn bounded_id(id: crate::RequestId) -> Option<crate::RequestId> {
+    crate::methods::check_upload_body(&id).ok().map(|()| id)
 }

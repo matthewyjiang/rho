@@ -22,8 +22,8 @@ use super::{
 };
 use crate::daemon::UploadDir;
 
-// At 64 MiB of prose the tree loader and renderer added 199 MiB peak
-// RSS. Two concurrent downloads keep this path below half a GiB in that case.
+// Account for both the parsed tree and the saved display projection while
+// capturing a snapshot, independently of the final output budget.
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 // Short entries can cost much more than their text. Charge at least 1 KiB
 // of the source budget per node, display row or change of leaf.
@@ -69,31 +69,44 @@ impl Session {
                     }
                 }
                 SessionEntry::Node { node } => {
-                    // A row without its own timestamp copies the node's string.
-                    // Validate it as decimal epoch seconds before resolving rows.
-                    anyhow::ensure!(
-                        node.timestamp.len() <= u64::MAX.ilog10() as usize + 1
-                            && node.timestamp.parse::<u64>().is_ok(),
-                        "invalid node timestamp"
-                    );
+                    validate_timestamp(&node.timestamp)?;
                     entries += 1 + node.display_messages.len() as u64;
                     check(TranscriptBudget::Entries, entries, ENTRIES)?;
                     // A display row can repeat a model message by index. Bill
                     // repetitions before the loader resolves or clones them.
                     let mut seen = HashSet::new();
                     for row in &node.display_messages {
-                        if let StoredDisplayRow::Model(i) = row {
-                            if !seen.insert(*i) {
+                        let message = match row {
+                            StoredDisplayRow::Model(i) => {
                                 let message = node
                                     .transition
                                     .model_messages()
                                     .get(*i)
                                     .ok_or_else(missing)?;
-                                let mut count = Count(0);
-                                serde_json::to_writer(&mut count, message)?;
-                                expanded += count.0;
-                                check(TranscriptBudget::SourceBytes, expanded, SOURCE_BYTES)?;
+                                if !seen.insert(*i) {
+                                    let mut count = Count(0);
+                                    serde_json::to_writer(&mut count, message)?;
+                                    expanded += count.0;
+                                    check(TranscriptBudget::SourceBytes, expanded, SOURCE_BYTES)?;
+                                }
+                                message
                             }
+                            StoredDisplayRow::Inline { timestamp, message } => {
+                                if let Some(timestamp) = timestamp {
+                                    validate_timestamp(timestamp)?;
+                                }
+                                message
+                            }
+                        };
+                        // Every unresolved call can add a placeholder row.
+                        if let Some(blocks) = message.completed_assistant_content() {
+                            entries += blocks
+                                .iter()
+                                .filter(|block| {
+                                    matches!(block, rho_providers::model::ContentBlock::ToolCall(_))
+                                })
+                                .count() as u64;
+                            check(TranscriptBudget::Entries, entries, ENTRIES)?;
                         }
                     }
                 }
@@ -121,6 +134,16 @@ impl Session {
         Self::export_tree(tree, id.to_owned(), cwd, created, updated, title)
             .map_err(|_| TranscriptFailure::Unavailable.into())
     }
+}
+
+// Both inherited and inline timestamps can be copied into each interrupted
+// tool placeholder. Storage emits decimal u64 seconds.
+fn validate_timestamp(timestamp: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        timestamp.len() <= u64::MAX.ilog10() as usize + 1 && timestamp.parse::<u64>().is_ok(),
+        "invalid timestamp"
+    );
+    Ok(())
 }
 
 fn check(budget: TranscriptBudget, asked: u64, limit: u64) -> Result<(), RpcError> {

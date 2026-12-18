@@ -39,9 +39,8 @@ pub(crate) enum Outgoing {
     /// A response, which shares compression context with the rest of the
     /// stream or not.
     Response(Response, CompressionContext),
-    /// Transcript replies retain connection credits until written, so a
-    /// stopped reader cannot queue an artifact behind a blocked socket.
-    Export(Response, Vec<OwnedSemaphorePermit>),
+    /// Discard on shutdown; retain the producer's credits until written.
+    WhileConnected(Response, CompressionContext, Vec<OwnedSemaphorePermit>),
     /// Holds its queue permit until written.
     Notification(jsonrpc::Notification, OwnedSemaphorePermit),
     /// [`crate::methods::DAEMON_STOPPING`] with this ending, which a
@@ -67,7 +66,12 @@ pub(crate) struct Responder {
     pub(crate) outbox: Outbox,
     /// Whether the answer shares compression context with the rest.
     context: CompressionContext,
-    export_credits: Option<Vec<OwnedSemaphorePermit>>,
+    delivery: Delivery,
+}
+
+enum Delivery {
+    Drain,
+    WhileConnected(Vec<OwnedSemaphorePermit>),
 }
 
 impl Responder {
@@ -76,12 +80,15 @@ impl Responder {
             id: Some(id),
             outbox: outbox.clone(),
             context,
-            export_credits: None,
+            delivery: Delivery::Drain,
         }
     }
 
-    pub(crate) fn with_export_credit(mut self, permit: OwnedSemaphorePermit) -> Self {
-        self.export_credits.get_or_insert_default().push(permit);
+    pub(crate) fn while_connected(mut self, permit: OwnedSemaphorePermit) -> Self {
+        match &mut self.delivery {
+            Delivery::Drain => self.delivery = Delivery::WhileConnected(vec![permit]),
+            Delivery::WhileConnected(credits) => credits.push(permit),
+        }
         self
     }
 
@@ -96,9 +103,11 @@ impl Responder {
                 id: Some(id),
                 outcome,
             };
-            let outgoing = match self.export_credits.take() {
-                Some(credits) => Outgoing::Export(response, credits),
-                None => Outgoing::Response(response, self.context),
+            let outgoing = match &mut self.delivery {
+                Delivery::Drain => Outgoing::Response(response, self.context),
+                Delivery::WhileConnected(credits) => {
+                    Outgoing::WhileConnected(response, self.context, std::mem::take(credits))
+                }
             };
             let _ = self.outbox.send(outgoing);
         }
@@ -138,12 +147,12 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
                 (Message::Response(answer), CompressionContext::Shared)
             }
             Outgoing::Response(response, context) => (Message::Response(response), context),
-            Outgoing::Export(response, credits) => {
+            Outgoing::WhileConnected(response, context, credits) => {
                 if *closing.borrow() {
                     continue;
                 }
                 _credits = credits;
-                (Message::Response(response), CompressionContext::Sealed)
+                (Message::Response(response), context)
             }
             Outgoing::Notification(notification, permit) => {
                 _permit = Some(permit);
