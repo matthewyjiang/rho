@@ -13,7 +13,7 @@ use rho_protocol::{SessionWorkspaceDigest, TranscriptBudget, TranscriptFailure};
 use super::{
     display_rows::StoredDisplayRow,
     index,
-    layout::{session_dir_in_root, session_root_in, SESSION_TRANSCRIPT_FILE_NAME},
+    layout::{session_dir_in_root, session_root_in, unit_id, SESSION_TRANSCRIPT_FILE_NAME},
     persistence::SessionEntry,
     tree::SessionTree,
     Session, SessionExport,
@@ -27,7 +27,9 @@ mod preflight;
 // capturing a snapshot, independently of the final output budget.
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 // Short entries can cost much more than their text. Charge at least 1 KiB
-// of the source budget per node, display row or change of leaf.
+// of the source budget per node, display row or change of leaf. The same
+// allowance covers the separate ambiguity scan: a directory name, including
+// UTF-8 expansion on NTFS, fits in the per-entry charge.
 const ENTRIES: u64 = SOURCE_BYTES / 1024;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -214,8 +216,7 @@ fn open_exact(directory: &Path, path: &Path, id: &str) -> Result<(File, u64), Sn
         .map_err(|_| TranscriptFailure::Unavailable)?;
     check(TranscriptBudget::Entries, names.len() as u64, ENTRIES)?;
     let mut matches = names.iter().filter(|name| {
-        name.split_once('_')
-            .is_some_and(|(_, tail)| tail == id || tail.strip_suffix(".jsonl") == Some(id))
+        unit_id(name) == Some(id) || name.strip_suffix(".jsonl").and_then(unit_id) == Some(id)
     });
     if matches.next().map(String::as_str) != Some(expected) || matches.next().is_some() {
         return Err(Missing);

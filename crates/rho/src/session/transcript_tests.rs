@@ -102,12 +102,18 @@ fn duplicate_saved_units_are_not_disambiguated_by_the_index() {
     let workspace = SessionWorkspaceDigest::of(home.to_str().unwrap());
     let read = || Session::saved_transcript(&home, session.id(), workspace, || false);
     read().unwrap();
-    let copy = session_dir_in_root(&root, &home).join(format!("1_{}", session.id()));
-    let legacy = copy.with_extension("jsonl");
-    fs::write(&legacy, &older).unwrap();
-    assert_eq!(read().unwrap_err(), SnapshotError::Missing);
-    fs::remove_file(legacy).unwrap();
-    fs::create_dir(&copy).unwrap();
-    fs::write(copy.join(SESSION_TRANSCRIPT_FILE_NAME), older).unwrap();
-    assert_eq!(read().unwrap_err(), SnapshotError::Missing);
+    for name in [
+        format!("1_{}", session.id()),
+        format!("1_backup_{}", session.id()),
+    ] {
+        let copy = session_dir_in_root(&root, &home).join(name);
+        let legacy = copy.with_extension("jsonl");
+        fs::write(&legacy, &older).unwrap();
+        assert_eq!(read().unwrap_err(), SnapshotError::Missing);
+        fs::remove_file(legacy).unwrap();
+        fs::create_dir(&copy).unwrap();
+        fs::write(copy.join(SESSION_TRANSCRIPT_FILE_NAME), &older).unwrap();
+        assert_eq!(read().unwrap_err(), SnapshotError::Missing);
+        fs::remove_dir_all(copy).unwrap();
+    }
 }
