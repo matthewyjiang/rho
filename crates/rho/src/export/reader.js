@@ -32,7 +32,11 @@ const input = $('.find input');
 const [prev,next] = all('.find button');
 let matches = [], active = 0, revealed;
 function step(delta) {
-  if (!matches.length) return;
+  if (!matches.length) {
+    if (revealed) revealed.open = false;
+    revealed = null;
+    return;
+  }
   matches[active].forEach(m=>m.classList.remove('current'));
   active = (active + delta + matches.length) % matches.length;
   const hit = matches[active];
@@ -95,6 +99,9 @@ function find() {
   $('output').textContent = q ? 'No matches' : '';
   step(0);
 }
+document.addEventListener('click', e=>{
+  if (revealed && e.target.closest('summary')?.parentElement === revealed) revealed = null;
+});
 input.oninput = find;
 prev.onclick = () => step(-1);
 next.onclick = () => step(1);

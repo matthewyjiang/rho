@@ -11,16 +11,30 @@ pub(super) fn without_images(text: Cow<'_, str>) -> Cow<'_, str> {
     }
     let mut parser = Parser::new(&text).into_offset_iter();
     let mut ranges = Vec::new();
+    let mut definitions = Vec::new();
+    let mut linked = std::collections::HashSet::new();
     while let Some((event, range)) = parser.next() {
-        if let Event::Start(Tag::Image { id, .. }) = event {
-            ranges.push(range);
-            if !id.is_empty() {
-                if let Some(def) = parser.reference_definitions().get(&id) {
-                    ranges.push(def.span.clone());
-                }
+        let (id, image) = match event {
+            Event::Start(Tag::Image { id, .. }) => {
+                ranges.push(range);
+                (id, true)
+            }
+            Event::Start(Tag::Link { id, .. }) => (id, false),
+            _ => continue,
+        };
+        if let Some(def) = parser.reference_definitions().get(&id) {
+            if image {
+                definitions.push(def.span.clone());
+            } else {
+                linked.insert(def.span.start);
             }
         }
     }
+    ranges.extend(
+        definitions
+            .into_iter()
+            .filter(|def| !linked.contains(&def.start)),
+    );
     if ranges.is_empty() {
         return text;
     }

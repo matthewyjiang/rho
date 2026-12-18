@@ -139,14 +139,19 @@ impl<'a> Transcript<'a> {
                 SemanticMessage::System(text) => {
                     // Only the host's display cards, never a system prompt.
                     if let Some(mut display) = DisplayTranscript::from_display(text) {
-                        if !options.tools {
-                            display.0.retain(|row| {
-                                matches!(
-                                    row,
-                                    DisplayRow::Compaction(_) | DisplayRow::Handoff { .. }
-                                )
-                            });
-                        }
+                        display.0.retain_mut(|row| match row {
+                            DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => true,
+                            DisplayRow::Notice(_) => options.tools,
+                            DisplayRow::Notification(row) => {
+                                if options.tools && !options.images {
+                                    let body = std::mem::take(&mut row.card.body);
+                                    row.card.body =
+                                        super::markdown::without_images(Cow::Owned(body))
+                                            .into_owned();
+                                }
+                                options.tools
+                            }
+                        });
                         if display.0.is_empty() {
                             continue;
                         }
@@ -171,9 +176,11 @@ impl<'a> Transcript<'a> {
                     ContentBlock::Text(text) => {
                         // Providers can split a single code fence or image reference across text blocks.
                         let mut text = Cow::Borrowed(text.as_str());
-                        while let Some(ContentBlock::Text(next)) = content.peek() {
-                            text.to_mut().push_str(next);
-                            content.next();
+                        if role == Role::Assistant {
+                            while let Some(ContentBlock::Text(next)) = content.peek() {
+                                text.to_mut().push_str(next);
+                                content.next();
+                            }
                         }
                         if !options.images {
                             text = super::markdown::without_images(text);

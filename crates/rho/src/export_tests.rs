@@ -259,9 +259,21 @@ fn markdown_and_json_export_and_overwrite_guard() {
     assert!(markdown.contains("### `bash` (ok)"));
     assert!(markdown.contains("Cargo.toml"));
 
-    let mut json = Vec::new();
-    transcript::write_legacy_json(&export, &mut json).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let json = write_export(
+        dir.path(),
+        &ExportWriteOptions {
+            path_arg: "legacy.json",
+            ..Default::default()
+        },
+        &export,
+    )
+    .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+    assert_eq!(
+        value["messages"][0]["message"]["User"][0]["Text"],
+        "please list files"
+    );
     assert_eq!(value["id"], SESSION_ID);
     assert_eq!(value["title"], "Fix the login bug");
     assert_eq!(value["cwd"], "example-workspace");
@@ -270,7 +282,6 @@ fn markdown_and_json_export_and_overwrite_guard() {
     assert!(!cwd.contains('/'));
     assert!(!cwd.contains('\\'));
 
-    let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("once.md");
     write_export(
         dir.path(),
@@ -366,15 +377,17 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
     result.images.push(image("iVBORw0KGgp0b29s"));
     let export = export_with_messages(vec![
         message(Message::System("hidden-record".into())),
-        message(Message::user_text(
-            "visible-prompt ![inline-image](image-marker.png) `![literal](code-marker)`",
-        )),
+        message(Message::System(concat!("[rho boundary transcript v1]\n",r#"[{"Message":{"title":"Test","sender":"A","recipient":"B","delivery":"received","body":"![chart](card-marker)","output":"![chart](literal-marker)","details":[]}}]"#).into())),
+        message(Message::User(vec![
+            ContentBlock::Text("visible-prompt ![inline-image](image-marker.png) `![literal](code-marker)`".into()),
+            ContentBlock::Text("```md\n![example](resource-marker)\n```".into()),
+        ].into())),
         message(Message::Assistant(
             vec![
                 ContentBlock::Text("![ref][chart]\n\n".into()),
                 ContentBlock::Text("[chart]: reference-marker.png\n\n```md\n".into()),
                 ContentBlock::Text(
-                    "![example](fenced-marker.png)\n```\n\n[report](build-report.md)".into(),
+                    "![example](fenced-marker.png)\n```\n\n[report](build-report.md)\n\n![preview][shared] [report][shared]\n\n[shared]: shared-report.md".into(),
                 ),
             ]
             .into(),
@@ -432,6 +445,10 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
                 ("code-marker", true),
                 ("fenced-marker", true),
                 ("build-report.md", true),
+                ("shared-report.md", true),
+                ("card-marker", tools && images),
+                ("literal-marker", tools),
+                ("resource-marker", true),
                 ("visible-reply", true),
                 ("hidden-", false),
                 ("iVBORw0KGgp1c2Vy", images),
