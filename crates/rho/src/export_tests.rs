@@ -382,6 +382,7 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
             ContentBlock::Text("visible-prompt ![inline-image](image-marker.png) `![literal](code-marker)`".into()),
             ContentBlock::Text("```md\n![example](resource-marker)\n```".into()),
         ].into())),
+        message(Message::assistant_text("|a|b|c|\n|-|-|-|\n|`|![chart](cell-marker)|`|\n|a|`![literal](cell-example)`|c|")),
         message(Message::Assistant(
             vec![
                 ContentBlock::Text("![ref][chart]\n\n".into()),
@@ -444,6 +445,8 @@ fn shareable_transcripts_apply_independent_filters_before_rendering() {
                 ("reference-marker", images),
                 ("code-marker", true),
                 ("fenced-marker", true),
+                ("cell-marker", images),
+                ("cell-example", true),
                 ("build-report.md", true),
                 ("shared-report.md", true),
                 ("card-marker", tools && images),

@@ -31,72 +31,69 @@ position();
 const input = $('.find input');
 const [prev,next] = all('.find button');
 let matches = [], active = 0, revealed;
-function step(delta) {
-  if (!matches.length) {
-    if (revealed) revealed.open = false;
-    revealed = null;
-    return;
+function textNodes(block) {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  for (let node; node = walker.nextNode();) {
+    if (!node.parentElement.closest('button, annotation')) nodes.push(node);
   }
-  matches[active].forEach(m=>m.classList.remove('current'));
-  active = (active + delta + matches.length) % matches.length;
+  return nodes;
+}
+function step(delta) {
+  for (const mark of all('mark.current')) {
+    const parent = mark.parentNode;
+    mark.replaceWith(mark.textContent);
+    parent.normalize();
+  }
+  const count = matches.length;
+  prev.disabled = next.disabled = !count;
+  active = count ? (active + delta + count) % count : 0;
   const hit = matches[active];
-  hit.forEach(m=>m.classList.add('current'));
-  const fold = hit[0].closest('details');
+  const fold = hit?.block.closest('details');
   if (revealed && revealed !== fold) {
     revealed.open = false;
     revealed = null;
+  }
+  if (!hit) {
+    $('output').textContent = input.value.trim() ? 'No matches' : '';
+    return;
   }
   if (fold && !fold.open) {
     fold.open = true;
     revealed = fold;
   }
-  hit[0].scrollIntoView({block:'center'});
-  $('output').textContent = `${active+1} / ${matches.length}`;
+  // A tool can contain thousands of matches. Mark only the selected one.
+  let offset = 0;
+  for (const node of textNodes(hit.block)) {
+    const start = Math.max(0, hit.start - offset);
+    const end = Math.min(node.length, hit.end - offset);
+    offset += node.length;
+    if (start < end) {
+      const part = node.splitText(start);
+      part.splitText(end - start);
+      const mark = document.createElement('mark');
+      mark.className = 'current';
+      part.replaceWith(mark);
+      mark.append(part);
+    }
+    if (offset >= hit.end) break;
+  }
+  $('mark.current')?.scrollIntoView({block:'center'});
+  $('output').textContent = `${active+1} / ${count}`;
 }
 function find() {
-  const parents = new Set();
-  for (const mark of all('mark')) {
-    const parent = mark.parentNode;
-    mark.replaceWith(mark.textContent);
-    parents.add(parent);
-  }
-  for (const parent of parents) parent.normalize();
   matches = [];
   active = 0;
   const q = input.value.trim();
-  const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-  if (q) for (const block of all('.title h1, main time, .prompt h2, .reply > *, .notice, summary span, .payload pre')) {
-    const walker = document.createTreeWalker(block,NodeFilter.SHOW_TEXT);
-    const runs = [];
-    let text = '';
-    for (let node; node = walker.nextNode();) {
-      if (node.parentElement.closest('button, annotation')) continue;
-      runs.push({node, start: text.length});
-      text += node.data;
-    }
-    let last = runs.length - 1;
-    const found = [...text.matchAll(pattern)].reverse().map(({index:at, 0:match}) => {
-      const parts = [];
-      while (runs[last].start >= at + match.length) last--;
-      for (let i = last; i >= 0; i--) {
-        const {node,start} = runs[i];
-        const left = Math.max(0,at-start), right = Math.min(node.length,at+match.length-start);
-        if (right <= 0) break;
-        if (left >= right) continue;
-        const part = node.splitText(left);
-        part.splitText(right-left);
-        const mark = document.createElement('mark');
-        part.replaceWith(mark);
-        mark.append(part);
-        parts.push(mark);
-        if (start <= at) break;
+  if (q) {
+    const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    for (const block of all('.title h1, main time, .prompt h2, .reply > *, .notice, summary span, .payload pre')) {
+      const text = textNodes(block).map(node=>node.data).join('');
+      for (const match of text.matchAll(pattern)) {
+        matches.push({block, start:match.index, end:match.index + match[0].length});
       }
-      return parts;
-    });
-    for (const hit of found.reverse()) matches.push(hit);
+    }
   }
-  prev.disabled = next.disabled = !matches.length;
-  $('output').textContent = q ? 'No matches' : '';
   step(0);
 }
 document.addEventListener('click', e=>{

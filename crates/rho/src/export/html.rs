@@ -139,11 +139,11 @@ fn message(out: &mut impl Write, entry: &Entry<'_>) -> anyhow::Result<()> {
         }
         match block {
             Block::Text(text) if user => write!(out, "<h2>{}</h2>", escape(text))?,
-            Block::Text(text) => write!(
-                out,
-                "<div class=\"reply\">{}</div>",
-                markdown::to_html(text)
-            )?,
+            Block::Text(text) => {
+                write!(out, "<div class=\"reply\">")?;
+                markdown::write_html(out, text)?;
+                write!(out, "</div>")?;
+            }
             Block::Notice(text) => write!(out, "<pre class=\"notice\">{}</pre>", escape(text))?,
             Block::Image(attachment) => image(out, attachment)?,
             Block::Aborted => write!(out, "<p>Operation aborted</p>")?,

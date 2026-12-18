@@ -9,7 +9,7 @@ pub(super) fn without_images(text: Cow<'_, str>) -> Cow<'_, str> {
     if !text.contains("![") {
         return text;
     }
-    let mut parser = Parser::new(&text).into_offset_iter();
+    let mut parser = Parser::new_ext(&text, DIALECT).into_offset_iter();
     let mut ranges = Vec::new();
     let mut definitions = Vec::new();
     let mut linked = std::collections::HashSet::new();
@@ -51,20 +51,19 @@ pub(super) fn without_images(text: Cow<'_, str>) -> Cow<'_, str> {
     Cow::Owned(remaining)
 }
 
-pub(super) fn to_html(text: &str) -> String {
-    let prepared = prepare_math(text);
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_STRIKETHROUGH);
-    options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_MATH);
+const DIALECT: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_MATH);
 
+pub(super) fn write_html(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    let prepared = prepare_math(text);
     let context = math_context();
     let mut settings = Settings {
         output: OutputFormat::Mathml,
         ..Settings::default()
     };
-    let parser = Parser::new_ext(&prepared.source, options)
+    let parser = Parser::new_ext(&prepared.source, DIALECT)
         .into_offset_iter()
         .map(|(event, range)| {
             if let Some(math) = prepared
@@ -122,9 +121,7 @@ pub(super) fn to_html(text: &str) -> String {
                 event => event,
             }
         });
-    let mut rendered = String::new();
-    html::push_html(&mut rendered, parser);
-    rendered
+    html::write_html_io(out, parser)
 }
 
 fn math_context() -> &'static KatexContext {
@@ -219,7 +216,7 @@ fn find_closing_delimiter(
 }
 
 fn protected_markdown_ranges(text: &str) -> Vec<Range<usize>> {
-    Parser::new(text)
+    Parser::new_ext(text, DIALECT)
         .into_offset_iter()
         .filter_map(|(event, range)| match event {
             Event::Code(_)
