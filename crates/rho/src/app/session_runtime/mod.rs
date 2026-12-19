@@ -394,6 +394,10 @@ impl SessionRuntime {
         );
     }
 
+    pub(super) fn has_model_prompt_file(&self) -> bool {
+        self.built.prompt.provenance.is_some()
+    }
+
     /// Which model prompt file the session runs on, as a notice names it.
     /// `None` for a session whose prompt does not follow its model.
     pub(crate) fn model_prompt_notice(&self) -> Option<String> {
