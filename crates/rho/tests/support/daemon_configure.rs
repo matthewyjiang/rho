@@ -219,6 +219,15 @@ async fn a_change_reaches_attached_clients_and_the_next_turn() {
     );
 }
 
+fn with_xai_key(sandbox: &Sandbox) -> rho_protocol::ClientEnvironment {
+    sandbox
+        .isolated
+        .command_env()
+        .into_iter()
+        .chain([("XAI_API_KEY".into(), "sk-test".into())])
+        .collect()
+}
+
 // Covers: a model change that names an auth moves the session to it, as
 // `--auth` asks, and one the model does not run on is invalid params and
 // changes nothing.
@@ -228,16 +237,10 @@ async fn a_model_change_runs_the_session_on_the_auth_it_names() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("inspect").await;
     // The session runs on `xai-oauth`; its client also holds an xAI key.
-    let environment = sandbox
-        .isolated
-        .command_env()
-        .into_iter()
-        .chain([("XAI_API_KEY".into(), "sk-test".into())])
-        .collect();
     let opened = client
         .request::<SessionNew>(&SessionNewParams {
             cwd: sandbox.workspace.clone(),
-            environment,
+            environment: with_xai_key(&sandbox),
             agent: None,
             setup: SessionSetup::default(),
             parent: None,
@@ -272,6 +275,57 @@ async fn a_model_change_runs_the_session_on_the_auth_it_names() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: switching models reports entering, changing and leaving a prompt
+// file, but not staying on the default prompt.
+// Owner: daemon session settings.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_model_switch_reports_only_prompt_file_transitions() {
+    let sandbox = Sandbox::new();
+    let prompts = sandbox.isolated.rho_home().join("model-prompts");
+    std::fs::create_dir_all(&prompts).unwrap();
+    for model in ["grok-4.5", "grok-4.6"] {
+        std::fs::write(
+            prompts.join(format!("{model}.md")),
+            format!("---\nprovider: xai\nmodel: {model}\n---\nInstructions for {model}\n"),
+        )
+        .unwrap();
+    }
+    let client = sandbox.start_daemon("inspect").await;
+    let session = sandbox
+        .new_session_with_environment(&client, with_xai_key(&sandbox))
+        .await;
+    let (mut watcher, _) =
+        super::sessions::Follower::attach(&sandbox, &session, vec![], None).await;
+    for (model, notices) in [
+        ("grok-4.7", 0),
+        ("grok-4.5", 1),
+        ("grok-4.6", 1),
+        ("grok-4.7", 1),
+    ] {
+        let change = SessionChange::Model {
+            model: rho_protocol::ModelRef {
+                provider: "xai".into(),
+                model: model.into(),
+            },
+            auth: Some("xai-api-key".into()),
+            setup: false,
+        };
+        let options = configure(&client, &session, change).await.unwrap();
+        assert_eq!(options.model.current.model, model);
+        watcher
+            .read_until(|event| {
+                matches!(event, SessionEvent::OptionsChanged { options } if options.model.current.model == model)
+            })
+            .await;
+        let reported = watcher
+            .events
+            .drain(..)
+            .filter(|(_, event)| matches!(event, SessionEvent::Notice { .. }))
+            .count();
+        assert_eq!(reported, notices, "switch to {model}");
+    }
 }
 
 // Covers: a change sent while a turn runs waits for the turn's end, then
