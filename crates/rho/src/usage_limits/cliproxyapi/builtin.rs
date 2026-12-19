@@ -124,6 +124,14 @@ impl Builtin {
                 let usage: CodexUsage = parse_object(reply.body.as_bytes())?;
                 let limits: RateLimit = fields(usage.rate_limit)?;
                 limits.append(number, &mut report, now);
+                // Value preserves usable siblings but collapses duplicate keys. Require
+                // unique selectors and durations on the original wire before grouping.
+                if serde_json::from_str::<CodexUsage<RateLimit<CodexWindow>>>(&reply.body).is_err()
+                {
+                    for meter in &mut report.windows {
+                        meter.kind = Kind::Display(meter.kind.label());
+                    }
+                }
                 // Decode independently: duplicate or malformed plan fields invalidate only
                 // the estimate, not the usage reading. Pro 100 is `prolite`, never `pro`.
                 let weight = serde_json::from_str::<CodexPlan>(&reply.body)
@@ -259,17 +267,17 @@ struct CodexPlan {
 }
 
 #[derive(Deserialize)]
-struct CodexUsage {
+struct CodexUsage<T = Value> {
     #[serde(alias = "rateLimit")]
-    rate_limit: Value,
+    rate_limit: T,
 }
 
 #[derive(Deserialize)]
-struct RateLimit {
+struct RateLimit<T = Value> {
     #[serde(alias = "primaryWindow")]
-    primary_window: Option<Value>,
+    primary_window: Option<T>,
     #[serde(alias = "secondaryWindow")]
-    secondary_window: Option<Value>,
+    secondary_window: Option<T>,
 }
 
 impl RateLimit {

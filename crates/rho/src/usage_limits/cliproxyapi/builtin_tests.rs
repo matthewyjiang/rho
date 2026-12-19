@@ -83,6 +83,25 @@ fn claude_tier_is_scoped_to_the_general_allowance() {
 #[test]
 fn codex_requires_an_unambiguous_weekly_plan() {
     let codex = Builtin::Codex { account: None };
+    for raw in [
+        r#"{"primary_window":{"used_percent":30,"limit_window_seconds":18000,"limit_window_seconds":604800}}"#,
+        r#"{"primary_window":null,"primary_window":{"used_percent":30,"limit_window_seconds":604800}}"#,
+    ] {
+        let body = format!(r#"{{"plan_type":"prolite","rate_limit":{raw}}}"#);
+        let wire = serde_json::to_vec(&json!({"status_code":200,"body":body})).unwrap();
+        let Ok(report) = codex.report(1, &wire, 0) else {
+            panic!("lost usage")
+        };
+        let meter = &report.windows[0];
+        assert_eq!(
+            (
+                meter.window.remaining_percent,
+                meter.kind.scope(),
+                meter.estimated_weight
+            ),
+            (Some(70.0), None, None)
+        );
+    }
     for (plan, second, expected) in [
         (json!({"plan_type":"prolite"}), 18000, Some(5)),
         (json!({"plan_type":"plus"}), 18000, Some(1)),

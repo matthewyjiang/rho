@@ -7,6 +7,10 @@ use rho_protocol::{LimitsProxyProvider, LimitsSection, LimitsSectionId};
 // Owner: the monitor's audience projection, independent of refresh leadership.
 #[test]
 fn mixed_inventory_keeps_local_labels_and_skips_private() {
+    use super::super::reports::{Kind, Report};
+    use rho_protocol::{LimitsProxyKind, LimitsProxyWindow};
+    use std::num::{NonZeroU8, NonZeroUsize};
+
     let body=br#"{"groups":[
         {"displayName":"API allowance","buckets":[{"remainingFraction":0.99}]},
         {"displayName":"API allowance","buckets":[{"window":"5h"},{"window":"week"},{"window":"week"}]},
@@ -29,6 +33,15 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
         provider: Some(LimitsProxyProvider::Claude),
         report: report(3, b"{}"),
     });
+    let mut usage = Report::default();
+    usage.push(4, Kind::FiveHour, Some(25.0), None);
+    usage.push(4, Kind::Weekly, Some(0.0), None);
+    usage.windows[1].estimated_weight = NonZeroU8::new(5);
+    reading.accounts.push(Account {
+        number: 4,
+        provider: Some(LimitsProxyProvider::Codex),
+        report: Ok(usage),
+    });
     let project = |audience| {
         let mut row = LimitsSection::new(LimitsSectionId::new("test".into()), "test".into());
         reading.publish(&mut row, audience, rho_protocol::LimitsOrigin::Live);
@@ -49,16 +62,25 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
             "Mistral 1 / Vibe Code allowance",
             "Mistral 1 / Window 6",
             "Claude 2",
-            "Claude 3"
+            "Claude 3",
+            "Codex 4 / 5-hour",
+            "Codex 4 / Weekly"
         ]
     );
     assert!(local[0].note.as_deref().unwrap().starts_with("4 skipped"));
     let device = project(Audience::Device);
     assert!(device.iter().all(|w| w.proxy.is_none()));
     assert!(local[0].proxy.is_none());
-    assert!(local[1..].iter().all(|w| w
+    assert!(local[1..9].iter().all(|w| w
         .proxy
         .is_some_and(|p| p.kind.is_none() && p.estimated_weight.is_none())));
+    let mut codex =
+        LimitsProxyWindow::new(LimitsProxyProvider::Codex, NonZeroUsize::new(4).unwrap());
+    codex.kind = Some(LimitsProxyKind::FiveHour);
+    assert_eq!(local[9].proxy, Some(codex));
+    codex.kind = Some(LimitsProxyKind::Weekly);
+    codex.estimated_weight = NonZeroU8::new(5);
+    assert_eq!(local[10].proxy, Some(codex));
     assert_eq!(
         device.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(),
         [
@@ -70,7 +92,9 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
             "Account 1 / Window 5",
             "Account 1 / Window 6",
             "Account 2",
-            "Account 3"
+            "Account 3",
+            "Account 4 / Window 1",
+            "Account 4 / Window 2"
         ]
     );
     assert_eq!(
