@@ -22,6 +22,8 @@ as on every wake. If already ready, report now; don't wait for a change.
   After rebasing, rerun affected checks.
 - Push once per round. Keep watching after reporting. Never merge; your
   starter merges the head you reported. Once merged, end in one line.
+- If asked to relinquish ownership, stop work, remove any watch with
+  `unwatch_pull_request` and end with the branch, head and unfinished work.
 
 ## Reports
 

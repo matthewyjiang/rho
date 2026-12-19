@@ -53,8 +53,9 @@ Start newly unblocked work and advance merges before yielding.
   requests and reminders already covered by a watch.
 - `blocked`, failed or stopped without reporting: diagnose, redirect the
   worker or adjust the plan within scope. Resume the same worker first.
-  If it can't continue, preserve its work and ensure it has stopped before
-  replacing it. A worker failure alone isn't an escalation.
+  Before replacing it, preserve its work and confirm it has relinquished
+  the PR and removed its watch. Cancelling a turn isn't a handoff. If you
+  can't ensure a single owner, don't start a replacement.
 - After a daemon restart, prompt each listed worker once to check its state
   and continue. Restart your CI watches.
 - `done`: verify the reported head's checks, diff and description against
