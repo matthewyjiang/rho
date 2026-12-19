@@ -237,6 +237,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("JoinOutcome", reads_as(unseen_kind(), JoinOutcome::Unknown)),
         ("LimitsFailure", reads_as(unseen(), LimitsFailure::Unknown)),
         ("LimitsOrigin", reads_as(unseen(), LimitsOrigin::Unknown)),
+        (
+            "LimitsProxyKind",
+            reads_as(unseen(), LimitsProxyKind::Unknown),
+        ),
+        (
+            "LimitsProxyProvider",
+            reads_as(unseen(), LimitsProxyProvider::Unknown),
+        ),
         ("LimitsScope", reads_as(unseen(), LimitsScope::Unknown)),
         (
             "LinkGrantFolders",
