@@ -288,30 +288,40 @@ struct RateLimit {
 
 impl RateLimit {
     fn append(self, number: usize, report: &mut Report, now: i64) {
-        for window in [self.primary_window, self.secondary_window]
-            .into_iter()
-            .flatten()
-        {
+        // A malformed measurement can still compete for the same weekly allowance.
+        let windows = [self.primary_window, self.secondary_window].map(|window| {
+            let window = window?;
+            let seconds = match (
+                window.get("limit_window_seconds"),
+                window.get("limitWindowSeconds"),
+            ) {
+                (Some(_), Some(_)) => {
+                    report.partial = true;
+                    return None;
+                }
+                (a, b) => a.or(b).and_then(positive_integer),
+            };
+            Some((seconds, window))
+        });
+        let duplicate = matches!(&windows, [Some((Some(a), _)), Some((Some(b), _))] if a == b);
+        for (seconds, window) in windows.into_iter().flatten() {
             let Ok(window) = fields::<CodexWindow>(window) else {
                 report.partial = true;
                 continue;
             };
-            let kind = match positive_integer(&window.seconds) {
+            let mut kind = match seconds {
                 Some(18_000) => Kind::FiveHour,
                 Some(604_800) => Kind::Weekly,
                 Some(2_419_200..=2_678_400) => Kind::Display(Some("Monthly")), // 28–31 days
                 _ => Kind::Display(None),
             };
+            if duplicate {
+                kind = Kind::Display(kind.label());
+            }
             let reset = window.reset(now);
             report.partial |=
                 reset.is_none() && (!window.reset_at.is_null() || !window.reset_after.is_null());
             report.push(number, kind, remaining(&window.used_percent), reset);
-        }
-        if let [a, b] = report.windows.as_mut_slice() {
-            if a.kind.scope() == b.kind.scope() {
-                a.kind = Kind::Display(a.kind.label());
-                b.kind = Kind::Display(b.kind.label());
-            }
         }
     }
 }
@@ -320,8 +330,6 @@ impl RateLimit {
 struct CodexWindow {
     #[serde(default, alias = "usedPercent")]
     used_percent: Value,
-    #[serde(default, rename = "limit_window_seconds", alias = "limitWindowSeconds")]
-    seconds: Value,
     #[serde(default, alias = "resetAt")]
     reset_at: Value,
     #[serde(default, rename = "reset_after_seconds", alias = "resetAfterSeconds")]

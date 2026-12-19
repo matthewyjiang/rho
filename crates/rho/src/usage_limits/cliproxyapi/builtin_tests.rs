@@ -94,6 +94,7 @@ fn codex_requires_an_unambiguous_weekly_plan() {
     for raw in [
         r#"{"primary_window":{"used_percent":30,"limit_window_seconds":18000,"limit_window_seconds":604800}}"#,
         r#"{"primary_window":null,"primary_window":{"used_percent":30,"limit_window_seconds":604800}}"#,
+        r#"{"primary_window":{"used_percent":30,"limit_window_seconds":604800},"secondary_window":{"used_percent":20,"usedPercent":55,"limitWindowSeconds":604800}}"#,
     ] {
         let body = format!(r#"{{"plan_type":"prolite","rate_limit":{raw}}}"#);
         let wire = serde_json::to_vec(&json!({"status_code":200,"body":body})).unwrap();
