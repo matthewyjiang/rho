@@ -138,12 +138,13 @@ impl Builtin {
                     }
                 }
                 // Decode independently: duplicate or malformed plan fields invalidate only
-                // the estimate, not the usage reading. Pro 100 is `prolite`, never `pro`.
+                // the estimate, not the usage reading. `prolite` is Pro 100; `pro` is Pro 200.
                 let weight = serde_json::from_str::<CodexPlan>(&reply.body)
                     .ok()
                     .and_then(|plan| match plan.plan_type.as_str() {
                         "plus" => NonZeroU8::new(1),
                         "prolite" => NonZeroU8::new(5),
+                        "pro" => NonZeroU8::new(10),
                         _ => None,
                     });
                 for meter in &mut report.windows {

@@ -78,7 +78,7 @@ fn claude_tier_is_scoped_to_the_general_allowance() {
     }
 }
 
-// Covers: opaque Pro variants and multiple equal durations cannot stand in for Pro 100 weekly.
+// Covers: only recognized Codex plans with a unique weekly window get a weight.
 // Owner: Codex usage projection.
 #[test]
 fn codex_requires_an_unambiguous_weekly_plan() {
@@ -113,8 +113,10 @@ fn codex_requires_an_unambiguous_weekly_plan() {
     for (plan, second, expected) in [
         (json!({"plan_type":"prolite"}), 18000, Some(5)),
         (json!({"plan_type":"plus"}), 18000, Some(1)),
-        (json!({"plan_type":"pro"}), 18000, None),
+        (json!({"plan_type":"pro"}), 18000, Some(10)),
         (json!({"plan_type":"promax"}), 18000, None),
+        (json!({"plan_type":"Pro 200"}), 18000, None),
+        (json!({}), 18000, None),
         (
             json!({"plan_type":"prolite","planType":"plus"}),
             18000,
