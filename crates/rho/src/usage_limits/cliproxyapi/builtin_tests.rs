@@ -83,6 +83,14 @@ fn claude_tier_is_scoped_to_the_general_allowance() {
 #[test]
 fn codex_requires_an_unambiguous_weekly_plan() {
     let codex = Builtin::Codex { account: None };
+    let valid = reply(json!({"plan_type":"prolite", "rate_limit": {
+        "primary_window":false, "secondary_window":{"limit_window_seconds":604800,"used_percent":30}
+    }}));
+    let Ok(report) = codex.report(1, &valid, 0) else {
+        panic!("lost sibling")
+    };
+    assert!(report.partial);
+    assert_eq!(report.windows[0].estimated_weight.map(|n| n.get()), Some(5));
     for raw in [
         r#"{"primary_window":{"used_percent":30,"limit_window_seconds":18000,"limit_window_seconds":604800}}"#,
         r#"{"primary_window":null,"primary_window":{"used_percent":30,"limit_window_seconds":604800}}"#,
@@ -205,6 +213,14 @@ fn classify_provider_responses() {
 // Owner: Claude usage projection.
 #[test]
 fn one_weekly_fable_meter() {
+    use rho_protocol::LimitsProxyKind::{Weekly, WeeklyFable};
+    let claude = Builtin::Claude(ClaudeTier::Unknown);
+    let ambiguous = r#"{"limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Other","display_name":"Fable"}},"percent":20}]}"#;
+    let wire = serde_json::to_vec(&json!({"status_code":200,"body":ambiguous})).unwrap();
+    let Ok(report) = claude.report(1, &wire, 0) else {
+        panic!("lost reading")
+    };
+    assert_eq!(report.windows[0].kind.scope(), None);
     let scopes = json!([
         {"kind":"weekly_scoped","percent":99,"scope":{"model":{"display_name":"not fable"}}},
         {"kind":"weekly_scoped","percent":44,"scope":{"model":{"display_name":"Fable"}}},
@@ -215,20 +231,20 @@ fn one_weekly_fable_meter() {
     let legacy = json!({"utilization":42});
     let credits = json!({"utilization":42,"limit_dollars":42});
     for (limits, old, expected) in [
-        (scopes, &legacy, Some(24.5)),
-        (missing, &legacy, Some(58.0)),
+        (scopes, &legacy, Some((Some(WeeklyFable), 24.5))),
+        (missing, &legacy, Some((None, 58.0))),
         (Value::Null, &credits, None),
     ] {
         let body = json!({
             "seven_day":{"utilization":0,"resets_at":"2027-01-01T00:00:00Z"},
             "iguana_necktie":old,"limits":limits
         });
-        let Ok(report) = Builtin::Claude(ClaudeTier::Unknown).report(1, &reply(body), 0) else {
+        let Ok(report) = claude.report(1, &reply(body), 0) else {
             panic!("expected usage")
         };
-        let mut windows = vec![(Some("Weekly"), Some(100.0), Some(1798761600))];
-        if let Some(value) = expected {
-            windows.push((Some("Weekly Fable"), Some(value), None));
+        let mut windows = vec![(Some("Weekly"), Some(Weekly), Some(100.0), Some(1798761600))];
+        if let Some((kind, value)) = expected {
+            windows.push((Some("Weekly Fable"), kind, Some(value), None));
         }
         assert_eq!(
             report
@@ -236,6 +252,7 @@ fn one_weekly_fable_meter() {
                 .iter()
                 .map(|w| (
                     w.kind.label(),
+                    w.kind.scope(),
                     w.window.remaining_percent,
                     w.window.resets_at_unix
                 ))

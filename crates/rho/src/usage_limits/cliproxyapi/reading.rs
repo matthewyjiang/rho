@@ -92,14 +92,11 @@ impl Account {
         }
     }
 
-    fn proxy(&self, audience: Audience) -> Option<LimitsProxyWindow> {
-        match audience {
-            Audience::Local => Some(LimitsProxyWindow::new(
-                self.provider?,
-                NonZeroUsize::new(self.number)?,
-            )),
-            Audience::Device => None,
-        }
+    fn proxy(&self) -> Option<LimitsProxyWindow> {
+        Some(LimitsProxyWindow::new(
+            self.provider?,
+            NonZeroUsize::new(self.number)?,
+        ))
     }
 }
 
@@ -207,13 +204,25 @@ impl Reading {
         let mut problem = self.problem.as_ref();
         let notices = sample.windows.len();
         let mut bytes = 0;
+        let mut hints = audience == Audience::Local;
         for account in &self.accounts {
             let start = sample.windows.len();
-            account.append(&mut sample, audience, account.proxy(audience));
+            let proxy = if hints { account.proxy() } else { None };
+            account.append(&mut sample, audience, proxy);
             if audience == Audience::Local {
                 bytes += serde_json::to_vec(&sample.windows[start..])
                     .expect("serializable windows")
                     .len();
+                if hints && bytes > WINDOW_BYTES {
+                    // Drop optional metadata before sacrificing any local labels.
+                    hints = false;
+                    for window in &mut sample.windows[notices..] {
+                        window.proxy = None;
+                    }
+                    bytes = serde_json::to_vec(&sample.windows[notices..])
+                        .expect("serializable windows")
+                        .len();
+                }
                 if bytes > WINDOW_BYTES {
                     self.compact(&mut sample, notices);
                     if matches!(

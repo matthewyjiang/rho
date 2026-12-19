@@ -6,6 +6,9 @@ use std::num::NonZeroU8;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
+#[path = "selectors.rs"]
+mod selectors;
+
 use super::{
     now_unix, receive,
     reports::{timestamp, Kind},
@@ -111,6 +114,9 @@ impl Builtin {
                 let usage: ClaudeUsage = parse_object(reply.body.as_bytes())?;
                 usage.append(number, &mut report);
                 for meter in &mut report.windows {
+                    if matches!(meter.kind, Kind::WeeklyFable) && !selectors::unique(&reply.body) {
+                        meter.kind = Kind::Display(meter.kind.label());
+                    }
                     // Max 20x moved to Ultra: 10x weekly, no comparable five-hour promise.
                     meter.estimated_weight = match (tier, meter.kind) {
                         (ClaudeTier::Pro, Kind::FiveHour | Kind::Weekly) => NonZeroU8::new(1),
@@ -126,8 +132,7 @@ impl Builtin {
                 limits.append(number, &mut report, now);
                 // Value preserves usable siblings but collapses duplicate keys. Require
                 // unique selectors and durations on the original wire before grouping.
-                if serde_json::from_str::<CodexUsage<RateLimit<CodexWindow>>>(&reply.body).is_err()
-                {
+                if !selectors::unique(&reply.body) {
                     for meter in &mut report.windows {
                         meter.kind = Kind::Display(meter.kind.label());
                     }
@@ -267,17 +272,17 @@ struct CodexPlan {
 }
 
 #[derive(Deserialize)]
-struct CodexUsage<T = Value> {
+struct CodexUsage {
     #[serde(alias = "rateLimit")]
-    rate_limit: T,
+    rate_limit: Value,
 }
 
 #[derive(Deserialize)]
-struct RateLimit<T = Value> {
+struct RateLimit {
     #[serde(alias = "primaryWindow")]
-    primary_window: Option<T>,
+    primary_window: Option<Value>,
     #[serde(alias = "secondaryWindow")]
-    secondary_window: Option<T>,
+    secondary_window: Option<Value>,
 }
 
 impl RateLimit {

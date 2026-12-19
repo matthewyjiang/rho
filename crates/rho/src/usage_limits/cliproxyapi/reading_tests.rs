@@ -134,7 +134,7 @@ fn local_labels_yield_to_the_measurement() {
         Audience::Local,
         rho_protocol::LimitsOrigin::Cached,
     );
-    let sample = row.sample.unwrap();
+    let sample = row.sample.as_ref().unwrap();
     assert!(sample.partial);
     assert_eq!(sample.windows[16_999].remaining_percent, Some(0.0));
     assert!(sample.windows.iter().all(|w| w.proxy.is_none()));
@@ -143,4 +143,14 @@ fn local_labels_yield_to_the_measurement() {
         Some(Problem::Plugin.note(Audience::Local))
     );
     assert!(sample.windows[17_001].note.is_some());
+
+    // This smaller projection fits with labels but not with every optional hint.
+    if let Ok(report) = &mut reading.accounts[0].report {
+        report.windows.drain(..6_000);
+    }
+    reading.publish(&mut row, Audience::Local, rho_protocol::LimitsOrigin::Live);
+    let sample = row.sample.unwrap();
+    assert_eq!(sample.windows.len(), 11_001);
+    assert!(sample.windows.iter().all(|w| w.proxy.is_none()));
+    assert_eq!(sample.windows[0].label, "Mistral 1 / Vibe Code allowance");
 }
