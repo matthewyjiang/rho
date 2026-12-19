@@ -1,4 +1,9 @@
-use rho_protocol::{LimitsFailure, LimitsOrigin, LimitsSample, LimitsSection, LimitsWindow};
+use std::num::NonZeroUsize;
+
+use rho_protocol::{
+    LimitsFailure, LimitsOrigin, LimitsProxyProvider, LimitsProxyWindow, LimitsSample,
+    LimitsSection, LimitsWindow,
+};
 
 use super::{
     now_unix,
@@ -19,15 +24,17 @@ pub(super) struct Reading {
 
 pub(super) struct Account {
     pub number: usize,
-    pub provider: Option<&'static str>,
+    pub provider: Option<LimitsProxyProvider>,
     pub report: Result<Report, Problem>,
 }
 
 impl Account {
     fn label(&self, audience: Audience) -> String {
-        let provider = match audience {
-            Audience::Device => "Account",
-            Audience::Local => self.provider.unwrap_or("Account"),
+        let provider = match (audience, self.provider) {
+            (Audience::Local, Some(LimitsProxyProvider::Claude)) => "Claude",
+            (Audience::Local, Some(LimitsProxyProvider::Codex)) => "Codex",
+            (Audience::Local, Some(LimitsProxyProvider::Mistral)) => "Mistral",
+            _ => "Account",
         };
         format!("{provider} {}", self.number)
     }
@@ -64,13 +71,28 @@ impl Account {
         for (index, meter) in report.windows.iter().enumerate() {
             let mut window = meter.window.clone();
             if audience == Audience::Local {
-                window.label = match meter.kind {
+                window.label = match meter.kind.label() {
                     Some(kind) if seen.insert(kind) => format!("{account} / {kind}"),
                     Some(kind) => format!("{account} / {kind} ({})", index + 1),
                     None => format!("{account} / Window {}", index + 1),
                 };
             }
             sample.windows.push(window);
+        }
+    }
+
+    fn annotate_local(&self, windows: &mut [LimitsWindow]) {
+        let (Some(provider), Some(account)) = (self.provider, NonZeroUsize::new(self.number))
+        else {
+            return;
+        };
+        for (index, window) in windows.iter_mut().enumerate() {
+            let mut proxy = LimitsProxyWindow::new(provider, account);
+            if let Some(meter) = self.report.as_ref().ok().and_then(|r| r.windows.get(index)) {
+                proxy.kind = meter.kind.scope();
+                proxy.estimated_weight = meter.estimated_weight;
+            }
+            window.proxy = Some(proxy);
         }
     }
 }
@@ -183,6 +205,7 @@ impl Reading {
             let start = sample.windows.len();
             account.append(&mut sample, audience);
             if audience == Audience::Local {
+                account.annotate_local(&mut sample.windows[start..]);
                 bytes += serde_json::to_vec(&sample.windows[start..])
                     .expect("serializable windows")
                     .len();

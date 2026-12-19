@@ -1,7 +1,7 @@
 use super::super::reports::report;
 use super::{Account, Audience, Problem, Reading};
 use pretty_assertions::assert_eq;
-use rho_protocol::{LimitsSection, LimitsSectionId};
+use rho_protocol::{LimitsProxyProvider, LimitsSection, LimitsSectionId};
 
 // Covers: sharing a refresh cannot reveal local diagnostics or free-form labels to a device.
 // Owner: the monitor's audience projection, independent of refresh leadership.
@@ -16,17 +16,17 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
     reading.skipped.unsupported = 4;
     reading.accounts.push(Account {
         number: 1,
-        provider: Some("Mistral"),
+        provider: Some(LimitsProxyProvider::Mistral),
         report: report(1, body),
     });
     reading.accounts.push(Account {
         number: 2,
-        provider: Some("Claude"),
+        provider: Some(LimitsProxyProvider::Claude),
         report: Err(Problem::Plugin),
     });
     reading.accounts.push(Account {
         number: 3,
-        provider: Some("Claude"),
+        provider: Some(LimitsProxyProvider::Claude),
         report: report(3, b"{}"),
     });
     let project = |audience| {
@@ -54,6 +54,11 @@ fn mixed_inventory_keeps_local_labels_and_skips_private() {
     );
     assert!(local[0].note.as_deref().unwrap().starts_with("4 skipped"));
     let device = project(Audience::Device);
+    assert!(device.iter().all(|w| w.proxy.is_none()));
+    assert!(local[0].proxy.is_none());
+    assert!(local[1..].iter().all(|w| w
+        .proxy
+        .is_some_and(|p| p.kind.is_none() && p.estimated_weight.is_none())));
     assert_eq!(
         device.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(),
         [
@@ -87,7 +92,7 @@ fn local_labels_yield_to_the_measurement() {
     let mut reading = Reading::new();
     reading.accounts.push(Account {
         number: 1,
-        provider: Some("Mistral"),
+        provider: Some(LimitsProxyProvider::Mistral),
         report: report(1, body.as_bytes()),
     });
     reading.accounts.push(Account {
@@ -108,6 +113,7 @@ fn local_labels_yield_to_the_measurement() {
     let sample = row.sample.unwrap();
     assert!(sample.partial);
     assert_eq!(sample.windows[16_999].remaining_percent, Some(0.0));
+    assert!(sample.windows.iter().all(|w| w.proxy.is_none()));
     assert_eq!(
         sample.windows[17_000].note,
         Some(Problem::Plugin.note(Audience::Local))

@@ -9839,6 +9839,79 @@
         }
       ]
     },
+    "LimitsProxyKind": {
+      "anyOf": [
+        {
+          "enum": [
+            "five_hour",
+            "weekly",
+            "weekly_fable"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsProxyProvider": {
+      "anyOf": [
+        {
+          "enum": [
+            "claude",
+            "codex",
+            "mistral"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsProxyWindow": {
+      "properties": {
+        "account": {
+          "description": "One-based account ordinal within this section's sample only, not an ID.",
+          "format": "uint",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "estimated_weight": {
+          "description": "Estimated relative capacity within one provider and kind. Never assume a default.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsProxyKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for diagnostics and windows without a comparable scope."
+        },
+        "provider": {
+          "$ref": "#/$defs/LimitsProxyProvider"
+        }
+      },
+      "required": [
+        "provider",
+        "account"
+      ],
+      "type": "object"
+    },
     "LimitsReadParams": {
       "properties": {
         "refresh": {
@@ -9989,6 +10062,17 @@
             "integer",
             "null"
           ]
+        },
+        "proxy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsProxyWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Local CLIProxyAPI grouping hints. Absent on anonymous responses."
         },
         "remaining_percent": {
           "description": "Percentage left, from 0 to 100. Missing means unknown, not exhausted.",

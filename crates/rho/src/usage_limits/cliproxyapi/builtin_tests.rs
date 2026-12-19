@@ -1,11 +1,121 @@
 use std::time::Duration;
 
-use super::{Builtin, Problem};
+use super::{Builtin, ClaudeTier, Problem};
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
 fn reply(body: Value) -> Vec<u8> {
     serde_json::to_vec(&json!({"status_code":200,"body":body.to_string()})).unwrap()
+}
+
+// Covers: saved Claude metadata must agree, and an estimate cannot cross quota scopes.
+// Owner: built-in route from v8 inventory to usage meters.
+#[test]
+fn claude_tier_is_scoped_to_the_general_allowance() {
+    use super::super::reports::{accounts, Route};
+    use rho_protocol::LimitsProxyKind::{FiveHour, Weekly, WeeklyFable};
+
+    let usage = reply(json!({
+        "five_hour":{"utilization":100}, "seven_day":{"utilization":45.5},
+        "limits":[{"kind":"weekly_scoped","percent":23,"scope":{"model":{"display_name":"Fable"}}}]
+    }));
+    for (metadata, short, weekly) in [
+        (
+            r#""organization_type":"claude_pro","rate_limit_tier":"default_claude_pro""#,
+            Some(1),
+            Some(1),
+        ),
+        (
+            r#""organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x""#,
+            Some(5),
+            Some(5),
+        ),
+        (
+            r#""organization_type":"claude_max","rate_limit_tier":"default_claude_max_20x""#,
+            None,
+            Some(10),
+        ),
+        (r#""organization_type":"claude_max""#, None, None),
+        (
+            r#""organization_type":"claude_pro","rate_limit_tier":"default_claude_max_5x""#,
+            None,
+            None,
+        ),
+        (
+            r#""organization_type":"claude_max","rate_limit_tier":[],"rate_limit_tier":"default_claude_max_5x""#,
+            None,
+            None,
+        ),
+    ] {
+        let listing = format!(
+            r#"{{"files":[{{"auth_index":"a","disabled":false,"type":"claude",{metadata}}}]}}"#
+        );
+        let Ok(accounts) = accounts(listing.as_bytes()) else {
+            panic!("lost inventory")
+        };
+        let Route::Builtin(route) = &accounts.targets[0].route else {
+            panic!("lost route")
+        };
+        let Ok(report) = route.report(1, &usage, 0) else {
+            panic!("lost usage")
+        };
+        assert_eq!(
+            report
+                .windows
+                .iter()
+                .map(|w| (
+                    w.kind.scope(),
+                    w.estimated_weight.map(|n| n.get()),
+                    w.window.remaining_percent
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (Some(FiveHour), short, Some(0.0)),
+                (Some(Weekly), weekly, Some(54.5)),
+                (Some(WeeklyFable), None, Some(77.0))
+            ]
+        );
+    }
+}
+
+// Covers: opaque Pro variants and multiple equal durations cannot stand in for Pro 100 weekly.
+// Owner: Codex usage projection.
+#[test]
+fn codex_requires_an_unambiguous_weekly_plan() {
+    let codex = Builtin::Codex { account: None };
+    for (plan, second, expected) in [
+        (json!({"plan_type":"prolite"}), 18000, Some(5)),
+        (json!({"plan_type":"plus"}), 18000, Some(1)),
+        (json!({"plan_type":"pro"}), 18000, None),
+        (json!({"plan_type":"promax"}), 18000, None),
+        (
+            json!({"plan_type":"prolite","planType":"plus"}),
+            18000,
+            None,
+        ),
+        (json!({"plan_type":{}}), 18000, None),
+        (json!({"plan_type":"prolite"}), 604800, None),
+    ] {
+        let mut body = plan;
+        body["rate_limit"] = json!({
+            "primary_window":{"limit_window_seconds":604800,"used_percent":100},
+            "secondary_window":{"limit_window_seconds":second,"used_percent":20}
+        });
+        let Ok(report) = codex.report(1, &reply(body), 0) else {
+            panic!("lost usage")
+        };
+        assert_eq!(
+            report
+                .windows
+                .iter()
+                .map(|w| (
+                    w.kind.scope().is_some(),
+                    w.estimated_weight.map(|n| n.get())
+                ))
+                .collect::<Vec<_>>(),
+            [(second != 604800, expected), (second != 604800, None)]
+        );
+    }
 }
 
 // Covers: the management service must only be asked for usage, with proxy-resolved auth.
@@ -17,7 +127,7 @@ fn only_fixed_usage_requests() {
     };
     for (provider, url, header) in [
         (
-            Builtin::Claude,
+            Builtin::Claude(ClaudeTier::Unknown),
             "https://api.anthropic.com/api/oauth/usage",
             json!({
                 "User-Agent":"claude-cli/2.1.280 (external, cli)",
@@ -63,12 +173,12 @@ fn classify_provider_responses() {
         let bytes =
             json!({"status_code":status,"body":r#"{"seven_day":{"utilization":50}}"#}).to_string();
         assert!(matches!(
-            Builtin::Claude.report(1, bytes.as_bytes(), 0),
+            Builtin::Claude(ClaudeTier::Unknown).report(1, bytes.as_bytes(), 0),
             Err(Problem::Unavailable)
         ));
     }
     assert!(
-        matches!(Builtin::Claude.report(1,br#"{"status_code":429,"header":{"Retry-After":["42"]},"body":""}"#,0),Err(Problem::Throttled(wait)) if wait==Duration::from_secs(42))
+        matches!(Builtin::Claude(ClaudeTier::Unknown).report(1,br#"{"status_code":429,"header":{"Retry-After":["42"]},"body":""}"#,0),Err(Problem::Throttled(wait)) if wait==Duration::from_secs(42))
     );
 }
 
@@ -94,7 +204,7 @@ fn one_weekly_fable_meter() {
             "seven_day":{"utilization":0,"resets_at":"2027-01-01T00:00:00Z"},
             "iguana_necktie":old,"limits":limits
         });
-        let Ok(report) = Builtin::Claude.report(1, &reply(body), 0) else {
+        let Ok(report) = Builtin::Claude(ClaudeTier::Unknown).report(1, &reply(body), 0) else {
             panic!("expected usage")
         };
         let mut windows = vec![(Some("Weekly"), Some(100.0), Some(1798761600))];
@@ -105,7 +215,11 @@ fn one_weekly_fable_meter() {
             report
                 .windows
                 .iter()
-                .map(|w| (w.kind, w.window.remaining_percent, w.window.resets_at_unix))
+                .map(|w| (
+                    w.kind.label(),
+                    w.window.remaining_percent,
+                    w.window.resets_at_unix
+                ))
                 .collect::<Vec<_>>(),
             windows
         );
@@ -127,7 +241,11 @@ fn codex_duration_not_position() {
         report
             .windows
             .iter()
-            .map(|w| (w.kind, w.window.remaining_percent, w.window.resets_at_unix))
+            .map(|w| (
+                w.kind.label(),
+                w.window.remaining_percent,
+                w.window.resets_at_unix
+            ))
             .collect::<Vec<_>>(),
         [
             (Some("Weekly"), Some(0.0), Some(1798761600)),
