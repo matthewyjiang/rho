@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt};
 
-use rho_protocol::LimitsWindow;
+use rho_protocol::{LimitsProxyKind, LimitsProxyProvider, LimitsWindow};
 use serde::{
     de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
     Deserialize, Deserializer,
@@ -36,22 +36,22 @@ pub(super) enum Route {
     Builtin(Builtin),
     Plugin {
         id: String,
-        provider: Option<&'static str>,
+        provider: Option<LimitsProxyProvider>,
     },
 }
 
 impl Route {
-    pub fn provider(&self) -> Option<&'static str> {
+    pub fn provider(&self) -> Option<LimitsProxyProvider> {
         match self {
-            Self::Builtin(Builtin::Claude) => Some("Claude"),
-            Self::Builtin(Builtin::Codex { .. }) => Some("Codex"),
+            Self::Builtin(Builtin::Claude(_)) => Some(LimitsProxyProvider::Claude),
+            Self::Builtin(Builtin::Codex { .. }) => Some(LimitsProxyProvider::Codex),
             Self::Plugin { provider, .. } => *provider,
         }
     }
 
     fn retained(&self) -> usize {
         match self {
-            Self::Builtin(Builtin::Claude) => 0,
+            Self::Builtin(Builtin::Claude(_)) => 0,
             Self::Builtin(Builtin::Codex { account }) => account.as_ref().map_or(0, String::len),
             Self::Plugin { id, .. } => id.len(),
         }
@@ -86,7 +86,7 @@ impl<'de> Visitor<'de> for Projection {
                     Self::Row,
                     "auth_index" | "quota_provider" | "quota_plugin_id" | "supports_quota"
                     | "disabled" | "status" | "requires_sign_in" | "provider" | "type"
-                    | "account_type",
+                    | "account_type" | "organization_type" | "rate_limit_tier",
                 )
                 | (Self::Row | Self::Claims, "chatgpt_account_id" | "chatgptAccountId") => {
                     Some(Self::Scalar)
@@ -96,7 +96,12 @@ impl<'de> Visitor<'de> for Projection {
             };
             if let Some(field) = field {
                 let value = map.next_value_seed(field)?;
-                if row.insert(key, value).is_some() {
+                if matches!(key.as_str(), "organization_type" | "rate_limit_tier")
+                    && row.contains_key(&key)
+                {
+                    // Ambiguous optional metadata must not change route eligibility.
+                    row.insert(key, Value::Null);
+                } else if row.insert(key, value).is_some() {
                     return Err(serde::de::Error::custom("ambiguous credential"));
                 }
             } else {
@@ -156,7 +161,7 @@ fn builtin(row: &Value) -> Eligibility {
         return Eligibility::Invalid;
     }
     if provider.eq_ignore_ascii_case("claude") {
-        return Eligibility::Supported(Route::Builtin(Builtin::Claude));
+        return Eligibility::Supported(Route::Builtin(Builtin::claude(row)));
     }
     // v8 returns decoded claims, not a JWT. The proxy expands $TOKEN$ in
     // every header value, so only accept a single unambiguous opaque ID.
@@ -206,9 +211,9 @@ impl From<Value> for Entry {
                 Some(plugin) => Eligibility::Supported(Route::Plugin {
                     id: plugin.into(),
                     provider: match entry["quota_provider"].as_str() {
-                        Some("claude") => Some("Claude"),
-                        Some("codex") => Some("Codex"),
-                        Some("mistral") => Some("Mistral"),
+                        Some("claude") => Some(LimitsProxyProvider::Claude),
+                        Some("codex") => Some(LimitsProxyProvider::Codex),
+                        Some("mistral") => Some(LimitsProxyProvider::Mistral),
                         _ => None,
                     },
                 }),
@@ -371,17 +376,40 @@ pub(super) struct Report {
 #[derive(Clone)]
 pub(super) struct Meter {
     pub window: LimitsWindow,
-    pub kind: Option<&'static str>,
+    pub kind: Kind,
+    pub estimated_weight: Option<std::num::NonZeroU8>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    FiveHour,
+    Weekly,
+    WeeklyFable,
+    Display(Option<&'static str>),
+}
+
+impl Kind {
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::FiveHour => Some("5-hour"),
+            Self::Weekly => Some("Weekly"),
+            Self::WeeklyFable => Some("Weekly Fable"),
+            Self::Display(label) => label,
+        }
+    }
+
+    pub fn scope(self) -> Option<LimitsProxyKind> {
+        match self {
+            Self::FiveHour => Some(LimitsProxyKind::FiveHour),
+            Self::Weekly => Some(LimitsProxyKind::Weekly),
+            Self::WeeklyFable => Some(LimitsProxyKind::WeeklyFable),
+            Self::Display(_) => None,
+        }
+    }
 }
 
 impl Report {
-    pub fn push(
-        &mut self,
-        number: usize,
-        kind: Option<&'static str>,
-        remaining: Option<f64>,
-        reset: Option<i64>,
-    ) {
+    pub fn push(&mut self, number: usize, kind: Kind, remaining: Option<f64>, reset: Option<i64>) {
         let n = self.windows.len() + 1;
         let mut window = LimitsWindow::new(format!("Account {number} / Window {n}"));
         window.remaining_percent = remaining;
@@ -390,7 +418,11 @@ impl Report {
             window.note = Some("unknown".into());
             self.partial = true;
         }
-        self.windows.push(Meter { window, kind });
+        self.windows.push(Meter {
+            window,
+            kind,
+            estimated_weight: None,
+        });
     }
 }
 
@@ -446,7 +478,7 @@ pub(super) fn report(number: usize, bytes: &[u8]) -> Result<Report, Problem> {
                     .map(|f| f * 100.0);
                 let reset = bucket.get("resetTime").and_then(timestamp);
                 sample.partial |= bucket.get("resetTime").is_some() && reset.is_none();
-                sample.push(number, kind(group, bucket), remaining, reset);
+                sample.push(number, Kind::Display(kind(group, bucket)), remaining, reset);
             }
         }
     } else if !object.is_empty()

@@ -1250,6 +1250,13 @@ A sample has `origin` (`live`, `cached` or `observed`), `at_unix` in seconds, `p
 
 For CLIProxyAPI, a snapshot can return the last usable reading for this monitor as `cached`, including partial results. The daemon keeps one reading in memory and checks access on each request. A failed refresh can return `failure` alongside the unchanged cached sample. Never combine account numbers across readings: every refresh uses a new inventory.
 
+On the local socket, a CLIProxyAPI window can include `proxy` with a `provider` (`claude`, `codex` or `mistral`) and a one-based `account` number within this sample. Paired devices and compacted responses omit it. If the labels fit the window budget but the hints do not, the daemon omits all hints without shortening labels or marking the sample partial. Use only a known `kind` (`five_hour`, `weekly` or `weekly_fable`) to compare windows on distinct accounts of the same provider in one sample. Never infer a kind or plan from a label. Plugins and ambiguous windows have no kind.
+
+`proxy.estimated_weight` estimates relative capacity, not a quota or a guarantee. Count zero as a reading and skip missing percentages. Show a single reading directly. For multiple readings, only estimate a combined percentage if **all** have weights: divide the sum of each unrounded percentage times its weight by the sum of the weights. Otherwise show the individual readings without an average. Keep resets separate.
+
+- Claude: newer proxies can supply saved organization and rate-limit tier metadata, which may be stale. For explicit Pro and [Max 5x](https://support.claude.com/en/articles/11049741-what-is-the-max-plan) tiers, the five-hour and general weekly estimates are 1 and 5 respectively. [Max 20x migrated to Ultra](https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan), so its saved tier gets 10 for the general week only. No estimate applies to Fable.
+- Codex: the usage response's `plus` and [`prolite` (Pro 100)](https://github.com/openai/codex/blob/8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e/codex-rs/tui/src/subscription.rs#L16-L19) get weekly estimates of 1 and 5 respectively. The 5:1 ratio is an estimate by Rho, not a multiplier [published by OpenAI](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers). Other tiers and durations have no weight.
+
 ### Setting up a machine
 
 A machine needs setup while the agent `model` setting has no value ([above](#settings)). A setup screen reads the agent settings with `rho/config/get`, which subscribes it to their changes, reads `rho/provider/list`, signs in, picks a model from `rho/model/list`, and ends with `rho/config/set` on `model`; the `rho/config/changed` that follows ends setup on every client that read the agent settings.

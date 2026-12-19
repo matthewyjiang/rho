@@ -1,4 +1,9 @@
-use rho_protocol::{LimitsFailure, LimitsOrigin, LimitsSample, LimitsSection, LimitsWindow};
+use std::num::NonZeroUsize;
+
+use rho_protocol::{
+    LimitsFailure, LimitsOrigin, LimitsProxyProvider, LimitsProxyWindow, LimitsSample,
+    LimitsSection, LimitsWindow,
+};
 
 use super::{
     now_unix,
@@ -19,15 +24,17 @@ pub(super) struct Reading {
 
 pub(super) struct Account {
     pub number: usize,
-    pub provider: Option<&'static str>,
+    pub provider: Option<LimitsProxyProvider>,
     pub report: Result<Report, Problem>,
 }
 
 impl Account {
     fn label(&self, audience: Audience) -> String {
-        let provider = match audience {
-            Audience::Device => "Account",
-            Audience::Local => self.provider.unwrap_or("Account"),
+        let provider = match (audience, self.provider) {
+            (Audience::Local, Some(LimitsProxyProvider::Claude)) => "Claude",
+            (Audience::Local, Some(LimitsProxyProvider::Codex)) => "Codex",
+            (Audience::Local, Some(LimitsProxyProvider::Mistral)) => "Mistral",
+            _ => "Account",
         };
         format!("{provider} {}", self.number)
     }
@@ -51,8 +58,14 @@ impl Account {
         windows.map(|v| v.len()).map_err(|_| Problem::Unavailable)
     }
 
-    fn append(&self, sample: &mut LimitsSample, audience: Audience) {
-        if let Some(notice) = self.account_notice(audience) {
+    fn append(
+        &self,
+        sample: &mut LimitsSample,
+        audience: Audience,
+        proxy: Option<LimitsProxyWindow>,
+    ) {
+        if let Some(mut notice) = self.account_notice(audience) {
+            notice.proxy = proxy;
             sample.partial |= self.report.is_err();
             sample.windows.push(notice);
             return;
@@ -64,7 +77,12 @@ impl Account {
         for (index, meter) in report.windows.iter().enumerate() {
             let mut window = meter.window.clone();
             if audience == Audience::Local {
-                window.label = match meter.kind {
+                window.proxy = proxy.map(|mut info| {
+                    info.kind = meter.kind.scope();
+                    info.estimated_weight = meter.estimated_weight;
+                    info
+                });
+                window.label = match meter.kind.label() {
                     Some(kind) if seen.insert(kind) => format!("{account} / {kind}"),
                     Some(kind) => format!("{account} / {kind} ({})", index + 1),
                     None => format!("{account} / Window {}", index + 1),
@@ -72,6 +90,13 @@ impl Account {
             }
             sample.windows.push(window);
         }
+    }
+
+    fn proxy(&self) -> Option<LimitsProxyWindow> {
+        Some(LimitsProxyWindow::new(
+            self.provider?,
+            NonZeroUsize::new(self.number)?,
+        ))
     }
 }
 
@@ -139,7 +164,7 @@ impl Reading {
                 } else {
                     Audience::Device
                 };
-                account.append(sample, audience);
+                account.append(sample, audience, None);
             }
             if diagnostics == Audience::Device
                 || serde_json::to_vec(&sample.windows[notices..])
@@ -179,13 +204,25 @@ impl Reading {
         let mut problem = self.problem.as_ref();
         let notices = sample.windows.len();
         let mut bytes = 0;
+        let mut hints = audience == Audience::Local;
         for account in &self.accounts {
             let start = sample.windows.len();
-            account.append(&mut sample, audience);
+            let proxy = if hints { account.proxy() } else { None };
+            account.append(&mut sample, audience, proxy);
             if audience == Audience::Local {
                 bytes += serde_json::to_vec(&sample.windows[start..])
                     .expect("serializable windows")
                     .len();
+                if hints && bytes > WINDOW_BYTES {
+                    // Drop optional metadata before sacrificing any local labels.
+                    hints = false;
+                    for window in &mut sample.windows[notices..] {
+                        window.proxy = None;
+                    }
+                    bytes = serde_json::to_vec(&sample.windows[notices..])
+                        .expect("serializable windows")
+                        .len();
+                }
                 if bytes > WINDOW_BYTES {
                     self.compact(&mut sample, notices);
                     if matches!(

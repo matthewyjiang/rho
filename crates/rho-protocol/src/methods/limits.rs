@@ -1,6 +1,8 @@
 //! Provider quota, not token totals or spend. A paired frontend can read
 //! only the monitored proxy for models it may use, with `stored` scope.
 
+use std::num::{NonZeroU8, NonZeroUsize};
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -161,6 +163,9 @@ pub struct LimitsWindow {
     /// A safe status such as a warning or overage, never a provider diagnostic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Local CLIProxyAPI grouping hints. Absent on anonymous responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<LimitsProxyWindow>,
 }
 
 impl LimitsWindow {
@@ -171,6 +176,56 @@ impl LimitsWindow {
             resets_at_unix: None,
             observed_at_unix: None,
             note: None,
+            proxy: None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct LimitsProxyWindow {
+    pub provider: LimitsProxyProvider,
+    /// One-based account ordinal within this section's sample only, not an ID.
+    pub account: NonZeroUsize,
+    /// Absent for diagnostics and windows without a comparable scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<LimitsProxyKind>,
+    /// Estimated relative capacity within one provider and kind. Never assume a default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_weight: Option<NonZeroU8>,
+}
+
+impl LimitsProxyWindow {
+    pub fn new(provider: LimitsProxyProvider, account: NonZeroUsize) -> Self {
+        Self {
+            provider,
+            account,
+            kind: None,
+            estimated_weight: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LimitsProxyProvider {
+    Claude,
+    Codex,
+    Mistral,
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum LimitsProxyKind {
+    FiveHour,
+    Weekly,
+    WeeklyFable,
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }

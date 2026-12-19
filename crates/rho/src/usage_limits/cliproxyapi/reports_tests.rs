@@ -113,7 +113,7 @@ fn builtin_routes_require_consistent_selectors() {
             (
                 &*t.index,
                 match &t.route {
-                    Route::Builtin(Builtin::Claude) => "claude",
+                    Route::Builtin(Builtin::Claude(_)) => "claude",
                     Route::Builtin(Builtin::Codex { account }) => account.as_deref().unwrap(),
                     Route::Plugin { id, .. } => id,
                 },

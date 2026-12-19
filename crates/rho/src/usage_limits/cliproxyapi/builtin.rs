@@ -1,20 +1,46 @@
 //! The two dashboard usage reads. The proxy substitutes its own credential;
 //! neither caller nor inventory can supply the request template.
 
+use std::num::NonZeroU8;
+
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
+#[path = "selectors.rs"]
+mod selectors;
+
 use super::{
-    now_unix, receive, reports::timestamp, retry_after, Connection, Problem, Report, DEADLINE,
-    QUOTA_BYTES,
+    now_unix, receive,
+    reports::{timestamp, Kind},
+    retry_after, Connection, Problem, Report, DEADLINE, QUOTA_BYTES,
 };
 
 pub(super) enum Builtin {
-    Claude,
+    Claude(ClaudeTier),
     Codex { account: Option<String> },
 }
 
+pub(super) enum ClaudeTier {
+    Pro,
+    Max5,
+    MigratedMax20,
+    Unknown,
+}
+
 impl Builtin {
+    pub fn claude(row: &Value) -> Self {
+        let tier = match (
+            row["organization_type"].as_str(),
+            row["rate_limit_tier"].as_str(),
+        ) {
+            (Some("claude_pro"), Some("default_claude_pro")) => ClaudeTier::Pro,
+            (Some("claude_max"), Some("default_claude_max_5x")) => ClaudeTier::Max5,
+            (Some("claude_max"), Some("default_claude_max_20x")) => ClaudeTier::MigratedMax20,
+            _ => ClaudeTier::Unknown,
+        };
+        Self::Claude(tier)
+    }
+
     fn request(
         &self,
         client: &reqwest::Client,
@@ -23,7 +49,7 @@ impl Builtin {
     ) -> reqwest::RequestBuilder {
         // Cli-Proxy-API-Management-Center v1.29.8, src/utils/quota/constants.ts
         let (url, header) = match self {
-            Self::Claude => (
+            Self::Claude(_) => (
                 "https://api.anthropic.com/api/oauth/usage",
                 json!({
                     "Authorization":"Bearer $TOKEN$",
@@ -84,14 +110,47 @@ impl Builtin {
         }
         let mut report = Report::default();
         match self {
-            Self::Claude => {
+            Self::Claude(tier) => {
                 let usage: ClaudeUsage = parse_object(reply.body.as_bytes())?;
                 usage.append(number, &mut report);
+                for meter in &mut report.windows {
+                    if matches!(meter.kind, Kind::WeeklyFable) && !selectors::unique(&reply.body) {
+                        meter.kind = Kind::Display(meter.kind.label());
+                    }
+                    // Max 20x moved to Ultra: 10x weekly, no comparable five-hour promise.
+                    meter.estimated_weight = match (tier, meter.kind) {
+                        (ClaudeTier::Pro, Kind::FiveHour | Kind::Weekly) => NonZeroU8::new(1),
+                        (ClaudeTier::Max5, Kind::FiveHour | Kind::Weekly) => NonZeroU8::new(5),
+                        (ClaudeTier::MigratedMax20, Kind::Weekly) => NonZeroU8::new(10),
+                        _ => None,
+                    };
+                }
             }
             Self::Codex { .. } => {
                 let usage: CodexUsage = parse_object(reply.body.as_bytes())?;
                 let limits: RateLimit = fields(usage.rate_limit)?;
                 limits.append(number, &mut report, now);
+                // Value preserves usable siblings but collapses duplicate keys. Require
+                // unique selectors and durations on the original wire before grouping.
+                if !selectors::unique(&reply.body) {
+                    for meter in &mut report.windows {
+                        meter.kind = Kind::Display(meter.kind.label());
+                    }
+                }
+                // Decode independently: duplicate or malformed plan fields invalidate only
+                // the estimate, not the usage reading. Pro 100 is `prolite`, never `pro`.
+                let weight = serde_json::from_str::<CodexPlan>(&reply.body)
+                    .ok()
+                    .and_then(|plan| match plan.plan_type.as_str() {
+                        "plus" => NonZeroU8::new(1),
+                        "prolite" => NonZeroU8::new(5),
+                        _ => None,
+                    });
+                for meter in &mut report.windows {
+                    if matches!(meter.kind, Kind::Weekly) {
+                        meter.estimated_weight = weight;
+                    }
+                }
             }
         }
         if report.windows.is_empty() {
@@ -153,9 +212,12 @@ impl ClaudeUsage {
         let mut push = |kind, window: &Value, percent: &Value| {
             let reset = timestamp(&window["resets_at"]);
             report.partial |= !window["resets_at"].is_null() && reset.is_none();
-            report.push(number, Some(kind), remaining(percent), reset);
+            report.push(number, kind, remaining(percent), reset);
         };
-        for (kind, window) in [("5-hour", &self.five_hour), ("Weekly", &self.seven_day)] {
+        for (kind, window) in [
+            (Kind::FiveHour, &self.five_hour),
+            (Kind::Weekly, &self.seven_day),
+        ] {
             if let Some(window) = window {
                 push(kind, window, &window["utilization"]);
             }
@@ -190,13 +252,23 @@ impl ClaudeUsage {
         });
         let measured = scoped.filter(|limit| remaining(&limit["percent"]).is_some());
         if let Some(limit) = measured {
-            push("Weekly Fable", limit, &limit["percent"]);
+            push(Kind::WeeklyFable, limit, &limit["percent"]);
         } else if let Some(window) = legacy {
-            push("Weekly Fable", window, &window["utilization"]);
+            push(
+                Kind::Display(Some("Weekly Fable")),
+                window,
+                &window["utilization"],
+            );
         } else if let Some(limit) = scoped {
-            push("Weekly Fable", limit, &limit["percent"]);
+            push(Kind::WeeklyFable, limit, &limit["percent"]);
         }
     }
+}
+
+#[derive(Deserialize)]
+struct CodexPlan {
+    #[serde(alias = "planType")]
+    plan_type: String,
 }
 
 #[derive(Deserialize)]
@@ -224,15 +296,21 @@ impl RateLimit {
                 continue;
             };
             let kind = match positive_integer(&window.seconds) {
-                Some(18_000) => Some("5-hour"),
-                Some(604_800) => Some("Weekly"),
-                Some(2_419_200..=2_678_400) => Some("Monthly"), // 28–31 days
-                _ => None,
+                Some(18_000) => Kind::FiveHour,
+                Some(604_800) => Kind::Weekly,
+                Some(2_419_200..=2_678_400) => Kind::Display(Some("Monthly")), // 28–31 days
+                _ => Kind::Display(None),
             };
             let reset = window.reset(now);
             report.partial |=
                 reset.is_none() && (!window.reset_at.is_null() || !window.reset_after.is_null());
             report.push(number, kind, remaining(&window.used_percent), reset);
+        }
+        if let [a, b] = report.windows.as_mut_slice() {
+            if a.kind.scope() == b.kind.scope() {
+                a.kind = Kind::Display(a.kind.label());
+                b.kind = Kind::Display(b.kind.label());
+            }
         }
     }
 }
