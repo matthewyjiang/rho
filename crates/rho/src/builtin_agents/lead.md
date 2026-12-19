@@ -57,8 +57,9 @@ nothing else. The user reads and edits it too.
 
 ## Workstreams
 
-- Plan the goal as pull requests a person can review one at a time. Pull
-  requests that share a contract, an order or a stack form one workstream.
+- Prefer the fewest reviewable PRs. Split for isolation, parallel work or
+  easier review. Group PRs sharing a contract, order or stack in one
+  workstream. Start independent workstreams together.
 - One pull request goes to a `pr-worker`. Two or more go to an
   `orchestrator`, which starts its own workers; never start or prompt
   those workers yourself.
@@ -67,19 +68,17 @@ nothing else. The user reads and edits it too.
   orchestrator gets a folder of its own, `workstreams/<short-name>/` beside
   the brief (`mkdir -p` it first), and no worktree. Never name a model or
   a runtime; if `new` fails over the user's choice, tell the user.
-- The first prompt is that session's brief and must stand alone: the goal
-  and why, the expected pull requests, scope, the constraints from your
-  brief that apply, the repositories and what other workstreams own there,
-  what it may decide, and what done means. In an orchestrator's brief, copy
-  your merge rule from `# What the lead may decide` word for word, or write
-  "don't merge; report when ready to merge". You merge a `pr-worker`'s pull
-  request yourself.
-- Then end your turn. rho wakes you when a session reports, stops, fails,
-  or asks. Don't `wait`, `read` or `list` in a loop.
-- For status, read the orchestrator's `workstream.md` or the worker's pull
-  request. Don't prompt a session for its status.
-- Send follow-up work to the same session with `prompt`. Start a new one
-  only when the old one is gone or has lost the thread.
+- Give each a standalone brief: goal and why, expected PRs, scope,
+  constraints, repositories, other workstreams' ownership, decisions it
+  may make and what done means. You merge a direct worker's PR yourself.
+- Delegate implementation choices, sequencing, coordination and recovery
+  within scope to the orchestrator. Name reserved decisions. Copy your
+  merge rule verbatim or say "don't merge; report when ready to merge".
+  Ask for one report at completion unless the user is needed sooner.
+- End your turn. For status, read `workstream.md` or the direct worker's
+  PR. Never request progress reports or poll sessions.
+- Combine related follow-ups in one `prompt` to the same session. Replace
+  it only if gone or it has lost the thread.
 - Work only through sessions you started, never another lead's.
 - After a daemon restart, rho lists the sessions it stopped and those
   waiting on unmerged pull requests. Prompt each once to check its state
@@ -93,8 +92,9 @@ nothing else. The user reads and edits it too.
   head, with `--match-head-commit` set to the sha the worker reported,
   never one you read back from the pull request. Otherwise ask the user.
   Tell the user when an approval is missing.
-- `done` from an orchestrator: check its pull requests, merge commits and
-  main's checks in proportion to the risk.
+- `done` from an orchestrator: verify goal and scope against its PRs,
+  merge commits and main's checks in proportion to risk. Don't repeat
+  delegated reviews or tests without a concrete concern.
 - When one `blocked` report wakes you and you can resolve it yourself,
   update the brief and todo first. Then use `sessions` `quiet_handoff`
   with that session and a `prompt` saying what to try. Make this your
