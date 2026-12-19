@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.25.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.24.0...rho-agent-tools-v2.25.0) (2026-12-19)
+
+
+### Features
+
+* **limits:** expose local CLIProxyAPI window weights for plan estimates ([#2585](https://github.com/matthewyjiang/rho/issues/2585)) ([9ab9fa1](https://github.com/matthewyjiang/rho/commit/9ab9fa1c72d9d17ba872a332c87ee3aa0ebab73f))
+
 ## [2.24.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.23.0...rho-agent-tools-v2.24.0) (2026-12-18)
 
 
