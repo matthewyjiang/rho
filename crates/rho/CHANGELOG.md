@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.26.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.25.0...rho-coding-agent-v3.26.0) (2026-12-19)
+
+
+### Features
+
+* **agents:** keep workstreams moving without routine updates to the lead ([#2588](https://github.com/matthewyjiang/rho/issues/2588)) ([320fd54](https://github.com/matthewyjiang/rho/commit/320fd54833aabdf504e15d1fa1f31ae2705ef224))
+* **limits:** expose local CLIProxyAPI window weights for plan estimates ([#2585](https://github.com/matthewyjiang/rho/issues/2585)) ([9ab9fa1](https://github.com/matthewyjiang/rho/commit/9ab9fa1c72d9d17ba872a332c87ee3aa0ebab73f))
+* **prompt:** show agents how to share short videos in replies ([#2583](https://github.com/matthewyjiang/rho/issues/2583)) ([51bd031](https://github.com/matthewyjiang/rho/commit/51bd0318ad44d2ddbbcb0367af04f078b8863ffc))
+
+
+### Bug Fixes
+
+* **limits:** estimate weekly Codex Pro 200 capacity relative to Plus ([#2587](https://github.com/matthewyjiang/rho/issues/2587)) ([b56344f](https://github.com/matthewyjiang/rho/commit/b56344fc20ed32c67ecb15233e04cc82433cfa13))
+
 ## [3.25.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.24.0...rho-coding-agent-v3.25.0) (2026-12-18)
 
 
