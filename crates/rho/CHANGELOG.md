@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.26.1](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.0...rho-coding-agent-v3.26.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **daemon:** skip redundant default prompt notices on model switches ([#2589](https://github.com/matthewyjiang/rho/issues/2589)) ([147d407](https://github.com/matthewyjiang/rho/commit/147d407375fd9c605259a9f893cd8015be1d3011))
+
 ## [3.26.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.25.0...rho-coding-agent-v3.26.0) (2026-12-19)
 
 
