@@ -1,12 +1,12 @@
 {
-  "version": "3.25.0",
+  "version": "3.26.0",
   "description": "A fast Rust agent harness with a small footprint and opinionated defaults.",
   "homepage": "https://github.com/matthewyjiang/rho",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/matthewyjiang/rho/releases/download/rho-coding-agent-v3.25.0/rho-x86_64-pc-windows-msvc.zip",
-      "hash": "0df7d26d71a17e0674f874d8e2ef87c9ac4230d1e360b3c4972c40fbc3b01978"
+      "url": "https://github.com/matthewyjiang/rho/releases/download/rho-coding-agent-v3.26.0/rho-x86_64-pc-windows-msvc.zip",
+      "hash": "cf15e14ac569c746c5a9700f7f303c460f7d0203277e6e990fc97540116b1534"
     }
   },
   "bin": "rho.exe",
