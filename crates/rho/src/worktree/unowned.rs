@@ -82,7 +82,7 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
     found
 }
 
-async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {
+pub(super) async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {
     let malformed = |detail: &str| WorktreeError::Git {
         action: "worktree list".to_owned(),
         repository: path.clone(),

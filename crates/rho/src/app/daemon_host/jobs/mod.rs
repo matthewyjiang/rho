@@ -234,6 +234,9 @@ pub(super) struct JobRecord {
     /// back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_removed_at: Option<String>,
+    /// Shared Git directory for restoring a child after its creating workspace goes away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) worktree_git_dir: Option<PathBuf>,
     /// Whether the daemon's restart in place interrupted this session job's
     /// last turn, one that began and [`TurnRecord::continues_after_restart`], which
     /// the restarted daemon then continues (see
@@ -532,6 +535,7 @@ impl JobRecord {
             turn: None,
             worktree: None,
             worktree_removed_at: None,
+            worktree_git_dir: None,
             resume_after_restart: false,
             agent: None,
             title: None,

@@ -137,6 +137,7 @@ pub(super) fn job_summary(
         turn: _,
         worktree,
         worktree_removed_at: _,
+        worktree_git_dir: _,
         resume_after_restart: _,
         agent,
         title,
