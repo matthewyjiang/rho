@@ -99,6 +99,7 @@ async fn prune_removes_only_clean_merged_worktrees_and_keeps_their_branches() {
         &["merge", "--quiet", "--squash", merged.branch.as_str()],
     );
     git(&sandbox.workspace, &["commit", "--quiet", "-m", "squash"]);
+    git(&dirty.path, &["checkout", "--quiet", "-b", "switched"]);
     std::fs::write(dirty.path.join("notes.txt"), "draft").unwrap();
     commit(&unmerged.path, "unmerged.txt");
     let on_disk = || [&merged, &dirty, &unmerged].map(|worktree| worktree.path.exists());

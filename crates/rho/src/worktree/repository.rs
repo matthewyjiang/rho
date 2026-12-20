@@ -20,7 +20,7 @@ pub(crate) fn present(path: &Path) -> Result<bool, WorktreeError> {
 
 fn invalid(path: &Path, detail: &str) -> WorktreeError {
     WorktreeError::Git {
-        action: "worktree list".to_owned(),
+        action: "rev-parse".to_owned(),
         repository: path.to_owned(),
         detail: detail.to_owned(),
     }
@@ -62,9 +62,6 @@ pub(crate) async fn for_prune(
     worktree: &SessionWorktree,
 ) -> Result<(SessionWorktree, PathBuf), WorktreeError> {
     let listed = unowned::read(worktree.path.clone()).await?;
-    if listed.detached || listed.worktree.branch != worktree.branch {
-        return Err(invalid(&worktree.path, "not on the session's branch"));
-    }
     let child = checkout(&worktree.path).await?;
     if child.root != worktree.path
         || child.admin == child.common
@@ -103,7 +100,18 @@ pub(crate) async fn for_restore(
     common: Option<&Path>,
 ) -> Result<SessionWorktree, WorktreeError> {
     let mut resolved = worktree.clone();
-    if let Some(common) = common {
+    let Some(common) = common else {
+        return Ok(resolved);
+    };
+    if present(&worktree.origin)? {
+        let base = checkout(&worktree.origin).await?;
+        if base.common != common || base.root.starts_with(&worktree.path) {
+            return Err(invalid(
+                &worktree.origin,
+                "not an independent checkout of the recorded repository",
+            ));
+        }
+    } else {
         let admin = succeeded(common, "rev-parse", ["rev-parse", "--absolute-git-dir"]).await?;
         if canonical(Path::new(&admin))? != common {
             return Err(invalid(common, "not the recorded Git directory"));

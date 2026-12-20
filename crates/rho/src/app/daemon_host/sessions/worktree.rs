@@ -339,14 +339,17 @@ impl Sessions {
     ) -> Option<WorktreeReport> {
         let worktree = record.worktree.as_ref()?;
         // Read under the lock: an earlier pass may have removed it.
+        let present = crate::worktree::present(&worktree.path);
+        if matches!(present, Ok(false)) {
+            return None;
+        }
         let in_use = self.worktrees_in_use(&self.jobs.list());
-        let verdict = match crate::worktree::present(&worktree.path) {
-            Ok(false) => return None,
+        let verdict = match present {
             Err(error) => WorktreeVerdict::Failed {
                 error: error.to_string(),
             },
-            Ok(true) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
-            Ok(true) => match crate::worktree::for_prune(worktree).await {
+            Ok(_) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
+            Ok(_) => match crate::worktree::for_prune(worktree).await {
                 Err(error) => WorktreeVerdict::Failed {
                     error: error.to_string(),
                 },
