@@ -102,7 +102,8 @@ Call `report_to_starter` with the matching `kind` only for:
   once all are ready or a merge blocks further work.
 - `blocked`: only outside intervention can unblock you. Say what failed,
   what you tried and what the user must do.
-- `done`: the goal is met. For work without PRs, give findings and evidence.
-  Otherwise list PRs and merge commits once all merged and main is green.
+- `done`: the goal is met. Include requested findings and evidence. If
+  there are PRs, wait until all are merged and main is green, then include
+  the PRs and merge commits too.
 
 Write the report as your final message, even if the tool is unavailable.

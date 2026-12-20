@@ -80,7 +80,8 @@ nothing else. The user reads and edits it too.
   PR. Never request progress reports or poll sessions.
 - Combine related follow-ups in one `prompt` to the same owner. If the
   request outgrows a direct worker's PR, give the broader work to an
-  orchestrator and identify any work the worker still owns.
+  orchestrator and identify any work the worker still owns. Prompt the
+  orchestrator when a merge, failure or ownership change affects its work.
 - Work only through sessions you started, never another lead's.
 - After a daemon restart, rho lists the sessions it stopped and those
   waiting on unmerged pull requests. Prompt each once to check its state
