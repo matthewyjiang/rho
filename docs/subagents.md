@@ -9,7 +9,7 @@ Rho uses one agent definition model for interactive sessions, `rho run`, and del
 - `default` - standard root coding-agent behavior
 - `explorer` - fast read-only investigation
 - `lead` - takes a goal to merged pull requests by running other sessions; see [Leading a goal](#leading-a-goal)
-- `orchestrator` - runs one workstream of several pull requests for the session that started it; see [Leading a goal](#leading-a-goal)
+- `orchestrator` - coordinates investigations and any resulting pull requests for the session that started it; see [Leading a goal](#leading-a-goal)
 - `pr-worker` - owns one change and its pull request for the session that started it; see [Leading a goal](#leading-a-goal)
 - `reviewer` - code review and verification; it can run shell commands (diffs, targeted tests) but is instructed never to change code or repository state
 - `worker` - independent implementation
@@ -92,10 +92,10 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 
 ## Leading a goal
 
-`lead` is a session's own agent, like `default`: start it with `rho --agent lead` or a client that opens sessions as an agent. The built-in one is not offered to the `agent` tool. It does not write code. It plans a goal as pull requests and groups them into workstreams: pull requests that share a contract, an order, or a stack. It hands each workstream to one [session](/daemon#sessions-other-sessions-start) and asks you for the decisions it was not given.
+`lead` is a session's own agent, like `default`: start it with `rho --agent lead` or a client that opens sessions as an agent. The built-in one is not offered to the `agent` tool. It does not write code. It delegates whole goals before deciding how many pull requests they need. It hands each workstream to one [session](/daemon#sessions-other-sessions-start) and asks you for the decisions it was not given.
 
-- A workstream of one pull request goes to a `pr-worker`, in a worktree of its own. The worker implements the change, opens the pull request, and keeps it green through CI, review and rebases. It reports once the pull request is ready, or when it needs a decision.
-- A workstream of several goes to an `orchestrator`, in a folder of its own beside the brief. The orchestrator writes the workstream's shared contract and a brief for each worker, starts a `pr-worker` per pull request, answers them from its brief, and merges their pull requests in order when the lead's merge rule lets it. It reports once the workstream is done, or when it needs a decision. It runs on the lead's own model; the workers run on the model chosen for the sessions the lead starts.
+- Only a change already scoped to one well-defined pull request goes directly to a `pr-worker`, in a worktree of its own. The worker implements the change, opens the pull request, and keeps it green through CI, review and rebases. It reports once the pull request is ready, or when it needs a decision.
+- By default the lead starts an `orchestrator` in a folder beside the brief. It coordinates investigations and can finish with findings alone. When changes are in scope and needed, it plans one or more pull requests, writes the workstream's shared contract and a brief for each worker, starts a `pr-worker` per pull request, answers them from its brief, and merges their pull requests in order when the lead's merge rule lets it. It reports once the workstream is done, or when it needs a decision. It runs on the lead's own model; the workers run on the model chosen for the sessions the lead starts.
 
 Both report to the session that started them (`starter_hears: reports`), so the lead hears of a workstream only when it reports, stops without a report, or asks something its orchestrator could not answer, and after a daemon restart. Neither is offered to the `agent` tool. A session saved under an earlier `lead` text keeps that text when it reopens.
 
