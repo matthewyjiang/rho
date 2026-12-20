@@ -30,6 +30,8 @@ use rho_protocol::SessionWorktree;
 
 use crate::{config::Config, process_tree::supervised_output};
 
+mod repository;
+pub(crate) use repository::{for_prune, for_restore, present};
 mod squash;
 mod unowned;
 
@@ -128,7 +130,7 @@ pub(crate) enum WorktreeError {
         repository: PathBuf,
         detail: String,
     },
-    #[error("could not create {}: {error}", path.display())]
+    #[error("could not access {}: {error}", path.display())]
     Io {
         path: PathBuf,
         #[source]

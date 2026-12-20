@@ -472,13 +472,15 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn set_worktree_removed_at(
         &self,
         id: &JobId,
-        commit: Option<String>,
+        removed: Option<(String, std::path::PathBuf)>,
     ) {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {
             return;
         };
-        if record.worktree_removed_at != commit {
+        let (commit, git_dir) = removed.unzip();
+        if record.worktree_removed_at != commit || record.worktree_git_dir != git_dir {
+            record.worktree_git_dir = git_dir;
             record.worktree_removed_at = commit;
             persist(&self.store, record);
         }
