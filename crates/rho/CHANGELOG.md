@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.26.2](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.1...rho-coding-agent-v3.26.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **agents:** route open-ended work through an orchestrator by default ([#2594](https://github.com/matthewyjiang/rho/issues/2594)) ([225f31e](https://github.com/matthewyjiang/rho/commit/225f31eacbd1eda3cb5b7be61f366f58bbf18af0))
+
 ## [3.26.1](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.0...rho-coding-agent-v3.26.1) (2026-12-19)
 
 
