@@ -363,6 +363,18 @@ pub trait HostService: Send + Sync {
         unsupported(DAEMON_UPDATE_CHECK)
     }
 
+    /// Answers `rho/runtime/install`: once the program `params`' runtime
+    /// runs is installed on the machine and runs, or why it is not. The
+    /// install goes on when `caller`'s connection ends.
+    fn install_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeInstallParams,
+    ) -> impl Future<Output = Result<RuntimeInstallResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_INSTALL)
+    }
+
     /// What answers `rho/forge/*`. A host that keeps this answers each with
     /// [`ErrorCode::MethodNotFound`].
     fn forge(&self) -> &impl ForgeService {
@@ -479,6 +491,7 @@ pub(crate) enum HostCall {
     Update(DaemonUpdateParams),
     UpdateResult(DaemonUpdateResultParams),
     UpdateCheck(DaemonUpdateCheckParams),
+    InstallRuntime(RuntimeInstallParams),
     Fs(FsCall),
     Git(GitCall),
     Forge(ForgeCall),
@@ -491,7 +504,12 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 3] = [DAEMON_UPDATE, DAEMON_UPDATE_RESULT, DAEMON_UPDATE_CHECK];
+    const ELSEWHERE: [&str; 4] = [
+        DAEMON_UPDATE,
+        DAEMON_UPDATE_RESULT,
+        DAEMON_UPDATE_CHECK,
+        RUNTIME_INSTALL,
+    ];
 
     /// Whether `method` is a host call, of any area, by its prefix, or one
     /// of [`Self::ELSEWHERE`]: the one test both dispatch and the `answer`
@@ -525,6 +543,7 @@ impl HostCall {
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::UpdateCheck(_)
+            | Self::InstallRuntime(_)
             | Self::Fs(_)
             | Self::Git(_)
             | Self::Forge(_)
@@ -556,6 +575,9 @@ impl HostCall {
             }
             DAEMON_UPDATE_CHECK => {
                 decode_params::<DaemonUpdateCheckMethod>(params).map(Self::UpdateCheck)
+            }
+            RUNTIME_INSTALL => {
+                decode_params::<RuntimeInstallMethod>(params).map(Self::InstallRuntime)
             }
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)
@@ -608,6 +630,9 @@ impl HostCall {
             ),
             Self::UpdateCheck(params) => {
                 encode_result::<DaemonUpdateCheckMethod>(&host.update_check(caller, params).await?)
+            }
+            Self::InstallRuntime(params) => {
+                encode_result::<RuntimeInstallMethod>(&host.install_runtime(caller, params).await?)
             }
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,

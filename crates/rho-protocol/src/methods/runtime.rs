@@ -22,6 +22,26 @@ use super::{ClientEnvironment, ModelChoice, ModelRef, PermissionMode};
 /// loop alone.
 pub const RUNTIME_LIST: &str = "rho/runtime/list";
 
+/// Install the program a runtime's sessions run, on the daemon's machine,
+/// where [`RuntimeInfo::install`] offers it. It answers once the install is
+/// over: success means the daemon found the program and it ran, so the next
+/// [`RUNTIME_LIST`] shows what the client can open. That can take minutes on
+/// a slow link, and other requests on the connection go on meanwhile.
+///
+/// One install runs at a time for each runtime. A call while one runs joins
+/// it and gets the same answer, and a call for a program already installed
+/// succeeds at once. The install is the daemon's: it goes on when the
+/// connection that asked closes.
+///
+/// It is a host call: it needs
+/// [`ClientCapability::Answer`](super::ClientCapability::Answer), and a
+/// linked machine may not make it. A failure is
+/// [`crate::ErrorCode::HostCallFailed`], whose message says why in its first
+/// line, for a person, then gives the end of the installer's output. A
+/// runtime the daemon cannot install is
+/// [`crate::ErrorCode::InvalidParams`].
+pub const RUNTIME_INSTALL: &str = "rho/runtime/install";
+
 /// What runs a session's turns. On the wire it is the `runtime:` an agent
 /// definition names. Protocol minors may add values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -75,6 +95,27 @@ impl RuntimeListParams {
     }
 }
 
+/// Params of [`RUNTIME_INSTALL`]. The daemon alone decides what it runs to
+/// install `runtime`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeInstallParams {
+    pub runtime: AgentRuntime,
+}
+
+impl RuntimeInstallParams {
+    /// Install `runtime`.
+    pub fn new(runtime: AgentRuntime) -> Self {
+        Self { runtime }
+    }
+}
+
+/// Result of [`RUNTIME_INSTALL`]: the runtime's program is installed and
+/// runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeInstallResponse {}
+
 /// Result of [`RUNTIME_LIST`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -102,6 +143,12 @@ pub struct RuntimeInfo {
     /// refused with [`crate::ErrorCode::SessionOpenFailed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// How to install the runtime's program, present exactly when it is
+    /// missing and this daemon serves [`RUNTIME_INSTALL`] for it, so a
+    /// client offers to install it where this is present. Absent from a
+    /// daemon of an earlier minor, which serves no install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<RuntimeInstall>,
     /// How to sign in before the first turn. Unlike [`Self::unavailable`],
     /// this does not prevent opening a session. A list with
     /// [`RuntimeListParams::probe_sign_in`] returns the last known reason
@@ -150,12 +197,20 @@ impl RuntimeInfo {
         Self {
             runtime,
             unavailable,
+            install: None,
             signed_out: None,
             models,
             options: None,
             preview: false,
             permission_modes: None,
         }
+    }
+
+    /// It, with how to install its program, when [`RUNTIME_INSTALL`] can
+    /// ([`Self::install`]).
+    #[must_use]
+    pub fn with_install(self, install: Option<RuntimeInstall>) -> Self {
+        Self { install, ..self }
     }
 
     /// Include the sign-in hint ([`Self::signed_out`]).
@@ -186,6 +241,25 @@ impl RuntimeInfo {
         Self {
             options: Some(options),
             ..self
+        }
+    }
+}
+
+/// How to install a runtime's missing program ([`RuntimeInfo::install`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeInstall {
+    /// What a person runs to install it by hand, such as
+    /// `npm install -g @agentclientprotocol/claude-agent-acp`. A client may
+    /// show it; [`RUNTIME_INSTALL`] takes no command.
+    pub command: String,
+}
+
+impl RuntimeInstall {
+    /// Builds it from each of its fields.
+    pub fn new(command: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
         }
     }
 }

@@ -17552,6 +17552,17 @@
     "RuntimeInfo": {
       "description": "One runtime a session may run on. A client labels it by `runtime`.",
       "properties": {
+        "install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeInstall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How to install the runtime's program, present exactly when it is\nmissing and this daemon serves [`RUNTIME_INSTALL`] for it, so a\nclient offers to install it where this is present. Absent from a\ndaemon of an earlier minor, which serves no install."
+        },
         "models": {
           "$ref": "#/$defs/RuntimeModels",
           "description": "The models a session on it may run."
@@ -17603,6 +17614,35 @@
         "runtime",
         "models"
       ],
+      "type": "object"
+    },
+    "RuntimeInstall": {
+      "description": "How to install a runtime's missing program ([`RuntimeInfo::install`]).",
+      "properties": {
+        "command": {
+          "description": "What a person runs to install it by hand, such as\n`npm install -g @agentclientprotocol/claude-agent-acp`. A client may\nshow it; [`RUNTIME_INSTALL`] takes no command.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    "RuntimeInstallParams": {
+      "description": "Params of [`RUNTIME_INSTALL`]. The daemon alone decides what it runs to\ninstall `runtime`.",
+      "properties": {
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        }
+      },
+      "required": [
+        "runtime"
+      ],
+      "type": "object"
+    },
+    "RuntimeInstallResponse": {
+      "description": "Result of [`RUNTIME_INSTALL`]: the runtime's program is installed and\nruns.",
       "type": "object"
     },
     "RuntimeListParams": {
@@ -28126,6 +28166,14 @@
       },
       "result": {
         "$ref": "#/$defs/ProviderListResponse"
+      }
+    },
+    "rho/runtime/install": {
+      "params": {
+        "$ref": "#/$defs/RuntimeInstallParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeInstallResponse"
       }
     },
     "rho/runtime/list": {

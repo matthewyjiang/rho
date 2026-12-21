@@ -639,6 +639,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_CHECK, None, CAPABILITY_REQUIRED),
+                (RUNTIME_INSTALL, None, CAPABILITY_REQUIRED),
                 (FORGE_STATUS, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_OPEN, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_INPUT, None, CAPABILITY_REQUIRED),
