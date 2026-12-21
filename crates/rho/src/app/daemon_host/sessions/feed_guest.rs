@@ -7,10 +7,13 @@ use serde::Serialize;
 
 use super::super::guest::MAX_TEXT;
 use super::{Feed, FeedEvent};
+use crate::app::streamed_reply::StreamedReply;
 
 #[derive(Default)]
 pub(super) struct History {
     pending: Option<String>,
+    streamed: StreamedReply,
+    streamed_bytes: usize,
     last_reply: Option<MessageId>,
     messages: VecDeque<Line>,
     bytes: usize,
@@ -36,6 +39,27 @@ enum Role {
 }
 
 impl History {
+    /// Fill in a provider's completion-only answer, never a command's reply.
+    pub(super) fn observe(&mut self, event: &SessionEvent) {
+        match event {
+            SessionEvent::State { state, .. } if !state.in_progress() => {
+                self.pending = None;
+                self.last_reply = None;
+                self.streamed = StreamedReply::default();
+                self.streamed_bytes = 0;
+            }
+            SessionEvent::AgentMessageChunk { .. } => return,
+            SessionEvent::TurnEnded { .. } => self.pending = None,
+            _ => {}
+        }
+        if self.streamed_bytes <= MAX_TEXT {
+            if let Some(missing) = self.streamed.observe(event) {
+                self.reply(missing.continues.as_ref(), &missing.text);
+                self.trim();
+            }
+        }
+    }
+
     fn record(&mut self, event: &FeedEvent) {
         match &event.event {
             SessionEvent::UserMessage {
@@ -53,20 +77,32 @@ impl History {
                 self.push(Role::User, text);
             }
             SessionEvent::AgentMessageChunk { message, text } if !text.is_empty() => {
-                if let Some(line) = self
-                    .messages
-                    .back_mut()
-                    .filter(|_| self.last_reply.as_ref() == Some(message))
-                {
-                    line.text.push_str(text);
-                    self.bytes += text.len();
-                } else {
-                    self.last_reply = Some(message.clone());
-                    self.push(Role::Assistant, text.clone());
+                self.streamed_bytes = self.streamed_bytes.saturating_add(text.len());
+                if self.streamed_bytes <= MAX_TEXT {
+                    self.streamed.observe(&event.event);
                 }
+                self.reply(Some(message), text);
             }
             _ => return,
         }
+        self.trim();
+    }
+
+    fn reply(&mut self, message: Option<&MessageId>, text: &str) {
+        if let Some(line) = self
+            .messages
+            .back_mut()
+            .filter(|_| message.is_some() && self.last_reply.as_ref() == message)
+        {
+            line.text.push_str(text);
+            self.bytes += text.len();
+        } else {
+            self.last_reply = message.cloned();
+            self.push(Role::Assistant, text.to_owned());
+        }
+    }
+
+    fn trim(&mut self) {
         while self.bytes > MAX_TEXT {
             self.truncated = true;
             let Some(first) = self.messages.front_mut() else {

@@ -16,6 +16,11 @@ fn guest_history_budgets_only_confirmed_text() {
             steer: None,
         })
     };
+    history.pending = Some("ambiguous".into());
+    history.observe(&SessionEvent::State {
+        state: rho_protocol::JobState::Completed,
+        turn: None,
+    });
     history.record(&user("ambiguous"));
     history.pending = Some("original".into());
     history.record(&user("changed"));
@@ -31,9 +36,18 @@ fn guest_history_budgets_only_confirmed_text() {
             text: text.into(),
         }));
     }
+    let ended = |text: &str| SessionEvent::TurnEnded {
+        turn: rho_protocol::TurnId::new("t"),
+        outcome: rho_protocol::TurnOutcome::Answered {
+            text: text.to_owned(),
+            stop: rho_protocol::AnswerStop::EndTurn,
+        },
+    };
+    history.observe(&ended("live reply"));
+    history.observe(&ended("whole reply"));
     assert_eq!(
         serde_json::to_value(&history.messages).unwrap(),
-        json!([{"role":"User","text":"visible"},{"role":"Assistant","text":"live reply"}])
+        json!([{"role":"User","text":"visible"},{"role":"Assistant","text":"live reply"},{"role":"Assistant","text":"whole reply"}])
     );
     let large = format!("Guest: {}", "é".repeat(MAX_TEXT / 2));
     history.pending = Some(large.clone());

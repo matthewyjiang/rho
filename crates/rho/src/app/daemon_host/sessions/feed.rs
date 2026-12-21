@@ -839,6 +839,7 @@ impl FeedState {
             pushed.after_entry = Some(entry);
         }
         let event = &pushed.event;
+        self.guest.observe(event);
         match event {
             wire::SessionEvent::State { state, turn } => {
                 // A turn waiting for input is still the same turn under way.
