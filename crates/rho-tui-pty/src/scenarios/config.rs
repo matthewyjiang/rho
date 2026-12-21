@@ -24,6 +24,46 @@ pub(super) const PERMISSIONS_AUTO_SAVED_CLASSIFIER_SCENARIO: Scenario = Scenario
 )
 .with_env(OPENAI_KEY_ENV);
 
+// Covers: stale session options hide a newly configured Auto from both pickers and cycling.
+// Owner: interactive TUI as a daemon client
+pub(super) const PERMISSIONS_AUTO_CHOICES: Scenario = Scenario::new(
+    "permissions_auto_choices",
+    "Offer Auto before any mode change after saving a classifier",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {
+            text: "Allow edits ·",
+            timeout: STARTUP,
+        },
+        Step::SubmitText("open the session"),
+        Step::WaitText {
+            text: "fixture response: open the session",
+            timeout: STREAM,
+        },
+        Step::Custom(save_classifier_model),
+        Step::Custom(check_auto_choices),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_env(OPENAI_KEY_ENV)
+.with_args(&["--permission-mode", "allow_edits"]);
+
+fn check_auto_choices(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
+    const PICKER: &str = "Permission mode · Type to search";
+    harness.submit_text("/permissions")?;
+    harness.wait_for_text(PICKER, SETTLE)?;
+    harness.assert_screen_contains("Auto")?;
+    harness.inject_key(&Key::Esc)?;
+    harness.wait_for_text_gone(PICKER, SETTLE)?;
+    daemon_config::open_category(harness, "permission mode", PICKER)?;
+    harness.assert_screen_contains("Auto")?;
+    daemon_config::close_config(harness)?;
+    harness.assert_screen_contains("Allow edits ·")?;
+    harness.inject_key(&Key::Alt('m'))?;
+    harness.wait_for_text("Auto ·", SETTLE)
+}
+
 /// Saves a classifier model to the isolated home's config, as `/config`, an
 /// editor or another client would, behind this screen's back.
 fn save_classifier_model(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
@@ -181,6 +221,54 @@ credential_store = "file"
     )?;
     Ok(())
 }
+
+fn setup_resumed_auto(home: &crate::env::IsolatedHome) -> anyhow::Result<()> {
+    let path = sessions_hub::write_seed_session(
+        home,
+        &home.workspace,
+        &home.workspace,
+        "44444444-0000-4000-8000-000000000004",
+        &["seed auto session"],
+    )?;
+    let transcript = std::fs::read_to_string(&path)?;
+    let (header, body) = transcript
+        .split_once('\n')
+        .ok_or_else(|| anyhow::anyhow!("missing seed session header"))?;
+    let mut header: serde_json::Value = serde_json::from_str(header)?;
+    header["agent_id"] = "default".into();
+    header["agent_fingerprint"] = "fixture".into();
+    header["agent_prompt"] = serde_json::json!({"extend":""});
+    std::fs::write(path, format!("{header}\n{body}"))?;
+    setup_auto_without_classifier(home)
+}
+
+// Covers: Esc after another client supplies the missing model must not report or save Supervised.
+// Owner: interactive TUI
+pub(super) const AUTO_SAVED_DURING_SETUP: Scenario = Scenario::new(
+    "auto_saved_during_setup",
+    "Keep Auto when a classifier is saved while the startup picker is open",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {
+            text: "select model for permission-classifier",
+            timeout: STARTUP,
+        },
+        Step::Custom(save_classifier_model),
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "select model for permission-classifier",
+            timeout: SETTLE,
+        },
+        Step::AssertTextGone("permission mode set to supervised"),
+        Step::AssertText("Auto ·"),
+        Step::AssertText("/permissions auto"),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_args(&["--continue"])
+.with_setup(setup_resumed_auto)
+.with_env(OPENAI_KEY_ENV);
 
 pub(super) const AUTO_PERMISSION_MODE_STARTUP_STEPS: &[Step] = &[
     Step::Phase("startup_opens_classifier_picker"),
