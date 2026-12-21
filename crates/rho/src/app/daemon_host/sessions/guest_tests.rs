@@ -14,13 +14,13 @@ async fn guest_admission_rechecks_the_grant_and_loaded_session() {
     let sessions = sessions_in(&home);
     let session = load(&sessions, &root, Load::Saved).await;
     let mut grant = Grant {
-        info: GuestGrant {
-            id: "test".to_owned(),
-            session: rho_protocol::SessionId::new(session.id.to_string()),
-            origin: "https://guest.example".into(),
-            access: GuestAccess::Prompt,
-            expires_at: 0,
-        },
+        info: GuestGrant::new(
+            "test".to_owned(),
+            rho_protocol::SessionId::new(session.id.to_string()),
+            "https://guest.example".into(),
+            GuestAccess::Prompt,
+            /*expires_at*/ 0,
+        ),
         sessions: Arc::downgrade(&sessions),
         session: Arc::downgrade(&session),
         device: None,

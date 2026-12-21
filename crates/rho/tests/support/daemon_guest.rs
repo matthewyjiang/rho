@@ -86,16 +86,13 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         .join("guest/rho-ui-guest-v1.zip");
     install(&pack);
     let session = sandbox.new_session(&owner).await;
-    let create = GuestCreateParams {
-        session: session.clone(),
-        origin: ORIGIN.into(),
-        access: GuestAccess::View,
-    };
+    let create = GuestCreateParams::new(session.clone(), ORIGIN, GuestAccess::View);
     assert!(owner
-        .request::<GuestCreate>(&GuestCreateParams {
-            origin: "http://example.org/path".into(),
-            ..create.clone()
-        })
+        .request::<GuestCreate>(&GuestCreateParams::new(
+            session.clone(),
+            "http://example.org/path",
+            GuestAccess::View
+        ))
         .await
         .is_err());
     let busy = TcpListener::bind(ADDRESS).unwrap();
@@ -131,15 +128,14 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
     ] {
         assert_eq!(request.send().await.unwrap().status(), 403);
     }
-    let stale = GuestRevokeParams {
-        id: viewer.grant.id,
-    };
+    let stale = GuestRevokeParams::new(viewer.grant.id);
     owner.request::<GuestRevoke>(&stale).await.unwrap();
     let prompt = owner
-        .request::<GuestCreate>(&GuestCreateParams {
-            access: GuestAccess::Prompt,
-            ..create
-        })
+        .request::<GuestCreate>(&GuestCreateParams::new(
+            session.clone(),
+            ORIGIN,
+            GuestAccess::Prompt,
+        ))
         .await
         .unwrap();
     let key = prompt.url.split_once('#').unwrap().1;
@@ -203,11 +199,9 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
             .status(),
         200
     );
-    next.request::<GuestRevoke>(&GuestRevokeParams {
-        id: prompt.grant.id,
-    })
-    .await
-    .unwrap();
+    next.request::<GuestRevoke>(&GuestRevokeParams::new(prompt.grant.id))
+        .await
+        .unwrap();
     assert!(feed(&http, key, ORIGIN, None).send().await.is_err());
     assert!(next
         .request::<GuestStatus>(&Default::default())
@@ -220,13 +214,9 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
     #[cfg(unix)]
     device_rotation(&sandbox, &next, &http).await;
     let session = sandbox.new_session(&next).await;
-    next.request::<GuestCreate>(&GuestCreateParams {
-        session,
-        origin: ORIGIN.into(),
-        access: GuestAccess::View,
-    })
-    .await
-    .unwrap();
+    next.request::<GuestCreate>(&GuestCreateParams::new(session, ORIGIN, GuestAccess::View))
+        .await
+        .unwrap();
     drop(next);
     assert!(sandbox
         .rho("fixed")
@@ -272,11 +262,7 @@ async fn device_rotation(sandbox: &Sandbox, owner: &rho_protocol::Client, http: 
     let (device, _closed) = connect_over_bridge(&address, first.token.secret(), "forged").await;
     let session = sandbox.new_session(owner).await;
     let viewer = device
-        .request::<GuestCreate>(&GuestCreateParams {
-            session,
-            origin: ORIGIN.into(),
-            access: GuestAccess::View,
-        })
+        .request::<GuestCreate>(&GuestCreateParams::new(session, ORIGIN, GuestAccess::View))
         .await
         .unwrap();
     drop(device);

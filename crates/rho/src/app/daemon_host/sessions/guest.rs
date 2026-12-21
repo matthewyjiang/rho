@@ -88,6 +88,7 @@ impl Sessions {
             session,
             origin,
             access,
+            ..
         } = params;
         let origin = origin.trim();
         let origin = origin.strip_suffix('/').unwrap_or(origin);
@@ -154,16 +155,16 @@ impl Sessions {
         }
         self.refuse_when_stopping()?;
         let expires = SystemTime::now() + LIFETIME;
-        let info = GuestGrant {
-            id: Uuid::new_v4().to_string(),
+        let info = GuestGrant::new(
+            Uuid::new_v4().to_string(),
             session,
-            origin: origin.into(),
+            origin.into(),
             access,
-            expires_at: expires
+            expires
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs(),
-        };
+        );
         let grant = Arc::new(Grant {
             info: info.clone(),
             session: Arc::downgrade(&target),
@@ -178,7 +179,7 @@ impl Sessions {
         let url = format!("{origin}/guest#{token}");
         let task = tokio::spawn(server::serve(socket, pack, Arc::clone(&grant), token));
         *active = Some(Listener { grant, task });
-        Ok(GuestCreateResponse { grant: info, url })
+        Ok(GuestCreateResponse::new(info, url))
     }
 
     pub(in crate::app::daemon_host) async fn guest_status(&self) -> GuestStatusResponse {
@@ -189,7 +190,7 @@ impl Sessions {
             .as_ref()
             .filter(|l| l.grant.open() && !l.task.is_finished())
             .map(|l| l.grant.info.clone());
-        GuestStatusResponse { active, pack_error }
+        GuestStatusResponse::new(active, pack_error)
     }
 
     pub(in crate::app::daemon_host) async fn guest_revoke(&self, id: Option<&str>) {

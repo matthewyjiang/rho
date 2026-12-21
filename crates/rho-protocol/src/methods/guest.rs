@@ -26,6 +26,7 @@ pub enum GuestAccess {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GuestCreateParams {
     pub session: SessionId,
     /// Dedicated HTTPS origin, or http://127.0.0.1:8788 for local testing.
@@ -33,7 +34,18 @@ pub struct GuestCreateParams {
     pub access: GuestAccess,
 }
 
+impl GuestCreateParams {
+    pub fn new(session: SessionId, origin: impl Into<String>, access: GuestAccess) -> Self {
+        Self {
+            session,
+            origin: origin.into(),
+            access,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GuestGrant {
     pub id: String,
     pub session: SessionId,
@@ -43,11 +55,36 @@ pub struct GuestGrant {
     pub expires_at: u64,
 }
 
+impl GuestGrant {
+    pub fn new(
+        id: String,
+        session: SessionId,
+        origin: String,
+        access: GuestAccess,
+        expires_at: u64,
+    ) -> Self {
+        Self {
+            id,
+            session,
+            origin,
+            access,
+            expires_at,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GuestCreateResponse {
     pub grant: GuestGrant,
     /// Includes the secret fragment. Never persist, log or automatically retry.
     pub url: String,
+}
+
+impl GuestCreateResponse {
+    pub fn new(grant: GuestGrant, url: String) -> Self {
+        Self { grant, url }
+    }
 }
 
 impl std::fmt::Debug for GuestCreateResponse {
@@ -63,6 +100,7 @@ impl std::fmt::Debug for GuestCreateResponse {
 pub struct GuestStatusParams {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GuestStatusResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<GuestGrant>,
@@ -71,9 +109,22 @@ pub struct GuestStatusResponse {
     pub pack_error: Option<String>,
 }
 
+impl GuestStatusResponse {
+    pub fn new(active: Option<GuestGrant>, pack_error: Option<String>) -> Self {
+        Self { active, pack_error }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct GuestRevokeParams {
     pub id: String,
+}
+
+impl GuestRevokeParams {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into() }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
