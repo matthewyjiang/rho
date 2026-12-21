@@ -104,7 +104,7 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
     let viewer = owner.request::<GuestCreate>(&create).await.unwrap();
     assert!(owner.request::<GuestCreate>(&create).await.is_err());
     let token = viewer.url.split_once('#').unwrap().1;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     for (path, code) in [
         ("guest", 200),
