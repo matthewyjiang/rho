@@ -83,9 +83,20 @@ impl App {
     fn auto_classifier_gate(&mut self) -> Option<AutoClassifierDemote> {
         if self.pending_auto_classifier_demote {
             self.pending_auto_classifier_demote = false;
-            return (self.info.runtime.permission_mode == PermissionMode::Auto
-                && !self.refresh_permission_classifier_models())
-            .then_some(AutoClassifierDemote::NotSelected);
+            if self.info.runtime.permission_mode != PermissionMode::Auto {
+                return None;
+            }
+            if !self.refresh_permission_classifier_models() {
+                return Some(AutoClassifierDemote::NotSelected);
+            }
+            // A draft reads the classifier on open. An unconditional Auto request
+            // here could overwrite a newer mode chosen by another client.
+            if self.info.session.daemon.id().is_some() {
+                self.set_status(
+                    "run /permissions auto to use the saved classifier in this session",
+                );
+            }
+            return None;
         }
         if self.exclusive.setup_step().is_some() {
             return None;

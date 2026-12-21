@@ -222,6 +222,26 @@ credential_store = "file"
     Ok(())
 }
 
+fn setup_resumed_auto(home: &crate::env::IsolatedHome) -> anyhow::Result<()> {
+    let path = sessions_hub::write_seed_session(
+        home,
+        &home.workspace,
+        &home.workspace,
+        "44444444-0000-4000-8000-000000000004",
+        &["seed auto session"],
+    )?;
+    let transcript = std::fs::read_to_string(&path)?;
+    let (header, body) = transcript
+        .split_once('\n')
+        .ok_or_else(|| anyhow::anyhow!("missing seed session header"))?;
+    let mut header: serde_json::Value = serde_json::from_str(header)?;
+    header["agent_id"] = "default".into();
+    header["agent_fingerprint"] = "fixture".into();
+    header["agent_prompt"] = serde_json::json!({"extend":""});
+    std::fs::write(path, format!("{header}\n{body}"))?;
+    setup_auto_without_classifier(home)
+}
+
 // Covers: Esc after another client supplies the missing model must not report or save Supervised.
 // Owner: interactive TUI
 pub(super) const AUTO_SAVED_DURING_SETUP: Scenario = Scenario::new(
@@ -241,11 +261,13 @@ pub(super) const AUTO_SAVED_DURING_SETUP: Scenario = Scenario::new(
         },
         Step::AssertTextGone("permission mode set to supervised"),
         Step::AssertText("Auto ·"),
+        Step::AssertText("/permissions auto"),
         Step::ExitCommand,
     ],
     /*smoke*/ false,
 )
-.with_setup(setup_auto_without_classifier)
+.with_args(&["--continue"])
+.with_setup(setup_resumed_auto)
 .with_env(OPENAI_KEY_ENV);
 
 pub(super) const AUTO_PERMISSION_MODE_STARTUP_STEPS: &[Step] = &[
