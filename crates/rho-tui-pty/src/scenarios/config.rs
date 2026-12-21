@@ -229,10 +229,16 @@ pub(super) const AUTO_SAVED_DURING_SETUP: Scenario = Scenario::new(
     "Keep Auto when a classifier is saved while the startup picker is open",
     DEFAULT_SIZE,
     &[
-        Step::WaitText { text: "select model for permission-classifier", timeout: STARTUP },
+        Step::WaitText {
+            text: "select model for permission-classifier",
+            timeout: STARTUP,
+        },
         Step::Custom(save_classifier_model),
         Step::Key(Key::Esc),
-        Step::WaitTextGone { text: "select model for permission-classifier", timeout: SETTLE },
+        Step::WaitTextGone {
+            text: "select model for permission-classifier",
+            timeout: SETTLE,
+        },
         Step::AssertTextGone("permission mode set to supervised"),
         Step::AssertText("Auto ·"),
         Step::ExitCommand,
