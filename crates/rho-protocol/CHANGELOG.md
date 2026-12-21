@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.26.0...rho-protocol-v1.27.0) (2026-12-21)
+
+
+### Features
+
+* **daemon:** keep guest links alive after the owner disconnects ([#2607](https://github.com/matthewyjiang/rho/issues/2607)) ([b5ba0b5](https://github.com/matthewyjiang/rho/commit/b5ba0b5b57ec869b8a882f7dcdf44408f39a71bd))
+
 ## [1.26.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.25.0...rho-protocol-v1.26.0) (2026-12-19)
 
 
