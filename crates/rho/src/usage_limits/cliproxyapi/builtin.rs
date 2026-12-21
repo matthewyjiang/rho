@@ -122,6 +122,9 @@ impl Builtin {
                         (ClaudeTier::Pro, Kind::FiveHour | Kind::Weekly) => NonZeroU8::new(1),
                         (ClaudeTier::Max5, Kind::FiveHour | Kind::Weekly) => NonZeroU8::new(5),
                         (ClaudeTier::MigratedMax20, Kind::Weekly) => NonZeroU8::new(10),
+                        // Both plans allow up to half their weekly capacity for Fable.
+                        (ClaudeTier::Max5, Kind::WeeklyFable) => NonZeroU8::new(1),
+                        (ClaudeTier::MigratedMax20, Kind::WeeklyFable) => NonZeroU8::new(2),
                         _ => None,
                     };
                 }

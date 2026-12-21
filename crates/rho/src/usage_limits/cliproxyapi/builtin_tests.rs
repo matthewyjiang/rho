@@ -11,7 +11,7 @@ fn reply(body: Value) -> Vec<u8> {
 // Covers: saved Claude metadata must agree, and an estimate cannot cross quota scopes.
 // Owner: built-in route from v8 inventory to usage meters.
 #[test]
-fn claude_tier_is_scoped_to_the_general_allowance() {
+fn claude_weights_depend_on_tier_and_window() {
     use super::super::reports::{accounts, Route};
     use rho_protocol::LimitsProxyKind::{FiveHour, Weekly, WeeklyFable};
 
@@ -19,30 +19,35 @@ fn claude_tier_is_scoped_to_the_general_allowance() {
         "five_hour":{"utilization":100}, "seven_day":{"utilization":45.5},
         "limits":[{"kind":"weekly_scoped","percent":23,"scope":{"model":{"display_name":"Fable"}}}]
     }));
-    for (metadata, short, weekly) in [
+    for (metadata, short, weekly, fable) in [
         (
             r#""organization_type":"claude_pro","rate_limit_tier":"default_claude_pro""#,
             Some(1),
             Some(1),
+            None,
         ),
         (
             r#""organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x""#,
             Some(5),
             Some(5),
+            Some(1),
         ),
         (
             r#""organization_type":"claude_max","rate_limit_tier":"default_claude_max_20x""#,
             None,
             Some(10),
+            Some(2),
         ),
-        (r#""organization_type":"claude_max""#, None, None),
+        (r#""organization_type":"claude_max""#, None, None, None),
         (
             r#""organization_type":"claude_pro","rate_limit_tier":"default_claude_max_5x""#,
+            None,
             None,
             None,
         ),
         (
             r#""organization_type":"claude_max","rate_limit_tier":[],"rate_limit_tier":"default_claude_max_5x""#,
+            None,
             None,
             None,
         ),
@@ -72,7 +77,7 @@ fn claude_tier_is_scoped_to_the_general_allowance() {
             [
                 (Some(FiveHour), short, Some(0.0)),
                 (Some(Weekly), weekly, Some(54.5)),
-                (Some(WeeklyFable), None, Some(77.0))
+                (Some(WeeklyFable), fable, Some(77.0))
             ]
         );
     }
@@ -217,13 +222,14 @@ fn classify_provider_responses() {
 #[test]
 fn one_weekly_fable_meter() {
     use rho_protocol::LimitsProxyKind::{Weekly, WeeklyFable};
-    let claude = Builtin::Claude(ClaudeTier::Unknown);
+    let claude = Builtin::Claude(ClaudeTier::Max5);
     let ambiguous = r#"{"limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Other","display_name":"Fable"}},"percent":20}]}"#;
     let wire = serde_json::to_vec(&json!({"status_code":200,"body":ambiguous})).unwrap();
     let Ok(report) = claude.report(1, &wire, 0) else {
         panic!("lost reading")
     };
-    assert_eq!(report.windows[0].kind.scope(), None);
+    let meter = &report.windows[0];
+    assert_eq!((meter.kind.scope(), meter.estimated_weight), (None, None));
     let scopes = json!([
         {"kind":"weekly_scoped","percent":99,"scope":{"model":{"display_name":"not fable"}}},
         {"kind":"weekly_scoped","percent":44,"scope":{"model":{"display_name":"Fable"}}},
@@ -234,8 +240,8 @@ fn one_weekly_fable_meter() {
     let legacy = json!({"utilization":42});
     let credits = json!({"utilization":42,"limit_dollars":42});
     for (limits, old, expected) in [
-        (scopes, &legacy, Some((Some(WeeklyFable), 24.5))),
-        (missing, &legacy, Some((None, 58.0))),
+        (scopes, &legacy, Some((Some(WeeklyFable), Some(1), 24.5))),
+        (missing, &legacy, Some((None, None, 58.0))),
         (Value::Null, &credits, None),
     ] {
         let body = json!({
@@ -245,9 +251,15 @@ fn one_weekly_fable_meter() {
         let Ok(report) = claude.report(1, &reply(body), 0) else {
             panic!("expected usage")
         };
-        let mut windows = vec![(Some("Weekly"), Some(Weekly), Some(100.0), Some(1798761600))];
-        if let Some((kind, value)) = expected {
-            windows.push((Some("Weekly Fable"), kind, Some(value), None));
+        let mut windows = vec![(
+            Some("Weekly"),
+            Some(Weekly),
+            Some(5),
+            Some(100.0),
+            Some(1798761600),
+        )];
+        if let Some((kind, weight, value)) = expected {
+            windows.push((Some("Weekly Fable"), kind, weight, Some(value), None));
         }
         assert_eq!(
             report
@@ -256,6 +268,7 @@ fn one_weekly_fable_meter() {
                 .map(|w| (
                     w.kind.label(),
                     w.kind.scope(),
+                    w.estimated_weight.map(|n| n.get()),
                     w.window.remaining_percent,
                     w.window.resets_at_unix
                 ))
