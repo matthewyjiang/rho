@@ -48,6 +48,13 @@ impl History {
                 self.streamed = StreamedReply::default();
                 self.streamed_bytes = 0;
             }
+            SessionEvent::ProviderRequest
+            | SessionEvent::UserMessage { .. }
+            | SessionEvent::ResponseDiscarded => {
+                self.last_reply = None;
+                self.streamed = StreamedReply::default();
+                self.streamed_bytes = 0;
+            }
             SessionEvent::AgentMessageChunk { .. } => return,
             SessionEvent::TurnEnded { .. } => self.pending = None,
             _ => {}
@@ -77,6 +84,9 @@ impl History {
                 self.push(Role::User, text);
             }
             SessionEvent::AgentMessageChunk { message, text } if !text.is_empty() => {
+                if self.last_reply.as_ref() != Some(message) {
+                    self.streamed_bytes = 0;
+                }
                 self.streamed_bytes = self.streamed_bytes.saturating_add(text.len());
                 if self.streamed_bytes <= MAX_TEXT {
                     self.streamed.observe(&event.event);

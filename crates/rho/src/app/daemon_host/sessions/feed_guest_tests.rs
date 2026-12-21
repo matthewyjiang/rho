@@ -49,6 +49,13 @@ fn guest_history_budgets_only_confirmed_text() {
         serde_json::to_value(&history.messages).unwrap(),
         json!([{"role":"User","text":"visible"},{"role":"Assistant","text":"live reply"},{"role":"Assistant","text":"whole reply"}])
     );
+    history.record(&FeedEvent::from(SessionEvent::AgentMessageChunk {
+        message: MessageId::new("intermediate"),
+        text: "x".repeat(MAX_TEXT + 1),
+    }));
+    history.observe(&SessionEvent::ProviderRequest);
+    history.observe(&ended("final answer"));
+    assert_eq!(history.messages.back().unwrap().text, "final answer");
     let large = format!("Guest: {}", "é".repeat(MAX_TEXT / 2));
     history.pending = Some(large.clone());
     history.record(&user(&large));
