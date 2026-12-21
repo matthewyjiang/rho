@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.27.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.3...rho-coding-agent-v3.27.0) (2026-12-21)
+
+
+### Features
+
+* **daemon:** keep guest links alive after the owner disconnects ([#2607](https://github.com/matthewyjiang/rho/issues/2607)) ([b5ba0b5](https://github.com/matthewyjiang/rho/commit/b5ba0b5b57ec869b8a882f7dcdf44408f39a71bd))
+
 ## [3.26.3](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.2...rho-coding-agent-v3.26.3) (2026-12-21)
 
 

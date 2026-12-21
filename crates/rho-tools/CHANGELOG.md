@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.26.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.25.0...rho-agent-tools-v2.26.0) (2026-12-21)
+
+
+### Features
+
+* **daemon:** keep guest links alive after the owner disconnects ([#2607](https://github.com/matthewyjiang/rho/issues/2607)) ([b5ba0b5](https://github.com/matthewyjiang/rho/commit/b5ba0b5b57ec869b8a882f7dcdf44408f39a71bd))
+
 ## [2.25.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.24.0...rho-agent-tools-v2.25.0) (2026-12-19)
 
 
