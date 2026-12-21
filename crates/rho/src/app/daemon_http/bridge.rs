@@ -668,7 +668,7 @@ pub(super) enum Flow {
 pub(super) enum Opener {
     /// A paired device, by its token's name: its hellos carry
     /// `bridge_device`.
-    Device(String),
+    Device(String, String),
     /// A linked machine, by its daemon's id and the name this machine calls
     /// it: its hellos carry `bridge_peer`, as an agent's with no
     /// capability, and its sessions get this machine's environment alone.
@@ -678,7 +678,7 @@ pub(super) enum Opener {
 impl fmt::Display for Opener {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Device(name) => write!(formatter, "daemon token {name:?}"),
+            Self::Device(name, _) => write!(formatter, "daemon token {name:?}"),
             Self::Machine(peer) => {
                 write!(formatter, "linked machine {:?} ({})", peer.name, peer.id)
             }
@@ -741,7 +741,7 @@ pub(super) fn prepare_daemon_line(
         Some(mut value) => {
             let overlay = match relayed.opener {
                 Opener::Machine(_) => Overlay::Replace,
-                Opener::Device(_) => Overlay::Merge,
+                Opener::Device(..) => Overlay::Merge,
             };
             apply_host_environment(&mut value, relayed.host_env, overlay);
             let is_hello = value.get("method").and_then(Value::as_str) == Some(HELLO);
@@ -779,9 +779,14 @@ fn stamp_opener(hello: &mut Value, opener: &Opener) {
         _ => Map::new(),
     };
     params.remove("bridge_device");
+    params.remove("bridge_generation");
     params.remove("bridge_peer");
     match opener {
-        Opener::Device(name) => {
+        Opener::Device(name, generation) => {
+            params.insert(
+                "bridge_generation".to_owned(),
+                Value::from(generation.as_str()),
+            );
             params.insert("bridge_device".to_owned(), Value::from(name.as_str()));
         }
         Opener::Machine(peer) => {

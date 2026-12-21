@@ -221,6 +221,52 @@ A reopened session reads the current `config.toml`. It keeps the model, reasonin
 
 To change the idle period, run the daemon yourself with `rho daemon run --unload-idle-after 10m`.
 
+### Guest links
+
+A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI or automatic download.
+
+**Install or upgrade on the session host**, not the laptop controlling it. Choose a Rho UI release that includes `rho-ui-guest-v1.zip`. Download only that asset and `SHA256SUMS` from the **same tag**. Run as the daemon user in a private Rho home, set `RHO_HOME` if needed and replace `TAG` below. The checksum detects corruption, not a compromised release. Do not extract the archive. A running link keeps its original bytes until it ends.
+
+On Linux or macOS with GitHub CLI:
+
+```sh
+(
+  set -eu
+  umask 077
+  dir=${RHO_HOME:-"$HOME/.rho"}/guest
+  mkdir -p "$dir"
+  tmp=$(mktemp -d "$dir/.install.XXXXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  asset=rho-ui-guest-v1.zip
+  gh release download TAG -R matthewyjiang/rho-ui -D "$tmp" -p "$asset" -p SHA256SUMS
+  (cd "$tmp" && awk -v name="$asset" '$2==name {print; n++} END {exit n!=1}' SHA256SUMS > check && shasum -a 256 -c check)
+  mv -f "$tmp/$asset" "$dir/$asset"
+)
+```
+
+On Windows with PowerShell 7 and GitHub CLI, use a user-private directory (check its inherited ACLs):
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$dir = Join-Path ($env:RHO_HOME ?? "$HOME\.rho") guest
+$tmp = New-Item -Type Directory -Force (Join-Path $dir ([guid]::NewGuid().ToString()))
+$asset = 'rho-ui-guest-v1.zip'
+try {
+  gh release download TAG -R matthewyjiang/rho-ui -D $tmp.FullName -p $asset -p SHA256SUMS
+  if ($LASTEXITCODE) { throw 'Release download failed' }
+  $source = Join-Path $tmp.FullName $asset
+  $lines = @(Get-Content (Join-Path $tmp.FullName SHA256SUMS) | Where-Object { $_ -match '^[a-f0-9]{64}\s+rho-ui-guest-v1\.zip$' })
+  if ($lines.Count -ne 1 -or (Get-FileHash $source -Algorithm SHA256).Hash -ne $lines[0].Substring(0,64)) { throw 'Checksum mismatch' }
+  [IO.File]::Move($source, (Join-Path $dir $asset), $true)
+} finally { Remove-Item -LiteralPath $tmp.FullName -Recurse -Force }
+```
+
+Use a **dedicated HTTPS origin** on a trusted reverse proxy forwarding to `127.0.0.1:8788` on that host. Preserve `Origin`, paths, bodies and gzip; disable request/response body logging, caching, redirects and automatic POST retries. Never forward the daemon socket, bridge or owner web app. End desktop shares and stop any previous forward first. A port conflict refuses creation. For local testing only, use `http://127.0.0.1:8788`. Keep the daemon and proxy running after logout (see [machines](guide/machines.md)).
+
+`rho/host/guest/create` takes `session`, `origin` and `access` (choose `view` by default). **Only choose `prompt` for someone you trust to run commands as you and reach linked machines, even while you're away.** The guest cannot answer approvals. Anyone with the full URL can read the shared text, which itself may contain secrets. Only ordinary text and assistant replies are shared, not tools, reasoning, attachments or metadata. Only native Rho sessions are supported. The guest history starts when the daemon loads the session. Earlier saved rows, command replies and unverified inputs are omitted; replacing the conversation ends the link. Sessions started by another job or machine can only be viewed. Copy the returned `/guest#…` URL once; don't log it. If delivery is uncertain, check status rather than retrying.
+
+Closing the UI or SSH connection does not revoke the link. Reconnect as an owner, read `active` from status and send its `id` to `rho/host/guest/revoke`. Revoke before reissuing. Links end on revocation, after one hour, on session unload/replacement, on granting device credential invalidation or when the daemon stops or restarts. This prevents new guest turns; it does not cancel a turn already accepted.
+
 ### Session attachments
 
 A full frontend can send files to a loaded, save-enabled session that permits

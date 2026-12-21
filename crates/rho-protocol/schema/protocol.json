@@ -4647,6 +4647,11 @@
     "DaemonFeature": {
       "anyOf": [
         {
+          "const": "guest_host",
+          "description": "Serves the guest management methods. Check [`super::GUEST_STATUS`] for pack readiness.",
+          "type": "string"
+        },
+        {
           "const": "prompt_retries",
           "description": "It knows a [`super::SessionPromptParams::idempotency_key`] for as\nlong as the prompt's message is saved, and answers a prompt sent\nagain with its key with [`super::SessionPromptAnswer::sent_again`]\nset and the first prompt's message, and it serves\n[`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the\nlatest turn's key, and answers a prompt sent again as one that\nstarted that turn.",
           "type": "string"
@@ -7371,6 +7376,131 @@
           "type": "object"
         }
       ]
+    },
+    "GuestAccess": {
+      "anyOf": [
+        {
+          "enum": [
+            "view"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "prompt",
+          "description": "Trusted guests only: the agent can run commands as the owner and reach linked machines.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "GuestCreateParams": {
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/GuestAccess"
+        },
+        "origin": {
+          "description": "Dedicated HTTPS origin, or http://127.0.0.1:8788 for local testing.",
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "origin",
+        "access"
+      ],
+      "type": "object"
+    },
+    "GuestCreateResponse": {
+      "properties": {
+        "grant": {
+          "$ref": "#/$defs/GuestGrant"
+        },
+        "url": {
+          "description": "Includes the secret fragment. Never persist, log or automatically retry.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grant",
+        "url"
+      ],
+      "type": "object"
+    },
+    "GuestGrant": {
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/GuestAccess"
+        },
+        "expires_at": {
+          "description": "Unix seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "id",
+        "session",
+        "origin",
+        "access",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "GuestRevokeParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "GuestRevokeResponse": {
+      "type": "object"
+    },
+    "GuestStatusParams": {
+      "type": "object"
+    },
+    "GuestStatusResponse": {
+      "properties": {
+        "active": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuestGrant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pack_error": {
+          "description": "Absent when the pack for the next grant is ready. Binding is checked at creation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "HandoffSide": {
       "description": "One side of a [`ContextHandoff`]: a runtime and the model it runs.",
@@ -27532,6 +27662,30 @@
       },
       "result": {
         "$ref": "#/$defs/HooksListResponse"
+      }
+    },
+    "rho/host/guest/create": {
+      "params": {
+        "$ref": "#/$defs/GuestCreateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GuestCreateResponse"
+      }
+    },
+    "rho/host/guest/revoke": {
+      "params": {
+        "$ref": "#/$defs/GuestRevokeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GuestRevokeResponse"
+      }
+    },
+    "rho/host/guest/status": {
+      "params": {
+        "$ref": "#/$defs/GuestStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GuestStatusResponse"
       }
     },
     "rho/host/info": {

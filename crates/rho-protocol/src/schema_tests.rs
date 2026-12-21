@@ -201,6 +201,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("GitDiff", reads_as(unseen_kind(), GitDiff::Unknown)),
         ("GitHead", reads_as(unseen_kind(), GitHead::Unknown)),
+        ("GuestAccess", reads_as(unseen(), GuestAccess::Unknown)),
         ("HookEvent", reads_as(unseen(), HookEvent::Unknown)),
         ("HookOutcome", reads_as(unseen_tag(), HookOutcome::Unknown)),
         ("HookStatus", reads_as(unseen(), HookStatus::Unknown)),

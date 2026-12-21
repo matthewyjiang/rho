@@ -1169,7 +1169,12 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
     let writes = Arc::clone(&loader.seen_writes);
     let changes = Arc::clone(&loader.changes);
     let checking = tokio::spawn(async move {
-        super::until_cut_off(&loader, &secret, &Opener::Device("phone".to_owned())).await
+        super::until_cut_off(
+            &loader,
+            &secret,
+            &Opener::Device("phone".to_owned(), "gen".to_owned()),
+        )
+        .await
     });
     let wait_for = |count: usize| {
         let writes = Arc::clone(&writes);
@@ -1265,7 +1270,12 @@ async fn a_stuck_last_seen_write_does_not_hold_up_a_revocation() {
     let loader = StuckSeenLoader(SharedTokenLoader::new(accounts.clone()), Arc::clone(&seen));
     let changes = Arc::clone(&loader.0.changes);
     let checking = tokio::spawn(async move {
-        super::until_cut_off(&loader, &secret, &Opener::Device("phone".to_owned())).await
+        super::until_cut_off(
+            &loader,
+            &secret,
+            &Opener::Device("phone".to_owned(), "gen".to_owned()),
+        )
+        .await
     });
     tokio::time::timeout(Duration::from_secs(30), seen.notified())
         .await

@@ -233,6 +233,8 @@ impl HelloAnswer {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DaemonFeature {
+    /// Serves the guest management methods. Check [`super::GUEST_STATUS`] for pack readiness.
+    GuestHost,
     /// It knows a [`super::SessionPromptParams::idempotency_key`] for as
     /// long as the prompt's message is saved, and answers a prompt sent
     /// again with its key with [`super::SessionPromptAnswer::sent_again`]

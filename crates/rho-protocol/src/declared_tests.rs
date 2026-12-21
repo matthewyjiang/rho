@@ -16,10 +16,10 @@ fn the_methods_that_need_answer_are_in_name_order() {
     }
 }
 
-// Covers: only a person's frontend may inspect or commit inference setup.
+// Covers: only a person's frontend may inspect or commit inference setup or manage guest links.
 // Owner: daemon protocol admission, before decoding a proposed destination.
 #[test]
-fn cliproxyapi_setup_requires_a_frontend_on_the_selected_machine() {
+fn inference_setup_and_guest_management_require_a_frontend_on_the_selected_machine() {
     for (opener, role, capabilities, expected) in [
         (
             Opener::Device,
@@ -68,7 +68,13 @@ fn cliproxyapi_setup_requires_a_frontend_on_the_selected_machine() {
                 "{method} for {client:?}"
             );
         }
-        for method in [AUTH_CLIPROXYAPI_GET, AUTH_CLIPROXYAPI_SET] {
+        for method in [
+            AUTH_CLIPROXYAPI_GET,
+            AUTH_CLIPROXYAPI_SET,
+            GUEST_CREATE,
+            GUEST_STATUS,
+            GUEST_REVOKE,
+        ] {
             assert_eq!(
                 client
                     .permit(method)

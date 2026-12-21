@@ -133,6 +133,7 @@ impl Sessions {
                 let mut turn = session.turn();
                 let busy = matches!(self.jobs.session_job(id), SessionJob::Busy(_))
                     || turn.hold.is_some()
+                    || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
                     || session.feed.followed()
                     || session.runtime_keeps_loaded()
                     || session.waits_on_word();

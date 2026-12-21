@@ -226,7 +226,16 @@ impl DaemonView {
             if inserted {
                 self.inserted(wire.iter().map(|shown| &shown.event));
             }
-            self.session.feed.publish(wire);
+            if inserted
+                || matches!(
+                    event,
+                    SessionEvent::Run(RunEvent::AssistantTextDelta { .. })
+                )
+            {
+                self.session.feed.publish_conversation(wire);
+            } else {
+                self.session.feed.publish(wire);
+            }
             if let Some(keep) = &self.session.cache_warm {
                 match &event {
                     SessionEvent::RunStarted { .. } => keep.run_started(),

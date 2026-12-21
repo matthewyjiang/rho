@@ -19,6 +19,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::DevicesInBridgeStore,
         DaemonFeature::EntryCursors,
         DaemonFeature::GrantUpdates,
+        DaemonFeature::GuestHost,
         DaemonFeature::Host,
         DaemonFeature::HostForge,
         DaemonFeature::HostFs,
