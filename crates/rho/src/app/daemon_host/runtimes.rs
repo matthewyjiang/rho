@@ -32,7 +32,7 @@ use crate::{
     },
     agent::AgentRuntime,
     app::session_events::runtime_model,
-    claude_runtime::models::offered_models,
+    claude_runtime::{auth::ClaudeAuthError, executable::INSTALL_COMMAND, models::offered_models},
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
     session_environment::Ambient,
@@ -59,14 +59,15 @@ pub(super) async fn list(
                 }
                 _ => None,
             };
-            let info = wire::RuntimeInfo::new(
-                runtime.into(),
-                program.and_then(Result::err),
-                models(runtime),
-            )
-            .with_preview(runtime.is_preview())
-            .with_signed_out(signed_out)
-            .with_permission_modes(permission_modes);
+            let (unavailable, install) = match program.and_then(Result::err) {
+                Some(Missing { why, install }) => (Some(why), install),
+                None => (None, None),
+            };
+            let info = wire::RuntimeInfo::new(runtime.into(), unavailable, models(runtime))
+                .with_install(install)
+                .with_preview(runtime.is_preview())
+                .with_signed_out(signed_out)
+                .with_permission_modes(permission_modes);
             match options(runtime) {
                 Some(options) => info.with_options(options),
                 None => info,
@@ -77,11 +78,41 @@ pub(super) async fn list(
 }
 
 /// Why `ambient`'s machine cannot run a session on `runtime`: its program
-/// is not on the `PATH`. Signed out is not a reason: the agent signs in
+/// is missing. Signed out is not a reason: the agent signs in
 /// itself, or its first turn says how, and the session
 /// still opens.
 pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
-    executable(runtime, ambient)?.err()
+    Some(executable(runtime, ambient)?.err()?.why)
+}
+
+/// A runtime whose program cannot run.
+struct Missing {
+    /// Why, for a person.
+    why: String,
+    /// How to install it, where `rho/runtime/install` can
+    /// ([`super::runtime_installs`]).
+    install: Option<wire::RuntimeInstall>,
+}
+
+impl Missing {
+    /// A program only a person can install.
+    fn by_hand(why: impl ToString) -> Self {
+        Self {
+            why: why.to_string(),
+            install: None,
+        }
+    }
+
+    /// Claude Code's adapter. Installing it again would not bring the
+    /// Node.js an installed one lacks.
+    fn claude(missing: ClaudeAuthError) -> Self {
+        let install = matches!(missing, ClaudeAuthError::BinaryMissing { .. })
+            .then(|| wire::RuntimeInstall::new(INSTALL_COMMAND));
+        Self {
+            install,
+            ..Self::by_hand(missing)
+        }
+    }
 }
 
 /// What the ACP adapter a session on `runtime` runs from `ambient` said,
@@ -93,17 +124,20 @@ pub(in crate::app::daemon_host) fn adapter(
     ADAPTERS.known(executable(runtime, ambient)?.ok()?.path())
 }
 
-/// The program a session on `runtime` runs, found on `ambient`'s `PATH` as
-/// its turns find it, or why it is missing; `None` for rho's own loop.
-fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExecutable, String>> {
+/// The program a session on `runtime` runs from `ambient`, found as its
+/// turns find it, or why it is missing; `None` for rho's own loop.
+fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExecutable, Missing>> {
     let found = match runtime {
         AgentRuntime::Rho => return None,
-        AgentRuntime::ClaudeCli => crate::claude_runtime::executable::resolve(ambient)
-            .map_err(|missing| missing.to_string()),
-        AgentRuntime::Antigravity => crate::antigravity_runtime::executable::resolve(ambient)
-            .map_err(|missing| missing.to_string()),
-        AgentRuntime::Devin => crate::devin_runtime::executable::resolve(ambient)
-            .map_err(|missing| missing.to_string()),
+        AgentRuntime::ClaudeCli => {
+            crate::claude_runtime::executable::resolve(ambient).map_err(Missing::claude)
+        }
+        AgentRuntime::Antigravity => {
+            crate::antigravity_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+        }
+        AgentRuntime::Devin => {
+            crate::devin_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+        }
     };
     Some(found)
 }

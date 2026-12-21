@@ -116,7 +116,11 @@ impl App {
         // Always run logout, then treat a fresh status query as the truth.
         // Child failure is extra detail only.
         let logout_result = auth::logout().await;
-        if let Err(missing @ ClaudeAuthError::BinaryMissing { .. }) = &logout_result {
+        if let Some(missing) = logout_result
+            .as_ref()
+            .err()
+            .filter(|error| error.cannot_start())
+        {
             self.insert_entry(&Entry::Error(missing.to_string()));
             self.set_status("claude code logout failed");
             return Ok(());
@@ -256,7 +260,7 @@ fn claude_login_spec() -> ExternalLoginSpec<ClaudeAuthStatus, ClaudeAuthError> {
             prompt_unsigned: App::prompt_claude_code_login,
             prompt_signed_in: App::prompt_claude_code_relogin,
             failed_status: "claude code login failed",
-            is_binary_missing: |error| matches!(error, ClaudeAuthError::BinaryMissing { .. }),
+            is_binary_missing: ClaudeAuthError::cannot_start,
         },
         handoff_notice: auth::login_handoff_notice().into(),
         handoff_status: auth::login_handoff_status(),

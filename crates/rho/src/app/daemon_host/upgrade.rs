@@ -8,8 +8,8 @@
 //! [`Executable::probe`]); from then on `rho/daemon/status` reports the
 //! upgrade pending, and the daemon keeps serving and taking new work until a
 //! check finds nothing the restart would cut short: no job in progress, no
-//! login under way, and no loaded session with work of its own (see
-//! `Sessions::upgrade_blockers`). Jobs waiting for input count as in
+//! login or runtime install under way, and no loaded session with work of its
+//! own (see `Sessions::upgrade_blockers`). Jobs waiting for input count as in
 //! progress until a restarted daemon can ask again (#1660, #1661).
 //!
 //! A newer client whose daemon's executable was not replaced, as when an
@@ -205,8 +205,7 @@ impl DaemonHost {
         let Some(idle) = self.jobs.idle() else {
             return false;
         };
-        super::work_outside_jobs(&self.logins, &self.sessions) == 0
-            && self.jobs.close_if_still(idle)
+        self.work.outside_jobs() == 0 && self.jobs.close_if_still(idle)
     }
 }
 

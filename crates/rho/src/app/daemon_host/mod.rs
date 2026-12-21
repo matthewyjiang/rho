@@ -16,7 +16,8 @@
 //! replaced executable finds it idle (`upgrade.rs`, #1713), and the daemon
 //! it re-executes continues the session turns that restart interrupted
 //! (`sessions/restart_resume.rs`). It updates rho on its machine for a
-//! person's frontend, then moves onto it (`machine_update.rs`).
+//! person's frontend, then moves onto it (`machine_update.rs`), and installs
+//! a runtime's missing program there (`runtime_installs.rs`).
 
 use std::{
     collections::BTreeSet,
@@ -75,6 +76,7 @@ mod monitor;
 mod plugins;
 mod providers;
 mod push;
+mod runtime_installs;
 mod runtimes;
 mod sessions;
 mod settings;
@@ -84,15 +86,18 @@ mod subagents;
 mod sync;
 mod upgrade;
 mod wire;
+mod work;
 
 use job_feed::JobFeed;
 pub(super) use job_records::{JobRecords, Startup};
 use jobs::JobRegistry;
 use logins::Logins;
 use machine_update::Daemon;
+use runtime_installs::RuntimeInstalls;
 use sessions::{Pass, Prune, Sessions};
 pub(super) use sessions::{DAEMON_COMMANDS, UNLOAD_IDLE_AFTER};
 use upgrade::Upgrades;
+use work::Work;
 
 /// How often the daemon prunes session worktrees, after the pass it runs
 /// at start.
@@ -122,6 +127,8 @@ pub(super) struct DaemonHost {
     started: Instant,
     shutdown: Shutdown,
     jobs: Arc<JobRegistry>,
+    /// What a restart would cut short, counted.
+    work: Work,
     /// The job list connections follow.
     job_feed: Arc<JobFeed>,
     /// Shared with the logins, which refresh the sessions' options once
@@ -183,15 +190,17 @@ impl DaemonHost {
         let push = Arc::clone(sessions.push());
         let logins = Arc::new(Logins::new());
         let upgrades = Arc::new(Upgrades::default());
+        let work = Work {
+            jobs: Arc::clone(&jobs),
+            logins: Arc::clone(&logins),
+            sessions: Arc::clone(&sessions),
+            installs: Arc::new(RuntimeInstalls::new(rho_home, shutdown.clone())),
+        };
         let daemon = Daemon {
             // What an update that moves once idle waits for.
             in_progress: {
-                let (jobs, logins, sessions) = (
-                    Arc::clone(&jobs),
-                    Arc::clone(&logins),
-                    Arc::clone(&sessions),
-                );
-                Arc::new(move || in_progress(&jobs, &logins, &sessions))
+                let work = work.clone();
+                Arc::new(move || work.in_progress())
             },
             replaced: {
                 let upgrades = Arc::clone(&upgrades);
@@ -208,8 +217,10 @@ impl DaemonHost {
             monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon, uploads, &sessions)
+                .with_runtime_installs(Arc::clone(&work.installs))
                 .with_push(Arc::clone(&push))
                 .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
+            work,
             sessions,
             logins,
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
@@ -271,7 +282,7 @@ impl DaemonHost {
 
     /// Everything a restart would cut short, which an upgrade waits for.
     fn in_progress(&self) -> u64 {
-        in_progress(&self.jobs, &self.logins, &self.sessions)
+        self.work.in_progress()
     }
 
     /// What a restart would cost now: what an upgrade waits for, which
@@ -327,12 +338,17 @@ impl DaemonHost {
     }
 
     /// Stops the turns under way, waits for them to save, and records
-    /// them interrupted; the wait's budget runs from `stop_requested`. Call
+    /// them interrupted, and waits for a runtime's install the stop cut
+    /// short, so no npm outlives the daemon; the turns' budget runs from `stop_requested`. Call
     /// once the transport stopped serving, before releasing the daemon lock.
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {
-        self.sessions.stop(stop_requested).await
+        let (drained, ()) = tokio::join!(
+            self.sessions.stop(stop_requested),
+            self.work.installs.stopped()
+        );
+        drained
     }
 }
 
@@ -347,19 +363,6 @@ pub(crate) fn new_session_commands(
 ) -> Vec<rho_protocol::SessionCommand> {
     crate::app::session_options::CommandMenu::new_session(cwd, capabilities, DAEMON_COMMANDS)
         .list(config)
-}
-
-/// What a restart would cut short besides jobs in progress: logins under
-/// way and sessions with work of their own. An upgrade waits for it, and a
-/// newer client is told of it, so both count it here.
-fn work_outside_jobs(logins: &Logins, sessions: &Sessions) -> usize {
-    logins.under_way() + sessions.upgrade_blockers()
-}
-
-/// Everything a restart would cut short, which an upgrade, and an update
-/// that restarts once idle, wait for.
-fn in_progress(jobs: &JobRegistry, logins: &Logins, sessions: &Sessions) -> u64 {
-    u64::try_from(jobs.in_progress() + work_outside_jobs(logins, sessions)).unwrap_or(u64::MAX)
 }
 
 impl Service for DaemonHost {

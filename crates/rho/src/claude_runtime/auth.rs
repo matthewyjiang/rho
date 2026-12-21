@@ -53,13 +53,20 @@ pub(crate) struct ClaudeAuthStatus {
 /// Failures when probing the Claude Code binary or its auth state.
 #[derive(Debug, Error)]
 pub(crate) enum ClaudeAuthError {
-    /// The adapter is not on the `PATH` `searched`.
+    /// The adapter is not on the `PATH` `searched`, nor in the rho home.
     #[error(
-        "claude code: {} not found on {searched}; {}",
+        "claude code: {} not found on {searched}; install it with `{}` (or `bun add -g`)",
         executable::ADAPTER_PROGRAM,
-        executable::INSTALL_HINT
+        executable::INSTALL_COMMAND
     )]
     BinaryMissing { searched: PathOwner },
+    /// Rho's own copy of the adapter is there, but not the Node.js it runs
+    /// on.
+    #[error(
+        "claude code: {} needs Node.js, and `node` was not found on {searched}",
+        executable::ADAPTER_PROGRAM
+    )]
+    NodeMissing { searched: PathOwner },
     #[error("claude code: {0}")]
     Probe(ProbeError),
     #[error("claude code: `{program}` exited with {status}")]
@@ -90,6 +97,12 @@ impl From<ProbeError> for ClaudeAuthError {
 }
 
 impl ClaudeAuthError {
+    /// Whether the adapter cannot start here at all, so no sign-in or
+    /// sign-out can run either.
+    pub(crate) fn cannot_start(&self) -> bool {
+        matches!(self, Self::BinaryMissing { .. } | Self::NodeMissing { .. })
+    }
+
     /// Bounded stderr excerpt for UI notices. Empty when none is available.
     pub(crate) fn stderr_excerpt(&self) -> Option<&str> {
         match self {

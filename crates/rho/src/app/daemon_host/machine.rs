@@ -2,7 +2,8 @@
 //! (`rho/host/*`; `docs/protocol.md`, "The daemon's machine"). Each call is
 //! logged with the connection and client that made it, since host calls
 //! read the user's files and environment outside any session's approvals.
-//! Updating rho there is `machine_update.rs`'s.
+//! Updating rho there is `machine_update.rs`'s, and installing a runtime's
+//! program `runtime_installs.rs`'s.
 
 use std::{
     ffi::OsString,
@@ -15,12 +16,12 @@ use std::{
 use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO,
+        HOST_INFO, RUNTIME_INSTALL,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
-    HostStreamWriter, RpcError, ShellService,
+    HostStreamWriter, RpcError, RuntimeInstallParams, RuntimeInstallResponse, ShellService,
 };
 use tokio::sync::OnceCell;
 
@@ -30,6 +31,8 @@ use super::{
     machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
     mesh::Mesh,
+    runtime_installs::RuntimeInstalls,
+    sessions::session_environment,
 };
 use crate::app::mesh::identity::ThisMachine;
 
@@ -81,6 +84,8 @@ pub(super) struct Machine {
     /// fetch.
     forge_web: Web,
     updates: Updates,
+    /// Answers `rho/runtime/install`.
+    runtime_installs: std::sync::Arc<RuntimeInstalls>,
     /// The shells `rho/host/shell/*` runs, by connection.
     shells: Shells,
     /// Answers `rho/device/*`, knowing the bridge devices connected now.
@@ -96,6 +101,15 @@ impl Machine {
     pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
         self.devices.push_with(push);
         self
+    }
+
+    /// The machine, whose `rho/runtime/install` runs `installs`, which the
+    /// daemon counts and waits for.
+    pub(super) fn with_runtime_installs(self, installs: std::sync::Arc<RuntimeInstalls>) -> Self {
+        Self {
+            runtime_installs: installs,
+            ..self
+        }
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
@@ -220,6 +234,11 @@ impl Machine {
             rho_home: rho_home.to_path_buf(),
             environment,
             forge_web: Web::public(),
+            // Its own; the daemon's machine is handed the daemon's.
+            runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(
+                rho_home,
+                daemon.shutdown.clone(),
+            )),
             updates: Updates::new(RhoInstall, daemon),
             shells: Shells::default(),
             // Off; the daemon's machine hands over its push.
@@ -412,6 +431,19 @@ impl HostService for Machine {
         // How rho was installed is found as the update finds it.
         let environment = self.login_environment().await;
         machine_update::check(environment).await
+    }
+
+    async fn install_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeInstallParams,
+    ) -> Result<RuntimeInstallResponse, RpcError> {
+        log_call(&caller, RUNTIME_INSTALL, []);
+        RuntimeInstalls::check(params.runtime)?;
+        // npm runs as in a login there, as an update's installer does.
+        let environment = session_environment(&self.login_environment().await)?;
+        self.runtime_installs.claude(environment).await?;
+        Ok(RuntimeInstallResponse::default())
     }
 
     /// Answered in `machine_fs/`.
