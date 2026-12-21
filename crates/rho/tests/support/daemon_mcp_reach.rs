@@ -69,7 +69,7 @@ async fn list_titles_a_session_the_daemon_unloaded() {
 // Owner: rho mcp serve --http token reach, over the session-control core.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_token_drives_a_session_a_person_opened_within_its_workspaces() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let person = sandbox.start_daemon("tool-call").await;

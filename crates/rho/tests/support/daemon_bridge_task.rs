@@ -73,7 +73,7 @@ impl Machine {
             .request::<MeshRename>(&MeshRenameParams::new(name))
             .await
             .unwrap();
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        rho_providers::ensure_rustls_ring_provider();
         Self {
             folder,
             sandbox,

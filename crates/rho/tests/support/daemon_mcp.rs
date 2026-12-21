@@ -782,7 +782,7 @@ async fn initialize(url: &str, headers: &[(&str, &str)]) -> reqwest::Response {
 async fn http_sessions_belong_to_the_token_that_initialized_them() {
     use reqwest::Method;
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let allowed = sandbox.workspace.display().to_string();
     let owner = format!(
@@ -886,7 +886,7 @@ async fn http_client(url: &str, token: &str) -> McpClient {
 // Owner: rho mcp serve --http auth.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_refuses_what_its_tokens_do_not_allow() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let allowed = sandbox.workspace.display().to_string();
     let reader = rotate(&sandbox, "reader", &["--workspace", &allowed]);

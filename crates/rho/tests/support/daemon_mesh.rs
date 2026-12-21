@@ -196,7 +196,7 @@ impl Machines {
         let there = Machine::start(away_check).await;
         let (bridge, address) = serve_bridge(&there.sandbox).await;
         let here = Machine::start(away_check).await;
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        rho_providers::ensure_rustls_ring_provider();
         Self {
             here,
             there,

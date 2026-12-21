@@ -94,7 +94,7 @@ struct App {
 
 impl App {
     fn new(id: &str) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        rho_providers::ensure_rustls_ring_provider();
         Self {
             id: DeviceClientId::new(id).unwrap(),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),

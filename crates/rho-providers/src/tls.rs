@@ -10,6 +10,15 @@
 /// `reqwest::Client::new`, `Client::builder`, `Client::default`,
 /// `ClientBuilder::new`, and `reqwest::get` in this crate and `rho` are
 /// forbidden outside those helpers (`scripts/architecture.json`).
+///
+/// rustls deprecated its ring provider because ring has no post-quantum key
+/// exchange. It still ships in 0.23, and the only other built-in provider is
+/// aws-lc-rs, which would put a second crypto library in the binary. Outside
+/// `rho-browser`'s tests, only this function names the deprecated call.
+#[allow(
+    deprecated,
+    reason = "ring stays the provider until rho moves to aws-lc-rs"
+)]
 pub fn ensure_rustls_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }

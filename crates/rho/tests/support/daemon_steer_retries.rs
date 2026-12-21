@@ -142,7 +142,7 @@ async fn a_known_steer_key_never_lets_a_linked_machine_past_its_folders() {
     let (_bridge, address) = serve_bridge(&there).await;
     let here = Sandbox::new();
     let here_client = here.start_daemon("fixed").await;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let minted = person
         .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
         .await

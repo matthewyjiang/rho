@@ -96,7 +96,7 @@ fn sse_result(body: &str, id: u64) -> Value {
 // Owner: rho mcp serve upgrade in place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replaced_server_finishes_its_calls_then_upgrades_in_place() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let workspace = sandbox.workspace.display().to_string();
@@ -189,7 +189,7 @@ async fn a_replaced_server_finishes_its_calls_then_upgrades_in_place() {
 // Owner: rho mcp serve upgrade in place.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replacement_that_is_not_rho_runs_once() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let workspace = sandbox.workspace.display().to_string();
     let secret = rotate(

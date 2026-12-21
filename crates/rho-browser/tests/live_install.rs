@@ -10,6 +10,7 @@ use rho_browser::{diagnose, Browser, LaunchOptions, Sandbox};
 #[tokio::test]
 #[ignore = "downloads about 130 MB from Chrome for Testing"]
 async fn installs_and_starts_the_pinned_build() {
+    #[allow(deprecated, reason = "tests use the provider rho ships")]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let platform = Platform::current().expect("a platform with a pinned build");
     let root = tempfile::tempdir().unwrap();

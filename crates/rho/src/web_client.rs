@@ -3,8 +3,9 @@
 //! its own, so a 3xx can't carry a request to a host its caller never
 //! checked, and all use one TLS configuration ([`TLS_CONFIG`]).
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
+use rustls::crypto::CryptoProvider;
 use rustls_platform_verifier::BuilderVerifierExt;
 
 /// One rustls client config for the process.
@@ -18,7 +19,10 @@ static TLS_CONFIG: LazyLock<Option<rustls::ClientConfig>> = LazyLock::new(rustls
 
 fn rustls_client_config() -> Option<rustls::ClientConfig> {
     rho_providers::ensure_rustls_ring_provider();
-    let mut config = rustls::ClientConfig::builder()
+    let provider = Arc::clone(CryptoProvider::get_default()?);
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .ok()?
         .with_platform_verifier()
         .ok()?
         .with_no_client_auth();

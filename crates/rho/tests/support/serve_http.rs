@@ -89,7 +89,7 @@ pub(super) fn write_newer_rho(path: &Path) {
 /// The status the server at `address` answers a WebSocket upgrade without
 /// a token with: 401 once it serves.
 pub(super) async fn status_without_token(address: &str) -> u16 {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     reqwest::Client::builder()
         .no_proxy()
         .build()

@@ -617,7 +617,7 @@ impl Bridge {
         let sandbox = Sandbox::new();
         let client = sandbox.start_daemon("fixed").await;
         let (bridge, address) = serve_bridge(&sandbox).await;
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        rho_providers::ensure_rustls_ring_provider();
         Self {
             sandbox,
             client,
@@ -945,7 +945,7 @@ async fn devices_act_on_the_store_of_the_bridge_that_started_the_daemon() {
     let Ok(AnyPairing::Code(pairing)) = paired.pairing.parse::<AnyPairing>() else {
         panic!("a v2 pairing string, not {:?}", paired.pairing);
     };
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let redeemed = http
         .post(pairing.redeem_url())
