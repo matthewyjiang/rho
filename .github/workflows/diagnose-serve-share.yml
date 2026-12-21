@@ -16,19 +16,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Run four isolated relaunch cases once
+      - name: Run one concurrent cohort of eight independent installations
         shell: pwsh
         run: |
           $log = New-TemporaryFile
           $env:CASE_LOG = $log.FullName
-          cmd.exe /d /c 'cargo +stable test --locked -p rho-coding-agent --test daemon_cli serve_relaunch:: -- --test-threads=1 --nocapture > "%CASE_LOG%" 2>&1'
+          cmd.exe /d /c 'cargo +stable test --locked -p rho-coding-agent --test daemon_cli serve_relaunch:: -- --nocapture > "%CASE_LOG%" 2>&1'
           $code = $LASTEXITCODE
           $events = @(Get-Content -LiteralPath $log.FullName | Where-Object {
-            $_ -cmatch '^SHARE (first|last|allow|deny) (listening|aside-ok|takeover-401|aside-error -?[0-9]{1,10}|query-unavailable|users test=(true|false) server=(true|false) other=(true|false))$'
+            $_ -cmatch '^SHARE [1-8] (listening|aside-ok|takeover-401|aside-error -?[0-9]{1,10}|query-unavailable|users test=(true|false) server=(true|false) other=(true|false))$'
           })
           $events | ForEach-Object { Write-Output $_ }
           if ($code -ne 0) { exit $code }
-          foreach ($case in 'first','allow','last') {
+          foreach ($case in 1..8) {
             if ($events -cnotcontains "SHARE $case takeover-401") { exit 1 }
           }
-          if ($events -cnotcontains 'SHARE deny aside-error 32') { exit 1 }
