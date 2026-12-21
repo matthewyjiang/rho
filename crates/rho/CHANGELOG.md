@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.26.3](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.2...rho-coding-agent-v3.26.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **daemon:** prune nested worktrees after their parent is gone ([#2598](https://github.com/matthewyjiang/rho/issues/2598)) ([fd77e36](https://github.com/matthewyjiang/rho/commit/fd77e36c88bd83c0cf3950d1fc874b138915acb8))
+* **limits:** estimate weekly Fable capacity for known Claude Max tiers ([#2601](https://github.com/matthewyjiang/rho/issues/2601)) ([3a2de46](https://github.com/matthewyjiang/rho/commit/3a2de46328860b6df956b9b69c9cf10cdc4662e2))
+* **tui:** offer Auto after saving a classifier mid-session ([#2602](https://github.com/matthewyjiang/rho/issues/2602)) ([e45102e](https://github.com/matthewyjiang/rho/commit/e45102e0e9daa3eeb183fc5159f6615fcbec5182))
+
 ## [3.26.2](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.1...rho-coding-agent-v3.26.2) (2026-12-20)
 
 
