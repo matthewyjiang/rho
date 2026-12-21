@@ -224,7 +224,12 @@ credential_store = "file"
 
 fn setup_resumed_auto(home: &crate::env::IsolatedHome) -> anyhow::Result<()> {
     // `--continue` keys sessions by the resolved cwd, not macOS's /var alias.
-    let workspace = home.workspace.canonicalize()?;
+    // Keep the plain Windows path rather than adding a verbatim prefix.
+    let workspace = if cfg!(windows) {
+        home.workspace.clone()
+    } else {
+        home.workspace.canonicalize()?
+    };
     let path = sessions_hub::write_seed_session(
         home,
         &workspace,
