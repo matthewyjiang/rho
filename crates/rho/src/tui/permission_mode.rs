@@ -78,7 +78,7 @@ impl App {
         if self.pending_auto_classifier_demote {
             self.pending_auto_classifier_demote = false;
             return (self.info.runtime.permission_mode == PermissionMode::Auto
-                && !self.permission_classifier_model_configured())
+                && !self.refresh_permission_classifier_models())
             .then_some(AutoClassifierDemote::NotSelected);
         }
         if self.exclusive.setup_step().is_some() {
@@ -90,7 +90,7 @@ impl App {
         if self.info.runtime.permission_mode != PermissionMode::Auto {
             return None;
         }
-        if self.permission_classifier_model_configured() {
+        if self.refresh_permission_classifier_models() {
             return None;
         }
         if self.open_internal_agent_model_picker(

@@ -24,6 +24,46 @@ pub(super) const PERMISSIONS_AUTO_SAVED_CLASSIFIER_SCENARIO: Scenario = Scenario
 )
 .with_env(OPENAI_KEY_ENV);
 
+// Covers: stale session options hide a newly configured Auto from both pickers and cycling.
+// Owner: interactive TUI as a daemon client
+pub(super) const PERMISSIONS_AUTO_CHOICES: Scenario = Scenario::new(
+    "permissions_auto_choices",
+    "Offer Auto before any mode change after saving a classifier",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {
+            text: "Allow edits ·",
+            timeout: STARTUP,
+        },
+        Step::SubmitText("open the session"),
+        Step::WaitText {
+            text: "fixture response: open the session",
+            timeout: STREAM,
+        },
+        Step::Custom(save_classifier_model),
+        Step::Custom(check_auto_choices),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_env(OPENAI_KEY_ENV)
+.with_args(&["--permission-mode", "allow_edits"]);
+
+fn check_auto_choices(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {
+    const PICKER: &str = "Permission mode · Type to search";
+    harness.submit_text("/permissions")?;
+    harness.wait_for_text(PICKER, SETTLE)?;
+    harness.assert_screen_contains("Auto")?;
+    harness.inject_key(&Key::Esc)?;
+    harness.wait_for_text_gone(PICKER, SETTLE)?;
+    daemon_config::open_category(harness, "permission mode", PICKER)?;
+    harness.assert_screen_contains("Auto")?;
+    daemon_config::close_config(harness)?;
+    harness.assert_screen_contains("Allow edits ·")?;
+    harness.inject_key(&Key::Alt('m'))?;
+    harness.wait_for_text("Auto ·", SETTLE)
+}
+
 /// Saves a classifier model to the isolated home's config, as `/config`, an
 /// editor or another client would, behind this screen's back.
 fn save_classifier_model(harness: &mut crate::PtyHarness) -> anyhow::Result<()> {

@@ -66,7 +66,7 @@ impl App {
     /// Builds `page` from the session's options and the cached settings;
     /// `None` until the session's options arrived, or once its setting is
     /// gone.
-    pub(super) fn config_page_picker(&self, page: &ConfigPage) -> Option<UiPicker> {
+    pub(super) fn config_page_picker(&mut self, page: &ConfigPage) -> Option<UiPicker> {
         let mut picker = match page {
             ConfigPage::Root => self.daemon_root_picker()?,
             ConfigPage::SessionModel => self.daemon_model_picker()?,

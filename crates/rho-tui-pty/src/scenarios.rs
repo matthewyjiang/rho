@@ -406,6 +406,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ),
     config::PERMISSIONS_COMMAND_SCENARIO,
     config::PERMISSIONS_AUTO_SAVED_CLASSIFIER_SCENARIO,
+    config::PERMISSIONS_AUTO_CHOICES,
     plan_exit::APPROVE_SCENARIO,
     plan_exit::IDLE_COMPLETION_SCENARIO,
     plan_exit::KEEP_SCENARIO,

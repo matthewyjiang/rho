@@ -13,6 +13,7 @@ use super::{
     App, CommandId, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
 use crate::{
+    agent::AgentRuntime,
     app::{reasoning_from_wire, OfferedModels},
     permission::PermissionMode,
 };
@@ -553,18 +554,37 @@ impl App {
         Ok(())
     }
 
+    /// Only Rho's own loop gates Auto on the saved classifier. Keep restricted
+    /// offers intact: a full native list can be missing only Auto for this reason.
+    fn permission_choices(&mut self) -> Option<rho_protocol::PermissionModeOptions> {
+        let options = self.daemon_options.as_ref()?;
+        let mut modes = options.permission_mode.clone();
+        if AgentRuntime::of_model_provider(&options.model.current.provider) == AgentRuntime::Rho
+            && modes.current != rho_protocol::PermissionMode::Auto
+        {
+            let auto = rho_protocol::PermissionMode::Auto;
+            if !self.refresh_permission_classifier_models() {
+                modes.available.retain(|mode| *mode != auto);
+            } else if PermissionMode::ALL.iter().all(|mode| {
+                modes.available.contains(&(*mode).into()) || *mode == PermissionMode::Auto
+            }) && !modes.available.contains(&auto)
+            {
+                modes.available.push(auto);
+            }
+        }
+        Some(modes)
+    }
+
     pub(super) fn cycle_daemon_permission(&mut self) -> anyhow::Result<()> {
-        let Some(options) = &self.daemon_options else {
+        let Some(modes) = self.permission_choices() else {
             return Ok(());
         };
-        let mut available: Vec<_> = options
-            .permission_mode
-            .available
-            .iter()
-            .copied()
-            .filter_map(|mode| PermissionMode::try_from(mode).ok())
-            .collect();
-        available.sort_by_key(|mode| mode.restrictiveness_rank());
+        let available = PermissionMode::strictest_first(
+            modes
+                .available
+                .into_iter()
+                .filter_map(|mode| PermissionMode::try_from(mode).ok()),
+        );
         let current = self
             .daemon_option_requests
             .iter()
@@ -573,7 +593,7 @@ impl App {
                 SessionChange::PermissionMode { mode } => Some(*mode),
                 _ => None,
             })
-            .unwrap_or(options.permission_mode.current);
+            .unwrap_or(modes.current);
         if let Some(mode) = PermissionMode::try_from(current)
             .ok()
             .and_then(|current| next_choice(current, &available))
@@ -702,14 +722,14 @@ impl App {
         }
     }
 
-    pub(super) fn daemon_permission_picker(&self) -> Option<UiPicker> {
-        let options = self.daemon_options.as_ref()?;
+    pub(super) fn daemon_permission_picker(&mut self) -> Option<UiPicker> {
+        let modes = self.permission_choices()?;
         let mut picker = permission_mode_picker(self.info.runtime.permission_mode);
         picker
             .items
             .retain(|item| match ConfigRow::parse(&item.value) {
                 Some(ConfigRow::SetPermissionMode { mode }) => {
-                    options.permission_mode.available.contains(&mode.into())
+                    modes.available.contains(&mode.into())
                 }
                 _ => false,
             });
