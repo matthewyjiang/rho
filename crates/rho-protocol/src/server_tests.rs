@@ -95,6 +95,13 @@ macro_rules! nobody_uses_it {
     };
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "upload_tests.rs"]
+mod uploads;
+
+#[path = "export_tests.rs"]
+mod exports;
+
 /// A handshake hook a service heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Heard {
@@ -584,8 +591,13 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOOKS_CONFIG_SET, None, CAPABILITY_REQUIRED),
                 (HOOKS_FILE_SET, None, CAPABILITY_REQUIRED),
                 (MCP_CONFIG_SET, None, CAPABILITY_REQUIRED),
+                (LIMITS_READ, None, CAPABILITY_REQUIRED),
+                (USAGE_HISTORY_READ, None, CAPABILITY_REQUIRED),
                 (MCP_PROBE, None, CAPABILITY_REQUIRED),
                 (SESSION_ANSWER, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_BEGIN, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_CLOSE, None, CAPABILITY_REQUIRED),
+                (SESSION_EXPORT_READ, None, CAPABILITY_REQUIRED),
                 (SESSION_HOLD, None, CAPABILITY_REQUIRED),
                 (SYNC_COMPARE, None, CAPABILITY_REQUIRED),
                 (SYNC_EXPORT, None, CAPABILITY_REQUIRED),
@@ -617,6 +629,10 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 (HOST_INFO, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_CLOSE, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_BEGIN, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_WRITE, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_FINISH, None, CAPABILITY_REQUIRED),
+                (HOST_UPLOAD_ABORT, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
@@ -685,10 +701,12 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
             vec![
                 hello_as(1, PROTOCOL_VERSION, "frontend", &[]),
                 request_line(2, SESSION_ANSWER),
+                request_line(3, HOST_UPLOAD_BEGIN),
             ],
             vec![
                 (id(1), Ok(())),
                 (id(2), Err(Some(ErrorCode::CapabilityRequired))),
+                (id(3), Err(Some(ErrorCode::CapabilityRequired))),
             ],
         ),
         (
@@ -775,6 +793,9 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_with_params(4, SESSION_DETACH, serde_json::json!({"session": "s"})),
                 request_with_params(5, SESSION_CONTROL_ACT, a_local_act()),
                 request_line(6, MCP_GET),
+                request_line(9, LIMITS_READ),
+                request_line(10, USAGE_HISTORY_READ),
+                request_line(8, HOST_UPLOAD_WRITE),
                 request_with_params(
                     7,
                     SESSION_NEW,
@@ -788,6 +809,9 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(4), Ok(())),
                 (id(5), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(6), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(9), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(10), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(8), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
         ),
@@ -798,6 +822,30 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_with_params(2, SESSION_CONTROL_ACT, a_local_act()),
             ],
             vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::MethodNotFound)))],
+        ),
+        (
+            "history takes a fixed preset, not custom bounds; unsupported is not empty",
+            vec![
+                device_hello(1, "phone"),
+                request_with_params(2, USAGE_HISTORY_READ, serde_json::json!({"period":"all"})),
+                request_with_params(3, USAGE_HISTORY_READ, serde_json::json!({"period":"days7", "start":1})),
+                request_with_params(5, USAGE_HISTORY_READ, serde_json::json!(["days7"])),
+                request_with_params(6, USAGE_HISTORY_READ, serde_json::json!({"period":{"days7":null}})),
+                request_with_params(4, USAGE_HISTORY_READ, serde_json::json!({"period":"days7"})),
+            ],
+            vec![
+                (id(1), Ok(())),
+                (id(2), Err(Some(ErrorCode::InvalidParams))),
+                (id(3), Err(Some(ErrorCode::InvalidParams))),
+                (id(5), Err(Some(ErrorCode::InvalidParams))),
+                (id(6), Err(Some(ErrorCode::InvalidParams))),
+                (id(4), Err(Some(ErrorCode::MethodNotFound))),
+            ],
+        ),
+        (
+            "a service without device limits never serves local quota to a paired frontend",
+            vec![device_hello(1, "phone"), request_with_params(2, LIMITS_READ, serde_json::json!({"scope":"stored"}))],
+            vec![(id(1), Ok(())), (id(2), Err(Some(ErrorCode::LocalOnly)))],
         ),
         (
             "a device's connection through the bridge may not ask for session control as a front end",
@@ -988,7 +1036,7 @@ async fn a_method_the_service_leaves_to_its_default_is_not_supported() {
 }
 
 // Covers: a service that reads only a method's params refuses what it
-// would drop rather than act without it: a steer's attachments, and an
+// would drop rather than act without it: a steer's attachments or turn, an
 // answer's fingerprint, which it would take unchecked. It still passes on
 // a request without them.
 // Owner: Service defaults.
@@ -1018,6 +1066,11 @@ async fn a_service_that_reads_only_the_params_refuses_what_it_would_drop() {
             SESSION_ANSWER,
             serde_json::json!({"session": "s", "request": 7, "answer": {"kind": "allow_once"}}),
         ),
+        request_with_params(
+            6,
+            SESSION_STEER,
+            serde_json::json!({"session": "s", "text": "go on", "expected_turn": "t"}),
+        ),
     ];
 
     let mut outcomes = exchange(FakeService::costing(UNUSED), &lines).await;
@@ -1035,6 +1088,7 @@ async fn a_service_that_reads_only_the_params_refuses_what_it_would_drop() {
             (id(3), Err(Some(ErrorCode::SessionNotFound))),
             (id(4), Err(Some(ErrorCode::InvalidParams))),
             (id(5), Err(Some(ErrorCode::SessionNotFound))),
+            (id(6), Err(Some(ErrorCode::InvalidParams))),
         ]
     );
 }
@@ -1074,6 +1128,14 @@ impl Service for HostingService {
 impl SettingsService for HostingService {}
 
 impl HostService for HostingService {
+    async fn export_session(
+        &self,
+        _: Caller,
+        _: SessionExportBeginParams,
+    ) -> Result<crate::TranscriptStream, RpcError> {
+        std::future::pending().await
+    }
+
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         let mut stream = caller.open_stream()?;
         tokio::spawn(async move {

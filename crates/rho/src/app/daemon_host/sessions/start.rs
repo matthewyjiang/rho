@@ -432,6 +432,7 @@ impl Sessions {
         session
             .environment
             .replace(grant::carrying(&grant, &with.environment));
+        turn.active = Some(id.clone());
         turn.cancel = CancellationToken::new();
         turn.kind = TurnKind::Prompt;
         turn.prompts += 1;

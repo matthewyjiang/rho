@@ -17,7 +17,11 @@ use rho_providers::{
     provider::{provider_descriptor, resolve_auth_mode, ProviderAuthKind},
 };
 
-use crate::cli::Command;
+use crate::{
+    app::config_repository::ConfigRepository,
+    cli::Command,
+    config::{Config, ProxySetup},
+};
 
 /// A sign-in someone asked for from a terminal.
 #[derive(Clone, Copy, Debug)]
@@ -55,12 +59,23 @@ pub(super) fn command(command: &Option<Command>) -> Option<LoginCommand<'_>> {
 
 /// Signs `command` in through the daemon, which saves the credential under
 /// its own config.
-pub(super) async fn run(command: LoginCommand<'_>) -> anyhow::Result<()> {
+pub(super) async fn run(
+    command: LoginCommand<'_>,
+    repository: &ConfigRepository,
+    config: &Config,
+) -> anyhow::Result<()> {
     match command {
         LoginCommand::Cli {
             provider,
             device_auth,
-        } => daemon_client::run(target(provider)?, device_auth).await,
+        } => {
+            if provider.eq_ignore_ascii_case(rho_providers::provider::CliProxyApi::NAME) {
+                if let Some(setup) = ProxySetup::start(&config.providers)? {
+                    return daemon_client::configure_proxy(repository, setup).await;
+                }
+            }
+            daemon_client::run(target(provider)?, device_auth).await
+        }
         LoginCommand::AcpTerminal { auth } => {
             let target = target(auth)?;
             if !confirms_sign_in(&target.auth) {
@@ -117,7 +132,11 @@ fn target(provider: &str) -> anyhow::Result<Target> {
         }
         let options = catalog::login_targets()
             .into_iter()
+            .filter(|target| target.provider != rho_providers::provider::CliProxyApi::NAME)
             .map(|target| target.auth)
+            .chain(std::iter::once(
+                rho_providers::provider::CliProxyApi::NAME.into(),
+            ))
             .collect::<Vec<_>>()
             .join(", ");
         anyhow::bail!("unsupported login provider '{provider}'. Use one of: {options}");

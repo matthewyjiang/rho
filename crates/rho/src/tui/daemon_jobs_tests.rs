@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, InputAsker, InputRequest, InputRequestId, JobId, JobKind, JobLive, JobState, JobSummary,
-    ModelRef, SessionId,
+    Ask, InputAsker, InputRequest, InputRequestId, JobChangedParams, JobId, JobKind,
+    JobListResponse, JobLive, JobState, JobSummary, ModelRef, SessionId,
 };
 
-use super::rail_jobs;
+use super::{apply_job_change, rail_jobs};
 
 const NOW: u64 = 1_000;
 
@@ -171,4 +171,26 @@ fn the_rail_takes_the_sessions_it_started_while_their_turns_run() {
             vec!["idle_run"],
         )
     );
+}
+
+// Covers: a push after the turn's last read wakes the owning session's
+// rail once per new job, including a follow-up under the same run id.
+// Owner: TUI followed job list
+#[test]
+fn a_late_subagent_wakes_its_parent_rail() {
+    let mut list = JobListResponse {
+        jobs: vec![session("other", "s2")],
+    };
+    let mut push = |jobs| apply_job_change(&mut list, JobChangedParams::new(jobs, vec![]));
+    let child = run("first", "mine", JobState::Running, NOW);
+    assert_eq!(
+        push(vec![child.clone(), session("mine", "s1")]),
+        [SessionId::new("s1")]
+    );
+    assert!(push(vec![run("first", "mine", JobState::Completed, NOW)]).is_empty());
+    let follow_up = JobSummary {
+        id: JobId::new("follow-up"),
+        ..child
+    };
+    assert_eq!(push(vec![follow_up]), [SessionId::new("s1")]);
 }

@@ -13,6 +13,7 @@ use super::{
     App, CommandId, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
 use crate::{
+    agent::AgentRuntime,
     app::{reasoning_from_wire, OfferedModels},
     permission::PermissionMode,
 };
@@ -107,6 +108,126 @@ fn next_pinned_model<'a>(
 /// What a change asked for mid-turn says when it has no wording of its own.
 const QUEUED_CHANGE: &str = "the change applies after the current turn";
 
+/// Requests finish in order, but an options report may reach the TUI on
+/// either side of the reply. Only the reply confirms a local pick for `/new`.
+#[derive(Default)]
+pub(super) struct OptionRequests {
+    pending: std::collections::VecDeque<(SessionChange, SwitchNotice)>,
+    /// Replies drained together can precede their ordered options reports.
+    confirmed: std::collections::VecDeque<ModelRef>,
+    /// Both signals arrived, but a later pick is still pending.
+    ready: Option<ModelRef>,
+}
+
+enum SwitchNotice {
+    AwaitingOptions,
+    Observed,
+    Superseded,
+    Silent,
+}
+
+impl OptionRequests {
+    pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &SessionChange> {
+        self.pending.iter().map(|(change, _)| change)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub(super) fn push_back(&mut self, change: SessionChange) {
+        let notice = if matches!(change, SessionChange::Model { .. }) {
+            // A fresh request needs only the last unreported destination
+            // from an earlier batch, not a history of session switches.
+            self.confirmed
+                .drain(..self.confirmed.len().saturating_sub(1));
+            SwitchNotice::AwaitingOptions
+        } else {
+            SwitchNotice::Silent
+        };
+        self.pending.push_back((change, notice));
+    }
+
+    /// An automatic login already named its model and stored credentials.
+    pub(super) fn named_by_login(&mut self) {
+        if let Some((SessionChange::Model { .. }, notice)) = self.pending.back_mut() {
+            *notice = SwitchNotice::Silent;
+        }
+    }
+
+    fn take_ready(&mut self) -> bool {
+        // Even a repeat of the same model may be a pick on newer config.
+        if self
+            .iter()
+            .any(|change| matches!(change, SessionChange::Model { .. }))
+        {
+            return false;
+        }
+        self.ready.take().is_some()
+    }
+
+    fn observed_switch(&mut self, previous: Option<&ModelRef>, current: &ModelRef) -> bool {
+        if previous.is_none_or(|model| model == current) {
+            return false;
+        }
+        self.ready = None;
+        if let Some(index) = self.confirmed.iter().position(|model| model == current) {
+            self.confirmed.drain(..=index);
+            if self.confirmed.is_empty() {
+                self.ready = Some(current.clone());
+            }
+            return self.take_ready();
+        }
+        self.confirmed.clear();
+        // In B → C → B the second transition to B belongs to a later
+        // request, even if C came from another client. A refusal, unlike
+        // another transition, leaves the observation for the next B.
+        let mut matching = self
+            .pending
+            .iter()
+            .enumerate()
+            .filter(|(_, (change, notice))| {
+                !matches!(notice, SwitchNotice::Superseded)
+                    && matches!(change, SessionChange::Model { model, .. } if model == current)
+            });
+        let first = match matching.next() {
+            None => return false,
+            Some((index, (_, SwitchNotice::Observed))) => {
+                matching.next().map_or(index, |(next, _)| next)
+            }
+            Some((index, _)) => index,
+        };
+        for (index, (change, notice)) in self.pending.iter_mut().enumerate() {
+            let SessionChange::Model { model, .. } = change else {
+                continue;
+            };
+            if index < first {
+                *notice = SwitchNotice::Superseded;
+            } else if matches!(
+                notice,
+                SwitchNotice::AwaitingOptions | SwitchNotice::Observed
+            ) {
+                *notice = if model == current {
+                    SwitchNotice::Observed
+                } else {
+                    SwitchNotice::AwaitingOptions
+                };
+            }
+        }
+        false
+    }
+
+    fn consume_switch(&mut self, target: &ModelRef) {
+        for (change, notice) in &mut self.pending {
+            if matches!(notice, SwitchNotice::Observed)
+                && matches!(change, SessionChange::Model { model, .. } if model == target)
+            {
+                *notice = SwitchNotice::AwaitingOptions;
+            }
+        }
+    }
+}
+
 impl App {
     pub(super) fn show_daemon_options(&mut self, options: SessionOptions) {
         // The session runs on another provider or auth than the one last
@@ -117,6 +238,10 @@ impl App {
         let runtime = &self.info.runtime;
         let model_changed = runtime.provider != options.model.current.provider
             || runtime.model != options.model.current.model;
+        let updated_proxy_login = !model_changed
+            && self.daemon_options.is_some()
+            && runtime.auth != options.model.auth
+            && self.is_proxy_profile(&runtime.provider);
         if runtime.provider != options.model.current.provider || runtime.auth != options.model.auth
         {
             self.info.services.auth_unavailable = None;
@@ -130,6 +255,11 @@ impl App {
             .model
             .clone_from(&options.model.current.model);
         self.info.runtime.auth.clone_from(&options.model.auth);
+        if updated_proxy_login {
+            self.insert_entry(&super::Entry::Notice(
+                "updated CLIProxyAPI sign-in for the current model".into(),
+            ));
+        }
         let reasoning = options
             .reasoning
             .as_ref()
@@ -143,29 +273,12 @@ impl App {
             self.info.runtime.reasoning_source
         };
         self.info.set_reasoning(reasoning, source);
-        // A switch this TUI asked for says where it landed, with the
-        // reasoning level the daemon gave the new model, whether its
-        // request is still pending or already finished.
-        let unshown = self.daemon_unshown_switch.take();
-        let switched = self.daemon_options.as_ref().is_some_and(|shown| {
-            shown.model.current != options.model.current
-                && (unshown.as_ref() == Some(&options.model.current)
-                    || self.daemon_option_requests.iter().any(|change| {
-                        matches!(change, SessionChange::Model { model, .. } if *model == options.model.current)
-                    }))
-        });
-        // Login's own status line, which also names the stored credentials,
-        // stays.
-        let said_by_login =
-            switched && self.daemon_login_selected.take().as_ref() == Some(&options.model.current);
-        if switched && !said_by_login {
-            let current = &options.model.current;
-            self.set_status(format!(
-                "model switched to {} with reasoning {reasoning}",
-                super::model_names::ModelNames::new(&options.model.available)
-                    .reference(&current.provider, &current.model)
-            ));
-        }
+        let announce = self.daemon_option_requests.observed_switch(
+            self.daemon_options
+                .as_ref()
+                .map(|shown| &shown.model.current),
+            &options.model.current,
+        );
         if let Ok(mode) = PermissionMode::try_from(options.permission_mode.current) {
             self.info.runtime.permission_mode = mode;
         }
@@ -184,6 +297,9 @@ impl App {
         )
         .map(|(metadata, _)| metadata);
         self.daemon_options = Some(options);
+        if announce {
+            self.announce_model_switch();
+        }
         self.command_refresh.options_shown();
         self.refresh_open_config_page();
         // First-run setup's model step opened on the model the session had:
@@ -194,30 +310,52 @@ impl App {
         }
     }
 
-    /// The oldest change this TUI asked the daemon for finished, applied or
-    /// refused. Login's note of the model it asked for goes with its
-    /// request: one the daemon refused must not quiet a later `/model` to
-    /// the same model.
-    ///
-    /// A switch's options usually show before its request finishes, but
-    /// not always: a reattach delivers them in its response, after the
-    /// request finished. A switch to a model not shown yet waits for the
-    /// next options report, which says where it landed; a refused one
-    /// leaves that report on another model and says nothing. Login's
-    /// switch has nothing to wait for: its status line names the model.
-    pub(super) fn finish_daemon_option_request(&mut self) {
-        let finished = self.daemon_option_requests.pop_front();
-        if let Some(SessionChange::Model { model, .. }) = finished {
-            let by_login = self
-                .daemon_login_selected
-                .take_if(|selected| *selected == model)
-                .is_some();
-            let shown = self
-                .daemon_options
-                .as_ref()
-                .is_some_and(|options| options.model.current == model);
-            if !by_login && !shown {
-                self.daemon_unshown_switch = Some(model);
+    fn announce_model_switch(&mut self) {
+        let Some(options) = &self.daemon_options else {
+            return;
+        };
+        let current = &options.model.current;
+        self.set_status(format!(
+            "model switched to {} with reasoning {}",
+            super::model_names::ModelNames::new(&options.model.available)
+                .reference(&current.provider, &current.model),
+            self.info.runtime.reasoning,
+        ));
+    }
+
+    pub(super) fn finish_daemon_option_request(&mut self, refused: bool) {
+        let Some((change, notice)) = self.daemon_option_requests.pending.pop_front() else {
+            return;
+        };
+        if refused && matches!(change, SessionChange::PersistentReasoning { .. }) {
+            self.stop_pending_prompts();
+        }
+        if let SessionChange::Model { model, .. } = change {
+            let requests = &mut self.daemon_option_requests;
+            if !refused && !matches!(notice, SwitchNotice::Superseded) {
+                requests.ready.take_if(|ready| *ready != model);
+                requests.consume_switch(&model);
+                let shown = self
+                    .daemon_options
+                    .as_ref()
+                    .is_some_and(|options| options.model.current == model);
+                match notice {
+                    SwitchNotice::AwaitingOptions => {
+                        if requests
+                            .confirmed
+                            .back()
+                            .map_or(!shown, |last| *last != model)
+                        {
+                            requests.confirmed.push_back(model);
+                        }
+                    }
+                    SwitchNotice::Observed if shown => requests.ready = Some(model),
+                    SwitchNotice::Silent => requests.ready = None,
+                    SwitchNotice::Superseded | SwitchNotice::Observed => {}
+                }
+            }
+            if requests.take_ready() {
+                self.announce_model_switch();
             }
         }
     }
@@ -416,18 +554,37 @@ impl App {
         Ok(())
     }
 
+    /// Only Rho's own loop gates Auto on the saved classifier. Keep restricted
+    /// offers intact: a full native list can be missing only Auto for this reason.
+    fn permission_choices(&mut self) -> Option<rho_protocol::PermissionModeOptions> {
+        let options = self.daemon_options.as_ref()?;
+        let mut modes = options.permission_mode.clone();
+        if AgentRuntime::of_model_provider(&options.model.current.provider) == AgentRuntime::Rho
+            && modes.current != rho_protocol::PermissionMode::Auto
+        {
+            let auto = rho_protocol::PermissionMode::Auto;
+            if !self.refresh_permission_classifier_models() {
+                modes.available.retain(|mode| *mode != auto);
+            } else if PermissionMode::ALL.iter().all(|mode| {
+                modes.available.contains(&(*mode).into()) || *mode == PermissionMode::Auto
+            }) && !modes.available.contains(&auto)
+            {
+                modes.available.push(auto);
+            }
+        }
+        Some(modes)
+    }
+
     pub(super) fn cycle_daemon_permission(&mut self) -> anyhow::Result<()> {
-        let Some(options) = &self.daemon_options else {
+        let Some(modes) = self.permission_choices() else {
             return Ok(());
         };
-        let mut available: Vec<_> = options
-            .permission_mode
-            .available
-            .iter()
-            .copied()
-            .filter_map(|mode| PermissionMode::try_from(mode).ok())
-            .collect();
-        available.sort_by_key(|mode| mode.restrictiveness_rank());
+        let available = PermissionMode::strictest_first(
+            modes
+                .available
+                .into_iter()
+                .filter_map(|mode| PermissionMode::try_from(mode).ok()),
+        );
         let current = self
             .daemon_option_requests
             .iter()
@@ -436,7 +593,7 @@ impl App {
                 SessionChange::PermissionMode { mode } => Some(*mode),
                 _ => None,
             })
-            .unwrap_or(options.permission_mode.current);
+            .unwrap_or(modes.current);
         if let Some(mode) = PermissionMode::try_from(current)
             .ok()
             .and_then(|current| next_choice(current, &available))
@@ -565,14 +722,14 @@ impl App {
         }
     }
 
-    pub(super) fn daemon_permission_picker(&self) -> Option<UiPicker> {
-        let options = self.daemon_options.as_ref()?;
+    pub(super) fn daemon_permission_picker(&mut self) -> Option<UiPicker> {
+        let modes = self.permission_choices()?;
         let mut picker = permission_mode_picker(self.info.runtime.permission_mode);
         picker
             .items
             .retain(|item| match ConfigRow::parse(&item.value) {
                 Some(ConfigRow::SetPermissionMode { mode }) => {
-                    options.permission_mode.available.contains(&mode.into())
+                    modes.available.contains(&mode.into())
                 }
                 _ => false,
             });

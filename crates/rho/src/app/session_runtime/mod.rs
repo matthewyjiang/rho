@@ -306,6 +306,14 @@ impl SessionRuntime {
         self.built.session.id()
     }
 
+    pub(crate) fn begin_delivery(&self) {
+        if self.agent.builtin_lead() {
+            if let Some(inbox) = self.peer_sessions() {
+                inbox.begin_lead_delivery();
+            }
+        }
+    }
+
     /// The id of the agent the session runs as now, which an `/agent:`
     /// rebind changes.
     pub(crate) fn agent_id(&self) -> &crate::agent::AgentId {
@@ -384,6 +392,10 @@ impl SessionRuntime {
             &identity.model,
             self.built.session.reasoning_level(),
         );
+    }
+
+    pub(super) fn has_model_prompt_file(&self) -> bool {
+        self.built.prompt.provenance.is_some()
     }
 
     /// Which model prompt file the session runs on, as a notice names it.

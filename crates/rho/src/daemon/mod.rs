@@ -55,6 +55,7 @@ pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{real_home, state_dir, DaemonPaths, SocketFound};
 #[cfg(unix)]
 pub(crate) use platform::login_account;
+pub(crate) use platform::uploads::Dir as UploadDir;
 pub(crate) use platform::Stream as RawStream;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]

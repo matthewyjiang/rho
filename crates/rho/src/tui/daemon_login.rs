@@ -97,12 +97,52 @@ enum PromptSource {
 }
 
 impl App {
+    pub(super) fn is_proxy_profile(&self, provider: &str) -> bool {
+        provider == rho_providers::provider::CliProxyApi::NAME
+            && self
+                .info
+                .services
+                .config_repository
+                .load()
+                .is_ok_and(|config| config.providers.proxy().is_some())
+    }
+
+    pub(super) async fn commit_proxy_login(
+        &mut self,
+        sign_in: super::custom_provider_login::ProxySignIn,
+        key: String,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.cancel_limits_command().await;
+        self.cancel_doctor_command().await;
+        let store = self.daemon_session().credential_store_status().await;
+        match store.and_then(|store| {
+            sign_in
+                .login
+                .commit(&self.info.services.config_repository, &key, &store)
+        }) {
+            Ok((target, _lock)) if key.is_empty() => {
+                self.finish_proxy_login(target, LoginModelLists::Unfetched, sign_in.base, terminal)
+                    .await
+            }
+            Ok((target, _lock)) => {
+                self.save_daemon_api_key(target, key, Some(sign_in), terminal)
+                    .await
+            }
+            Err(error) => {
+                self.proxy_login_error(error);
+                Ok(())
+            }
+        }
+    }
+
     /// Has the daemon check and save `key` for `target`, then finishes the
     /// login.
     pub(super) async fn save_daemon_api_key(
         &mut self,
         target: LoginTarget,
         key: String,
+        proxy: Option<super::custom_provider_login::ProxySignIn>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.set_status(format!("checking the {} key", target.provider));
@@ -116,14 +156,23 @@ impl App {
                         target.provider, unchecked.message
                     )));
                 }
-                self.finish_daemon_login(
-                    target,
-                    LoginModelLists::Fetched(saved.refreshed),
-                    terminal,
-                )
-                .await
+                let lists = LoginModelLists::Fetched(saved.refreshed);
+                if let Some(sign_in) = proxy {
+                    self.finish_proxy_login(target, lists, sign_in.base, terminal)
+                        .await
+                } else {
+                    self.finish_daemon_login(target, lists, terminal).await
+                }
             }
             Err(error) => {
+                if let Some(sign_in) = proxy {
+                    self.proxy_login_error(
+                        sign_in
+                            .login
+                            .key_failure(&self.info.services.config_repository, &error),
+                    );
+                    return Ok(());
+                }
                 self.insert_entry(&Entry::Error(format!(
                     "could not save the {} key: {error:#}",
                     target.provider
@@ -134,8 +183,8 @@ impl App {
         }
     }
 
-    /// Starts `target`'s interactive login in the daemon and shows its
-    /// prompt. Its end arrives as a view; see [`Self::show_daemon_login`].
+    /// Starts `target`'s interactive login in the daemon. Its prompt and
+    /// end arrive as views; see [`Self::show_daemon_login`].
     pub(super) async fn start_daemon_login(
         &mut self,
         target: LoginTarget,
@@ -153,10 +202,7 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::Provider(target),
             provider_label.to_owned(),
-            async |session: &mut DaemonSession| {
-                let (login, first) = session.start_login(&auth, flow).await?;
-                Ok((login, Some(first)))
-            },
+            async |session: &mut DaemonSession| session.start_login(&auth, flow).await,
             terminal,
         )
         .await
@@ -175,23 +221,19 @@ impl App {
         self.begin_daemon_login(
             LoginSubject::McpServer(identity.to_owned()),
             format!("MCP server {identity}"),
-            async |session: &mut DaemonSession| {
-                Ok((session.start_mcp_login(identity).await?, None))
-            },
+            async |session: &mut DaemonSession| session.start_mcp_login(identity).await,
             terminal,
         )
         .await
     }
 
-    /// Has `start` start a login the daemon runs for `target`, which its
-    /// prompt calls `label`, unless one already runs, and shows the first
-    /// step `start` waited for, else the login as preparing its prompt;
-    /// or why it did not start.
+    /// Start listening before the first prompt, so Esc can cancel the
+    /// login while the provider or MCP server prepares it.
     async fn begin_daemon_login(
         &mut self,
         target: LoginSubject,
         label: String,
-        start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<(LoginId, Option<LoginUpdate>)>,
+        start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<LoginId>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if self.refuse_second_daemon_login() {
@@ -200,7 +242,7 @@ impl App {
         self.set_status(format!("starting {label} login"));
         self.paint(terminal)?;
         match start(self.daemon_session_mut()).await {
-            Ok((id, first)) => {
+            Ok(id) => {
                 let heading = match &target {
                     LoginSubject::Provider(target) => target.label.clone(),
                     LoginSubject::McpServer(_) => label.clone(),
@@ -215,16 +257,11 @@ impl App {
                     cancelling: false,
                     shown: None,
                 });
-                match first {
-                    Some(first) => self.show_daemon_login(first, terminal).await,
-                    None => {
-                        self.show_daemon_login_composer(PendingLoginComposer {
-                            label: heading,
-                            stage: PendingLoginStage::Preparing,
-                        });
-                        Ok(())
-                    }
-                }
+                self.show_daemon_login_composer(PendingLoginComposer {
+                    label: heading,
+                    stage: PendingLoginStage::Preparing,
+                });
+                Ok(())
             }
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!(
@@ -298,7 +335,7 @@ impl App {
             .start_login(&target.auth, flow)
             .await
         {
-            Ok((id, first)) => {
+            Ok(id) => {
                 self.daemon_login = Some(DaemonLogin {
                     id,
                     target: LoginSubject::Provider(target),
@@ -306,7 +343,7 @@ impl App {
                     cancelling: false,
                     shown: None,
                 });
-                self.show_daemon_login(first, terminal).await
+                Ok(())
             }
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!("could not record login: {error:#}")));
@@ -411,13 +448,6 @@ impl App {
         if login.cancelling {
             return;
         }
-        // A provider's start holds the TUI until its prompt; an MCP
-        // server's prompt arrives later, when something else may hold the
-        // composer.
-        let arrived_later = match &login.target {
-            LoginSubject::McpServer(identity) => Some(identity.clone()),
-            LoginSubject::Provider(_) => None,
-        };
         let prompt = match prompt.user_code {
             Some(code) => {
                 LoginPrompt::device_code(prompt.url, code, prompt.url_with_code, prompt.instruction)
@@ -438,23 +468,23 @@ impl App {
         // An approval that took the composer meanwhile keeps it: the
         // transcript has the URL, the browser comes back the same, and the
         // command shows the prompt again, where Esc cancels it.
-        if let Some(identity) = arrived_later {
-            if !matches!(
-                self.input_ui.composer(),
-                ComposerMode::Input
-                    | ComposerMode::InteractivePending(PendingLoginComposer {
-                        stage: PendingLoginStage::Preparing,
-                        ..
-                    })
-            ) {
-                if let Some(login) = &mut self.daemon_login {
-                    login.shown = Some(composer);
-                }
-                self.set_status(format!(
-                    "waiting for {label} login · /mcp login {identity} shows it"
-                ));
-                return;
+        if !matches!(
+            self.input_ui.composer(),
+            ComposerMode::Input
+                | ComposerMode::InteractivePending(PendingLoginComposer {
+                    stage: PendingLoginStage::Preparing,
+                    ..
+                })
+        ) {
+            if let Some(login) = &mut self.daemon_login {
+                login.shown = Some(composer);
+                let command = match &login.target {
+                    LoginSubject::Provider(target) => format!("/login {}", target.auth),
+                    LoginSubject::McpServer(identity) => format!("/mcp login {identity}"),
+                };
+                self.set_status(format!("waiting for {label} login · {command} shows it"));
             }
+            return;
         }
         self.show_daemon_login_composer(composer);
     }
@@ -624,16 +654,34 @@ impl App {
         lists: LoginModelLists,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        self.refresh_login(&target, lists, terminal).await?;
+        self.resume_login(target, terminal).await
+    }
+
+    pub(super) async fn refresh_login(
+        &mut self,
+        target: &LoginTarget,
+        lists: LoginModelLists,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
         // The OS store caches reads, misses included.
         AppCredentialStore::reread_external_logins();
-        self.persist_default_login_auth(&target);
+        self.persist_default_login_auth(target);
         self.refresh_available_auths();
         let refreshed = match lists {
             LoginModelLists::Fetched(refreshed) => refreshed,
-            LoginModelLists::Unfetched => self.fetch_login_model_lists(&target, terminal).await?,
+            LoginModelLists::Unfetched => self.fetch_login_model_lists(target, terminal).await?,
         };
         self.show_model_list_refreshes(&refreshed);
         self.model_lists_refreshed();
+        Ok(())
+    }
+
+    pub(super) async fn resume_login(
+        &mut self,
+        target: LoginTarget,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
         if self.finish_decision_host_login(&target).await {
             return Ok(());
         }
@@ -644,7 +692,14 @@ impl App {
         if in_use {
             self.info.services.auth_unavailable = None;
         }
-        let switched_to = if in_use || self.setup_state().signed_in {
+        // Changing the API base invalidates the previous endpoint's auth id.
+        // Keep the model and history, but replace that id even on a signed-in session.
+        let changed_endpoint = !in_use
+            && self.info.runtime.provider == target.provider
+            && self.is_proxy_profile(&target.provider);
+        let switched_to = if changed_endpoint {
+            Some(Some(self.info.runtime.model.clone()))
+        } else if in_use || self.setup_state().signed_in {
             None
         } else {
             Some(catalog::default_model_for_provider(&target.provider))

@@ -210,6 +210,8 @@ fn auto_permission_mode_asks_for_a_classifier_model() {
         "permissions_command",
         "auto_permission_mode_startup",
         "permissions_auto_saved_classifier",
+        "permissions_auto_choices",
+        "auto_saved_during_setup",
     ] {
         assert_pass(scenario);
     }

@@ -98,6 +98,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("Budget", reads_as(unseen(), Budget::Unknown)),
         ("CardTone", reads_as(unseen(), CardTone::Unknown)),
         ("ChildRole", reads_as(unseen(), ChildRole::Unknown)),
+        (
+            "CliProxyApiKeyState",
+            reads_as(unseen(), CliProxyApiKeyState::Unknown),
+        ),
+        (
+            "CliProxyApiWire",
+            reads_as(unseen(), CliProxyApiWire::Unknown),
+        ),
         ("CodeWindow", reads_as(unseen(), CodeWindow::Unknown)),
         (
             "CommandAudience",
@@ -227,6 +235,17 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("JobKind", reads_as(unseen(), JobKind::Unknown)),
         ("JobState", reads_as(unseen(), JobState::Unknown)),
         ("JoinOutcome", reads_as(unseen_kind(), JoinOutcome::Unknown)),
+        ("LimitsFailure", reads_as(unseen(), LimitsFailure::Unknown)),
+        ("LimitsOrigin", reads_as(unseen(), LimitsOrigin::Unknown)),
+        (
+            "LimitsProxyKind",
+            reads_as(unseen(), LimitsProxyKind::Unknown),
+        ),
+        (
+            "LimitsProxyProvider",
+            reads_as(unseen(), LimitsProxyProvider::Unknown),
+        ),
+        ("LimitsScope", reads_as(unseen(), LimitsScope::Unknown)),
         (
             "LinkGrantFolders",
             reads_as(unseen_kind(), LinkGrantFolders::Unknown),
@@ -282,6 +301,15 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), ModelRefreshOutcome::Unknown),
         ),
         ("ModelRuntime", reads_as(unseen(), ModelRuntime::Unknown)),
+        (
+            "MonitorFailure",
+            reads_as(unseen_kind(), MonitorFailure::Unknown),
+        ),
+        ("MonitorState", reads_as(unseen(), MonitorState::Unknown)),
+        (
+            "MonitorValidateResponse",
+            reads_as(json!({"status":"new"}), MonitorValidateResponse::Unknown),
+        ),
         (
             "NotificationDelivery",
             reads_as(unseen(), NotificationDelivery::Unknown),
@@ -490,6 +518,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("ToolStatus", reads_as(unseen(), ToolStatus::Unknown)),
         (
+            "TranscriptBudget",
+            reads_as(unseen(), TranscriptBudget::Unknown),
+        ),
+        (
+            "TranscriptFailure",
+            reads_as(unseen_kind(), TranscriptFailure::Unknown),
+        ),
+        (
             "TreeRowContent",
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
@@ -518,6 +554,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "UpdateRestarting",
             reads_as(unseen_kind(), UpdateRestarting::Unknown),
         ),
+        ("UsageProvider", reads_as(unseen(), UsageProvider::Unknown)),
         ("ValueSource", reads_as(unseen(), ValueSource::Unknown)),
         (
             "VouchRefusal",

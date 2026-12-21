@@ -12,12 +12,10 @@ use std::time::Duration;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::auth::{self, ClaudeAuthError};
+use super::auth::{ClaudeAuthStatus, PROBE_TIMEOUT};
 use super::rate_limit::{self, RateLimitState};
 use super::{executable, usage_report::ReportedLimits};
-use crate::{
-    cli_runtime::run_bounded_probe, session_environment::Ambient, usage_limits::UsageFailure,
-};
+use crate::usage_limits::{probe, UsageFailure};
 
 /// Reuse a successful read briefly so reopening `/limits` in quick
 /// succession does not hit Anthropic's usage endpoint, which throttles. A
@@ -55,29 +53,23 @@ const USAGE_LOCAL_COMMAND: &str = "usage";
 
 #[derive(Debug, Error)]
 pub(crate) enum UsageProbeError {
-    #[error("claude code: could not run /usage: {0}")]
-    Run(String),
-    #[error("claude code: /usage did not run as a local command: {0}")]
-    NotLocal(String),
-    #[error("claude code: /usage output was not readable: {0}")]
-    Unparseable(String),
+    #[error("claude code: could not run /usage")]
+    Run,
+    #[error("claude code: /usage did not run as a local command")]
+    NotLocal,
+    #[error("claude code: /usage output was not readable")]
+    Unparseable,
     #[error("claude code: Claude could not fetch usage rows")]
     NoReport,
-    #[error("claude code: auth preflight failed: {0}")]
-    Auth(#[from] ClaudeAuthError),
+    #[error("claude code: auth preflight failed")]
+    Auth,
 }
 
 impl UsageProbeError {
     /// The report says only that the usage fetch failed, not why, so every
     /// error is a plain failure.
     pub(crate) fn failure(&self) -> UsageFailure {
-        match self {
-            Self::Run(_)
-            | Self::NotLocal(_)
-            | Self::Unparseable(_)
-            | Self::NoReport
-            | Self::Auth(_) => UsageFailure::Other,
-        }
+        UsageFailure::Other
     }
 }
 
@@ -89,32 +81,36 @@ pub(crate) enum UsageProbeOutcome {
     Unavailable,
 }
 
+pub(crate) fn installed() -> Option<crate::cli_runtime::CliExecutable> {
+    probe::installed(executable::ADAPTER_PROGRAM)
+}
+
 /// Auth preflight, then one print-mode `/usage` read.
-pub(crate) async fn fetch_usage() -> Result<UsageProbeOutcome, UsageProbeError> {
-    let adapter = match executable::resolve(&Ambient::ThisProcess) {
-        Ok(adapter) => adapter,
-        Err(ClaudeAuthError::BinaryMissing { .. }) => return Ok(UsageProbeOutcome::Unavailable),
-        Err(error) => return Err(error.into()),
-    };
-    if !auth::query_executable(&adapter).await?.logged_in {
+pub(crate) async fn fetch_usage(
+    adapter: &crate::cli_runtime::CliExecutable,
+) -> Result<UsageProbeOutcome, UsageProbeError> {
+    let auth = probe::run(adapter, &[executable::CLI, "auth", "status"], PROBE_TIMEOUT)
+        .await
+        .ok_or(UsageProbeError::Auth)?;
+    // Signed out can exit nonzero with valid JSON, as in auth::query.
+    let status: ClaudeAuthStatus =
+        serde_json::from_slice(&auth.stdout).map_err(|_| UsageProbeError::Auth)?;
+    if !status.logged_in {
         return Ok(UsageProbeOutcome::Unavailable);
     }
-    let output = run_bounded_probe(&adapter, PRINT_ARGS, PRINT_BUDGET)
+    let output = probe::run(adapter, PRINT_ARGS, PRINT_BUDGET)
         .await
-        .map_err(|error| UsageProbeError::Run(error.to_string()))?;
-    if !output.status.success() {
-        return Err(UsageProbeError::Run(format!(
-            "exited with {}: {}",
-            output.status,
-            output.stderr_lossy_trimmed()
-        )));
-    }
+        .filter(|output| output.status.success())
+        .ok_or(UsageProbeError::Run)?;
     let mut state = parse_print_output(&output.stdout)?;
     // Capture stamps parse time per window. Restamp the read instant so
     // `/limits` age is one moment, and so this read sorts ahead of
     // observations from before it.
     state.stamp_probe_snapshot();
-    Ok(UsageProbeOutcome::Ready(persist_probe_state(state)))
+    let state = tokio::task::spawn_blocking(move || persist_probe_state(state))
+        .await
+        .map_err(|_| UsageProbeError::Run)?;
+    Ok(UsageProbeOutcome::Ready(state))
 }
 
 /// One stream-json line. Only the two that carry the read matter.
@@ -130,8 +126,6 @@ enum PrintLine {
         is_error: bool,
         #[serde(default)]
         local_command: Option<String>,
-        #[serde(default)]
-        result: String,
     },
     #[serde(other)]
     Other,
@@ -153,9 +147,7 @@ fn parse_print_output(stdout: &[u8]) -> Result<RateLimitState, UsageProbeError> 
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        match serde_json::from_slice(line)
-            .map_err(|error| UsageProbeError::Unparseable(error.to_string()))?
-        {
+        match serde_json::from_slice(line).map_err(|_| UsageProbeError::Unparseable)? {
             PrintLine::Assistant { usage_report } => {
                 if let Some(rate_limits) = usage_report.and_then(|report| report.rate_limits) {
                     limits = Some(rate_limits);
@@ -164,19 +156,18 @@ fn parse_print_output(stdout: &[u8]) -> Result<RateLimitState, UsageProbeError> 
             PrintLine::Result {
                 is_error,
                 local_command,
-                result,
-            } => finished = Some((is_error, local_command, result)),
+            } => finished = Some((is_error, local_command)),
             PrintLine::Other => {}
         }
     }
-    let Some((is_error, local_command, result)) = finished else {
-        return Err(UsageProbeError::Unparseable("no result line".into()));
+    let Some((is_error, local_command)) = finished else {
+        return Err(UsageProbeError::Unparseable);
     };
     if local_command.as_deref() != Some(USAGE_LOCAL_COMMAND) {
-        return Err(UsageProbeError::NotLocal(result));
+        return Err(UsageProbeError::NotLocal);
     }
     if is_error {
-        return Err(UsageProbeError::Run(result));
+        return Err(UsageProbeError::Run);
     }
     let mut state = RateLimitState::default();
     let windows = limits
@@ -190,20 +181,13 @@ fn parse_print_output(stdout: &[u8]) -> Result<RateLimitState, UsageProbeError> 
 
 /// Merge into the disk cache; a cache failure still returns the read.
 fn persist_probe_state(state: RateLimitState) -> RateLimitState {
-    let path = match rate_limit::default_state_path() {
-        Ok(path) => path,
-        Err(error) => {
-            tracing::debug!(
-                error = %error,
-                "claude rate-limit cache path unavailable; returning unpersisted probe"
-            );
-            return state;
-        }
+    let Ok(path) = rate_limit::default_state_path() else {
+        return state;
     };
     match rate_limit::store_probe_snapshot(&path, state.clone()) {
         Ok(merged) => merged,
-        Err(error) => {
-            tracing::warn!(error = %error, "failed to persist claude rate-limit cache");
+        Err(_) => {
+            tracing::warn!("failed to persist claude rate-limit cache");
             state
         }
     }

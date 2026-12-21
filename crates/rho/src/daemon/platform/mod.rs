@@ -74,6 +74,7 @@ mod windows;
 #[cfg(windows)]
 use windows as imp;
 
+pub(crate) use imp::uploads;
 pub(crate) use imp::{
     account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
     login_session, prepare_private_dir, release_freed_memory, session_of_new_daemon,

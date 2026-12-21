@@ -82,7 +82,18 @@ pub(super) fn editor_frame(prompt: &str, viewport: EditorViewport, width: usize)
 impl App {
     /// Called only by the session/setup paint paths, after resolving the real
     /// field width. Other frame consumers must not retain the proposed window.
-    pub(super) fn retain_composer_window(&mut self, frame: &ComposerFrame) {
+    pub(super) fn retain_composer_window(
+        &mut self,
+        frame: &mut ComposerFrame,
+        visible: std::ops::Range<usize>,
+    ) {
+        if let ComposerMode::ProxyMonitor(wizard) = self.input_ui.composer_mut() {
+            wizard.retain_frame(frame, visible);
+            return;
+        }
+        if visible.is_empty() {
+            return;
+        }
         let Some(window) = frame.editor_window else {
             return;
         };
@@ -92,6 +103,7 @@ impl App {
             ComposerMode::TextInput(input) => input.editor.retain_window(window),
             ComposerMode::TranscriptSearch(search) => search.editor.retain_window(window),
             ComposerMode::Input
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::Picker(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_)
@@ -115,6 +127,7 @@ impl App {
             | ComposerMode::InlineChoice(_)
             | ComposerMode::TranscriptSearch(_) => Theme::input_prompt(),
             ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::InteractivePending(_) => Theme::dim(),
         };
@@ -239,6 +252,7 @@ impl App {
                 }
             }
             ComposerMode::SecretInput(secret) => secret_input_frame(secret, width),
+            ComposerMode::ProxyMonitor(wizard) => wizard.frame(width),
             ComposerMode::SecretAsk(ask) => secret_ask_frame(ask, width),
             ComposerMode::TextInput(input) => text_input_frame(input, width),
             ComposerMode::TranscriptSearch(search) => transcript_search_frame(search, width),

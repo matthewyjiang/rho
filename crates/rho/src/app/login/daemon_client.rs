@@ -50,6 +50,9 @@ use crate::{
     login_prompt_print::eprint_login_prompt,
 };
 
+mod proxy;
+pub(super) use proxy::configure_proxy;
+
 /// Signs `target` in through the daemon, with a device-code login when
 /// `device_auth` asks for one.
 pub(super) async fn run(target: Target, device_auth: bool) -> anyhow::Result<()> {

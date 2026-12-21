@@ -32,8 +32,7 @@ use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{
-    engine::Engine, lead_folder, self_questions::OwnQuestions, worktree::Prune, LoadedSession,
-    Sessions,
+    engine::Engine, self_questions::OwnQuestions, worktree::Prune, LoadedSession, Sessions,
 };
 use crate::app::{
     background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
@@ -94,7 +93,7 @@ impl Sessions {
     /// Marks each loaded session idle, or unloads or discards it once it was
     /// idle for `grace`. Once one leaves, the memory its transcript took goes
     /// back to the system.
-    async fn sweep(&self, grace: Duration) {
+    pub(super) async fn sweep(&self, grace: Duration) {
         let sessions: Vec<_> = self
             .loaded()
             .iter()
@@ -128,40 +127,64 @@ impl Sessions {
         // session's file until it is torn down.
         let _unloading = self.unloading.read().await;
         let _reopening = self.reopening.lock(id).await;
-        let idle_since = {
-            let mut turn = session.turn();
-            let busy = matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                || turn.hold.is_some()
-                || session.feed.followed()
-                || session.runtime_keeps_loaded()
-                || session.waits_on_word();
-            let now = Instant::now();
-            let idle_since = match turn.residency {
-                Residency::Unloaded => return false,
-                Residency::InUse | Residency::IdleSince(_) if busy => {
-                    turn.residency = Residency::InUse;
+        let mut staged = None;
+        let (idle_since, runtime) = loop {
+            {
+                let mut turn = session.turn();
+                let busy = matches!(self.jobs.session_job(id), SessionJob::Busy(_))
+                    || turn.hold.is_some()
+                    || session.feed.followed()
+                    || session.runtime_keeps_loaded()
+                    || session.waits_on_word();
+                let now = Instant::now();
+                let idle_since = match turn.residency {
+                    Residency::Unloaded => return false,
+                    Residency::InUse | Residency::IdleSince(_) if busy => {
+                        turn.residency = Residency::InUse;
+                        return false;
+                    }
+                    Residency::InUse => {
+                        turn.residency = Residency::IdleSince(now);
+                        return false;
+                    }
+                    Residency::IdleSince(since) if now.duration_since(since) < grace => {
+                        return false;
+                    }
+                    Residency::IdleSince(since) => since,
+                };
+                let Ok(mut slot) = session.engine.try_lock() else {
                     return false;
+                };
+                if staged.is_some() || slot.as_ref().is_none_or(Engine::is_saved) {
+                    if !self.evict(&mut [(id, session, &mut *turn)]) {
+                        return false;
+                    }
+                    break (idle_since, slot.take());
                 }
-                Residency::InUse => {
-                    turn.residency = Residency::IdleSince(now);
-                    return false;
-                }
-                Residency::IdleSince(since) if now.duration_since(since) < grace => {
-                    return false;
-                }
-                Residency::IdleSince(since) => since,
-            };
-            // A session the stop did not drain is torn down before the
-            // stop's wait on `unloading`.
-            if !self.evict(&mut [(id, session, &mut *turn)]) {
-                return false;
             }
-            idle_since
+            // Recheck idleness and the actual engine after staging. A prompt,
+            // attach or stop may have won while the turn lock was free.
+            let Ok(retirement) = self.stage_discard(session).await else {
+                tracing::warn!("keeping idle session whose uploads could not be retired");
+                return false;
+            };
+            staged = Some(retirement);
         };
-        // Free: no turn runs, and none starts on an unloaded session.
-        let runtime = session.engine.lock().await.take();
         // Evicted, so no turn can save it now. `None`: the stop took it.
         let saved = runtime.as_ref().is_none_or(Engine::is_saved);
+        if let Some(retirement) = staged.flatten().filter(|_| !saved) {
+            self.record_discards(id, vec![retirement], std::iter::empty());
+        }
+        self.drain_uploads(session).await;
+        if !saved {
+            match self.retire_discarded(id).await {
+                Ok(true) => {
+                    self.complete_discards(id);
+                }
+                Ok(false) => (),
+                Err(_) => tracing::warn!("could not retire discarded session uploads"),
+            }
+        }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }
@@ -178,24 +201,14 @@ impl Sessions {
             );
         } else {
             // Nothing on disk could reopen a session that saved nothing, so
-            // its job goes with it, its worktree when cleanup may remove it,
-            // and a lead's folder while empty: nothing would remember them
-            // after.
+            // its job goes with it, and its worktree when cleanup may
+            // remove it: nothing would remember it after.
             let record = self.jobs.get(&session.job);
             self.jobs.remove(&session.job);
             self.pull_requests.forget(id);
             self.background_history.forget(id);
             let kept = match record {
-                Some(record) => {
-                    // A folder another job works in, as a saved lead
-                    // unloaded since does, is still remembered.
-                    let shared =
-                        (self.jobs.list().iter()).any(|other| other.workspace == record.workspace);
-                    if !shared {
-                        lead_folder::remove_if_empty(id, &self.rho_home, &record.workspace).await;
-                    }
-                    self.prune_worktree(&record, Prune::Now).await
-                }
+                Some(record) => self.prune_worktree(&record, Prune::Now).await,
                 None => None,
             };
             // No record names it now, so nothing flags it stale later;
@@ -226,9 +239,9 @@ impl Sessions {
     /// own a restart would cut short, which keeps an upgrade waiting
     /// (#1713): background work their prompts started, unless a client held
     /// its results (`rho/session/background/hold`), a queued settings
-    /// change, or, for one a client follows, nothing saved yet, so a
-    /// restarted daemon could not reopen it for that client. Turns under way
-    /// are the job registry's to count.
+    /// change, an open upload, or a followed session with nothing saved yet
+    /// that a restarted daemon could not reopen. Turns under way are the job
+    /// registry's to count.
     pub(in crate::app::daemon_host) fn upgrade_blockers(&self) -> usize {
         // Collected first: the turn lock comes before `loaded`, never after.
         let loaded: Vec<_> = self
@@ -240,7 +253,7 @@ impl Sessions {
             .iter()
             .filter(|(id, session)| {
                 !matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                    && session.keeps_upgrade_waiting()
+                    && (session.keeps_upgrade_waiting() || self.has_active_upload(session))
             })
             .count()
     }

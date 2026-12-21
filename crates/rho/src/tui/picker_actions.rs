@@ -261,6 +261,9 @@ impl App {
             SignInTarget::Provider(provider) => provider,
             target => return self.start_sign_in(target, terminal).await,
         };
+        if value == rho_providers::provider::CliProxyApi::NAME {
+            return self.start_login_for_provider(&value, terminal).await;
+        }
         let Some(group) = catalog::login_group(&value) else {
             self.insert_entry(&Entry::Error(format!(
                 "unsupported login provider group '{value}'"

@@ -17,10 +17,11 @@
 //! session records the session that started it, with that session's
 //! workspace, followed up to the first session that is no subagent's. Its
 //! choice is read before the session opens, for the runtime and model it
-//! opens on, and again just before it applies: from its feed while it is
+//! opens on, before adding a worktree for an external runtime to check
+//! the inherited mode, and again just before it applies: from its feed while it is
 //! loaded, as it is while its turn runs, else from its file, or its folder
 //! for a session an agent runs. A runtime the choice decided that changed
-//! between the two reads fails the `new` rather than run the session on one
+//! between reads fails the `new` rather than run the session on one
 //! nobody chose now. A choice that cannot be read or taken, or a recorded
 //! owner whose file cannot be read, fails the `new` rather than open the
 //! session on the config's, which may be looser.
@@ -46,6 +47,7 @@ use super::{
     engine::Engine,
     grant, mode_cap,
     open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder, Workspace},
+    open_failed::{open_failed, ModeUnsupported},
     options, reopen,
     reopen::FirstTurn,
     started_agent::{OwnModel, StartRequest},
@@ -57,6 +59,7 @@ use crate::{
         daemon_host::{runtimes, wire::session_to_wire},
         mesh::addressed::Addressed,
     },
+    permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
 };
 
@@ -90,6 +93,60 @@ fn runtime_agent(
     }
 }
 
+/// Bind only the embedded session agent. Even an untrusted catalog lookup
+/// reads plugin manifests from a checkout the session won't run in.
+fn worktree_agent(
+    id: &str,
+    config: &crate::config::Config,
+    with: &OpenWith,
+) -> anyhow::Result<crate::app::agent_binding::ExternalAgent> {
+    use crate::app::agent_binding::{
+        root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools,
+    };
+
+    let source = crate::agent::builtin_source(id).context("missing built-in session agent")?;
+    let path = std::path::PathBuf::from(format!("<builtin:{id}>"));
+    let definition = crate::agent::parse_definition(&path, id, source)?;
+    let invocation = AgentInvocation {
+        role: AgentRole::DaemonRoot,
+        available_tools: root_host_tools(config, LaunchTools::All),
+    };
+    AgentBinder::bind_with_credentials(
+        definition.into(),
+        invocation,
+        config,
+        /*model_override*/ None,
+        with.environment.credentials().as_ref(),
+    )?
+    .into_external()
+    .map_err(|_| anyhow::anyhow!("session agent '{id}' runs on rho's own loop"))
+}
+
+pub(super) const UNREADABLE_CHOICE: &str =
+    "this rho could not read the saved choice, as when a newer rho saved it";
+
+pub(super) fn choice_refused(choosing: &SessionId, part: &str, message: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!("could not open the session {part} chosen for the sessions {choosing} starts: {message}"),
+    )
+}
+
+/// An explicit opening mode replaces the starter's mode, not its saved choice.
+pub(super) fn apply_started_mode(
+    choosing: &SessionId,
+    mode: Option<PermissionMode>,
+    asked: Option<PermissionMode>,
+    apply: impl FnOnce(PermissionMode) -> anyhow::Result<()>,
+) -> Result<(), RpcError> {
+    if let (Some(mode), None) = (mode, asked) {
+        apply(mode).map_err(|error| {
+            choice_refused(choosing, "in the permission mode", &format!("{error:#}"))
+        })?;
+    }
+    Ok(())
+}
+
 /// What decides a new session's runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RuntimeFrom {
@@ -99,6 +156,25 @@ enum RuntimeFrom {
     /// The choice of its choosing session: another runtime, or `None` for
     /// rho's loop.
     Choice(Option<wire::AgentRuntime>),
+}
+
+impl RuntimeFrom {
+    /// A changed choice only invalidates a runtime picked by that choice.
+    fn check_choice(
+        self,
+        choosing: &SessionId,
+        now: Option<wire::AgentRuntime>,
+    ) -> Result<(), RpcError> {
+        match self {
+            Self::Choice(decided) if now != decided => Err(RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!(
+                    "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
+                ),
+            )),
+            Self::Request | Self::Choice(_) => Ok(()),
+        }
+    }
 }
 
 /// The session whose choice applies to the sessions a parent starts, as
@@ -171,6 +247,48 @@ pub(in crate::app::daemon_host) enum RemoteStarter {
 }
 
 impl Sessions {
+    /// Check the mode before adding a worktree. The actual open still binds
+    /// in the checkout and reads the starter's choice again before setup.
+    async fn check_worktree_modes(
+        &self,
+        runtime: crate::agent::AgentRuntime,
+        global: &crate::config::Config,
+        with: &OpenWith,
+        started: bool,
+        opens_in: Option<PermissionMode>,
+        choice: Option<(&Choosing, RuntimeFrom)>,
+    ) -> Result<(), RpcError> {
+        let Some(id) = runtime.session_agent() else {
+            return Ok(());
+        };
+        let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
+        let agent = worktree_agent(id, global, with)
+            .map_err(open_failed)?
+            .attended_as(attendance);
+        let inherited = match choice {
+            Some((choosing, from)) => {
+                let now = self.chosen_by(choosing).await?;
+                from.check_choice(&choosing.id, now.runtime)?;
+                Some((&choosing.id, now.permission_mode))
+            }
+            None => None,
+        };
+        let mode = opens_in.unwrap_or(agent.permission_mode());
+        agent
+            .admits(mode)
+            .map_err(|error| open_failed(ModeUnsupported::of(&agent, mode, &error).into()))?;
+        if let Some((choosing, mode)) = inherited {
+            let mode = mode
+                .map(PermissionMode::try_from)
+                .transpose()
+                .map_err(|_| {
+                    choice_refused(choosing, "in the permission mode", UNREADABLE_CHOICE)
+                })?;
+            apply_started_mode(choosing, mode, opens_in, |mode| agent.admits(mode))?;
+        }
+        Ok(())
+    }
+
     /// Opens a new session in `cwd`, or in a worktree added for it, as
     /// `agent` on `runtime`, with the client's `setup`, and registers the
     /// job of its turns, for a client of this daemon.
@@ -317,6 +435,15 @@ impl Sessions {
         let (workspace, worktree) = match worktree {
             false => (workspace, None),
             true => {
+                self.check_worktree_modes(
+                    engine,
+                    &global,
+                    &with,
+                    starter.is_some(),
+                    opens_in,
+                    choosing.as_ref().map(|choosing| (choosing, runtime_from)),
+                )
+                .await?;
                 let start = crate::worktree::Start::of(&global);
                 let (workspace, added) =
                     worktree::add_for_session(&self.worktrees, &workspace, start).await?;
@@ -394,17 +521,12 @@ impl Sessions {
                 .map(|()| Some((choosing, now))),
             (_, started) => started,
         };
-        let started = match (runtime_from, started) {
-            (RuntimeFrom::Choice(decided), Ok(Some((choosing, now)))) if now.runtime != decided => {
-                Err(RpcError::new(
-                    ErrorCode::SessionOpenFailed,
-                    format!(
-                        "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
-                    ),
-                ))
+        let started = started.and_then(|started| {
+            if let Some((choosing, now)) = &started {
+                runtime_from.check_choice(choosing, now.runtime)?;
             }
-            (_, started) => started,
-        };
+            Ok(started)
+        });
         let set_up = match (started, &mut opened.engine) {
             (Err(error), _) => Err(error),
             (Ok(started), Engine::Rho(runtime)) => {

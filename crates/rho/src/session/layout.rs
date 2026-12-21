@@ -101,9 +101,7 @@ impl SessionUnit {
     }
 
     pub(super) fn id(&self) -> Option<String> {
-        self.unit_name()?
-            .rsplit_once('_')
-            .map(|(_, id)| id.to_string())
+        unit_id(self.unit_name()?).map(str::to_owned)
     }
 
     pub(super) fn created_at_from_name(&self) -> Option<u64> {
@@ -137,6 +135,11 @@ impl SessionUnit {
 /// Resolves a workspace entry or transcript path to the session JSONL file.
 pub(super) fn resolve_transcript_path(path: &Path) -> Option<PathBuf> {
     SessionUnit::from_path(path).map(|unit| unit.transcript_path())
+}
+
+/// A folder name or the stem of a legacy transcript, without probing disk.
+pub(super) fn unit_id(name: &str) -> Option<&str> {
+    name.rsplit_once('_').map(|(_, id)| id)
 }
 
 pub(super) fn session_id_from_path(path: &Path) -> Option<String> {

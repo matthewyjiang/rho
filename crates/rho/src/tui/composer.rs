@@ -82,6 +82,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
@@ -119,6 +120,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
@@ -140,6 +142,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
@@ -500,6 +503,7 @@ impl App {
         match self.input_ui.composer_mut() {
             ComposerMode::Input => self.insert_pasted_input_text(text),
             ComposerMode::SecretInput(secret) => secret.editor.insert_text(text),
+            ComposerMode::ProxyMonitor(wizard) => wizard.paste(text),
             ComposerMode::SecretAsk(ask) => ask.insert_text(text),
             ComposerMode::TextInput(input) => input.editor.insert_text(text),
             ComposerMode::TranscriptSearch(search) => search.insert_text(text),
@@ -527,6 +531,10 @@ impl App {
             }
             ComposerMode::SecretAsk(ask) => {
                 ask.insert_text(&text);
+                return;
+            }
+            ComposerMode::ProxyMonitor(wizard) => {
+                wizard.paste(&text);
                 return;
             }
             _ => {}

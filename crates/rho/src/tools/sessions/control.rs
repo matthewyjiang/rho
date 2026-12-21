@@ -49,6 +49,7 @@ use crate::{
 /// A call of a core action: the action and its arguments, `action` removed.
 pub(super) struct Call {
     action: Action,
+    pub(super) handoff: Option<String>,
     arguments: Map<String, Value>,
 }
 
@@ -62,7 +63,11 @@ impl Call {
         };
         let mut arguments = arguments.as_object()?.clone();
         arguments.remove("action");
-        Some(Self { action, arguments })
+        Some(Self {
+            action,
+            arguments,
+            handoff: None,
+        })
     }
 
     /// What the call shows before it runs, from its arguments alone.
@@ -133,12 +138,30 @@ pub(super) async fn prepare<'a>(
         )
     };
     let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
-    let Call { action, arguments } = call;
+    let Call {
+        action,
+        arguments,
+        handoff,
+    } = call;
     let core = session_control::shared();
     let checked = core
         .check(&caller, action, arguments)
         .await
         .map_err(tool_error)?;
+    if handoff.is_some()
+        && (checked.remote()
+            || !checked
+                .acted_on()
+                .and_then(|target| target.session.as_ref())
+                .is_some_and(|target| {
+                    caller
+                        .told
+                        .as_ref()
+                        .is_some_and(|inbox| inbox.can_hand_back(target.as_str()))
+                }))
+    {
+        return Err(ToolError::new(ToolErrorKind::InvalidArguments, "quiet_handoff needs the sole blocked session that woke this lead; use prompt for ordinary follow-up"));
+    }
     // Another machine's daemon tells this one of no turn yet.
     let told = told && !checked.remote();
     let source = CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME);
@@ -186,6 +209,9 @@ pub(super) async fn prepare<'a>(
                     .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
                 if told {
                     text.push_str("\nrho tells you when this turn ends or asks a question.");
+                }
+                if let (Some(inbox), Some(call)) = (&caller.told, handoff) {
+                    inbox.resumed(call);
                 }
                 Ok(ToolOutput::text(text))
             })

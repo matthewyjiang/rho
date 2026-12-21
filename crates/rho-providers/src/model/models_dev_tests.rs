@@ -9,6 +9,31 @@ use crate::model::{
 use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
+// Covers: history must not initialize or migrate caches to estimate prices.
+// Owner: read-only models.dev lookup.
+#[test]
+fn history_prices_leave_missing_and_incompatible_caches_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    with_models_dev_cache_dir_for_tests(dir.path().to_owned(), || {
+        let path = models_dev_sqlite_path();
+        assert!(CachedPrices::open().is_none());
+        assert!(!path.exists());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE unrelated(id)")
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(CachedPrices::open().is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch("CREATE TABLE model_metadata(id); BEGIN EXCLUSIVE")
+            .unwrap();
+        assert!(CachedPrices::open().is_none());
+    });
+}
+
 fn catalog(api: &Value) -> super::document::ModelsDevCatalog {
     super::document::ModelsDevCatalog::from_json_value(api)
 }
@@ -1214,7 +1239,7 @@ fn batch_metadata_writes_returns_zero_on_commit_failure() {
         };
 
         let written =
-            write_cached_upstream_model_metadata_batch([("provider-x", "model-1", &meta)]);
+            write_cached_upstream_model_metadata_batch([("provider-x", "model-1", &meta)], None);
         assert_eq!(written, 0, "must report 0 written rows when commit fails");
 
         assert!(
@@ -1410,6 +1435,14 @@ fn hydrate_borrowed_openrouter_slug_uses_catalog_document() {
             );
             assert_eq!(metadata.supported_reasoning_levels, expected_levels);
         }
+        let profile = crate::provider::CliProxyApi {
+            base_url: &"https://proxy.example/v1".parse().unwrap(),
+            api: crate::provider::OpenAiCompatibleApi::Responses,
+        };
+        let _scope = crate::provider::CustomProviderThreadScope::enter(
+            profile.intern_with(std::iter::empty()).unwrap(),
+        );
+        assert!(cached_model_metadata("cliproxyapi", "anthropic/claude-test").is_none());
         let openrouter = cached_upstream_model_metadata("openrouter", "anthropic/claude-test")
             .expect("built-in openrouter extract still remaps to the owner section");
         assert_eq!(openrouter.display_name.as_deref(), Some("Direct Claude"));
@@ -2189,4 +2222,122 @@ fn pre_toggle_cache_rows_rehydrate_with_control_provenance() {
         );
         assert!(!model_metadata_needs_refresh("opencode-go", "qwen3.7-max"));
     });
+}
+
+// Covers: a reseller or stale lab match must not supply a proxy model's price or name.
+// Owner: models.dev snapshot resolution
+#[test]
+fn cliproxyapi_requires_an_exact_pair_or_unique_canonical_model() {
+    use crate::model::display_name::model_display_name;
+    let _lock = crate::provider::custom_provider_registry_test_lock();
+    crate::provider::reset_custom_openai_compatible_providers_for_tests();
+    let profile = crate::provider::CliProxyApi {
+        base_url: &"https://proxy.example/v1".parse().unwrap(),
+        api: crate::provider::OpenAiCompatibleApi::Responses,
+    };
+    let api = json!({
+        "openai": {"models": {"gpt-test": {"name":"Direct", "reasoning":false, "cost":{"input":1.5}}}},
+        "google": {"models": {"gemini-2.5-pro": {
+            "name":"Gemini", "reasoning":true, "reasoning_options":[{"type":"budget_tokens"}],
+            "limit":{"context":1000000}, "modalities":{"input":["text","image"]}, "cost":{"input":1.25}
+        }}},
+        "market": {"models": {
+            "gpt-test": {"name":"Resold", "reasoning":false, "cost":{"input":9}},
+            "solo": {"reasoning":false},
+            "openai/gpt-test": {"name":"Nested", "reasoning":false}
+        }}
+    });
+    let mut canonical = json!({
+        "openai/gpt-test": {"name":"Lab"},
+        "google/gemini-2.5-pro": {"name":"Canonical"},
+        "alibaba/qwen-test": {"name":"Qwen", "limit":{"context":262144}}
+    });
+    let cache = tempfile::tempdir().unwrap();
+    with_models_dev_cache_dir(cache.path().to_path_buf(), || {
+        let provider = "cliproxyapi";
+        let _scope = crate::provider::CustomProviderThreadScope::enter(
+            profile.intern_with(std::iter::empty()).unwrap(),
+        );
+        assert_eq!(model_display_name(provider, "gpt-test"), None);
+        hydrate_catalog_with_canonical(&api, &canonical);
+        for id in [
+            "gpt-test",
+            "openai/gpt-test",
+            "work/gpt-test",
+            "work/openai/gpt-test",
+        ] {
+            let row = current_model_metadata(provider, id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(
+                row.cost_default.unwrap().input_micros_per_m,
+                Some(1_500_000)
+            );
+            assert_eq!(model_display_name(provider, id).as_deref(), Some("Direct"));
+        }
+        for id in ["gemini-2.5-pro", "google/gemini-2.5-pro"] {
+            let row = current_model_metadata(provider, id).unwrap();
+            assert_eq!(row.display_name.as_deref(), Some("Gemini"));
+            assert_eq!(row.effective_context_window, Some(1_000_000));
+            assert_eq!(row.image_input, ImageInput::Supported);
+            assert_eq!(
+                row.cost_default.unwrap().input_micros_per_m,
+                Some(1_250_000)
+            );
+            assert_eq!(row.reasoning_capabilities(), ReasoningCapabilities::Unknown);
+        }
+        for id in ["qwen-test", "home/alibaba/qwen-test"] {
+            let row = current_model_metadata(provider, id).unwrap();
+            assert_eq!(
+                (row.effective_context_window, row.cost_default),
+                (Some(262_144), None)
+            );
+        }
+        for (id, name) in [
+            ("market/gpt-test", "Resold"),
+            ("market/openai/gpt-test", "Nested"),
+        ] {
+            assert_eq!(model_display_name(provider, id).as_deref(), Some(name));
+        }
+        // Discovery ranks aliases by exact hits, not by inferred metadata.
+        assert!(has_catalog_row(provider, "openai/gpt-test"));
+        assert!(!has_catalog_row(provider, "work/gpt-test"));
+        for id in [
+            "solo",
+            "work/solo",
+            "team/model",
+            "GPT-test",
+            "work/market/gpt-test",
+            "work/wrong/gpt-test",
+            "work/home/openai/gpt-test",
+            "/gpt-test",
+            "work//gpt-test",
+            "work/ gpt-test",
+            "work/gpt-test/",
+        ] {
+            assert_eq!(cached_model_metadata(provider, id), None, "{id}");
+        }
+        assert_eq!(hydrate_catalog_from_api(&json!({})), 0);
+        assert!(current_model_metadata(provider, "gpt-test").is_some());
+        canonical["another/gpt-test"] = json!({"name":"Different"});
+        hydrate_catalog_with_canonical(&api, &canonical);
+        assert_eq!(cached_model_metadata(provider, "gpt-test"), None);
+        assert_eq!(cached_model_metadata(provider, "work/gpt-test"), None);
+        assert_eq!(model_display_name(provider, "gpt-test"), None);
+        with_provider_models_cache_dir_for_tests(cache.path().to_path_buf(), || {
+            provider_models::replace_cached_aliased_provider_models_for_tests(
+                provider_models::cache_key(provider),
+                &[("openai/gpt-test", "Direct", &["gpt-test"])],
+            )
+            .unwrap();
+            assert_eq!(
+                provider_models::canonical_model_for_alias(provider, "gpt-test").as_deref(),
+                Some("openai/gpt-test")
+            );
+            assert_eq!(cached_model_metadata(provider, "gpt-test"), None);
+        });
+        assert_eq!(
+            model_display_name(provider, "openai/gpt-test").as_deref(),
+            Some("Direct")
+        );
+    });
+    crate::provider::reset_custom_openai_compatible_providers_for_tests();
 }

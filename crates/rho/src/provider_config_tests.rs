@@ -1,5 +1,23 @@
 use super::*;
 
+// Covers: neither a late key answer nor rollback after refusal may replace another edit.
+// Owner: provider profile persistence.
+#[test]
+fn cliproxyapi_edits_require_the_expected_profile() -> anyhow::Result<()> {
+    let mut providers = ProviderConfigs::default();
+    let mut first = ProxySetup::start(&providers)?.unwrap();
+    first.set_base("https://host.example/first/v1")?;
+    first.apply(&mut providers)?;
+    let mut second = ProxySetup::start(&providers)?.unwrap();
+    second.set_base("https://host.example/second/v1")?;
+    second.apply(&mut providers)?;
+    let current = providers.clone();
+    assert!(first.restore(&mut providers).is_err());
+    assert!(first.apply(&mut providers).is_err());
+    pretty_assertions::assert_eq!(providers, current);
+    Ok(())
+}
+
 #[test]
 fn config_normalizes_provider_profiles_for_top_level_and_internal_models() {
     let dir = tempfile::tempdir().unwrap();
@@ -474,4 +492,73 @@ fn endpoint_login_is_recorded_and_forgotten_in_config() {
     assert!(configs.forget_login(ollama));
     assert!(configs.awaits_endpoint_login(ollama));
     assert!(!configs.forget_login(ollama));
+}
+
+// Covers: saving a profile must not create a custom host or change its wire defaults.
+// Owner: provider config
+#[test]
+fn cliproxyapi_opt_in_and_custom_namesake_round_trip_separately() {
+    use rho_providers::provider::{custom_provider_registry_test_lock, provider_descriptor};
+    let _lock = custom_provider_registry_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let target = dir.path().join("saved.toml");
+    let custom = "[providers.custom.cliproxyapi]\nbase_url = 'https://gateway.example/private/v1'\ncatalog = 'llmgateway'";
+    let profile = "[providers.cliproxyapi]";
+    let chat = "[providers.cliproxyapi]\nbase_url = 'https://gateway.example/private/v1'\napi = 'chat-completions'";
+    for (table, url, wire, catalog) in [
+        (
+            custom,
+            "https://gateway.example/private/v1",
+            OpenAiCompatibleApi::ChatCompletions,
+            "llmgateway",
+        ),
+        (
+            profile,
+            "http://127.0.0.1:8317/v1",
+            OpenAiCompatibleApi::Responses,
+            "cliproxyapi",
+        ),
+        (
+            chat,
+            "https://gateway.example/private/v1",
+            OpenAiCompatibleApi::ChatCompletions,
+            "cliproxyapi",
+        ),
+    ] {
+        std::fs::write(
+            &path,
+            format!("[model.aliases]\npinned = 'cliproxyapi/team/alias'\n{table}\n"),
+        )
+        .unwrap();
+        let config = Config::load(Some(path.clone())).unwrap();
+        config.save(Some(target.clone())).unwrap();
+        let saved = Config::load(Some(target.clone())).unwrap();
+        assert_eq!(config.providers, saved.providers);
+        assert_eq!(
+            saved.providers.custom.contains_key("cliproxyapi"),
+            table == custom
+        );
+        let _scope = saved.providers.thread_scope().unwrap();
+        let descriptor = provider_descriptor("cliproxyapi").unwrap();
+        assert_eq!(descriptor.openai_compatible_api(), wire);
+        assert_eq!(descriptor.metadata_upstream, catalog);
+        assert_eq!(
+            saved
+                .resolved_provider_endpoint("cliproxyapi")
+                .unwrap()
+                .as_str(),
+            url
+        );
+    }
+    for invalid in [
+        custom,
+        "api = ''",
+        "api = 'anthropic-messages'",
+        "base_url = 'https://key@example.com'",
+        "api_key = 'secret'",
+    ] {
+        std::fs::write(&path, format!("{profile}\n{invalid}\n")).unwrap();
+        assert!(Config::load(Some(path.clone())).is_err(), "{invalid}");
+    }
 }

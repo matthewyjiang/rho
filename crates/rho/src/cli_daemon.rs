@@ -91,12 +91,26 @@ pub enum DaemonCommand {
         #[command(subcommand)]
         command: DaemonBridgeCommand,
     },
+    /// Manage this daemon's independent CLIProxyAPI quota monitor.
+    #[command(name = "cliproxyapi")]
+    CliProxyApi {
+        #[command(subcommand)]
+        command: ProxyMonitorCommand,
+    },
     /// Set up push notifications to the devices paired with the bridge, or
     /// undo it.
     Push {
         #[command(subcommand)]
         command: DaemonPushCommand,
     },
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum ProxyMonitorCommand {
+    /// Trust a v8 service to check quota for all present and future eligible accounts.
+    Setup,
+    /// Stop monitoring and delete the management key, without changing inference.
+    Forget,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]

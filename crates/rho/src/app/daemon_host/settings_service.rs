@@ -5,6 +5,49 @@
 use super::*;
 
 impl SettingsService for DaemonHost {
+    async fn get_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorGetParams,
+    ) -> Result<MonitorGetResponse, RpcError> {
+        Box::pin(self.monitor.get(owner, params)).await
+    }
+
+    async fn validate_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorValidateParams,
+    ) -> Result<MonitorValidateResponse, RpcError> {
+        Box::pin(self.monitor.validate(owner, params)).await
+    }
+
+    async fn enable_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorEnableParams,
+    ) -> Result<MonitorEnableResponse, RpcError> {
+        Box::pin(self.monitor.enable(owner, params)).await
+    }
+
+    async fn get_cliproxyapi(
+        &self,
+        params: CliProxyApiGetParams,
+    ) -> Result<CliProxyApiGetResponse, RpcError> {
+        cliproxyapi::get(params, self.store_environment).await
+    }
+
+    async fn set_cliproxyapi(
+        &self,
+        params: CliProxyApiSetParams,
+    ) -> Result<CliProxyApiSetResponse, RpcError> {
+        Box::pin(cliproxyapi::set(
+            params,
+            self.store_environment,
+            &self.sessions,
+        ))
+        .await
+    }
+
     async fn config_schema(&self) -> Result<ConfigSchema, RpcError> {
         Ok(self.sessions.settings().schema())
     }
@@ -36,6 +79,60 @@ impl SettingsService for DaemonHost {
         params: ConfigTableSetParams,
     ) -> Result<ConfigTableSetResponse, RpcError> {
         self.sessions.settings().set_table(params).await
+    }
+
+    fn limits_environment(&self, models: &ClientEnvironment) -> Option<ClientEnvironment> {
+        limits::project(models)
+    }
+
+    async fn read_usage_history(
+        &self,
+        params: rho_protocol::UsageHistoryReadParams,
+    ) -> Result<rho_protocol::UsageHistoryReadResponse, RpcError> {
+        let permit = Arc::clone(&self.history_reads)
+            .try_acquire_owned()
+            .map_err(|_| {
+                RpcError::new(
+                    rho_protocol::ErrorCode::InternalError,
+                    format!(
+                        "usage history busy: requested 1 scan, all {HISTORY_READS} slots in use"
+                    ),
+                )
+            })?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            crate::usage::report::load_usage_history(
+                &crate::paths::usage_database_path()?,
+                params.period,
+                chrono::Utc::now().timestamp_millis(),
+            )
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
+            RpcError::new(
+                rho_protocol::ErrorCode::InternalError,
+                "usage history unavailable",
+            )
+        })
+    }
+
+    async fn read_limits(
+        &self,
+        params: LimitsReadParams,
+        models: Option<ClientEnvironment>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        // Keep the collectors out of the shared dispatcher future: even
+        // unrelated session opens carry its largest branch on their stack.
+        Box::pin(limits::read(&self.limits, params, models)).await
+    }
+
+    async fn read_device_limits(
+        &self,
+        refresh: Option<rho_protocol::LimitsSectionId>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        Box::pin(self.limits.read_device(refresh)).await
     }
 
     async fn list_models(&self, params: ModelListParams) -> Result<ModelWatch, RpcError> {

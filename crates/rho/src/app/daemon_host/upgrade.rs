@@ -199,8 +199,8 @@ impl DaemonHost {
     /// job went in progress since the daemon was found idle, before the
     /// other checks, so a turn that began and ended meanwhile cannot leave
     /// work those checks missed. Background work and subagents both start in
-    /// a turn; only a login or a settings change sent between the checks and
-    /// the close escapes them, and the restart then ends it as a stop would.
+    /// a turn. A login, upload or settings change begun between the checks
+    /// and the close can still be interrupted, as it would be by a stop.
     fn claim_idle(&self) -> bool {
         let Some(idle) = self.jobs.idle() else {
             return false;

@@ -197,6 +197,20 @@ impl Delegation {
                     if input.is_some() {
                         batch.offered();
                     }
+                    if input.is_none() && boundary == InputBoundary::BeforeProvider {
+                        if let Some(call) =
+                            self.delivery
+                                .sources()
+                                .iter()
+                                .find_map(|source| match source {
+                                    BoundarySource::Peers(inbox) => inbox.take_handoff(),
+                                    _ => None,
+                                })
+                        {
+                            request.finish_after_tool(call);
+                            return;
+                        }
+                    }
                     break (request.respond(input), batch, notices);
                 }
             }

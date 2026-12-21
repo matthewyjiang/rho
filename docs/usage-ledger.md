@@ -68,6 +68,29 @@ All token and cost fields are independently nullable. `NULL` means the provider 
 
 The follow-up columns are `NULL` when they were never collected: a failed or cancelled compaction, a headless or ACP run, or an interactive session that exits before the SDK commits the compaction. After a commit, exiting mid-window writes the partial `reread_*` counts instead of leaving them `NULL`.
 
+## Aggregate history
+
+The [daemon history read](/protocol#usage-history) counts each recorded attempt
+in the UTC period once, including failures, retries, helpers and forks. It does
+not join saved chats or add compaction summaries. Deleting a chat does not
+remove recorded activity. A missing ledger gives an empty series list, not
+proof of zero usage. Recording can fail, and external activity can be absent.
+
+Reported costs win, including zero. Otherwise built-in Ollama counts as local
+zero. Estimates use the built-in model's cached API rates (possibly stale),
+including built-in price overrides and the applicable context tier. A route
+without a price may borrow the first priced route with the same model leaf in
+provider/model order across the ledger. Unlike `/spend`, this read uses UTC
+completed hours, never reads configured overrides or custom host settings,
+and does not discover aliases, initialize caches or contact providers. A busy
+catalog leaves prices unavailable. Estimates can differ and may change when
+cached rates change. SQLite may create its usual WAL coordination files even
+when the ledger is opened read-only.
+
+Missing component counts or rates for nonzero components make an estimate
+incomplete. When incomplete and no positive token count has a rate, the
+request is unpriced. Cost is not a subscription charge or cache savings.
+
 ## Privacy
 
 The ledger stores accounting and execution identity metadata only. It must never contain prompts, responses, reasoning, tool arguments, credentials, provider payloads, or transcript content. Workspace paths and caller-provided identifiers may still be sensitive metadata, so access is restricted by filesystem permissions.

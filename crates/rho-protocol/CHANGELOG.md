@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.26.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.25.0...rho-protocol-v1.26.0) (2026-12-19)
+
+
+### Features
+
+* **limits:** expose local CLIProxyAPI window weights for plan estimates ([#2585](https://github.com/matthewyjiang/rho/issues/2585)) ([9ab9fa1](https://github.com/matthewyjiang/rho/commit/9ab9fa1c72d9d17ba872a332c87ee3aa0ebab73f))
+
+## [1.25.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.24.0...rho-protocol-v1.25.0) (2026-12-18)
+
+
+### Features
+
+* **daemon:** download saved session transcripts ([#2580](https://github.com/matthewyjiang/rho/issues/2580)) ([70d7906](https://github.com/matthewyjiang/rho/commit/70d7906facdd30fcacca64f136d7dffa7530ab86))
+
+## [1.24.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.23.0...rho-protocol-v1.24.0) (2026-12-17)
+
+
+### Features
+
+* **daemon:** let direct frontends read aggregate usage history ([#2571](https://github.com/matthewyjiang/rho/issues/2571)) ([e21e482](https://github.com/matthewyjiang/rho/commit/e21e482513f34a9f41cb1a817f23b299d7dc8050))
+
+## [1.23.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.22.0...rho-protocol-v1.23.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **limits:** validate CLIProxyAPI monitoring before enabling it ([#2565](https://github.com/matthewyjiang/rho/issues/2565)) ([c436d8f](https://github.com/matthewyjiang/rho/commit/c436d8fa520c679277d9a68b58e76558bc7dc88f))
+
+## [1.22.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.21.0...rho-protocol-v1.22.0) (2026-12-13)
+
+
+### Features
+
+* **daemon:** send session attachments over existing frontend connections ([#2554](https://github.com/matthewyjiang/rho/issues/2554)) ([c0f7562](https://github.com/matthewyjiang/rho/commit/c0f75625bff0748dc90e566d342fb7e070bc6136))
+* **limits:** share monitored CLIProxyAPI quota with paired model users ([#2553](https://github.com/matthewyjiang/rho/issues/2553)) ([799991e](https://github.com/matthewyjiang/rho/commit/799991ec81e1cf2e51cbda35e9753bdd25a834c0))
+* **protocol:** read provider limits through the daemon ([#2542](https://github.com/matthewyjiang/rho/issues/2542)) ([d52fd56](https://github.com/matthewyjiang/rho/commit/d52fd564a7ff3031ad8914267b0dd5f0a85a490a))
+* **protocol:** stream attachment batches to a session ([#2534](https://github.com/matthewyjiang/rho/issues/2534)) ([5980282](https://github.com/matthewyjiang/rho/commit/5980282e4eebfdaa540235e07b602cae2a4cc213))
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+* **protocol:** abort unfinished uploads on invalid request ids ([#2549](https://github.com/matthewyjiang/rho/issues/2549)) ([b62dae3](https://github.com/matthewyjiang/rho/commit/b62dae356f304678dd29003c348958d8219b7b47))
+* **protocol:** gate upload work across connections and preserve budget errors ([#2536](https://github.com/matthewyjiang/rho/issues/2536)) ([e5e4fb4](https://github.com/matthewyjiang/rho/commit/e5e4fb49593bfdbf19447c3776d1b7df986f78cb))
+
 ## [1.21.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.20.0...rho-protocol-v1.21.0) (2026-12-12)
 
 

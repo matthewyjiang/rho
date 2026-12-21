@@ -16,6 +16,7 @@ use crate::{
     server_host::Caller,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
+    server_upload::UploadCall,
     BuildSkew, CompressionDeclined, ConnectionId, ErrorCode, RefusedConnection, RpcError,
     VersionFix, VersionMismatch, VersionRefusal, PROTOCOL_VERSION,
 };
@@ -26,6 +27,7 @@ pub(crate) struct Connection {
     this: ConnectionId,
     streams: HostStreams,
     state: Handshake,
+    limits_environment: Option<ClientEnvironment>,
 }
 
 /// Where a connection's handshake stands.
@@ -81,6 +83,8 @@ pub(crate) enum Route {
     /// connection keeps sending: an attach or observe, a login, a watched
     /// read, a job list, or a browser watch.
     Stream(StreamRequest),
+    Export(Result<crate::server_export::ExportCall, RpcError>, Caller),
+    Upload(UploadCall, Value, Caller),
     /// `rho/session/detach`: the connection stops that session's forwarder
     /// and answers in place.
     Detach(SessionDetachParams),
@@ -94,6 +98,7 @@ impl Connection {
             this,
             streams,
             state: Handshake::AwaitingHello,
+            limits_environment: None,
         }
     }
 
@@ -135,7 +140,19 @@ impl Connection {
             )),
             (Handshake::Ready(declared, caller), method) => {
                 declared.permit(method)?;
+                if let Some(call) = UploadCall::for_method(method) {
+                    return Ok(Route::Upload(
+                        call,
+                        params.unwrap_or_default(),
+                        caller.for_call(),
+                    ));
+                }
                 match method {
+                    SESSION_EXPORT_BEGIN | SESSION_EXPORT_READ | SESSION_EXPORT_CLOSE => {
+                        declared.permit(SESSION_OBSERVE)?;
+                        let call = crate::server_export::ExportCall::decode(method, params);
+                        Ok(Route::Export(call, caller.for_call()))
+                    }
                     SESSION_ATTACH => {
                         let query = decode_params::<SessionAttachQueried>(params)?;
                         declared.permit_setup(&query.params.setup)?;
@@ -157,8 +174,43 @@ impl Connection {
                         Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
                     }),
                     MODEL_LIST => decode_params::<ModelListMethod>(params).map(|params| {
+                        if caller.bridge_device().is_none() && declared.permit(LIMITS_READ).is_ok()
+                        {
+                            self.limits_environment =
+                                service.limits_environment(&params.environment);
+                        }
                         Route::Stream(StreamRequest::Watch(WatchRequest::Models(params)))
                     }),
+                    USAGE_HISTORY_READ => {
+                        declared.permit(SESSION_NEW)?;
+                        declared.permit(SESSION_PROMPT)?;
+                        let params = params.filter(|value| value["period"].is_string());
+                        let query = decode_params::<UsageHistoryRead>(params).map_err(|_| {
+                            RpcError::new(ErrorCode::InvalidParams, "invalid usage history request")
+                        })?;
+                        Ok(Route::Call(
+                            Box::new(ServiceCall::ReadUsageHistory(query)),
+                            caller.for_call(),
+                        ))
+                    }
+                    LIMITS_READ => {
+                        if caller.bridge_device().is_some() {
+                            declared.permit(MODEL_LIST)?;
+                            declared.permit(SESSION_NEW)?;
+                            declared.permit(SESSION_PROMPT)?;
+                        }
+                        let query = decode_params::<LimitsRead>(params).map_err(|_| {
+                            RpcError::new(ErrorCode::InvalidParams, "invalid limits request")
+                        })?;
+                        let models = match query.scope {
+                            LimitsScope::Models => self.limits_environment.clone(),
+                            LimitsScope::Stored | LimitsScope::Unknown => None,
+                        };
+                        Ok(Route::Call(
+                            Box::new(ServiceCall::ReadLimits(query, models)),
+                            caller.for_call(),
+                        ))
+                    }
                     JOB_LIST => decode_params::<JobListQueried>(params)
                         .map(|query| Route::Stream(StreamRequest::Jobs(query))),
                     BROWSER_WATCH => decode_params::<BrowserWatch>(params)

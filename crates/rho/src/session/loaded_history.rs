@@ -65,17 +65,15 @@ pub(in crate::session) fn display_through(
     Ok(messages)
 }
 
-fn completed_tool_call_ids(message: &Message) -> Vec<&str> {
-    let Some(blocks) = message.completed_assistant_content() else {
-        return Vec::new();
-    };
-    blocks
-        .iter()
+pub(super) fn completed_tool_call_ids(message: &Message) -> impl Iterator<Item = &str> {
+    message
+        .completed_assistant_content()
+        .into_iter()
+        .flatten()
         .filter_map(|block| match block {
             ContentBlock::ToolCall(call) => Some(call.id.as_str()),
             ContentBlock::Text(_) | ContentBlock::Image(_) => None,
         })
-        .collect()
 }
 
 /// Loaded model history; see [`normalize_loaded_history_by`].
@@ -115,39 +113,37 @@ fn normalize_loaded_history_by<T>(
     make_placeholder: impl Fn(&T, ToolResult) -> T,
 ) {
     rho_sdk::model::attach_legacy_tool_images(messages, &message);
-    let mut index = 0usize;
-    while index < messages.len() {
-        let mut remaining: std::collections::BTreeSet<String> =
-            completed_tool_call_ids(message(&mut messages[index]))
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-        if remaining.is_empty() {
-            index += 1;
+    // Only real results later in the original sequence can satisfy a call.
+    // A reverse pass avoids scanning and shifting the suffix for every gap.
+    let mut answered = std::collections::HashSet::new();
+    let mut gaps = Vec::new();
+    for (index, item) in messages.iter_mut().enumerate().rev() {
+        let row = message(item);
+        if let Message::ToolResult(result) = row {
+            answered.insert(result.id.clone());
             continue;
         }
-        for item in &mut messages[index + 1..] {
-            let Message::ToolResult(result) = message(item) else {
-                continue;
-            };
-            remaining.remove(&result.id);
-            if remaining.is_empty() {
-                break;
+        let missing = completed_tool_call_ids(row)
+            .filter(|id| !answered.contains(*id))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>();
+        if !missing.is_empty() {
+            gaps.push((index, missing));
+        }
+    }
+    if gaps.is_empty() {
+        return;
+    }
+    let original = std::mem::take(messages);
+    messages.reserve(original.len());
+    for (index, item) in original.into_iter().enumerate() {
+        let source = messages.len();
+        messages.push(item);
+        if let Some((_, ids)) = gaps.pop_if(|(at, _)| *at == index) {
+            for id in ids {
+                let placeholder = make_placeholder(&messages[source], ToolResult::interrupted(id));
+                messages.push(placeholder);
             }
         }
-        if remaining.is_empty() {
-            index += 1;
-            continue;
-        }
-        let placeholders = remaining
-            .into_iter()
-            .map(|id| make_placeholder(&messages[index], ToolResult::interrupted(id)))
-            .collect::<Vec<_>>();
-        let insert_at = index + 1;
-        let added = placeholders.len();
-        for (offset, placeholder) in placeholders.into_iter().enumerate() {
-            messages.insert(insert_at + offset, placeholder);
-        }
-        index = insert_at + added;
     }
 }

@@ -1,6 +1,6 @@
 ---
 // A real product capture in a frame. With `light`, the light-mode capture
-// swaps in. `hero` places it under the homepage hero, overlapping the glow,
+// swaps in. `hero` places it under the homepage hero
 // and loads it at once.
 import { siteHref } from '../config'
 
@@ -57,9 +57,7 @@ const loading = hero ? 'eager' : 'lazy'
     text-align: center;
   }
   .shot--hero {
-    position: relative;
-    max-width: 68rem;
-    margin: -5rem auto 0;
-    padding: 0 1.25rem;
+    width: min(71rem, 90%);
+    margin-inline: auto;
   }
 </style>

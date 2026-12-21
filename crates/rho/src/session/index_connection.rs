@@ -18,8 +18,45 @@ use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 const INDEX_FILE_NAME: &str = "index.sqlite3";
 
-static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Connection>>>>> =
-    OnceLock::new();
+struct CachedIndex {
+    connection: Arc<Mutex<Connection>>,
+    // Record identity at open, not after a home symlink might have moved.
+    canonical_root: Option<PathBuf>,
+}
+
+static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, CachedIndex>>> = OnceLock::new();
+
+/// The daemon pins its canonical home, but foreground sessions may have
+/// recorded other spellings. Keep all those names with the selected handle.
+pub(super) struct TranscriptIndex {
+    pub(super) db: Arc<Mutex<Connection>>,
+    roots: Vec<PathBuf>,
+}
+
+impl TranscriptIndex {
+    pub(super) fn relative<'p>(&self, path: &'p Path) -> Option<&'p Path> {
+        self.roots
+            .iter()
+            .filter_map(|root| path.strip_prefix(root).ok())
+            .min_by_key(|relative| relative.components().count())
+    }
+}
+
+pub(super) fn cached_index(root: &Path) -> Option<TranscriptIndex> {
+    let cache = INDEX_CONNECTIONS.get()?.lock().ok()?;
+    let mut roots = vec![root.to_owned()];
+    let mut matched = None;
+    for (path, index) in cache.iter() {
+        if index.canonical_root.as_deref() == Some(root) {
+            roots.push(path.parent()?.to_owned());
+            matched = Some(&index.connection);
+        }
+    }
+    Some(TranscriptIndex {
+        db: Arc::clone(matched?),
+        roots,
+    })
+}
 
 /// Fsyncs the index WAL so every commit this process can read is durable.
 ///
@@ -85,7 +122,7 @@ pub(in crate::session) fn open_index(
         .expect("session index cache poisoned")
         .get(&path)
     {
-        return Ok(Arc::clone(connection));
+        return Ok(Arc::clone(&connection.connection));
     }
     // Open without holding the cache lock: opening can wait on another
     // process's write lock, and that wait must not stall other index roots.
@@ -100,10 +137,15 @@ pub(in crate::session) fn open_index(
         ParentDirectoryPrivacy::EnforcePrivate,
         |connection| migrate_index(connection).map_err(IndexOpenError::from_migration),
     )?;
-    let opened = Arc::new(Mutex::new(database.into_connection()));
+    let opened = CachedIndex {
+        connection: Arc::new(Mutex::new(database.into_connection())),
+        canonical_root: session_root.canonicalize().ok(),
+    };
     // A racing opener may have won; keep its connection so every caller shares one.
     let mut connections = connections.lock().expect("session index cache poisoned");
-    Ok(Arc::clone(connections.entry(path).or_insert(opened)))
+    Ok(Arc::clone(
+        &connections.entry(path).or_insert(opened).connection,
+    ))
 }
 
 /// Open failures. SQLite errors stay a direct `source()` (not transparent) so

@@ -28,6 +28,40 @@ use schema::migrate_index;
 #[cfg(test)]
 use schema::{migrate_index_with_hook, validate_index_columns, INDEX_SCHEMA_VERSION};
 
+/// The binding already known to this daemon, without reconciliation, opening
+/// SQLite, or choosing between two workspaces. The file must still prove it.
+pub(super) struct TranscriptBinding {
+    pub path: PathBuf,
+    pub cwd: PathBuf,
+    pub title: Option<String>,
+}
+
+pub(super) fn transcript_binding(
+    root: &Path,
+    id: &str,
+) -> rusqlite::Result<Option<TranscriptBinding>> {
+    let Some(index) = connection::cached_index(root) else {
+        return Ok(None);
+    };
+    let db = index.db.lock().expect("session index connection poisoned");
+    let mut query = db.prepare("SELECT path, cwd, title FROM sessions WHERE id = ?1 LIMIT 2")?;
+    let mut rows = query.query([id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(row.get::<_, String>(0)?);
+    let cwd = PathBuf::from(row.get::<_, String>(1)?);
+    let title = row.get(2)?;
+    if rows.next()?.is_some() {
+        return Ok(None);
+    }
+    Ok(index.relative(&path).map(|relative| TranscriptBinding {
+        path: root.join(relative),
+        cwd,
+        title,
+    }))
+}
+
 pub(super) fn list_workspace_sessions(
     session_root: &Path,
     cwd: &Path,

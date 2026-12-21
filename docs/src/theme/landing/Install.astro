@@ -6,7 +6,7 @@ import CopyButton from './CopyButton.astro'
 
 interface Props {
   name: string
-  tabs: { label: string; lines: string[] }[]
+  tabs: { label: string; lines: string[]; hint?: string }[]
 }
 const { name, tabs } = Astro.props
 ---
@@ -20,18 +20,19 @@ const { name, tabs } = Astro.props
         <div class="inst__panel">
           <pre class="inst__pre"><code>{t.lines.join('\n')}</code></pre>
           <div class="inst__copy"><CopyButton text={t.lines.join('\n')} /></div>
+          {t.hint && <small>{t.hint}</small>}
         </div>
       </>
     ))
   }
-  <div class="inst__note"><slot /></div>
+  {Astro.slots.has('default') && <div class="inst__note"><slot /></div>}
 </div>
 
 <style>
   .inst {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
+    column-gap: 1.5625rem;
   }
   .inst__radio {
     position: absolute;
@@ -39,21 +40,19 @@ const { name, tabs } = Astro.props
     pointer-events: none;
   }
   .inst__tab {
-    padding: 0.4rem 0.85rem;
-    border-radius: var(--r-pill);
+    padding-block: 0.45rem;
     font-size: 0.84rem;
     font-weight: 550;
     color: var(--fg-2);
     cursor: pointer;
-    border: 1px solid transparent;
   }
   .inst__tab:hover {
     color: var(--fg);
   }
   .inst__radio:checked + .inst__tab {
-    background: var(--surface);
-    border-color: var(--line);
-    color: var(--fg);
+    color: var(--hot);
+    text-decoration: underline;
+    text-underline-offset: 0.375rem;
   }
   .inst__radio:focus-visible + .inst__tab {
     outline: 2px solid var(--accent);
@@ -63,16 +62,17 @@ const { name, tabs } = Astro.props
     position: relative;
     order: 99;
     width: 100%;
-    margin-top: 0.6rem;
+    margin-top: 0.375rem;
   }
   .inst__radio:checked + .inst__tab + .inst__panel {
     display: block;
   }
   .inst__pre {
     margin: 0;
-    padding: 1.15rem 3.5rem 1.15rem 1.25rem;
+    padding: 0.9375rem 3.25rem 0.9375rem 0.9375rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     border-radius: var(--r-panel);
-    border: 1px solid var(--line);
     background: var(--code-bg);
     overflow-x: auto;
     font-family: var(--font-mono);
@@ -90,6 +90,11 @@ const { name, tabs } = Astro.props
     position: absolute;
     top: 0.7rem;
     right: 0.7rem;
+  }
+  small {
+    display: block;
+    margin-top: 0.5rem;
+    color: var(--fg-2);
   }
   .inst__note {
     order: 100;

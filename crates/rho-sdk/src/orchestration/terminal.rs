@@ -3,13 +3,34 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::{
-    event::RunOutcome,
-    model::Message,
+    event::{RunOutcome, StopReason},
+    model::{ContentBlock, Message, ModelUsage},
     session::{SessionCore, SessionState},
     Error, Retryability, RunEvent,
 };
 
 use super::stream_capture::StreamCapture;
+
+pub(super) async fn complete(
+    core: &SessionCore,
+    history: Vec<Message>,
+    content: Vec<ContentBlock>,
+    usage: ModelUsage,
+    reason: StopReason,
+    events: &mpsc::Sender<RunEvent>,
+) -> Result<RunOutcome, Error> {
+    let revision = core.commit(history)?;
+    let outcome = RunOutcome::new(content, usage, reason, revision);
+    core.set_state(SessionState::Completed);
+    send_terminal(
+        events,
+        RunEvent::Completed {
+            outcome: outcome.clone(),
+        },
+    )
+    .await;
+    Ok(outcome)
+}
 
 /// Cooperative terminal outcome that commits recoverable candidate history.
 pub(super) enum TerminalKind {

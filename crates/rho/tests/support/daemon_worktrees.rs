@@ -14,8 +14,9 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionObserve},
+    methods::{JobList, SessionObserve, WorktreePrune},
     Client, JobKind, JobListParams, SessionId, SessionObserveParams, SessionWorktree,
+    WorktreePruneParams, WorktreeVerdict,
 };
 
 use super::{
@@ -98,6 +99,7 @@ async fn prune_removes_only_clean_merged_worktrees_and_keeps_their_branches() {
         &["merge", "--quiet", "--squash", merged.branch.as_str()],
     );
     git(&sandbox.workspace, &["commit", "--quiet", "-m", "squash"]);
+    git(&dirty.path, &["checkout", "--quiet", "-b", "switched"]);
     std::fs::write(dirty.path.join("notes.txt"), "draft").unwrap();
     commit(&unmerged.path, "unmerged.txt");
     let on_disk = || [&merged, &dirty, &unmerged].map(|worktree| worktree.path.exists());
@@ -340,16 +342,67 @@ async fn prune_leaves_a_running_sessions_worktree_alone() {
 }
 
 // Covers: `rho worktrees prune` removes a finished session's clean, merged
-// worktree, and attaching to the session later adds it back on its kept
-// branch, so the session works where it did.
+// worktree after its creating checkout disappeared. The child cannot prove
+// its own merge, and reopening still restores its branch.
 // Owner: daemon worktree cleanup through `rho worktrees prune` and the
 // daemon's reopen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reopened_session_gets_its_removed_worktree_back() {
-    let sandbox = Sandbox::new();
+    let mut sandbox = Sandbox::new();
     init_repo(&sandbox.workspace);
+    let main = sandbox.workspace.clone();
     let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    sandbox.workspace = main.with_file_name("parent");
+    let parent = sandbox.workspace.to_str().unwrap().to_owned();
+    git(&main, &["worktree", "add", "-b", "parent", &parent]);
     let (session, worktree) = finished_worktree_session(&sandbox, &client).await;
+    assert_eq!(worktree.origin, sandbox.workspace);
+    sandbox.workspace = main;
+    let check = async || {
+        let response = client
+            .request::<WorktreePrune>(&WorktreePruneParams {
+                dry_run: true,
+                measure: false,
+            })
+            .await
+            .unwrap();
+        let [report] = response.worktrees.as_slice() else {
+            panic!("{response:?}")
+        };
+        assert_eq!(report.worktree, worktree);
+        report.verdict.clone()
+    };
+    assert_eq!(
+        check().await,
+        WorktreeVerdict::Merged {
+            base: "parent".into()
+        }
+    );
+    git(&sandbox.workspace, &["worktree", "remove", &parent]);
+    std::fs::create_dir(&parent).unwrap();
+    assert!(matches!(check().await, WorktreeVerdict::Failed { .. }));
+    std::fs::remove_dir(&parent).unwrap();
+    commit(&worktree.path, "child.txt");
+    assert_eq!(
+        check().await,
+        WorktreeVerdict::Unmerged {
+            base: "main".into()
+        }
+    );
+    git(
+        &sandbox.workspace,
+        &["merge", "--ff-only", &worktree.branch],
+    );
+    let check = prune(&sandbox, "fixed", &["--dry-run"]);
+    assert_eq!(
+        sorted_lines(&check),
+        vec![line(
+            "would remove",
+            &worktree,
+            "clean and merged into main; the branch stays"
+        )],
+        "{worktree:?}"
+    );
 
     let pruned = prune(&sandbox, "fixed", &[]);
     let removed = !worktree.path.exists();

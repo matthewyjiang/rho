@@ -217,6 +217,9 @@ const NEEDS_ANSWER: &[&str] = &[
     AGENTS_FILE_DELETE,
     AGENTS_FILE_SET,
     AGENTS_MODEL_SET,
+    // Preview reveals whether a destination has a key; save chooses where turns go.
+    AUTH_CLIPROXYAPI_GET,
+    AUTH_CLIPROXYAPI_SET,
     // Driving a session's browser acts for the person watching it; watching
     // stays open.
     BROWSER_CLOSE,
@@ -232,6 +235,12 @@ const NEEDS_ANSWER: &[&str] = &[
     // whenever its event fires, so a model must not add one for itself.
     HOOKS_CONFIG_SET,
     HOOKS_FILE_SET,
+    // Only a local frontend may configure the daemon monitor.
+    LIMITS_CLIPROXYAPI_ENABLE,
+    LIMITS_CLIPROXYAPI_GET,
+    LIMITS_CLIPROXYAPI_VALIDATE,
+    // Only a frontend may refresh quota. Local reads can also run a CLI.
+    LIMITS_READ,
     // A put may keep a server's secret while pointing the server elsewhere,
     // and the revision of a put that fills a guessed secret tells whether
     // the guess was right.
@@ -262,12 +271,17 @@ const NEEDS_ANSWER: &[&str] = &[
     MESH_UNLINK,
     // An approval or a plan approval waits for a person.
     SESSION_ANSWER,
+    SESSION_EXPORT_BEGIN,
+    SESSION_EXPORT_CLOSE,
+    SESSION_EXPORT_READ,
     SESSION_HOLD,
     SESSION_SURFACE_ACTION,
     // Exporting hands saved keys to whoever made the recipient key, and
     // comparing tells whether a guessed secret is right.
     SYNC_COMPARE,
     SYNC_EXPORT,
+    // Reveals activity across the entire home, not just the caller's sessions.
+    USAGE_HISTORY_READ,
 ];
 
 /// The methods a linked machine's connection may call, in name order: session
@@ -328,7 +342,12 @@ const FOR_LINKED_MACHINES: &[&str] = &[
 /// they may do is what the caller names, which only a process of this
 /// machine may. A linked machine never reaches them either, as none is in
 /// [`FOR_LINKED_MACHINES`].
-const LOCAL_ONLY: &[&str] = &[SESSION_CONTROL_ACT];
+const LOCAL_ONLY: &[&str] = &[
+    LIMITS_CLIPROXYAPI_ENABLE,
+    LIMITS_CLIPROXYAPI_GET,
+    LIMITS_CLIPROXYAPI_VALIDATE,
+    SESSION_CONTROL_ACT,
+];
 
 /// `role` as the wire names it.
 fn role_name(role: ClientRole) -> &'static str {

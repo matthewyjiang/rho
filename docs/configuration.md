@@ -308,6 +308,10 @@ catalog = "anthropic/claude-opus-4-6"
 
 The catalog window can sit above a model's long-context price tier. Rho does not clamp it.
 
+With `[providers.cliproxyapi]`, Rho looks up discovered IDs automatically. You don't need `models.toml` unless you want to override the result. An explicit `catalog` takes precedence, even if that source is missing. Otherwise Rho checks the full ID first, so `openai/gpt-5.5` uses that exact models.dev entry.
+
+If there's no exact match, Rho recognizes one account prefix. For example, `work/gpt-5.5` and `work/openai/gpt-5.5` can use the same metadata as `gpt-5.5`. The bare model ID must match exactly one canonical lab, and any lab after the prefix must match it. Rho uses that lab’s prices, not a reseller’s. If only the canonical entry exists, prices stay unknown. Ambiguous and unknown IDs still work. Rho always sends the original ID, including any prefix, to the proxy.
+
 A custom host with `catalog_mode = "model-id"` looks up the unsplit `slug/model` id among models.dev serving providers first. When no provider publishes that id, as with `alibaba/qwen3.8-flash-next`, which only resellers serve, Rho falls back to the canonical [models.dev model page](https://models.dev/models/alibaba/qwen3.8-flash-next/) for the same id. That entry fills the context window, output limit, image input, and whether the model reasons. It has no prices or effort values, so cost stays unknown and, for reasoning models, the picker keeps every level. Set `catalog` or the fields above in `models.toml` to fill the rest.
 
 Image input comes from models.dev `modalities.input`. When the catalog lists a model as text-only, Rho replaces images from `read_file`, MCP tools, and attachments with a short text note before sending the request. Models with no catalog row still receive images. Set `image_input` to override the catalog:

@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use ratatui::text::Line;
-use rho_providers::auth::{browser::BrowserOpen, login_prompt::LoginPrompt};
+use rho_providers::auth::login_prompt::LoginPrompt;
 
 use super::{
     copy_interaction::CopyHit,
@@ -15,6 +15,8 @@ use super::{
     theme::Theme,
     PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
+
+use crate::login_prompt_print::browser_note;
 
 /// Key hint for a pending login; only user-confirmed logins take Enter.
 pub(super) fn login_key_hint(finish: &PendingLoginFinish) -> &'static str {
@@ -45,37 +47,6 @@ pub(super) fn login_composer_view(
             hovered,
         ),
     }
-}
-
-/// What the composer says of the browser, a line each. One that this
-/// process did not open, and that must come back to a loopback listener
-/// here, needs this machine, or the listener's port forwarded to it; the
-/// command to forward it gets its own line, so a narrow terminal keeps it.
-fn browser_note(prompt: &LoginPrompt) -> Vec<Cow<'static, str>> {
-    match (prompt.browser, loopback_callback_port(&prompt.url)) {
-        (BrowserOpen::Skipped | BrowserOpen::Failed, Some(port)) => vec![
-            format!("open it in a browser on this machine, or forward port {port} first:").into(),
-            format!("ssh -L {port}:127.0.0.1:{port}").into(),
-        ],
-        (browser, _) => vec![browser.note().into()],
-    }
-}
-
-/// The port of the loopback listener that `authorization_url` sends the
-/// browser back to, if it names one: as OAuth's `redirect_uri`, or
-/// OpenRouter's `callback_url`.
-fn loopback_callback_port(authorization_url: &str) -> Option<u16> {
-    let url = url::Url::parse(authorization_url).ok()?;
-    let (_, redirect) = url
-        .query_pairs()
-        .find(|(name, _)| name == "redirect_uri" || name == "callback_url")?;
-    let redirect = url::Url::parse(&redirect).ok()?;
-    let loopback = match redirect.host()? {
-        url::Host::Ipv4(address) => address.is_loopback(),
-        url::Host::Ipv6(address) => address.is_loopback(),
-        url::Host::Domain(name) => name == "localhost",
-    };
-    loopback.then(|| redirect.port()).flatten()
 }
 
 /// A login whose prompt the daemon still prepares, which Esc cancels.

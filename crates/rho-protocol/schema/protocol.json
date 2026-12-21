@@ -2638,6 +2638,187 @@
       ],
       "type": "object"
     },
+    "CliProxyApiEndpoint": {
+      "description": "The full inference API base on the selected machine, including any prefix.",
+      "properties": {
+        "api": {
+          "$ref": "#/$defs/CliProxyApiWire"
+        },
+        "base_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_url",
+        "api"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiGetParams": {
+      "description": "Params of [`AUTH_CLIPROXYAPI_GET`]. Needs capability `answer`.",
+      "properties": {
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProxyApiEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit for the saved endpoint, or the daemon's defaults before opt-in."
+        },
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        }
+      },
+      "required": [
+        "environment"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiGetResponse": {
+      "description": "Result of [`AUTH_CLIPROXYAPI_GET`].",
+      "properties": {
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProxyApiPreview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent only for a legacy custom host. Use its normal sign-in instead."
+        }
+      },
+      "type": "object"
+    },
+    "CliProxyApiKeyState": {
+      "anyOf": [
+        {
+          "enum": [
+            "keyless",
+            "stored"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "environment",
+          "description": "A client environment override wins. A replacement is refused.",
+          "type": "string"
+        },
+        {
+          "const": "store_unavailable",
+          "description": "The store could not be read. Resolve this before confirming.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What leaving the key field blank means at the previewed destination."
+    },
+    "CliProxyApiPreview": {
+      "description": "Show the destination and key state together. Re-read after changing the\ndestination or choosing a store. Never transfer a key between drafts.",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProxyApiEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when the daemon is not yet configured."
+        },
+        "destination": {
+          "$ref": "#/$defs/CliProxyApiEndpoint"
+        },
+        "key_state": {
+          "$ref": "#/$defs/CliProxyApiKeyState"
+        },
+        "store": {
+          "$ref": "#/$defs/CredentialStoreStatus",
+          "description": "The store effective for the asking client's sessions."
+        }
+      },
+      "required": [
+        "destination",
+        "key_state",
+        "store"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiSetParams": {
+      "description": "Params of [`AUTH_CLIPROXYAPI_SET`]. Needs capability `answer`.",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        },
+        "key": {
+          "description": "An optional nonblank replacement inference key. Omit to keep the\npreviewed state. To clear an installed key use `rho/auth/logout`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preview": {
+          "$ref": "#/$defs/CliProxyApiPreview",
+          "description": "The preview the user confirmed. A stale preview is refused."
+        }
+      },
+      "required": [
+        "environment",
+        "preview"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiSetResponse": {
+      "description": "Result of [`AUTH_CLIPROXYAPI_SET`]. The profile is saved even when its\nmodels could not be discovered.",
+      "properties": {
+        "refreshed": {
+          "items": {
+            "$ref": "#/$defs/ModelListRefresh"
+          },
+          "type": "array"
+        },
+        "unchecked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UncheckedKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "refreshed"
+      ],
+      "type": "object"
+    },
+    "CliProxyApiWire": {
+      "anyOf": [
+        {
+          "enum": [
+            "responses",
+            "chat-completions"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The API used for turns. Both discover models at the same base."
+    },
     "ClientCapability": {
       "description": "Something a connection declares it does, which the daemon then lets it\ndo. A method that needs a capability the connection did not declare is\nrefused with [`crate::ErrorCode::CapabilityRequired`]. The daemon reads\nit, so it has no `Unknown`.",
       "oneOf": [
@@ -4568,6 +4749,16 @@
         {
           "const": "host_stream_queued_reads",
           "description": "It takes [`super::HostStreamReadParams::queue`]: a read of a host\nstream may wait behind another, and every read's answer says its\n[`super::HostStreamReadResponse::offset`]. An earlier daemon refuses\na second read of a stream while one waits.",
+          "type": "string"
+        },
+        {
+          "const": "session_uploads",
+          "description": "It accepts session attachment batches via [`super::HOST_UPLOAD_BEGIN`].",
+          "type": "string"
+        },
+        {
+          "const": "session_export",
+          "description": "Direct frontends can download saved transcripts via [`super::SESSION_EXPORT_BEGIN`].",
           "type": "string"
         },
         {
@@ -9611,6 +9802,299 @@
       ],
       "type": "object"
     },
+    "LimitsFailure": {
+      "anyOf": [
+        {
+          "enum": [
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "The read itself was throttled, not a measure of remaining quota.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsOrigin": {
+      "anyOf": [
+        {
+          "enum": [
+            "live",
+            "cached",
+            "observed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsProxyKind": {
+      "anyOf": [
+        {
+          "enum": [
+            "five_hour",
+            "weekly",
+            "weekly_fable"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsProxyProvider": {
+      "anyOf": [
+        {
+          "enum": [
+            "claude",
+            "codex",
+            "mistral"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "LimitsProxyWindow": {
+      "properties": {
+        "account": {
+          "description": "One-based account ordinal within this section's sample only, not an ID.",
+          "format": "uint",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "estimated_weight": {
+          "description": "Estimated relative capacity within one provider and kind. Never assume a default.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsProxyKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for diagnostics and windows without a comparable scope."
+        },
+        "provider": {
+          "$ref": "#/$defs/LimitsProxyProvider"
+        }
+      },
+      "required": [
+        "provider",
+        "account"
+      ],
+      "type": "object"
+    },
+    "LimitsReadParams": {
+      "properties": {
+        "refresh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsSectionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a passive snapshot. Refresh only on an explicit user action."
+        },
+        "scope": {
+          "$ref": "#/$defs/LimitsScope"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "type": "object"
+    },
+    "LimitsReadResponse": {
+      "properties": {
+        "sections": {
+          "description": "Snapshot in display order, or just the requested section (none if disconnected).",
+          "items": {
+            "$ref": "#/$defs/LimitsSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sections"
+      ],
+      "type": "object"
+    },
+    "LimitsSample": {
+      "properties": {
+        "at_unix": {
+          "description": "Unix seconds at the reading, never the time of a subsequent failure.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "origin": {
+          "$ref": "#/$defs/LimitsOrigin"
+        },
+        "partial": {
+          "description": "Known incomplete data. An optional meter not offered by a plan isn't missing data.",
+          "type": "boolean"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/LimitsWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "origin",
+        "at_unix",
+        "partial",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "LimitsScope": {
+      "anyOf": [
+        {
+          "const": "models",
+          "description": "The credential view of this connection's latest `rho/model/list` request.",
+          "type": "string"
+        },
+        {
+          "const": "stored",
+          "description": "This machine's configured credential store, without environment overrides.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which credentials the daemon uses. Neither choice supplies a command environment."
+    },
+    "LimitsSection": {
+      "properties": {
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A failed update can still return an earlier sample."
+        },
+        "id": {
+          "$ref": "#/$defs/LimitsSectionId"
+        },
+        "label": {
+          "type": "string"
+        },
+        "refreshable": {
+          "type": "boolean"
+        },
+        "sample": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsSample"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Last useful reading. Missing is not the same as a successful empty reading."
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "refreshable"
+      ],
+      "type": "object"
+    },
+    "LimitsSectionId": {
+      "description": "Stable within a source view. Match by equality, not by display label.",
+      "type": "string"
+    },
+    "LimitsWindow": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "description": "A safe status such as a warning or overage, never a provider diagnostic.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observed_at_unix": {
+          "description": "Time of this individual observation, in Unix seconds.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "proxy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitsProxyWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Local CLIProxyAPI grouping hints. Absent on anonymous responses."
+        },
+        "remaining_percent": {
+          "description": "Percentage left, from 0 to 100. Missing means unknown, not exhausted.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "resets_at_unix": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "LinkGrant": {
       "description": "What a linked machine may do on the machine that keeps the grant, which\nenforces it. A new link may start sessions, up to\n[`PermissionMode::Bypass`], in any folder ([`Self::default`]); the\nmachine that keeps it may lower it ([`super::MESH_GRANT_UPDATE`]). Protocol minors\nmay add fields, which a reader that does not know them ignores where it\nonly shows a grant. Where a grant is set or reported, a field it does\nnot know is refused instead ([`Self::from_value_strictly`]), and a kept\ngrant it cannot read allows nothing, as a newer rho's narrowing field\nmust never be dropped and leave a wider grant.",
       "properties": {
@@ -12913,6 +13397,345 @@
           "type": "object"
         }
       ]
+    },
+    "MonitorEnableParams": {
+      "properties": {
+        "validation": {
+          "description": "One-use validation on the same connection only.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "validation"
+      ],
+      "type": "object"
+    },
+    "MonitorEnableResponse": {
+      "properties": {
+        "cleanup_pending": {
+          "description": "Enabled, but the old credential could not be removed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cleanup_pending"
+      ],
+      "type": "object"
+    },
+    "MonitorFailure": {
+      "anyOf": [
+        {
+          "properties": {
+            "budget": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "too_large",
+              "type": "string"
+            },
+            "limit": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "observed": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "budget",
+            "limit",
+            "observed"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "timed_out",
+              "type": "string"
+            },
+            "seconds": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "seconds"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "certificate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "connection",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "denied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unsupported",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "redirect",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "rate_limited",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "incomplete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "service",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "MonitorGetParams": {
+      "description": "A new get discards this connection's previous draft, including its key.",
+      "properties": {
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MonitorGetResponse": {
+      "properties": {
+        "inference_base": {
+          "description": "Compare with the intended inference base before asking for a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonitorPreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/MonitorState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "MonitorPreview": {
+      "properties": {
+        "destination": {
+          "description": "Show this entire normalized management root before key entry.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "destination",
+        "id"
+      ],
+      "type": "object"
+    },
+    "MonitorState": {
+      "anyOf": [
+        {
+          "enum": [
+            "off",
+            "current_profile"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A standalone monitor or one associated with another inference base.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Association, not an access grant. Device visibility also requires selectable models."
+    },
+    "MonitorValidateParams": {
+      "properties": {
+        "key": {
+          "description": "Dedicated management key, not an inference credential. Never log.",
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "preview",
+        "key"
+      ],
+      "type": "object"
+    },
+    "MonitorValidateResponse": {
+      "anyOf": [
+        {
+          "properties": {
+            "eligible": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "skipped": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "ready",
+              "type": "string"
+            },
+            "validation": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "validation",
+            "eligible",
+            "skipped"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/MonitorFailure"
+            },
+            "status": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Counts refer to advertised plugin coverage, not successful quota reads."
     },
     "NewSessionMark": {
       "description": "The mark [`SESSION_MARK`] sets, each kind as [`SessionMark`]'s of the\nsame name. The daemon stamps the time a mark is `at`; only a snooze's\nend is the client's.",
@@ -19396,6 +20219,121 @@
       ],
       "type": "object"
     },
+    "SessionExportBeginParams": {
+      "additionalProperties": false,
+      "description": "All choices are explicit. No preset or destination crosses the wire.",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/TranscriptFormat"
+        },
+        "include_images": {
+          "type": "boolean"
+        },
+        "include_timestamps": {
+          "type": "boolean"
+        },
+        "include_tools": {
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "workspace_sha256": {
+          "$ref": "#/$defs/SessionWorkspaceDigest"
+        }
+      },
+      "required": [
+        "session",
+        "workspace_sha256",
+        "format",
+        "include_images",
+        "include_tools",
+        "include_timestamps"
+      ],
+      "type": "object"
+    },
+    "SessionExportBeginResponse": {
+      "properties": {
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer"
+      ],
+      "type": "object"
+    },
+    "SessionExportCloseParams": {
+      "additionalProperties": false,
+      "properties": {
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer"
+      ],
+      "type": "object"
+    },
+    "SessionExportCloseResponse": {
+      "type": "object"
+    },
+    "SessionExportId": {
+      "description": "Names a reservation only on the connection that made it.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "SessionExportReadParams": {
+      "additionalProperties": false,
+      "properties": {
+        "offset": {
+          "description": "The number of decoded bytes received so far, starting at zero.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "SessionExportReadResponse": {
+      "properties": {
+        "complete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TranscriptReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "$ref": "#/$defs/TranscriptBytes"
+        },
+        "offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transfer": {
+          "$ref": "#/$defs/SessionExportId"
+        }
+      },
+      "required": [
+        "transfer",
+        "offset",
+        "data"
+      ],
+      "type": "object"
+    },
     "SessionForkParams": {
       "description": "Params of [`SESSION_FORK`]. The fork starts from the session's\nconversation as last saved and never writes back to it. It works in\nthe session's workspace as the agent the session was saved as, with its\nmodel, tools, and added directories, so a provider's prompt cache can\nserve the shared conversation. It opens in\n[`crate::PermissionMode::Supervised`], or in\n[`crate::PermissionMode::Plan`] when the session was saved in plan mode,\nand its first turn tells the model it works beside the session.\n\nA session that saved nothing is [`crate::ErrorCode::SessionNotFound`];\na fork, a subagent's or workflow node's session, or one rebound to\nanother agent is [`crate::ErrorCode::SessionOpenFailed`]; one another\nprocess has open is [`crate::ErrorCode::SessionInUse`]. The fork is\nsaved as the session's: [`super::SESSION_LIST`] leaves it out, and\n[`super::SESSION_DELETE`] of the session deletes it.",
       "properties": {
@@ -21793,7 +22731,7 @@
       "type": "object"
     },
     "SessionSteerQuery": {
-      "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from and idempotency_key to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
+      "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
       "properties": {
         "attachments": {
           "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`crate::methods::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
@@ -21801,6 +22739,17 @@
             "$ref": "#/$defs/ContentBlock"
           },
           "type": "array"
+        },
+        "expected_turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stage only in this turn. A different turn, or none taking input, is\n[`crate::ErrorCode::NotSteerable`]. A known [`Self::idempotency_key`]\nstill answers with the original id without staging, even after the\nturn ends. Omit to steer whichever turn is taking input.\n\nSend only to a daemon advertising `session_uploads`: older daemons\nignore the guard and may steer a later turn."
         },
         "from": {
           "anyOf": [
@@ -22088,6 +23037,18 @@
         "outcome"
       ],
       "type": "object"
+    },
+    "SessionWorkspaceDigest": {
+      "description": "Equality check on the daemon's exact workspace, not a path to open.",
+      "items": {
+        "format": "uint8",
+        "maximum": 255,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "maxItems": 32,
+      "minItems": 32,
+      "type": "array"
     },
     "SessionWorktree": {
       "description": "A git worktree the daemon added for a session to work in (#1673).",
@@ -24037,6 +24998,157 @@
       ],
       "description": "Where a tool call is."
     },
+    "TranscriptBudget": {
+      "anyOf": [
+        {
+          "enum": [
+            "chunk_bytes",
+            "output_bytes",
+            "source_bytes",
+            "entries",
+            "concurrent_exports"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "TranscriptBytes": {
+      "description": "A bounded base64 payload. Never print the contents in diagnostics.",
+      "type": "string"
+    },
+    "TranscriptFailure": {
+      "anyOf": [
+        {
+          "properties": {
+            "asked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "budget": {
+              "$ref": "#/$defs/TranscriptBudget"
+            },
+            "kind": {
+              "const": "limit",
+              "type": "string"
+            },
+            "limit": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "budget",
+            "asked",
+            "limit"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "interrupted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "invalid_offset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "unavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "render",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Typed data for [`ErrorCode::SessionExportFailed`]. A failed transfer\nnever resumes; discard its bytes and start a fresh export."
+    },
+    "TranscriptFormat": {
+      "enum": [
+        "html",
+        "markdown",
+        "json"
+      ],
+      "type": "string"
+    },
+    "TranscriptReceipt": {
+      "description": "SHA-256 of all decoded bytes, in order. Only this receipt marks success.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 32,
+          "minItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "bytes",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "TreeNodeId": {
       "description": "One node of a session's saved tree: what [`SESSION_REWIND`] takes, and\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspace`] take as a string until the\nnext major (see [`super::SessionChange::SelectNode`]).",
       "type": "string"
@@ -24717,6 +25829,429 @@
         }
       ],
       "description": "What the daemon does after [`UpdateOutcome::Installed`]. Protocol minors\nmay add values."
+    },
+    "UploadAbortParams": {
+      "additionalProperties": false,
+      "properties": {
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload"
+      ],
+      "type": "object"
+    },
+    "UploadAbortResponse": {
+      "type": "object"
+    },
+    "UploadBeginParams": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/UploadFile"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "files"
+      ],
+      "type": "object"
+    },
+    "UploadBeginResponse": {
+      "properties": {
+        "max_chunk_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload",
+        "max_chunk_bytes"
+      ],
+      "type": "object"
+    },
+    "UploadDigest": {
+      "description": "SHA-256 in lowercase hex, one per file, including empty files.",
+      "type": "string"
+    },
+    "UploadFile": {
+      "additionalProperties": false,
+      "description": "An optional suffix, not a source or destination name.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "extension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "UploadFinishParams": {
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {
+          "items": {
+            "$ref": "#/$defs/UploadDigest"
+          },
+          "type": "array"
+        },
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "UploadFinishResponse": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/UploadedAttachment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "UploadId": {
+      "description": "A connection-local batch handle, a lowercase hyphenated UUID.",
+      "type": "string"
+    },
+    "UploadWriteParams": {
+      "additionalProperties": false,
+      "description": "A nonempty chunk. The encoded and decoded bytes are never debug output.",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "file": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upload": {
+          "$ref": "#/$defs/UploadId"
+        }
+      },
+      "required": [
+        "upload",
+        "file",
+        "offset",
+        "data"
+      ],
+      "type": "object"
+    },
+    "UploadWriteResponse": {
+      "properties": {
+        "next_offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "next_offset"
+      ],
+      "type": "object"
+    },
+    "UploadedAttachment": {
+      "description": "A daemon-generated native absolute path and its file URI, not local paths.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/$defs/HostPath"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "uri",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "UsageBucket": {
+      "properties": {
+        "cache_read": {
+          "$ref": "#/$defs/UsageTokens"
+        },
+        "cache_write": {
+          "$ref": "#/$defs/UsageTokens"
+        },
+        "cost": {
+          "$ref": "#/$defs/UsageCost"
+        },
+        "input": {
+          "$ref": "#/$defs/UsageTokens",
+          "description": "Uncached input only."
+        },
+        "output": {
+          "$ref": "#/$defs/UsageTokens"
+        },
+        "requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "$ref": "#/$defs/UsageTokens",
+          "description": "Recorded total or the sum of available parts, never both."
+        }
+      },
+      "required": [
+        "requests",
+        "total",
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "cost"
+      ],
+      "type": "object"
+    },
+    "UsageCost": {
+      "description": "The four request counts partition the bucket. Estimates use cached API rates.",
+      "properties": {
+        "borrowed_estimates": {
+          "description": "Estimates using another route's price. May overlap incomplete estimates.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "estimated_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "estimated_usd_micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incomplete_estimates": {
+          "description": "Estimates missing component counts or applicable rates.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "local_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reported_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reported_usd_micros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unpriced_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reported_usd_micros",
+        "estimated_usd_micros",
+        "reported_requests",
+        "estimated_requests",
+        "incomplete_estimates",
+        "borrowed_estimates",
+        "local_requests",
+        "unpriced_requests"
+      ],
+      "type": "object"
+    },
+    "UsageHistoryReadParams": {
+      "additionalProperties": false,
+      "properties": {
+        "period": {
+          "$ref": "#/$defs/UsagePeriod"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "type": "object"
+    },
+    "UsageHistoryReadResponse": {
+      "properties": {
+        "edges_ms": {
+          "description": "Half-open edges in Unix milliseconds. Combine only identical grids.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "description": "One series per active group. Empty when there were no recorded requests.",
+          "items": {
+            "$ref": "#/$defs/UsageSeries"
+          },
+          "type": "array"
+        },
+        "sessions": {
+          "$ref": "#/$defs/UsageSessions",
+          "description": "Across the entire period and all providers, not the sum of series counts."
+        }
+      },
+      "required": [
+        "edges_ms",
+        "sessions",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "UsagePeriod": {
+      "description": "Completed UTC hours or UTC dates ending with the last completed hour.",
+      "enum": [
+        "hours24",
+        "days7",
+        "days30",
+        "days90"
+      ],
+      "type": "string"
+    },
+    "UsageProvider": {
+      "anyOf": [
+        {
+          "enum": [
+            "ollama",
+            "ollama_cloud",
+            "open_ai",
+            "open_ai_codex",
+            "anthropic",
+            "google",
+            "github_copilot",
+            "xai",
+            "moonshot",
+            "poolside",
+            "open_router",
+            "kimi_code",
+            "qwen_token_plan",
+            "meta",
+            "open_code_go",
+            "open_code",
+            "mini_max",
+            "type_safe",
+            "mistral",
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Public built-in routes only. Custom and private routes share `Other`."
+    },
+    "UsageSeries": {
+      "properties": {
+        "buckets": {
+          "description": "One per interval, including empty intervals, oldest first.",
+          "items": {
+            "$ref": "#/$defs/UsageBucket"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "$ref": "#/$defs/UsageProvider"
+        },
+        "sessions": {
+          "$ref": "#/$defs/UsageSessions"
+        }
+      },
+      "required": [
+        "provider",
+        "sessions",
+        "buckets"
+      ],
+      "type": "object"
+    },
+    "UsageSessions": {
+      "description": "Distinct known workspace/session pairs over the whole selection, including helpers.",
+      "properties": {
+        "distinct": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "distinct",
+        "missing_requests"
+      ],
+      "type": "object"
+    },
+    "UsageTokens": {
+      "description": "Known subtotal and number of attempts without this measure.",
+      "properties": {
+        "missing_requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tokens",
+        "missing_requests"
+      ],
+      "type": "object"
     },
     "ValueSource": {
       "anyOf": [
@@ -25430,6 +26965,12 @@
       },
       "name": "SessionControlFailed"
     },
+    "-32090": {
+      "data": {
+        "$ref": "#/$defs/TranscriptFailure"
+      },
+      "name": "SessionExportFailed"
+    },
     "-32012": {
       "name": "SessionInUse"
     },
@@ -25535,6 +27076,22 @@
       },
       "result": {
         "$ref": "#/$defs/AuthChooseStoreResponse"
+      }
+    },
+    "rho/auth/cliproxyapi/get": {
+      "params": {
+        "$ref": "#/$defs/CliProxyApiGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CliProxyApiGetResponse"
+      }
+    },
+    "rho/auth/cliproxyapi/set": {
+      "params": {
+        "$ref": "#/$defs/CliProxyApiSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CliProxyApiSetResponse"
       }
     },
     "rho/auth/key": {
@@ -26033,12 +27590,76 @@
         "$ref": "#/$defs/HostStreamReadResponse"
       }
     },
+    "rho/host/upload/abort": {
+      "params": {
+        "$ref": "#/$defs/UploadAbortParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadAbortResponse"
+      }
+    },
+    "rho/host/upload/begin": {
+      "params": {
+        "$ref": "#/$defs/UploadBeginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadBeginResponse"
+      }
+    },
+    "rho/host/upload/finish": {
+      "params": {
+        "$ref": "#/$defs/UploadFinishParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadFinishResponse"
+      }
+    },
+    "rho/host/upload/write": {
+      "params": {
+        "$ref": "#/$defs/UploadWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UploadWriteResponse"
+      }
+    },
     "rho/job/list": {
       "params": {
         "$ref": "#/$defs/JobListQuery"
       },
       "result": {
         "$ref": "#/$defs/JobListResponse"
+      }
+    },
+    "rho/limits/cliproxyapi/enable": {
+      "params": {
+        "$ref": "#/$defs/MonitorEnableParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MonitorEnableResponse"
+      }
+    },
+    "rho/limits/cliproxyapi/get": {
+      "params": {
+        "$ref": "#/$defs/MonitorGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MonitorGetResponse"
+      }
+    },
+    "rho/limits/cliproxyapi/validate": {
+      "params": {
+        "$ref": "#/$defs/MonitorValidateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MonitorValidateResponse"
+      }
+    },
+    "rho/limits/read": {
+      "params": {
+        "$ref": "#/$defs/LimitsReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LimitsReadResponse"
       }
     },
     "rho/mcp/config/get": {
@@ -26465,6 +28086,30 @@
         "$ref": "#/$defs/SessionDetachResponse"
       }
     },
+    "rho/session/export/begin": {
+      "params": {
+        "$ref": "#/$defs/SessionExportBeginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionExportBeginResponse"
+      }
+    },
+    "rho/session/export/close": {
+      "params": {
+        "$ref": "#/$defs/SessionExportCloseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionExportCloseResponse"
+      }
+    },
+    "rho/session/export/read": {
+      "params": {
+        "$ref": "#/$defs/SessionExportReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionExportReadResponse"
+      }
+    },
     "rho/session/fork": {
       "params": {
         "$ref": "#/$defs/SessionForkParams"
@@ -26799,6 +28444,14 @@
       },
       "result": {
         "$ref": "#/$defs/SyncStatusResponse"
+      }
+    },
+    "rho/usage/history/read": {
+      "params": {
+        "$ref": "#/$defs/UsageHistoryReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/UsageHistoryReadResponse"
       }
     },
     "rho/worktree/prune": {

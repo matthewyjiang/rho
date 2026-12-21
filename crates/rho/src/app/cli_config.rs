@@ -257,7 +257,7 @@ pub(super) async fn refresh_custom_provider_models_for_session(
     let mut background_hosts = config.providers.clone();
     let awaited_host = provider
         .filter(|provider| session_needs_models(provider))
-        .and_then(|provider| background_hosts.custom.remove_entry(&provider));
+        .and_then(|provider| background_hosts.take_discovery_host(&provider));
     let background = spawn_custom_provider_models_refresh(background_hosts, Arc::clone(&store));
     if let Some((name, endpoint)) = awaited_host {
         refresh_custom_provider_model_list(&name, &endpoint.base_url, store.as_ref()).await;
@@ -271,7 +271,8 @@ pub(super) fn spawn_custom_provider_models_refresh(
     providers: ProviderConfigs,
     store: Arc<dyn CredentialStore>,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    (!providers.custom.is_empty()).then(|| {
+    let has_hosts = providers.discovery_hosts().next().is_some();
+    has_hosts.then(|| {
         tokio::spawn(
             async move { refresh_custom_provider_models(&providers, store.as_ref()).await }
                 .instrument(tracing::info_span!("startup.custom_models")),
@@ -286,7 +287,7 @@ async fn refresh_custom_provider_models(
     providers: &ProviderConfigs,
     store: &dyn credentials::CredentialStore,
 ) {
-    futures_util::future::join_all(providers.custom.iter().map(|(name, endpoint)| {
+    futures_util::future::join_all(providers.discovery_hosts().map(|(name, endpoint)| {
         refresh_custom_provider_model_list(name, &endpoint.base_url, store)
     }))
     .await;

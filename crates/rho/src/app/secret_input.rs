@@ -9,10 +9,23 @@ use crate::tui::InlinePromptInput;
 
 /// Reads `label` hidden from the terminal; refuses without one.
 pub(super) async fn read(label: &str) -> anyhow::Result<String> {
+    let secret = read_optional(label).await?;
+    if secret.is_empty() {
+        anyhow::bail!("{label} cannot be empty");
+    }
+    Ok(secret)
+}
+
+/// A blank answer is distinct from cancellation for an optional key.
+pub(super) async fn read_optional(label: &str) -> anyhow::Result<String> {
+    read_for(label, "save").await
+}
+
+pub(super) async fn read_for(label: &str, action: &str) -> anyhow::Result<String> {
     if !crate::stdio::stdin_is_terminal() || !io::stderr().is_terminal() {
         anyhow::bail!("entering {label} requires an interactive terminal");
     }
-    let secret = read_hidden(label).await;
+    let secret = read_hidden(label, action).await;
     // Raw mode has ended, so this newline also returns the cursor.
     let _ = writeln!(io::stderr());
     secret
@@ -40,11 +53,11 @@ pub(super) async fn read_or_stdin(label: &str) -> anyhow::Result<String> {
     Ok(text.to_owned())
 }
 
-async fn read_hidden(label: &str) -> anyhow::Result<String> {
+async fn read_hidden(label: &str, action: &str) -> anyhow::Result<String> {
     let mut input = InlinePromptInput::acquire()?;
     write!(
         io::stderr(),
-        "enter {label} (input hidden; Enter save, Esc cancel): "
+        "enter {label} (input hidden; Enter {action}, Esc cancel): "
     )?;
     io::stderr().flush()?;
 
@@ -59,11 +72,7 @@ async fn read_hidden(label: &str) -> anyhow::Result<String> {
                     anyhow::bail!("cancelled");
                 }
                 KeyCode::Enter => {
-                    let secret = secret.trim();
-                    if secret.is_empty() {
-                        anyhow::bail!("{label} cannot be empty");
-                    }
-                    return Ok(secret.to_owned());
+                    return Ok(secret.trim().to_owned());
                 }
                 KeyCode::Backspace => {
                     secret.pop();

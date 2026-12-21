@@ -1,62 +1,38 @@
 ---
-// The site's mark tile: an image, or inline SVG in the theme's mark colours,
-// from the site config.
 import { site } from '../../site'
 import { siteHref } from '../config'
 
 interface Props {
   size: 'sm' | 'lg'
 }
-const { mark } = site
 ---
 
-{
-  'image' in mark ? (
-    <img class:list={['mark', 'mark--image', `mark--${Astro.props.size}`]} src={siteHref(mark.image)} alt="" />
-  ) : (
-    <span class:list={['mark', 'mark--svg', `mark--${Astro.props.size}`]} aria-hidden="true" set:html={mark.svg} />
-  )
-}
+<span class:list={['mark', `mark--${Astro.props.size}`]}>
+  <img class="light" src={siteHref(site.mark.light)} alt="" />
+  <img class="dark" src={siteHref(site.mark.dark)} alt="" />
+</span>
 
 <style>
   .mark {
-    display: inline-grid;
-    place-items: center;
     flex: none;
-  }
-  .mark--sm {
-    width: 1.6rem;
-    height: 1.6rem;
-    border-radius: calc(var(--r-tile) * 0.45);
+    width: 2rem;
   }
   .mark--lg {
-    width: 4.25rem;
-    height: 4.25rem;
-    border-radius: var(--r-tile);
+    width: 7rem;
+    margin-inline-start: -0.4375rem;
   }
-  .mark--svg,
-  .mark--image.mark--lg {
-    box-shadow: var(--mark-shadow);
+  @media (max-width: 65.625rem) {
+    .mark--lg {
+      width: 5rem;
+    }
   }
-  /* A pale image tile at top-bar size needs an edge to stand off the ground. */
-  .mark--image.mark--sm {
-    box-shadow: 0 0 0 1px var(--line-strong);
-  }
-  /* The box, not the SVG's own rect, sets the tile's shape at every root
-     font size: it fills and clips to the CSS radius. */
-  .mark--svg {
-    overflow: hidden;
-    background: var(--mark-bg);
-  }
-  .mark--svg :global(svg) {
+  img {
     display: block;
     width: 100%;
-    height: 100%;
+    image-rendering: pixelated;
   }
-  .mark--svg :global(.mark-tile) {
-    fill: var(--mark-bg);
-  }
-  .mark--svg :global(.mark-ink) {
-    fill: var(--mark-fg);
+  :global([data-theme='light']) .dark,
+  :global(:root:not([data-theme='light'])) .light {
+    display: none;
   }
 </style>

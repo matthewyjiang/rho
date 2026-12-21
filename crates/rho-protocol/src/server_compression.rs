@@ -143,7 +143,7 @@ pub(crate) fn choose(
 /// host details, streams and files, auth, settings sync, configuration,
 /// hooks, whose commands can hold tokens, MCP servers' configuration and
 /// secrets, device pairings, and machines' link codes.
-const SEALED_PREFIXES: [&str; 10] = [
+const SEALED_PREFIXES: [&str; 11] = [
     "rho/auth/",
     "rho/config/",
     DeviceCall::PREFIX,
@@ -153,6 +153,7 @@ const SEALED_PREFIXES: [&str; 10] = [
     "rho/mcp/config/",
     "rho/mcp/secret/",
     MeshCall::PREFIX,
+    "rho/session/export/",
     SyncCall::PREFIX,
 ];
 

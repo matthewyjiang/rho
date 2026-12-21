@@ -53,6 +53,16 @@ fn update(event: LoginEvent) -> LoginUpdate {
 }
 
 impl DaemonSession {
+    pub(in crate::tui) async fn credential_store_status(
+        &self,
+    ) -> anyhow::Result<rho_protocol::CredentialStoreStatus> {
+        let link = self.connected_link().await?;
+        let status = link
+            .request::<rho_protocol::methods::Status>(&rho_protocol::StatusParams {})
+            .await?;
+        Ok(status.credential_store)
+    }
+
     /// Has the daemon check `key` with its provider and save it for `auth`.
     pub(in crate::tui) async fn save_key(
         &self,
@@ -79,29 +89,22 @@ impl DaemonSession {
         Ok(())
     }
 
-    /// Starts `auth`'s interactive login in the daemon and waits for its
-    /// first step, the prompt unless the login ended before one. The steps
-    /// after it arrive as `DaemonView::Login`.
+    /// Starts a provider login. Even the first step arrives as a
+    /// `DaemonView::Login`: acquiring a device code can take a round trip.
     pub(in crate::tui) async fn start_login(
         &mut self,
         auth: &str,
         flow: LoginFlow,
-    ) -> anyhow::Result<(LoginId, LoginUpdate)> {
+    ) -> anyhow::Result<LoginId> {
         let params = AuthLoginParams {
             auth: auth.to_owned(),
             flow: Some(flow),
             environment: ClientEnvironment::of_this_process(),
         };
-        let login = self
-            .start_relayed_login(async |link: Arc<Link>| {
-                Ok(link.request::<AuthLogin>(&params).await?.login)
-            })
-            .await?;
-        // The route was dropped only if the connection's router ended.
-        let first = next_login(&mut self.logins)
-            .await
-            .unwrap_or(LoginUpdate::Lost);
-        Ok((login, first))
+        self.start_relayed_login(async |link: Arc<Link>| {
+            Ok(link.request::<AuthLogin>(&params).await?.login)
+        })
+        .await
     }
 
     /// Starts MCP server `identity`'s OAuth sign-in in the daemon, on the

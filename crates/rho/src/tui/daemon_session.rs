@@ -756,7 +756,7 @@ impl DaemonSession {
     /// The connection requests about the daemon rather than the session
     /// go on: the attached one, or before the session opened, the
     /// daemon's, connecting again when it closed.
-    async fn connected_link(&self) -> anyhow::Result<Arc<Link>> {
+    pub(super) async fn connected_link(&self) -> anyhow::Result<Arc<Link>> {
         if matches!(*self.target.borrow(), Target::Unopened) {
             return Ok(self.daemon.link().await?);
         }

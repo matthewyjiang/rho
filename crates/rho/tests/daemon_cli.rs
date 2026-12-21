@@ -46,6 +46,9 @@ use serde_json::{json, Value};
 #[path = "support/daemon_sessions.rs"]
 mod sessions;
 
+#[path = "support/daemon_transcript.rs"]
+mod transcript;
+
 #[path = "support/daemon_setup.rs"]
 mod setup;
 
@@ -197,6 +200,9 @@ mod sync;
 #[cfg(unix)]
 #[path = "support/daemon_devices.rs"]
 mod devices;
+#[cfg(unix)]
+#[path = "support/daemon_limits.rs"]
+mod limits;
 // Unix: it links with a machine whose bridge `devices` sets up.
 #[cfg(unix)]
 #[path = "support/daemon_mesh.rs"]
@@ -524,10 +530,11 @@ async fn a_frontend_starts_a_stopped_daemon_as_the_cli_does_then_finds_it() {
     };
     assert!(daemon.connect(hello()).await.unwrap().is_none(), "stopped");
 
-    let (_client, _notifications, started) = daemon
-        .connect_or_start(sandbox.rho("fixed"), hello())
-        .await
-        .unwrap();
+    // An explicit runtime directory wins even when the frontend runs
+    // inside a session whose commands would reach a different socket.
+    let mut rho = sandbox.rho("fixed");
+    rho.env("RHO_DAEMON_RUNTIME_DIR", "");
+    let (_client, _notifications, started) = daemon.connect_or_start(rho, hello()).await.unwrap();
     let pid = sandbox
         .isolated
         .daemon_pid()
@@ -767,3 +774,6 @@ fn kill(pid: u32) {
         .args(["/F", "/PID", &pid.to_string()])
         .output();
 }
+
+#[path = "support/daemon_uploads.rs"]
+mod uploads;

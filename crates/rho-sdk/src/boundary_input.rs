@@ -46,9 +46,12 @@ impl std::fmt::Debug for BoundaryInputRequest {
     }
 }
 
-pub(crate) struct BoundaryReply {
-    pub(crate) input: Option<UserInput>,
-    pub(crate) accepted: oneshot::Sender<()>,
+pub(crate) enum BoundaryReply {
+    Respond {
+        input: Option<UserInput>,
+        accepted: oneshot::Sender<()>,
+    },
+    FinishAfterTool(String),
 }
 
 /// Creates a channel with room for the sole outstanding checkpoint of a run.
@@ -67,6 +70,17 @@ impl BoundaryInputRequest {
     }
     pub fn boundary(&self) -> InputBoundary {
         self.boundary
+    }
+
+    /// At [`InputBoundary::BeforeProvider`], request an empty successful reply
+    /// instead of another provider step. Use only in place of `respond(None)`:
+    /// leave later arrivals for the next run, but keep servicing checkpoints.
+    ///
+    /// This is advisory. Only a sole successful synchronous model tool call
+    /// matching `call_id` with no other content or pending work qualifies.
+    /// Otherwise (including at other boundaries) this acts like `respond(None)`.
+    pub fn finish_after_tool(self, call_id: String) {
+        let _ = self.response.send(BoundaryReply::FinishAfterTool(call_id));
     }
 
     /// Hands the collected input to the runtime and waits for its acceptance.
@@ -100,7 +114,7 @@ impl BoundaryInputRequest {
         let (accepted, receiver) = oneshot::channel();
         let sent = self
             .response
-            .send(BoundaryReply { input, accepted })
+            .send(BoundaryReply::Respond { input, accepted })
             .is_ok();
         async move { sent && receiver.await.is_ok() }
     }

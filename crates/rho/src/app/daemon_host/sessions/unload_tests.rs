@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobId, JobRecord, JobRegistry, JobStore},
+            jobs::{JobRecord, JobRegistry, JobStore},
             sessions::{
                 engine::Engine,
                 feed::ResumeFrom,
@@ -185,52 +185,25 @@ async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade()
     );
 }
 
-// Covers: discarding an unsaved session whose folder is a lead's own, made
-// in the rho home's `leads` before a first prompt that never arrived,
-// removes that folder while it is empty and leaves one that holds a file,
-// an empty one another job still works in (a saved lead, unloaded), the
-// leads root itself (where a lead's draft works), a folder outside it, and
-// a symlink put in a lead folder's place, with its target. Kills: a
-// discarded lead leaving its empty folder behind, and a removal that
-// reaches anything but an empty lead folder no one else remembers.
+// Covers: an empty workspace under leads can predate the session or be
+// replaced while it is open. Discard the job, not the directory (#2512).
 // Owner: daemon idle session unload.
 #[tokio::test]
-async fn a_discarded_lead_takes_its_empty_folder_and_nothing_else() {
+async fn discarding_unsaved_sessions_preserves_their_workspaces() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let home_path = crate::paths::canonicalize(home.path()).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home_path).unwrap()));
     let sessions = Sessions::new(jobs, &home_path, ScriptedForge::new());
     let leads = home_path.join("leads");
-    let elsewhere = home_path.join("scratch").join("empty");
-    let (empty, holding) = (leads.join("fix-the-parser"), leads.join("ship-it"));
-    let shared = leads.join("coordinate");
-    for folder in [&empty, &holding, &shared, &elsewhere] {
+    let existing = leads.join("existing");
+    let replaced = leads.join("replaced");
+    for folder in [&existing, &replaced] {
         std::fs::create_dir_all(folder).unwrap();
+        load_unsaved_in(&sessions, &root, folder.clone()).await;
     }
-    std::fs::write(holding.join("brief.md"), "# Goal\n").unwrap();
-    let saved_lead =
-        JobRecord::new_session(JobId::generate(), shared.clone(), rho_sdk::SessionId::new());
-    sessions.jobs.register(saved_lead).unwrap();
-    // (the folder the session works in, the path checked after the
-    // discard, whether it is there)
-    let mut cases = vec![
-        (empty.clone(), empty, false),
-        (holding.clone(), holding.join("brief.md"), true),
-        (shared.clone(), shared, true),
-        (leads.clone(), leads.clone(), true),
-        (elsewhere.clone(), elsewhere.clone(), true),
-    ];
-    #[cfg(unix)]
-    {
-        // Recorded as a folder at the open, a symlink to an empty folder
-        // elsewhere by the discard.
-        let swapped = leads.join("swapped");
-        std::os::unix::fs::symlink(&elsewhere, &swapped).unwrap();
-        cases.push((swapped.clone(), swapped, true));
-    }
-    for (workspace, _, _) in &cases {
-        load_unsaved_in(&sessions, &root, workspace.clone()).await;
-    }
+    let original = leads.join("original");
+    std::fs::rename(&replaced, &original).unwrap();
+    std::fs::create_dir(&replaced).unwrap();
 
     sessions.sweep(GRACE).await;
     tokio::time::pause();
@@ -238,13 +211,9 @@ async fn a_discarded_lead_takes_its_empty_folder_and_nothing_else() {
     tokio::time::resume();
     sessions.sweep(GRACE).await;
 
-    let there: Vec<_> = cases
-        .iter()
-        .map(|(_, checked, _)| (checked.clone(), checked.symlink_metadata().is_ok()))
-        .collect();
-    let expected: Vec<_> = cases
-        .into_iter()
-        .map(|(_, checked, there)| (checked, there))
-        .collect();
-    assert_eq!((sessions.loaded().is_empty(), there), (true, expected));
+    assert!(sessions.loaded().is_empty());
+    assert!(sessions.jobs.list().is_empty());
+    for folder in [existing, replaced, original] {
+        assert!(folder.is_dir(), "missing workspace: {}", folder.display());
+    }
 }

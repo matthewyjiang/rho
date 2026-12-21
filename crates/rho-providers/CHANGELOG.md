@@ -1,5 +1,35 @@
 # Changelog
 
+## [3.17.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.16.0...rho-providers-v3.17.0) (2026-12-17)
+
+
+### Features
+
+* **daemon:** let direct frontends read aggregate usage history ([#2571](https://github.com/matthewyjiang/rho/issues/2571)) ([e21e482](https://github.com/matthewyjiang/rho/commit/e21e482513f34a9f41cb1a817f23b299d7dc8050))
+
+## [3.16.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.15.0...rho-providers-v3.16.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+* **providers:** resolve metadata for account-routed CLIProxyAPI models ([#2558](https://github.com/matthewyjiang/rho/issues/2558)) ([6b4692f](https://github.com/matthewyjiang/rho/commit/6b4692fde3c5a785ff43c174fd63339284ce85cf))
+
+## [3.15.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.14.0...rho-providers-v3.15.0) (2026-12-13)
+
+
+### Features
+
+* **protocol:** read provider limits through the daemon ([#2542](https://github.com/matthewyjiang/rho/issues/2542)) ([d52fd56](https://github.com/matthewyjiang/rho/commit/d52fd564a7ff3031ad8914267b0dd5f0a85a490a))
+* **providers:** add an opt-in CLIProxyAPI profile ([#2539](https://github.com/matthewyjiang/rho/issues/2539)) ([9aa592b](https://github.com/matthewyjiang/rho/commit/9aa592beb8bc5786ca8d604c40b81f5565646216))
+* **providers:** resolve CLIProxyAPI model metadata automatically ([#2540](https://github.com/matthewyjiang/rho/issues/2540)) ([419d4bb](https://github.com/matthewyjiang/rho/commit/419d4bb7aeb45899c170824dec6c9511bbea2b7a))
+
+
+### Bug Fixes
+
+* **tui:** let Esc cancel provider login before the first prompt ([#2535](https://github.com/matthewyjiang/rho/issues/2535)) ([30044e5](https://github.com/matthewyjiang/rho/commit/30044e52ab82f8dc8e1f49fafd7124b2f12e30f8))
+
 ## [3.14.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.13.0...rho-providers-v3.14.0) (2026-12-12)
 
 

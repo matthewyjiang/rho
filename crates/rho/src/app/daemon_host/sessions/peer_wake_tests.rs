@@ -659,6 +659,9 @@ async fn a_holder_keeps_a_question_until_a_turn_of_it_took_its_notice() {
 // Owner: daemon wake for started sessions.
 #[tokio::test]
 async fn a_deleted_starter_gives_its_unanswered_questions_back_to_the_person() {
+    let Some(_home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
     let fixture = Fixture::unwatched().await;
     let (child, _answers) = asking_starter(&fixture).await;
     let starter_id = session_to_wire(fixture.starter.id.clone());

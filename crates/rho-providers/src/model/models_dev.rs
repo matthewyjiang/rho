@@ -11,12 +11,17 @@ use crate::{
     reasoning::ReasoningLevel,
 };
 
+#[path = "models_dev_cliproxyapi.rs"]
+mod cliproxyapi;
 #[path = "models_dev_document.rs"]
 mod document;
 #[path = "models_dev_hydrate.rs"]
 mod hydrate;
 #[path = "models_dev_overrides.rs"]
 mod overrides;
+#[path = "models_dev_prices.rs"]
+mod prices;
+pub use prices::CachedPrices;
 #[path = "models_dev_sdk.rs"]
 mod sdk;
 pub use hydrate::{
@@ -319,7 +324,7 @@ pub fn custom_model_id_catalog_miss(provider: &str, model: &str) -> Option<Catal
 /// Custom hosts can borrow another slug (`catalog = "llmgateway"`) or read the
 /// shared model-id tree with unsplit `slug/model` ids
 /// (`catalog_mode = "model-id"`). A models.toml
-/// `catalog` value wins and may also remap the model id (`anthropic/claude-sonnet-4-5`).
+/// `catalog` value or a bound endpoint is handled before this default lookup.
 ///
 /// Built-in providers are deliberately left on their provider-facing name:
 /// hydrate writes their rows under that name, not under `metadata_upstream`
@@ -330,13 +335,9 @@ pub fn custom_model_id_catalog_miss(provider: &str, model: &str) -> Option<Catal
 fn catalog_source_for(
     provider: &str,
     model: &str,
-    local: Option<&toml::map::Map<String, toml::Value>>,
+    descriptor: Option<&crate::provider::ProviderDescriptor>,
 ) -> (String, String) {
-    if let Some(source) = local.and_then(|table| overrides::local_catalog_source(table, model)) {
-        return source;
-    }
-    let Some(descriptor) = crate::provider::provider_descriptor(provider)
-        .filter(|descriptor| descriptor.is_custom_openai_compatible())
+    let Some(descriptor) = descriptor.filter(|descriptor| descriptor.is_custom_openai_compatible())
     else {
         return (provider.to_string(), model.to_string());
     };
@@ -444,8 +445,13 @@ fn load_model_metadata(
         ));
     }
     row_from_catalog_source(provider, model, local.as_ref(), freshness).or_else(|| {
-        // An alias discovery recorded (`zai-glm-latest`) borrows the listed
-        // model's row. Its own user overrides still apply on top.
+        // Discovery aliases can't disambiguate a proxy's models.dev identity.
+        if crate::provider::provider_descriptor(provider)
+            .is_some_and(|d| d.bound_endpoint.is_some())
+        {
+            return None;
+        }
+        // Other providers' aliases borrow the listed row with their own overrides.
         let listed = super::provider_models::canonical_model_for_alias(provider, model)?;
         Some(overrides::merge_optional_toml_override(
             row_from_catalog_source(provider, &listed, None, freshness)?,
@@ -457,6 +463,10 @@ fn load_model_metadata(
 /// Whether models.dev has a row for exactly this id, without alias fallback.
 /// Discovery uses it to choose which of a model's ids to list.
 pub(super) fn has_catalog_row(provider: &str, model: &str) -> bool {
+    if crate::provider::provider_descriptor(provider).is_some_and(|d| d.bound_endpoint.is_some()) {
+        // Inferring a route's metadata must not change which alias discovery keeps.
+        return cliproxyapi::has_exact_row(model);
+    }
     row_from_catalog_source(provider, model, None, CacheFreshness::AllowStale).is_some()
 }
 
@@ -469,14 +479,17 @@ fn row_from_catalog_source(
     local: Option<&toml::map::Map<String, toml::Value>>,
     freshness: CacheFreshness,
 ) -> Option<ModelMetadata> {
-    let (cache_provider, cache_model) = catalog_source_for(provider, model, local);
-    let metadata = cached_upstream_row(&cache_provider, &cache_model, freshness)?;
-    let (override_provider, override_model) =
-        builtin_override_identity(&cache_provider, &cache_model);
-    let metadata = overrides::merge_optional_toml_override(
-        metadata,
-        overrides::builtin_override_table(&override_provider, &override_model),
-    );
+    let descriptor = crate::provider::provider_descriptor(provider);
+    let explicit = local.and_then(|table| overrides::local_catalog_source(table, model));
+    let metadata = if descriptor.is_some_and(|d| d.bound_endpoint.is_some()) {
+        cliproxyapi::resolve(model, explicit, freshness)?
+    } else {
+        let (source, id) =
+            explicit.unwrap_or_else(|| catalog_source_for(provider, model, descriptor));
+        let metadata = cached_upstream_row(&source, &id, freshness)?;
+        let (source, id) = builtin_override_identity(&source, &id);
+        overrides::apply_builtin_overrides(&source, &id, metadata)
+    };
     let metadata = apply_provider_capabilities(provider, model, metadata);
     Some(overrides::merge_optional_toml_override(metadata, local))
 }
@@ -664,19 +677,32 @@ fn cached_upstream_row(
     model: &str,
     freshness: CacheFreshness,
 ) -> Option<ModelMetadata> {
-    let cache_provider = provider;
-    let cache_model = model;
-    let (contents, cache_version): (String, i64) = with_models_dev_cache(|connection| {
-        connection.query_row(
-            "select metadata_json, cache_version from model_metadata
-             where provider = ?1 and model = ?2",
-            params![cache_provider, cache_model],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-    })
-    .ok()?
-    .ok()?;
-    let cached: ModelMetadata = serde_json::from_str(&contents).ok()?;
+    let (contents, cache_version) =
+        with_models_dev_cache(|connection| cached_entry(connection, provider, model))
+            .ok()?
+            .ok()?;
+    decode_cached_row(&contents, cache_version, freshness)
+}
+
+fn cached_entry(
+    connection: &Connection,
+    provider: &str,
+    model: &str,
+) -> rusqlite::Result<(String, i64)> {
+    connection.query_row(
+        "select metadata_json, cache_version from model_metadata
+         where provider = ?1 and model = ?2",
+        params![provider, model],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+fn decode_cached_row(
+    contents: &str,
+    cache_version: i64,
+    freshness: CacheFreshness,
+) -> Option<ModelMetadata> {
+    let cached: ModelMetadata = serde_json::from_str(contents).ok()?;
     if !should_rehydrate_cached_metadata(cache_version, &cached) {
         return Some(cached);
     }
@@ -691,15 +717,26 @@ fn should_rehydrate_cached_metadata(cache_version: i64, cached: &ModelMetadata) 
 }
 
 /// Writes a batch of model metadata rows in a single SQLite transaction with a prepared statement.
-fn write_cached_upstream_model_metadata_batch<'a, I>(entries: I) -> usize
+fn write_cached_upstream_model_metadata_batch<'a, I>(
+    entries: I,
+    proxy_index: Option<cliproxyapi::IndexUpdate<'_>>,
+) -> usize
 where
     I: IntoIterator<Item = (&'a str, &'a str, &'a ModelMetadata)>,
 {
     with_models_dev_cache(|connection| {
-        let Ok(tx) = connection.transaction() else {
+        let Ok(tx) = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) else {
             return 0;
         };
+        let canonical = match proxy_index {
+            Some(update) => match update.catalog(&tx) {
+                Ok(catalog) => catalog,
+                Err(_) => return 0,
+            },
+            None => None,
+        };
         let mut written = 0;
+        let mut tree_ids = Vec::new();
         {
             let Ok(mut stmt) = tx.prepare_cached(
                 "insert into model_metadata (provider, model, metadata_json, updated_at, cache_version)
@@ -712,6 +749,9 @@ where
                 return 0;
             };
             for (provider, model, row) in entries {
+                if provider == cliproxyapi::PARTIAL_ROWS && canonical.is_none() {
+                    continue;
+                }
                 let Ok(contents) = serde_json::to_string(row) else {
                     continue;
                 };
@@ -725,7 +765,20 @@ where
                     .is_ok()
                 {
                     written += 1;
+                    if canonical.is_some() && matches!(provider, MODEL_ID_CATALOG_CACHE_PROVIDER | cliproxyapi::PARTIAL_ROWS) {
+                        tree_ids.push((provider, model));
+                    }
+                } else if canonical.is_some() {
+                    return 0;
                 }
+            }
+        }
+        if written == 0 {
+            return 0;
+        }
+        if let Some(canonical) = canonical {
+            if cliproxyapi::replace_index(&tx, canonical, tree_ids.into_iter()).is_err() {
+                return 0;
             }
         }
         if tx.commit().is_err() {
@@ -836,15 +889,17 @@ pub fn write_cached_model_metadata_for_tests(
     model: &str,
     metadata: &ModelMetadata,
 ) {
-    write_cached_upstream_model_metadata_batch([(provider, model, metadata)]);
+    write_cached_upstream_model_metadata_batch(
+        [(provider, model, metadata)],
+        /*proxy_index*/ None,
+    );
     super::display_name::forget_provider_display_names(provider);
 }
 
 /// Marks the on-disk catalog snapshot current for tests that pre-seed rows.
 #[doc(hidden)]
 pub fn mark_catalog_snapshot_current_for_tests() {
-    let _ = hydrate::mark_catalog_snapshot_current();
-    hydrate::apply_in_memory_catalog_ready();
+    hydrate::mark_test_snapshot_current();
 }
 
 /// Ages the on-disk catalog snapshot past the freshness window for tests.

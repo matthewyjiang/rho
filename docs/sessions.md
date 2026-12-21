@@ -472,6 +472,10 @@ rho sessions cleanup --force   # allow stale non-terminal related runs
 
 `export` writes the active transcript path for a saved session. Formats are HTML (default), Markdown (`.md`), and JSON (`.json`). The path extension selects the format unless you pass `--format`. When you omit `--output`, Rho writes under `~/.rho/exports/` (or `$RHO_HOME/exports/`) with a timestamped name that includes the short id and optional title slug. Existing files are refused unless you pass `--force`.
 
+Open the HTML file in a browser without a network connection. Use the turn list to jump to a prompt, press `/` to search, or open a tool step to inspect its arguments, changes and output. HTML and Markdown include timestamps and attached PNG, JPEG, GIF and WebP images. Rho does not fetch images from paths or URLs. Markdown shows potentially active markup as literal text.
+
+Review a transcript before sharing. Tool arguments, files and output can contain sensitive information. JSON keeps the original display messages and session metadata for scripts. It can include fields you don't see in the HTML reader.
+
 `rename` sets the stored session title by UUID or unique prefix. Multi-word titles work without quotes (`rho sessions rename abc123 my new title`). Inside the TUI, `/title <name>` renames the current session. Rho trims the title, and refuses one that is empty, longer than 500 characters, or contains a control character such as a newline.
 
 `rm` accepts one or more session ids or unique prefixes. It checks every id before deleting anything. If it can't delete a session, it reports it, deletes the rest, and exits non-zero. It deletes each session transcript unit (folder layout or legacy flat `.jsonl`), its web sidecar, and its session index row. Folder deletion also removes delegated runs nested under `subagents/`. Rho still removes older or legacy-session runs under `~/.rho/subagents/` when their `result.json` records the session as `parent_session_id`. Usage ledger rows are **not** deleted, so cost history remains.

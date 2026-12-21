@@ -339,6 +339,10 @@ impl App {
     /// composer, and shows once the loop finds
     /// one: it must not replace a draft or an open picker.
     async fn show_next_daemon_input(&mut self) {
+        // Even a turn started elsewhere must not redirect management-key input.
+        if matches!(self.input_ui.composer(), ComposerMode::ProxyMonitor(_)) {
+            return;
+        }
         let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input)
             && !self.input_ui.has_pending_draft();
         if !self.daemon_turn_runs() && !composer_free {

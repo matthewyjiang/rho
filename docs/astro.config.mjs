@@ -97,6 +97,7 @@ export default defineConfig({
     indexPagesIntegration(),
     starlight({
       title: site.title,
+      favicon: `/${site.mark.light}`,
       description: site.description,
       // The top bar draws its own GitHub link; this one shows in the mobile menu.
       social: [{ icon: 'github', label: 'GitHub', href: site.repo }],

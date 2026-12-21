@@ -750,6 +750,93 @@ async fn a_daemon_stop_cancels_an_agents_turn() {
     );
 }
 
+// Covers: a refused runtime mode adds neither a worktree nor a branch,
+// whether asked for, configured, or inherited. An explicit override wins.
+// Owner: daemon session creation before worktree allocation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_mode_adds_no_worktree_or_branch() {
+    use super::git_repo::{git, init_repo};
+
+    let sandbox = Sandbox::new();
+    let repo = &sandbox.workspace;
+    init_repo(repo);
+    sandbox.set_permission_mode("plan");
+    let client = sandbox.start_daemon("tool-call").await;
+    let parent = sandbox.new_session(&client).await;
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: parent.clone(),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(PermissionMode::Supervised),
+            },
+        })
+        .await
+        .unwrap();
+    let mut inherited = on_antigravity(
+        &sandbox,
+        fake_antigravity_playing(&sandbox, "session.json"),
+        Some(parent),
+    );
+    inherited.params.worktree = true;
+    let mut configured = on_runtime(
+        AgentRuntime::Devin,
+        &sandbox,
+        super::devin_sessions::fake_devin(&sandbox),
+        /*parent*/ None,
+    );
+    configured.params.worktree = true;
+    let asked = configured
+        .clone()
+        .permission_mode(PermissionMode::AllowEdits);
+    let checkouts = || {
+        (
+            git(repo, &["worktree", "list", "--porcelain"]),
+            git(repo, &["branch", "--list"]),
+        )
+    };
+    let before = checkouts();
+    let unsupported = |mode| {
+        Some(
+            serde_json::to_value(rho_protocol::PermissionModeUnsupported::new(
+                AgentRuntime::Devin,
+                mode,
+                vec![PermissionMode::Bypass],
+            ))
+            .unwrap(),
+        )
+    };
+    for (query, code, data) in [
+        (
+            &asked,
+            ErrorCode::PermissionModeUnsupported,
+            unsupported(PermissionMode::AllowEdits),
+        ),
+        (
+            &configured,
+            ErrorCode::PermissionModeUnsupported,
+            unsupported(PermissionMode::Plan),
+        ),
+        (&inherited, ErrorCode::SessionOpenFailed, None),
+    ] {
+        let Err(ClientError::Rpc { error, .. }) = client.request::<SessionNewQueried>(query).await
+        else {
+            panic!("expected a refused open");
+        };
+        assert_eq!((error.error_code(), error.data), (Some(code), data));
+    }
+    assert_eq!(checkouts(), before);
+
+    let opened = client
+        .request::<SessionNewQueried>(&inherited.permission_mode(PermissionMode::Bypass))
+        .await
+        .unwrap();
+    let worktree = opened.worktree.unwrap();
+    assert_eq!(
+        git(&worktree.path, &["branch", "--show-current"]),
+        worktree.branch
+    );
+}
+
 // Covers: a new agent session whose open is refused after its file was
 // written, here for the permission mode chosen for the sessions its parent
 // starts, which the agent cannot take (Supervised, with nobody to attend

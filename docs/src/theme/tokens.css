@@ -1,113 +1,55 @@
-/*
- * Aurora tokens: the palette, radii and type scale for both modes, then the
- * map onto Starlight's variables. Dark is the :root default; light overrides.
- * Shared by every site that copies docs/src/theme/; nothing here names a site.
- */
+/* Shared palette. Dark is the default until ThemeProvider sets the mode. */
 :root {
-  --bg: #0c0b0f;
-  --bg-raised: #17161c;
-  --fg: #f5f3f0;
-  --fg-body: #d9d6d2;
-  --fg-2: #aaa6a1;
-  --fg-3: #8a8681;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --surface: rgba(255, 255, 255, 0.05);
-  --surface-2: rgba(255, 255, 255, 0.03);
-  --code-bg: rgba(255, 255, 255, 0.035);
-  --cmd-bg: rgba(255, 255, 255, 0.05);
-  --search-bg: rgba(255, 255, 255, 0.04);
-  --pill-ghost-bg: rgba(255, 255, 255, 0.04);
-
-  --accent: #ff6b5e;
-  --accent-hover: #ff8579;
-  --accent-ink: #1f0906;
-  --accent-text: #ff9086;
-  --accent-soft: rgba(255, 107, 94, 0.16);
-  --accent-line: rgba(255, 107, 94, 0.5);
-
-  --glow-a: var(--accent);
-  --glow-b: #6d5dfc;
-  --glow-c: #ffb36b;
-  --glow-alpha: 0.55;
-
-  --tb-bg: rgba(12, 11, 15, 0.55);
-  --tb-line: rgba(255, 255, 255, 0.06);
-  --tb-link: #b9b5b0;
-  --tb-hover: rgba(255, 255, 255, 0.06);
-  --tb-active: rgba(255, 255, 255, 0.08);
-
-  --mark-bg: #f5f3f0;
-  --mark-fg: #0c0b0f;
-  --mark-shadow: 0 10px 30px -8px rgba(0, 0, 0, 0.6);
-
+  --bg: #161623;
+  --bg-raised: #252537;
+  --fg: #fffaf3;
+  --fg-body: #dedcec;
+  --fg-2: #c0bed4;
+  --fg-3: #a09eb8;
+  --line: #393949;
+  --surface: #252537;
+  --accent: #a8bcff;
+  --hot: #ffca9c;
   --shot-bg: #0d1117;
-  --shot-line: rgba(255, 255, 255, 0.09);
-  --shot-shadow: 0 40px 100px -30px rgba(0, 0, 0, 0.85);
-
-  --side-active-bg: rgba(255, 255, 255, 0.07);
-  --side-active-fg: var(--fg);
-
-  --r-pill: 999px;
-  --r-panel: 14px;
-  --r-tile: 18px;
-
-  --hero-size: clamp(4.75rem, 14vw, 9.5rem);
-  --hero-weight: 640;
-  --hero-track: -0.04em;
 }
 :root[data-theme='light'] {
-  --bg: #faf8f5;
+  --bg: #fffaf3;
   --bg-raised: #ffffff;
-  --fg: #16141a;
-  --fg-body: #2e2b33;
-  --fg-2: #5a5660;
-  --fg-3: #6d6973;
-  --line: rgba(22, 20, 30, 0.09);
-  --line-strong: rgba(22, 20, 30, 0.17);
-  --surface: rgba(22, 20, 30, 0.045);
-  --surface-2: rgba(22, 20, 30, 0.025);
-  --code-bg: rgba(255, 255, 255, 0.7);
-  --cmd-bg: rgba(255, 255, 255, 0.65);
-  --search-bg: rgba(255, 255, 255, 0.55);
-  --pill-ghost-bg: rgba(255, 255, 255, 0.55);
-
-  /* Dark enough that white button text passes AA (4.88:1, hover 5.95:1). */
-  --accent: #cf3a2f;
-  --accent-hover: #b8322a;
-  --accent-ink: #ffffff;
-  --accent-text: #c3362b;
-  /* Tints keep the lighter #e5463a base; they never sit behind text. */
-  --accent-soft: rgba(229, 70, 58, 0.12);
-  --accent-line: rgba(229, 70, 58, 0.45);
-
-  /* The glow uses the lighter coral, not the darker button accent. */
-  --glow-a: #e5463a;
-  --glow-b: #8c80ff;
-  --glow-c: #ffc38a;
-  --glow-alpha: 0.32;
-
-  --tb-bg: rgba(250, 248, 245, 0.62);
-  --tb-line: rgba(22, 20, 30, 0.07);
-  --tb-link: #4d4953;
-  --tb-hover: rgba(22, 20, 30, 0.05);
-  --tb-active: rgba(22, 20, 30, 0.07);
-
-  --mark-bg: #16141a;
-  --mark-fg: #faf8f5;
-  --mark-shadow: 0 10px 30px -10px rgba(22, 20, 30, 0.35);
-
+  --fg: #22213c;
+  --fg-body: #37354e;
+  --fg-2: #55536b;
+  --fg-3: #68667b;
+  --line: #dfd9d3;
+  --surface: #efedf6;
+  --accent: #394ebe;
+  --hot: #a04218;
   --shot-bg: #ffffff;
-  --shot-line: rgba(22, 20, 30, 0.1);
-  --shot-shadow: 0 40px 90px -36px rgba(40, 30, 60, 0.35);
-
-  --side-active-bg: rgba(22, 20, 30, 0.06);
 }
-
 
 /* ---------- Tokens -> Starlight ---------- */
 :root,
 :root[data-theme='light'] {
+  --surface-2: color-mix(in srgb, var(--surface) 50%, var(--bg));
+  --line-strong: color-mix(in srgb, var(--fg) 25%, var(--bg));
+  --code-bg: var(--surface);
+  --search-bg: var(--bg);
+  --accent-hover: var(--fg);
+  --accent-ink: var(--bg);
+  --accent-text: var(--accent);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  --accent-line: color-mix(in srgb, var(--accent) 60%, transparent);
+  --tb-bg: var(--bg);
+  --tb-line: var(--line);
+  --tb-link: var(--fg-2);
+  --tb-hover: var(--surface);
+  --tb-active: var(--surface);
+  --side-active-bg: var(--surface);
+  --side-active-fg: var(--accent);
+  --shot-line: var(--line);
+  --shot-shadow: 0 15px 38px #10102826;
+  --r-pill: 0.5rem;
+  --r-panel: 0.75rem;
+
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
   --sl-font: var(--font-sans);
@@ -136,9 +78,9 @@
   --sl-color-bg-inline-code: var(--surface);
   /* Top bar: one row on wide screens, two below 50rem (see Header.astro). */
   --tb-row: 3.5rem;
-  --sl-nav-height: 3.75rem;
-  --sl-text-h1: clamp(2rem, 3.4vw, 2.6rem);
-  --sl-text-h2: 1.5rem;
+  --sl-nav-height: 4.5rem;
+  --sl-text-h1: clamp(2.25rem, 5vw, 3.75rem);
+  --sl-text-h2: 1.75rem;
   --sl-text-h3: 1.2rem;
   --sl-line-height: 1.7;
   --sl-content-width: 46rem;

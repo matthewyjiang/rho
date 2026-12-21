@@ -61,6 +61,9 @@
 //! | [`SESSION_SURFACE_ACTION`] | [`SessionSurfaceActionParams`] | [`SessionSurfaceActionResponse`] |
 //! | [`SESSION_ATTACH`] | [`SessionAttachQuery`]: [`SessionAttachParams`], with an entry cursor, a window and a tool output deferral beside it | [`SessionAttachAnswer`]: [`SessionAttachResponse`], with where the replay resumed and what it left out beside it |
 //! | [`SESSION_OBSERVE`] | [`SessionObserveQuery`]: [`SessionObserveParams`], with an entry cursor, a window and a tool output deferral beside it | [`SessionAttachAnswer`] |
+//! | [`SESSION_EXPORT_BEGIN`] | [`SessionExportBeginParams`] | [`SessionExportBeginResponse`] |
+//! | [`SESSION_EXPORT_READ`] | [`SessionExportReadParams`] | [`SessionExportReadResponse`] |
+//! | [`SESSION_EXPORT_CLOSE`] | [`SessionExportCloseParams`] | [`SessionExportCloseResponse`] |
 //! | [`SESSION_HISTORY`] | [`SessionHistoryParams`] | [`SessionHistoryResponse`] |
 //! | [`SESSION_TOOL_OUTPUT`] | [`SessionToolOutputParams`] | [`SessionToolOutputResponse`] |
 //! | [`SESSION_DETACH`] | [`SessionDetachParams`] | [`SessionDetachResponse`] |
@@ -96,8 +99,15 @@
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
+//! | [`LIMITS_CLIPROXYAPI_GET`] | [`MonitorGetParams`] | [`MonitorGetResponse`] |
+//! | [`LIMITS_CLIPROXYAPI_VALIDATE`] | [`MonitorValidateParams`] | [`MonitorValidateResponse`] |
+//! | [`LIMITS_CLIPROXYAPI_ENABLE`] | [`MonitorEnableParams`] | [`MonitorEnableResponse`] |
+//! | [`LIMITS_READ`] | [`LimitsReadParams`] | [`LimitsReadResponse`] |
+//! | [`USAGE_HISTORY_READ`] | [`UsageHistoryReadParams`] | [`UsageHistoryReadResponse`] |
 //! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
+//! | [`AUTH_CLIPROXYAPI_GET`] | [`CliProxyApiGetParams`] | [`CliProxyApiGetResponse`] |
+//! | [`AUTH_CLIPROXYAPI_SET`] | [`CliProxyApiSetParams`] | [`CliProxyApiSetResponse`] |
 //! | [`AUTH_KEY`] | [`AuthKeyParams`] | [`AuthKeyResponse`] |
 //! | [`AUTH_LOGOUT`] | [`AuthLogoutParams`] | [`AuthLogoutResponse`] |
 //! | [`AUTH_LOGIN`] | [`AuthLoginParams`] | [`AuthLoginResponse`] |
@@ -146,6 +156,10 @@
 //! | [`BROWSER_CLOSE`] | [`BrowserCloseParams`] | [`BrowserCloseResponse`] |
 //! | [`HOST_INFO`] | [`HostInfoParams`] | [`HostInfo`] |
 //! | [`HOST_STREAM_READ`] | [`HostStreamReadParams`] | [`HostStreamReadResponse`] |
+//! | [`HOST_UPLOAD_BEGIN`] | [`UploadBeginParams`] | [`UploadBeginResponse`] |
+//! | [`HOST_UPLOAD_WRITE`] | [`UploadWriteParams`] | [`UploadWriteResponse`] |
+//! | [`HOST_UPLOAD_FINISH`] | [`UploadFinishParams`] | [`UploadFinishResponse`] |
+//! | [`HOST_UPLOAD_ABORT`] | [`UploadAbortParams`] | [`UploadAbortResponse`] |
 //! | [`HOST_STREAM_CLOSE`] | [`HostStreamCloseParams`] | [`HostStreamCloseResponse`] |
 //! | [`HOST_SHELL_OPEN`] | [`HostShellOpenParams`] | [`HostShellOpenResponse`] |
 //! | [`HOST_SHELL_INPUT`] | [`HostShellInputParams`] | [`HostShellInputResponse`] |
@@ -182,6 +196,7 @@ mod auth;
 mod background;
 mod browser;
 mod catalog;
+mod cliproxyapi;
 mod compression;
 mod config;
 mod config_table;
@@ -205,6 +220,7 @@ mod host;
 mod input;
 mod inspect;
 mod job;
+mod limits;
 mod login;
 mod machine_starter;
 mod mark;
@@ -222,6 +238,7 @@ mod mesh_join;
 mod mesh_live;
 mod mesh_notices;
 mod models;
+mod monitor;
 mod options;
 mod origin;
 mod outcome;
@@ -244,7 +261,10 @@ mod surface;
 mod sync;
 mod sync_journal;
 mod tool_output;
+pub(crate) mod transcript;
 mod tree;
+mod upload;
+mod usage;
 mod worktree;
 
 pub use agents::*;
@@ -252,6 +272,7 @@ pub use auth::*;
 pub use background::*;
 pub use browser::*;
 pub use catalog::*;
+pub use cliproxyapi::*;
 pub use compression::*;
 pub use config::*;
 pub use config_table::*;
@@ -275,6 +296,7 @@ pub use host::*;
 pub use input::*;
 pub use inspect::*;
 pub use job::*;
+pub use limits::*;
 pub use login::*;
 pub use machine_starter::*;
 pub use mark::*;
@@ -292,6 +314,7 @@ pub use mesh_join::*;
 pub use mesh_live::*;
 pub use mesh_notices::*;
 pub use models::*;
+pub use monitor::*;
 pub use options::*;
 pub use origin::*;
 pub use outcome::*;
@@ -314,7 +337,10 @@ pub use surface::*;
 pub use sync::*;
 pub use sync_journal::*;
 pub use tool_output::*;
+pub use transcript::*;
 pub use tree::*;
+pub use upload::*;
+pub use usage::*;
 pub use worktree::*;
 
 /// A request method with typed params and result.
@@ -689,6 +715,9 @@ protocol! {
         SessionAttach = SESSION_ATTACH: SessionAttachParams as SessionAttachQuery => SessionAttachResponse as SessionAttachAnswer,
         // NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
         SessionObserve = SESSION_OBSERVE: SessionObserveParams as SessionObserveQuery => SessionAttachResponse as SessionAttachAnswer,
+        SessionExportBegin = SESSION_EXPORT_BEGIN: SessionExportBeginParams => SessionExportBeginResponse,
+        SessionExportRead = SESSION_EXPORT_READ: SessionExportReadParams => SessionExportReadResponse,
+        SessionExportClose = SESSION_EXPORT_CLOSE: SessionExportCloseParams => SessionExportCloseResponse,
         SessionHistory = SESSION_HISTORY: SessionHistoryParams => SessionHistoryResponse,
         SessionToolOutput = SESSION_TOOL_OUTPUT: SessionToolOutputParams => SessionToolOutputResponse,
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
@@ -728,8 +757,15 @@ protocol! {
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
+        MonitorGet = LIMITS_CLIPROXYAPI_GET: MonitorGetParams => MonitorGetResponse,
+        MonitorValidate = LIMITS_CLIPROXYAPI_VALIDATE: MonitorValidateParams => MonitorValidateResponse,
+        MonitorEnable = LIMITS_CLIPROXYAPI_ENABLE: MonitorEnableParams => MonitorEnableResponse,
+        LimitsRead = LIMITS_READ: LimitsReadParams => LimitsReadResponse,
+        UsageHistoryRead = USAGE_HISTORY_READ: UsageHistoryReadParams => UsageHistoryReadResponse,
         ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
+        CliProxyApiGet = AUTH_CLIPROXYAPI_GET: CliProxyApiGetParams => CliProxyApiGetResponse,
+        CliProxyApiSet = AUTH_CLIPROXYAPI_SET: CliProxyApiSetParams => CliProxyApiSetResponse,
         AuthKey = AUTH_KEY: AuthKeyParams => AuthKeyResponse,
         AuthLogout = AUTH_LOGOUT: AuthLogoutParams => AuthLogoutResponse,
         AuthLogin = AUTH_LOGIN: AuthLoginParams => AuthLoginResponse,
@@ -785,6 +821,10 @@ protocol! {
         BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
         HostInfoMethod = HOST_INFO: HostInfoParams => HostInfo,
         HostStreamRead = HOST_STREAM_READ: HostStreamReadParams => HostStreamReadResponse,
+        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams => UploadBeginResponse,
+        UploadWrite = HOST_UPLOAD_WRITE: UploadWriteParams => UploadWriteResponse,
+        UploadFinish = HOST_UPLOAD_FINISH: UploadFinishParams => UploadFinishResponse,
+        UploadAbort = HOST_UPLOAD_ABORT: UploadAbortParams => UploadAbortResponse,
         HostStreamClose = HOST_STREAM_CLOSE: HostStreamCloseParams => HostStreamCloseResponse,
         FsLook = FS_LOOK: FsLookParams => FsLookResponse,
         FsFiles = FS_FILES: FsFilesParams => FsFilesResponse,

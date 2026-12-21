@@ -60,6 +60,9 @@ impl App {
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        if self.monitor_key(key, terminal).await? {
+            return Ok(());
+        }
         if self.handle_paste_burst_key(key) {
             return Ok(());
         }
@@ -360,6 +363,7 @@ impl App {
                 }
                 command => self.execute_mcp_command(command, terminal).await,
             },
+            CommandId::Login if self.refuse_second_daemon_login() => Ok(()),
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();

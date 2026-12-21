@@ -103,20 +103,22 @@ async fn switch_to(
     })
 }
 
-/// Installs `switch` on `runtime`, telling clients which prompt file it
-/// now runs on unless the change was `setup`.
+/// Installs `switch` on `runtime`. Outside setup, report a switch to,
+/// between or away from model prompt files.
 pub(super) fn install(
     runtime: &mut SessionRuntime,
     switch: ModelSwitch,
     setup: bool,
 ) -> Result<Applied, RpcError> {
-    // The prompt follows the model alone: a change that kept the model has
-    // no other prompt file to report.
     let moved = !setup && switch.changes_model();
+    let had_file = runtime.has_model_prompt_file();
     runtime.apply_model_switch(switch).map_err(setting_error)?;
-    Ok(Applied::Setting {
-        notice: moved.then(|| runtime.model_prompt_notice()).flatten(),
-    })
+    let notice = if moved && (had_file || runtime.has_model_prompt_file()) {
+        runtime.model_prompt_notice()
+    } else {
+        None
+    };
+    Ok(Applied::Setting { notice })
 }
 
 #[cfg(test)]

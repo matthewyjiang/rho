@@ -266,3 +266,39 @@ fn a_refresh_saves_over_another_sessions_cache_of_the_same_sign_in() {
         Some("github-refresh-2".into())
     );
 }
+
+// Covers: late quota refreshes cannot restore a signed-out account or
+// replace a new login. Both wrappers must address their own stored tokens.
+// Owner: OAuth credential persistence.
+#[test]
+fn late_quota_rotations_only_replace_the_original_login() {
+    let store = MemoryCredentialStore::default();
+    let kimi = |name: &str| KimiTokens {
+        access_token: name.into(),
+        refresh_token: Some(format!("refresh-{name}")),
+        expires_at_unix: None,
+        token_type: "Bearer".into(),
+        scope: String::new(),
+        expires_in: None,
+    };
+    let xai = |name: &str| XaiTokens {
+        access_token: name.into(),
+        refresh_token: Some(format!("refresh-{name}")),
+        expires_at_unix: None,
+        id_token: None,
+    };
+    save_kimi_tokens(&store, &kimi("old")).unwrap();
+    save_xai_tokens(&store, &xai("old")).unwrap();
+    save_refreshed_kimi_tokens(&store, &kimi("old"), &kimi("next")).unwrap();
+    save_refreshed_xai_tokens(&store, &xai("old"), &xai("next")).unwrap();
+    assert_eq!(load_kimi_tokens(&store).unwrap(), Some(kimi("next")));
+    assert_eq!(load_xai_tokens(&store).unwrap(), Some(xai("next")));
+    store
+        .delete_secret(crate::provider::KIMI_TOKENS_ACCOUNT)
+        .unwrap();
+    save_xai_tokens(&store, &xai("other")).unwrap();
+    save_refreshed_kimi_tokens(&store, &kimi("next"), &kimi("late")).unwrap();
+    save_refreshed_xai_tokens(&store, &xai("next"), &xai("late")).unwrap();
+    assert_eq!(load_kimi_tokens(&store).unwrap(), None);
+    assert_eq!(load_xai_tokens(&store).unwrap(), Some(xai("other")));
+}

@@ -44,6 +44,7 @@ mod agents;
 mod agents_file;
 mod auth;
 mod bridge_calls;
+mod cliproxyapi;
 mod compression;
 mod configured;
 mod devices;
@@ -54,6 +55,7 @@ mod hooks_store;
 mod job_feed;
 mod job_records;
 mod jobs;
+mod limits;
 mod logins;
 mod machine;
 mod machine_forge;
@@ -69,6 +71,7 @@ mod mcp_secrets;
 mod mcp_status;
 mod mesh;
 mod models;
+mod monitor;
 mod plugins;
 mod providers;
 mod push;
@@ -108,6 +111,10 @@ const WORKTREE_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 // waiting a minute delays nothing it would remove.
 const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
 
+// Allow a local and a paired frontend to read together. Each scan sorts
+// independently and consumes a blocking worker even after disconnect.
+const HISTORY_READS: usize = 2;
+
 /// The daemon's protocol service.
 pub(super) struct DaemonHost {
     socket: PathBuf,
@@ -120,6 +127,9 @@ pub(super) struct DaemonHost {
     /// Shared with the logins, which refresh the sessions' options once
     /// they saved a credential.
     sessions: Arc<Sessions>,
+    limits: crate::usage_limits::Limits,
+    history_reads: Arc<tokio::sync::Semaphore>,
+    monitor: monitor::Drafts,
     logins: Arc<Logins>,
     plugins: plugins::Plugins,
     /// The hooks files `rho/hooks/file/*` and `rho/hooks/config/*` write.
@@ -167,6 +177,7 @@ impl DaemonHost {
     ) -> Self {
         let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
+        let uploads = sessions::uploads::Service::start(&sessions);
         sessions.resume_after_restart(interrupted_by_restart);
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());
@@ -192,8 +203,11 @@ impl DaemonHost {
             socket,
             started_at,
             started: Instant::now(),
+            limits: Default::default(),
+            history_reads: Arc::new(tokio::sync::Semaphore::new(HISTORY_READS)),
+            monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
-            machine: machine::Machine::new(rho_home, daemon)
+            machine: machine::Machine::new(rho_home, daemon, uploads, &sessions)
                 .with_push(Arc::clone(&push))
                 .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
             sessions,
@@ -395,8 +409,7 @@ impl Service for DaemonHost {
         self.left();
         #[cfg(feature = "browser")]
         self.sessions.browser_connection_left(connection);
-        #[cfg(not(feature = "browser"))]
-        let _ = connection;
+        self.monitor.discard(connection);
     }
 
     fn refused_newer(&self, client: ProtocolVersion) -> RestartCost {

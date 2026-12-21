@@ -87,6 +87,8 @@ pub(super) struct Machine {
     devices: Devices,
     /// Answers `rho/mesh/*`.
     mesh: Mesh,
+    sessions: std::sync::Weak<super::sessions::Sessions>,
+    pub(super) uploads: super::sessions::uploads::Service,
 }
 
 impl Machine {
@@ -163,7 +165,12 @@ enum ShellFailed {
 
 impl Machine {
     /// The machine of `daemon`, whose home is `rho_home`.
-    pub(super) fn new(rho_home: &Path, daemon: Daemon) -> Self {
+    pub(super) fn new(
+        rho_home: &Path,
+        daemon: Daemon,
+        uploads: super::sessions::uploads::Service,
+        sessions: &std::sync::Arc<super::sessions::Sessions>,
+    ) -> Self {
         #[cfg(unix)]
         let login = match crate::daemon::login_account() {
             Ok(account) => Some(Login {
@@ -178,7 +185,11 @@ impl Machine {
         };
         #[cfg(not(unix))]
         let login = None;
-        Self::with_login(rho_home, login, daemon)
+        Self {
+            uploads,
+            sessions: std::sync::Arc::downgrade(sessions),
+            ..Self::with_login(rho_home, login, daemon)
+        }
     }
 
     /// A machine with no login shell, whose calls run with the daemon's
@@ -215,6 +226,8 @@ impl Machine {
             devices: Devices::new(std::sync::Arc::default()),
             // None; the daemon's machine hands over its identity.
             mesh: Mesh::default(),
+            sessions: Default::default(),
+            uploads: super::sessions::uploads::Service::default(),
         }
     }
 
@@ -294,6 +307,28 @@ impl Machine {
 }
 
 impl HostService for Machine {
+    async fn export_session(
+        &self,
+        caller: Caller,
+        params: rho_protocol::SessionExportBeginParams,
+    ) -> Result<rho_protocol::TranscriptStream, RpcError> {
+        if caller.bridge_peer().is_some() {
+            return Err(RpcError::new(
+                ErrorCode::NotForLinkedMachines,
+                "cannot forward transcript downloads",
+            ));
+        }
+        let sessions = self
+            .sessions
+            .upgrade()
+            .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))?;
+        sessions.export_session(params).await
+    }
+
+    fn uploads(&self) -> &impl rho_protocol::UploadService {
+        &self.uploads
+    }
+
     fn restart_asked(&self, caller: &Caller) {
         log_call(caller, DAEMON_RESTART, []);
     }

@@ -117,6 +117,7 @@ mod server_compression;
 mod server_connection;
 mod server_control;
 mod server_device;
+mod server_export;
 mod server_host;
 mod server_host_forge;
 mod server_host_fs;
@@ -132,6 +133,7 @@ mod server_session_order;
 mod server_settings;
 mod server_streams;
 mod server_sync;
+mod server_upload;
 mod subscription;
 mod transport;
 mod version;
@@ -143,6 +145,8 @@ mod zstd_encoder;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;
+#[cfg(not(target_family = "wasm"))]
+pub use client::upload::{UploadError, UploadProgress, UploadSource};
 pub use client::{
     Client, ClientError, DaemonNotification, HandshakeOptions, Handshaken, Notifications,
     RefusedClient,
@@ -179,6 +183,7 @@ pub use server_connection::ConnectionId;
 pub use server_connection::{serve_connection, CLOSE_GRACE};
 pub use server_control::ControlService;
 pub use server_device::DeviceService;
+pub use server_export::{TranscriptPart, TranscriptStream};
 pub use server_host::{Caller, HostService};
 pub use server_host_forge::ForgeService;
 pub use server_host_fs::FsService;
@@ -189,6 +194,7 @@ pub use server_mcp_status::McpStatusService;
 pub use server_mesh::MeshService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
+pub use server_upload::UploadService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,
 };

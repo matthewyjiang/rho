@@ -74,7 +74,14 @@ pub(crate) enum ServiceCall {
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
     ListRuntimes(RuntimeListParams),
+    ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
+    ReadUsageHistory(UsageHistoryReadParams),
     ListProviders(ProviderListParams),
+    MonitorGet(MonitorGetParams),
+    MonitorValidate(MonitorValidateParams),
+    MonitorEnable(MonitorEnableParams),
+    GetCliProxyApi(CliProxyApiGetParams),
+    SetCliProxyApi(CliProxyApiSetParams),
     SaveAuthKey(AuthKeyParams),
     LogoutAuth(AuthLogoutParams),
     ListAuths(AuthListParams),
@@ -248,6 +255,21 @@ impl ServiceCall {
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
+            LIMITS_CLIPROXYAPI_GET => decode_params::<MonitorGet>(params)
+                .map(Self::MonitorGet)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid monitor request")),
+            LIMITS_CLIPROXYAPI_VALIDATE => decode_params::<MonitorValidate>(params)
+                .map(Self::MonitorValidate)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid monitor request")),
+            LIMITS_CLIPROXYAPI_ENABLE => decode_params::<MonitorEnable>(params)
+                .map(Self::MonitorEnable)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid monitor request")),
+            AUTH_CLIPROXYAPI_GET => {
+                decode_params::<CliProxyApiGet>(params).map(Self::GetCliProxyApi)
+            }
+            AUTH_CLIPROXYAPI_SET => {
+                decode_params::<CliProxyApiSet>(params).map(Self::SetCliProxyApi)
+            }
             AUTH_KEY => decode_params::<AuthKey>(params).map(Self::SaveAuthKey),
             AUTH_LOGOUT => decode_params::<AuthLogout>(params).map(Self::LogoutAuth),
             AUTH_LIST => decode_params::<AuthList>(params).map(Self::ListAuths),
@@ -367,7 +389,14 @@ impl ServiceCall {
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
+            | Self::ReadLimits(..)
+            | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
+            | Self::MonitorGet(_)
+            | Self::MonitorValidate(_)
+            | Self::MonitorEnable(_)
+            | Self::GetCliProxyApi(_)
+            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
@@ -479,7 +508,14 @@ impl ServiceCall {
             | Self::DeleteSession(_)
             | Self::PruneWorktrees(_)
             | Self::ListRuntimes(_)
+            | Self::ReadLimits(..)
+            | Self::ReadUsageHistory(_)
             | Self::ListProviders(_)
+            | Self::MonitorGet(_)
+            | Self::MonitorValidate(_)
+            | Self::MonitorEnable(_)
+            | Self::GetCliProxyApi(_)
+            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
@@ -693,8 +729,38 @@ impl ServiceCall {
             Self::ListRuntimes(params) => {
                 encode_result::<RuntimeList>(&service.list_runtimes(params).await?)
             }
+            Self::ReadUsageHistory(params) => {
+                encode_result::<UsageHistoryRead>(&service.read_usage_history(params).await?)
+            }
+            Self::ReadLimits(params, _) if caller.bridge_device().is_some() => {
+                if params.scope != LimitsScope::Stored {
+                    return Err(RpcError::new(
+                        ErrorCode::LocalOnly,
+                        "only stored limits are available to devices",
+                    ));
+                }
+                encode_result::<LimitsRead>(&service.read_device_limits(params.refresh).await?)
+            }
+            Self::ReadLimits(params, models) => {
+                encode_result::<LimitsRead>(&service.read_limits(params, models).await?)
+            }
             Self::ListProviders(params) => {
                 encode_result::<ProviderList>(&service.list_providers(params).await?)
+            }
+            Self::MonitorGet(params) => {
+                encode_result::<MonitorGet>(&service.get_monitor(caller.connection, params).await?)
+            }
+            Self::MonitorValidate(params) => encode_result::<MonitorValidate>(
+                &service.validate_monitor(caller.connection, params).await?,
+            ),
+            Self::MonitorEnable(params) => encode_result::<MonitorEnable>(
+                &service.enable_monitor(caller.connection, params).await?,
+            ),
+            Self::GetCliProxyApi(params) => {
+                encode_result::<CliProxyApiGet>(&service.get_cliproxyapi(params).await?)
+            }
+            Self::SetCliProxyApi(params) => {
+                encode_result::<CliProxyApiSet>(&service.set_cliproxyapi(params).await?)
             }
             Self::SaveAuthKey(params) => {
                 encode_result::<AuthKey>(&service.save_auth_key(params).await?)

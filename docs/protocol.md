@@ -18,7 +18,7 @@ On hosts where clients cannot reach the local socket or use SSH, run [`rho daemo
 - **Handshake and notifications**: identical to the local socket. The first text frame must be `rho/hello`, responses pair with requests by `id`, and notifications (`rho/session/event`, `rho/session/detached`, `rho/auth/login_prompt`, `rho/auth/login_finished`, `rho/config/changed`, `rho/model/changed`, `rho/job/changed`, `rho/daemon/stopping`, `rho/browser/frame`, `rho/browser/cursor`) arrive as text frames on the same WebSocket, or inside the binary frames once the daemon compresses. Rust clients can adapt any WebSocket text stream to `Client::handshake` or `Client::handshake_with_io` with `rho_protocol::frame_channel()`, and a compressed one to `Client::handshake_with_options` by also passing binary frames to `FrameSender::send_binary` (see **Compression** above).
 - **Authentication and headers**: every upgrade request requires `Authorization: Bearer <secret>`: a device's token, from `rho daemon token rotate` or a redeemed code, or a linked machine's ([linking machines](#linking-machines)). Requests must carry an allowed `Host` (`localhost`, `127.0.0.1`, `::1`, the bound private IP, or `--allow-host`) and either no `Origin` header or one listed in `--allow-origin`. The token is checked when the WebSocket opens and every 5 seconds while it stays open: revoking or rotating it refuses new connections and closes its open WebSockets with `1008` (`Policy`), and a server that cannot read its tokens closes them with `1011` (`Internal Error`). Browsers cannot set `Authorization` on a WebSocket, so browser clients connect through a proxy that adds it.
 - **Pairing string**: one line that hands a client everything it needs to reach a bridge, `rho_pair_1_` followed by the unpadded base64url of a JSON object: `url`, the bridge's `ws://` or `wss://` WebSocket endpoint (such as `ws://100.101.102.103:8766/ws`, with no credentials, query or fragment), `token`, its `rho_daemon_` bearer secret, and `name`, the machine's name: the one a person gave it with `rho machines rename`, else its host name. It holds only letters, digits, `_` and `-`, and carries the token, so treat it as the secret. A reader ignores whitespace in it, as a pasted line may be wrapped, and fields it does not know; the number after `rho_pair_` rises only when the object changes in a way an older reader cannot use, so a client that reads a higher one asks to be updated. Rust clients read and write it with `rho_protocol::Pairing` (`FromStr` and `Display`).
-- **Remote environment**: for methods that accept `environment` (`rho/session/new`, `rho/session/fork`, `rho/session/prompt`, `rho/session/attach`, `rho/auth/list`, `rho/auth/key`, `rho/auth/login`, `rho/auth/logout`, `rho/auth/choose_store`, `rho/model/list`, `rho/model/refresh`, `rho/runtime/list`, `rho/mcp/list`, `rho/mcp/login`, `rho/mcp/probe`, `rho/hooks/list`, and the `rho/plugins/*` methods that take it), the bridge uses the server host's environment as the base and overlays any entries the client supplies; a linked machine's entries are dropped, so its requests run with the host's alone. A remote client on another OS can send `{}` or omit `environment` and still get the host's `PATH` and `HOME`.
+- **Remote environment**: for methods that accept `environment` (`rho/session/new`, `rho/session/fork`, `rho/session/prompt`, `rho/session/attach`, `rho/auth/list`, `rho/auth/cliproxyapi/get`, `rho/auth/cliproxyapi/set`, `rho/auth/key`, `rho/auth/login`, `rho/auth/logout`, `rho/auth/choose_store`, `rho/model/list`, `rho/model/refresh`, `rho/runtime/list`, `rho/mcp/list`, `rho/mcp/login`, `rho/mcp/probe`, `rho/hooks/list`, and the `rho/plugins/*` methods that take it), the bridge uses the server host's environment as the base and overlays any entries the client supplies; a linked machine's entries are dropped, so its requests run with the host's alone. A remote client on another OS can send `{}` or omit `environment` and still get the host's `PATH` and `HOME`.
 
 The first request must be `rho/hello`. Any other request before it gets `HandshakeRequired`. The daemon accepts the handshake when the client's protocol version is [compatible](#versions-and-compatibility) with its own, and otherwise answers `VersionMismatch`, whose `data` names both versions and which side has to change: `fix` is `restart_daemon` when the daemon is the older side, and `update_client` when the client is. With `restart_daemon`, `restart` says what restarting the daemon would cost at that moment: `in_progress` counts what it would interrupt (jobs queued, running, or waiting for input, logins under way, and sessions with work of their own), and `clients` counts the other connections whose handshake the daemon accepted, which it would disconnect. A client can offer the restart with those counts, and can replace a daemon that reports 0 for both without asking, as rho's own frontends do ([Versions](/daemon#versions)). A refused connection stays open for another `rho/hello`. When the daemon is the older side and the hello came from a person's frontend declaring `answer` (read as far as a hello of another version reads: its `role`, `capabilities` and `client`), the refusal's `connection` says what that connection still serves, so the person can bring the daemon up to date without a console: `restart`, `rho/daemon/restart`, and `update`, `rho/daemon/update`, `rho/daemon/update/result` and the reads and closes of the stream the update opens, and `update_check`, `rho/daemon/update/check` (both [below](#updating-rho-on-the-daemon-s-machine)). The schema lists these methods under `x-rho-refused-methods`. Such a connection hears no notifications: when the daemon restarts, it just closes. Any other request there, and any request on a connection another client's refused hello left, gets `HandshakeRequired`; an agent's connection never serves them. Without `connection`, as from an earlier daemon, the connection serves nothing before a hello it accepts.
 
@@ -29,6 +29,7 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/agents/file/delete`: changing agents ([below](#agents))
   - `rho/agents/file/set`: changing agents ([below](#agents))
   - `rho/agents/model/set`: changing agents ([below](#agents))
+  - `rho/auth/cliproxyapi/get` and `rho/auth/cliproxyapi/set`: [previewing and saving CLIProxyAPI inference](#cliproxyapi-inference)
   - `rho/browser/close`: driving a session's browser ([below](#a-session-s-browser))
   - `rho/browser/control`: driving a session's browser ([below](#a-session-s-browser))
   - `rho/browser/input`: driving a session's browser ([below](#a-session-s-browser))
@@ -75,10 +76,12 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/mcp/login/complete`: signing an MCP server in ([below](#signing-in-to-an-mcp-server))
   - `rho/mcp/probe`: starting an MCP server to test it ([below](#testing-an-mcp-server))
   - `rho/session/answer`: answering a session's approvals and questions
+  - `rho/session/export/begin`, `rho/session/export/read` and `rho/session/export/close`: [downloading a transcript](#downloading-a-transcript)
   - `rho/session/hold`: holding the timeouts of a session's approvals and questions
   - `rho/session/surface_action`: acting on a [surface](#surfaces)
   - `rho/sync/compare`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
   - `rho/sync/export`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
+  - `rho/usage/history/read`: reading recorded [usage history](#usage-history) across this home
 
 A role bounds the capabilities a hello may declare: an `agent` may not declare `answer`, and a hello that does gets `InvalidParams` and is not accepted. So an approval or a plan approval waits for a person, whichever agent drives the session. The one exception is a question, which the session that started the asking one may answer ([below](#a-session-answering-another-s-question)), and so may an agent outside any session, such as a host of `rho mcp serve` ([below](#an-agent-answering-a-question)). A role is declared, not proven. The socket is private to its user and any of that user's processes may declare any role, so this keeps a client to its part; it does not confine a process that can open the socket itself.
 
@@ -173,6 +176,9 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/session/inspect` | `session`, `report` | Reads a report about a loaded session between its turns: `context` (what fills the context window, by source), `hooks` (its hooks files read again and checked against the hooks it runs, and their recent activity; reading it never changes the session's hooks), `compaction` (its compaction settings as token counts, what its compactions removed, and what the latest one did and cost), or `provider_context` (the provider-native context in its conversation that its model cannot be sent, the model that produced it, whether the session may switch to that model, and whether compacting could summarize the conversation first; a daemon that [hands such history off before each turn](#context-handoffs) answers it empty, and `NEXT_MAJOR(rho-protocol): remove the provider_context report`). The `report` it answers with is presentation data whose shape follows the rho version; `rho/session/report` answers the same report as typed data. A session in a turn is `SessionBusy`; an unloaded one `SessionNotLoaded`. |
 | `rho/session/report` | `session`, `report` | Reads the report `rho/session/inspect` names, as it does, and answers it as `report`: typed data tagged by `type` (`SessionReportData` in `rho-protocol`, published in `schema/protocol.json`). A session in a turn is `SessionBusy`; an unloaded one `SessionNotLoaded`. A daemon that predates it answers `MethodNotFound`. |
 | `rho/session/tree` | `session` | Lists a loaded session's conversation tree, one row for each prompt, with each turn's workspace checkpoint, between its turns ([below](#the-conversation-tree-and-workspace-rewind)). A session in a turn is `SessionBusy`; an unloaded one `SessionNotLoaded`. A daemon that predates it answers `MethodNotFound`. |
+| `rho/session/export/begin` | `session`, `workspace_sha256`, `format`, `include_images`, `include_tools`, `include_timestamps` | `transfer` for [downloading a transcript](#downloading-a-transcript). |
+| `rho/session/export/read` | `transfer`, `offset` | `transfer`, `offset`, `data`, `complete`? |
+| `rho/session/export/close` | `transfer` | Empty. Cancels an outstanding read. |
 | `rho/session/history` | `session`, `through`, `max_bytes`, `defer_tool_output`? | `events`: the newest saved entries through entry `through` whose events fit in `max_bytes`, at least one, oldest first, and `earlier`, the newest entry left out, absent at the session's beginning ([below](#resuming-from-a-saved-entry)). An entry the conversation does not hold is `ConversationMoved`. A daemon without `replay_windows` answers `MethodNotFound`. |
 | `rho/session/tool_output` | `session`, `items` | `items`: the deferred tool output items whose refs `items` names, each whole with its `item` ref, in the order asked, as many as fit in one message ([below](#tool-output-on-demand)). An item the daemon no longer holds is `ToolOutputGone`. A daemon without `deferred_tool_output` answers `MethodNotFound`. |
 | `rho/session/rewind/preview` | `session`, `checkpoint` | Says what `rho/session/rewind` of `checkpoint` would do to the files as they are now, writing nothing ([below](#the-conversation-tree-and-workspace-rewind)). Refused as `rho/session/tree` is, and as the rewind would be. |
@@ -190,6 +196,8 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/session/delete` | `session`, `work`? | Deletes the saved session and the sessions it owns, its subagents' and forks', unloading it first, and returns `{}`; the sessions it started through session control stay ([below](#listing-renaming-and-deleting-sessions)). |
 | `rho/job/list` | `follow`?, `finished`? | `jobs`: every job the daemon knows, or with `finished: omit` those not finished, and with `follow` the connection then gets `rho/job/changed` ([below](#following-jobs)); including those earlier daemons ran but not those of sessions it [discarded unsaved](/daemon#unloading-idle-sessions), oldest first. Each has its `id`, `kind` (`session`, `subagent`, or `workflow`), `state`, `workspace`, and timestamps; the `session` it writes (absent for a workflow; for a subagent on Claude Code or Antigravity, the session it is recorded under, which observing replays and nothing can prompt, fork or resume, and which a daemon before 3.10 leaves absent); the `parent` job that started it, for a subagent, a workflow, or a session another session started; `parent_address`, the `{machine, session}` of the linked machine's session that started a session, for one a linked machine started ([linking machines](#linking-machines)), which has no `parent` job here; `started_by_machine`, `{machine, via?}`, the linked machine that started a session with no session of its own, as an outside agent there did, and the label of what it started it through, for one so started, which has neither `parent` nor `parent_address`; `child`, what the job is to that parent: its `role`, `delegated` for a subagent the `agent` tool of a session or another subagent started, `started` for a session another session started, `workflow_node` for an agent node of a workflow run, or `runtime` for a child the agent runtime of its parent started on its own (such as a subagent Claude Code starts with its Task tool; a client only follows it, and cannot prompt, fork or resume it); and `unknown` for a role a newer daemon sends; the `agent` it runs as; and the `engine` that runs it, `rho`, `claude-cli`, `antigravity`, `devin`, or `unknown` for a runtime this daemon does not ship, both absent when the daemon does not know them; and the `title` it shows as, a subagent's or workflow node's task as its run is titled (from the moment it queues until then, the first line of its task that has text, as plain text, which stays if the run is never titled) or a started session's title as it was last titled or renamed through the daemon (from its first prompt until then, the first line of that prompt the same way, which stays if it is never titled), where plain text is one line with its Markdown left out (heading markers, emphasis, code backticks, link syntax) cut at a word to 80 characters, kept once the child ended, unloaded or the daemon restarted, and absent until a started session's first prompt, for a child whose task or prompt has no text, or for a child an earlier daemon recorded (a started session's until it reopens or the daemon renames it); so a row shows them without opening the child (`child` itself is absent for a job a client started and for a workflow's drive; clients key off it rather than `kind`, whose `subagent` goes at the next major); the [`grant`](#a-session-s-grant) of a session's turn under way or its last one, absent when it has no limit; the `grant_limit` that grant is held to, for a session that opened under a limit; the `run` id of a subagent's run, which names its artifact directory; the `workflow_run` it drives, for a workflow, and `result_pending` while that run's result has yet to reach its session; the `error` when it failed; the `worktree` a session works in, for one opened with `worktree`, or a subagent's run, for one [started in its own worktree](/subagents#working-in-a-worktree), whose `path` holds its `workspace` and whose `origin` is the project the job works for, and, for a session's, `worktree_stale` once that worktree went [stale](/daemon#sessions-in-worktrees): still on disk, unused, and the job unchanged for 14 days; and, usually while it is `queued`, its `queue` place: the `budget` it waits on, that budget's `limit`, and its `position`, 1 for the next to start; and, for a session's job, `turn_ended_at_ms` and `seen_at_ms` ([seen sessions](#seen-sessions)). A session job whose session the daemon has loaded, and a subagent job whose run is under way and has opened its session, also has `live`, what the daemon follows of it now: its `title`, once it has one; the `model` it runs on; `turn_elapsed_ms` while a turn is under way; its `usage` as the last [`usage`](#following-a-session) event said, with no `cost_usd_micros` for a subagent, whose spend its parent session's counts, nor for a session the daemon reopened, until its next turn reports usage; and its open `inputs`, each answered with [`rho/session/answer`](#answering-a-turn-s-requests). A client shows and answers what every job waits on from this list alone, without attaching; what a session's background work still runs after its turn ended is in [`rho/session/background/list`](#session-background-work). |
 | `rho/worktree/prune` | `dry_run`?, `measure`? | Removes each worktree in the daemon's worktree directory that is [safe to remove](/daemon#sessions-in-worktrees), its branch kept, or with `dry_run` only says which, and returns `worktrees`: one report for each worktree still on disk, with its session's `job` (absent for one no session owns), its `worktree`, whether it is `detached` (on no branch, so none stays), whether it is `stale`, with `dry_run` and `measure` its size in `bytes`, and its `verdict` by `kind`: `merged` (clean and merged into `base`; removed, or would be), `in_use`, `occupied` (no session owns it and a process works in it), `recent` (no session owns it, and its checkout moved or a job in it changed within the last day), `locked` (by `git worktree lock`), `dirty`, `unmerged` (with `base`), or `failed` (with the `error`). A verdict this client does not know reads as `unknown`. |
+| `rho/auth/cliproxyapi/get` | `environment`, `candidate?` | [Preview CLIProxyAPI inference](#cliproxyapi-inference) without contacting the endpoint. |
+| `rho/auth/cliproxyapi/set` | `environment`, `preview`, `key?` | [Confirm the preview](#cliproxyapi-inference) and discover models. |
 | `rho/auth/key` | `auth`, `key`, `environment` | Checks the API key with the provider of auth profile `auth`, such as `openai-api-key`, saves it, and fetches the provider's model lists with it ([below](#signing-in-and-out)). Returns `refreshed`, how each fetch went, absent when the provider lists no models, and, when the provider could not be asked about the key, `unchecked` with its `reason` and a `message`. |
 | `rho/auth/logout` | `auth`, `environment` | Deletes auth profile `auth`'s saved credentials ([below](#signing-in-and-out)) and returns `{}`. |
 | `rho/auth/list` | `environment` | `auths`: every auth profile a client can sign in to, the TUI's `/login` picker's and ACP's auth methods, each with its `auth` id, `provider`, a `label` for a picker, its `kind` (`api_key` or `login`), and its `status` (`signed_in` or `signed_out`). |
@@ -248,6 +256,10 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/browser/close` | `session` | Closes the session's browser tabs and the context they live in, and returns `{}`. Needs the `answer` capability. |
 | `rho/host/info` | | What the daemon's machine is: `home`, `rho_home`, `os`, `arch`, `paths`, `shell`?, `login_environment` ([below](#the-daemon-s-machine)). Needs the `answer` capability. |
 | `rho/host/stream/read` | `stream`, `offset`, `max_bytes`, `queue`? | The next bytes of a stream a host call opened, `data` (base64), `end`? and `offset` ([below](#the-daemon-s-machine)). Needs the `answer` capability. |
+| `rho/host/upload/begin` | `session`, `files` | Reserve an [attachment batch](#session-attachments). Returns `upload`, `max_chunk_bytes`. |
+| `rho/host/upload/write` | `upload`, `file`, `offset`, `data` | Accept one chunk. Returns `next_offset`. |
+| `rho/host/upload/finish` | `upload`, `sha256` | Verify and publish the whole batch. Returns `files`. |
+| `rho/host/upload/abort` | `upload` | Stop an unfinished batch. Returns `{}`. |
 | `rho/host/stream/close` | `stream` | Closes the stream, stopping the work feeding it, and returns `{}`. Needs the `answer` capability. |
 | `rho/fs/look` | `resolve`?, `list`? | What a folder is (`resolved`: its `real` path and `project`) and what one holds (`listing`: its subfolders and which are git checkouts) ([below](#files-on-the-daemon-s-machine)). Needs the `answer` capability. |
 | `rho/fs/files` | `folder`, `limit` | A `stream` of the paths of the files in the folder, as git sees them in a repository. Needs the `answer` capability. |
@@ -366,6 +378,139 @@ While the agent drives, the session's tabs render at the daemon's own size, 1280
 A connection runs its `input`, `navigate`, `tab`, `control`, `viewport`, and `close` requests one at a time, in the order it sent them, each once the one before has answered, while its other requests are answered meanwhile. So a client may send input without waiting for each answer, and a key's release never lands before its press. A mouse `moved` input is the exception: the daemon answers it as soon as it takes it, before the page sees it, and while the session's tabs are still taking an earlier move, only the newest move that came meanwhile, to whichever tab, goes to the page. A move that fails once taken, as when its tab closes meanwhile, goes unreported. Any other input sends the move still waiting before itself, so a press lands where the pointer last went. Requests from different connections have no order between them.
 
 A daemon built without the browser, or from before these methods, answers each with `MethodNotFound`, and a client shows no browser. An unknown session gets `SessionNotFound` and a tab the session does not have gets `InvalidParams`. In answers and events, a `state` or `driver` the client does not know reads as `unknown`.
+
+### Downloading a transcript
+
+Require `session_export` in the hello answer, a direct `frontend` with `answer`
+access and numeric request ids. Use the same connection throughout, over a local
+socket, SSH or a paired device's WebSocket. Linked machines cannot forward these
+calls. If the feature is absent or the method unknown, the daemon needs updating.
+
+Begin with the full session id and `workspace_sha256`, the 32 bytes of SHA-256
+of the exact UTF-8 `workspace` from the session's attach or observe answer. Do
+not normalize the path. This checks the daemon's own binding; it cannot grant
+access to a workspace. Choose `html`, `markdown` or `json` and send all three
+booleans. `include_tools` includes diffs. JSON uses the selected display content,
+not the legacy CLI export. No filename, destination or environment is accepted.
+
+Begin reserves one transfer on this connection. The first read takes the active
+branch from complete records visible in the saved transcript. It can include a
+running turn's checkpoints, not its live deltas or queued messages. This is a
+file snapshot, not a durability barrier for concurrent writes. Later turns and
+branch changes do not alter the download. The daemon does not attach, run a session, fetch attachments
+or save a file. An unsaved or ambiguous session, a workspace mismatch or a
+missing index binding is not a download. A session being changed may be busy.
+After a daemon restart a client must refresh the session and its workspace
+before starting a new export. The download only uses the daemon's current
+index binding; it never opens or repairs an index as a side effect.
+
+Read one chunk at a time from offset zero. Check the transfer id and offset on
+each reply. Decode `data` (standard padded base64, at most 256 KiB decoded),
+advance by its decoded byte count and hash the bytes in order. Only `complete`
+marks success: verify its `bytes` and `sha256` (32 bytes) against the whole
+result before publishing the local file. An empty chunk must have a receipt.
+Never retry or resume a transfer. On cancellation, send close even during a
+read. Close is idempotent. A matching close interrupts the pending read and
+answers after its reply drains. Closing the connection or five minutes without a
+pull ends the transfer. Discard partial output on any error, missing receipt,
+interruption, verification failure or connection change.
+
+### Session attachments
+
+Require `session_uploads` in
+this connection's hello answer and a frontend declaring `answer`. Use the same
+connection over a socket, SSH forwarding or the paired WebSocket bridge.
+A linked machine cannot call them. No new endpoint or destination argument.
+
+On explicit Send, after resolving the final session, a native Rust client calls
+`Client::upload_attachments(session, sources, cancel, progress)`. Poll it off the
+UI thread. Implement `UploadSource` only for user selections, checking identity
+when opening each regular file and for changes through EOF. Keep the original
+draft until dispatch is confirmed. Never infer a selection from a received link.
+If unsupported or interrupted, do not send a partial message or retry silently.
+Recheck on reconnect. If the feature is missing or a method is unknown, keep
+the draft. Offer to remove the attachments or update an older remote daemon.
+On a current daemon, check the startup log for failed staging recovery and
+resolve the storage problem before restarting. Do not create a new session
+just to test for support.
+
+1. Begin with an ordered, nonempty list of `{bytes, extension?}`. Bytes are
+   unsigned 64-bit lengths. Send an extension only if it contains 1–246 ASCII
+   letters or digits, without a dot. Omit other extensions. The daemon reserves
+   nine bytes of a 255-byte component for the generated name and dot.
+2. Write nonempty chunks in file order, skipping empty files. Number files
+   and offsets from zero. Use standard padded base64, at most the granted
+   raw bytes. Wait for each exact next offset before continuing. One data
+   operation (begin, write or finish) may be outstanding per connection.
+3. Finish with one lowercase hex SHA-256 per file, including empty files.
+   The result lists `{path, uri, bytes}` in manifest order. Treat `path` as
+   native to the daemon and `uri` as the matching file URI. Dispatch the
+   ordinary resource links separately, after checking the target again.
+4. Abort is idempotent, independent of turn cancellation and may interrupt
+   a write. Cancelling or dropping the Rust future requests abort even when
+   the begin reply arrives later. Abort never undoes publication. A published
+   batch lives until session deletion or discard, even if confirmation is lost
+   or dispatch fails. Another explicit send can make a second copy.
+
+Replace just the selected slots with `ContentBlock::ResourceLink` in order.
+Use the returned `uri` and include the exact native `path` in the description
+(the model sees the description, or the name when absent). A Windows path
+stays a Windows path even on a Unix client. Never open it locally. Leave inline
+resources and images as they are. Use `SessionPromptParams.content` or,
+with `steer_attachments`, `SessionSteerQuery.attachments`. On a connection
+with `session_uploads`, use `with_expected_turn` for a delayed steer. A stale
+turn is a refusal, not permission to redirect the steer. A receipt means staged,
+not applied. When supported, use a stable idempotency key per prepared send;
+check `rho/session/prompt_sent` for an uncertain prompt. Never reuse a key for
+edited input. If unresolved, check the conversation before sending again.
+
+The wire ceiling is 12,533,760 raw bytes per chunk, not per file: 16,711,680
+base64 bytes plus a 64 KiB envelope reserve. The same body budget bounds the
+manifest, finish parameters and result separately. Use numeric request IDs.
+Budget the final message separately. Do not log frames, data or digests.
+
+Daemon implementors: `HostService::uploads` defaults to unsupported. Reserve
+space and validate the live, save-enabled session before returning a fresh
+lowercase UUID. Bind it to `Caller::connection` and that exact session instance.
+Check the granted quantum, order, offsets, lengths and hashes. Invalidate failed
+batches, including on `Caller::left()` (which may precede completion of running
+calls). Signal abort without blocking the reader; drain and remove private
+staging off the reader. Recheck session policy, connection and result size
+(`UploadFinishResponse::check_size`) before publishing atomically against
+cancellation and deletion.
+
+Before enabling uploads, implement `UploadService::try_admit` with a shared,
+nonblocking capacity check. Return an owned permit or an `UploadLimit`; the
+default adds no aggregate limit. This runs after JSON buffering, parsing,
+authorization and per-connection admission, but before spawning a task or
+decoding base64. The task holds the permit through service completion.
+A refused write or finish with a valid handle signals abort for that caller
+and handle only. Abort bypasses both gates.
+
+The permit bounds concurrent work, not retained resources. Before enabling
+uploads, also enforce open-batch and storage budgets across calls and
+connections. Reserve capacity at begin and keep accounting for it between
+requests. Include published files in storage usage until they are removed.
+
+For a budget refusal, return `UploadLimit::Exceeded { name, asked, limit }`
+(convert with `.into()` in service methods returning `RpcError`). For example,
+`error.data` might be `{"exceeded":{"name":"active_operations","asked":2,"limit":1}}`.
+Both counts are unsigned 64-bit integers. Host budgets are `extension_bytes` (suffix length), `storage_bytes`
+(safe space after reservations), `session_bytes`, `active_batches` and
+`active_operations` (across connections). The client exposes known limits as
+`UploadError::Limit`; unknown names are rejected without forwarding remote text.
+
+The private daemon store uses `RHO_HOME/uploads/session-<hash>/`, keyed by
+workspace and resolved session ID, not by a client pathname. Each batch has
+its own generated directory. Only a verified batch is renamed into place;
+startup cleans reserved staging names and retries explicitly marked retirements.
+A missing job or index entry is never proof of deletion. A saved session keeps its files
+through ordinary unload. Discarding an unsaved session or deleting its
+transcript (including a cascading deletion) retires that owner's files.
+Forking a conversation does not copy the parent's attachments. Tool access
+to those paths still follows the session's normal permissions. The service
+is enabled on Linux, macOS and Windows after staging recovery succeeds.
+See [daemon attachment limits and retention](daemon.md#session-attachments).
 
 ### Content blocks
 
@@ -934,6 +1079,17 @@ The key travels only over the daemon's socket, which only its user can open, and
 
 `rho/auth/list` reports what the asking client's sessions can use now: the store they read, logins the TUI or ACP saved in their own processes included, and the credential variables in its `environment`.
 
+### CLIProxyAPI inference
+
+A provider picker can offer CLIProxyAPI before the user configures it. Use the following calls on the selected machine's connection with the same `environment` as its sessions. Both need `answer`. A paired frontend can use them; a linked machine cannot. `MethodNotFound` means this daemon cannot set it up. Do not use `rho/config/table/set` instead: that would create a legacy custom provider.
+
+1. Ask `rho/auth/cliproxyapi/get` without a candidate. If `preview` is absent, a custom host already owns the name: keep its ordinary sign-in. Otherwise `preview.current` is the saved endpoint, or absent before opt-in. `preview.destination` starts at that endpoint or at `http://127.0.0.1:8317/v1` with `responses`. Loopback means the daemon's machine.
+2. After editing, call get with `candidate: {base_url, api}`. Use the complete HTTP(S) API base including the path, without credentials, query or fragment. Choose `responses` or `chat-completions`. Show the returned destination before collecting an optional masked **inference** key. Discard input on a destination or machine change. Neither read contacts the provider.
+3. `preview.key_state` says what a blank field means for this exact base: `keyless`, `stored` (keep), `environment` (override, no replacement), or `store_unavailable` (resolve before saving). The wire choice and trailing slash do not change the key. `preview.store` describes the effective store. For a new key with a default store, have the user choose one with `rho/auth/choose_store` and read again.
+4. On confirmation, send `rho/auth/cliproxyapi/set` with that `preview` unchanged. Omit `key` for blank; otherwise send the new key. A stale preview gets `ConfigConflict`: read and confirm again. A refused key leaves the profile alone. `unchecked` and `refreshed` have the meanings they have for `rho/auth/key`; a failed discovery does not undo setup. Config and credential writes are separate. If delivery or a key write is uncertain, read back before retrying.
+
+Refresh provider and auth lists after saving. To remove the saved key, use `rho/auth/logout` with the installed API key method's `auth`. This retains the profile. For explicit rediscovery use `rho/model/refresh` with `only` naming the current provider and auth.
+
 ### Logging in
 
 `rho/auth/login` runs an auth profile's interactive login, such as `openai-codex`'s or `github-copilot`'s, in the daemon, which relays it to the client that started it; `rho login` is such a client. The response, `{login}`, comes before anything else of the login, which then arrives on the same connection:
@@ -1024,6 +1180,84 @@ The daemon keeps the provider model lists every client picks models from, and fe
 `rho/model/list` takes the client's `environment`, whose credentials decide which providers it is signed in to, as for `rho/auth/list`. It returns `models`, each a `model` (`{provider, model}`), a short `label` and the `reasoning` levels it takes, the user's favorites first, then the rest by provider with each provider's default model first (a default that is a favorite stays with the favorites, one the provider serves under an alias is the row of the model the alias names, and a provider rho names no default for lists the model its own list names first, in id order), as a session's `model.available` lists and labels them, which a `model` setting on the `rho` runtime takes as `{"runtime": "rho", "provider", "model"}`; and `claude_cli`, the Claude Code CLI's models for a setting on the `claude-cli` runtime: its own default first, with no `model`, then each alias, each with a `label` and a `detail`. The CLI also takes full model ids the list does not carry. The connection then gets `rho/model/changed`, whose params are the whole list again, each time it changes for that client: after a credential write, `rho/model/refresh`, or a `model_catalog` change. A change to the favorites alone sends none; the order follows at the next. Listing again replaces that subscription.
 
 `rho/model/refresh` fetches each list with the client's credentials and answers once every fetch ended. Without `only` it fetches every signed-in provider's lists, then the models.dev catalog of model names and capabilities, and, when agy is on the client's `PATH`, opens an Antigravity session without a prompt, within 5 s, to read the models `rho/runtime/list` offers on it; agy may keep that empty session among its own, and a failure only leaves the models it last showed. `only`, `{provider, auth}`, fetches just that provider's lists with that auth profile's credential, as after a sign-in the client made without the daemon; an auth the provider does not take gets `InvalidParams`, as does a host logged in through its endpoint (Ollama) before that login, so a local server is never probed unasked. The response's `lists` hold one report per list fetched: its `provider`, which `list` (`chat`, the models a session can talk to, or `decision`, the models a host serves for decisions such as the permission classifier's), and its `outcome`, `{"type": "refreshed", "models"}` with how many entries it saved, or `{"type": "failed", "message"}`, in which case the list the daemon had stays. A failed request's `message` is its HTTP status, or says the provider could not be reached; the daemon never quotes a request's URL or a response body, which may hold a key. `catalog` reports the models.dev fetch the same way; it is absent with `only`. A client reads a `list` or outcome `type` it does not know as another one. Every loaded session's options and every `rho/model/list` subscriber follow.
+
+### CLIProxyAPI monitor setup
+
+These calls require `answer` **on the daemon's own socket**. The bridge stamps the connection: paired frontends get `LocalOnly`, linked machines `NotForLinkedMachines`, even for inspection. SSH forwarding of the owner's socket is indistinguishable from the socket itself. Offer the wizard only on a trusted local connection, never based on a machine label. Existing [paired quota access](#provider-limits) is separate. `MethodNotFound` means this daemon doesn't support setup; don't fall back to config edits or remote commands.
+
+Use a single connection, one step at a time, after saving [inference](#cliproxyapi-inference). Never log params or persist drafts. Show the selected machine, inference base, **entire** normalized destination, [scope and device visibility](providers/openai-compatible.md#optional-daemon-quota-monitoring), and whether this replaces a monitor.
+
+1. `rho/limits/cliproxyapi/get {address?}` → `{state, inference_base?, preview?}`. Offline. `off`, `current_profile` or `other` describes the active monitor's association, not service health. There's no stored key or management URL readback. Compare `inference_base` with the profile just saved. No profile means no wizard. Supplying the dashboard or v8 root returns `preview: {id, destination}`. A new get discards this connection's previous draft.
+2. After the person confirms the destination and chooses to test a separate masked management key, `rho/limits/cliproxyapi/validate {preview: id, key}` consumes the preview. Only the v8 credential inventory is read. `{status: "ready", validation, eligible, skipped}` counts eligible accounts with an advertised plugin or built-in Claude or Codex usage route, **not** quota results. Disclose any skipped accounts before offering enable. `{status: "failed", reason}` never permits enable. `reason.kind`: `certificate`, `connection`, `denied`, `unsupported` (including no eligible accounts), `redirect`, `rate_limited`, `incomplete`, `service`, `timed_out` (show `seconds`) or `too_large` (show `budget`, `limit` and `observed` bytes). Handle unknown values as unavailable.
+3. Only on explicit confirmation, `rho/limits/cliproxyapi/enable {validation}` consumes that successful test and installs the tested address and key. `{cleanup_pending: true}` means monitoring **is on** but credential cleanup is outstanding. Check the daemon's credential store. Refresh the [limits snapshot](#provider-limits) without probing quota.
+
+Drop stale responses on navigation or connection change. Clear the key after testing. On cancel, discard the draft with an empty get or disconnect. `InvalidParams` means check the input. On `ConfigConflict`, start over from inspection; don't replay secrets. If enable delivery or storage is uncertain, inspect before retrying. These calls never change inference.
+
+### Usage history
+
+`rho/usage/history/read` takes only `period`: `hours24`, `days7`, `days30` or `days90`.
+An older daemon returns `MethodNotFound`. A read failure is not an empty history.
+The daemon allows two concurrent scans; further reads fail immediately with `InternalError` rather than queuing.
+The Rust request is `client.request::<rho_protocol::methods::UsageHistoryRead>(&UsageHistoryReadParams::new(UsagePeriod::Days7)).await`.
+
+The source serves its own [usage ledger](/usage-ledger) to a directly connected
+`frontend` with `answer` allowed to start and prompt sessions. That includes the
+account's socket (also over SSH) and authenticated paired devices, not agents or
+linked machines in either direction. There is no forwarding or separate grant.
+The usual [bridge revocation](/bridge) interval applies: already dispatched
+replies may drain. Drop results on disconnect. The aggregates include activity
+in other projects and deleted sessions. Even without identifiers, repeated reads
+and small buckets can reveal activity patterns.
+
+- `edges_ms` gives the UTC intervals as Unix milliseconds, start inclusive, end
+  exclusive. The end is the daemon's clock rounded down to the hour. `hours24`
+  gives 24 completed hours. Daily periods start at midnight and include the date
+  of the last completed hour, so the last day may be partial. At midnight it is
+  yesterday. Validate with `UsagePeriod::edges_ms`. Combine only identical grids,
+  once per confirmed home.
+- `providers` has one series per active public provider group, with custom or
+  unrecognized routes grouped as `other`. Empty means no recorded requests.
+  Each series has one `buckets` entry per interval, oldest first, including
+  zeroes. Sum these entries for additive totals.
+- `sessions` at the top level and in each series counts `distinct` known
+  workspace/session pairs over the **whole period**, plus `missing_requests`
+  without a complete identity. Do not sum distinct counts across providers:
+  a session can use more than one.
+- Each bucket counts `requests`. `total`, `input` (uncached), `output`,
+  `cache_read` and `cache_write` each give known `tokens` and `missing_requests`.
+  The total uses the stored count, otherwise the sum of available components,
+  and is missing if none are known. Splits can be incomplete. Do not add cache
+  tokens to the total.
+- `cost` splits requests into `reported_requests`, `estimated_requests`,
+  `local_requests` and `unpriced_requests`. Add `reported_usd_micros` and
+  `estimated_usd_micros` for known API-equivalent cost, not a bill. Local is
+  known zero. `incomplete_estimates` and `borrowed_estimates` are overlapping
+  subsets of estimates. Show coverage: a missing measure is not zero.
+
+### Provider limits
+
+`rho/limits/read` reads remaining quota, not token totals or spend. It requires `answer`, even for a snapshot. Agents and linked machines cannot call it. Older daemons can return `LocalOnly` to a paired device or `MethodNotFound` if they have no limits method.
+
+**Paired frontends:** Send `{"scope":"stored"}`. The daemon returns at most the anonymous [CLIProxyAPI monitor](providers/openai-compatible.md) associated at setup with its current inference profile. The device must be allowed to list models and start and prompt sessions, and the daemon must have a selectable model for that profile. No prior call or separate login is needed. On explicit user action send `{"scope":"stored","refresh":"<returned id>"}`. No other section, client environment or `models` scope is available. This path never runs a provider CLI. The daemon rechecks the association and model availability before returning a refresh. Revocation uses the same bridge cutoff as model requests; already forwarded calls can finish during close.
+
+**Local socket:**
+
+Send `{"scope":"stored"}` for the machine's saved credentials, or `{"scope":"models"}` for the credential overrides and store choice of this connection's last `rho/model/list` request. Send that request first on the same connection for `models`; a missing context is `InvalidParams`, not a fallback to another account. Neither scope takes secrets, commands, paths or an environment.
+
+The reply's `sections` are in display order. Each has an opaque `id`, a `label`, whether it is `refreshable`, and optionally a `sample` and a `failure`. A snapshot starts no provider request or CLI. Only on explicit user action, send a separate request with the same `scope` and `refresh` set to each refreshable `id`. A refresh can run a fixed installed CLI or rotate an OAuth token. The reply replaces just that section, or removes it if `sections` is empty. Match by ID, not label or response order. An unknown ID is `InvalidParams`.
+
+A sample has `origin` (`live`, `cached` or `observed`), `at_unix` in seconds, `partial` and `windows`. Windows have a `label` and optional `remaining_percent` (0–100), `resets_at_unix`, `observed_at_unix` and `note`. Missing percentages are unknown; zero means exhausted. A complete sample with no windows is different from no sample. A failed read (`unavailable` or `rate_limited`) can still include a previous reading at its original time. A throttled read says nothing about quota left. Treat unfamiliar states as unknown, not live.
+
+For CLIProxyAPI, a snapshot can return the last usable reading for this monitor as `cached`, including partial results. The daemon keeps one reading in memory and checks access on each request. A failed refresh can return `failure` alongside the unchanged cached sample. Never combine account numbers across readings: every refresh uses a new inventory.
+
+On the local socket, a CLIProxyAPI window can include `proxy` with a `provider` (`claude`, `codex` or `mistral`) and a one-based `account` number within this sample. Paired devices and compacted responses omit it. If the labels fit the window budget but the hints do not, the daemon omits all hints without shortening labels or marking the sample partial. Use only a known `kind` (`five_hour`, `weekly` or `weekly_fable`) to compare windows on distinct accounts of the same provider in one sample. Never infer a kind or plan from a label. Plugins and ambiguous windows have no kind.
+
+`proxy.estimated_weight` estimates relative capacity, not a quota or a guarantee. Count zero as a reading and skip missing percentages. Show a single reading directly. For multiple readings, only estimate a combined percentage if **all** have weights: divide the sum of each unrounded percentage times its weight by the sum of the weights. Always keep individual readings and resets separate.
+
+If any reading lacks a weight, do not estimate combined capacity. For Claude only, clients may show an explicitly labeled **unweighted account average** instead: average all reporting accounts equally, including those with known weights. For other providers, show only the individual readings.
+
+- Claude: Rho uses matching `organization_type` and `rate_limit_tier` from the [v8 inventory](https://github.com/router-for-me/CLIProxyAPI/blob/c947477e3b3132ff987b680031c9fe93e4b4c6d5/internal/api/handlers/management/auth_files.go#L814-L823). These saved fields can be missing or stale. Pro and [Max 5x](https://support.claude.com/en/articles/11049741-what-is-the-max-plan) have five-hour and general weekly weights of 1 and 5 respectively. [Max 20x migrated to Ultra](https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan), so its saved tier gets 10 for the general week and no five-hour weight. For [scoped weekly Fable usage](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan), Max 5x and migrated Max 20x get 1 and 2: each allows up to half its general weekly limit. This is not an additional balance. Pro and legacy credit pools get no Fable estimate.
+- Codex: Rho uses the usage response's [`plan_type`](https://github.com/openai/codex/blob/8aedba0c4f5e0f52abb8e49388d9cc8b1f84ec1e/codex-rs/tui/src/subscription.rs#L16-L19) to estimate weekly weights: 1 for `plus`, 5 for `prolite` (Pro 100) and 10 for `pro` (Pro 200). These are Rho estimates, not [OpenAI guarantees](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers). Other tiers and durations have no weight.
 
 ### Setting up a machine
 
@@ -1464,6 +1698,8 @@ A linked machine that names `machine_starter` in its hello also starts sessions 
 
 A session's commands run with its client's environment, not the daemon's ([#1659](https://github.com/matthewyjiang/rho/issues/1659)). `rho/session/new`, `rho/session/prompt`, and `rho/session/attach` each carry `environment`, the client's environment variables as an object of strings; a client leaves out a variable whose name or value is not UTF-8. A new session's commands start with the opening client's, each prompt replaces it with the prompting client's, and an attach uses its own only when it reopens a session the daemon had unloaded. Processes already running keep the environment they started with. MCP servers, hooks, OpenAPI sources, CLI subagents, a Claude Code advisor, and the workflow runs a session starts read it too, as [Daemon](daemon.md#environment) describes. The `RHO_TRUST_PROJECT_*` variables in the environment that opens or reopens a session are its project trust until the daemon unloads it, and that of the workflow runs it starts; the daemon's own environment grants none ([#1779](https://github.com/matthewyjiang/rho/issues/1779)). A `rho/session/prompt` whose environment grants other trust than the session has, less or more, is refused as `ProjectTrustMismatch` before anything of the session changes: no turn starts, no event is sent, and no client is detached. `rho/session/attach` to a loaded session, `rho/session/observe`, and `rho/session/steer` are not checked. The credential variables and `RHO_CREDENTIAL_STORE` of the environment that opens or reopens a session are the session's credentials for as long, as [Daemon](daemon.md#credentials) describes: its models sign in with them, a later prompt's do not replace them, and the daemon's own environment supplies none. The daemon leaves provider credentials out of commands' environments, though CLI subagents and the advisor get them, never logs the environment, and never saves it, so a session reopened after a restart takes the reopening client's.
 
+For commands the daemon runs, including the `process` tool it serves to external agents, the serving daemon supplies `RHO_HOME` and, on Unix, `RHO_DAEMON_RUNTIME_DIR`. This lets a nested `rho` reach the same daemon without changing the client's `XDG_RUNTIME_DIR` or the environment of the external agent itself.
+
 ## Errors
 
 Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC's own; rho's follow in name order.
@@ -1514,6 +1750,7 @@ Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC'
 | -32020 | `ProjectTrustMismatch` | The prompting client's project trust (the `RHO_TRUST_PROJECT_*` variables in its `environment`) is not the session's, so no turn started and the session is as it was. `data` names the variables only the session's trust has (`session_only`) and those only the client's has (`client_only`). Open another session, or prompt with the session's trust. |
 | -32029 | `SealRecipientGone` | The daemon holds no private key for the sealed bundle's recipient (`rho/sync/compare`, `rho/sync/import_keys`): it expired, a request already used it, or the daemon restarted. Nothing was opened; ask for a new recipient and export again. |
 | -32004 | `SessionBusy` | The session already has a turn under way (for a prompt or a delete), a settings change waiting or applying (for a delete), a delete under way, or, for a delete, background work running or a run it started unfinished; or another job, such as a subagent run, writes the saved session a prompt, an attach, or a delete would touch. |
+| -32090 | `SessionExportFailed` | A transcript download failed. `data.kind` names the reason: `interrupted`, `invalid_offset`, `unavailable`, `render` or `limit` (with `budget`, `asked` and `limit`). |
 | -32097 | `SessionControlFailed` | A `rho/session_control/act` action failed. The message is what its caller sees; `data` is `{"kind": ...}`, why ([a front end's session control](#a-front-end-s-session-control)). |
 | -32012 | `SessionInUse` | Another process, such as a TUI or a foreground `rho run`, has the session open, or, for a delete, a session it started, so the daemon cannot reopen or delete it. Also a subagent's session while a run of that subagent in the daemon writes it. |
 | -32003 | `SessionNotFound` | No session is saved under the id. |

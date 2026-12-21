@@ -49,6 +49,18 @@ pub(super) struct Draft {
 }
 
 impl DaemonSession {
+    /// The live connection on which this frontend read its model list. A
+    /// replacement connection has no credential context until settings load.
+    pub(in crate::tui) fn settings_link(&self) -> Option<Arc<Link>> {
+        match &self.following {
+            Following::Draft(draft) => draft
+                .settings_link
+                .is_alive()
+                .then(|| draft.settings_link.clone()),
+            Following::Attached(_) => self.live_link().ok(),
+        }
+    }
+
     /// Connects to the daemon, on a connection of its own, for a new
     /// session the first prompt opens with `options`.
     pub(super) async fn drafted(

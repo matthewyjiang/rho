@@ -26,6 +26,10 @@ use crate::{
 
 pub use crate::client_refused::RefusedClient;
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "client_upload.rs"]
+pub(crate) mod upload;
+
 /// A handshaken connection to the daemon.
 ///
 /// Requests may overlap: [`Client::request`] takes `&self`, and each call
@@ -528,12 +532,31 @@ impl Client {
     /// on this, since the daemon runs a connection's input in the order it
     /// arrived.
     pub async fn request<M: Method>(&self, params: &M::Params) -> Result<M::Result, ClientError> {
+        let result = self.request_observed::<M>(params, None).await?;
+        serde_json::from_value(result).map_err(|source| ClientError::DecodeResult {
+            method: M::NAME,
+            source,
+        })
+    }
+
+    async fn request_observed<M: Method>(
+        &self,
+        params: &M::Params,
+        observe: Option<ObserveResult>,
+    ) -> Result<Value, ClientError> {
         let method = M::NAME;
         let params = serde_json::to_value(params)
             .map_err(|source| ClientError::EncodeParams { method, source })?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (reply, response) = oneshot::channel();
-        self.shared.register(id, Waiter { method, reply })?;
+        self.shared.register(
+            id,
+            Waiter {
+                method,
+                reply: Some(reply),
+                observe,
+            },
+        )?;
         let request = Message::Request(Request {
             id: RequestId::Number(id),
             method: method.to_owned(),
@@ -558,9 +581,7 @@ impl Client {
                 return Err(ClientError::Closed);
             }
         }
-        let result = response.await.unwrap_or(Err(ClientError::Closed))?;
-        serde_json::from_value(result)
-            .map_err(|source| ClientError::DecodeResult { method, source })
+        response.await.unwrap_or(Err(ClientError::Closed))
     }
 }
 
@@ -602,23 +623,31 @@ enum Pending {
     Closed(Option<ParseError>),
 }
 
+// Observe a success even if the caller left before the response arrived.
+type ObserveResult = Box<dyn FnOnce(&Value) + Send + Sync>;
+
 /// One request awaiting its response.
 struct Waiter {
+    observe: Option<ObserveResult>,
     method: &'static str,
-    reply: oneshot::Sender<Result<Value, ClientError>>,
+    reply: Option<oneshot::Sender<Result<Value, ClientError>>>,
 }
 
 impl Waiter {
     fn answer(self, outcome: Result<Value, RpcError>) {
         let method = self.method;
-        // The caller may have stopped waiting; then nobody needs it.
-        let _ = self
-            .reply
-            .send(outcome.map_err(|error| ClientError::Rpc { method, error }));
+        if let (Some(observe), Ok(value)) = (self.observe, &outcome) {
+            observe(value);
+        }
+        if let Some(reply) = self.reply {
+            let _ = reply.send(outcome.map_err(|error| ClientError::Rpc { method, error }));
+        }
     }
 
     fn fail(self, reason: &Option<ParseError>) {
-        let _ = self.reply.send(Err(closed_error(reason)));
+        if let Some(reply) = self.reply {
+            let _ = reply.send(Err(closed_error(reason)));
+        }
     }
 }
 
@@ -660,12 +689,21 @@ impl Shared {
     /// Fails every pending request with `error`: the daemon could not read
     /// a line, and cannot say whose.
     fn fail_all(&self, error: &RpcError) {
-        let waiters = match &mut *self.lock() {
-            Pending::Open(waiters) => std::mem::take(waiters),
-            Pending::Closed(_) => HashMap::new(),
-        };
-        for waiter in waiters.into_values() {
-            waiter.answer(Err(error.clone()));
+        let mut replies = Vec::new();
+        if let Pending::Open(waiters) = &mut *self.lock() {
+            waiters.retain(|_, waiter| {
+                if let Some(reply) = waiter.reply.take() {
+                    replies.push((waiter.method, reply));
+                }
+                // The stream stays open; a late correlated answer may need cleanup.
+                waiter.observe.is_some()
+            });
+        }
+        for (method, reply) in replies {
+            let _ = reply.send(Err(ClientError::Rpc {
+                method,
+                error: error.clone(),
+            }));
         }
     }
 

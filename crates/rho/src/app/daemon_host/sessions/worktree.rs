@@ -5,7 +5,8 @@
 //! Cleanup removes a worktree only when nothing could lose by it: no session
 //! loaded in it and no job in it under way, no uncommitted or untracked
 //! change, and what it has checked out merged into its origin's `HEAD` or
-//! the remote's default branch. It keeps the branch and records the commit
+//! the remote's default branch. If the origin disappeared, the verified
+//! main checkout stands in for it. Cleanup records the Git directory and commit
 //! it removed. A session reopened later gets its worktree back on that
 //! branch, made again at that commit when someone deleted it since. Reading the session does the same, or,
 //! when the branch is checked out elsewhere, checks the commit out alone
@@ -203,7 +204,11 @@ impl Sessions {
         };
         // A checkout a daemon added back and died before it recorded so, or
         // before a read removed it again. Removed first, refused if dirty.
-        if worktree.path.exists() {
+        let resolved = crate::worktree::for_restore(worktree, record.worktree_git_dir.as_deref())
+            .await
+            .map_err(failed)?;
+        let worktree = &resolved;
+        if crate::worktree::present(&worktree.path).map_err(failed)? {
             crate::worktree::remove(worktree).await.map_err(failed)?;
         }
         let restore =
@@ -233,6 +238,7 @@ impl Sessions {
         match checkout {
             Checkout::Branch => {
                 record.worktree_removed_at = None;
+                record.worktree_git_dir = None;
                 self.jobs.set_worktree_removed_at(&record.id, None);
                 Ok(Restored::OnBranch)
             }
@@ -248,7 +254,12 @@ impl Sessions {
         let Some(worktree) = &record.worktree else {
             return;
         };
-        if let Err(error) = crate::worktree::remove(worktree).await {
+        let cleanup = async {
+            let resolved =
+                crate::worktree::for_restore(worktree, record.worktree_git_dir.as_deref()).await?;
+            crate::worktree::remove(&resolved).await
+        };
+        if let Err(error) = cleanup.await {
             tracing::warn!(
                 path = %worktree.path.display(),
                 %error,
@@ -328,19 +339,29 @@ impl Sessions {
     ) -> Option<WorktreeReport> {
         let worktree = record.worktree.as_ref()?;
         // Read under the lock: an earlier pass may have removed it.
-        if !worktree.path.exists() {
+        let present = crate::worktree::present(&worktree.path);
+        if matches!(present, Ok(false)) {
             return None;
         }
         let in_use = self.worktrees_in_use(&self.jobs.list());
-        let verdict = match in_use.holds(&worktree.path) {
-            true => WorktreeVerdict::InUse,
-            false => {
-                let checked = check_and_remove(worktree, prune, Guard::None).await;
-                if let Some(commit) = checked.removed_at {
-                    self.jobs.set_worktree_removed_at(&record.id, Some(commit));
+        let verdict = match present {
+            Err(error) => WorktreeVerdict::Failed {
+                error: error.to_string(),
+            },
+            Ok(_) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
+            Ok(_) => match crate::worktree::for_prune(worktree).await {
+                Err(error) => WorktreeVerdict::Failed {
+                    error: error.to_string(),
+                },
+                Ok((resolved, git_dir)) => {
+                    let checked = check_and_remove(&resolved, prune, Guard::None).await;
+                    if let Some(commit) = checked.removed_at {
+                        self.jobs
+                            .set_worktree_removed_at(&record.id, Some((commit, git_dir)));
+                    }
+                    checked.verdict
                 }
-                checked.verdict
-            }
+            },
         };
         // A removed worktree is no longer on disk, so it is not stale.
         let stale = worktree_stale(record, &in_use, unix_now());

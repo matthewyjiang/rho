@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use rho_providers::provider::{CliProxyApi, OpenAiCompatibleApi};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -10,6 +11,7 @@ pub(crate) struct ProviderConfigs {
     /// Set only after `/login ollama` or an explicit `[providers.ollama]` table.
     /// First-run config does not invent a default endpoint.
     pub(crate) ollama: Option<ProviderEndpointConfig>,
+    cliproxyapi: Option<ProviderEndpointConfig>,
     pub(crate) custom: BTreeMap<String, ProviderEndpointConfig>,
 }
 
@@ -138,6 +140,7 @@ impl ProviderConfigs {
     pub(crate) fn host(&self, provider: &str) -> Option<&ProviderEndpointConfig> {
         match provider {
             "ollama" => self.ollama.as_ref(),
+            CliProxyApi::NAME if self.cliproxyapi.is_some() => self.cliproxyapi.as_ref(),
             name => self.custom.get(name),
         }
     }
@@ -236,6 +239,9 @@ impl ProviderConfigs {
         base_url: &str,
         api: rho_providers::provider::OpenAiCompatibleApi,
     ) -> anyhow::Result<()> {
+        if provider == CliProxyApi::NAME && self.cliproxyapi.is_some() {
+            anyhow::bail!(CONFLICT);
+        }
         let field = format!("providers.custom.{provider}.base_url");
         let base_url = parse_provider_base_url(&field, base_url)?;
         rho_providers::provider::validate_custom_provider_name(provider)?;
@@ -288,6 +294,9 @@ impl ProviderConfigs {
                 self.set_endpoint("ollama", &base_url)?;
             }
         }
+        if let Some(profile) = partial.cliproxyapi {
+            self.cliproxyapi = Some(profile.resolve()?);
+        }
         if let Some(custom) = partial.custom {
             let mut hosts = BTreeMap::new();
             for (name, endpoint) in custom {
@@ -300,10 +309,71 @@ impl ProviderConfigs {
             }
             self.custom = hosts;
         }
+        if self.cliproxyapi.is_some() && self.custom.contains_key(CliProxyApi::NAME) {
+            anyhow::bail!(CONFLICT);
+        }
         Ok(())
     }
 
-    /// Each config-defined host as an intern spec.
+    pub(crate) fn discovery_hosts(&self) -> impl Iterator<Item = (&str, &ProviderEndpointConfig)> {
+        let custom = self.custom.iter().map(|(name, host)| (name.as_str(), host));
+        custom.chain(
+            self.cliproxyapi
+                .iter()
+                .map(|host| (CliProxyApi::NAME, host)),
+        )
+    }
+
+    pub(crate) fn take_discovery_host(
+        &mut self,
+        name: &str,
+    ) -> Option<(String, ProviderEndpointConfig)> {
+        if name == CliProxyApi::NAME {
+            if let Some(host) = self.cliproxyapi.take() {
+                return Some((name.to_owned(), host));
+            }
+        }
+        self.custom.remove_entry(name)
+    }
+
+    /// Only carry a session's model across bases when the destination advertised it.
+    pub(crate) fn require_proxy_model(
+        &self,
+        previous: Option<&Url>,
+        model: &str,
+    ) -> anyhow::Result<()> {
+        let (Some(old), Some(new)) = (previous, self.proxy()) else {
+            return Ok(());
+        };
+        if old.as_str().trim_end_matches('/') == new.base_url.as_str().trim_end_matches('/') {
+            return Ok(());
+        }
+        let _scope = self.thread_scope()?;
+        anyhow::ensure!(
+            rho_providers::model::provider_models::cached_provider_models(CliProxyApi::NAME)
+                .iter().any(|row| row.model == model),
+            "the new CLIProxyAPI endpoint has not listed {model}; run /refresh-models or select a model with /model"
+        );
+        Ok(())
+    }
+
+    /// A model switch can arrive before the session has taken its next-turn settings.
+    pub(crate) fn refresh_proxy(&mut self, latest: Self) -> anyhow::Result<()> {
+        if self.custom.contains_key(CliProxyApi::NAME) || latest.cliproxyapi.is_none() {
+            anyhow::bail!("CLIProxyAPI profile changed; select a model again with /model");
+        }
+        self.cliproxyapi = latest.cliproxyapi;
+        Ok(())
+    }
+
+    pub(crate) fn proxy(&self) -> Option<CliProxyApi<'_>> {
+        self.cliproxyapi.as_ref().map(|endpoint| CliProxyApi {
+            base_url: &endpoint.base_url,
+            api: endpoint.api,
+        })
+    }
+
+    /// Each custom host as an intern spec.
     fn specs(&self) -> impl Iterator<Item = rho_providers::provider::CustomProviderSpec<'_>> {
         self.custom.iter().map(|(name, endpoint)| {
             rho_providers::provider::CustomProviderSpec::new(name, endpoint.catalog.as_deref())
@@ -314,12 +384,22 @@ impl ProviderConfigs {
 
     /// Interns config-defined hosts without changing the process-wide picker set.
     pub(crate) fn intern_names(&self) -> anyhow::Result<std::sync::Arc<[String]>> {
-        rho_providers::provider::intern_custom_openai_compatible_providers(self.specs())
+        match self.proxy() {
+            Some(proxy) => proxy.intern_with(self.specs()),
+            None => {
+                rho_providers::provider::intern_custom_openai_compatible_providers(self.specs())
+            }
+        }
     }
 
     /// Publishes config-defined hosts as the process-wide named provider set.
     pub(crate) fn activate(&self) -> anyhow::Result<()> {
-        rho_providers::provider::install_custom_openai_compatible_providers(self.specs())
+        match self.proxy() {
+            Some(proxy) => proxy.install_with(self.specs()),
+            None => {
+                rho_providers::provider::install_custom_openai_compatible_providers(self.specs())
+            }
+        }
     }
 
     /// Interns this config's hosts and overlays them on the current thread.
@@ -462,7 +542,7 @@ fn parse_provider_base_url(field: &str, base_url: &str) -> anyhow::Result<Url> {
 impl Config {
     pub(crate) fn normalize_provider_profiles(&mut self) -> anyhow::Result<()> {
         // Auth ids such as `{name}-api-key` exist only after intern.
-        let _ = self.providers.intern_names()?;
+        let _scope = self.providers.thread_scope()?;
         if let Some(chosen) = &mut self.conversation_model {
             // A retired provider name such as `xai-oauth` names its auth too.
             if rho_providers::provider::legacy_provider_alias(&chosen.provider).is_some() {
@@ -568,7 +648,7 @@ fn normalize_selection(
     model: &mut String,
     internal_agent: Option<&str>,
 ) -> anyhow::Result<()> {
-    if providers.custom.contains_key(provider.as_str()) {
+    if providers.host(provider).is_some() && provider != "ollama" {
         let accepted = rho_providers::provider::interned_custom_provider(provider)
             .is_some_and(|descriptor| descriptor.auth_mode(auth).is_some());
         if !accepted {
@@ -593,6 +673,8 @@ fn normalize_selection(
 #[derive(Serialize)]
 pub(super) struct PersistedProviderConfigs<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
+    cliproxyapi: Option<PersistedEndpointConfig<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ollama: Option<PersistedEndpointConfig<'a>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     custom: BTreeMap<&'a str, PersistedEndpointConfig<'a>>,
@@ -600,7 +682,7 @@ pub(super) struct PersistedProviderConfigs<'a> {
 
 impl PersistedProviderConfigs<'_> {
     pub(super) fn is_empty(&self) -> bool {
-        self.ollama.is_none() && self.custom.is_empty()
+        self.ollama.is_none() && self.cliproxyapi.is_none() && self.custom.is_empty()
     }
 }
 
@@ -624,6 +706,15 @@ struct PersistedEndpointConfig<'a> {
 impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
     fn from(config: &'a ProviderConfigs) -> Self {
         Self {
+            cliproxyapi: config.proxy().map(|proxy| PersistedEndpointConfig {
+                base_url: proxy.base_url.as_str(),
+                catalog: None,
+                catalog_mode: None,
+                api: Some(proxy.api.as_str()),
+                edit_tool: None,
+                prompt_cache_ttl: None,
+                request_compression: None,
+            }),
             ollama: config
                 .ollama
                 .as_ref()
@@ -665,8 +756,119 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PartialProviderConfigs {
+    cliproxyapi: Option<ProxyConfig>,
     pub(super) ollama: Option<PartialEndpointConfig>,
     pub(super) custom: Option<BTreeMap<String, PartialEndpointConfig>>,
+}
+
+/// An endpoint edit, held privately through the URL, API and key prompts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProxySetup {
+    previous: Option<ProviderEndpointConfig>,
+    proposed: ProviderEndpointConfig,
+}
+
+impl ProxySetup {
+    /// A custom host with this name retains its ordinary login, even in the picker.
+    pub(crate) fn start(providers: &ProviderConfigs) -> anyhow::Result<Option<Self>> {
+        if providers.custom.contains_key(CliProxyApi::NAME) {
+            return Ok(None);
+        }
+        let previous = providers.cliproxyapi.clone();
+        let proposed = match &previous {
+            Some(profile) => profile.clone(),
+            None => ProxyConfig::default().resolve()?,
+        };
+        Ok(Some(Self { previous, proposed }))
+    }
+
+    pub(crate) fn destination(&self) -> CliProxyApi<'_> {
+        CliProxyApi {
+            base_url: &self.proposed.base_url,
+            api: self.proposed.api,
+        }
+    }
+
+    pub(crate) fn base(&self) -> &str {
+        self.proposed.base_url.as_str()
+    }
+
+    pub(crate) fn api(&self) -> OpenAiCompatibleApi {
+        self.proposed.api
+    }
+
+    pub(crate) fn set_base(&mut self, value: &str) -> anyhow::Result<()> {
+        self.proposed.base_url = parse_provider_base_url(PROXY_BASE, value.trim())?;
+        Ok(())
+    }
+
+    pub(crate) fn set_api(&mut self, value: &str) -> anyhow::Result<()> {
+        self.proposed.api = proxy_api(value)?;
+        Ok(())
+    }
+
+    pub(crate) fn apply(&self, providers: &mut ProviderConfigs) -> anyhow::Result<()> {
+        Self::replace(providers, self.previous.as_ref(), Some(&self.proposed))
+    }
+
+    pub(crate) fn restore(&self, providers: &mut ProviderConfigs) -> anyhow::Result<()> {
+        Self::replace(providers, Some(&self.proposed), self.previous.as_ref())
+    }
+
+    fn replace(
+        providers: &mut ProviderConfigs,
+        expected: Option<&ProviderEndpointConfig>,
+        replacement: Option<&ProviderEndpointConfig>,
+    ) -> anyhow::Result<()> {
+        if providers.custom.contains_key(CliProxyApi::NAME)
+            || providers.cliproxyapi.as_ref() != expected
+        {
+            anyhow::bail!("CLIProxyAPI changed during login; check config and start again");
+        }
+        providers.cliproxyapi = replacement.cloned();
+        Ok(())
+    }
+}
+
+const PROXY_BASE: &str = "providers.cliproxyapi.base_url";
+
+const CONFLICT: &str =
+    "providers.cliproxyapi and providers.custom.cliproxyapi cannot both be configured";
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProxyConfig {
+    base_url: Option<String>,
+    api: Option<String>,
+}
+
+fn proxy_api(value: &str) -> anyhow::Result<OpenAiCompatibleApi> {
+    match value {
+        "responses" => Ok(OpenAiCompatibleApi::Responses),
+        "chat-completions" => Ok(OpenAiCompatibleApi::ChatCompletions),
+        _ => anyhow::bail!("providers.cliproxyapi.api must be responses or chat-completions"),
+    }
+}
+
+impl ProxyConfig {
+    fn resolve(self) -> anyhow::Result<ProviderEndpointConfig> {
+        let base_url = parse_provider_base_url(
+            PROXY_BASE,
+            self.base_url
+                .as_deref()
+                .unwrap_or("http://127.0.0.1:8317/v1"),
+        )?;
+        let api = proxy_api(self.api.as_deref().unwrap_or("responses"))?;
+        Ok(ProviderEndpointConfig {
+            base_url,
+            api,
+            catalog: None,
+            catalog_lookup: Default::default(),
+            edit_tool: None,
+            prompt_cache_ttl: None,
+            request_compression: None,
+        })
+    }
 }
 
 fn persisted_catalog_mode(

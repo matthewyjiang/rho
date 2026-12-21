@@ -33,6 +33,15 @@ pub(super) fn login_group_picker(purpose: LoginPurpose) -> UiPicker {
             ..PickerItem::new(group.prompt, group.id)
         })
         .collect::<Vec<_>>();
+    if !items
+        .iter()
+        .any(|item| item.value == provider::CliProxyApi::NAME)
+    {
+        items.push(PickerItem::new(
+            "CLIProxyAPI".into(),
+            provider::CliProxyApi::NAME.into(),
+        ));
+    }
     items.extend(super::custom_provider_login::login_group_items());
     match purpose {
         LoginPurpose::AnySignIn => items.extend(
@@ -298,7 +307,7 @@ mod tests {
             ("zen", vec!["opencode"]),
             ("devin", vec!["devin"]),
             ("runtime", vec!["anthropic", "devin", "google"]),
-            ("api", custom_hosts.clone()),
+            ("api", [vec!["cliproxyapi"], custom_hosts.clone()].concat()),
             ("key", custom_hosts.clone()),
             ("oauth", vec![]),
         ] {

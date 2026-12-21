@@ -1,5 +1,46 @@
 # Changelog
 
+## [2.25.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.24.0...rho-agent-tools-v2.25.0) (2026-12-19)
+
+
+### Features
+
+* **limits:** expose local CLIProxyAPI window weights for plan estimates ([#2585](https://github.com/matthewyjiang/rho/issues/2585)) ([9ab9fa1](https://github.com/matthewyjiang/rho/commit/9ab9fa1c72d9d17ba872a332c87ee3aa0ebab73f))
+
+## [2.24.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.23.0...rho-agent-tools-v2.24.0) (2026-12-18)
+
+
+### Features
+
+* **daemon:** download saved session transcripts ([#2580](https://github.com/matthewyjiang/rho/issues/2580)) ([70d7906](https://github.com/matthewyjiang/rho/commit/70d7906facdd30fcacca64f136d7dffa7530ab86))
+
+## [2.23.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.22.0...rho-agent-tools-v2.23.0) (2026-12-17)
+
+
+### Features
+
+* **daemon:** let direct frontends read aggregate usage history ([#2571](https://github.com/matthewyjiang/rho/issues/2571)) ([e21e482](https://github.com/matthewyjiang/rho/commit/e21e482513f34a9f41cb1a817f23b299d7dc8050))
+
+## [2.22.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.21.0...rho-agent-tools-v2.22.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+
+## [2.21.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.20.0...rho-agent-tools-v2.21.0) (2026-12-13)
+
+
+### Features
+
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+
 ## [2.20.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.19.0...rho-agent-tools-v2.20.0) (2026-12-12)
 
 

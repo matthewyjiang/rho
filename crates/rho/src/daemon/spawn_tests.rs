@@ -195,7 +195,7 @@ async fn a_client_on_another_socket_is_told_where_the_daemon_listens() {
         ),
         (
             format!(
-                "rho daemon (pid 4242) listens on {}, not {}: this process has another XDG_RUNTIME_DIR than the one the daemon started with; set it to match",
+                "rho daemon (pid 4242) listens on {}, not {}: set XDG_RUNTIME_DIR to match the daemon; unset RHO_DAEMON_RUNTIME_DIR if it overrides that directory",
                 elsewhere.display(),
                 paths.socket.display()
             ),

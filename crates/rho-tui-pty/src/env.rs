@@ -5,8 +5,10 @@ use std::{
     env,
     ffi::OsStr,
     fs,
+    net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
 };
 
 use anyhow::{bail, Context, Result};
@@ -101,6 +103,7 @@ pub struct HostProfile {
 /// once the lock is free, which the kernel makes it however the process
 /// ends. The directory then stays behind.
 pub struct IsolatedHome {
+    pub(crate) stalled_listener: OnceLock<TcpListener>,
     pub home: PathBuf,
     pub workspace: PathBuf,
     pub config_path: PathBuf,
@@ -117,6 +120,16 @@ pub struct IsolatedHome {
 }
 
 impl IsolatedHome {
+    /// Leave requests pending until `Step::ReleaseListener` or scenario teardown.
+    pub(crate) fn stall_listener(&self) -> Result<SocketAddr> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        self.stalled_listener
+            .set(listener)
+            .map_err(|_| anyhow::anyhow!("listener already configured"))?;
+        Ok(addr)
+    }
+
     pub fn new() -> Result<Self> {
         let temp = TempDir::new().context("failed to create isolated HOME")?;
         let home = temp.path().join("home");
@@ -157,6 +170,7 @@ credential_store = "file"
         fs2::FileExt::try_lock_exclusive(&owner)
             .context("failed to lock the isolated owner lock")?;
         Ok(Self {
+            stalled_listener: OnceLock::new(),
             home,
             workspace,
             config_path,

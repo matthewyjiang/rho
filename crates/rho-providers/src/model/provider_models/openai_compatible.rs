@@ -11,8 +11,8 @@ use crate::{
 
 use super::{
     aliases::{self, ListedModel},
-    kimi_capabilities, provider_models_client, OpenAiModel, OpenAiModelsResponse, ProviderModel,
-    ProviderModelHealth, ProviderModelRecord,
+    kimi_capabilities, OpenAiModel, OpenAiModelsResponse, ProviderModel, ProviderModelHealth,
+    ProviderModelRecord,
 };
 
 pub async fn probe_provider_models(
@@ -109,7 +109,9 @@ async fn fetch_with_mint(
     mint_url: &str,
     muse_env_key: Option<String>,
 ) -> Result<Vec<ProviderModelRecord>, ModelError> {
-    let client = provider_models_client()?;
+    let client = descriptor
+        .endpoint_client(super::provider_models_client_builder(), Some(api_base))?
+        .build()?;
     let models_url = Url::parse(&format!(
         "{}/models",
         api_base.as_str().trim_end_matches('/')

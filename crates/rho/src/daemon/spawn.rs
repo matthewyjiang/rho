@@ -209,7 +209,7 @@ pub(crate) enum SpawnError {
         log_file: PathBuf,
     },
     #[error(
-        "rho daemon (pid {pid}) listens on {}, not {}: this process has another XDG_RUNTIME_DIR than the one the daemon started with; set it to match",
+        "rho daemon (pid {pid}) listens on {}, not {}: set XDG_RUNTIME_DIR to match the daemon; unset RHO_DAEMON_RUNTIME_DIR if it overrides that directory",
         .socket.display(),
         .expected.display()
     )]

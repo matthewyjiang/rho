@@ -83,6 +83,10 @@ impl SteeringQueue {
         }
     }
 
+    pub(crate) fn has_applied(&self) -> bool {
+        !self.applied.is_empty()
+    }
+
     pub(crate) fn has_staged(&self) -> bool {
         !self.staged.is_empty()
     }

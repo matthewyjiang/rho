@@ -18,7 +18,7 @@ use crate::{
     login_relay::LoginStream,
     server_codec::{encode_result, unsupported},
     server_outbox::Responder,
-    RpcError,
+    ErrorCode, RpcError,
 };
 
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
@@ -31,6 +31,51 @@ use crate::{
 /// unless overridden, so a daemon without settings implements none of
 /// them.
 pub trait SettingsService: Send + Sync {
+    /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_GET`].
+    fn get_monitor(
+        &self,
+        _connection: crate::ConnectionId,
+        _params: MonitorGetParams,
+    ) -> impl Future<Output = Result<MonitorGetResponse, RpcError>> + Send {
+        unsupported(LIMITS_CLIPROXYAPI_GET)
+    }
+
+    /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_VALIDATE`].
+    fn validate_monitor(
+        &self,
+        _connection: crate::ConnectionId,
+        _params: MonitorValidateParams,
+    ) -> impl Future<Output = Result<MonitorValidateResponse, RpcError>> + Send {
+        unsupported(LIMITS_CLIPROXYAPI_VALIDATE)
+    }
+
+    /// Local CLIProxyAPI monitor setup. See [`LIMITS_CLIPROXYAPI_ENABLE`].
+    fn enable_monitor(
+        &self,
+        _connection: crate::ConnectionId,
+        _params: MonitorEnableParams,
+    ) -> impl Future<Output = Result<MonitorEnableResponse, RpcError>> + Send {
+        unsupported(LIMITS_CLIPROXYAPI_ENABLE)
+    }
+
+    /// Previews CLIProxyAPI inference setup without contacting the host.
+    fn get_cliproxyapi(
+        &self,
+        params: CliProxyApiGetParams,
+    ) -> impl Future<Output = Result<CliProxyApiGetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AUTH_CLIPROXYAPI_GET)
+    }
+
+    /// Confirms CLIProxyAPI inference setup. Never log the supplied key.
+    fn set_cliproxyapi(
+        &self,
+        params: CliProxyApiSetParams,
+    ) -> impl Future<Output = Result<CliProxyApiSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(AUTH_CLIPROXYAPI_SET)
+    }
+
     /// Answers `rho/config/schema`: every agent setting.
     fn config_schema(&self) -> impl Future<Output = Result<ConfigSchema, RpcError>> + Send {
         unsupported(CONFIG_SCHEMA)
@@ -98,6 +143,42 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<ModelWatch, RpcError>> + Send {
         let _ = params;
         unsupported(MODEL_LIST)
+    }
+
+    /// Select just the credential overrides a later `rho/limits/read` may use
+    /// from this connection's model list. Runs in the reader: no I/O.
+    fn limits_environment(&self, _models: &ClientEnvironment) -> Option<ClientEnvironment> {
+        None
+    }
+
+    /// Aggregate this home's recorded requests for a direct frontend, including paired devices.
+    fn read_usage_history(
+        &self,
+        _params: UsageHistoryReadParams,
+    ) -> impl Future<Output = Result<UsageHistoryReadResponse, RpcError>> + Send {
+        unsupported(USAGE_HISTORY_READ)
+    }
+
+    /// Handles local `rho/limits/read`. The second argument comes from this connection's
+    /// most recent model list, never from the limits request.
+    fn read_limits(
+        &self,
+        _params: LimitsReadParams,
+        _models: Option<ClientEnvironment>,
+    ) -> impl Future<Output = Result<LimitsReadResponse, RpcError>> + Send {
+        unsupported(LIMITS_READ)
+    }
+
+    /// Handles a paired frontend's stored limits separately. Only serve the
+    /// monitor for models the device may use, never local credential or CLI sources.
+    fn read_device_limits(
+        &self,
+        _refresh: Option<LimitsSectionId>,
+    ) -> impl Future<Output = Result<LimitsReadResponse, RpcError>> + Send {
+        std::future::ready(Err(RpcError::new(
+            ErrorCode::LocalOnly,
+            "limits are local only",
+        )))
     }
 
     /// Handles `rho/model/refresh`: fetch the provider model lists and the

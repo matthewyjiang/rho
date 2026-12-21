@@ -75,8 +75,6 @@ jobs:
         # browser's executor (Client::handshake_with_io). It also compiles
         # zstd's C for wasm32, with the runner's clang.
         run: cargo clippy -p rho-protocol --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: Run documentation tests
-        run: cargo test --workspace --doc --all-features --locked
       - name: Check rho-tools document features independently
         run: |
           cargo check -p rho-agent-tools --no-default-features --features document-docx --locked
@@ -88,9 +86,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/check_test_timing.py
 
-  # rho-sdk's feature modes, downstream-only fixtures and MSRV tests share
-  # one job: each is under a minute, and a job of its own cost a slot under
-  # the account's concurrent-job cap.
+  # Run workspace doctests here alongside quality's Clippy build. This job
+  # already has stable Rust and finishes early, so no extra runner is needed.
   sdk:
     name: SDK contracts and MSRV
     runs-on: ubuntu-latest
@@ -112,7 +109,7 @@ jobs:
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: sdk-msrv-${{ steps.msrv.outputs.version }}
+          shared-key: sdk-docs-msrv-${{ steps.msrv.outputs.version }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -126,6 +123,9 @@ jobs:
         # A failing step above still leaves the MSRV verdict running.
         if: ${{ !cancelled() }}
         run: cargo +${{ steps.msrv.outputs.version }} nextest run -p rho-sdk --all-targets --all-features --locked --no-fail-fast
+      - name: Run documentation tests
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --doc --all-features --locked
 
   msrv:
     name: MSRV rho-coding-agent
@@ -151,8 +151,7 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
   # The Linux workspace tests as one build-then-shards chain
-  # (workspace-tests.yml). Windows and macOS run the same chain from
-  # windows.yml and macos.yml.
+  # (workspace-tests.yml). Windows runs the same chain from windows.yml.
   linux:
     name: Linux workspace
     uses: ./.github/workflows/workspace-tests.yml

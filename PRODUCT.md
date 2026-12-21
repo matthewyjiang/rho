@@ -40,7 +40,7 @@ Rho comes with the developer tools you already use, integrated with no configura
 
 - Name: **Rho**
 - Voice: direct, technical, concise. No hype, no playful mascot tone.
-- One accent (coral) for both sites.
+- Both sites use the same blue links, warm highlights and pixel mascot style.
 - Explicit anti-goals for visual work: generic AI-startup marketing look; heavy chrome that slows reading; bright playful branding; dropping light mode.
 
 ## Evidence on Hand

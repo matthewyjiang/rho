@@ -234,7 +234,11 @@ impl ProviderBuilder {
         let runtime = descriptor.runtime;
         let provider_name = descriptor.name;
         let auth_kind = self.options.profile.auth_kind();
-        let client = provider_http_client(self.options.request_timeout)?;
+        let client = provider_http_client(
+            self.options.request_timeout,
+            descriptor,
+            self.options.endpoint.as_ref(),
+        )?;
         let endpoint = self.options.endpoint.map(|endpoint| endpoint.to_string());
 
         match (runtime, self.credential) {
@@ -369,12 +373,19 @@ fn auth_matches_mode(auth: &Auth, mode: OpenAiRuntimeAuth) -> bool {
     }
 }
 
-fn provider_http_client(timeout: Option<Duration>) -> Result<reqwest::Client, ModelError> {
+fn provider_http_client(
+    timeout: Option<Duration>,
+    descriptor: &provider::ProviderDescriptor,
+    endpoint: Option<&Url>,
+) -> Result<reqwest::Client, ModelError> {
     let mut builder = crate::reqwest_client_builder().connect_timeout(CONNECT_TIMEOUT);
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
     }
-    builder.build().map_err(ModelError::from)
+    descriptor
+        .endpoint_client(builder, endpoint)?
+        .build()
+        .map_err(ModelError::from)
 }
 
 struct OpenAiCompatibleBuild {

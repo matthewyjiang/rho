@@ -268,6 +268,16 @@ impl Caller {
 /// of its own; the connection answers `rho/host/stream/read` and
 /// `rho/host/stream/close` itself.
 pub trait HostService: Send + Sync {
+    /// Open the exact saved branch for the first authorized read. Send a
+    /// receipt only on success; stop when the connection drops the receiver.
+    fn export_session(
+        &self,
+        _caller: Caller,
+        _params: SessionExportBeginParams,
+    ) -> impl Future<Output = Result<crate::TranscriptStream, RpcError>> + Send {
+        unsupported(SESSION_EXPORT_BEGIN)
+    }
+
     /// Hears who asked for `rho/daemon/restart`, just before
     /// [`crate::Service::restart`], so the daemon can log it: a person's
     /// frontend may ask on a connection whose hello was refused for its
@@ -287,6 +297,11 @@ pub trait HostService: Send + Sync {
     ) -> impl Future<Output = Result<HostInfo, RpcError>> + Send {
         let _ = (caller, params);
         unsupported(HOST_INFO)
+    }
+
+    /// What answers `rho/host/upload/*`. Closed unless explicitly provided.
+    fn uploads(&self) -> &impl crate::UploadService {
+        &NoHost
     }
 
     /// What answers `rho/fs/*`. A host that keeps this answers each with
@@ -392,6 +407,8 @@ pub(crate) struct NoHost;
 impl HostService for NoHost {}
 
 impl FsService for NoHost {}
+
+impl crate::UploadService for NoHost {}
 
 impl GitService for NoHost {}
 

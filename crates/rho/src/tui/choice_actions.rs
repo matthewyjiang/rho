@@ -29,7 +29,8 @@ impl App {
                     unreachable!("inline choice checked above");
                 };
                 match modal.pending {
-                    InlineChoicePending::CredentialStore { .. } => {
+                    InlineChoicePending::ProxyApi(_)
+                    | InlineChoicePending::CredentialStore { .. } => {
                         if let Some(parent) = modal.parent_picker {
                             self.set_status_quiet(parent.title.clone());
                             self.input_ui.set_composer(ComposerMode::Picker(*parent));
@@ -105,6 +106,7 @@ impl App {
             unreachable!("inline choice checked above");
         };
         match modal.pending {
+            InlineChoicePending::ProxyApi(setup) => self.select_proxy_api(*setup, &value),
             InlineChoicePending::CredentialStore { next } => {
                 // Resume login with its navigation context, so a subsequent
                 // flow picker can attach to the original provider picker.

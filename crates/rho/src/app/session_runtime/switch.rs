@@ -118,6 +118,20 @@ impl SessionRuntime {
     ) -> Result<BuiltSelection, SettingChangeError> {
         let reasoning = resolve_switch_reasoning(selection, self.built.session.reasoning_level())?;
         let mut config = process_config.clone();
+        if selection.provider == rho_providers::provider::CliProxyApi::NAME
+            && !config.providers.custom.contains_key(&selection.provider)
+        {
+            let latest = Config::load(Some(self.build.launch.config_path.clone()))
+                .map_err(SettingChangeError::Apply)?;
+            config
+                .providers
+                .refresh_proxy(latest.providers)
+                .map_err(SettingChangeError::Apply)?;
+            config
+                .providers
+                .require_proxy_model(self.installed_proxy_base(), &selection.model)
+                .map_err(SettingChangeError::Apply)?;
+        }
         config.run_conversation_on(
             selection.provider.clone(),
             selection.model.clone(),
@@ -251,6 +265,17 @@ impl SessionRuntime {
         self.built.provider = provider;
         self.provider_changed();
         self.credentials.mark_read(read);
+        // A login can install a provider ahead of the next-turn config (which
+        // also drives the advisor and classifier). Recheck even if the file
+        // reverts to that snapshot before the first prompt on the new base.
+        if next.provider == rho_providers::provider::CliProxyApi::NAME
+            && self.providers.host(&next.provider) != config.providers.host(&next.provider)
+        {
+            if let Some(proxy) = config.providers.proxy() {
+                self.credentials =
+                    super::SessionCredentials::PendingProxy(Box::new(proxy.base_url.clone()));
+            }
+        }
         if let Some(prompt) = prepared_prompt {
             self.built.prompt.adopt(
                 crate::app::active_prompt::ActivePrompt::from_prepared(prompt),

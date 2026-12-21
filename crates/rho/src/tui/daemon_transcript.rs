@@ -234,6 +234,11 @@ impl App {
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
                 DaemonView::HooksNotReloaded(reason) => self.show_hooks_not_reloaded(&reason),
                 DaemonView::Login(update) => self.show_daemon_login(update, terminal).await?,
+                DaemonView::SubagentAdded(parent) => {
+                    if self.info.session.daemon.id() == Some(parent.as_str()) {
+                        self.owe_daemon_jobs();
+                    }
+                }
                 DaemonView::Jobs(jobs) => {
                     if let Ok(jobs) = &jobs {
                         self.show_jobs_view(jobs, terminal);
@@ -257,15 +262,7 @@ impl App {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
                 DaemonView::ConfigureFinished { refused } => {
-                    if refused
-                        && matches!(
-                            self.daemon_option_requests.front(),
-                            Some(rho_protocol::SessionChange::PersistentReasoning { .. })
-                        )
-                    {
-                        self.stop_pending_prompts();
-                    }
-                    self.finish_daemon_option_request();
+                    self.finish_daemon_option_request(refused);
                 }
                 DaemonView::RewindMoved(checkpoint) => {
                     self.preview_rewind_again(checkpoint, Moved::Conversation);

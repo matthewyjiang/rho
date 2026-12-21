@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.7.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.6.0...rho-sdk-v6.7.0) (2026-12-14)
+
+
+### Features
+
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+
 ## [6.6.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.5.0...rho-sdk-v6.6.0) (2026-12-12)
 
 

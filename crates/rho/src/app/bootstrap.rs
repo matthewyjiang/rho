@@ -337,7 +337,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         let config_repository = ConfigRepository::new(cli.config.clone());
         let config = config_repository.load()?;
         config.providers.activate()?;
-        let signed_in = login::run(command).await;
+        let signed_in = login::run(command, &config_repository, &config).await;
         return Ok(EarlyDispatch::Handled(signed_in));
     }
     Ok(EarlyDispatch::Continue)

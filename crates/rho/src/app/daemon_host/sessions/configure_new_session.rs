@@ -7,7 +7,11 @@
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::ReasoningLevel;
 
-use super::super::{acp_turns::AcpTurns, options::available_auths};
+use super::super::{
+    acp_turns::AcpTurns,
+    new::{apply_started_mode, choice_refused, UNREADABLE_CHOICE},
+    options::available_auths,
+};
 use super::{setting_error, Change};
 use crate::{
     agent::AgentRuntime,
@@ -38,30 +42,20 @@ pub(in super::super) fn set_up_started_agent_session(
     chosen: wire::StartedSessionDefaults,
     asked: Option<PermissionMode>,
 ) -> Result<(), RpcError> {
-    let refused = |part: &str, message: String| {
-        RpcError::new(
-            ErrorCode::SessionOpenFailed,
-            format!(
-                "could not open the session {part} chosen for the sessions {choosing} starts: {message}"
-            ),
-        )
-    };
     let Decoded {
         mode,
         runtime: chosen_runtime,
         reasoning,
-    } = decode_choice(&chosen).map_err(|part| refused(part, UNREADABLE_CHOICE.to_owned()))?;
+    } = decode_choice(&chosen).map_err(|part| choice_refused(choosing, part, UNREADABLE_CHOICE))?;
     if let Some(model) = chosen.model.as_ref().filter(|_| chosen_runtime == engine) {
         let part = format!("on the model {}/{}", model.provider, model.model);
         turns
             .set_model(model.model.clone())
-            .map_err(|error| refused(&part, format!("{error:#}")))?;
+            .map_err(|error| choice_refused(choosing, &part, &format!("{error:#}")))?;
     }
-    if let (Some(mode), None) = (mode, asked) {
-        turns
-            .set_permission_mode(mode)
-            .map_err(|error| refused("in the permission mode", format!("{error:#}")))?;
-    }
+    apply_started_mode(choosing, mode, asked, |mode| {
+        turns.set_permission_mode(mode)
+    })?;
     turns
         .keep_started_sessions(StartedSessionDefaults {
             permission_mode: mode.map(StartedMode::Known),
@@ -69,12 +63,14 @@ pub(in super::super) fn set_up_started_agent_session(
             model: chosen.model.map(Into::into),
             reasoning,
         })
-        .map_err(|error| refused("with the copy of the choice", format!("{error:#}")))
+        .map_err(|error| {
+            choice_refused(
+                choosing,
+                "with the copy of the choice",
+                &format!("{error:#}"),
+            )
+        })
 }
-
-/// Why a choice [`decode_choice`] refuses does not open the session.
-const UNREADABLE_CHOICE: &str =
-    "this rho could not read the saved choice, as when a newer rho saved it";
 
 /// A choice for the sessions a session starts, as this rho reads it.
 struct Decoded {

@@ -247,17 +247,10 @@ impl PtyHarness {
     }
 
     pub fn submit_text(&mut self, text: &str) -> Result<()> {
-        // Use an explicit paste event so runner load cannot collapse delayed
-        // plain-key input into a paste burst and absorb Enter as a newline.
+        // Bracketed paste is one event and clears the plain-key burst state,
+        // so the next Enter submits even if both arrive in the same read.
         self.paste(text)?;
-        self.settle_input();
         self.inject_key(&Key::Enter)
-    }
-
-    /// Wait for an explicit paste event to flush.
-    /// Plain-key input that may suppress Enter must use `settle_plain_text_input`.
-    pub fn settle_input(&mut self) {
-        self.settle_for(Duration::from_millis(50));
     }
 
     /// Outlast the composer's 120 ms plain-key paste Enter suppression window.
@@ -266,11 +259,7 @@ impl PtyHarness {
     pub fn settle_plain_text_input(&mut self) {
         // The 30 ms margin keeps the test beyond the product deadline even when
         // the final key and harness clock reads straddle a scheduler tick.
-        self.settle_for(Duration::from_millis(150));
-    }
-
-    fn settle_for(&mut self, duration: Duration) {
-        let deadline = Instant::now() + duration;
+        let deadline = Instant::now() + Duration::from_millis(150);
         while Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             self.poll(remaining.min(Duration::from_millis(20)));
@@ -697,10 +686,8 @@ impl PtyHarness {
         // pasting also skips the 120 ms Enter suppression that typed input can
         // trip when runner load collapses keys into a paste burst.
         self.inject_key(&Key::Esc)?;
-        self.settle_for(Duration::from_millis(50));
         self.paste("/exit")?;
         self.wait_for_text("/exit", WaitTimeout::secs(10, "/exit in composer"))?;
-        self.settle_input();
         self.inject_key(&Key::Enter)?;
         match self.wait_for_exit(WaitTimeout::secs(10, "exit after /exit")) {
             Ok(code) => Ok(code),

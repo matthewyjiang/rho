@@ -18,7 +18,7 @@ mod mcp;
 
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
-    DaemonTokenCommand,
+    DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use machines::{MachinesCommand, VouchSetting};
 pub use mcp::{
@@ -293,6 +293,7 @@ pub enum Command {
     /// Log in to a provider with an API key, browser, or device-code flow.
     Login {
         /// Provider to authenticate, for example openai-codex or github-copilot,
+        /// `cliproxyapi` to set up an API base and optional key,
         /// or `antigravity` to run agy's own sign-in for Antigravity subagents,
         /// or `devin` to run the Devin CLI's (`--device-auth` then pastes a
         /// token instead of opening a browser).

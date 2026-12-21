@@ -91,6 +91,7 @@ pub(super) struct InlineChoiceModal {
 
 #[derive(Debug)]
 pub(super) enum InlineChoicePending {
+    ProxyApi(Box<crate::config::ProxySetup>),
     CredentialStore {
         next: super::login::StoreChoiceNext,
     },
