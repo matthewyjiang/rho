@@ -34,7 +34,13 @@ impl App {
     /// learns only of its own pickers' picks otherwise; a file that does not
     /// load leaves it as it was.
     pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
-        if let Ok(saved) = crate::app::read_config_file() {
+        let Ok(path) = self.info.services.config_repository.configured_path() else {
+            return self.permission_classifier_model_configured();
+        };
+        if let Ok((saved, warnings)) = crate::config::Config::load_with_warnings(&path) {
+            for warning in warnings {
+                tracing::warn!(path = %path.display(), "{}", warning.message());
+            }
             crate::config::take_permission_classifier_models(
                 &mut self.info.runtime.internal_agents,
                 &saved,
@@ -186,15 +192,15 @@ impl App {
             Some(target) if target.id == PERMISSION_CLASSIFIER_AGENT_ID => target.origin,
             _ => return false,
         };
-        let status = match origin {
+        match origin {
             InternalAgentModelPickerOrigin::PermissionModeStartup => {
                 self.pending_auto_classifier_demote = true;
-                AutoClassifierDemote::NotSelected.status().to_owned()
+                self.set_status("");
             }
-            InternalAgentModelPickerOrigin::PermissionModeCommand => format!(
+            InternalAgentModelPickerOrigin::PermissionModeCommand => self.set_status(format!(
                 "permission mode stays {}: no classifier model selected",
                 self.info.runtime.permission_mode.as_str()
-            ),
+            )),
             InternalAgentModelPickerOrigin::AgentsPicker
             | InternalAgentModelPickerOrigin::PermissionScreenSetup => return false,
         };
@@ -202,7 +208,6 @@ impl App {
         if restore_input {
             self.input_ui.set_composer(ComposerMode::Input);
         }
-        self.set_status(status);
         true
     }
 }

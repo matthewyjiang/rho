@@ -222,6 +222,26 @@ credential_store = "file"
     Ok(())
 }
 
+// Covers: Esc after another client supplies the missing model must not report or save Supervised.
+// Owner: interactive TUI
+pub(super) const AUTO_SAVED_DURING_SETUP: Scenario = Scenario::new(
+    "auto_saved_during_setup",
+    "Keep Auto when a classifier is saved while the startup picker is open",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText { text: "select model for permission-classifier", timeout: STARTUP },
+        Step::Custom(save_classifier_model),
+        Step::Key(Key::Esc),
+        Step::WaitTextGone { text: "select model for permission-classifier", timeout: SETTLE },
+        Step::AssertTextGone("permission mode set to supervised"),
+        Step::AssertText("Auto ·"),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup_auto_without_classifier)
+.with_env(OPENAI_KEY_ENV);
+
 pub(super) const AUTO_PERMISSION_MODE_STARTUP_STEPS: &[Step] = &[
     Step::Phase("startup_opens_classifier_picker"),
     Step::WaitText {
