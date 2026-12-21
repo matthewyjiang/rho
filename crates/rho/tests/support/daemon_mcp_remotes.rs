@@ -86,7 +86,7 @@ fn listed_as<T>(list: &Value, shown: impl Fn(&Value) -> T) -> Vec<(Value, Vec<T>
 // Owner: rho mcp serve hub routing, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_drives_a_session_on_a_remote_machine() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let remote = Sandbox::new();
     let hub = Sandbox::new();
     let (_remote_server, url, secret) = remote_machine(&remote, "lab-box").await;
@@ -145,7 +145,7 @@ async fn a_hub_drives_a_session_on_a_remote_machine() {
 // Owner: rho mcp serve hub routing, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_drives_a_session_a_person_opened_on_a_remote() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let remote = Sandbox::new();
     let hub = Sandbox::new();
     remote.set_permission_mode("bypass");
@@ -226,7 +226,7 @@ async fn a_hub_drives_a_session_a_person_opened_on_a_remote() {
 // Owner: rho mcp serve hub webhook watches, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_posts_a_remote_sessions_news_to_its_webhook() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let remote = Sandbox::new();
     let hub = Sandbox::new();
     let (_remote_server, url, secret) = remote_machine(&remote, "lab-box").await;
@@ -288,7 +288,7 @@ async fn a_hub_posts_a_remote_sessions_news_to_its_webhook() {
 // Owner: rho mcp serve hub routing, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hubs_that_list_each_other_serve_forwarded_calls_where_they_land() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let east = Sandbox::new();
     let west = Sandbox::new();
     let (_east_server, east_url, east_secret) = remote_machine(&east, "east").await;
@@ -330,7 +330,7 @@ async fn hubs_that_list_each_other_serve_forwarded_calls_where_they_land() {
 // Owner: rho mcp serve error results a hub's watch reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_server_marks_the_errors_that_last() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let remote = Sandbox::new();
     let (_server, url, secret) = remote_machine(&remote, "lab-box").await;
     let hub = http_client(&url, &secret).await;

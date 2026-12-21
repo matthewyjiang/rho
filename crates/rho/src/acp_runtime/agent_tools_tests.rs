@@ -363,7 +363,7 @@ async fn a_v2_run_allows_and_serves_its_own_tools() {
 }
 
 // Covers: the run answers only its own server and session. A request for
-// another server is refused as unavailable (-33001); a call naming another
+// another server is refused as not found (-32002); a call naming another
 // session, or none, is refused as invalid; inside the binding, another MCP
 // revision, an unknown tool and an unknown method are MCP errors.
 // Owner: ACP driver (MCP-over-ACP server).
@@ -424,7 +424,7 @@ async fn a_run_refuses_what_its_server_does_not_serve() {
     assert_eq!(
         codes,
         vec![
-            (Some(-33001), None),
+            (Some(-32002), None),
             (Some(-32602), None),
             (Some(-32602), None),
             (None, Some(-32022)),

@@ -18,7 +18,7 @@ use super::{devices, key_checking_provider, sessions::Sandbox};
 // Owner: daemon bridge, model catalog and local monitor provisioning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let home = &sandbox.isolated;
     let key = "fixture-inference";

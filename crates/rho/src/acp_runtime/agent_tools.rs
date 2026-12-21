@@ -38,7 +38,6 @@ use std::{
 };
 
 use agent_client_protocol::{
-    mcp_server::MCP_SERVER_UNAVAILABLE,
     v1::schema::{
         McpError, McpServer, McpServerAcp, McpServerAcpId, MessageMcpRequest, MessageMcpResponse,
         SessionId, SessionUpdate, ToolCallId,
@@ -464,7 +463,7 @@ impl Served {
     fn check(&self, request: &MessageMcpRequest) -> Result<(), Error> {
         if request.server_id != self.server_id {
             return Err(Error::new(
-                MCP_SERVER_UNAVAILABLE,
+                agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
                 format!("no MCP server `{}` on this connection", request.server_id),
             ));
         }
@@ -559,7 +558,7 @@ pub(super) fn answer<Marker: Protocol>(
 ) -> Result<(), Error> {
     let Some(served) = served else {
         return responder.respond_with_error(Error::new(
-            MCP_SERVER_UNAVAILABLE,
+            agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
             "the run serves no MCP server",
         ));
     };

@@ -78,7 +78,7 @@ pub(super) fn add_webhook(sandbox: &Sandbox, name: &str, url: &str, token: &str,
 // Owner: rho mcp serve --http webhook watches, through the actual binary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_notify_posts_the_settled_session_to_its_webhook() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let workspace = sandbox.workspace.display().to_string();

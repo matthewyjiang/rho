@@ -114,7 +114,7 @@ impl Linked {
         a.set_permission_mode("bypass");
         let a_client = a.start_daemon("tool-call").await;
         let a_id = named(&a_client, "a").await;
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        rho_providers::ensure_rustls_ring_provider();
         let code = b_client
             .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
             .await

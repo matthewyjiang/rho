@@ -174,7 +174,7 @@ fn http_rho_server(url: &str) -> String {
 // Owner: caller context, HTTP MCP client to rho mcp serve --http.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delegation_over_http_stops_at_max_depth() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let allowed = sandbox.workspace.display().to_string();
     let secret = rotate(
@@ -226,7 +226,7 @@ async fn delegation_over_http_stops_at_max_depth() {
 // Owner: caller context scope, HTTP grant to stdio rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restricted_token_gains_nothing_through_the_sessions_it_starts() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let starts = sandbox.isolated.home.join("starts.txt");
     sandbox.set_config("bypass", &stdio_rho_server(&starts));
