@@ -58,6 +58,12 @@ impl StoredSet for DaemonTokenSet {
     const GUARDED: &'static str = "daemon HTTP tokens";
 }
 
+impl DaemonTokenRecord {
+    pub(super) fn generation(&self) -> String {
+        sha256_hex(&self.sha256)
+    }
+}
+
 impl DaemonTokenSet {
     /// Loads the saved token set from `store`; empty when none exists.
     pub(crate) fn load(store: &dyn CredentialStore) -> anyhow::Result<Self> {

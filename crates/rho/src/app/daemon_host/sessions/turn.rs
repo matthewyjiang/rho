@@ -553,6 +553,10 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
     // list attaches to the new stream, idle.
     // One that could not rest, as one whose next turn began meanwhile,
     // tells where it is instead.
+    let mut turn = session.turn();
+    if let Some(guest) = turn.guest.take() {
+        guest.cancel();
+    }
     session.feed.restart(saved, || {
         let moved = session
             .jobs
@@ -564,6 +568,7 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
             .or_else(|| session.jobs.get(&session.job).map(|record| record.moved()));
         moved.map(|moved| state_event(&moved))
     });
+    drop(turn);
     session.cache_warm_conversation_moved();
     let unread = unread.then(|| wire::SessionEvent::Notice {
         text: "could not read the conversation's saved rows; the next turn still continues from it"

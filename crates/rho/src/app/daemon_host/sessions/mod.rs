@@ -109,6 +109,7 @@ mod errors;
 mod feed;
 mod fork;
 mod grant;
+mod guest;
 mod handoff;
 #[cfg(test)]
 mod handoff_test_support;
@@ -235,6 +236,7 @@ pub(super) struct Sessions {
     /// The daemon's settings, which sessions open and turn with.
     settings: Arc<ConfigStore>,
     /// Cancelled once the daemon starts stopping ([`Self::begin_stop`]).
+    sharing: guest::Sharing,
     stopping: CancellationToken,
     /// What the stop tells the clients it detaches, set before `stopping`
     /// is cancelled.
@@ -405,6 +407,7 @@ struct LoadedSession {
 
 /// The state a session's turn lock guards.
 struct TurnSlot {
+    guest: Option<CancellationToken>,
     /// The turn a guarded steer can reach, from start through finish.
     active: Option<rho_protocol::TurnId>,
     /// The cancel of the session's current or last turn. A prompt replaces
@@ -563,6 +566,7 @@ impl LoadedSession {
             setup,
             owner,
             turn: Mutex::new(TurnSlot {
+                guest: None,
                 active: None,
                 cancel: CancellationToken::new(),
                 kind: TurnKind::Prompt,
@@ -776,6 +780,7 @@ impl Sessions {
             loaded: Mutex::default(),
             reopening: ReopenLocks::default(),
             uploads: uploads::Batches::default(),
+            sharing: guest::Sharing::default(),
             stopping,
             stop_told: std::sync::OnceLock::new(),
             unloading: tokio::sync::RwLock::new(()),
@@ -959,6 +964,9 @@ impl Sessions {
         }
         for (id, _, turn) in sessions {
             loaded.remove(*id);
+            if let Some(guest) = turn.guest.take() {
+                guest.cancel();
+            }
             turn.residency = Residency::Unloaded;
         }
         true

@@ -52,6 +52,7 @@ impl Sessions {
         stop_requested: tokio::time::Instant,
     ) -> bool {
         self.begin_stop(DetachReason::DaemonStopping);
+        self.guest_revoke(None).await;
         let sessions: Vec<_> = self.loaded().drain().map(|(_, session)| session).collect();
         for session in &sessions {
             // The turn stops as one its client lost, so the session keeps

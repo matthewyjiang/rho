@@ -189,7 +189,7 @@ impl TokenLoader for StoreTokenLoader {
 /// without it, so an open one must not outlive it.
 async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, opener: &Opener) -> CloseFrame {
     match opener {
-        Opener::Device(name) => until_revoked(tokens, presented, name).await,
+        Opener::Device(name, _) => until_revoked(tokens, presented, name).await,
         Opener::Machine(peer) => until_unlinked(tokens, presented, peer).await,
     }
 }
@@ -622,7 +622,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         }
     };
     let opener = match tokens.authenticate(&presented) {
-        Some(token) => Opener::Device(token.name.clone()),
+        Some(token) => Opener::Device(token.name.clone(), token.generation()),
         None => match state.tokens.load_links().await {
             Ok(links) => match links.authenticate(&presented) {
                 Some(link) => {
@@ -643,7 +643,7 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     let reverse_to = match (flow, &opener) {
         (Flow::Asks, _) => None,
         (Flow::Answers, Opener::Machine(machine)) => Some(machine.clone()),
-        (Flow::Answers, Opener::Device(_)) => {
+        (Flow::Answers, Opener::Device(..)) => {
             return refusal(
                 StatusCode::FORBIDDEN,
                 "only a linked machine opens /peer; a device's token opens /ws",

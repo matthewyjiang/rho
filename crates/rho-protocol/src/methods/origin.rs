@@ -113,6 +113,8 @@ pub enum RhoNotice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionPromptQuery {
+    #[serde(skip)]
+    pub(crate) frontend: bool,
     #[serde(flatten)]
     pub params: SessionPromptParams,
     /// The session whose turn sends the prompt, as session control names
@@ -144,12 +146,17 @@ pub struct SessionPromptQuery {
 }
 
 impl SessionPromptQuery {
+    /// True only on the server for a prompt received from a frontend with answer authority. Never read from the wire.
+    pub fn from_frontend(&self) -> bool {
+        self.frontend
+    }
     /// `params`, from the person.
     pub fn new(params: SessionPromptParams) -> Self {
         Self {
             params,
             from: None,
             from_address: None,
+            frontend: false,
         }
     }
 

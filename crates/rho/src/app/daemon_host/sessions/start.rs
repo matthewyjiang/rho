@@ -58,6 +58,16 @@ pub(super) struct StartedTurn {
     pub(super) limit: Option<TurnLimit>,
 }
 
+impl StartedTurn {
+    pub(super) fn receipt(&self) -> SentBefore {
+        SentBefore {
+            id: self.id.clone(),
+            start: self.start.subscribe(),
+            message: self.message.clone(),
+        }
+    }
+}
+
 /// The error for a prompt whose client's project trust is not its
 /// session's, naming the variables that differ and what the client can do.
 fn trust_mismatch(mismatch: &TrustMismatch) -> RpcError {
@@ -126,6 +136,8 @@ impl Sessions {
         query: SessionPromptQuery,
         limit: Option<&SessionLimit>,
     ) -> Result<SessionPromptAnswer, RpcError> {
+        let frontend =
+            query.from_frontend() && query.from.is_none() && query.from_address.is_none();
         let from = query.from;
         let params = query.params;
         self.refuse_when_stopping()?;
@@ -216,6 +228,12 @@ impl Sessions {
                         let entered =
                             self.start_turn(session, turn, &with, key.clone(), timeout)?;
                         if let Entered::Started(started) = &entered {
+                            if frontend
+                                && sender == marks::Sender::Person
+                                && params.author == PromptAuthor::Person
+                            {
+                                session.feed.person_prompt(&params.content);
+                            }
                             session.show_until_titled(&params.content);
                             tally.record(&self.jobs, session, &started.id);
                         }
@@ -225,11 +243,7 @@ impl Sessions {
                 .await?;
             match entered {
                 Entered::Started(turn) => {
-                    let sent = SentBefore {
-                        id: turn.id.clone(),
-                        start: turn.start.subscribe(),
-                        message: turn.message.clone(),
-                    };
+                    let sent = turn.receipt();
                     // Spawned before anything awaits, so the turn runs and
                     // records its end apart from this request: the
                     // transport joins every request it read, but this one
@@ -287,7 +301,7 @@ impl Sessions {
 
     /// Answers the prompt that started `sent`'s turn, or, when it was
     /// `sent_again`, one that named its key again, once the turn began.
-    async fn answer_prompt(
+    pub(super) async fn answer_prompt(
         &self,
         sent: SentBefore,
         sent_again: bool,

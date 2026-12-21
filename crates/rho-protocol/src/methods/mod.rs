@@ -122,6 +122,9 @@
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
 //! | [`MODEL_REFRESH`] | [`ModelRefreshParams`] | [`ModelRefreshResponse`] |
 //! | [`MCP_LIST`] | [`McpListParams`] | [`McpListResponse`] |
+//! | [`GUEST_CREATE`] | [`GuestCreateParams`] | [`GuestCreateResponse`] |
+//! | [`GUEST_STATUS`] | [`GuestStatusParams`] | [`GuestStatusResponse`] |
+//! | [`GUEST_REVOKE`] | [`GuestRevokeParams`] | [`GuestRevokeResponse`] |
 //! | [`MCP_GET`] | [`McpGetParams`] | [`McpGetResponse`] |
 //! | [`HOOKS_LIST`] | [`HooksListParams`] | [`HooksListResponse`] |
 //! | [`HOOKS_FILE_GET`] | [`HooksFileGetParams`] | [`HooksFileGetResponse`] |
@@ -212,6 +215,7 @@ mod fs;
 mod git;
 mod git_head;
 mod grant;
+mod guest;
 mod handoff;
 mod hooks_config;
 mod hooks_file;
@@ -288,6 +292,7 @@ pub use fs::*;
 pub use git::*;
 pub use git_head::*;
 pub use grant::*;
+pub use guest::*;
 pub use handoff::*;
 pub use hooks_config::*;
 pub use hooks_file::*;
@@ -780,6 +785,9 @@ protocol! {
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
         ModelRefresh = MODEL_REFRESH: ModelRefreshParams => ModelRefreshResponse,
         McpList = MCP_LIST: McpListParams => McpListResponse,
+        GuestCreate = GUEST_CREATE: GuestCreateParams => GuestCreateResponse,
+        GuestStatus = GUEST_STATUS: GuestStatusParams => GuestStatusResponse,
+        GuestRevoke = GUEST_REVOKE: GuestRevokeParams => GuestRevokeResponse,
         McpGet = MCP_GET: McpGetParams => McpGetResponse,
         McpConfigGet = MCP_CONFIG_GET: McpConfigGetParams => McpConfigGetResponse,
         McpConfigSet = MCP_CONFIG_SET: McpConfigSetParams => McpConfigSetResponse,

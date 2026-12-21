@@ -594,7 +594,8 @@ impl ServiceCall {
             Self::ForkSession(params) => {
                 encode_result::<SessionFork>(&service.fork_session(params).await?)
             }
-            Self::PromptSession(query) => {
+            Self::PromptSession(mut query) => {
+                query.frontend = caller.frontend;
                 encode_result::<SessionPromptAnswered>(&service.answer_prompt_query(query).await?)
             }
             Self::PromptSent(params) => {

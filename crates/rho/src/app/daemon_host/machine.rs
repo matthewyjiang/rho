@@ -306,7 +306,38 @@ impl Machine {
     }
 }
 
+impl Machine {
+    fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
+        self.sessions
+            .upgrade()
+            .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))
+    }
+}
+
 impl HostService for Machine {
+    async fn guest_create(
+        &self,
+        caller: Caller,
+        params: rho_protocol::GuestCreateParams,
+    ) -> Result<rho_protocol::GuestCreateResponse, RpcError> {
+        self.sessions()?.guest_create(caller, params).await
+    }
+    async fn guest_status(
+        &self,
+        _caller: Caller,
+        _params: rho_protocol::GuestStatusParams,
+    ) -> Result<rho_protocol::GuestStatusResponse, RpcError> {
+        Ok(self.sessions()?.guest_status().await)
+    }
+    async fn guest_revoke(
+        &self,
+        _caller: Caller,
+        params: rho_protocol::GuestRevokeParams,
+    ) -> Result<rho_protocol::GuestRevokeResponse, RpcError> {
+        self.sessions()?.guest_revoke(Some(&params.id)).await;
+        Ok(Default::default())
+    }
+
     async fn export_session(
         &self,
         caller: Caller,
@@ -318,11 +349,7 @@ impl HostService for Machine {
                 "cannot forward transcript downloads",
             ));
         }
-        let sessions = self
-            .sessions
-            .upgrade()
-            .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))?;
-        sessions.export_session(params).await
+        self.sessions()?.export_session(params).await
     }
 
     fn uploads(&self) -> &impl rho_protocol::UploadService {

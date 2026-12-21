@@ -101,6 +101,7 @@ pub(super) struct Feed {
 }
 
 struct FeedState {
+    guest: guest::History,
     stream: StreamId,
     /// The seq of the last event sent; `Seq(0)` before the first.
     last: Seq,
@@ -310,6 +311,7 @@ impl Feed {
     ) -> Self {
         Self {
             state: Mutex::new(FeedState {
+                guest: Default::default(),
                 stream: StreamId::new(uuid::Uuid::new_v4().to_string()),
                 last: Seq(0),
                 buffer: VecDeque::new(),
@@ -580,6 +582,7 @@ impl Feed {
     {
         let mut state = self.state();
         state.stream = StreamId::new(uuid::Uuid::new_v4().to_string());
+        state.guest = Default::default();
         state.transcript = SavedTranscript::default();
         state.entry_stamp = None;
         // The moved conversation's, which a rewind of its first message
@@ -836,6 +839,7 @@ impl FeedState {
             pushed.after_entry = Some(entry);
         }
         let event = &pushed.event;
+        self.guest.observe(event);
         match event {
             wire::SessionEvent::State { state, turn } => {
                 // A turn waiting for input is still the same turn under way.
@@ -972,6 +976,8 @@ fn usage_event(usage: wire::JobUsage) -> wire::SessionEvent {
     }
 }
 
+#[path = "feed_guest.rs"]
+mod guest;
 #[path = "feed_history.rs"]
 mod history;
 #[path = "feed_replay.rs"]

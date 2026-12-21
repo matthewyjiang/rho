@@ -41,6 +41,8 @@ pub struct Caller {
     /// Whose bridge token opened the connection, as its hello said; `None`
     /// for a connection that did not come through the bridge.
     bridged: Option<Bridged>,
+    pub(crate) bridge_generation: Option<String>,
+    pub(crate) frontend: bool,
 }
 
 /// Whose bridge token opened a [`Caller`]'s connection: one or the other,
@@ -72,6 +74,8 @@ impl Caller {
             streams,
             opened: Arc::default(),
             bridged: None,
+            frontend: false,
+            bridge_generation: None,
         }
     }
 
@@ -80,8 +84,14 @@ impl Caller {
     pub fn from_bridge_device(self, device: impl Into<String>) -> Self {
         Self {
             bridged: Some(Bridged::Device(device.into())),
+            bridge_generation: None,
             ..self
         }
+    }
+
+    /// Opaque generation of the credential the bridge authenticated. Absent on older bridges.
+    pub fn bridge_generation(&self) -> Option<&str> {
+        self.bridge_device().and(self.bridge_generation.as_deref())
     }
 
     /// The name of the bridge token whose device opened the caller's
@@ -153,6 +163,8 @@ impl Caller {
     pub(crate) fn for_call(&self) -> Self {
         Self {
             bridged: self.bridged.clone(),
+            frontend: self.frontend,
+            bridge_generation: self.bridge_generation.clone(),
             ..Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
         }
     }
@@ -393,6 +405,36 @@ pub trait HostService: Send + Sync {
         &NoHost
     }
 
+    /// Answers [`GUEST_CREATE`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    fn guest_create(
+        &self,
+        caller: Caller,
+        params: GuestCreateParams,
+    ) -> impl Future<Output = Result<GuestCreateResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_CREATE)
+    }
+
+    /// Answers [`GUEST_STATUS`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    fn guest_status(
+        &self,
+        caller: Caller,
+        params: GuestStatusParams,
+    ) -> impl Future<Output = Result<GuestStatusResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_STATUS)
+    }
+
+    /// Answers [`GUEST_REVOKE`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    fn guest_revoke(
+        &self,
+        caller: Caller,
+        params: GuestRevokeParams,
+    ) -> impl Future<Output = Result<GuestRevokeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(GUEST_REVOKE)
+    }
+
     /// What answers `rho/mcp/get`: see [`crate::McpStatusService`]. A host
     /// that keeps this answers it with [`ErrorCode::MethodNotFound`].
     fn mcp_status(&self) -> &impl McpStatusService {
@@ -428,6 +470,9 @@ impl McpStatusService for NoHost {}
 
 /// A host call whose params decoded.
 pub(crate) enum HostCall {
+    GuestCreate(GuestCreateParams),
+    GuestStatus(GuestStatusParams),
+    GuestRevoke(GuestRevokeParams),
     Info(HostInfoParams),
     Read(HostStreamReadParams),
     Close(HostStreamCloseParams),
@@ -474,6 +519,9 @@ impl HostCall {
             Self::Info(_)
             | Self::Read(_)
             | Self::Close(_)
+            | Self::GuestCreate(_)
+            | Self::GuestStatus(_)
+            | Self::GuestRevoke(_)
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::UpdateCheck(_)
@@ -487,6 +535,9 @@ impl HostCall {
     /// Decodes a request for a method [`Self::handles`], or refuses another.
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
+            GUEST_CREATE => decode_params::<GuestCreate>(params).map(Self::GuestCreate),
+            GUEST_STATUS => decode_params::<GuestStatus>(params).map(Self::GuestStatus),
+            GUEST_REVOKE => decode_params::<GuestRevoke>(params).map(Self::GuestRevoke),
             HOST_INFO => decode_params::<HostInfoMethod>(params).map(Self::Info),
             HOST_STREAM_READ => decode_params::<HostStreamRead>(params).map(Self::Read),
             HOST_STREAM_CLOSE => decode_params::<HostStreamClose>(params).map(Self::Close),
@@ -535,6 +586,15 @@ impl HostCall {
         caller: Caller,
     ) -> Result<Value, RpcError> {
         match self {
+            Self::GuestCreate(params) => {
+                encode_result::<GuestCreate>(&host.guest_create(caller, params).await?)
+            }
+            Self::GuestStatus(params) => {
+                encode_result::<GuestStatus>(&host.guest_status(caller, params).await?)
+            }
+            Self::GuestRevoke(params) => {
+                encode_result::<GuestRevoke>(&host.guest_revoke(caller, params).await?)
+            }
             Self::Info(params) => {
                 let call = caller.clone();
                 call.answer::<HostInfoMethod>(host.host_info(caller, params).await)
