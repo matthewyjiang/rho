@@ -32,11 +32,73 @@ impl Install {
     /// Replaces the running `rho.exe` as `rho update` does on Windows: the
     /// running file moves aside, and a new one takes its name. The new one
     /// is stamped now, as a newer build's file differs from the old.
-    fn replace(&self) {
+    fn replace(&self, case: &str, server: u32, sharing: Option<u32>) -> std::io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
         let staged = self.dir.path().join("rho.new.exe");
         write_newer_rho(&staged);
-        fs::rename(self.rho(), self.dir.path().join("rho.old.exe")).unwrap();
+        let _reader = sharing.map(|mode| {
+            fs::File::options()
+                .read(true)
+                .share_mode(mode)
+                .open(self.rho())
+                .unwrap()
+        });
+        if let Err(error) = fs::rename(self.rho(), self.dir.path().join("rho.old.exe")) {
+            self.users(case, server);
+            eprintln!(
+                "SHARE {case} aside-error {}",
+                error.raw_os_error().unwrap_or(-1)
+            );
+            return Err(error);
+        }
+        eprintln!("SHARE {case} aside-ok");
         fs::rename(&staged, self.rho()).unwrap();
+        Ok(())
+    }
+
+    fn users(&self, case: &str, server: u32) {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "ntdll")]
+        extern "system" {
+            fn NtQueryInformationFile(
+                file: std::os::windows::io::RawHandle,
+                status: *mut usize,
+                info: *mut usize,
+                len: u32,
+                class: u32,
+            ) -> i32;
+        }
+        let Ok(file) = fs::File::open(self.rho()) else {
+            eprintln!("SHARE {case} query-unavailable");
+            return;
+        };
+        let mut status = [0usize; 2];
+        let mut info = [0usize; 64];
+        // SAFETY: synchronous file, two-word IO_STATUS_BLOCK and aligned, initialized
+        // FileProcessIdsUsingFileInformation buffer. Only inspect complete replies.
+        let result = unsafe {
+            NtQueryInformationFile(
+                file.as_raw_handle(),
+                status.as_mut_ptr(),
+                info.as_mut_ptr(),
+                std::mem::size_of_val(&info) as u32,
+                47,
+            )
+        };
+        let count = info[0] as u32 as usize;
+        if result != 0 || count >= info.len() {
+            eprintln!("SHARE {case} query-unavailable");
+            return;
+        }
+        let users = &info[1..][..count];
+        let test = std::process::id() as usize;
+        let server = server as usize;
+        let other = users.iter().any(|&id| id != test && id != server);
+        eprintln!(
+            "SHARE {case} users test={} server={} other={other}",
+            users.contains(&test),
+            users.contains(&server)
+        );
     }
 }
 
@@ -65,6 +127,25 @@ impl Drop for Successor {
 // Owner: rho daemon serve upgrade in place (Windows relaunch).
 #[tokio::test]
 async fn a_replaced_server_hands_its_address_to_the_new_rho() {
+    scenario("first", None).await;
+}
+
+#[tokio::test]
+async fn b_deny_delete() {
+    scenario("deny", Some(3)).await;
+}
+
+#[tokio::test]
+async fn c_allow_delete() {
+    scenario("allow", Some(7)).await;
+}
+
+#[tokio::test]
+async fn d_fresh_after_controls() {
+    scenario("last", None).await;
+}
+
+async fn scenario(case: &str, sharing: Option<u32>) {
     let sandbox = Sandbox::new();
     let install = Install::new();
     let address = format!("127.0.0.1:{}", free_port());
@@ -78,7 +159,14 @@ async fn a_replaced_server_hands_its_address_to_the_new_rho() {
     let listening = format!("rho daemon serve listening on ws://{address}/ws");
     assert_eq!(next_line(&mut stderr).await, listening);
 
-    install.replace();
+    eprintln!("\nSHARE {case} listening");
+    let replaced = install.replace(case, server.id().unwrap(), sharing);
+    if case == "deny" && replaced.is_err() {
+        assert_eq!(replaced.unwrap_err().raw_os_error(), Some(32));
+        server.kill().await.unwrap();
+        return;
+    }
+    replaced.unwrap();
     let pid = loop {
         if let Some(pid) = took_over(&next_line(&mut stderr).await) {
             break pid;
@@ -95,4 +183,6 @@ async fn a_replaced_server_hands_its_address_to_the_new_rho() {
     assert!(exited.success(), "{exited:?}");
     assert_eq!(next_line(&mut stderr).await, listening);
     assert_eq!(status_without_token(&address).await, 401);
+    eprintln!("SHARE {case} takeover-401");
+    assert_ne!(case, "deny");
 }
