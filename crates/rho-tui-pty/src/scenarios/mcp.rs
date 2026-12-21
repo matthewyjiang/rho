@@ -71,7 +71,7 @@ pub(super) const MCP_CONNECT_RELEASE_SCENARIO: Scenario = Scenario::new(
     MCP_CONNECT_RELEASE_STEPS,
     /* smoke */ false,
 )
-.with_setup(setup_settling_mcp);
+.with_setup(setup_stalled_mcp);
 
 const MCP_INVENTORY_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -196,6 +196,14 @@ const MCP_CONNECT_RELEASE_STEPS: &[Step] = &[
     },
     Step::Phase("submit_during_connect"),
     Step::SubmitText("fixture stream"),
+    Step::WaitText {
+        text: "HOLD",
+        timeout: SETTLE,
+    },
+    Step::AssertText("loading external tools"),
+    Step::AssertText("fixture stream"),
+    Step::AssertTextGone("assistant stream part one"),
+    Step::ReleaseListener,
     // No second Enter: the held turn must start on its own once the server
     // settles, and the model's reply is the proof it ran.
     Step::Phase("turn_runs_after_connect"),
@@ -234,24 +242,21 @@ command = "rho-mcp-command-that-does-not-exist"
     Ok(())
 }
 
-/// A server that settles shortly after the first frame, so a turn submitted
-/// during connect is released while the scenario is still running. It exits
-/// non-zero: connect finishing is what matters here, not connect succeeding.
-fn setup_settling_mcp(home: &IsolatedHome) -> Result<()> {
+fn setup_stalled_mcp(home: &IsolatedHome) -> Result<()> {
+    let addr = home.stall_listener()?;
     let existing = fs::read_to_string(&home.config_path).context("read isolated config")?;
     fs::write(
         &home.config_path,
         format!(
             r#"{existing}
 
-[mcp.servers.settling-stdio]
-transport = "stdio"
-command = "sh"
-args = ["-c", "sleep 1; exit 1"]
+[mcp.servers.stalled]
+transport = "streamable_http"
+url = "http://{addr}/mcp"
 "#
         ),
     )
-    .context("append settling MCP server to isolated config")?;
+    .context("append stalled MCP server to isolated config")?;
     Ok(())
 }
 
