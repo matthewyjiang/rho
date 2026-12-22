@@ -27,7 +27,8 @@ pub(crate) const COMMENT_WAKE_LIMIT: u8 = 10;
 
 /// Refused reads in a row that end a watch as [`End::Unreadable`]: 8 min at
 /// the poller's 60 s cadence, t3's limit (`PullRequestWatchReactor.ts:49`).
-/// Only a definite refusal counts: `gh` missing or signed out, or a read
+/// Only a definite refusal counts: `gh` missing or signed out, no forge
+/// for the host, or a read
 /// that answered without this PR (not found, no access). A transport
 /// failure or a missed deadline resets the count and keeps the watch, as t3
 /// does (`PullRequestWatchReactor.ts:626-629`).

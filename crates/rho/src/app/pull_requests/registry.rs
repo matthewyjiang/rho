@@ -11,15 +11,14 @@ use futures_util::future::BoxFuture;
 use rho_protocol::methods::ForgeSource;
 
 use super::{
-    gh::{Forge, GhCli},
+    gh::{Forge, GhCli, ReadError},
     model::GITHUB,
 };
 use crate::config::{ForgeHost, ForgeProgram, ForgesConfig};
 
-/// Reads `[forges]` as `config.toml` has it now; `None` while the file has
-/// never loaded.
-pub(crate) type ReadForges =
-    Box<dyn Fn() -> BoxFuture<'static, Option<ForgesConfig>> + Send + Sync>;
+/// Reads `[forges]` as `config.toml` has it now, or as it last had it while
+/// the file does not load.
+pub(crate) type ReadForges = Box<dyn Fn() -> BoxFuture<'static, ForgesConfig> + Send + Sync>;
 
 /// The forge that serves each host, by one rule ([`Self::serving`]). Hosts
 /// are in lowercase, as [`super::model::RepoId`] holds them.
@@ -34,7 +33,7 @@ pub(crate) struct ForgeRegistry {
     gh: Arc<dyn Forge>,
     /// Asked before every answer, so an edit applies at once.
     config: Option<ReadForges>,
-    /// The entries, as last read.
+    /// The entries, as last read: each keeps where its program was found.
     entries: Mutex<Arc<Entries>>,
 }
 
@@ -53,6 +52,7 @@ struct Entry {
 
 /// The forge that serves one host.
 pub(crate) struct Served {
+    pub(crate) host: String,
     pub(crate) source: ForgeSource,
     /// What it runs.
     pub(crate) program: ForgeProgram,
@@ -92,42 +92,58 @@ impl ForgeRegistry {
     ///    holds a sign-in for it. A caller asks the `gh` it would run, with
     ///    the environment it would run it in;
     /// 4. otherwise none.
-    pub(crate) async fn serving<Asked>(
+    ///
+    /// # Errors
+    ///
+    /// `signed_in`'s, when it couldn't tell.
+    pub(crate) async fn serving<Asked, E>(
         &self,
         host: &str,
         signed_in: impl FnOnce() -> Asked,
-    ) -> Option<Served>
+    ) -> Result<Option<Served>, E>
     where
-        Asked: Future<Output = bool>,
+        Asked: Future<Output = Result<bool, E>>,
     {
-        if let Some(entry) = self.entries().await.by_host.get(host) {
+        let entries = self.entries().await;
+        if let Some(trusted) = self.trusted_among(&entries, host) {
+            return Ok(Some(trusted));
+        }
+        // `gh` takes an empty host as its default one.
+        let named = ForgeHost::try_from(host.to_owned()).is_ok();
+        let signed_in = named && signed_in().await?;
+        Ok(signed_in.then(|| self.built_in_for(host, ForgeSource::SignedIn)))
+    }
+
+    /// The forge of `host` for a read, which the daemon makes in its own
+    /// environment ([`Self::serving`]).
+    pub(super) async fn reading(&self, host: &str) -> Result<Arc<dyn Forge>, ReadError> {
+        match self.serving(host, || self.gh.signed_in(host)).await? {
+            Some(served) => Ok(served.forge),
+            None => Err(ReadError::NoForge(no_forge(host))),
+        }
+    }
+
+    /// The forge of `host` if it is trusted, given `entries`.
+    fn trusted_among(&self, entries: &Entries, host: &str) -> Option<Served> {
+        if let Some(entry) = entries.by_host.get(host) {
             let Entry { program, forge } = entry.clone();
             return Some(Served {
+                host: host.to_owned(),
                 source: ForgeSource::Config,
                 program,
                 forge,
             });
         }
-        let source = if host == GITHUB {
-            ForgeSource::BuiltIn
-        // `gh` takes an empty host as its default one.
-        } else if ForgeHost::try_from(host.to_owned()).is_ok() && signed_in().await {
-            ForgeSource::SignedIn
-        } else {
-            return None;
-        };
-        Some(Served {
+        (host == GITHUB).then(|| self.built_in_for(host, ForgeSource::BuiltIn))
+    }
+
+    fn built_in_for(&self, host: &str, source: ForgeSource) -> Served {
+        Served {
+            host: host.to_owned(),
             source,
             program: ForgeProgram::gh(),
             forge: Arc::clone(&self.gh),
-        })
-    }
-
-    /// [`Self::serving`] for a read, which the daemon makes through `gh` in
-    /// its own environment.
-    pub(super) async fn reading(&self, host: &str) -> Option<Arc<dyn Forge>> {
-        let served = self.serving(host, || self.gh.signed_in(host)).await?;
-        Some(served.forge)
+        }
     }
 
     /// Whether `host` is trusted.
@@ -135,20 +151,21 @@ impl ForgeRegistry {
         host == GITHUB || self.entries().await.by_host.contains_key(host)
     }
 
-    /// The trusted hosts: github.com, then those with an entry, in order.
-    pub(crate) async fn trusted(&self) -> Vec<String> {
+    /// The forges of the trusted hosts: github.com, then those with an
+    /// entry, in order.
+    pub(crate) async fn trusted(&self) -> Vec<Served> {
         let entries = self.entries().await;
-        let others = entries.by_host.keys().filter(|host| *host != GITHUB);
-        std::iter::once(GITHUB.to_owned())
-            .chain(others.cloned())
+        let others = entries.by_host.keys().map(String::as_str);
+        std::iter::once(GITHUB)
+            .chain(others.filter(|host| *host != GITHUB))
+            .filter_map(|host| self.trusted_among(&entries, host))
             .collect()
     }
 
-    /// The entries as the config has them now, or as it last had them while
-    /// it does not load.
+    /// The entries as the config has them now.
     async fn entries(&self) -> Arc<Entries> {
         let config = match &self.config {
-            Some(read) => read().await,
+            Some(read) => Some(read().await),
             None => None,
         };
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);

@@ -514,7 +514,7 @@ async fn a_watch_that_cannot_work_is_refused_with_its_cause() {
         (
             "gh missing",
             Given::ReadFails(ReadError::NotInstalled("No such file".into())),
-            PullRequestError::NotInstalled,
+            PullRequestError::NotInstalled("No such file".into()),
             Vec::new(),
         ),
         (

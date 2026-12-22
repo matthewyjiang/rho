@@ -40,6 +40,7 @@ use crate::{
         resolve_pull_request, ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead,
         ShowTarget,
     },
+    config::ForgesConfig,
     session::Session as StoredSession,
 };
 
@@ -65,7 +66,11 @@ pub(super) fn read_forges(settings: &Arc<ConfigStore>) -> ReadForges {
     let settings = Arc::clone(settings);
     Box::new(move || {
         let settings = Arc::clone(&settings);
-        Box::pin(async move { Some(settings.agent_config().await.ok()?.forges.clone()) })
+        Box::pin(async move {
+            let config = settings.agent_config().await;
+            // None has loaded yet, so there are no entries to keep.
+            config.map_or_else(|_| ForgesConfig::default(), |config| config.forges.clone())
+        })
     })
 }
 
@@ -349,7 +354,7 @@ fn refusal(error: PullRequestError) -> RpcError {
         // Only a watch reads the forge before it answers, or counts
         // watches; a show keeps what it could not read as trouble.
         PullRequestError::AlreadyEnded { .. }
-        | PullRequestError::NotInstalled
+        | PullRequestError::NotInstalled(_)
         | PullRequestError::SignedOut { .. }
         | PullRequestError::NoForge(_)
         | PullRequestError::Budget { .. }

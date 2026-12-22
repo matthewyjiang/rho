@@ -151,25 +151,25 @@ fn config(text: &str) -> ForgesConfig {
 }
 
 /// Reads whatever `[forges]` holds then.
-fn following(now: &Arc<Mutex<Option<ForgesConfig>>>) -> ReadForges {
+fn following(now: &Arc<Mutex<ForgesConfig>>) -> ReadForges {
     let now = Arc::clone(now);
     Box::new(move || Box::pin(future::ready(now.lock().unwrap().clone())))
 }
 
 // Covers: the one rule for which forge serves a host, a branch each: its
 // entry, github.com's included; github.com; another host only while gh
-// holds a sign-in, which is never asked of an empty host, gh's default one;
-// and an edit of the config at once, though a file that doesn't load keeps
-// the entries it had.
+// holds a sign-in, which is never asked of an empty host, gh's default one,
+// and whose failure is no "none"; and an edit of the config at once.
 // Owner: forge registry
 #[tokio::test]
 async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
-    let entries = Arc::new(Mutex::new(Some(ForgesConfig::default())));
+    let entries = Arc::new(Mutex::new(ForgesConfig::default()));
     let forges = ForgeRegistry::built_in(ScriptedForge::new()).following(following(&entries));
     let served = |host: &'static str, signed_in: bool| {
         let forges = &forges;
         async move {
-            let served = forges.serving(host, || future::ready(signed_in)).await?;
+            let signed_in = || future::ready(Ok::<_, &str>(signed_in));
+            let served = forges.serving(host, signed_in).await.unwrap()?;
             Some((served.source, served.program))
         }
     };
@@ -186,10 +186,12 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
     );
     assert_eq!(served(UNREGISTERED, false).await, None);
     assert_eq!(served("", true).await, None);
+    let unsure = || future::ready(Err("the keyring is locked"));
+    let answered = forges.serving(UNREGISTERED, unsure).await;
+    assert_eq!(answered.err(), Some("the keyring is locked"));
 
-    *entries.lock().unwrap() = Some(config(
-        "\"github.com\".gh = \"gh-work\"\n\"forge.example\".gh = \"gh-work\"\n",
-    ));
+    *entries.lock().unwrap() =
+        config("\"github.com\".gh = \"gh-work\"\n\"forge.example\".gh = \"gh-work\"\n");
     for host in ["github.com", REGISTERED] {
         assert_eq!(
             served(host, false).await,
@@ -197,10 +199,7 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
             "{host}"
         );
     }
-    *entries.lock().unwrap() = None;
-    assert_eq!(forges.trusted().await, ["github.com", REGISTERED]);
-
-    *entries.lock().unwrap() = Some(ForgesConfig::default());
+    *entries.lock().unwrap() = ForgesConfig::default();
     assert_eq!(served(REGISTERED, false).await, None);
 }
 

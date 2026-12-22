@@ -214,7 +214,7 @@ fn refused(error: PullRequestError) -> ToolError {
     let kind = match &error {
         PullRequestError::InvalidTarget(_) => ToolErrorKind::InvalidArguments,
         PullRequestError::AlreadyEnded { .. }
-        | PullRequestError::NotInstalled
+        | PullRequestError::NotInstalled(_)
         | PullRequestError::SignedOut { .. }
         | PullRequestError::NoForge(_)
         | PullRequestError::Budget { .. }

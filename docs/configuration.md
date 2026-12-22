@@ -444,7 +444,7 @@ A github.com entry replaces the `gh` rho finds by itself:
 gh = "/opt/gh/bin/gh"
 ```
 
-A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. The daemon looks up the pull request of a session's branch only on github.com and on hosts with an entry.
+A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on github.com and on hosts with an entry.
 
 Write the host in lowercase, with no scheme, port or path. A change applies without a restart. Only your own `~/.rho/config.toml` can hold these entries, never a repository's files, since each names a program the daemon runs. A rho older than this section refuses a config that has it, so remove it before going back to one.
 

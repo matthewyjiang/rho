@@ -46,17 +46,17 @@ mod wire;
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
     gh::{
-        gh_failure, holds_sign_in, login_shell_finds, quiet_gh, GhCli, GH_ACTIONS,
+        gh_failure, holds_sign_in, login_shell_finds, quiet_gh, GhCli, Sought, GH_ACTIONS,
         GH_TOKEN_DEADLINE,
     },
     inbox::{
         resolve_pull_request, CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch,
         PullRequestError, PullRequestInbox, Unlinked, Unwatched, Watched,
     },
-    model::{Mergeable, PrState, Rollup},
+    model::{Mergeable, PrState, Rollup, GITHUB},
     poller::WATCH_POLL,
     record::LinkOrigin,
-    registry::{no_forge, ForgeRegistry, ReadForges},
+    registry::{no_forge, ForgeRegistry, ReadForges, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
     state::Gate,
 };

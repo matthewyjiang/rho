@@ -335,7 +335,7 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
 fn with_config(machine: Machine, text: &str) -> Machine {
     let config: ForgesConfig = toml_edit::de::from_str(text).unwrap();
     let read = move || -> futures_util::future::BoxFuture<'static, _> {
-        Box::pin(std::future::ready(Some(config.clone())))
+        Box::pin(std::future::ready(config.clone()))
     };
     machine.with_forges(ForgeRegistry::for_daemon().following(Box::new(read)))
 }

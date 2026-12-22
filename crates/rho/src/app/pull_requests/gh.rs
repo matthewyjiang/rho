@@ -51,8 +51,12 @@ pub(crate) trait Forge: Send + Sync {
 
     /// Whether it holds a sign-in for `host`, without asking the host:
     /// what lets it serve a host with no entry of its own (see
-    /// [`super::registry::ForgeRegistry::serving`]).
-    fn signed_in<'a>(&'a self, host: &'a str) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+    /// [`super::registry::ForgeRegistry::serving`]). An error when it
+    /// couldn't tell.
+    fn signed_in<'a>(
+        &'a self,
+        host: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ReadError>> + Send + 'a>>;
 }
 
 /// Why a read got no answer. Each holds the reason in the words of `gh`, the
@@ -171,32 +175,45 @@ pub(crate) fn quiet_gh(command: &mut Command) -> &mut Command {
 
 /// How long `gh auth token` may take before rho takes it that `gh` gave no
 /// token: a fetch then goes unsigned, as the wire's `ForgeFetchParams::gh`
-/// says, and a host with no entry has no forge.
+/// says, and whether it holds a sign-in stays unknown.
 //
 // rho-ui's `TOKEN_DEADLINE`: it took 0.08 s there, so this only stops one
 // waiting on a locked keyring.
 pub(crate) const GH_TOKEN_DEADLINE: Duration = Duration::from_secs(10);
 
+/// The variables whose token `gh` gives for every host but GitHub's own, so
+/// they say nothing of a sign-in for one.
+const ANY_HOST_TOKENS: [&str; 2] = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+
 /// Whether `gh`, a command that runs it quietly with no arguments yet,
-/// holds a sign-in for `host`. It asks for the token, which `gh` reads on
-/// this machine without asking the host, and discards it unread.
-pub(crate) async fn holds_sign_in(mut gh: Command, host: &str) -> bool {
+/// holds a sign-in for `host` itself, [`ANY_HOST_TOKENS`] aside. It asks for
+/// the token, which `gh` reads on this machine without asking the host, and
+/// discards it unread.
+///
+/// # Errors
+///
+/// When `gh` didn't start, or didn't say within [`GH_TOKEN_DEADLINE`].
+pub(crate) async fn holds_sign_in(mut gh: Command, host: &str) -> Result<bool, ReadError> {
     gh.args(["auth", "token"]).arg(format!("--hostname={host}"));
-    match tokio::time::timeout(GH_TOKEN_DEADLINE, supervised_status(&mut gh)).await {
-        Ok(Ok(status)) => status.success(),
-        Ok(Err(error)) => {
-            tracing::warn!(host, %error, "could not run gh to see whether it holds a sign-in");
-            false
-        }
-        Err(_) => {
-            tracing::warn!(
-                host,
-                "gh did not say whether it holds a sign-in within {} s (GH_TOKEN_DEADLINE)",
-                GH_TOKEN_DEADLINE.as_secs()
-            );
-            false
-        }
+    for variable in ANY_HOST_TOKENS {
+        gh.env_remove(variable);
     }
+    match tokio::time::timeout(GH_TOKEN_DEADLINE, supervised_status(&mut gh)).await {
+        Ok(Ok(status)) => Ok(status.success()),
+        Ok(Err(error)) => Err(classify(Ended::Unstarted(&error))),
+        Err(_) => Err(ReadError::Failed(format!(
+            "gh didn't say whether it is signed in to {host} within {} s (GH_TOKEN_DEADLINE)",
+            GH_TOKEN_DEADLINE.as_secs()
+        ))),
+    }
+}
+
+/// Where [`GhCli`] gets its program.
+pub(crate) enum Sought<'a> {
+    /// From the path the user set; `None` when no program is there.
+    Set(Option<PathBuf>),
+    /// By looking for this name.
+    Named(&'a str),
 }
 
 /// The production [`Forge`]: `gh api graphql` on the daemon's machine, as
@@ -276,11 +293,11 @@ impl GhCli {
     /// among mise's shims. rho-ui finds its own `gh` the same way, and
     /// `rho/forge/status` says how.
     pub(crate) async fn find(&self) -> Option<(PathBuf, GhFoundBy)> {
-        let name = match self.set_or_named() {
-            Ok(set) => return set.map(|gh| (gh, GhFoundBy::Setting)),
-            Err(name) => name,
+        let name = match self.sought() {
+            Sought::Set(set) => return set.map(|gh| (gh, GhFoundBy::Setting)),
+            Sought::Named(name) => name,
         };
-        if let Some(gh) = self.on_path() {
+        if let Some(gh) = self.on_path(name) {
             return Some((gh, GhFoundBy::Path));
         }
         let shell = self.shell.as_ref();
@@ -300,28 +317,26 @@ impl GhCli {
                 }
             }
         }
-        self.among_mise().map(|gh| (gh, GhFoundBy::Mise))
+        self.among_mise(name).map(|gh| (gh, GhFoundBy::Mise))
     }
 
-    /// The program at the path the user set, `None` when there is none
-    /// there; or the name to look for.
-    pub(crate) fn set_or_named(&self) -> Result<Option<PathBuf>, &str> {
+    /// The program at the path the user set, or the name to look for.
+    pub(crate) fn sought(&self) -> Sought<'_> {
         let set = match &self.program {
-            ForgeProgram::Named(name) => return Err(name),
+            ForgeProgram::Named(name) => return Sought::Named(name),
             ForgeProgram::At(path) => Some(path.clone()),
             ForgeProgram::InHome(rest) => self.home.as_ref().map(|home| home.join(rest)),
         };
-        Ok(set.filter(|gh| is_executable_file(gh)))
+        Sought::Set(set.filter(|gh| is_executable_file(gh)))
     }
 
-    /// A named program on the `PATH`, [`Self::find`]'s first place.
-    pub(crate) fn on_path(&self) -> Option<PathBuf> {
-        find_on(self.set_or_named().err()?, self.path.as_deref())
+    /// The program `name` on the `PATH`, [`Self::find`]'s first place.
+    pub(crate) fn on_path(&self, name: &str) -> Option<PathBuf> {
+        find_on(name, self.path.as_deref())
     }
 
-    /// A named program among mise's shims, [`Self::find`]'s last place.
-    pub(crate) fn among_mise(&self) -> Option<PathBuf> {
-        let name = self.set_or_named().err()?;
+    /// The program `name` among mise's shims, [`Self::find`]'s last place.
+    pub(crate) fn among_mise(&self, name: &str) -> Option<PathBuf> {
         let shim = self.mise_shims.as_ref()?.join(name);
         // Windows names a program without its extension.
         let shim = match shim.extension() {
@@ -346,38 +361,46 @@ impl GhCli {
         Some(found)
     }
 
-    async fn read_now(&self, host: &str, plan: &FetchPlan) -> Result<Batch, ReadError> {
+    /// What `run` answers, given where `gh` is. When it isn't there any
+    /// more, as after an upgrade moved it, the next call looks again.
+    async fn with_program<T, Run>(&self, run: impl FnOnce(PathBuf) -> Run) -> Result<T, ReadError>
+    where
+        Run: Future<Output = Result<T, ReadError>>,
+    {
         let Some(gh) = self.program().await else {
-            return Err(ReadError::NotInstalled(match self.set_or_named() {
-                Ok(_) => format!("there is no program at {}", self.program),
-                Err(name) => format!(
+            return Err(ReadError::NotInstalled(match self.sought() {
+                Sought::Set(_) => format!("there is no program at {}", self.program),
+                Sought::Named(name) => format!(
                     "{name} is not on the daemon's PATH, nor found by its login shell or among mise's shims"
                 ),
             }));
         };
-        let query = gh_query::query(plan);
-        let mut command = Command::new(&gh);
-        quiet_gh(&mut command)
-            .args(["api", "graphql", "--hostname", host, "-f"])
-            .arg(format!("query={query}"));
-        let output = match supervised_output(&mut command).await {
-            Ok(output) => output,
-            Err(error) => {
-                if error.kind() == io::ErrorKind::NotFound {
-                    *self.found.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                }
-                return Err(classify(Ended::Unstarted(&error)));
-            }
-        };
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if output.stdout.trim_ascii().is_empty() && stderr.trim().is_empty() {
-            return Err(ReadError::Failed(gh_failure(&output.stderr, output.status)));
+        let answer = run(gh).await;
+        if matches!(answer, Err(ReadError::NotInstalled(_))) {
+            *self.found.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
-        // `gh` exits 1 when part of the query failed, as when a repository
-        // isn't found, yet prints the rest of the answer: its status says
-        // nothing the answer doesn't.
-        gh_query::parse(plan, &output.stdout, &stderr)
+        answer
     }
+}
+
+/// Asks `host` what `plan` asks through the program `gh`.
+async fn read_through(gh: PathBuf, host: &str, plan: &FetchPlan) -> Result<Batch, ReadError> {
+    let query = gh_query::query(plan);
+    let mut command = Command::new(&gh);
+    quiet_gh(&mut command)
+        .args(["api", "graphql", "--hostname", host, "-f"])
+        .arg(format!("query={query}"));
+    let output = supervised_output(&mut command)
+        .await
+        .map_err(|error| classify(Ended::Unstarted(&error)))?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.stdout.trim_ascii().is_empty() && stderr.trim().is_empty() {
+        return Err(ReadError::Failed(gh_failure(&output.stderr, output.status)));
+    }
+    // `gh` exits 1 when part of the query failed, as when a repository
+    // isn't found, yet prints the rest of the answer: its status says
+    // nothing the answer doesn't.
+    gh_query::parse(plan, &output.stdout, &stderr)
 }
 
 impl Forge for GhCli {
@@ -387,7 +410,8 @@ impl Forge for GhCli {
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
         Box::pin(async move {
-            match tokio::time::timeout(DEADLINE, self.read_now(host, plan)).await {
+            let read = self.with_program(|gh| read_through(gh, host, plan));
+            match tokio::time::timeout(DEADLINE, read).await {
                 Ok(read) => read,
                 Err(_) => {
                     let seconds = DEADLINE.as_secs();
@@ -399,15 +423,15 @@ impl Forge for GhCli {
         })
     }
 
-    fn signed_in<'a>(&'a self, host: &'a str) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
-        Box::pin(async move {
-            let Some(gh) = self.program().await else {
-                return false;
-            };
+    fn signed_in<'a>(
+        &'a self,
+        host: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ReadError>> + Send + 'a>> {
+        Box::pin(self.with_program(move |gh| {
             let mut command = Command::new(gh);
             quiet_gh(&mut command);
-            holds_sign_in(command, host).await
-        })
+            holds_sign_in(command, host)
+        }))
     }
 }
 

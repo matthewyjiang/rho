@@ -24,7 +24,7 @@ use super::{
     Machine, Origin, LOGIN_SHELL_DEADLINE,
 };
 use crate::{
-    app::pull_requests::{login_shell_finds, GhCli},
+    app::pull_requests::{login_shell_finds, GhCli, Sought},
     config::ForgeProgram,
     executable::{find_on, is_executable_file},
 };
@@ -73,11 +73,11 @@ pub(super) async fn find(
     origin: Origin,
 ) -> Result<Option<(PathBuf, GhFoundBy)>, RpcError> {
     let cli = GhCli::new(program, |name| var(environment, name).map(OsString::from));
-    let name = match cli.set_or_named() {
-        Ok(set) => return Ok(set.map(|gh| (gh, GhFoundBy::Setting))),
-        Err(name) => name,
+    let name = match cli.sought() {
+        Sought::Set(set) => return Ok(set.map(|gh| (gh, GhFoundBy::Setting))),
+        Sought::Named(name) => name,
     };
-    if let Some(gh) = cli.on_path() {
+    if let Some(gh) = cli.on_path(name) {
         return Ok(Some((gh, GhFoundBy::Path)));
     }
     let shell = var(environment, "SHELL").filter(|shell| !shell.is_empty());
@@ -96,7 +96,7 @@ pub(super) async fn find(
             }
         }
     }
-    Ok(cli.among_mise().map(|gh| (gh, GhFoundBy::Mise)))
+    Ok(cli.among_mise(name).map(|gh| (gh, GhFoundBy::Mise)))
 }
 
 /// The program a person set, found as the login's shell would find it: a

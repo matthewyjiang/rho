@@ -12,7 +12,7 @@ use super::{
     gh::ReadError,
     model::{Batch, Budget, FetchPlan},
     poller::{Budgets, BUDGET_FLOOR, DEAREST_MEASURED_COST},
-    registry::{no_forge, ForgeRegistry},
+    registry::ForgeRegistry,
 };
 
 /// Each host's turns to read. Two reads of one host never overlap, and a
@@ -91,9 +91,7 @@ impl Reader {
     /// first.
     pub(super) async fn read(&mut self, plan: &FetchPlan) -> Result<Batch, ReadError> {
         let host = &self.host;
-        let Some(forge) = self.forges.reading(host).await else {
-            return Err(ReadError::NoForge(no_forge(host)));
-        };
+        let forge = self.forges.reading(host).await?;
         let read = forge.read(host, plan).await;
         if let Ok(Batch {
             budget: Some(budget),

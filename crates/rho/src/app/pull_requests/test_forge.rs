@@ -248,7 +248,10 @@ impl Forge for ScriptedForge {
         Box::pin(future::ready(self.answer(plan)))
     }
 
-    fn signed_in<'a>(&'a self, _host: &'a str) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
-        Box::pin(future::ready(!self.world().signed_out))
+    fn signed_in<'a>(
+        &'a self,
+        _host: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ReadError>> + Send + 'a>> {
+        Box::pin(future::ready(Ok(!self.world().signed_out)))
     }
 }

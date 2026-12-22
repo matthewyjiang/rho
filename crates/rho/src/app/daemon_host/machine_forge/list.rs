@@ -2,13 +2,13 @@
 //! forge is asked at once, each until the call's deadline, so one that is
 //! slow or broken says so in its own entry.
 
-use std::{collections::BTreeMap, future::ready, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use futures_util::future::join_all;
 use rho_protocol::{
     methods::{
-        ForgeKind, ForgeListParams, ForgeListResponse, ForgeState, GhAccount, GhFoundBy, GhState,
-        ListedForge, FORGE_DEADLINE_SECS, FORGE_LIST,
+        ForgeKind, ForgeListParams, ForgeListResponse, ForgeSource, ForgeState, GhAccount,
+        GhFoundBy, GhState, ListedForge, FORGE_DEADLINE_SECS, FORGE_LIST,
     },
     Caller, ClientEnvironment, RpcError,
 };
@@ -20,8 +20,8 @@ use super::{
     Machine, Origin, FORGE_DEADLINE,
 };
 use crate::{
-    app::pull_requests::{ForgeRegistry, GH_ACTIONS},
-    config::ForgeProgram,
+    app::pull_requests::{Served, GH_ACTIONS, GITHUB},
+    config::{ForgeHost, ForgeProgram},
 };
 
 /// Answers `rho/forge/list`: github.com, then the hosts with an entry and
@@ -36,27 +36,22 @@ pub(super) async fn list(
     let login = timeout_at(deadline, machine.login_environment_and_origin());
     let (environment, origin) = login.await.map_err(|_| out_of_time())?;
     let asked = Asked {
-        forges: machine.forges(),
         environment: &environment,
         origin,
         deadline,
     };
-    let trusted = asked.forges.trusted().await;
+    let trusted = machine.forges().trusted().await;
     let (listed, signed_in) = tokio::join!(
-        join_all(trusted.iter().map(|host| asked.trusted(host))),
+        join_all(trusted.iter().map(|served| asked.trusted(served))),
         asked.signed_in_besides(&trusted),
     );
-    let mut forges: Vec<ListedForge> = listed.into_iter().flatten().chain(signed_in).collect();
-    // Stable, so github.com, which comes first, stays there.
-    if let Some(others) = forges.get_mut(1..) {
-        others.sort_by(|a, b| a.host.cmp(&b.host));
-    }
+    let mut forges = [listed, signed_in].concat();
+    forges.sort_by_cached_key(|forge| (forge.host != GITHUB, forge.host.clone()));
     Ok(ForgeListResponse::new(forges))
 }
 
 /// What every forge of one call is asked with.
 struct Asked<'a> {
-    forges: &'a ForgeRegistry,
     environment: &'a ClientEnvironment,
     origin: Origin,
     deadline: Instant,
@@ -71,18 +66,18 @@ struct Said {
 }
 
 impl Asked<'_> {
-    /// The forge of `host`, a trusted one; `None` when its entry went
-    /// meanwhile.
-    async fn trusted(&self, host: &str) -> Option<ListedForge> {
-        let served = self.forges.serving(host, || ready(false)).await?;
-        let said = self.ask(served.program, Accounts::On(host)).await;
-        Some(listed(host, served.source, &said, said.accounts.clone()))
+    /// The forge of a trusted host.
+    async fn trusted(&self, served: &Served) -> ListedForge {
+        let of = Accounts::On(&served.host);
+        let mut said = self.ask(served.program.clone(), of).await;
+        let accounts = std::mem::take(&mut said.accounts);
+        listed(&served.host, served.source, &said, accounts)
     }
 
     /// The forges of the hosts but `trusted` that the built-in `gh` holds a
     /// sign-in for. `gh` names them only once it asked each about its
     /// accounts, so none is listed when one hangs past the deadline.
-    async fn signed_in_besides(&self, trusted: &[String]) -> Vec<ListedForge> {
+    async fn signed_in_besides(&self, trusted: &[Served]) -> Vec<ListedForge> {
         let mut said = self.ask(ForgeProgram::gh(), Accounts::OfEveryHost).await;
         if let ForgeState::Broken { why } = &said.state {
             tracing::warn!("could not list the hosts gh is signed in to: {why}");
@@ -92,17 +87,15 @@ impl Asked<'_> {
             let accounts = by_host.entry(account.host.to_ascii_lowercase());
             accounts.or_default().push(account);
         }
-        let mut forges = Vec::new();
-        for (host, accounts) in by_host {
-            if trusted.contains(&host) {
-                continue;
-            }
-            // An account is a sign-in `gh` holds, working or not.
-            if let Some(served) = self.forges.serving(&host, || ready(true)).await {
-                forges.push(listed(&host, served.source, &said, accounts));
-            }
-        }
-        forges
+        // An account is a sign-in `gh` holds, working or not.
+        by_host
+            .into_iter()
+            .filter(|(host, _)| {
+                ForgeHost::try_from(host.clone()).is_ok()
+                    && !trusted.iter().any(|served| served.host == *host)
+            })
+            .map(|(host, accounts)| listed(&host, ForgeSource::SignedIn, &said, accounts))
+            .collect()
     }
 
     /// Asks `program`, a `gh`, for its state and the accounts it has.
@@ -148,13 +141,8 @@ impl Asked<'_> {
 }
 
 /// The entry of `host`, whose `gh` said `said`.
-fn listed(
-    host: &str,
-    source: rho_protocol::methods::ForgeSource,
-    said: &Said,
-    accounts: Vec<GhAccount>,
-) -> ListedForge {
-    let label = if host == "github.com" {
+fn listed(host: &str, source: ForgeSource, said: &Said, accounts: Vec<GhAccount>) -> ListedForge {
+    let label = if host == GITHUB {
         "GitHub"
     } else {
         "GitHub Enterprise"
