@@ -82,6 +82,8 @@ mod hooks;
 mod hover_clicks;
 mod init_command;
 mod inline_choice_click;
+#[cfg(unix)]
+mod inline_shell;
 mod keep_warm;
 mod limits;
 mod line_editor;
@@ -295,6 +297,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PROMPT_HISTORY_SEARCH_SCENARIO,
     TRANSCRIPT_SEARCH_SCENARIO,
     STREAMING_CONTROLS_SCENARIO,
+    #[cfg(unix)]
+    inline_shell::INLINE_SHELL_DURING_TURN_SCENARIO,
     run_events::PROVIDER_RETRY_SCENARIO,
     run_events::WEB_SEARCH_ACTIVITY_SCENARIO,
     run_events::PROVIDER_DIAGNOSTIC_SCENARIO,
@@ -811,6 +815,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ATTACH_VIEW_CYCLE_SCENARIO,
     ATTACH_VIEW_PARENT_APPROVAL_SCENARIO,
     ATTACH_VIEW_QUIT_RESTORES_SCENARIO,
+    #[cfg(unix)]
+    keep_warm::KEEP_WARM_PINGS_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
