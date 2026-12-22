@@ -17,9 +17,9 @@
 //! The link and the code are secrets, and the agent's output may hold
 //! either, so none of it is logged or quoted, at any level.
 //!
-//! However a login ends, its agent's processes are gone before the login's
-//! place is free and its client hears of the end. A stopping daemon waits
-//! for that ([`Logins::agents_stopped`]).
+//! However a login ends, its agent has ended and what it started has been
+//! killed before the login's place is free and its client hears of the end.
+//! A stopping daemon waits for that ([`Logins::agents_stopped`]).
 
 use std::{
     process::{ExitStatus, Stdio},
@@ -29,7 +29,7 @@ use std::{
 
 use rho_protocol::{
     login_relay, ErrorCode, LoginId, LoginOutcome, LoginPrompt, LoginRelay, LoginStream, RpcError,
-    RuntimeLoginParams, RuntimeLoginResponse,
+    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
 };
 use rho_sdk::CancellationToken;
 use tokio::{
@@ -39,7 +39,7 @@ use tokio::{
 };
 
 use super::{
-    logins::{conclude, until_stopped, FromClient, LoginKey, Logins, Slot},
+    logins::{conclude, until_stopped, FromClient, LoginKey, Logins, Slot, Unfinished},
     machine::failed,
     sessions::session_environment,
 };
@@ -71,7 +71,8 @@ const CODE_DEADLINE: Duration = Duration::from_secs(30 * 60);
 // words rho does not know.
 const ANSWER_DEADLINE: Duration = Duration::from_secs(60);
 
-/// The longest line read for a link; the rest of a longer one is dropped.
+/// The longest line read for a link. What was read of a longer one is
+/// dropped, so an agent that never ends its line takes no more memory.
 //
 // agy's link, the longer, is under 1 KiB.
 const MAX_LINE_BYTES: usize = 64 * 1024;
@@ -151,16 +152,12 @@ impl AgentLogin {
 
     /// Whether the agent says nobody is signed in although its sign-in
     /// succeeded. Asked of Claude Code alone: asking Antigravity may renew
-    /// what it just stored. `cancel` ends the question, not the sign-in,
-    /// which is over.
-    async fn kept_nothing(&self, environment: &Ambient, cancel: &CancellationToken) -> bool {
+    /// what it just stored.
+    async fn kept_nothing(&self, environment: &Ambient) -> bool {
         match self.sign_in {
-            SignIn::ClaudeCode => tokio::select! {
-                state = self.sign_in.state(&self.program, environment) => {
-                    state == SignInState::SignedOut
-                }
-                () = cancel.cancelled() => false,
-            },
+            SignIn::ClaudeCode => {
+                self.sign_in.state(&self.program, environment).await == SignInState::SignedOut
+            }
             SignIn::Antigravity => false,
         }
     }
@@ -238,6 +235,23 @@ pub(super) fn start(
     Ok((RuntimeLoginResponse::new(id), stream))
 }
 
+/// Hands the code of `params` to the sign-in that waits for it.
+pub(super) fn hand_code(
+    logins: &Logins,
+    params: RuntimeLoginCodeParams,
+) -> Result<RuntimeLoginCodeResponse, RpcError> {
+    // The agent reads one line. Node.js ends one at U+2028 and U+2029 too,
+    // which are no control characters.
+    let ends_line = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if params.code.trim().is_empty() || params.code.contains(ends_line) {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            "the code must be one line, without control characters, and not blank",
+        ));
+    }
+    logins.hand_code(params)
+}
+
 /// Runs one sign-in to its end and tells its client how it ended, once
 /// nothing of the agent is left.
 async fn run(
@@ -249,16 +263,29 @@ async fn run(
     cancel: CancellationToken,
     relay: LoginRelay,
 ) {
-    let waited = until_stopped(&cancel, &relay, async {
+    let signing_in = until_stopped(&cancel, &relay, async {
         converse(&login, &mut agent, &logins, &relay)
             .await
             .map_err(|why| login.failed(why))
-    })
-    .await;
+    });
+    let waited = tokio::select! {
+        biased;
+        waited = signing_in => waited,
+        // As soon as the stop is asked for: Claude Code goes on without the
+        // daemon, even once its input closes.
+        () = logins.stopping() => Err(Unfinished::DaemonStops),
+    };
     agent.end().await;
     let subject = format!("runtime:{}", login.runtime.as_str());
     conclude(slot, relay, &subject, waited, async |()| {
-        match login.kept_nothing(&environment, &cancel).await {
+        // Neither a cancel nor the daemon's stop waits for the question, or
+        // undoes the sign-in, which is over.
+        let kept_nothing = tokio::select! {
+            kept_nothing = login.kept_nothing(&environment) => kept_nothing,
+            () = cancel.cancelled() => false,
+            () = logins.stopping() => false,
+        };
+        match kept_nothing {
             true => Err(login.failed(Failure::KeptNothing)),
             false => Ok(Vec::new()),
         }
@@ -275,6 +302,10 @@ async fn converse(
     relay: &LoginRelay,
 ) -> Result<(), Failure> {
     let url = agent.link(login).await?;
+    tracing::debug!(
+        runtime = login.runtime.as_str(),
+        "the agent gave its sign-in link"
+    );
     let name = login.runtime.display_name();
     let mut instruction = format!("Sign in to {name} on this page, then paste the code it gives.");
     loop {
@@ -287,15 +318,22 @@ async fn converse(
             url_with_code: None,
             instruction,
         });
-        let code = tokio::select! {
-            biased;
-            // The agent may finish without a code, as when its own page
-            // reaches it.
-            success = agent.ended() => {
-                return if success { Ok(()) } else { Err(Failure::EndedEarly) };
+        let handed = async {
+            tokio::select! {
+                // First, so an agent that never stops printing cannot keep
+                // the code from being seen.
+                biased;
+                Ok(code) = code => Ok(code),
+                // The agent may finish without a code, as when its own page
+                // reaches it.
+                success = agent.ended() => Err(success),
             }
-            Ok(code) = code => code,
-            () = tokio::time::sleep(CODE_DEADLINE) => return Err(Failure::NoCode),
+        };
+        let code = match tokio::time::timeout(CODE_DEADLINE, handed).await {
+            Ok(Ok(code)) => code,
+            Ok(Err(/*success*/ true)) => return Ok(()),
+            Ok(Err(/*success*/ false)) => return Err(Failure::EndedEarly),
+            Err(_) => return Err(Failure::NoCode),
         };
         match agent.answer(login, &code).await? {
             Answer::SignedIn => return Ok(()),

@@ -1366,7 +1366,7 @@ A turn that fails because its agent is signed out ends as a `failed` turn of kin
 `rho/runtime/login` runs the agent's own sign-in, Claude Code's (`claude-cli`) or Antigravity's (`antigravity`), on the daemon's machine, with the program and the variables a session opened from `environment` would use, so that session finds the sign-in. The person opens a link in any browser, on any machine, and pastes the code its page gives. The agent keeps the sign-in; rho stores nothing.
 
 1. The response, `{login}`, comes first. Then `rho/auth/login_prompt` brings the agent's link as `url`, with an `instruction` and no `user_code`. The daemon opens no browser and passes on only `https` links to the agent's own service.
-2. The client sends what the person pasted with `rho/runtime/login_code`, and gets `{}` as soon as the agent has it.
+2. The client sends what the person pasted with `rho/runtime/login_code`, and gets `{}` as soon as the daemon took it for the agent.
 3. `rho/auth/login_finished` says how it went. When the agent asks for the code again, as Claude Code does for an incomplete one, another `rho/auth/login_prompt` comes instead, with the same `url` and an `instruction` that says so; go back to step 2.
 
 - `code` is one line: a blank one, or one with a line break or another control character, gets `InvalidParams`, and the login keeps waiting. A `login` that waits for no code, one that was just given its code included, gets `LoginNotFound`.

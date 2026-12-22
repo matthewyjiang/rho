@@ -631,7 +631,13 @@ impl HostCall {
                 decode_params::<RuntimeSignInStatus>(params).map(Self::RuntimeSignInStatus)
             }
             RUNTIME_LOGIN_CODE => {
-                decode_params::<RuntimeLoginCode>(params).map(Self::RuntimeLoginCode)
+                decode_params::<RuntimeLoginCode>(params)
+                    .map(Self::RuntimeLoginCode)
+                    // The decoder's own message quotes a value of the wrong
+                    // type, which may be the code.
+                    .map_err(|error| {
+                        RpcError::new(error.code, "`login` and `code` must be strings")
+                    })
             }
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)

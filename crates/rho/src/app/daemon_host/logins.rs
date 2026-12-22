@@ -169,27 +169,27 @@ impl Logins {
         Ok(AuthLoginCancelResponse {})
     }
 
-    /// Stops the sign-ins of runtimes' agents and resolves once each has
-    /// ended its program, for a daemon whose stop was requested: nothing
-    /// else would, since a restart keeps the daemon's children.
+    /// Resolves once the sign-ins of runtimes' agents, which each end as
+    /// the daemon's stop is requested ([`Self::stopping`]), have ended their
+    /// programs, for that daemon: a restart keeps the daemon's children.
     pub(super) async fn agents_stopped(&self) {
         let mut ended = self.ended.subscribe();
         loop {
-            let running = {
-                let under_way = self.lock();
-                let agents = under_way
-                    .iter()
-                    .filter(|(key, _)| matches!(key, LoginKey::Runtime(_)));
-                agents
-                    .map(|(_, under_way)| under_way.cancel.cancel())
-                    .count()
-            };
-            if running == 0 {
+            let running = self
+                .lock()
+                .keys()
+                .any(|key| matches!(key, LoginKey::Runtime(_)));
+            if !running {
                 return;
             }
             // Never fails: `self` holds the sender.
             let _ = ended.changed().await;
         }
+    }
+
+    /// Resolves once the daemon's stop is requested.
+    pub(super) async fn stopping(&self) {
+        self.shutdown.requested().await;
     }
 
     /// Records login `login` as `key`'s, unless one is already under way.
@@ -241,19 +241,11 @@ impl Logins {
 
     /// Hands the code a person pasted to the sign-in `params.login` of a
     /// runtime's agent, which waits for one until it takes it.
+    /// `runtime_logins` checked the code.
     pub(super) fn hand_code(
         &self,
         params: RuntimeLoginCodeParams,
     ) -> Result<RuntimeLoginCodeResponse, RpcError> {
-        // The agent reads one line. Node.js ends one at U+2028 and U+2029
-        // too, which are no control characters.
-        let ends_line = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
-        if params.code.trim().is_empty() || params.code.contains(ends_line) {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "the code must be one line, without control characters, and not blank",
-            ));
-        }
         let waiting = self
             .lock()
             .values_mut()
@@ -405,6 +397,8 @@ pub(super) enum Unfinished {
     Ended(LoginOutcome),
     /// The client that started it left.
     ClientLeft,
+    /// The daemon stops, which its client is told on its own.
+    DaemonStops,
 }
 
 /// Waits for `wait`, which a cancel or the client's leaving stops by
@@ -441,6 +435,10 @@ pub(super) async fn conclude<T>(
     let ended = match waited {
         Ok(value) => finish(value).await,
         Err(Unfinished::Ended(outcome)) => Err(outcome),
+        Err(Unfinished::DaemonStops) => {
+            tracing::info!(login = subject, "login cancelled: the daemon stops");
+            return;
+        }
         Err(Unfinished::ClientLeft) => {
             tracing::info!(
                 login = subject,

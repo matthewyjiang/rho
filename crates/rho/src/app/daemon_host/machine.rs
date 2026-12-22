@@ -416,7 +416,7 @@ impl HostService for Machine {
         params: RuntimeLoginCodeParams,
     ) -> Result<RuntimeLoginCodeResponse, RpcError> {
         log_call(&caller, RUNTIME_LOGIN_CODE, []);
-        self.logins.hand_code(params)
+        runtime_logins::hand_code(&self.logins, params)
     }
 
     async fn runtime_sign_in_status(

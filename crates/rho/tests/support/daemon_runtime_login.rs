@@ -115,6 +115,18 @@ impl Agents {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// Waits until none of the processes the agents noted runs, and says how
+    /// many they noted. One was told to die by the time a sign-in's end is
+    /// told, but the system may still be ending it.
+    async fn all_ended(&self, sandbox: &Sandbox) -> usize {
+        sandbox
+            .poll_until("the agents' processes to end", async || {
+                let (noted, running) = self.processes();
+                running.is_empty().then_some(noted)
+            })
+            .await
+    }
+
     /// How many processes the agents noted, and which still run.
     fn processes(&self) -> (usize, Vec<libc::pid_t>) {
         let noted = std::fs::read_to_string(self.dir.join("processes")).unwrap_or_default();
@@ -224,7 +236,7 @@ async fn a_client_signs_in_a_runtimes_agent() {
     let claude_end = end(&mut on_claude, &claude_login).await;
     hand(&agy, &agy_login, AGY_CODE).await.unwrap();
     let agy_end = end(&mut on_agy, &agy_login).await;
-    let processes = agents.processes();
+    let ended = agents.all_ended(&sandbox).await;
 
     assert_eq!(
         (
@@ -234,7 +246,7 @@ async fn a_client_signs_in_a_runtimes_agent() {
             busy,
             refused,
             (claude_end, agy_end),
-            processes,
+            ended,
             hand(&claude, &claude_login, CLAUDE_CODE).await,
         ),
         (
@@ -248,7 +260,7 @@ async fn a_client_signs_in_a_runtimes_agent() {
                 Err(Some(ErrorCode::LoginNotFound)),
             ],
             (LoginOutcome::Succeeded, LoginOutcome::Succeeded),
-            (4, Vec::new()),
+            4,
             Err(Some(ErrorCode::LoginNotFound)),
         ),
         "log:\n{}",
@@ -297,9 +309,9 @@ async fn a_failed_sign_in_says_what_to_run() {
             (
                 message.contains(claude),
                 message.contains("SECRET"),
-                agents.processes(),
+                agents.all_ended(&sandbox).await,
             ),
-            (true, false, (2, Vec::new())),
+            (true, false, 2),
             "{name}: {message}"
         );
     }
@@ -318,9 +330,10 @@ async fn a_failed_sign_in_says_what_to_run() {
     );
 }
 
-// Covers: a cancel, the client's leaving and the daemon's stop each end the
-// agent and what it started, one that ignores SIGTERM included, and a
-// cancelled or left sign-in can be started again at once.
+// Covers: a cancel, the client's leaving and the daemon's restart, which on
+// Unix keeps the daemon's children, each end the agent and what it started,
+// one that ignores SIGTERM included, and a cancelled or left sign-in can be
+// started again.
 // Owner: daemon runtime logins (daemon_host/runtime_logins.rs, logins.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stopped_sign_in_leaves_no_process_behind() {
@@ -341,8 +354,7 @@ async fn a_stopped_sign_in_leaves_no_process_behind() {
         ),
         "exit 1",
     );
-    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
-    drop(client);
+    drop(sandbox.start_daemon("fixed").await);
 
     let (client, mut notifications) = sandbox.connect_following().await;
     let login = start(&client, AgentRuntime::ClaudeCli, &agents)
@@ -356,7 +368,7 @@ async fn a_stopped_sign_in_leaves_no_process_behind() {
         .await
         .unwrap();
     let cancelled = end(&mut notifications, &login).await;
-    let after_cancel = agents.processes();
+    let after_cancel = agents.all_ended(&sandbox).await;
 
     let login = start(&client, AgentRuntime::ClaudeCli, &agents)
         .await
@@ -364,11 +376,7 @@ async fn a_stopped_sign_in_leaves_no_process_behind() {
     next_prompt(&mut notifications, &login).await;
     let before_leaving = agents.processes().1.len();
     drop((client, notifications));
-    sandbox
-        .poll_until("the left sign-in's processes to end", async || {
-            agents.processes().1.is_empty().then_some(())
-        })
-        .await;
+    agents.all_ended(&sandbox).await;
 
     let (client, mut notifications) = sandbox.connect_following().await;
     let login = sandbox
@@ -377,29 +385,23 @@ async fn a_stopped_sign_in_leaves_no_process_behind() {
         })
         .await;
     next_prompt(&mut notifications, &login).await;
-    let before_stop = agents.processes().1.len();
-    let stop = sandbox
+    let before_restart = agents.processes().1.len();
+    // Answers once the restarted daemon does.
+    let restart = sandbox
         .rho("fixed")
-        .args(["daemon", "stop"])
+        .args(["daemon", "restart"])
         .status()
         .unwrap();
-    daemon.wait().unwrap();
 
     assert_eq!(
         (
             cancelled,
             after_cancel,
-            (before_leaving, before_stop),
-            stop.success(),
-            agents.processes(),
+            (before_leaving, before_restart),
+            restart.success(),
+            agents.all_ended(&sandbox).await,
         ),
-        (
-            LoginOutcome::Cancelled,
-            (3, Vec::new()),
-            (3, 3),
-            true,
-            (9, Vec::new()),
-        ),
+        (LoginOutcome::Cancelled, 3, (3, 3), true, 9,),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -476,7 +478,7 @@ async fn the_daemon_writes_no_link_or_code_anywhere() {
             outcomes,
             stop.success(),
             // The search looks where the daemon writes, at that detail.
-            log.contains("TRACE") && log.contains("rho/runtime/login_code"),
+            log.contains("DEBUG") && log.contains("rho/runtime/login_code"),
             holding(root, &agents.dir, b"SECRET"),
         ),
         (
