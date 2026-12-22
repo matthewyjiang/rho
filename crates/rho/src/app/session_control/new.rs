@@ -91,8 +91,8 @@ impl SessionControl {
             let opens = "open a session with runtime options";
             requires(&reached, DaemonFeature::RuntimeOptions, opens).await?;
         }
-        if let Some((agent, runtime)) = agent_on_another_runtime(&params) {
-            let opens = format!("run agent {agent:?} on {}", runtime.as_str());
+        if let Some(agent) = rhos_agent_on_claude_code(&params) {
+            let opens = format!("run agent {agent:?} on Claude Code");
             requires(&reached, DaemonFeature::AgentRuntimes, &opens).await?;
         }
         let started_by = self.started_by(caller, &reached)?;
@@ -288,13 +288,17 @@ impl SessionControl {
     }
 }
 
-/// The agent and runtime `params` name, when that runtime is another than
-/// rho's and the agent is not the runtime's own.
-fn agent_on_another_runtime(params: &NewParams) -> Option<(&str, AgentRuntime)> {
-    let runtime = AgentRuntime::try_from(rho_protocol::AgentRuntime::from(params.runtime?)).ok()?;
-    let agent = params.agent.as_deref()?;
-    let own = runtime.session_agent()?;
-    (agent != own).then_some((agent, runtime))
+/// The agent `params` name, when it is one of rho's to run on Claude Code.
+/// The other runtimes run only their own agent, however new the daemon,
+/// which refuses any other itself.
+fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
+    match params.runtime? {
+        params::Runtime::ClaudeCli => params
+            .agent
+            .as_deref()
+            .filter(|agent| AgentRuntime::ClaudeCli.session_agent() != Some(*agent)),
+        params::Runtime::Rho | params::Runtime::Antigravity | params::Runtime::Devin => None,
+    }
 }
 
 /// Refuses what `opens` says unless `reached`'s daemon names `feature`: an

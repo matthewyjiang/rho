@@ -81,9 +81,12 @@ async fn a_claude_tree_reports_up_rereads_after_a_compaction_and_survives_a_rest
         .await
         .unwrap_or_else(|error| panic!("the lead reopens: {error}\n{}", stage.log()));
     stage.script(3, vec![prompts(&orchestrator, "Carry on."), end()]);
-    stage.script_in(&orchestrator_folder, 3, vec![report_done(), end()]);
-    stage.script(4, vec![end()]);
     prompt(&client, &lead, "Go on.", &stage.environment).await;
+    settled_job(&stage.sandbox, &client, &lead).await;
+    // The orchestrator waits for its script, so it reports only once the
+    // lead's turn has ended, which starts the lead's next.
+    stage.script(4, vec![end()]);
+    stage.script_in(&orchestrator_folder, 3, vec![report_done(), end()]);
     let heard_again = stage.prompt_of(&lead_folder, 4).await;
     settled_job(&stage.sandbox, &client, &lead).await;
 
