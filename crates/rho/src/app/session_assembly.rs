@@ -412,6 +412,7 @@ where
                 system_prompt: prompt.system.clone(),
                 reasoning: sdk_options.runtime.reasoning,
                 service_tier: sdk_options.runtime.service_tier,
+                provider_max_retries: config.provider_max_retries,
                 compaction,
                 context_window,
                 usage_purpose,

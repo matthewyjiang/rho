@@ -14,7 +14,7 @@ use futures_util::{stream::FuturesUnordered, StreamExt};
 use rho_protocol::{SessionEvent as WireEvent, TurnOutcome};
 use rho_sdk::{
     CancellationToken, HostInputId, HostInputRefusal, HostInputRequest, HostInputResponse,
-    UserInput,
+    RunEvent, UserInput,
 };
 use tokio::sync::{
     mpsc::{self, UnboundedReceiver, UnboundedSender},
@@ -26,6 +26,7 @@ use crate::{
     app::{
         agent_concurrency::{RunSlot, SlotWait},
         automation_protocol::JsonlStream,
+        retry_wait,
         session_commands::{CommandSet, Hosting},
         session_events::LiveEvents,
         session_options,
@@ -55,6 +56,9 @@ const REPORT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10)
 pub(crate) struct HeadlessView<'a> {
     reporter: Option<&'a mut RunReporter>,
     wire: Option<WireView<'a>>,
+    /// Whether a long wait to retry the provider also goes to stderr, for
+    /// a run whose output shows nothing until it answers.
+    waits_on_stderr: bool,
     /// The parent that answers a delegated child's questions.
     parent: Option<ParentQuestions>,
 }
@@ -65,6 +69,7 @@ impl<'a> HeadlessView<'a> {
         Self {
             reporter: None,
             wire: None,
+            waits_on_stderr: false,
             parent: None,
         }
     }
@@ -72,6 +77,12 @@ impl<'a> HeadlessView<'a> {
     /// Also keeps `reporter`'s status file and event log.
     pub(crate) fn reporting_to(mut self, reporter: &'a mut RunReporter) -> Self {
         self.reporter = Some(reporter);
+        self
+    }
+
+    /// Also says on stderr when the run waits long to retry its provider.
+    pub(crate) fn telling_waits_on_stderr(mut self) -> Self {
+        self.waits_on_stderr = true;
         self
     }
 
@@ -197,6 +208,17 @@ impl<'a> HeadlessView<'a> {
         }
         match event {
             SessionEvent::Run(event) => {
+                if let RunEvent::ProviderRetryScheduled {
+                    retry,
+                    max_retries,
+                    wait,
+                } = &event
+                {
+                    let notice = retry_wait::long_wait_notice(*retry, *max_retries, *wait);
+                    if let Some(text) = notice.filter(|_| self.waits_on_stderr) {
+                        eprintln!("rho: {text}");
+                    }
+                }
                 if let Some(reporter) = self.reporter.as_deref_mut() {
                     reporter.on_event(&event);
                 }

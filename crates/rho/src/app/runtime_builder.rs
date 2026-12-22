@@ -21,6 +21,8 @@ pub(crate) struct RuntimeBuildOptions<'a, P> {
     pub(crate) system_prompt: SystemPrompt,
     pub(crate) reasoning: rho_sdk::ReasoningLevel,
     pub(crate) service_tier: Option<rho_sdk::model::ServiceTier>,
+    /// `behavior.provider_max_retries`.
+    pub(crate) provider_max_retries: u32,
     pub(crate) compaction: CompactionConfig,
     pub(crate) context_window: Option<u64>,
     pub(crate) usage_purpose: &'static str,
@@ -61,6 +63,7 @@ where
         system_prompt,
         reasoning,
         service_tier,
+        provider_max_retries,
         compaction,
         context_window,
         usage_purpose,
@@ -92,6 +95,7 @@ where
         .reasoning_level(reasoning)
         .max_steps(max_steps.unwrap_or_else(super::sdk_config::run_step_limit))
         .max_parallel_tools(super::sdk_config::parallel_tool_limit())
+        .provider_max_retries(provider_max_retries)
         .usage_purpose(usage_purpose)
         .usage_recording(usage_recording)
         .hook_host_labels(hook_host_labels)

@@ -27,6 +27,7 @@ use super::{
 use crate::{
     app::{
         interactive_presenter::{hosted_activity_card, InteractiveToolPresenter},
+        retry_wait,
         session_runtime::{context_window, InsertedMessage, SessionEvent, SessionTools},
     },
     session::tree::ProjectedMessage,
@@ -608,6 +609,17 @@ impl LiveEvents {
                 // directly or inside code mode.
                 finished.into_iter().chain(self.plan_change()).collect()
             }
+            // Comes before its reset, whose `ProviderRetry` then stays the
+            // latest event, which says what the turn is doing.
+            // NEXT_MAJOR(rho-protocol): carry the retry number, its maximum and the wait on SessionEvent::ProviderRetry and stop sending them as a notice.
+            RunEvent::ProviderRetryScheduled {
+                retry,
+                max_retries,
+                wait,
+            } => retry_wait::long_wait_notice(*retry, *max_retries, *wait)
+                .map(|text| WireEvent::Notice { text })
+                .into_iter()
+                .collect(),
             RunEvent::ProviderStreamReset { reason, .. } => {
                 // The retried response proposes its calls again, and streams
                 // them again: the cards its streamed arguments opened close.

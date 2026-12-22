@@ -111,6 +111,10 @@ tool lifecycle events, diagnostics, and errors stay off stdout. Actionable error
 go to stderr and keep their detail (for example a spanned TOML parse error).
 Authentication failures stay generic so credentials never appear on stderr or in
 JSONL. This keeps command substitution, pipes, and redirected output stable.
+When the model provider is down, a run may wait minutes to
+[ask it again](/configuration#behavior); each wait over 4 seconds is a line on
+stderr, or a `notice` event in JSONL. Bound the whole run with `--timeout`, or set
+`provider_max_retries = 0` to fail at once.
 Use `--output jsonl` when a script needs the session's events or terminal state:
 
 ```bash

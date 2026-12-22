@@ -71,7 +71,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         return Err(error);
     }
     if let Some(output) = run_output {
-        let exit = automation::AutomationExit::configuration(error.to_string());
+        let exit = automation::AutomationExit::configuration(format!("{error:#}"));
         if output == OutputFormat::Jsonl {
             return Err(automation::emit_startup_failure(exit).into());
         }

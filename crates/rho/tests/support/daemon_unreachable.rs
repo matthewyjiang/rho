@@ -30,6 +30,9 @@ base_url = "{base_url}"
 
 [web_search]
 mode = "off"
+
+[behavior]
+provider_max_retries = 1
 "#
         ),
     )
@@ -66,18 +69,17 @@ async fn failed_turn(sandbox: &Sandbox) -> Vec<SessionEvent> {
         .collect()
 }
 
-/// What clients were told: how many responses the provider restarted, and
-/// how the turn ended.
-fn told(events: &[SessionEvent]) -> (usize, Option<TurnOutcome>) {
-    let restarted = events
-        .iter()
-        .filter(|event| matches!(event, SessionEvent::ResponseDiscarded))
-        .count();
+/// What clients were told: how many responses the provider restarted, how
+/// often the turn asked it again, and how the turn ended.
+fn told(events: &[SessionEvent]) -> (usize, usize, Option<TurnOutcome>) {
+    let count = |told: fn(&SessionEvent) -> bool| events.iter().filter(|event| told(event)).count();
+    let restarted = count(|event| matches!(event, SessionEvent::ResponseDiscarded));
+    let retried = count(|event| matches!(event, SessionEvent::ProviderRetry { .. }));
     let ended = events.iter().find_map(|event| match event {
         SessionEvent::TurnEnded { outcome, .. } => Some(outcome.clone()),
         _ => None,
     });
-    (restarted, ended)
+    (restarted, retried, ended)
 }
 
 fn failed(message: String) -> Option<TurnOutcome> {
@@ -91,7 +93,7 @@ fn failed(message: String) -> Option<TurnOutcome> {
 
 // Covers: a provider whose connection is refused, or whose host does not
 // resolve, ends the turn with one provider error naming the provider, its
-// base URL, and the OS cause, after its retries, with no "restarted its
+// base URL, and the OS cause, after the one retry the config allows, with no "restarted its
 // response" notice for attempts that streamed nothing.
 // Owner: daemon session turn failure, over the real socket and HTTP.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -118,6 +120,7 @@ async fn an_unreachable_provider_ends_the_turn_with_one_error() {
     let expected = |url: &str, cause: &str| {
         (
             0,
+            1,
             failed(format!(
                 "mock at {url}: provider failed: provider request failed to connect: {cause}"
             )),

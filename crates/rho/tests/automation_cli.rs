@@ -494,10 +494,17 @@ fn timeout_stops_with_status_124() {
     );
 }
 
+// Covers: a config the run cannot load ends it as a configuration error
+// whose message says which key is wrong and why, on both outputs.
+// Owner: rho run JSONL contract (process contract)
 #[test]
 fn startup_failure_writes_only_run_ended() {
     let root = TempDir::new().unwrap();
-    std::fs::write(root.path().join("config.toml"), "not valid toml = [").unwrap();
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[behavior]\nprovider_max_retries = 4294967296\n",
+    )
+    .unwrap();
     let output = run(&root, "fixed", &["run", "--output", "jsonl", "hello"], None);
 
     assert_eq!(output.status.code(), Some(2));
@@ -507,10 +514,11 @@ fn startup_failure_writes_only_run_ended() {
     assert_eq!(events[0]["seq"], 1);
     assert_eq!(run_ended(&events), ("configuration_error", 2));
     let message = events[0]["message"].as_str().unwrap();
-    assert_ne!(message, "configuration failed");
     assert!(
-        !message.is_empty(),
-        "configuration failure must carry parse detail"
+        message.contains(
+            "`behavior.provider_max_retries`: must be at most 4294967295; got 4294967296"
+        ),
+        "{message}"
     );
     assert!(
         stderr(&output).contains(message),

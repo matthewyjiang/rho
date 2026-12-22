@@ -21,17 +21,6 @@ use crate::{
 
 const PROVIDER_EVENT_CAPACITY: usize = 16;
 pub(super) const INVALID_RESPONSE_ATTEMPTS: usize = 2;
-/// Maximum logical provider requests for one model turn, including malformed
-/// responses and retryable failures.
-pub(super) const PROVIDER_TURN_ATTEMPTS: usize = 4;
-/// Backoff before the first retryable-failure retry; doubles per retry.
-pub(super) const RETRYABLE_REQUEST_BASE_DELAY: std::time::Duration =
-    std::time::Duration::from_secs(1);
-/// Upper bound when honoring provider `Retry-After` during auto-retry.
-///
-/// Keeps interactive turns from blocking on multi-hour quota resets. The full
-/// provider wait still appears on the reset event and final error.
-pub(super) const MAX_HONORED_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
 mod async_jobs;
 mod boundary_input;
@@ -42,6 +31,7 @@ mod model_call_timer;
 mod pending_tool_outputs;
 mod provider_cancellation;
 mod provider_request;
+mod retry_delay;
 mod run_hooks;
 mod steering_control;
 mod stream_capture;

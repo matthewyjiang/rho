@@ -1,19 +1,14 @@
+use std::future::Future;
+
 use crate::{
     model::{Message, ModelResponse, ModelUsage},
     ProviderError, ProviderErrorKind, Retryability, RunEvent,
 };
 
 use super::{
-    accept_non_tool_command, accepting_commands, emit, forward_job_notice, provider_turn,
+    accept_non_tool_command, emit, forward_job_notice, provider_turn, retry_delay::retry_delay,
     stream_capture::StreamCapture, Rho, RunControl, INVALID_RESPONSE_ATTEMPTS,
-    MAX_HONORED_RETRY_AFTER, PROVIDER_TURN_ATTEMPTS, RETRYABLE_REQUEST_BASE_DELAY,
 };
-
-/// How the wait before retrying a provider request ended.
-enum RetryDelay {
-    Elapsed,
-    Cancelled,
-}
 
 pub(super) struct RequestFailure {
     pub error: ProviderError,
@@ -44,11 +39,12 @@ pub(super) async fn request_valid_response(
     control: &mut RunControl<'_>,
 ) -> Result<(ModelResponse, StreamCapture), Box<RequestFailure>> {
     let mut next_attempt_index = 1;
-    let mut provider_turn_attempts = 0;
+    // Malformed responses and retryable failures share one retry budget.
+    let max_retries = scope.runtime.provider_max_retries;
+    let mut retries = 0u32;
     let mut invalid_responses = 0;
-    let mut failed_requests = 0;
+    let mut failed_requests = 0u32;
     loop {
-        provider_turn_attempts += 1;
         // Held for the attempt, its stream drained, and given back before
         // any wait to retry.
         let permit = admit_request(scope.runtime, scope.session_id, control).await?;
@@ -97,18 +93,30 @@ pub(super) async fn request_valid_response(
                 )
                 .await;
                 next_attempt_index += 1;
-                failed_requests += 1;
+                failed_requests = failed_requests.saturating_add(1);
                 if control.cancellation.is_cancelled()
                     || !failure.error.is_retryable()
-                    || provider_turn_attempts >= PROVIDER_TURN_ATTEMPTS
+                    || retries >= max_retries
                 {
                     return Err(failure);
                 }
+                retries += 1;
                 let detail = format!(
-                    "retrying after provider attempt {provider_turn_attempts} of {PROVIDER_TURN_ATTEMPTS}: {}",
+                    "provider retry {retries} of {max_retries}: {}",
                     failure.error.message()
                 );
                 let retry_after = failure.error.retry_after();
+                let wait = retry_delay(failed_requests, retry_after);
+                let _ = emit(
+                    control.events,
+                    control.cancellation,
+                    RunEvent::ProviderRetryScheduled {
+                        retry: retries,
+                        max_retries,
+                        wait,
+                    },
+                )
+                .await;
                 let _ = emit(
                     control.events,
                     control.cancellation,
@@ -121,33 +129,10 @@ pub(super) async fn request_valid_response(
                     },
                 )
                 .await;
-                let exponential =
-                    RETRYABLE_REQUEST_BASE_DELAY * 2u32.pow(failed_requests as u32 - 1);
-                // Honor a provider wait when present. Cap so a multi-hour
-                // Retry-After cannot stall the interactive session; the final
-                // error still carries the full provider hint.
-                let delay = match retry_after {
-                    Some(wait) if !wait.is_zero() => {
-                        wait.min(MAX_HONORED_RETRY_AFTER).max(exponential)
-                    }
-                    _ => exponential,
-                };
-                let cancellation = control.cancellation;
-                let wait = async {
-                    tokio::select! {
-                        () = tokio::time::sleep(delay) => RetryDelay::Elapsed,
-                        () = cancellation.cancelled() => RetryDelay::Cancelled,
-                    }
-                };
-                match accepting_commands(control.commands, control.steering, wait).await {
-                    RetryDelay::Elapsed => {}
-                    RetryDelay::Cancelled => {
-                        // ProviderStreamReset already abandoned this attempt.
-                        // Do not commit its discarded partials as AbortedAssistant.
-                        failure.capture = StreamCapture::default();
-                        return Err(failure);
-                    }
-                }
+                // ProviderStreamReset already abandoned this attempt, so a
+                // cancel here must not commit its partials as
+                // AbortedAssistant: `serving_run` fails with none.
+                serving_run(control, tokio::time::sleep(wait)).await?;
                 continue;
             }
         };
@@ -155,9 +140,7 @@ pub(super) async fn request_valid_response(
             return Ok((response, capture));
         };
         invalid_responses += 1;
-        if invalid_responses >= INVALID_RESPONSE_ATTEMPTS
-            || provider_turn_attempts >= PROVIDER_TURN_ATTEMPTS
-        {
+        if invalid_responses >= INVALID_RESPONSE_ATTEMPTS || retries >= max_retries {
             // Invalid attempts are discarded; do not install stream fragments
             // into session history on the terminal failure path.
             return Err(RequestFailure::boxed(
@@ -169,9 +152,9 @@ pub(super) async fn request_valid_response(
                 StreamCapture::default(),
             ));
         }
-        let detail = format!(
-            "retrying malformed provider response after provider attempt {provider_turn_attempts} of {PROVIDER_TURN_ATTEMPTS}"
-        );
+        retries += 1;
+        let detail =
+            format!("provider retry {retries} of {max_retries}: malformed provider response");
         let _ = emit(
             control.events,
             control.cancellation,
@@ -234,9 +217,8 @@ async fn record_request_usage(
 }
 
 /// Waits for the runtime's [`crate::ModelRequestGate`] to admit the next
-/// provider request of `session_id`, taking the run's commands and serving
-/// its background jobs meanwhile, as a request in flight does: a job may be
-/// what frees the capacity the gate waits for.
+/// provider request of `session_id`. The run is served meanwhile: a job may
+/// be what frees the capacity the gate waits for.
 async fn admit_request(
     runtime: &Rho,
     session_id: &crate::SessionId,
@@ -245,12 +227,21 @@ async fn admit_request(
     let Some(gate) = runtime.model_request_gate.as_ref() else {
         return Ok(crate::ModelRequestPermit::free());
     };
-    let admit = gate.admit(session_id);
-    tokio::pin!(admit);
+    serving_run(control, gate.admit(session_id)).await
+}
+
+/// Awaits `work`, taking the run's commands and serving its background jobs
+/// meanwhile, as a request in flight does. A cancel ends the wait at once,
+/// with no partial output to commit.
+async fn serving_run<T>(
+    control: &mut RunControl<'_>,
+    work: impl Future<Output = T>,
+) -> Result<T, Box<RequestFailure>> {
+    tokio::pin!(work);
     let mut commands_open = true;
     loop {
         tokio::select! {
-            // A cancel wins over a permit ready in the same poll, so no
+            // A cancel wins over work ready in the same poll, so no
             // request starts after it.
             biased;
             () = control.cancellation.cancelled() => {
@@ -259,7 +250,7 @@ async fn admit_request(
                     StreamCapture::default(),
                 ));
             }
-            permit = &mut admit => return Ok(permit),
+            output = &mut work => return Ok(output),
             command = control.commands.recv(), if commands_open => match command {
                 Some(command) => accept_non_tool_command(command, control.steering),
                 None => commands_open = false,

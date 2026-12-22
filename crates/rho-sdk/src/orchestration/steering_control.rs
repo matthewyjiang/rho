@@ -62,8 +62,8 @@ pub(in crate::orchestration) fn accept_command(command: RunCommand, steering: &m
 /// Awaits `work` while accepting the run's commands, so a steer or a
 /// withdrawal answers at once even while the run waits on something that
 /// takes no commands of its own: the host holding a checkpoint open for
-/// background work the turn waits for, a compaction, or a retry delay. A
-/// provider request and a tool batch accept commands themselves.
+/// background work the turn waits for, or a compaction. A provider request,
+/// the wait to retry one, and a tool batch accept commands themselves.
 pub(in crate::orchestration) async fn accepting_commands<T>(
     commands: &mut mpsc::Receiver<RunCommand>,
     steering: &mut SteeringQueue,

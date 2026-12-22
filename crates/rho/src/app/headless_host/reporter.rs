@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    app::{agent_concurrency::SlotWait, subagent_messaging::SteeringSlot},
+    app::{agent_concurrency::SlotWait, retry_wait, subagent_messaging::SteeringSlot},
     run_artifacts::RunArtifactIdentity,
     subagent::RunState,
 };
@@ -148,8 +148,27 @@ impl RunReporter {
                 self.stream(text);
                 // Attachment path already published throttled when translated.
             }
-            RunEvent::ProviderStreamReset { .. } => {
-                self.sink.status.last_activity = Some("retrying provider response".into());
+            RunEvent::ProviderRetryScheduled {
+                retry,
+                max_retries,
+                wait,
+            } => {
+                if let Some(text) = retry_wait::long_wait_notice(*retry, *max_retries, *wait) {
+                    self.notice(text);
+                }
+                self.sink.status.last_activity =
+                    Some(retry_wait::waiting(*retry, *max_retries, *wait));
+                self.sink.publish();
+            }
+            RunEvent::ProviderStreamReset { reason, .. } => {
+                // A failure's `ProviderRetryScheduled` just said what the
+                // run waits for.
+                if !matches!(
+                    reason,
+                    rho_sdk::ProviderStreamResetReason::RetryableFailure { .. }
+                ) {
+                    self.sink.status.last_activity = Some("retrying provider response".into());
+                }
                 self.sink.status.last_text = None;
                 self.stream("\n[provider response discarded; retrying]\n");
                 self.sink.publish();

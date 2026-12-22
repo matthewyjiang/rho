@@ -869,7 +869,8 @@ fn a_discarded_response_drops_what_it_proposed() {
 }
 
 // Covers: each time the run asks the provider again, clients hear why and
-// how long the provider said to wait. A stream reset discards the response
+// how long the provider said to wait, and a wait long enough to look like a
+// hang says which retry it is for and how long it lasts. A stream reset discards the response
 // first only when its attempt streamed some: an attempt that failed before
 // streaming, as one that could not connect, restarted nothing.
 // Owner: session event live mapping
@@ -890,6 +891,13 @@ fn a_retry_says_why() {
     let retry = |reason, retry_after_ms| WireEvent::ProviderRetry {
         reason,
         retry_after_ms,
+    };
+    let scheduled = |retry, seconds| {
+        SessionEvent::Run(RunEvent::ProviderRetryScheduled {
+            retry,
+            max_retries: 9,
+            wait: Duration::from_secs(seconds),
+        })
     };
     let cases = [
         (
@@ -944,6 +952,20 @@ fn a_retry_says_why() {
             vec![delta("partial"), unavailable()],
             unavailable(),
             vec![retry(RetryReason::ProviderError, None)],
+        ),
+        (
+            "a wait too short to look like a hang",
+            vec![],
+            scheduled(3, 4),
+            vec![],
+        ),
+        (
+            "a long wait",
+            vec![],
+            scheduled(9, 256),
+            vec![WireEvent::Notice {
+                text: "provider request failed; retry 9 of 9 in 4m 16s".into(),
+            }],
         ),
     ];
     for (case, before, event, expected) in cases {

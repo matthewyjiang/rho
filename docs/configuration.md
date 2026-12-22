@@ -95,6 +95,7 @@ cycle_permission_mode = "alt+m"
 | Goal | Where |
 | --- | --- |
 | Provider, model, reasoning | `[model]`, `/model`, or `/config` → **Models** |
+| Provider retries | [Behavior](#behavior) |
 | Theme, zen, reasoning display, output streaming | `~/.rho/tui.toml` (theme), `~/.rho/clients/tui.toml`, or `/config` → **Display**. See [Theme](/interactive-tui/theme), [Transcript display](/interactive-tui/transcript), and [Text streaming](/interactive-tui#text-streaming) |
 | Permission mode | [Permission modes](/configuration/permissions) |
 | Concurrent agents, subagents, session depth, rewind | [Behavior](#behavior) |
@@ -392,6 +393,8 @@ Rho 3.28.0 and earlier refuse `"unlimited"` and numbers over `64`: after a downg
 `max_session_depth` is the deepest a session started through the [`sessions` tool](/sessions#starting-and-driving-other-sessions) or [`rho mcp serve`](/mcp-server#limits) may run: a session a person opens is depth 0, a session it starts is depth 1, and each session in between adds one, across machines too. It defaults to `10` and must be at least `1`. A change applies to sessions opened afterwards, and to `rho mcp serve` when it starts; its `--max-depth` flag overrides it, and a config that does not load leaves it the default, with a warning. A session keeps the depth it opened at however deep the session that prompts it runs. Past the limit, a start is refused with `session depth budget: limit 10, asked 11`, naming this key. It is a tripwire against runaway recursion, not a sandbox.
 
 `max_peer_conversation_hops` is how often two sessions that did not start each other may prompt each other in reply, since a person last prompted either: a `prompt` sent from a turn that the prompted session started, or that took its notice, counts one hop ([peer conversations](/daemon#sessions-other-sessions-start)). It defaults to `20` and must be at least `1`. A change applies to sessions opened afterwards. A person's prompt to either session starts the count over, and a session and one it started never count. Past the limit, the prompt is refused with `peer conversation budget: limit 20, asked 21`, naming both sessions and this key. It is a tripwire against two sessions replying to each other forever.
+
+`provider_max_retries` is how many times one turn asks the model provider again after its first request fails in a way that may pass, such as a refused connection, a rate limit, or a server error. It defaults to `9`; `0` means no retries. The wait before each retry doubles from 1 second and is never longer than 5 minutes, so 9 retries wait about 8.5 minutes in all. When the provider asks for a longer wait (`Retry-After`), Rho takes it, up to the same 5 minutes. A sign-in failure or another permanent error still ends the turn at once, and a malformed response is retried only once. While a turn waits more than 4 seconds, a notice says which retry comes next and when. Cancel the turn to stop waiting. A change applies to sessions opened afterwards, and to the subagents they start. Session titles use it too, within their 60-second limit. The permission classifier, the advisor, and compaction ask once and never wait to retry.
 
 `inline_shell` selects the shell for `!` and `!!` in the TUI. It defaults to `bash` on macOS and Linux and `powershell` on Windows. See [inline shell](/inline-shell).
 

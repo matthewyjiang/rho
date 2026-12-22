@@ -283,6 +283,7 @@ impl SessionRuntime {
                 system_prompt: self.built.prompt.system.clone(),
                 reasoning: self.built.session.reasoning_level(),
                 service_tier: self.built.session.service_tier(),
+                provider_max_retries: config.provider_max_retries,
                 compaction: CompactionConfig::from(config),
                 context_window: self.configured_context_window(),
                 usage_purpose: role.usage_purpose(),

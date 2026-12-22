@@ -388,6 +388,57 @@ async fn pending_job_then_end_turn_continues_with_result() {
     );
 }
 
+// Covers: a detached job that finishes while the run waits to retry its
+// provider is reported then, not after a wait that may last minutes.
+// Owner: sdk orchestration
+#[tokio::test(start_paused = true)]
+async fn a_retry_wait_reports_the_job_that_finishes_during_it() {
+    let gate = Arc::new(Notify::new());
+    let provider = ScriptedProvider::new(
+        identity(),
+        [
+            async_call_turn("call-a", "slow"),
+            ScriptedTurn::failed(
+                crate::ProviderError::new(
+                    crate::ProviderErrorKind::Unavailable,
+                    "down",
+                    crate::Retryability::Retryable,
+                )
+                .with_retry_after(Duration::from_secs(300)),
+            ),
+            text_turn("done"),
+        ],
+    );
+    let session = Rho::builder()
+        .provider(provider)
+        .tool(GatedAsyncTool {
+            name: "slow",
+            gate: Arc::clone(&gate),
+            exclusive: false,
+        })
+        .build()
+        .unwrap()
+        .session(SessionOptions::default())
+        .await
+        .unwrap();
+    let mut run = session.start(UserInput::text("start")).await.unwrap();
+
+    // The reset is the last event before the wait starts.
+    while !matches!(
+        next_event(&mut run).await,
+        RunEvent::ProviderStreamReset { .. }
+    ) {}
+    let waiting_since = tokio::time::Instant::now();
+    gate.notify_one();
+    let event = next_event(&mut run).await;
+
+    assert!(
+        matches!(&event, RunEvent::ToolFinished { call_id, .. } if call_id.as_str() == "call-a"),
+        "{event:?}"
+    );
+    assert_eq!(waiting_since.elapsed(), Duration::ZERO);
+}
+
 // Covers: finished async results enter history in completion order, both before
 // the next model request.
 // Owner: sdk orchestration
