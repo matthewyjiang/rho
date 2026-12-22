@@ -195,7 +195,8 @@ impl SessionRuntime {
             },
         )
         .await?;
-        self.notice_with_next_turn(notice);
+        // A session without tools starts no servers either way.
+        self.notice_with_next_turn(notice.filter(|_| !self.build.launch.left_out.tools));
         Ok(())
     }
 

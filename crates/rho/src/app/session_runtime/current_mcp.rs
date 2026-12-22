@@ -10,7 +10,7 @@ use crate::{config::Config, tools::mcp::config::McpConfig};
 
 /// The `[mcp]` servers a config file names now.
 pub(crate) struct CurrentMcp {
-    /// None when the file does not load: never an earlier copy's.
+    /// Empty when the file does not load: never an earlier copy's.
     pub(crate) servers: McpConfig,
     /// Why there are none, for the agent's session to show, when the file
     /// does not load.
@@ -18,17 +18,22 @@ pub(crate) struct CurrentMcp {
 }
 
 impl CurrentMcp {
-    /// Reads the file at `config_path`. Its warnings were shown when the
-    /// process or the parent session read it.
+    /// Reads the file at `config_path`. No config warning concerns `[mcp]`,
+    /// so its warnings are left to whoever reads the rest.
     pub(crate) fn read(config_path: &Path) -> Self {
         match Config::load_with_warnings(config_path) {
             Ok((config, _)) => Self {
                 servers: config.mcp,
                 notice: None,
             },
-            Err(error) => {
-                let notice =
-                    format!("could not start the MCP servers config.toml names: {error:#}");
+            // Without the error, which quotes the line that failed to
+            // parse: one of `[mcp]`'s may hold a secret, and the notice is
+            // saved.
+            Err(_) => {
+                let notice = format!(
+                    "could not start the config's MCP servers: {} does not load; `rho mcp list` says why",
+                    crate::paths::without_verbatim_prefix(config_path.to_path_buf()).display()
+                );
                 tracing::warn!("{notice}");
                 Self {
                     servers: McpConfig::default(),

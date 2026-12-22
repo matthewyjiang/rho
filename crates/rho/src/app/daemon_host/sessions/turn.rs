@@ -310,12 +310,7 @@ impl TurnTask {
                     };
                     // Its agent makes its own model requests, so it lends
                     // its slot only while the agent waits on the served
-                    // tools alone. Boxed: nested unboxed, the agent's run
-                    // overflowed the daemon's worker stack ("thread
-                    // 'tokio-rt-worker' has overflowed its stack") on every
-                    // ACP turn in a debug build, failing 23 `daemon_cli`
-                    // ACP end-to-end tests with "the prompt starts a turn:
-                    // Closed".
+                    // tools alone.
                     let lending = Lending::WhileAgentBlocked;
                     let run = slot.run_budgeted(&session, lending, Box::pin(run));
                     tokio::pin!(run);
@@ -398,10 +393,6 @@ impl TurnTask {
                                 }
                             }
                         };
-                        // Boxed: each layer around it holds copies of it on
-                        // the stack, and unboxed, `/agent:` starting MCP
-                        // servers within them overflowed the daemon's worker
-                        // stack in a debug build, which aborts the daemon.
                         slot.run_budgeted(&session, Lending::WhileWaiting, Box::pin(turn))
                             .await
                     };

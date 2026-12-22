@@ -539,7 +539,11 @@ impl BrokenConfig {
                 (!hosted.starts().is_empty()).then_some(())
             })
             .await;
-        sandbox.set_config("bypass", "[mcp");
+        // As saved halfway through an edit of a literal secret.
+        sandbox.set_config(
+            "bypass",
+            "[mcp.servers.probe.env]\nTOKEN = \"token-half-typed",
+        );
         Self {
             session,
             hosted,
@@ -553,10 +557,15 @@ impl BrokenConfig {
     }
 }
 
-/// Whether `event` is a notice that names the config file.
+/// Whether `event` is a notice that names the config file, which must not
+/// quote the secret on the line that does not parse.
 fn names_the_config(sandbox: &Sandbox, event: &SessionEvent) -> bool {
     let config = path(&sandbox.shown_config_path());
-    matches!(event, SessionEvent::Notice { text } if text.contains(&config))
+    let SessionEvent::Notice { text } = event else {
+        return false;
+    };
+    assert!(!text.contains("token-half-typed"), "{text}");
+    text.contains(&config)
 }
 
 // Covers: a subagent started while config does not load starts none of its
