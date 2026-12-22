@@ -127,7 +127,7 @@ cargo test -p rho-browser --test live_install -- --ignored   # downloads about 1
 
 ## macOS checks
 
-Pull requests run no macOS job, because the account can run only 5 at once. `.github/workflows/macos.yml` runs Clippy and the whole test suite on macOS, and `.github/workflows/macos-batch.yml` starts it on `main` once 8 merges have landed since the last run there. The run's summary links the merges it covers.
+Pull requests run no macOS job, because the account can run only 5 at once. `.github/workflows/macos.yml` runs Clippy and the whole test suite on macOS, and `.github/workflows/macos-batch.yml` starts it on `main` once 8 merges have landed since the last run there. The summary of a run it starts links the merges since the last one.
 
 For a change that could break macOS, such as code behind `cfg(target_os = "macos")` or `cfg(unix)`, run the checks on its branch before it merges:
 
