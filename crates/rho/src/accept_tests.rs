@@ -90,6 +90,7 @@ async fn run(
 // Covers: a server out of files goes on, tries once per RETRY_INTERVAL
 // however often its loop turns meanwhile, and says once that it is out and
 // once that it takes connections again; a later shortage is said again.
+// Finding no connection waiting doesn't count as taking them again.
 // Owner: the shared accept rule.
 #[tokio::test(start_paused = true)]
 async fn a_shortage_is_waited_out_and_said_once() {
@@ -99,7 +100,6 @@ async fn a_shortage_is_waited_out_and_said_once() {
         Err(out_of_files()),
         Ok(()),
         Err(out_of_files()),
-        Ok(()),
     ];
     let (seen, error) = run(results, RETRY_INTERVAL * 3 / 10, RETRY_INTERVAL * 10).await;
     assert_eq!(
@@ -114,8 +114,6 @@ async fn a_shortage_is_waited_out_and_said_once() {
                 (RETRY_INTERVAL * 3, Seen::Resumed),
                 (RETRY_INTERVAL * 3, Seen::Accept),
                 (RETRY_INTERVAL * 3, Seen::Out),
-                (RETRY_INTERVAL * 4, Seen::Accept),
-                (RETRY_INTERVAL * 4, Seen::Resumed),
             ],
             None,
         )

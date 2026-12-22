@@ -13,18 +13,20 @@ use tokio::{
 /// How long an accept loop waits, once the process or the machine ran out of
 /// something accepting needs, before it tries again.
 //
-// The connection it could not take stays in the listener's queue (macOS
-// closes it instead), so the next accept fails at once too, and a loop that
-// did not wait would use a whole core. Nothing tells a process when the files that ran out are free
-// again: other processes, or any part of this one, may hold them. So the loop
-// asks 10 times a second, each a system call that fails within a microsecond
-// (Linux). A client waits at most this much longer than it has to, well within
-// the 5 s a Windows client waits for a busy pipe (`PIPE_BUSY_TIMEOUT`).
+// The connection it could not take stays in the listener's queue, so the next
+// accept fails at once too, and a loop that did not wait would use a whole
+// core. (macOS should close that connection instead; not tested.) Nothing
+// tells a process when the files that ran out are free again: other processes,
+// or any part of this one, may hold them. So the loop asks 10 times a second,
+// each a system call that fails within a microsecond (Linux). A client waits
+// at most this much longer than it has to, well within the 5 s a Windows
+// client waits for a busy pipe (`PIPE_BUSY_TIMEOUT`).
 const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// What an accept loop says about a shortage: once as it starts, however
 /// many accepts it fails, and once as a connection is taken again. Finding
-/// none waiting says nothing: macOS looks for one before it looks for a file.
+/// none waiting says nothing: a kernel may look for one before it looks for
+/// a free file, as macOS should.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Notice {
     /// No connection can be taken until some of this is free again.
