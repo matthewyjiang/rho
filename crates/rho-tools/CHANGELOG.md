@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.27.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.26.0...rho-agent-tools-v2.27.0) (2026-12-22)
+
+
+### Features
+
+* **daemon:** install Claude Code's adapter for a frontend ([#2610](https://github.com/matthewyjiang/rho/issues/2610)) ([69dc503](https://github.com/matthewyjiang/rho/commit/69dc503c39301a3fe911cfac11083179549d7bd8))
+
 ## [2.26.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.25.0...rho-agent-tools-v2.26.0) (2026-12-21)
 
 
