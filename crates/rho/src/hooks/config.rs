@@ -125,7 +125,7 @@ struct RawHook {
     id: toml::Spanned<String>,
     on: String,
     #[serde(default)]
-    tools: Option<Vec<String>>,
+    tools: Option<Vec<toml::Spanned<String>>>,
     command: Vec<String>,
     timeout: String,
     #[serde(default)]
@@ -293,7 +293,14 @@ pub fn parse_hooks_file(
                 "duplicate hook ID in this file",
             ));
         }
-        definitions.push(validate(path, hook, source, project_root, canonical_tools)?);
+        definitions.push(validate(
+            path,
+            contents,
+            hook,
+            source,
+            project_root,
+            canonical_tools,
+        )?);
     }
     Ok(definitions)
 }
@@ -308,6 +315,7 @@ fn is_hook_id(id: &str) -> bool {
 /// and the field, never what the field holds.
 fn validate(
     path: &Path,
+    contents: &str,
     raw: RawHook,
     source: HookSource,
     project_root: Option<&Path>,
@@ -324,7 +332,7 @@ fn validate(
         )
     })?;
 
-    let tools = build_matcher(path, &id, event, raw.tools, canonical_tools)?;
+    let tools = build_matcher(path, contents, &id, event, raw.tools, canonical_tools)?;
     let (executable, command) = resolve_command(path, &id, raw.command, source, project_root)?;
     let timeout = parse_timeout(path, &id, &raw.timeout)?;
     let env = validate_env(path, &id, raw.env)?;
@@ -347,9 +355,10 @@ fn validate(
 
 fn build_matcher(
     path: &Path,
+    contents: &str,
     id: &str,
     event: ConfiguredHookEvent,
-    tools: Option<Vec<String>>,
+    tools: Option<Vec<toml::Spanned<String>>>,
     canonical_tools: &[&str],
 ) -> Result<ToolMatcher, HookConfigError> {
     let Some(patterns) = tools else {
@@ -363,26 +372,46 @@ fn build_matcher(
             format!("event '{event}' has no tool to match"),
         ));
     }
-    ToolMatcher::new(patterns, canonical_tools).map_err(|error| match error {
+    // Where `pattern` is, since an error does not show it.
+    let place = |pattern: &str, reason: String| {
+        let entry = patterns
+            .iter()
+            .find(|entry| entry.get_ref().trim() == pattern);
+        toml_text::placed(
+            entry.map(|entry| Position::at(contents, entry.span().start)),
+            reason,
+        )
+    };
+    let names = patterns
+        .iter()
+        .map(|entry| entry.get_ref().clone())
+        .collect();
+    ToolMatcher::new(names, canonical_tools).map_err(|error| match error {
         ToolMatcherError::Empty => {
             HookConfigError::at_hook(path, id, "tools", "tool list is empty")
         }
         ToolMatcherError::BlankPattern => {
             HookConfigError::at_hook(path, id, "tools", "tool pattern is blank")
         }
-        ToolMatcherError::UnsupportedGlob { .. } => HookConfigError::at_hook(
+        ToolMatcherError::UnsupportedGlob { pattern } => HookConfigError::at_hook(
             path,
             id,
             "tools",
-            "a tool pattern is unsupported; use a name or a single trailing '*'",
+            place(
+                &pattern,
+                "a tool pattern is unsupported; use a name or a single trailing '*'".to_owned(),
+            ),
         ),
-        ToolMatcherError::UnknownTool { .. } => HookConfigError::at_hook(
+        ToolMatcherError::UnknownTool { pattern } => HookConfigError::at_hook(
             path,
             id,
             "tools",
-            format!(
-                "a tool is not in the canonical tool list: {}",
-                canonical_tools.join(", ")
+            place(
+                &pattern,
+                format!(
+                    "a tool is not in the canonical tool list: {}",
+                    canonical_tools.join(", ")
+                ),
             ),
         ),
     })

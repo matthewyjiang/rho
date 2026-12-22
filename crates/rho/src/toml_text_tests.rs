@@ -19,7 +19,6 @@ struct Settings {
     mode: Option<Mode>,
     count: Option<u8>,
     env: Option<BTreeMap<String, String>>,
-    checked: Option<Checked>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,19 +26,6 @@ struct Settings {
 enum Mode {
     Auto,
     Plan,
-}
-
-/// Its loader breaks the rule and quotes what it was given.
-#[derive(Debug, Deserialize)]
-#[serde(try_from = "String")]
-struct Checked;
-
-impl TryFrom<String> for Checked {
-    type Error = String;
-
-    fn try_from(value: String) -> Result<Self, String> {
-        Err(format!("cannot use {value}"))
-    }
 }
 
 #[test]
@@ -61,17 +47,10 @@ fn a_problem_says_where_and_what_would_be_right_without_the_text() {
             format!("env = \"{TOKEN}, expected u8\"\n"),
             "expected a map (line 1, column 7)",
         ),
-        (
-            "count = 700\n".to_owned(),
-            "expected u8 (line 1, column 9)",
-        ),
-        (
-            format!("checked = \"{TOKEN}\"\n"),
-            "has a value rho does not take (line 1, column 11)",
-        ),
+        ("count = 700\n".to_owned(), "expected u8 (line 1, column 9)"),
         (
             "\ncuont = 7\n".to_owned(),
-            "unknown field `cuont`, expected one of `mode`, `count`, `env`, `checked` (line 2, column 1)",
+            "unknown field `cuont`, expected one of `mode`, `count`, `env` (line 2, column 1)",
         ),
     ];
     for (text, expected) in cases {
@@ -102,12 +81,13 @@ fn a_problem_says_where_and_what_would_be_right_without_the_text() {
 
 #[test]
 fn a_place_is_the_value_or_the_nearest_table_above_a_missing_one() {
-    let text = "top = 1\n\n[a.b]\nc = \"é\"\nd = { e = 2 }\n";
+    let text = "top = 1\n\n[a.b]\nc = \"é\"\nd = { e = 2 }\n\n[a]\n\"v5.5\" = 1\nv5 = 2\n";
     for (path, expected) in [
         ("top", Some((1, 7))),
         ("a.b.c", Some((4, 5))),
         ("a.b.d.e", Some((5, 11))),
         ("a.b.missing", Some((3, 4))),
+        ("a.v5.5", Some((8, 10))),
         ("missing", None),
     ] {
         let names = path.split('.').collect::<Vec<_>>();

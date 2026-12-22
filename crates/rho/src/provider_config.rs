@@ -791,7 +791,8 @@ pub(super) struct PartialProviderConfigs {
 }
 
 impl PartialProviderConfigs {
-    /// The first custom host whose name could not be a provider's. The name
+    /// The first custom host whose name `validate_custom_provider_name` would
+    /// refuse, quoting it, for the characters it holds. The name
     /// may be anything, a URL with a login in it included, so an error must
     /// not show it.
     pub(super) fn misnamed_host(&self) -> Option<&str> {

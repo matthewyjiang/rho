@@ -8,10 +8,14 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use toml_edit::{Array, Item, Value};
+use toml_edit::{Array, Item, Table, Value};
 
 use {
-    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
+    crate::{
+        model_aliases::ModelAliases,
+        toml_text,
+        tools::mcp::config::{McpConfig, McpServerConfig},
+    },
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
@@ -309,11 +313,24 @@ pub(crate) fn resolve(
     cross_field(config.resolve_internal_agent_model_aliases(), &mut errors);
     cross_field(config.normalize_provider_profiles(), &mut errors);
     if config.compact_target_percent >= config.compact_threshold_percent {
+        // The file may set only one of the two, so a default is said.
+        let default = |key: &str, percent| match doc.get(key) {
+            Some(_) => String::new(),
+            None => format!("; {key} is unset, so {percent}"),
+        };
+        let target = default(
+            "compaction.compact_target_percent",
+            config.compact_target_percent,
+        );
+        let threshold = default(
+            "compaction.compact_threshold_percent",
+            config.compact_threshold_percent,
+        );
         errors.push(ConfigError::at(
             "compaction.compact_target_percent",
             doc.placed(
                 &["compaction", "compact_target_percent"],
-                "must be below compaction.compact_threshold_percent",
+                format!("must be below compaction.compact_threshold_percent{threshold}{target}"),
             ),
         ));
     }
@@ -335,16 +352,50 @@ fn misfit_alias(item: &Item) -> Option<(&str, String)> {
     })
 }
 
-/// Says where in `doc` each server that does not load is. One whose name is
-/// what is wrong loses the name: it may be a URL with a login in it.
+/// Says where in `doc` each server that does not load is, and which setting
+/// of it is wrong. One whose name is what is wrong loses the name: it may be a
+/// URL with a login in it.
 fn place_invalid_servers(doc: &ConfigDocument, mcp: &mut McpConfig) {
-    for (index, server) in mcp.invalid_servers.iter_mut().enumerate() {
+    let mut misnamed = 0;
+    for server in &mut mcp.invalid_servers {
         let path = ["mcp", "servers", &server.identity];
-        server.error = doc.placed_name(&path, &server.error);
         if crate::tools::mcp::validate_identity(&server.identity).is_err() {
-            server.identity = format!("(misnamed {})", index + 1);
+            misnamed += 1;
+            server.error = doc.placed_name(&path, &server.error);
+            server.identity = format!("(misnamed {misnamed})");
+            continue;
         }
+        let table = doc
+            .get("mcp.servers")
+            .and_then(|servers| servers.get(&server.identity)?.clone().into_table().ok());
+        server.error = match table.as_ref().and_then(wrong_server_setting) {
+            Some(setting) => doc.placed(
+                &["mcp", "servers", &server.identity, setting],
+                format!("`{setting}`: {}", server.error),
+            ),
+            None => doc.placed_name(&path, &server.error),
+        };
     }
+}
+
+/// The setting of an MCP server that keeps `table` from loading: without it,
+/// the table fails for another reason or not at all. The parser cannot say,
+/// since it reads the whole table to learn its `transport` first. `None` when
+/// a setting is missing or unknown, which the reason names itself.
+fn wrong_server_setting(table: &Table) -> Option<&str> {
+    let problem = |table: Table| toml_text::from_table::<McpServerConfig>(table, None).err();
+    let whole = problem(table.clone())?;
+    if ["missing field ", "unknown field "]
+        .iter()
+        .any(|named| whole.to_string().starts_with(named))
+    {
+        return None;
+    }
+    table.iter().map(|(name, _)| name).find(|name| {
+        let mut without = table.clone();
+        without.remove(name);
+        problem(without).as_ref() != Some(&whole)
+    })
 }
 
 fn favorite_models(item: &Item) -> Result<Vec<String>, String> {

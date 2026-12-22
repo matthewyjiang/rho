@@ -11,9 +11,9 @@
 use std::{fmt, ops::Range};
 
 use serde::de::DeserializeOwned;
-use toml_edit::{Document, DocumentMut, Item, Key, Table};
+use toml_edit::{Document, DocumentMut, Item, Key, Table, Value};
 
-/// Said of a value whose own reason would quote it.
+/// Said of a value whose own reason only quotes it.
 const REFUSED: &str = "has a value rho does not take";
 
 /// A place in a file, both counted from 1.
@@ -40,6 +40,14 @@ impl Position {
     }
 }
 
+/// `reason`, saying it is about `position` when that is known.
+pub(crate) fn placed(position: Option<Position>, reason: impl fmt::Display) -> String {
+    match position {
+        Some(position) => position.mark(reason),
+        None => reason.to_string(),
+    }
+}
+
 /// Why TOML text does not read. Holds none of the text but the names of
 /// tables and settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,44 +58,44 @@ pub(crate) struct TomlProblem {
 
 impl fmt::Display for TomlProblem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.at {
-            Some(at) => formatter.write_str(&at.mark(&self.reason)),
-            None => formatter.write_str(&self.reason),
-        }
+        formatter.write_str(&placed(self.at, &self.reason))
     }
 }
 
 impl std::error::Error for TomlProblem {}
 
 impl TomlProblem {
-    /// The problem a parser reported as `message` about `span` of `text`.
-    fn new(message: &str, text: &str, span: Option<Range<usize>>) -> Self {
-        let about = span.clone().and_then(|span| text.get(span));
+    /// The problem a parser reported as `message`, which concerns `at`.
+    fn new(message: &str, at: Option<Position>) -> Self {
         Self {
-            reason: reason(message, about),
-            at: span.map(|span| Position::at(text, span.start)),
+            reason: reason(message),
+            at,
         }
     }
 
     /// This problem, of the entry at `names` as the parser's `printed` error
-    /// lists them after its `message`.
+    /// lists them after its `message`. Only plain names are said: another may
+    /// be what is wrong too, such as a URL with a login in it.
     fn named(mut self, printed: &str, message: &str) -> Self {
         let names = printed.strip_prefix(message).unwrap_or_default().trim();
-        if !names.is_empty() {
+        let plain = names
+            .trim_start_matches("in ")
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '`' | '.' | '-' | '_'));
+        if !names.is_empty() && plain {
             self.reason = format!("{}, {names}", self.reason);
         }
         self
     }
 }
 
-/// A parser's `message` without the value it quotes. `about` is the text it
-/// is about, when that is known.
+/// A parser's `message` without the value it quotes.
 ///
 /// Serde words a wrong value as `invalid type: string "x", expected a map`,
 /// so only what it expected is kept. A name it does not know stays: that is
 /// how a person finds a typo. Any other message is TOML's own, which quotes
-/// nothing, or a loader's, which must not; one that does is dropped.
-fn reason(message: &str, about: Option<&str>) -> String {
+/// nothing, or a loader's, which must not either.
+fn reason(message: &str) -> String {
     const QUOTING: [&str; 4] = [
         "unknown variant ",
         "invalid type: ",
@@ -105,12 +113,6 @@ fn reason(message: &str, about: Option<&str>) -> String {
             None => format!("{context}{REFUSED}"),
         };
     }
-    let quotes = about
-        .map(|text| text.trim_matches(['"', '\'']))
-        .is_some_and(|value| !value.is_empty() && message.contains(value));
-    if quotes {
-        return REFUSED.to_owned();
-    }
     message.trim_end().to_owned()
 }
 
@@ -122,22 +124,15 @@ pub(crate) fn document(text: &str) -> Result<DocumentMut, TomlProblem> {
 
 /// `text` read as a `T`.
 pub(crate) fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, TomlProblem> {
-    toml::from_str(text).map_err(|error| TomlProblem::new(error.message(), text, error.span()))
+    toml::from_str(text)
+        .map_err(|error| TomlProblem::new(error.message(), start(text, error.span())))
 }
 
 /// `value`, part of a file read earlier, as a `T`. The problem has no place:
 /// the value no longer knows it.
 pub(crate) fn from_value<T: DeserializeOwned>(value: toml::Value) -> Result<T, TomlProblem> {
-    value.clone().try_into().map_err(|error: toml::de::Error| {
-        let problem = match toml::to_string(&value) {
-            Ok(text) => reread::<T>(&text),
-            // Not a table, so not a file of its own.
-            Err(_) => TomlProblem {
-                reason: reason(error.message(), value.as_str()),
-                at: None,
-            },
-        };
-        problem.named(&error.to_string(), error.message())
+    value.try_into().map_err(|error: toml::de::Error| {
+        TomlProblem::new(error.message(), None).named(&error.to_string(), error.message())
     })
 }
 
@@ -147,24 +142,14 @@ pub(crate) fn from_table<T: DeserializeOwned>(
     table: Table,
     text: Option<&str>,
 ) -> Result<T, TomlProblem> {
-    let document = DocumentMut::from(table);
-    toml_edit::de::from_document(document.clone()).map_err(|error: toml_edit::de::Error| {
-        let problem = match text {
-            Some(text) => TomlProblem::new(error.message(), text, error.span()),
-            None => reread::<T>(&document.to_string()),
-        };
-        problem.named(&error.to_string(), error.message())
+    toml_edit::de::from_document(DocumentMut::from(table)).map_err(|error: toml_edit::de::Error| {
+        let at = text.and_then(|text| start(text, error.span()));
+        TomlProblem::new(error.message(), at).named(&error.to_string(), error.message())
     })
 }
 
-/// Why `text`, written from values that do not read as a `T`, does not. Read
-/// as text, a problem knows what it is about, so [`reason`] can tell whether
-/// it quotes that. Its place would be one in no file a person has.
-fn reread<T: DeserializeOwned>(text: &str) -> TomlProblem {
-    TomlProblem {
-        reason: from_str::<T>(text).map_or_else(|problem| problem.reason, |_| REFUSED.to_owned()),
-        at: None,
-    }
+fn start(text: &str, span: Option<Range<usize>>) -> Option<Position> {
+    span.map(|span| Position::at(text, span.start))
 }
 
 /// `text` as a document that knows where each item sits, or `None` when it
@@ -192,24 +177,30 @@ pub(crate) fn name_position(text: &str, path: &[&str]) -> Option<Position> {
 /// The entry at `path`, or the nearest one above it that is there, as when a
 /// required setting is missing from its table.
 fn entry<'a>(root: &'a Table, path: &[&str]) -> Option<(&'a Key, &'a Item)> {
-    let (first, rest) = path.split_first()?;
-    let mut found = root.get_key_value(first)?;
-    for name in rest {
-        let below = match found.1 {
-            Item::Table(table) => table.get_key_value(name),
-            Item::Value(value) => value
-                .as_inline_table()
-                .and_then(|table| table.get_key_value(name)),
-            Item::None | Item::ArrayOfTables(_) => None,
-        };
-        let Some(below) = below else { break };
-        found = below;
+    let (mut found, mut rest) = step(|name| root.get_key_value(name), path)?;
+    while let Some((below, left)) = match found.1 {
+        Item::Table(table) => step(|name| table.get_key_value(name), rest),
+        Item::Value(Value::InlineTable(table)) => step(|name| table.get_key_value(name), rest),
+        Item::Value(_) | Item::None | Item::ArrayOfTables(_) => None,
+    } {
+        (found, rest) = (below, left);
     }
     Some(found)
 }
 
+/// What `get` finds for the longest start of `path`, and the rest of it: a
+/// name a person made up, such as the alias `gpt-5.5`, may hold a dot.
+fn step<'a, 'p>(
+    get: impl Fn(&str) -> Option<(&'a Key, &'a Item)>,
+    path: &'p [&'p str],
+) -> Option<((&'a Key, &'a Item), &'p [&'p str])> {
+    (1..=path.len())
+        .rev()
+        .find_map(|end| Some((get(&path[..end].join("."))?, &path[end..])))
+}
+
 fn syntax(error: &toml_edit::TomlError, text: &str) -> TomlProblem {
-    TomlProblem::new(error.message(), text, error.span())
+    TomlProblem::new(error.message(), start(text, error.span()))
 }
 
 #[cfg(test)]

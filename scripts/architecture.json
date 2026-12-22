@@ -120,6 +120,7 @@
         ["toml", "::", "de"],
         ["toml_edit", "::", "de"],
         ["toml_edit", "::", "TomlError"],
+        ["toml_edit", "::", "Document"],
         ["parse", "::", "<", "DocumentMut"],
         ["parse", "::", "<", "toml_edit"],
         ["parse", "::", "<", "toml"]

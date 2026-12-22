@@ -7,7 +7,7 @@ use super::*;
 fn sources(user: &str, project: Option<&str>) -> OpenApiSources {
     OpenApiSources {
         user: toml::from_str(user).unwrap(),
-        user_dir: PathBuf::from("/home/me/.rho"),
+        user_file: PathBuf::from("/home/me/.rho/config.toml"),
         project: project.map(|text| ProjectSources {
             trust: ProjectTrust::Trusted,
             path: PathBuf::from("/repo/.rho/openapi.toml"),
@@ -262,5 +262,33 @@ timeout_secs = 30
         OpenApiConfig {
             sources: BTreeMap::from([("github".into(), expected)]),
         }
+    );
+}
+
+// Covers: a misnamed source is skipped alone, and the error gives its place
+// instead of a name that may be a URL with a login in it.
+// Owner: OpenAPI config validation
+#[test]
+fn a_misnamed_source_is_reported_by_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    let text =
+        "[openapi.ok]\nspec = \"api.json\"\n[openapi.\"https://me:sk-MADEUP@x\"]\nspec = \"a\"\n";
+    std::fs::write(&file, text).unwrap();
+    let sources = OpenApiSources {
+        user: parse_project_file(text).unwrap(),
+        user_file: file,
+        project: None,
+    };
+    assert_eq!(
+        outcome(&sources.plan(&env)),
+        (
+            vec!["ok"],
+            vec![SourceFailure {
+                name: None,
+                error: "one is misnamed and skipped: the name in `[openapi.<name>]` must be ASCII letters and digits, optionally joined by single underscores (line 3, column 10)".into(),
+            }],
+            Vec::new()
+        )
     );
 }

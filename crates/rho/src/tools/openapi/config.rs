@@ -23,6 +23,7 @@ use url::Url;
 
 use super::filter::OperationFilter;
 use crate::{
+    toml_text,
     tools::tool_name::sanitize_segment,
     workspace::{ProjectTrust, TRUST_PROJECT_OPENAPI_ENV},
 };
@@ -121,8 +122,9 @@ pub(crate) enum ConfigOrigin {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OpenApiSources {
     pub(crate) user: OpenApiConfig,
-    /// Directory relative user `spec` paths resolve against.
-    pub(crate) user_dir: PathBuf,
+    /// The user config file, whose directory relative user `spec` paths
+    /// resolve against.
+    pub(crate) user_file: PathBuf,
     /// The project file, when one exists.
     pub(crate) project: Option<ProjectSources>,
 }
@@ -166,9 +168,7 @@ impl OpenApiSources {
         };
         Self {
             user: user.clone(),
-            user_dir: config_path
-                .parent()
-                .map_or_else(PathBuf::new, Path::to_path_buf),
+            user_file: config_path.to_path_buf(),
             project,
         }
     }
@@ -195,10 +195,12 @@ impl OpenApiSources {
     /// Returns the sources to load and a failure for each one that cannot.
     pub(crate) fn plan(&self, env: &dyn Fn(&str) -> Option<String>) -> SourcePlans {
         let mut plans = SourcePlans::default();
+        let user_dir = self.user_file.parent().unwrap_or(Path::new(""));
         for (name, source) in &self.user.sources {
             plans.push(
                 name,
-                plan_source(name, source, &self.user_dir, ConfigOrigin::User, env),
+                plan_source(name, source, user_dir, ConfigOrigin::User, env),
+                &self.user_file,
             );
         }
         let Some(project) = &self.project else {
@@ -237,6 +239,7 @@ impl OpenApiSources {
                 name,
                 plan_source(name, source, &project.root, origin, env)
                     .map_err(|error| format!("{}: {error}", project.path.display())),
+                &project.path,
             );
         }
         plans
@@ -250,7 +253,7 @@ fn parse_project_file(text: &str) -> Result<OpenApiConfig, String> {
         #[serde(default)]
         openapi: OpenApiConfig,
     }
-    crate::toml_text::from_str::<ProjectFile>(text)
+    toml_text::from_str::<ProjectFile>(text)
         .map(|file| file.openapi)
         .map_err(|problem| problem.to_string())
 }
@@ -269,15 +272,24 @@ impl SourcePlans {
         self.sources.is_empty() && self.failures.is_empty() && self.warnings.is_empty()
     }
 
-    fn push(&mut self, name: &str, plan: Result<SourcePlan, String>) {
+    /// Adds the plan of source `name`, which `file` declares.
+    fn push(&mut self, name: &str, plan: Result<SourcePlan, String>, file: &Path) {
         match plan {
             Ok(plan) => self.sources.push(plan),
-            Err(error) => self.failures.push(SourceFailure {
-                // One that is misnamed may be named anything, so its error
-                // says so without the name.
-                name: is_source_name(name).then(|| name.to_owned()),
+            Err(error) if is_source_name(name) => self.failures.push(SourceFailure {
+                name: Some(name.to_owned()),
                 error,
             }),
+            // The name is what is wrong and may be anything, so the error
+            // says where it is instead.
+            Err(error) => {
+                let text = std::fs::read_to_string(file).unwrap_or_default();
+                let at = toml_text::name_position(&text, &["openapi", name]);
+                self.failures.push(SourceFailure {
+                    name: None,
+                    error: toml_text::placed(at, error),
+                });
+            }
         }
     }
 }
@@ -331,7 +343,7 @@ fn plan_source(
 ) -> Result<SourcePlan, String> {
     if !is_source_name(name) {
         return Err(
-            "the name of a source, as in `[openapi.<name>]`, must be ASCII letters and digits, optionally joined by single underscores"
+            "one is misnamed and skipped: the name in `[openapi.<name>]` must be ASCII letters and digits, optionally joined by single underscores"
                 .to_owned(),
         );
     }

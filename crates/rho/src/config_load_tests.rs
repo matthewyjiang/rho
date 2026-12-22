@@ -201,6 +201,11 @@ fn problems_name_a_line_and_never_quote_the_file() {
         "[prompt_templates]\n\"{}\" = \"text\"\n",
         "[prompt_templates]\nreview = [\"{}\"]\n",
         "[mcp.servers.gh]\n\"{} = 1\n",
+        // A wrong name, and something wrong under it.
+        "[openapi]\n\"{}\" = { base_url = \"x\" }\n",
+        "[providers.custom]\n\"{}\" = { url = \"x\" }\n",
+        "[prompt_templates]\n\"{}\" = [\"a\"]\n",
+        "[model.aliases]\n\"{}\" = 1\n",
     ];
     for text in line_two {
         let text = text.replace("{}", TOKEN);
@@ -209,23 +214,33 @@ fn problems_name_a_line_and_never_quote_the_file() {
         assert!(error.contains("(line 2, column "), "{text}{error}");
     }
 
-    for server in [
-        "[mcp.servers.gh]\ntransport = \"{}\"\n",
-        "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = \"x\"\nenv = \"{}\"\n",
-        "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = \"x\"\nenv_from_secret = [\"{}\"]\n",
-        "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = \"x\"\nenv = { \"{}=\" = \"y\" }\n",
-        "[mcp.servers.gh]\ntransport = \"streamable_http\"\nurl = \"{}\"\n",
-        "[mcp.servers.\"{}\"]\ntransport = \"stdio\"\ncommand = \"x\"\n",
+    let stdio = "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = \"x\"\n";
+    for (server, expected) in [
+        ("[mcp.servers.gh]\ntransport = \"{}\"\n".to_owned(), "`transport`: expected `stdio` or `streamable_http` (line 2, column 13)"),
+        (format!("{stdio}env = \"{{}}\"\n"), "`env`: expected a map (line 4, column 7)"),
+        (format!("{stdio}enabled = \"{{}}\"\n"), "`enabled`: expected a boolean (line 4, column 11)"),
+        (
+            format!("{stdio}env_from_secret = [\"{{}}\"]\n"),
+            "`env_from_secret`: an MCP secret name must contain only ASCII letters, digits, '-' or '_' (line 4, column 19)",
+        ),
+        (
+            format!("{stdio}env = {{ \"{{}}=\" = \"y\" }}\n"),
+            "`env`: stdio env variable name must not contain '=' (line 4, column 7)",
+        ),
+        (
+            "[mcp.servers.\"{}\"]\ntransport = \"stdio\"\ncommand = \"x\"\n".to_owned(),
+            "server identity must contain only ASCII letters, digits, '-' or '_' (line 1, column 14)",
+        ),
     ] {
         let text = server.replace("{}", TOKEN);
         let (config, _) = parse_settings(&text).unwrap();
         let invalid = &config.mcp.invalid_servers;
-        assert_eq!(invalid.len(), 1, "{text}");
-        assert!(
-            !format!("{invalid:?}").contains("MADEUP"),
-            "{text}{invalid:?}"
-        );
-        assert!(invalid[0].error.contains("(line 1, column "), "{invalid:?}");
+        let errors = invalid
+            .iter()
+            .map(|server| server.error.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(errors, [expected], "{text}");
+        assert!(!invalid[0].identity.contains("MADEUP"), "{invalid:?}");
     }
 
     let (_, warnings) = parse_settings(&format!(
@@ -245,6 +260,14 @@ fn compaction_target_at_or_above_threshold_is_rejected() {
     assert_eq!(
         load_error("[compaction]\ncompact_threshold_percent = 60\ncompact_target_percent = 60\n"),
         "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent (line 3, column 26)"
+    );
+    // One the file leaves out has a default, which the error says.
+    assert_eq!(
+        load_error("[compaction]\ncompact_threshold_percent = 2\n"),
+        format!(
+            "`compaction.compact_target_percent`: must be below compaction.compact_threshold_percent; compaction.compact_target_percent is unset, so {} (line 1, column 2)",
+            Config::default().compact_target_percent
+        )
     );
 
     let dir = tempfile::tempdir().unwrap();
@@ -363,6 +386,10 @@ fn browser_rejects_a_zero_idle_limit_and_a_relative_executable() {
         ),
         (
             r#"unload_idle_after = "soon""#,
+            "must be a duration such as \"5m\", in `unload_idle_after` (line 2, column 21)",
+        ),
+        (
+            r#"unload_idle_after = "5""#,
             "must be a duration such as \"5m\", in `unload_idle_after` (line 2, column 21)",
         ),
         (

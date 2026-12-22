@@ -10,7 +10,7 @@ use anyhow::Context;
 use serde::{de::DeserializeOwned, Serialize};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
-use crate::toml_text::{self, Position, TomlProblem};
+use crate::toml_text::{self, TomlProblem};
 
 /// A parsed TOML file that keeps everything the user wrote.
 #[derive(Clone, Debug, Default)]
@@ -53,7 +53,7 @@ impl ConfigDocument {
     /// `reason`, a problem with what the file sets at `path`, with where
     /// that is. `reason` must not quote the file.
     pub(crate) fn placed(&self, path: &[&str], reason: impl fmt::Display) -> String {
-        mark(
+        toml_text::placed(
             self.unedited_source()
                 .and_then(|source| toml_text::position(source, path)),
             reason,
@@ -62,7 +62,7 @@ impl ConfigDocument {
 
     /// [`Self::placed`], for a problem with the name at the end of `path`.
     pub(crate) fn placed_name(&self, path: &[&str], reason: impl fmt::Display) -> String {
-        mark(
+        toml_text::placed(
             self.unedited_source()
                 .and_then(|source| toml_text::name_position(source, path)),
             reason,
@@ -73,18 +73,20 @@ impl ConfigDocument {
     /// document, as [`decode_table`] does. The error also says where in the
     /// file the problem is.
     pub(crate) fn decode<T: DeserializeOwned>(&self, key: &str, item: &Item) -> Result<T, String> {
-        decode_table(item).or_else(|error| {
-            let placed = self.unedited_source().and_then(|source| {
-                let document = toml_text::spanned(source)?;
-                let mut item = document.as_item();
-                for segment in key.split('.') {
-                    item = item.as_table_like()?.get(segment)?;
-                }
-                let table = item.clone().into_table().ok()?;
-                Some(toml_text::from_table(table, Some(source)).map_err(|error| error.to_string()))
-            });
-            placed.unwrap_or(Err(error))
-        })
+        let placed = self.unedited_source().and_then(|source| {
+            let document = toml_text::spanned(source)?;
+            let mut item = document.as_item();
+            for segment in key.split('.') {
+                item = item.as_table_like()?.get(segment)?;
+            }
+            Some((item.clone().into_table().ok()?, source))
+        });
+        match placed {
+            Some((table, source)) => {
+                toml_text::from_table(table, Some(source)).map_err(|problem| problem.to_string())
+            }
+            None => decode_table(item),
+        }
     }
 
     /// The file text this document writes.
@@ -222,13 +224,6 @@ pub(crate) fn decode_table<T: DeserializeOwned>(item: &Item) -> Result<T, String
         .into_table()
         .map_err(|_| "must be a table".to_owned())?;
     toml_text::from_table(table, None).map_err(|error| error.to_string())
-}
-
-fn mark(position: Option<Position>, reason: impl fmt::Display) -> String {
-    match position {
-        Some(position) => position.mark(reason),
-        None => reason.to_string(),
-    }
 }
 
 /// Encodes a serde value as a standard table, the way a person would write

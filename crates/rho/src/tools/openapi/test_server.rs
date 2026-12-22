@@ -173,7 +173,7 @@ pub(super) async fn load_test_source(
         crate::toml_text::from_str(&format!("[test]\nspec = \"spec.json\"\n{source}")).unwrap();
     let sources = super::config::OpenApiSources {
         user,
-        user_dir: dir.path().to_path_buf(),
+        user_file: dir.path().join("config.toml"),
         project: None,
     };
     let env: BTreeMap<String, String> = env

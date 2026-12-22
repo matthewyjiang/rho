@@ -620,11 +620,10 @@ pub(crate) fn parse_state_file(text: &str) -> Result<PluginStateFile, String> {
     for name in file.plugins.keys() {
         // Without the name, which is what is wrong and may be anything.
         super::manifest::validate_plugin_name(name).map_err(|error| {
-            let reason = format!("invalid plugin key: {error}");
-            match toml_text::name_position(text, &["plugins", name]) {
-                Some(position) => position.mark(reason),
-                None => reason,
-            }
+            toml_text::placed(
+                toml_text::name_position(text, &["plugins", name]),
+                format!("invalid plugin key: {error}"),
+            )
         })?;
     }
     Ok(file)
