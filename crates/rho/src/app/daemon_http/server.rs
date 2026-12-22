@@ -61,7 +61,8 @@ pub(super) fn ws_url(listen: SocketAddr) -> anyhow::Result<BridgeUrl> {
 
 /// The longest the server waits, on a stop signal or an in-place upgrade,
 /// for each WebSocket to receive the daemon's answers to requests it already
-/// sent and its closing frame.
+/// sent and its closing frame, and for each other request under way to be
+/// answered.
 //
 // A tripwire for a stalled client or daemon: daemon requests answer once
 // started (a prompt or a login answers, then streams), and a closing daemon
@@ -320,8 +321,9 @@ pub(super) struct ServerState<C, T> {
     tokens: T,
     /// Answers `POST /pair`, `POST /link` and `POST /link/finish`.
     redeemer: Redeemer,
-    /// Counts each open WebSocket and each redeem as a call under way, and
-    /// tells each WebSocket to close once the server stops or upgrades.
+    /// Counts each connection, each open WebSocket and each redeem's store
+    /// work as under way, and tells each connection and WebSocket to close
+    /// once the server stops or upgrades.
     pub(super) drain: Drain,
 }
 
@@ -476,19 +478,27 @@ pub(crate) async fn serve_http(
 }
 
 /// Closes every open WebSocket once the daemon has answered what it sent,
-/// and lets each pairing code's redeem under way finish, waiting at most
-/// [`DRAIN_TIMEOUT`].
+/// and every other connection once it answered the request it serves, such
+/// as a pairing code's redeem, waiting at most [`DRAIN_TIMEOUT`].
 async fn stop(drain: &Drain) {
     let left = drain.settle(DRAIN_TIMEOUT).await;
     if left > 0 {
         eprintln!(
-            "rho daemon serve: {left} WebSockets or redeems still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
+            "rho daemon serve: {left} connections, WebSockets or redeems still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
         );
     }
 }
 
 /// Serves each connection `listener` accepts until `until` resolves, and
-/// returns its output. Connections close once `state.drain` begins.
+/// returns its output. Once `state.drain` begins, a connection closes after
+/// the request it serves, and an idle one at once. One that sent only part
+/// of a request holds the drain until it sends the rest or the drain's limit
+/// runs out.
+///
+/// The drain counts each connection from here until it closes or becomes a
+/// WebSocket, which is counted itself. Counting a redeem only until its
+/// store work ends would let the server exit with the code spent and the
+/// token it bought not yet written to the client.
 pub(super) async fn accept_until<C, T, U>(
     mut listener: &TcpListener,
     state: &Arc<ServerState<C, T>>,
@@ -513,7 +523,9 @@ where
         }
         let state = Arc::clone(state);
         let began = state.drain.began();
+        let call = state.drain.calls().enter();
         tokio::spawn(async move {
+            let _call = call;
             let handler = hyper::service::service_fn(move |request| {
                 let state = Arc::clone(&state);
                 async move { Ok::<_, Infallible>(handle(state, request, peer).await) }
@@ -686,8 +698,8 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
 
     let accept = derive_accept_key(ws_key.as_bytes());
     let upgrade = hyper::upgrade::on(request);
-    // Counted from the response on, so a drain that begins meanwhile waits
-    // for this WebSocket too.
+    // Counted before the response, which ends the connection's own count, so
+    // a drain that begins meanwhile waits for this WebSocket too.
     let call = state.drain.calls().enter();
     let draining = state.drain.began();
     tokio::spawn(async move {

@@ -105,7 +105,8 @@ pub(super) struct Redeemer {
     /// At most [`MAX_REDEEMS`] permits, one held by each redeem.
     under_way: Arc<Semaphore>,
     /// The server's calls under way, which a stop or an upgrade waits for:
-    /// each redeem counts in them until its store work is done.
+    /// each redeem counts in them until its store work is done, beside its
+    /// connection, which counts until the answer is written.
     calls: InFlight,
     refusals: RefusalLog,
     /// Redeems the store failed, each logged as a refusal would be.
