@@ -11,7 +11,7 @@ impl SettingsService for DaemonHost {
         owner: rho_protocol::ConnectionId,
         params: MonitorGetParams,
     ) -> Result<MonitorGetResponse, RpcError> {
-        Box::pin(self.monitor.get(owner, params)).await
+        self.monitor.get(owner, params).await
     }
 
     async fn validate_monitor(
@@ -19,7 +19,7 @@ impl SettingsService for DaemonHost {
         owner: rho_protocol::ConnectionId,
         params: MonitorValidateParams,
     ) -> Result<MonitorValidateResponse, RpcError> {
-        Box::pin(self.monitor.validate(owner, params)).await
+        self.monitor.validate(owner, params).await
     }
 
     async fn enable_monitor(
@@ -27,7 +27,7 @@ impl SettingsService for DaemonHost {
         owner: rho_protocol::ConnectionId,
         params: MonitorEnableParams,
     ) -> Result<MonitorEnableResponse, RpcError> {
-        Box::pin(self.monitor.enable(owner, params)).await
+        self.monitor.enable(owner, params).await
     }
 
     async fn get_cliproxyapi(
@@ -41,12 +41,7 @@ impl SettingsService for DaemonHost {
         &self,
         params: CliProxyApiSetParams,
     ) -> Result<CliProxyApiSetResponse, RpcError> {
-        Box::pin(cliproxyapi::set(
-            params,
-            self.store_environment,
-            &self.sessions,
-        ))
-        .await
+        cliproxyapi::set(params, self.store_environment, &self.sessions).await
     }
 
     async fn answer_config_schema(&self) -> Result<ConfigSchemaAnswer, RpcError> {
@@ -124,16 +119,14 @@ impl SettingsService for DaemonHost {
         params: LimitsReadParams,
         models: Option<ClientEnvironment>,
     ) -> Result<LimitsReadResponse, RpcError> {
-        // Keep the collectors out of the shared dispatcher future: even
-        // unrelated session opens carry its largest branch on their stack.
-        Box::pin(limits::read(&self.limits, params, models)).await
+        limits::read(&self.limits, params, models).await
     }
 
     async fn read_device_limits(
         &self,
         refresh: Option<rho_protocol::LimitsSectionId>,
     ) -> Result<LimitsReadResponse, RpcError> {
-        Box::pin(self.limits.read_device(refresh)).await
+        self.limits.read_device(refresh).await
     }
 
     async fn list_models(&self, params: ModelListParams) -> Result<ModelWatch, RpcError> {
@@ -295,14 +288,14 @@ impl SettingsService for DaemonHost {
     }
 
     async fn sync_export(&self, params: SyncExportParams) -> Result<SyncExportResponse, RpcError> {
-        Box::pin(self.sync.export(params, self.sessions.settings())).await
+        self.sync.export(params, self.sessions.settings()).await
     }
 
     async fn sync_compare(
         &self,
         params: SyncCompareParams,
     ) -> Result<SyncCompareResponse, RpcError> {
-        Box::pin(self.sync.compare(params, self.sessions.settings())).await
+        self.sync.compare(params, self.sessions.settings()).await
     }
 
     async fn sync_import_keys(
@@ -317,7 +310,7 @@ impl SettingsService for DaemonHost {
     }
 
     async fn sync_revert(&self, params: SyncRevertParams) -> Result<SyncRevertResponse, RpcError> {
-        let reverted = Box::pin(self.sync.revert(params, self.sessions.settings())).await?;
+        let reverted = self.sync.revert(params, self.sessions.settings()).await?;
         if reverted.key_restored {
             auth::credentials_changed(&self.sessions).await;
         }
@@ -342,7 +335,7 @@ impl SettingsService for DaemonHost {
         &self,
         params: McpConfigSetParams,
     ) -> Result<McpConfigSetResponse, RpcError> {
-        Box::pin(self.sync.set_mcp(params, self.sessions.settings())).await
+        self.sync.set_mcp(params, self.sessions.settings()).await
     }
 
     async fn mcp_secret_set(
@@ -350,7 +343,7 @@ impl SettingsService for DaemonHost {
         params: McpSecretSetParams,
     ) -> Result<McpSecretSetResponse, RpcError> {
         let _held = self.sync.hold_stored_secrets().await;
-        Box::pin(mcp_secrets::set(params, self.sessions.settings())).await
+        mcp_secrets::set(params, self.sessions.settings()).await
     }
 
     async fn mcp_probe(&self, params: McpProbeParams) -> Result<McpProbeResponse, RpcError> {

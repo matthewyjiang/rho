@@ -8,7 +8,8 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{
     server::Service,
-    server_codec::{decode_params, encode_result},
+    server_calls::{answer, Answer},
+    server_codec::decode_params,
     ErrorCode, RpcError,
 };
 
@@ -59,24 +60,24 @@ impl GlobalFilesCall {
         }
     }
 
-    /// Runs the call, returning its answer.
-    pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
+    /// The [`Answer`] to the call.
+    pub(crate) fn run<Svc: Service>(self, service: &Svc) -> Answer<'_> {
         match self {
             Self::ReadInstructions(params) => {
-                encode_result::<InstructionsFileGet>(&service.read_instructions_file(params).await?)
+                answer::<InstructionsFileGet, _>(|| service.read_instructions_file(params))
             }
-            Self::WriteInstructions(params) => encode_result::<InstructionsFileSet>(
-                &service.write_instructions_file(params).await?,
-            ),
+            Self::WriteInstructions(params) => {
+                answer::<InstructionsFileSet, _>(|| service.write_instructions_file(params))
+            }
             Self::ListTemplates(params) => {
-                encode_result::<PromptTemplatesList>(&service.list_prompt_templates(params).await?)
+                answer::<PromptTemplatesList, _>(|| service.list_prompt_templates(params))
             }
-            Self::WriteTemplate(params) => encode_result::<PromptTemplatesFileSet>(
-                &service.write_prompt_template_file(params).await?,
-            ),
-            Self::DeleteTemplate(params) => encode_result::<PromptTemplatesFileDelete>(
-                &service.delete_prompt_template_file(params).await?,
-            ),
+            Self::WriteTemplate(params) => {
+                answer::<PromptTemplatesFileSet, _>(|| service.write_prompt_template_file(params))
+            }
+            Self::DeleteTemplate(params) => answer::<PromptTemplatesFileDelete, _>(|| {
+                service.delete_prompt_template_file(params)
+            }),
         }
     }
 }
