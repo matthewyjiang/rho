@@ -17,13 +17,17 @@ stdio.
   process per turn. It advertises `sessionCapabilities.resume`. A process that
   opens with `session/new` replies `rho-antigravity-session-first`; one that
   resumes `scripted-session` replies `rho-antigravity-session-resumed`.
+- `session_load.json`: `session.json` for an agent that advertises
+  `loadSession` instead of `sessionCapabilities.resume`: it answers
+  `session/load` after replaying a prompt, a tool call, the first reply and an
+  old mode, then replies as a resumed process does.
 - `session_no_images.json`: `session.json` with `image_prompts: false`, so
   its `initialize` advertises no images, as an adapter that takes none.
 - `session_hang.json`: the same session, whose every turn waits for
   `session/cancel`.
 - `session_unresumable.json`: `session.json` without `resumed_turns`, so it
-  advertises no `sessionCapabilities.resume` and a later turn cannot resume
-  the session.
+  advertises neither `sessionCapabilities.resume` nor `loadSession`, and a
+  later turn cannot reopen the session.
 - `session_tools.json`: a daemon session that serves agy rho's tools over the
   stdio bridge. As agy 1.5.21 (ACP server 1.5.21) does, the agent starts the
   stdio server `session/new` declares (`rho __session-tools`), discovers and

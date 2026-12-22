@@ -3,17 +3,18 @@
 use super::{
     person::Attendance,
     policy::{AcpAgentPolicy, AcpProtocol, SessionConfigChoice},
+    reopen::Reopen,
 };
 use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AuthenticateRequest, ClientCapabilities, ElicitationCapabilities,
-        ElicitationFormCapabilities, Implementation, InitializeRequest, NewSessionRequest,
-        NewSessionResponse, ResumeSessionResponse, SessionConfigKind, SessionConfigOption,
-        SessionConfigOptionCategory, SessionConfigSelectOptions, SessionConfigValueId,
-        SessionModeId, SessionModeState, SessionUpdate, SetSessionConfigOptionRequest,
-        SetSessionModeRequest,
+        ElicitationFormCapabilities, Implementation, InitializeRequest, LoadSessionResponse,
+        NewSessionRequest, NewSessionResponse, ResumeSessionResponse, SessionConfigKind,
+        SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOptions,
+        SessionConfigValueId, SessionModeId, SessionModeState, SessionUpdate,
+        SetSessionConfigOptionRequest, SetSessionModeRequest,
     },
     v1::{ActiveSession, ConnectionTo, SessionSetup},
     Agent, Error,
@@ -91,9 +92,9 @@ pub(super) fn initialize_request(attendance: Attendance) -> InitializeRequest {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct AgentFeatures {
     pub(super) steering: bool,
-    /// The agent resumes a session it set up earlier, in another process
-    /// too (`sessionCapabilities.resume`).
-    pub(super) resume: bool,
+    /// How the agent reopens a session it set up earlier, in another
+    /// process too; `None` when it cannot.
+    pub(super) reopen: Option<Reopen>,
     /// The agent takes an MCP server carried over this connection
     /// (`mcpCapabilities.acp`).
     pub(super) mcp_over_acp: bool,
@@ -102,28 +103,36 @@ pub(super) struct AgentFeatures {
     pub(super) image: bool,
 }
 
-/// What a session set up with, new or resumed: the modes and config
+/// What a session set up with, new or reopened: the modes and config
 /// options the policy's requirements are checked against.
-#[derive(Clone, Copy)]
-pub(super) struct SetUp<'a> {
-    modes: Option<&'a SessionModeState>,
-    config_options: Option<&'a Vec<SessionConfigOption>>,
+pub(super) struct SetUp {
+    modes: Option<SessionModeState>,
+    config_options: Option<Vec<SessionConfigOption>>,
 }
 
-impl<'a> From<&'a NewSessionResponse> for SetUp<'a> {
-    fn from(response: &'a NewSessionResponse) -> Self {
+impl From<NewSessionResponse> for SetUp {
+    fn from(response: NewSessionResponse) -> Self {
         Self {
-            modes: response.modes.as_ref(),
-            config_options: response.config_options.as_ref(),
+            modes: response.modes,
+            config_options: response.config_options,
         }
     }
 }
 
-impl<'a> From<&'a ResumeSessionResponse> for SetUp<'a> {
-    fn from(response: &'a ResumeSessionResponse) -> Self {
+impl From<ResumeSessionResponse> for SetUp {
+    fn from(response: ResumeSessionResponse) -> Self {
         Self {
-            modes: response.modes.as_ref(),
-            config_options: response.config_options.as_ref(),
+            modes: response.modes,
+            config_options: response.config_options,
+        }
+    }
+}
+
+impl From<LoadSessionResponse> for SetUp {
+    fn from(response: LoadSessionResponse) -> Self {
+        Self {
+            modes: response.modes,
+            config_options: response.config_options,
         }
     }
 }
@@ -196,11 +205,7 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
     }
     Ok(AgentFeatures {
         steering: super::steering::supported(response.meta.as_ref()),
-        resume: response
-            .agent_capabilities
-            .session_capabilities
-            .resume
-            .is_some(),
+        reopen: Reopen::offered(&response.agent_capabilities),
         mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,
         image,
     })
@@ -225,12 +230,12 @@ pub(super) fn check_mode_update(
 
 pub(super) async fn require_mode<P: AcpAgentPolicy>(
     session: &ActiveSession<'_, Agent>,
-    created: SetUp<'_>,
+    created: &SetUp,
     policy: &Mutex<P>,
 ) -> Result<(), Error> {
     let mode = policy.lock().expect("ACP policy").session_mode();
     if let Some(mode) = mode {
-        if !created.modes.is_some_and(|modes| {
+        if !created.modes.as_ref().is_some_and(|modes| {
             modes
                 .available_modes
                 .iter()
@@ -263,12 +268,12 @@ pub(super) async fn require_mode<P: AcpAgentPolicy>(
 /// choices are checked against the latest one.
 pub(super) async fn require_config<P: AcpAgentPolicy>(
     session: &ActiveSession<'_, Agent>,
-    created: SetUp<'_>,
+    created: &SetUp,
     policy: &Mutex<P>,
     options: &RuntimeOptions,
 ) -> Result<(), Error> {
     let own = policy.lock().expect("ACP policy").session_config();
-    let mut offered = created.config_options.cloned().unwrap_or_default();
+    let mut offered = created.config_options.clone().unwrap_or_default();
     let chosen = runtime_choices(&own, &offered, options)?;
     for choice in chosen.into_iter().chain(own) {
         if !needs_setting(&offered, &choice)? {

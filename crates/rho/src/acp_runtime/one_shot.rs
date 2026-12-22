@@ -136,13 +136,14 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
                 () = cancellation.cancelled() => return Ok(None),
                 setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy) => setup?,
             };
+            let set_up = response.into();
             tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
                 result = async {
-                    handshake::require_mode(&session, (&response).into(), &policy).await?;
+                    handshake::require_mode(&session, &set_up, &policy).await?;
                     // A one-shot run sets only its policy's choices.
-                    handshake::require_config(&session, (&response).into(), &policy, &RuntimeOptions::default()).await
+                    handshake::require_config(&session, &set_up, &policy, &RuntimeOptions::default()).await
                 } => result?,
             }
                     session.send_prompt(prompt)?;

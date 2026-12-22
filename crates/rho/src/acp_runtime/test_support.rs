@@ -37,6 +37,8 @@ pub(super) struct TestPolicy {
     pub(super) plan_exit_to: Option<String>,
     pub(super) auth: Option<String>,
     pub(super) config: Vec<SessionConfigChoice>,
+    /// [`AcpAgentPolicy::load_meta`].
+    pub(super) load_meta: Option<Meta>,
     pub(super) argv: Vec<OsString>,
     pub(super) env: Vec<(OsString, OsString)>,
     pub(super) protocol: AcpProtocol,
@@ -56,6 +58,7 @@ impl TestPolicy {
             plan_exit_to: None,
             auth: None,
             config: vec![],
+            load_meta: None,
             argv: vec![],
             env: vec![],
             protocol: AcpProtocol::V1,
@@ -105,6 +108,9 @@ impl AcpAgentPolicy for TestPolicy {
     }
     fn session_config(&self) -> Vec<SessionConfigChoice> {
         self.config.clone()
+    }
+    fn load_meta(&self, _nested: super::NestedAgents) -> Option<Meta> {
+        self.load_meta.clone()
     }
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision

@@ -173,8 +173,9 @@ pub struct RunStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunFailure {
-    /// The external agent could not resume the session the run continues
-    /// (`session/resume`), so its conversation is not there to continue.
+    /// The external agent could not reopen the session the run continues
+    /// (`session/resume` or `session/load`), so its conversation is not
+    /// there to continue.
     ConversationNotRestored,
     /// One a newer rho wrote.
     #[serde(other)]

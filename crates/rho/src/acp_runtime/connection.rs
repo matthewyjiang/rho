@@ -1,6 +1,6 @@
 //! Steps every ACP connection takes the same way, whichever protocol it
 //! speaks ([`super::driver`] for v1, [`super::v2`] for v2): serving rho's
-//! tools, a refused resume, the first prompt and a queued next turn, and how
+//! tools, a refused reopening, the first prompt and a queued next turn, and how
 //! a connection's end settles.
 
 use super::{
@@ -42,14 +42,14 @@ pub(super) fn serve<'s>(
     }
 }
 
-/// The run's error for a `session/resume` the agent refused. Its own
-/// refusal, not a sign-in it wants, says the conversation is not there to
-/// resume.
-pub(super) fn resume_refused(sink: &mut StatusSink, refused: Error) -> Error {
+/// The run's error for a request to reopen the session, `method`, that the
+/// agent refused. Its own refusal, not a sign-in it wants, says the
+/// conversation is not there to reopen.
+pub(super) fn reopen_refused(sink: &mut StatusSink, method: &str, refused: Error) -> Error {
     if refused.code != ErrorCode::AUTH_REQUIRED {
         sink.conversation_not_restored();
     }
-    error(format!("acp: session/resume: {refused}"))
+    error(format!("acp: {method}: {refused}"))
 }
 
 /// The blocks of the run's first prompt, in order: the background results

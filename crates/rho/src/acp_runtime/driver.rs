@@ -5,9 +5,10 @@ use super::{
     asks::{self, Asker, PendingAsk},
     connection,
     deciders::Deciders,
-    handshake::{self, bounded, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
+    handshake::{self, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
     person::{Attendance, Person},
     policy::{AcpAgentPolicy, NestedAgents},
+    reopen::{self, Replay},
     steering,
     turn::{classify_stop, TurnClassification},
     ExtensionAnswer,
@@ -22,11 +23,10 @@ use crate::runtime_options::RuntimeOptions;
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::{
     v1::schema::{
-        CancelNotification, CreateElicitationRequest, NewSessionRequest, NewSessionResponse,
-        RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse, SessionNotification,
-        SessionUpdate, ToolCallId,
+        CancelNotification, CreateElicitationRequest, NewSessionRequest, RequestPermissionRequest,
+        SessionNotification, SessionUpdate, ToolCallId,
     },
-    v1::{ActiveSession, SessionMessage, SessionSetup},
+    v1::{self, ActiveSession, SessionMessage, SessionSetup},
     Agent, Client, ConnectTo, Dispatch, Error, Handled, Protocol, Responder, UntypedMessage,
 };
 use futures_util::{stream::FuturesUnordered, StreamExt};
@@ -129,7 +129,7 @@ pub(super) fn answer_extension<P: AcpAgentPolicy, Marker: Protocol>(
 pub(super) struct DriverContext<'a> {
     pub(super) prompt: &'a CliPrompt,
     pub(super) cwd: &'a Path,
-    /// The agent's session to resume instead of starting one.
+    /// The agent's session to reopen instead of starting one.
     pub(super) resume: Option<&'a str>,
     pub(super) cancellation: &'a RunCancellation,
     pub(super) inbox: &'a mut Option<ParentMessageInbox>,
@@ -193,8 +193,16 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let (session_renderer, session_sink) = (&mut *renderer, &mut *sink);
     let extension_policy = Arc::clone(&policy);
     let extension_tx = events_tx.clone();
+    let replay = Replay::default();
+    let replayed = replay.clone();
     let outcome = Client.v1()
         .name("rho")
+        .on_receive_dispatch(async move |message: v1::Dispatch, _cx| {
+            if replayed.drops(&message) {
+                return Ok(Handled::Yes);
+            }
+            Ok(Handled::No { message, retry: false })
+        }, agent_client_protocol::on_receive_dispatch!())
         .on_receive_request(async move |request: UntypedMessage, responder, cx| {
             if request.method == agent_tools::MCP_MESSAGE {
                 agent_tools::answer(mcp.as_ref(), request, responder, &cx.into_raw())?;
@@ -221,43 +229,33 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise promptCapabilities.image",
                 ));
             }
-            // A v1 agent reports no children it starts.
-            let session_meta = policy
-                .lock()
-                .expect("ACP policy")
-                .session_meta(NestedAgents::Off);
             let served = connection::serve(served.as_deref(), features.mcp_over_acp, "mcpCapabilities.acp", renderer, sink);
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
             // Only startup is bounded: once the session exists, turns have
             // no deadline.
-            let (session, response) = match resume {
+            let (session, set_up) = match resume {
                 None => {
+                    // A v1 agent reports no children it starts.
+                    let meta = policy.lock().expect("ACP policy").session_meta(NestedAgents::Off);
+                    let request = NewSessionRequest::new(cwd).meta(meta).mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers), &policy) => setup?,
+                        setup = handshake::new_session(&cx, request, &policy) => setup?,
                     };
-                    (session, SetUpBy::New(response))
-                }
-                Some(_) if !features.resume => {
-                    sink.conversation_not_restored();
-                    return Err(error("acp: the agent cannot resume its session: it does not advertise sessionCapabilities.resume"));
+                    (session, response.into())
                 }
                 Some(id) => {
-                    let SessionSetup { session, response, .. } = tokio::select! {
+                    let Some(how) = features.reopen else {
+                        sink.conversation_not_restored();
+                        return Err(error("acp: the agent cannot reopen its session: it advertises neither sessionCapabilities.resume (session/resume) nor loadSession (session/load)"));
+                    };
+                    let reopened = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        setup = bounded("session/resume", async {
-                            Ok(cx.resume_session_from(ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf()).meta(session_meta).mcp_servers(mcp_servers))
-                                .block_task()
-                                .start_session()
-                                .await)
-                        }) => match setup? {
-                            Ok(setup) => setup,
-                            Err(refused) => return Err(connection::resume_refused(sink, refused)),
-                        },
+                        reopened = reopen::reopen(&cx, how, id, cwd, mcp_servers, &policy, &replay) => reopened?,
                     };
-                    (session, SetUpBy::Resume(response))
+                    reopened.map_err(|refused| connection::reopen_refused(sink, how.method(), refused))?
                 }
             };
             if let Some(served) = served {
@@ -269,28 +267,13 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 // took one (see `turns`).
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                 result = async {
-                    handshake::require_mode(&session, response.set_up(), &policy).await?;
-                    handshake::require_config(&session, response.set_up(), &policy, runtime_options).await
+                    handshake::require_mode(&session, &set_up, &policy).await?;
+                    handshake::require_config(&session, &set_up, &policy, runtime_options).await
                 } => result?,
             }
             turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
-}
-
-/// The answer to the request that set the session up.
-enum SetUpBy {
-    New(NewSessionResponse),
-    Resume(ResumeSessionResponse),
-}
-
-impl SetUpBy {
-    fn set_up(&self) -> handshake::SetUp<'_> {
-        match self {
-            Self::New(response) => response.into(),
-            Self::Resume(response) => response.into(),
-        }
-    }
 }
 
 /// How long a turn that has ended waits on a steer still in flight. Same

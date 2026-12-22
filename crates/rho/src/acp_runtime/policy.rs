@@ -98,6 +98,12 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn session_meta(&self, _nested: NestedAgents) -> Option<Meta> {
         None
     }
+    /// `_meta` sent with `session/load`, which reopens the session of an
+    /// agent that offers no `session/resume`: [`Self::session_meta`]'s,
+    /// unless the agent reads other parameters there. Asked on ACP v1 only.
+    fn load_meta(&self, nested: NestedAgents) -> Option<Meta> {
+        self.session_meta(nested)
+    }
     /// Select options to set, in order, after `session/new` and the mode.
     /// Each must be advertised with the asked value, or the run fails before
     /// prompting.
