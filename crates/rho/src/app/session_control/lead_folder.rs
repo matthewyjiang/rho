@@ -264,13 +264,13 @@ impl Ready {
         else {
             return;
         };
-        let removed = tokio::task::spawn_blocking(move || {
-            folders.remove_empty(&path).map_err(|error| (path, error))
-        })
-        .await;
-        if let Ok(Err((path, error))) = removed {
-            tracing::warn!(folder = %path.display(), %error, "could not remove the folder of a lead that did not start");
-        }
+        let removing = tokio::task::spawn_blocking(move || {
+            if let Err(error) = folders.remove_empty(&path) {
+                tracing::warn!(folder = %path.display(), %error, "could not remove the folder of a lead that did not start");
+            }
+        });
+        // It fails only if the removal panicked.
+        let _ = removing.await;
     }
 }
 
