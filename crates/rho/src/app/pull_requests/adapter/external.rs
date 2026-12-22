@@ -78,7 +78,7 @@ enum Ask<'a> {
 enum Answered {
     Branch(BranchId, Result<Found, AdapterFailed>),
     Summary(PrId, Result<PrSummary, AdapterFailed>),
-    Detail(PrId, Result<PrDetail, AdapterFailed>),
+    Detail(PrId, Result<Box<PrDetail>, AdapterFailed>),
 }
 
 impl ExternalForge {
@@ -287,7 +287,10 @@ impl ExternalForge {
             Ask::Summary(pr) => {
                 Answered::Summary(pr.clone(), self.summary(ready, pr, offers).await)
             }
-            Ask::Detail(pr) => Answered::Detail(pr.clone(), self.detail(ready, pr, offers).await),
+            Ask::Detail(pr) => {
+                let detail = self.detail(ready, pr, offers).await;
+                Answered::Detail(pr.clone(), detail.map(Box::new))
+            }
         }
     }
 
@@ -380,7 +383,7 @@ impl Answered {
             Self::Summary(pr, Ok(summary)) => {
                 batch.links.push((pr, Found::Pr(Box::new(summary))));
             }
-            Self::Detail(pr, Ok(detail)) => batch.details.push((pr, Some(detail))),
+            Self::Detail(pr, Ok(detail)) => batch.details.push((pr, Some(*detail))),
             Self::Summary(pr, Err(failed)) | Self::Detail(pr, Err(failed)) => {
                 batch.failed_prs.push((pr, ReadError::Adapter(failed)));
             }

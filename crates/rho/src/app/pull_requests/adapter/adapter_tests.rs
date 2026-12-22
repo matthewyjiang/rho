@@ -331,19 +331,25 @@ printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
         }
     }
 
-    // A login shell that fails says nothing about the adapter.
+    // A login shell that fails says nothing about a program it would find,
+    // and one named by its path is still missing.
     write_program(&fake.dir.path().join("shell"), "#!/bin/sh\nexit 1\n");
     let login = Login {
         home: fake.dir.path().to_owned(),
         shell: fake.dir.path().join("shell"),
         path: "/usr/bin:/bin".to_owned(),
     };
-    let config = AdapterConfig::new(vec!["no-such-adapter".to_owned()], BTreeMap::new()).unwrap();
     let login = Arc::new(UserLogin::new(Some(login)));
-    let forge = ExternalForge::new(HOST.to_owned(), config, login);
-    match forge.read(HOST, &plan).await {
-        Err(ReadError::Adapter(failed)) => assert_eq!(failed.kind, FailedAs::NotStarted),
-        read => panic!("{read:?}"),
+    for (program, kind) in [
+        ("no-such-adapter", FailedAs::NotStarted),
+        ("~/no-such-adapter", FailedAs::NoProgram),
+    ] {
+        let config = AdapterConfig::new(vec![program.to_owned()], BTreeMap::new()).unwrap();
+        let forge = ExternalForge::new(HOST.to_owned(), config, Arc::clone(&login));
+        match forge.read(HOST, &plan).await {
+            Err(ReadError::Adapter(failed)) => assert_eq!(failed.kind, kind, "{program}"),
+            read => panic!("{read:?}"),
+        }
     }
 
     let flood = fake.forge_of(command("flood", "SECRET"));
