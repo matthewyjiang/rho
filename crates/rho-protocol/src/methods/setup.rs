@@ -129,7 +129,9 @@ pub struct SessionSetup {
     /// [`super::SessionChange::Model`] with `setup` had switched it to
     /// `model` as it opened, so it keeps that model as its own, and a
     /// model that change would refuse fails the open with
-    /// [`crate::ErrorCode::InvalidParams`]. A session opens on it even while
+    /// [`crate::ErrorCode::InvalidParams`], while one that cannot be
+    /// applied, as when its prompt file is broken, fails it with
+    /// [`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even while
     /// [`super::CONVERSATION_MODEL`] is unset, where one without it, on a
     /// session that would run on the conversation model, fails with
     /// [`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,

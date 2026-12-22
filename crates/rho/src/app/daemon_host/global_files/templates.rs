@@ -5,14 +5,11 @@
 //! One lock covers the folder, since a write also depends on the names of
 //! the other files. It is beside the folder, not in it.
 
-use std::{
-    fs, io,
-    path::{Component, Path},
-};
+use std::{fs, io, path::Path};
 
 use rho_protocol::{
-    ConfigRevision, ErrorCode, PromptTemplate, PromptTemplateOverride, PromptTemplateSource,
-    PromptTemplateStatus, PromptTemplatesFileDeleteParams, PromptTemplatesFileDeleteResponse,
+    ErrorCode, PromptTemplate, PromptTemplateOverride, PromptTemplateSource, PromptTemplateStatus,
+    PromptTemplatesFileDeleteParams, PromptTemplatesFileDeleteResponse,
     PromptTemplatesFileSetParams, PromptTemplatesFileSetResponse, PromptTemplatesListResponse,
     RpcError,
 };
@@ -124,7 +121,7 @@ pub(super) fn set(
             file
         }
         Some((file, revision)) => {
-            let current = current(&folder, &file, &revision)?;
+            let current = text_file::current(&folder.join(&file.0), &revision)?;
             let edited = file.renamed(&params.name);
             if edited != file {
                 refuse_taken(&folder, &params.name, Some(&file))?;
@@ -155,14 +152,9 @@ pub(super) fn delete(
     let file = FileName::parse(params.file)?;
     let folder = crate::paths::user_prompts_dir(home);
     let _locked = lock(&folder)?;
-    current(&folder, &file, &params.revision)?;
     let path = folder.join(&file.0);
-    text_file::remove(&path).map_err(|error| {
-        RpcError::new(
-            ErrorCode::InternalError,
-            format!("could not delete {}: {error}", path.display()),
-        )
-    })?;
+    text_file::current(&path, &params.revision)?;
+    text_file::remove(&path).map_err(|error| text_file::not_deleted(&path, &error))?;
     Ok(PromptTemplatesFileDeleteResponse::new())
 }
 
@@ -174,20 +166,12 @@ impl FileName {
     /// `file`, which a client sent, refused when it could name anything but
     /// a template file directly in the folder.
     fn parse(file: String) -> Result<Self, RpcError> {
-        let path = Path::new(&file);
-        let mut components = path.components();
-        let plain = matches!(
-            (components.next(), components.next()),
-            // Unequal when a separator or a `.` was dropped.
-            (Some(Component::Normal(name)), None) if name == path.as_os_str()
-        );
-        // On Windows, `a.md:b.md` is another stream of `a.md`.
-        if !plain || (cfg!(windows) && file.contains(':')) {
+        if !text_file::is_plain_name(&file) {
             return Err(invalid(format!(
                 "'{file}' is not the name of a file in the prompts folder"
             )));
         }
-        if file_template_name(path).is_none() {
+        if file_template_name(Path::new(&file)).is_none() {
             return Err(invalid(format!(
                 "'{file}' is not a prompt template file: its name must end in .md or .txt"
             )));
@@ -220,22 +204,6 @@ fn invalid(message: String) -> RpcError {
 /// Takes the folder's lock, beside it.
 fn lock(folder: &Path) -> Result<EditFileLock, RpcError> {
     acquire_edit_lock(folder).map_err(|error| text_file::not_locked(folder, &error))
-}
-
-/// What `file` holds, while it is there and still at `expected`; `None` for
-/// a link that leads nowhere, which has an absent file's revision.
-fn current(
-    folder: &Path,
-    file: &FileName,
-    expected: &ConfigRevision,
-) -> Result<Option<Vec<u8>>, RpcError> {
-    let path = folder.join(&file.0);
-    let bytes = text_file::read(&path)?;
-    let there = bytes.is_some() || path.is_symlink();
-    if !there || text_file::revision(bytes.as_deref()) != *expected {
-        return Err(text_file::changed(&path));
-    }
-    Ok(bytes)
 }
 
 /// Refuses `name` when an entry of the folder other than `except` has it,

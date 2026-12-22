@@ -5,7 +5,10 @@
 //! A write checks the revision and replaces the file under a lock every
 //! rho writer of the file takes; which lock that is, its owner says.
 
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Component, Path},
+};
 
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
 use sha2::{Digest, Sha256};
@@ -35,6 +38,32 @@ pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>, RpcError> {
             format!("could not read {}: {error}", path.display()),
         )),
     }
+}
+
+/// What the file at `path` holds, while it is there and still at `expected`;
+/// `None` for a link that leads nowhere, which has an absent file's
+/// revision.
+pub(super) fn current(path: &Path, expected: &ConfigRevision) -> Result<Option<Vec<u8>>, RpcError> {
+    let bytes = read(path)?;
+    let there = bytes.is_some() || path.is_symlink();
+    if !there || revision(bytes.as_deref()) != *expected {
+        return Err(changed(path));
+    }
+    Ok(bytes)
+}
+
+/// Whether `file`, which a client sent, can name only an entry directly in
+/// the folder it is joined to.
+pub(super) fn is_plain_name(file: &str) -> bool {
+    let path = Path::new(file);
+    let mut components = path.components();
+    let plain = matches!(
+        (components.next(), components.next()),
+        // Unequal when a separator or a `.` was dropped.
+        (Some(Component::Normal(name)), None) if name == path.as_os_str()
+    );
+    // On Windows, `a.md:b.md` is another stream of `a.md`.
+    plain && !(cfg!(windows) && file.contains(':'))
 }
 
 /// `bytes`, the file at `path`, as text. Only a hand edit fixes other bytes.
@@ -79,6 +108,14 @@ pub(super) fn not_written(path: &Path, error: &io::Error) -> RpcError {
     RpcError::new(
         ErrorCode::InternalError,
         format!("could not write {}: {error}", path.display()),
+    )
+}
+
+/// The file or link at `path` was not deleted.
+pub(super) fn not_deleted(path: &Path, error: &io::Error) -> RpcError {
+    RpcError::new(
+        ErrorCode::InternalError,
+        format!("could not delete {}: {error}", path.display()),
     )
 }
 

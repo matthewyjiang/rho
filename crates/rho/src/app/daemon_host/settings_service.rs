@@ -213,6 +213,27 @@ impl SettingsService for DaemonHost {
         self.global_files.delete_template(params).await
     }
 
+    async fn list_model_prompts(
+        &self,
+        _params: ModelPromptsListParams,
+    ) -> Result<ModelPromptsListResponse, RpcError> {
+        self.global_files.list_model_prompts().await
+    }
+
+    async fn write_model_prompt_file(
+        &self,
+        params: ModelPromptsFileSetParams,
+    ) -> Result<ModelPromptsFileSetResponse, RpcError> {
+        self.global_files.write_model_prompt(params).await
+    }
+
+    async fn delete_model_prompt_file(
+        &self,
+        params: ModelPromptsFileDeleteParams,
+    ) -> Result<ModelPromptsFileDeleteResponse, RpcError> {
+        self.global_files.delete_model_prompt(params).await
+    }
+
     async fn list_agents(&self, params: AgentsListParams) -> Result<AgentsListResponse, RpcError> {
         agents::list(params, self.sessions.settings()).await
     }

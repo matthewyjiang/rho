@@ -196,10 +196,10 @@ fn invalid_drafts_never_replace_live_prompt() {
 
 #[cfg(unix)]
 #[test]
-fn saves_preserve_permissions_and_refuse_readonly_or_symlink_targets() {
+fn saves_keep_permissions_and_links_and_refuse_readonly_files() {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
-    for (mode, link) in [(0o640, false), (0o440, false), (0o640, true)] {
+    for (mode, link) in [(0o640, false), (0o440, false), (0o640, true), (0o440, true)] {
         let home = tempfile::tempdir().unwrap();
         let directory = home.path().join(".rho/model-prompts");
         fs::create_dir_all(&directory).unwrap();
@@ -212,10 +212,9 @@ fn saves_preserve_permissions_and_refuse_readonly_or_symlink_targets() {
         }
         fs::set_permissions(&live, fs::Permissions::from_mode(mode)).unwrap();
         let prepared = ModelPromptEdit::prepare(home.path(), "p", "m");
-        if link || mode == 0o440 {
+        if mode == 0o440 {
             assert!(prepared.is_err());
             assert_eq!(fs::read(&live).unwrap(), original);
-            assert_eq!(fs::symlink_metadata(&live).unwrap().is_symlink(), link);
         } else {
             let edit = prepared.unwrap();
             let bytes = document("p", "m", "edited");
@@ -227,6 +226,7 @@ fn saves_preserve_permissions_and_refuse_readonly_or_symlink_targets() {
                 mode
             );
         }
+        assert_eq!(live.is_symlink(), link);
     }
 }
 
