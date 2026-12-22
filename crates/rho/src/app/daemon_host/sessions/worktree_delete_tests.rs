@@ -16,7 +16,7 @@ use crate::{
         daemon_host::{
             jobs::{JobId, JobRegistry, JobStore, TurnRecord},
             sessions::{
-                test_sessions::{load_in, Load},
+                test_sessions::{load_in, Load, TEST_BUDGET},
                 worktree::{Restore, Restored},
             },
         },
@@ -404,6 +404,65 @@ async fn a_worktree_that_changed_since_it_was_listed_stays() {
             "{case}"
         );
     }
+}
+
+// Covers: a worktree that leaves its branch while it is being listed is
+// listed as on none, as its count and `seen` are of: listed as on the branch,
+// its commits would read as kept, and the delete would lose them.
+// Owner: deleting a worktree (`rho/worktree/list`).
+#[tokio::test]
+async fn a_worktree_detached_while_listed_is_listed_as_detached() {
+    let fixture = Fixture::new();
+    let (name, path) = fixture.worktree().await;
+    *fixture.sessions.worktrees.at_delete_step.lock().unwrap() = Some(Box::new(move |step| {
+        if step == Step::Identified {
+            git(&path, &["checkout", "--quiet", "--detach"]);
+            commit(&path, "committed.txt");
+        }
+    }));
+
+    let folder = listed(&fixture.sessions, &name).await;
+
+    let WorktreeContents::Worktree { head, .. } = &folder.contents else {
+        panic!("{folder:?}")
+    };
+    let WorktreeDeletion::Allowed { loss: loses, .. } = &folder.deletion else {
+        panic!("{folder:?}")
+    };
+    assert!(matches!(head, WorktreeHead::Detached { .. }), "{head:?}");
+    assert_eq!(*loses, loss(0, 0, 1));
+}
+
+// Covers: a delete goes through while a list still measures, with every
+// measurement stuck and room for one check at a time.
+// Owner: deleting a worktree (what it waits for).
+#[tokio::test]
+async fn a_delete_does_not_wait_for_sizes() {
+    let fixture = Fixture::new();
+    let (name, _) = fixture.worktree().await;
+    let (_, seen) = allowed(&fixture.sessions, &name).await;
+    let folders = &fixture.sessions.worktrees;
+    folders
+        .checks
+        .forget_permits(folders.checks.available_permits() - 1);
+    let sizes = folders.sizes.available_permits() as u32;
+    let stuck = folders.sizes.acquire_many(sizes).await.unwrap();
+    let mut listing = std::pin::pin!(fixture.sessions.list_worktree_folders(/*measure*/ true));
+
+    let outcome = tokio::time::timeout(TEST_BUDGET, async {
+        tokio::select! {
+            // The list first, so it holds the one permit.
+            biased;
+            listed = &mut listing => panic!("measured while stuck: {listed:?}"),
+            outcome = fixture.delete(&name, &seen) => outcome,
+        }
+    })
+    .await
+    .expect("the delete waits for the sizes");
+    drop(stuck);
+
+    assert_eq!(outcome, WorktreeDeleteOutcome::Deleted);
+    assert_eq!(listing.await.unwrap().len(), 1);
 }
 
 // Covers: a worktree a session is loaded, running or opening in, one git

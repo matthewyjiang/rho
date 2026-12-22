@@ -88,6 +88,9 @@ pub(crate) struct Survey {
     /// Stands for everything [`Self::loss`] counts: a digest of what is
     /// checked out, and of each lost file's name, size and times.
     pub(crate) seen: String,
+    /// What a worktree had checked out as this was read, which [`Self::loss`]
+    /// and [`Self::seen`] are of. `None` for a leftover.
+    pub(crate) head: Option<Head>,
 }
 
 /// What the folder at `dir`, canonical and in its place, is.
@@ -178,6 +181,7 @@ async fn survey_leftover(dir: &Path) -> Result<Survey, Unfit> {
             files: files.len() as u64,
         },
         seen: hex::encode(digest.finalize()),
+        head: None,
     })
 }
 
@@ -305,6 +309,7 @@ impl Linked {
                 commits,
             },
             seen: hex::encode(digest.finalize()),
+            head: Some(head),
         })
     }
 

@@ -80,6 +80,9 @@ struct Checked {
 /// Where a delete is, for a test to change something or stop it there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
+    /// Known to be a worktree or a leftover, for a list too; not yet read
+    /// for what it loses.
+    Identified,
     /// Checked in its place.
     Checked,
     SetAside,
@@ -120,7 +123,7 @@ impl Sessions {
         let folders = join_all(names.into_iter().map(|name| {
             let path = root.join(&name);
             async move {
-                let _permit = self.worktrees.checks.acquire().await;
+                let checking = self.worktrees.checks.acquire().await;
                 let mut folder = match name.into_string() {
                     Ok(name) => {
                         let held = self.hold_folder(&path).await;
@@ -144,7 +147,11 @@ impl Sessions {
                     ),
                 };
                 if measure {
-                    // Walked once a session may load in it again.
+                    // Walked once a session may load in it again, and with
+                    // no check or delete waiting for it: a build's output
+                    // takes long.
+                    drop(checking);
+                    let _measuring = self.worktrees.sizes.acquire().await;
                     folder.bytes = Some(crate::worktree::size(&path).await);
                 }
                 Some(folder)
@@ -472,10 +479,11 @@ impl Sessions {
             unowned: None,
             deletion: Err(why),
         };
-        let found = match identify(path).await {
+        let mut found = match identify(path).await {
             Ok(found) => found,
             Err(unfit) => return unknown(refusal(unfit)),
         };
+        self.reached(Step::Identified);
         let mut unowned = None;
         if let (Folder::Worktree(..), None) = (&found, job) {
             unowned = match crate::worktree::read(path.to_owned()).await {
@@ -491,6 +499,18 @@ impl Sessions {
             }
         }
         let deletion = self.check_contents(path, path, &found).await;
+        // What the person is told is checked out must be what `seen` stands
+        // for: a branch keeps commits that a detached head loses.
+        if let (
+            Folder::Worktree(_, head),
+            Ok(Survey {
+                head: Some(surveyed),
+                ..
+            }),
+        ) = (&mut found, &deletion)
+        {
+            head.clone_from(surveyed);
+        }
         Checked {
             folder: Some(found),
             unowned,
@@ -544,7 +564,7 @@ impl Sessions {
         checked: Checked,
     ) -> Option<WorktreeFolder> {
         let deletion = match checked.deletion {
-            Ok(Survey { loss, seen }) => WorktreeDeletion::Allowed { loss, seen },
+            Ok(Survey { loss, seen, .. }) => WorktreeDeletion::Allowed { loss, seen },
             Err(why) => WorktreeDeletion::Refused { why },
         };
         let moved_at = match &checked.folder {

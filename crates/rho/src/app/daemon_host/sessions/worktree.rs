@@ -113,6 +113,9 @@ pub(super) struct Folders {
     /// delete running: a person can ask again while one still runs. Take a
     /// permit before a session's reopen lock or one of `unowned`.
     pub(super) checks: tokio::sync::Semaphore,
+    /// How many worktrees a list may measure at once, apart from `checks`,
+    /// so that a delete never waits for sizes.
+    pub(super) sizes: tokio::sync::Semaphore,
     /// Held to check, prune or delete a folder no session owns; one a
     /// session owns takes the session's reopen lock.
     pub(super) unowned: KeyedLocks<PathBuf>,
@@ -129,6 +132,7 @@ impl Folders {
         Self {
             root: crate::worktree::root(rho_home),
             checks: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
+            sizes: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
             unowned: KeyedLocks::default(),
             left_over: Default::default(),
             #[cfg(test)]
