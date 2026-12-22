@@ -17,9 +17,11 @@ pub(super) fn migrate_index(connection: &mut Connection) -> anyhow::Result<()> {
     migrate_index_with_hook(connection, |_| Ok(()))
 }
 
-/// Whether the index has this build's version and everything a migration
-/// leaves, much of which came without a version bump. Compared with a fresh
-/// index in memory, so nothing added to the migration can be missed here.
+/// Whether the index has this build's version and every table, column, index
+/// and trigger a migration leaves, many of which came without a version bump.
+/// Compared with a fresh index in memory, so a part added to the migration
+/// counts here too. Only names are compared: a migration that changes rows,
+/// or what an existing index or trigger does, needs a new version or name.
 fn is_current(connection: &Connection) -> anyhow::Result<bool> {
     let version: u32 = connection.query_row("pragma user_version", [], |row| row.get(0))?;
     if version != INDEX_SCHEMA_VERSION {
@@ -31,7 +33,7 @@ fn is_current(connection: &Connection) -> anyhow::Result<bool> {
 }
 
 /// Each table, index and trigger by type and name, and each table's columns.
-fn schema_parts(
+pub(super) fn schema_parts(
     connection: &Connection,
 ) -> rusqlite::Result<HashSet<(String, String, Option<String>)>> {
     connection

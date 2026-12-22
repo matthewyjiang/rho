@@ -25,7 +25,7 @@ pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
 mod schema;
 use schema::migrate_index;
 #[cfg(test)]
-use schema::{migrate_index_with_hook, validate_index_columns, INDEX_SCHEMA_VERSION};
+use schema::{migrate_index_with_hook, schema_parts, validate_index_columns, INDEX_SCHEMA_VERSION};
 
 /// The binding already known to this daemon, without reconciliation, opening
 /// SQLite, or choosing between two workspaces. The file must still prove it.
