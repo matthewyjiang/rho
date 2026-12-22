@@ -3,8 +3,8 @@
 //! logged with the connection and client that made it, since host calls
 //! read the user's files and environment outside any session's approvals.
 //! Updating rho there is `machine_update.rs`'s, and installing a runtime's
-//! program `runtime_installs.rs`'s, and signing its agent in
-//! `runtime_logins.rs`'s.
+//! program `runtime_installs.rs`'s. Asking whether its agent is signed in
+//! is `runtime_sign_in.rs`'s, and signing it in `runtime_logins.rs`'s.
 
 use std::{
     future::Future,
@@ -14,14 +14,14 @@ use std::{
 use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE,
+        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    ShellService,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService,
 };
 
 use super::{
@@ -32,7 +32,7 @@ use super::{
     machine_update::{self, Daemon, RhoInstall, Updates},
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
-    runtime_logins,
+    runtime_logins, runtime_sign_in,
     sessions::session_environment,
 };
 use crate::{
@@ -406,7 +406,7 @@ impl HostService for Machine {
         caller: Caller,
         params: RuntimeLoginParams,
     ) -> Result<(RuntimeLoginResponse, LoginStream), RpcError> {
-        log_call(&caller, RUNTIME_LOGIN, []);
+        log_runtime_call(&caller, RUNTIME_LOGIN, params.runtime);
         runtime_logins::start(&self.logins, params)
     }
 
@@ -417,6 +417,15 @@ impl HostService for Machine {
     ) -> Result<RuntimeLoginCodeResponse, RpcError> {
         log_call(&caller, RUNTIME_LOGIN_CODE, []);
         self.logins.hand_code(params)
+    }
+
+    async fn runtime_sign_in_status(
+        &self,
+        caller: Caller,
+        params: RuntimeSignInStatusParams,
+    ) -> Result<RuntimeSignInStatusResponse, RpcError> {
+        log_runtime_call(&caller, RUNTIME_SIGN_IN_STATUS, params.runtime);
+        runtime_sign_in::status(params).await
     }
 
     /// Answered in `machine_fs/`.
@@ -482,6 +491,18 @@ pub(super) fn log_call<'a>(
         client_version = ?caller.client.version,
         method,
         paths,
+        "host call"
+    );
+}
+
+/// Logs a host call about `runtime`'s agent, as [`log_call`] does.
+pub(super) fn log_runtime_call(caller: &Caller, method: &str, runtime: rho_protocol::AgentRuntime) {
+    tracing::info!(
+        connection = ?caller.connection,
+        client = ?caller.client.name,
+        client_version = ?caller.client.version,
+        method,
+        ?runtime,
         "host call"
     );
 }

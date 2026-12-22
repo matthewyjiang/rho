@@ -46,6 +46,7 @@ use super::{
 use crate::{
     agent::AgentRuntime,
     cli_runtime::{CliExecutable, OwnedChild},
+    runtime_sign_in::{SignIn, SignInState},
     session_environment::Ambient,
 };
 
@@ -75,8 +76,9 @@ const ANSWER_DEADLINE: Duration = Duration::from_secs(60);
 // agy's link, the longer, is under 1 KiB.
 const MAX_LINE_BYTES: usize = 64 * 1024;
 
-/// What rho knows of an agent's own sign-in.
-struct SignIn {
+/// What rho knows of how an agent signs in.
+struct AgentLogin {
+    sign_in: SignIn,
     runtime: AgentRuntime,
     program: CliExecutable,
     args: &'static [&'static str],
@@ -88,12 +90,16 @@ struct SignIn {
     asks_again: Option<&'static str>,
 }
 
-impl SignIn {
+impl AgentLogin {
     /// The sign-in of the agent sessions on `runtime` run from
     /// `environment`, found as they find it.
     fn find(runtime: rho_protocol::AgentRuntime, environment: &Ambient) -> Result<Self, RpcError> {
-        match AgentRuntime::try_from(runtime) {
-            Ok(runtime @ AgentRuntime::ClaudeCli) => Ok(Self {
+        let known = AgentRuntime::try_from(runtime)
+            .ok()
+            .and_then(|runtime| Some((runtime, SignIn::of(runtime)?)));
+        match known {
+            Some((runtime, sign_in @ SignIn::ClaudeCode)) => Ok(Self {
+                sign_in,
                 runtime,
                 program: crate::claude_runtime::executable::resolve(environment)
                     .map_err(|missing| failed(missing.to_string()))?,
@@ -102,7 +108,8 @@ impl SignIn {
                 // "That doesn't look like the full code. Copy all of it, …"
                 asks_again: Some("the full code"),
             }),
-            Ok(runtime @ AgentRuntime::Antigravity) => Ok(Self {
+            Some((runtime, sign_in @ SignIn::Antigravity)) => Ok(Self {
+                sign_in,
                 runtime,
                 program: crate::antigravity_runtime::executable::resolve(environment)
                     .map_err(|missing| failed(missing.to_string()))?,
@@ -110,7 +117,7 @@ impl SignIn {
                 hosts: &["accounts.google.com"],
                 asks_again: None,
             }),
-            Ok(AgentRuntime::Rho | AgentRuntime::Devin) | Err(_) => Err(RpcError::new(
+            None => Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 "this daemon can only sign in the agents of the runtimes `claude-cli` and `antigravity`",
             )),
@@ -142,6 +149,22 @@ impl SignIn {
         self.asks_again.is_some_and(|words| line.contains(words))
     }
 
+    /// Whether the agent says nobody is signed in although its sign-in
+    /// succeeded. Asked of Claude Code alone: asking Antigravity may renew
+    /// what it just stored. `cancel` ends the question, not the sign-in,
+    /// which is over.
+    async fn kept_nothing(&self, environment: &Ambient, cancel: &CancellationToken) -> bool {
+        match self.sign_in {
+            SignIn::ClaudeCode => tokio::select! {
+                state = self.sign_in.state(&self.program, environment) => {
+                    state == SignInState::SignedOut
+                }
+                () = cancel.cancelled() => false,
+            },
+            SignIn::Antigravity => false,
+        }
+    }
+
     fn failed(&self, why: Failure) -> LoginOutcome {
         let agent = self.runtime.display_name();
         let why = match why {
@@ -158,10 +181,14 @@ impl SignIn {
                 "{agent} did not finish within {} s of getting the code",
                 ANSWER_DEADLINE.as_secs()
             ),
+            Failure::KeptNothing => {
+                format!("{agent} took the code but still says it is signed out")
+            }
         };
         LoginOutcome::Failed {
             message: format!(
-                "could not sign in to {agent}: {why}. Try again, or sign in from a terminal on that machine"
+                "could not sign in to {agent}: {why}. Try again, or run `{}` in a terminal on the machine it runs on",
+                self.sign_in.command(&self.program)
             ),
         }
     }
@@ -181,6 +208,8 @@ enum Failure {
     Refused,
     /// The agent took the code and neither ended nor asked again in time.
     NoAnswer,
+    /// The agent said it succeeded, then that nobody is signed in.
+    KeptNothing,
 }
 
 /// Starts `params`' sign-in in a task of its own, which relays it to the
@@ -190,56 +219,68 @@ pub(super) fn start(
     params: RuntimeLoginParams,
 ) -> Result<(RuntimeLoginResponse, LoginStream), RpcError> {
     let environment = session_environment(&params.environment)?;
-    let sign_in = SignIn::find(params.runtime, &environment)?;
-    let login = LoginId::new(uuid::Uuid::new_v4().to_string());
+    let login = AgentLogin::find(params.runtime, &environment)?;
+    let id = LoginId::new(uuid::Uuid::new_v4().to_string());
     let cancel = CancellationToken::new();
-    let slot = logins.claim(LoginKey::Runtime(sign_in.runtime), &login, &cancel)?;
-    let agent = Agent::start(&sign_in, &environment)?;
+    let slot = logins.claim(LoginKey::Runtime(login.runtime), &id, &cancel)?;
+    let agent = Agent::start(&login, &environment)?;
     let (relay, stream) = login_relay();
-    tracing::info!(runtime = sign_in.runtime.as_str(), "sign-in started");
-    tokio::spawn(run(sign_in, agent, Arc::clone(logins), slot, cancel, relay));
-    Ok((RuntimeLoginResponse::new(login), stream))
+    tracing::info!(runtime = login.runtime.as_str(), "sign-in started");
+    tokio::spawn(run(
+        login,
+        agent,
+        environment,
+        Arc::clone(logins),
+        slot,
+        cancel,
+        relay,
+    ));
+    Ok((RuntimeLoginResponse::new(id), stream))
 }
 
 /// Runs one sign-in to its end and tells its client how it ended, once
 /// nothing of the agent is left.
 async fn run(
-    sign_in: SignIn,
+    login: AgentLogin,
     mut agent: Agent,
+    environment: Ambient,
     logins: Arc<Logins>,
     slot: Slot,
     cancel: CancellationToken,
     relay: LoginRelay,
 ) {
     let waited = until_stopped(&cancel, &relay, async {
-        converse(&sign_in, &mut agent, &logins, &relay)
+        converse(&login, &mut agent, &logins, &relay)
             .await
-            .map_err(|why| sign_in.failed(why))
+            .map_err(|why| login.failed(why))
     })
     .await;
     agent.end().await;
-    let subject = format!("runtime:{}", sign_in.runtime.as_str());
-    conclude(slot, relay, &subject, waited, async |()| Ok(Vec::new())).await;
+    let subject = format!("runtime:{}", login.runtime.as_str());
+    conclude(slot, relay, &subject, waited, async |()| {
+        match login.kept_nothing(&environment, &cancel).await {
+            true => Err(login.failed(Failure::KeptNothing)),
+            false => Ok(Vec::new()),
+        }
+    })
+    .await;
 }
 
 /// Sends the agent's link to the client, and hands the agent the codes the
 /// client sends back until it ends.
 async fn converse(
-    sign_in: &SignIn,
+    login: &AgentLogin,
     agent: &mut Agent,
     logins: &Logins,
     relay: &LoginRelay,
 ) -> Result<(), Failure> {
-    let url = agent.link(sign_in).await?;
-    let name = sign_in.runtime.display_name();
+    let url = agent.link(login).await?;
+    let name = login.runtime.display_name();
     let mut instruction = format!("Sign in to {name} on this page, then paste the code it gives.");
     loop {
         let (sender, code) = oneshot::channel();
         // Before the prompt, which a client may answer at once.
-        logins.take_from_client(
-            &LoginKey::Runtime(sign_in.runtime),
-            FromClient::Code(sender),
-        );
+        logins.take_from_client(&LoginKey::Runtime(login.runtime), FromClient::Code(sender));
         relay.prompt(LoginPrompt {
             url: url.clone(),
             user_code: None,
@@ -256,7 +297,7 @@ async fn converse(
             Ok(code) = code => code,
             () = tokio::time::sleep(CODE_DEADLINE) => return Err(Failure::NoCode),
         };
-        match agent.answer(sign_in, &code).await? {
+        match agent.answer(login, &code).await? {
             Answer::SignedIn => return Ok(()),
             Answer::AsksAgain => {
                 instruction = format!(
@@ -290,17 +331,17 @@ struct Agent {
 }
 
 impl Agent {
-    /// Starts `sign_in` with `environment`, as a session's agent starts.
-    fn start(sign_in: &SignIn, environment: &Ambient) -> Result<Self, RpcError> {
+    /// Starts `login` with `environment`, as a session's agent starts.
+    fn start(login: &AgentLogin, environment: &Ambient) -> Result<Self, RpcError> {
         let could_not = |why: String| {
             failed(format!(
                 "could not start {}'s sign-in: {why}",
-                sign_in.runtime.display_name()
+                login.runtime.display_name()
             ))
         };
-        let mut command = sign_in
+        let mut command = login
             .program
-            .try_command(sign_in.args)
+            .try_command(login.args)
             .map_err(|error| could_not(error.to_string()))?;
         environment.apply_full(&mut command);
         command
@@ -324,12 +365,12 @@ impl Agent {
     }
 
     /// The link the agent prints.
-    async fn link(&mut self, sign_in: &SignIn) -> Result<String, Failure> {
+    async fn link(&mut self, login: &AgentLogin) -> Result<String, Failure> {
         let printed = async {
             loop {
                 match self.next().await {
                     Next::Printed(line) => {
-                        if let Some(url) = sign_in.link_in(&line) {
+                        if let Some(url) = login.link_in(&line) {
                             return Ok(url);
                         }
                     }
@@ -343,7 +384,7 @@ impl Agent {
     }
 
     /// Writes `code` to the agent and waits for what it makes of it.
-    async fn answer(&mut self, sign_in: &SignIn, code: &str) -> Result<Answer, Failure> {
+    async fn answer(&mut self, login: &AgentLogin, code: &str) -> Result<Answer, Failure> {
         let answered = async {
             if let Some(stdin) = &mut self.stdin {
                 // An agent that no longer reads says so by how it ends.
@@ -352,7 +393,7 @@ impl Agent {
             }
             loop {
                 match self.next().await {
-                    Next::Printed(line) if sign_in.asks_again_in(&line) => {
+                    Next::Printed(line) if login.asks_again_in(&line) => {
                         return Ok(Answer::AsksAgain);
                     }
                     Next::Printed(_) => {}

@@ -8,6 +8,7 @@ use crate::{
         stream_effect::StreamEffect,
         CliExecutable,
     },
+    runtime_sign_in::SignIn,
     session_environment::Ambient,
 };
 use agent_client_protocol::v1::schema::{
@@ -158,6 +159,11 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// Answer any blocking extension request, including methods without a
     /// session id or underscore prefix. None replies method_not_found.
     fn answer_extension(&self, method: &str, params: &Value) -> Option<ExtensionAnswer>;
+    /// The sign-in the agent keeps itself, for one whose run says in Rho's
+    /// words that nobody is signed in. `None` reports what the agent said.
+    fn sign_in(&self) -> Option<SignIn> {
+        None
+    }
     /// Where this agent's subscription rate-limit observations are kept.
     /// `None` records nothing.
     fn rate_limit_recorder(&self) -> Option<Box<dyn RateLimitRecorder>> {

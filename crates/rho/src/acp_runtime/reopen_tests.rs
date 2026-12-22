@@ -134,9 +134,9 @@ async fn a_replay_leaves_no_trace_and_what_follows_it_is_kept() {
 }
 
 // Covers: which failed reopenings by `session/load` say the conversation is
-// gone: the agent's refusal does, one that wants a sign-in does not, and
-// neither does an agent that leaves the required mode once it answered,
-// which still fails the run.
+// gone: the agent's refusal does, one that wants a sign-in says that, and
+// an agent that leaves the required mode once it answered fails the run as
+// neither.
 // Owner: ACP driver (reopening a session).
 #[tokio::test]
 async fn only_a_refused_load_says_the_conversation_is_gone() {
@@ -157,7 +157,11 @@ async fn only_a_refused_load_says_the_conversation_is_gone() {
             Some(RunFailure::ConversationNotRestored),
             "session/load",
         ),
-        (refuses(Error::auth_required()), None, "session/load"),
+        (
+            refuses(Error::auth_required()),
+            Some(RunFailure::SignInRequired),
+            "session/load",
+        ),
         (leaves_its_mode, None, "leaving required mode `plan`"),
     ] {
         let (status, ..) = reopen_by_loading(load).await;

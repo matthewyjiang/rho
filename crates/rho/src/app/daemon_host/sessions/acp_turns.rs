@@ -592,6 +592,7 @@ impl AcpTurns {
                     Some(RunFailure::ConversationNotRestored) => {
                         wire::TurnErrorKind::ConversationNotRestored
                     }
+                    Some(RunFailure::SignInRequired) => wire::TurnErrorKind::Authentication,
                     Some(RunFailure::Other) | None => wire::TurnErrorKind::Other,
                 },
                 message: status
