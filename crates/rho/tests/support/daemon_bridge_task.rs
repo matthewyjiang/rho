@@ -37,7 +37,7 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    serve_http::{free_port, write_newer_rho},
+    serve_http::{free_port, swap_running_rho, took_over, write_newer_rho},
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -371,8 +371,8 @@ impl Install {
     fn replace(&self) {
         let staged = self.dir.path().join("rho.new.exe");
         write_newer_rho(&staged);
-        fs::rename(self.rho(), self.dir.path().join("rho.old.exe")).unwrap();
-        fs::rename(&staged, self.rho()).unwrap();
+        let aside = self.dir.path().join("rho.old.exe");
+        swap_running_rho(&self.rho(), &staged, &aside);
     }
 }
 
