@@ -78,6 +78,10 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/mcp/login`: signing an MCP server in ([below](#signing-in-to-an-mcp-server))
   - `rho/mcp/login/complete`: signing an MCP server in ([below](#signing-in-to-an-mcp-server))
   - `rho/mcp/probe`: starting an MCP server to test it ([below](#testing-an-mcp-server))
+  - `rho/plugins/install`: changing agent plugins ([below](#agent-plugins))
+  - `rho/plugins/remove`: changing agent plugins ([below](#agent-plugins))
+  - `rho/plugins/set_enabled`: changing agent plugins ([below](#agent-plugins))
+  - `rho/plugins/update`: changing agent plugins ([below](#agent-plugins))
   - `rho/prompt_templates/file/delete`: changing prompt templates ([below](#global-instructions-and-prompt-templates))
   - `rho/prompt_templates/file/set`: changing prompt templates ([below](#global-instructions-and-prompt-templates))
   - `rho/runtime/install`: installing a runtime's program on the daemon's machine ([below](#installing-a-runtime))
@@ -253,10 +257,10 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/agents/file/set` | `id`, `text`, `revision`, `workspace`?, `environment`? | Replaces one of the user's agent files with `text` and returns its `path` and new `revision` ([below](#agents)). Needs capability `answer`. |
 | `rho/agents/file/delete` | `id`, `revision`?, `workspace`?, `environment`? | Deletes one of the user's agent files and returns its `path` and, when another definition of the id now applies, its origin as `revealed` ([below](#agents)). Needs capability `answer`. |
 | `rho/plugins/list` | `workspace`?, `environment`? | The agent plugins a session would find, loaded or not: `plugins` ([below](#agent-plugins)). |
-| `rho/plugins/install` | `source`, `scope`, `force`?, `workspace`?, `environment`? | Copies, links, or fetches a plugin package into the user's or the project's plugins root and returns the `plugin` as listed ([below](#agent-plugins)). |
-| `rho/plugins/update` | `plugin`?, `workspace`?, `environment`? | Fetches git-installed plugins again and returns each one's `outcome` in `results`, with the project plugins skipped as `untrusted` ([below](#agent-plugins)). |
-| `rho/plugins/set_enabled` | `plugin`, `enabled`, `workspace`?, `environment`? | Enables or disables a plugin and returns it as listed ([below](#agent-plugins)). |
-| `rho/plugins/remove` | `plugin`, `workspace`? | Deletes a plugin's package and returns the `path` it was at ([below](#agent-plugins)). |
+| `rho/plugins/install` | `source`, `scope`, `force`?, `workspace`?, `environment`? | Copies, links, or fetches a plugin package into the user's or the project's plugins root and returns the `plugin` as listed ([below](#agent-plugins)). Needs capability `answer`. |
+| `rho/plugins/update` | `plugin`?, `workspace`?, `environment`? | Fetches git-installed plugins again and returns each one's `outcome` in `results`, with the project plugins skipped as `untrusted` ([below](#agent-plugins)). Needs capability `answer`. |
+| `rho/plugins/set_enabled` | `plugin`, `enabled`, `workspace`?, `environment`? | Enables or disables a plugin and returns it as listed ([below](#agent-plugins)). Needs capability `answer`. |
+| `rho/plugins/remove` | `plugin`, `workspace`? | Deletes a plugin's package and returns the `path` it was at ([below](#agent-plugins)). Needs capability `answer`. |
 | `rho/browser/watch` | `session`, `tab`, `max_width`, `max_height` | Watches one of the session's browser tabs: returns the `watch` and the tab's `viewport`, then sends its frames as `rho/browser/frame` ([below](#a-session-s-browser)). |
 | `rho/browser/frame_ack` | `watch`, `seq` | Acks a frame of the watch, and those before it, so the daemon sends the next, and returns `{}`. |
 | `rho/browser/unwatch` | `watch` | Ends the watch and returns `{}`. |
@@ -1510,6 +1514,8 @@ It returns no secret: no token's secret or hash, and of a webhook's URL only its
 ### Agent plugins
 
 A settings screen manages [agent plugins](/integrations/plugins) with `rho/plugins/*`, as `rho plugins` does in a terminal, without loading a session. Every method acts on the daemon's machine: a path names a directory there, an install from a URL runs that machine's `git`, and files are written there. A change applies to sessions opened afterwards; a loaded session keeps the plugins it loaded, and nothing is reloaded. Each request reads the plugin roots and `plugins.toml` files again.
+
+Installing, updating, enabling, disabling and removing plugins need capability `answer`, as changing hooks and MCP servers does, so an `agent` connection gets `CapabilityRequired` and nothing changes. `rho/plugins/list` needs none.
 
 `workspace` and `environment` work as for [`rho/mcp/list`](#configured-mcp-servers-and-hooks): `workspace` is the directory a session would open in, whose project's `.agents/plugins` roots count, the daemon user's home standing in when it is absent, which leaves only the user's `~/.agents/plugins`; `environment`'s `RHO_TRUST_PROJECT_PLUGINS` decides whether the project's plugins load.
 

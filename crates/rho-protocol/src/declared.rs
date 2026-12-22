@@ -277,6 +277,12 @@ const NEEDS_ANSWER: &[&str] = &[
     MESH_REMOVE_EVERYWHERE,
     MESH_RENAME,
     MESH_UNLINK,
+    // A plugin brings MCP servers, skills and agents to later sessions, so
+    // which ones are installed and enabled is a person's choice.
+    PLUGINS_INSTALL,
+    PLUGINS_REMOVE,
+    PLUGINS_SET_ENABLED,
+    PLUGINS_UPDATE,
     // A person sends a template's text as their own prompt, so a model must
     // not choose what it says.
     PROMPT_TEMPLATES_FILE_DELETE,
