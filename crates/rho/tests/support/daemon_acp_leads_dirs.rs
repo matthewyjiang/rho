@@ -6,11 +6,11 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionList, SessionNewQueried},
-    ClientError, SessionId, SessionListParams, SessionSetup,
+    ClientError, ModelRef, SessionChange, SessionId, SessionListParams, SessionSetup,
 };
 use serde_json::{json, Value};
 
-use super::{end, Stage};
+use super::{configure, end, Stage};
 use crate::{
     acp_sessions::{journaled, on_antigravity, on_claude_code, Part},
     sessions::{fake_antigravity_playing, Follower, Sandbox, UNLOAD_SOON},
@@ -100,6 +100,50 @@ async fn a_claude_leads_added_directories_come_back_on_every_reopen() {
             [expected.clone(), expected.clone(), expected],
             vec![json!(dirs); 5],
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a Rho session with an added directory switches to Claude Code,
+// whose first turn gets the directory the session's file names.
+// Owner: daemon runtime switch (runtime_switch.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_to_claude_code_keeps_added_directories() {
+    let stage = Stage::new();
+    stage.script(1, vec![end()]);
+    let sandbox = &stage.sandbox;
+    let added = stage.folder("api");
+    let client = sandbox.start_daemon("fixed").await;
+    let setup = SessionSetup {
+        additional_directories: vec![added.clone()],
+        ..SessionSetup::default()
+    };
+    let session = sandbox.new_session_with_setup(&client, setup).await;
+    stage.turn(&client, &session).await;
+    let model = ModelRef {
+        provider: "claude-code".to_owned(),
+        model: "opus".to_owned(),
+    };
+    let switched = configure(
+        &client,
+        &session,
+        SessionChange::Model {
+            model,
+            auth: None,
+            setup: false,
+        },
+    )
+    .await
+    .expect("the session switches");
+    stage.turn(&client, &session).await;
+
+    assert_eq!(
+        (
+            json!(switched.added_dirs),
+            given(&stage, 1, "session/new", &[]),
+        ),
+        (json!([added]), json!({"dirs": [[added]], "told": []})),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

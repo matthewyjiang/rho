@@ -90,7 +90,8 @@ pub(super) async fn read(
                 &events,
                 &[],
                 workspace,
-                (permission_mode, Vec::new()),
+                permission_mode,
+                /*added_dirs*/ Vec::new(),
                 ended,
             )
         }
@@ -129,7 +130,8 @@ pub(super) async fn read(
                         &events,
                         earlier,
                         workspace,
-                        (folder.mode, folder.added_dirs),
+                        folder.mode,
+                        folder.added_dirs,
                         ended,
                     )
                 }
@@ -140,7 +142,8 @@ pub(super) async fn read(
                     folder.title,
                     handed_off.agent.as_str(),
                     workspace,
-                    (folder.mode, folder.added_dirs),
+                    folder.mode,
+                    folder.added_dirs,
                 ),
                 (None, None) => {
                     return Err(store_failed(
@@ -206,7 +209,17 @@ impl SessionFolder {
         Self {
             started: acp_turns::started::kept_or_saved(directory, cwd, id.as_str()),
             mode: acp_turns::settings::kept_permission_mode(directory).unwrap_or(created_in),
-            added_dirs: StoredSession::added_dirs_by_id(cwd, id.as_str()).unwrap_or_else(|error| {
+            added_dirs: StoredSession::session_metadata_by_id(
+                cwd,
+                id.as_str(),
+                crate::added_dirs::METADATA_KEY,
+            )
+            .map(|encoded| {
+                let mut dirs = crate::added_dirs::saved_dirs(encoded.as_deref());
+                dirs.retain(|dir| dir.is_dir());
+                dirs
+            })
+            .unwrap_or_else(|error| {
                 tracing::warn!(%error, "could not read the session's added directories");
                 Vec::new()
             }),
@@ -230,7 +243,8 @@ fn replay(
     events: &[AttachmentEvent],
     earlier: &[ProjectedMessage],
     workspace: &Path,
-    (mode, added_dirs): (wire::PermissionMode, Vec<PathBuf>),
+    mode: wire::PermissionMode,
+    added_dirs: Vec<PathBuf>,
     ended: Option<TurnEnd>,
 ) -> Feed {
     let mut options = external_options(
@@ -268,7 +282,8 @@ fn before_first_turn(
     title: Option<String>,
     agent: &str,
     workspace: &Path,
-    (mode, added_dirs): (wire::PermissionMode, Vec<PathBuf>),
+    mode: wire::PermissionMode,
+    added_dirs: Vec<PathBuf>,
 ) -> Feed {
     let mut options = external_options("", /*model*/ None, mode);
     options.added_dirs = added_dirs;

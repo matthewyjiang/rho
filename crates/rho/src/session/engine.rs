@@ -22,14 +22,9 @@ use serde::{Deserialize, Serialize};
 use super::{
     agent_identity,
     persistence::{ENGINE_CHANGE_VERSION, SESSION_VERSION},
-    session_root,
-    tree::SessionTree,
-    unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
+    session_root, unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
 };
-use crate::{
-    added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
-    agent::AgentRuntime,
-};
+use crate::{added_dirs::AddedDirs, agent::AgentRuntime};
 
 /// What runs a session's turns, as its header records it. A header with
 /// none is a session of Rho's own loop.
@@ -273,15 +268,6 @@ impl Session {
     ) -> anyhow::Result<()> {
         let snapshot = dirs.decorate(self.engine_snapshot(history, model)?);
         self.save_snapshot(&snapshot, &[])
-    }
-
-    /// The directories saved session `id` of `cwd`'s workspace added that
-    /// still exist, read without opening it.
-    pub(crate) fn added_dirs_by_id(cwd: &Path, id: &str) -> anyhow::Result<Vec<PathBuf>> {
-        let tree = SessionTree::load(&super::resolve_saved(cwd, id)?.path)?;
-        let mut dirs = saved_dirs(tree.newest_node_metadata(METADATA_KEY));
-        dirs.retain(|dir| dir.is_dir());
-        Ok(dirs)
     }
 
     /// The session that started this one through session control, by id;

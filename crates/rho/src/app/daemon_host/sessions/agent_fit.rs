@@ -47,11 +47,12 @@ impl RhoOnly {
         }
     }
 
-    /// Why an agent on `runtime`, another than Rho's, cannot run the
-    /// session; `None` when it takes all the session holds.
+    /// Why an agent on `runtime` cannot run the session; `None` when it
+    /// takes all the session holds, as Rho's loop does.
     pub(super) fn refusal(&self, runtime: AgentRuntime) -> Option<Refused> {
         let takes_added_dirs = match runtime {
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli => true,
+            AgentRuntime::Rho => return None,
+            AgentRuntime::ClaudeCli => true,
             AgentRuntime::Antigravity | AgentRuntime::Devin => false,
         };
         if self.left_out != LeftOut::default() {

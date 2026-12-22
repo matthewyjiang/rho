@@ -417,7 +417,8 @@ impl ExternalLaunch {
             PromptPolicy::Extend(text) => {
                 *text = agent_session_instructions(
                     text,
-                    (cwd, &added_dirs),
+                    cwd,
+                    &added_dirs,
                     home,
                     project,
                     served,

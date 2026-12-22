@@ -168,7 +168,8 @@ fn ui_tool(naming: McpToolNaming) -> String {
 /// that reads `project` and `skills` as they say.
 pub(crate) fn agent_session_instructions(
     definition: &str,
-    (cwd, added_dirs): (&Path, &[PathBuf]),
+    cwd: &Path,
+    added_dirs: &[PathBuf],
     home: Option<&Path>,
     project: ProjectInstructionFiles,
     served: Option<&ServedToolGuide>,
