@@ -282,10 +282,17 @@ fn unknown_keys_still_fail_the_load() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "config.toml", config);
         assert_eq!(upgrade(dir.path()).is_some(), upgrades, "{name}");
-        let error = Config::load(Some(dir.path().join("config.toml"))).unwrap_err();
+        let path = dir.path().join("config.toml");
+        let line = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .position(|line| line.starts_with("permision_mode"))
+            .unwrap()
+            + 1;
+        let error = Config::load(Some(path)).unwrap_err();
         assert_eq!(
             error.root_cause().to_string(),
-            "unknown key `behavior.permision_mode`",
+            format!("unknown key `behavior.permision_mode` (line {line}, column 1)"),
             "{name}"
         );
     }

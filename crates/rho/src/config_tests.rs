@@ -127,7 +127,7 @@ fn model_alias_targeting_unknown_provider_is_a_config_error() {
 
         assert!(
             format!("{error:#}").contains(&format!(
-                "model alias '{alias}' targets unknown provider 'nonexistent'"
+                "`model.aliases.{alias}`: names a provider rho does not have (line 5, column "
             )),
             "{case}: {error:#}"
         );
@@ -139,10 +139,10 @@ fn model_alias_targeting_unknown_provider_is_a_config_error() {
 #[test]
 fn undefined_model_alias_names_reference_site() {
     for (config, site) in [
-        ("[model]\nmodel = \"@missing\"\n", "session model"),
+        ("[model]\nmodel = \"@missing\"\n", "model.model"),
         (
             "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[internal_agents.session-title]\nmodel = \"@missing\"\n",
-            "internal agent 'session-title' model",
+            "internal_agents.session-title.model",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -154,7 +154,7 @@ fn undefined_model_alias_names_reference_site() {
 
         assert!(
             format!("{error:#}").contains(&format!(
-                "{site}: model alias '@missing' is not defined; define it in [model.aliases] or use a concrete model reference"
+                "`{site}`: names an alias that [model.aliases] does not define (line "
             )),
             "{error:#}"
         );

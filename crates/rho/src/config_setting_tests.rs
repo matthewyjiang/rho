@@ -139,12 +139,12 @@ fn bad_values_are_errors_at_their_key() {
         (
             "[agents.helper]\nruntime = \"claude-cli\"\nprovider = \"anthropic\"",
             "agents.helper",
-            "runtime claude-cli takes no provider or auth (line 1, column 2)",
+            "runtime claude-cli takes no provider or auth (line 1, column 9)",
         ),
         (
             "[agents.helper]\nruntime = \"codex\"",
             "agents.helper",
-            "runtime must be one of rho, claude-cli (line 1, column 2)",
+            "runtime must be one of rho, claude-cli (line 1, column 9)",
         ),
     ] {
         assert_eq!(

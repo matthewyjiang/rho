@@ -359,15 +359,15 @@ fn browser_rejects_a_zero_idle_limit_and_a_relative_executable() {
     for (line, expected) in [
         (
             r#"unload_idle_after = "0s""#,
-            "must be greater than zero\nin `unload_idle_after`",
+            "must be greater than zero, in `unload_idle_after` (line 2, column 21)",
         ),
         (
             r#"unload_idle_after = "soon""#,
-            "must be a duration such as \"5m\"\nin `unload_idle_after`",
+            "must be a duration such as \"5m\", in `unload_idle_after` (line 2, column 21)",
         ),
         (
             r#"executable = "chrome/chrome""#,
-            "must be an absolute path\nin `executable`",
+            "must be an absolute path, in `executable` (line 2, column 14)",
         ),
     ] {
         assert_eq!(
@@ -578,7 +578,7 @@ model = "opus"
         warnings,
         vec![ConfigWarning::Normalized {
             key: "internal_agents.runtime",
-            from: "\"claude-cli\"".into(),
+            from: "for agent 'compaction'".into(),
             to: "\"rho\" with the conversation selection; agent 'compaction' cannot delegate"
                 .into(),
         }]
@@ -619,7 +619,7 @@ auth = "api-key"
         warnings,
         vec![ConfigWarning::Normalized {
             key: "internal_agents.runtime",
-            from: "\"codex\"".into(),
+            from: "for agent 'advisor'".into(),
             to: "\"rho\" with the conversation selection".into(),
         }]
     );

@@ -47,7 +47,7 @@ fn a_problem_says_where_and_what_would_be_right_without_the_text() {
     let cases = [
         (
             format!("mode = \"auto\"\nenv = {{ TOKEN = \"{TOKEN} }}\n"),
-            "invalid basic string, expected `\"` (line 2, column 33)",
+            "unclosed inline table, expected `}` (line 2, column 34)",
         ),
         (
             format!("mode = \"{TOKEN}\"\n"),
@@ -103,18 +103,18 @@ fn a_problem_says_where_and_what_would_be_right_without_the_text() {
 #[test]
 fn a_place_is_the_value_or_the_nearest_table_above_a_missing_one() {
     let text = "top = 1\n\n[a.b]\nc = \"é\"\nd = { e = 2 }\n";
-    let cases: [(&[&str], Option<(usize, usize)>); 5] = [
-        (&["top"], Some((1, 7))),
-        (&["a", "b", "c"], Some((4, 5))),
-        (&["a", "b", "d", "e"], Some((5, 11))),
-        (&["a", "b", "missing"], Some((3, 4))),
-        (&["missing"], None),
-    ];
-    for (path, expected) in cases {
+    for (path, expected) in [
+        ("top", Some((1, 7))),
+        ("a.b.c", Some((4, 5))),
+        ("a.b.d.e", Some((5, 11))),
+        ("a.b.missing", Some((3, 4))),
+        ("missing", None),
+    ] {
+        let names = path.split('.').collect::<Vec<_>>();
         assert_eq!(
-            position(text, path),
+            position(text, &names),
             expected.map(|(line, column)| Position { line, column }),
-            "{path:?}"
+            "{path}"
         );
     }
 }

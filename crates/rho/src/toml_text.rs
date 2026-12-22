@@ -61,14 +61,11 @@ impl std::error::Error for TomlProblem {}
 
 impl TomlProblem {
     /// The problem a parser reported as `message` about `span` of `text`.
-    fn new(message: &str, text: Option<&str>, span: Option<Range<usize>>) -> Self {
-        let place = text.zip(span);
-        let about = place
-            .as_ref()
-            .and_then(|(text, span)| text.get(span.clone()));
+    fn new(message: &str, text: &str, span: Option<Range<usize>>) -> Self {
+        let about = span.clone().and_then(|span| text.get(span));
         Self {
             reason: reason(message, about),
-            at: place.map(|(text, span)| Position::at(text, span.start)),
+            at: span.map(|span| Position::at(text, span.start)),
         }
     }
 
@@ -125,27 +122,49 @@ pub(crate) fn document(text: &str) -> Result<DocumentMut, TomlProblem> {
 
 /// `text` read as a `T`.
 pub(crate) fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, TomlProblem> {
-    toml::from_str(text)
-        .map_err(|error| TomlProblem::new(error.message(), Some(text), error.span()))
+    toml::from_str(text).map_err(|error| TomlProblem::new(error.message(), text, error.span()))
 }
 
-/// `value`, part of a file read earlier, as a `T`.
+/// `value`, part of a file read earlier, as a `T`. The problem has no place:
+/// the value no longer knows it.
 pub(crate) fn from_value<T: DeserializeOwned>(value: toml::Value) -> Result<T, TomlProblem> {
-    value.try_into().map_err(|error: toml::de::Error| {
-        TomlProblem::new(error.message(), None, None).named(&error.to_string(), error.message())
+    value.clone().try_into().map_err(|error: toml::de::Error| {
+        let problem = match toml::to_string(&value) {
+            Ok(text) => reread::<T>(&text),
+            // Not a table, so not a file of its own.
+            Err(_) => TomlProblem {
+                reason: reason(error.message(), value.as_str()),
+                at: None,
+            },
+        };
+        problem.named(&error.to_string(), error.message())
     })
 }
 
 /// `table` as a `T`. `text` is the file whose [`spanned`] document holds the
-/// table, or `None` for one of no file.
+/// table, or `None` for one of no file, whose problem has no place.
 pub(crate) fn from_table<T: DeserializeOwned>(
     table: Table,
     text: Option<&str>,
 ) -> Result<T, TomlProblem> {
-    toml_edit::de::from_document(DocumentMut::from(table)).map_err(|error: toml_edit::de::Error| {
-        TomlProblem::new(error.message(), text, error.span())
-            .named(&error.to_string(), error.message())
+    let document = DocumentMut::from(table);
+    toml_edit::de::from_document(document.clone()).map_err(|error: toml_edit::de::Error| {
+        let problem = match text {
+            Some(text) => TomlProblem::new(error.message(), text, error.span()),
+            None => reread::<T>(&document.to_string()),
+        };
+        problem.named(&error.to_string(), error.message())
     })
+}
+
+/// Why `text`, written from values that do not read as a `T`, does not. Read
+/// as text, a problem knows what it is about, so [`reason`] can tell whether
+/// it quotes that. Its place would be one in no file a person has.
+fn reread<T: DeserializeOwned>(text: &str) -> TomlProblem {
+    TomlProblem {
+        reason: from_str::<T>(text).map_or_else(|problem| problem.reason, |_| REFUSED.to_owned()),
+        at: None,
+    }
 }
 
 /// `text` as a document that knows where each item sits, or `None` when it
@@ -155,6 +174,7 @@ pub(crate) fn spanned(text: &str) -> Option<Document<&str>> {
 }
 
 /// Where `text` sets the key path `path`: its value, or its name for a table.
+/// For a path the text does not hold, where the nearest table above it is.
 pub(crate) fn position(text: &str, path: &[&str]) -> Option<Position> {
     let document = spanned(text)?;
     let (key, item) = entry(document.as_table(), path)?;
@@ -169,21 +189,27 @@ pub(crate) fn name_position(text: &str, path: &[&str]) -> Option<Position> {
     Some(Position::at(text, key.span()?.start))
 }
 
+/// The entry at `path`, or the nearest one above it that is there, as when a
+/// required setting is missing from its table.
 fn entry<'a>(root: &'a Table, path: &[&str]) -> Option<(&'a Key, &'a Item)> {
     let (first, rest) = path.split_first()?;
     let mut found = root.get_key_value(first)?;
     for name in rest {
-        found = match found.1 {
-            Item::Table(table) => table.get_key_value(name)?,
-            Item::Value(value) => value.as_inline_table()?.get_key_value(name)?,
-            Item::None | Item::ArrayOfTables(_) => return None,
+        let below = match found.1 {
+            Item::Table(table) => table.get_key_value(name),
+            Item::Value(value) => value
+                .as_inline_table()
+                .and_then(|table| table.get_key_value(name)),
+            Item::None | Item::ArrayOfTables(_) => None,
         };
+        let Some(below) = below else { break };
+        found = below;
     }
     Some(found)
 }
 
 fn syntax(error: &toml_edit::TomlError, text: &str) -> TomlProblem {
-    TomlProblem::new(error.message(), Some(text), error.span())
+    TomlProblem::new(error.message(), text, error.span())
 }
 
 #[cfg(test)]

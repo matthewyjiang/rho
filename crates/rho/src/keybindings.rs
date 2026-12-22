@@ -493,7 +493,7 @@ impl FromStr for KeyBinding {
                 }
             }
         }
-        let code = code.ok_or_else(|| "key binding has no key")?;
+        let code = code.ok_or("key binding has no key")?;
         Ok(Self { modifiers, code })
     }
 }
