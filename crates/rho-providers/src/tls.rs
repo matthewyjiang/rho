@@ -1,4 +1,4 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, OnceLock};
 
 use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -47,31 +47,39 @@ pub(crate) fn reqwest_client() -> reqwest::Client {
 pub(crate) fn reqwest_client_builder() -> reqwest::ClientBuilder {
     ensure_rustls_ring_provider();
     let builder = reqwest::Client::builder();
-    if *HAS_CA_CERTIFICATES {
+    let provider = CryptoProvider::get_default().expect("ring was installed above");
+    if has_ca_certificates(provider) {
         return builder;
     }
-    builder.tls_backend_preconfigured(
-        rustls::ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoCaCertificates))
-            .with_no_client_auth(),
-    )
+    let refuses_https = rustls::ClientConfig::builder_with_provider(Arc::clone(provider))
+        .with_safe_default_protocol_versions()
+        .expect("ring supports rustls's default TLS versions")
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoCaCertificates(Arc::clone(provider))))
+        .with_no_client_auth();
+    builder.tls_backend_preconfigured(refuses_https)
 }
 
 /// Whether the platform verifier reqwest uses finds CA certificates. Loading
 /// them takes milliseconds, so one look serves the process.
-static HAS_CA_CERTIFICATES: LazyLock<bool> = LazyLock::new(|| {
-    CryptoProvider::get_default()
-        .is_some_and(|provider| Verifier::new(Arc::clone(provider)).is_ok())
-});
+fn has_ca_certificates(provider: &Arc<CryptoProvider>) -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    *FOUND.get_or_init(|| Verifier::new(Arc::clone(provider)).is_ok())
+}
 
 const NO_CA_CERTIFICATES: &str = "this machine has no CA certificates, so HTTPS can't be used; \
      install its `ca-certificates` package, or set SSL_CERT_FILE to a certificate bundle, \
      and restart rho";
 
+/// Whether `cause`, the text of a failed connection's root error, is
+/// [`NoCaCertificates`] refusing it.
+pub(crate) fn names_no_ca_certificates(cause: &str) -> bool {
+    cause.contains(NO_CA_CERTIFICATES)
+}
+
 /// Trusts no server: every certificate fails with [`NO_CA_CERTIFICATES`].
 #[derive(Debug)]
-struct NoCaCertificates;
+struct NoCaCertificates(Arc<CryptoProvider>);
 
 impl NoCaCertificates {
     fn refuse<T>() -> Result<T, rustls::Error> {
@@ -110,12 +118,6 @@ impl ServerCertVerifier for NoCaCertificates {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        CryptoProvider::get_default()
-            .map(|provider| {
-                provider
-                    .signature_verification_algorithms
-                    .supported_schemes()
-            })
-            .unwrap_or_default()
+        self.0.signature_verification_algorithms.supported_schemes()
     }
 }
