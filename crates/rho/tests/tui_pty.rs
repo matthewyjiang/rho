@@ -1512,7 +1512,8 @@ fn keep_warm_is_not_offered_when_the_setting_is_off() {
 
 // Covers: the daemon pings an idle session's prompt cache as its schedule
 // comes due, a ping that read the cache earns another, one that missed stops
-// the warming with a notice, and `/info` totals the spend.
+// the warming with a notice, the status line counts the pings only while it
+// warms, and `/info` totals the spend.
 // Owner: interactive UX (PTY)
 #[test]
 fn keep_warm_pings_the_prompt_cache_while_a_process_holds_it() {

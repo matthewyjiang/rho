@@ -83,7 +83,8 @@ fn step_to_ping(harness: &PtyHarness, nth: u64) -> Result<()> {
 // Covers: a `keep_warm` process holds the cache once its turn ends, the
 // daemon pings when the cache's schedule comes due with nobody typing, a
 // ping that read the cache earns another, one that missed stops the warming
-// with a notice, and `/info` totals what both cost.
+// with a notice, the status line counts the pings only while it warms, and
+// `/info` totals what both cost.
 // Owner: interactive UX (PTY)
 #[cfg(unix)]
 pub(super) const KEEP_WARM_PINGS_SCENARIO: Scenario = Scenario::new(
@@ -108,12 +109,21 @@ pub(super) const KEEP_WARM_PINGS_SCENARIO: Scenario = Scenario::new(
         },
         // The turn's last model call has read the cache by then.
         TURN_IDLE,
+        // A model with no catalog price gets five pings.
+        Step::WaitText {
+            text: "warming cache · 0/5",
+            timeout: STREAM,
+        },
         Step::Phase("first_ping_reads"),
         Step::Custom(|harness| step_to_ping(harness, 1)),
         // The status line's session cost: the fixture prices only pings, at
         // $0.001 each.
         Step::WaitText {
             text: "$0.001",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "warming cache · 1/5",
             timeout: STREAM,
         },
         Step::Phase("second_ping_misses"),
@@ -126,6 +136,10 @@ pub(super) const KEEP_WARM_PINGS_SCENARIO: Scenario = Scenario::new(
         Step::WaitText {
             text: "cache warm stopped: a ping missed the prompt cache",
             timeout: STREAM,
+        },
+        Step::WaitTextGone {
+            text: "warming cache",
+            timeout: SETTLE,
         },
         Step::Phase("spend"),
         Step::SubmitText("/info"),
