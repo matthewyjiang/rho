@@ -68,19 +68,18 @@ impl GitService for Machine {
             ..
         } = params;
         log_call_counted(&caller, GIT_REPOS, &folders);
-        for folder in &folders {
-            absolute(folder)?;
-        }
         let environment = self.login_environment().await;
         let files = dot_git::Files::for_environment(&environment);
         let (environment, candidates) = (&environment, icon_candidates.as_slice());
         let folders = stream::iter(folders)
-            .map(move |folder| look_at(folder, environment, files, candidates))
+            .map(move |folder| async move {
+                look_at(folder.clone(), environment, files, candidates)
+                    .await
+                    .unwrap_or_else(|error| GitFolder::failed(folder, error.message))
+            })
             .buffered(REPOS_AT_ONCE)
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect::<Result<_, _>>()?;
+            .collect()
+            .await;
         Ok(GitReposResponse::new(folders))
     }
 
@@ -172,16 +171,18 @@ enum Reader {
     Git,
 }
 
-/// What `repos` answers for `folder`, which is absolute: where it is
-/// first, then, only in a repository, what it holds; each read by `files`
-/// when there are some, or by git where those could answer otherwise.
+/// What `repos` answers for `folder`: where it is first, then, only in a
+/// repository, what it holds; each read by `files` when there are some, or
+/// by git where those could answer otherwise. An error, which `repos`
+/// answers for this folder alone, when it is not absolute or the work
+/// stopped.
 async fn look_at(
     folder: HostPath,
     environment: &ClientEnvironment,
     files: Option<dot_git::Files>,
     candidates: &[String],
 ) -> Result<GitFolder, RpcError> {
-    let path = PathBuf::from(folder.as_str());
+    let path = absolute(&folder)?.to_owned();
     let read = match files {
         Some(files) => {
             let path = path.clone();

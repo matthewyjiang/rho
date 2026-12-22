@@ -8,9 +8,10 @@
 //! permissions and the login environment of [`super::HOST_INFO`], never
 //! prompting, and the daemon logs it with the folders and URL it names, a
 //! URL's credentials left out. Folders are absolute; a relative one gets
-//! [`crate::ErrorCode::InvalidParams`]. A path git names that is not UTF-8
-//! cannot travel in a [`HostPath`], so the calls answer as if git could not
-//! read that repository.
+//! [`crate::ErrorCode::InvalidParams`], or from [`GIT_REPOS`] its own
+//! [`GitFolder::error`]. A path git names that is not UTF-8 cannot travel in
+//! a [`HostPath`], so the calls answer as if git could not read that
+//! repository.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -64,18 +65,24 @@ impl GitReposResponse {
 #[non_exhaustive]
 pub struct GitFolder {
     /// The repository it is in; absent outside one, as for a folder that
-    /// is gone or one git cannot read.
+    /// is gone or one git cannot read, and with an `error`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<GitRepo>,
     /// The project it belongs to: the main checkout of its repository, a
     /// linked worktree's included, or the worktree itself for a bare
     /// repository's; outside a repository the folder with its symlinks
     /// resolved, as [`super::FS_LOOK`] resolves it, or as asked when it
-    /// cannot be.
+    /// cannot be or with an `error`.
     pub project: HostPath,
     /// The first of the icon candidates that is a file in `project`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<GitIcon>,
+    /// Why the daemon could not look at this folder, for people, as for one
+    /// that is not absolute on its machine; the other folders answer all
+    /// the same. Absent for a folder that is gone or one git cannot read. A
+    /// daemon before rho 3.28 never sends it: it refuses the whole call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl GitFolder {
@@ -84,6 +91,18 @@ impl GitFolder {
             repo,
             project,
             icon,
+            error: None,
+        }
+    }
+
+    /// The answer for `folder`, as asked, that the daemon could not look at
+    /// for the reason `error` gives people.
+    pub fn failed(folder: HostPath, error: impl Into<String>) -> Self {
+        Self {
+            repo: None,
+            project: folder,
+            icon: None,
+            error: Some(error.into()),
         }
     }
 }
