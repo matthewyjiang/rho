@@ -246,8 +246,9 @@ struct Checks {
 impl Checks {
     /// Makes `listed`, of `total` when the adapter says, agree with the
     /// rollup of `summary`: checks it says are pending or failing are never
-    /// read as all passed. One check stands for them all when none is
-    /// listed, and for the failed one when only the others are.
+    /// read as all passed, though the required ones listed may be. One check
+    /// stands for them all when none is listed, and for the failed one when
+    /// only the others are.
     fn new(mut listed: Vec<CheckRun>, total: Option<u32>, summary: &PrSummary) -> Self {
         let rollup = summary.change.rollup;
         let all = |status| CheckRun {

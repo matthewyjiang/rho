@@ -168,15 +168,17 @@ impl Adapter {
             .map_err(|failed| self.for_want_of_a_shell(failed, origin))
     }
 
-    /// `failed`, unless the login shell failed and rho looked in what that
-    /// shell starts from: that says nothing about the adapter, so it is no
-    /// definite answer, as one that ends a watch is.
+    /// `failed`, unless the login shell failed and what rho misses is
+    /// something that shell finds: that says nothing about the adapter, so
+    /// it is no definite answer, as one that ends a watch is.
     fn for_want_of_a_shell(&self, failed: AdapterFailed, origin: Origin) -> AdapterFailed {
-        if origin == Origin::LoginShell || self.login.account().is_none() {
+        let by_path = failed.kind == FailedAs::NoProgram
+            && !matches!(self.config.program, ForgeProgram::Named(_));
+        if by_path || origin == Origin::LoginShell || self.login.account().is_none() {
             return failed;
         }
         let why = format!(
-            "{} Your login shell gave rho no environment, so rho looked without it. Check the files that shell reads, then restart the daemon.",
+            "{} Your login shell gave rho no environment, so rho looked without it. Check the files that shell reads. If this stays, restart the daemon.",
             failed.message
         );
         AdapterFailed::new(FailedAs::NotStarted, why)

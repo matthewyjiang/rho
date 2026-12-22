@@ -28,6 +28,7 @@ use super::{
         url_on_adapter, Named,
     },
     read_config_file,
+    shutdown_signal::{ShutdownSignals, TerminalClosed},
     user_login::UserLogin,
 };
 use crate::{
@@ -61,11 +62,13 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
 
     let login = Arc::new(UserLogin::of_this_account());
     let adapter = Adapter::new(named.pr.repo.host.clone(), config, login);
+    // The adapter has a session of its own, which none of these reach:
+    // dropping the check kills it.
+    let (mut stops, mut closed) = (ShutdownSignals::install()?, TerminalClosed::install()?);
     let report = tokio::select! {
         report = check(&adapter, &named) => report,
-        // The adapter has a session of its own, which Ctrl+C doesn't reach:
-        // dropping the check kills it.
-        _ = tokio::signal::ctrl_c() => bail!("interrupted"),
+        signal = stops.recv() => bail!("interrupted by {}", signal?),
+        () = closed.recv() => bail!("the terminal closed"),
     };
     print!("{}", escape_controls(&report.to_string(), LineBreaks::Keep));
     match report.wrong() {
