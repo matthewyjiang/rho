@@ -1,17 +1,15 @@
 //! [`ExternalForge`]: reads, acts and says how it is through an adapter.
 
 use std::{
+    collections::{HashSet, VecDeque},
     future::Future,
     path::PathBuf,
     pin::Pin,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, PoisonError,
-    },
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
-use futures_util::{stream, StreamExt as _};
+use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
         read_acted, read_branch, read_description, read_detail, read_status, read_summary,
@@ -20,6 +18,7 @@ use rho_protocol::{
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
+use tokio::time::Instant;
 
 use super::{
     answer::{self, About, Offers},
@@ -46,6 +45,16 @@ use crate::{
 /// 4.1 s, 1.1 s, 1.0 s and 1.1 s.
 pub(super) const CALLS_AT_ONCE: usize = 8;
 
+/// A call that failed after at least this long may have waited for a forge
+/// that is out of reach. One that failed sooner costs a read little: at this
+/// long each, a read of [`super::super::gh_query::SUMMARIES_PER_QUERY`] pull
+/// requests ends in 13 rounds, 65 s, about one call's deadline.
+///
+/// Receipt (2026-12-22): on a Gitea on this machine the slowest of
+/// [`CALLS_AT_ONCE`] calls took 0.4 s. The documented adapter gives an
+/// unreachable forge 30 s.
+pub(super) const SLOW_FAILURE: Duration = Duration::from_secs(5);
+
 /// How long rho believes what an adapter's `describe` said. Listing the
 /// forges asks it anew, and so does any edit of `[forges]`.
 const DESCRIBED_FOR: Duration = Duration::from_secs(10 * 60);
@@ -68,6 +77,7 @@ pub(crate) struct Look {
 }
 
 /// One call a read makes.
+#[derive(Clone, Copy)]
 enum Ask<'a> {
     Branch(&'a BranchId),
     Summary(&'a PrId),
@@ -295,36 +305,92 @@ impl ExternalForge {
     }
 
     /// Asks everything in `plan`, [`CALLS_AT_ONCE`] at a time. Each failure
-    /// is its own branch's or pull request's. While the last call to end is
-    /// one that hung, the forge is taken to be down, and the rest fail
-    /// without a call: they would hold up the host's reads for a minute per
-    /// [`CALLS_AT_ONCE`] of them.
+    /// is its own branch's or pull request's. After one that
+    /// [`may_be_out_of_reach`] no call starts until one that is running says
+    /// otherwise. When none does, it may be their repositories that are
+    /// broken, so one call each asks about others. When those say the same,
+    /// or there are none, the rest fail without a call: they would hold up
+    /// the host's reads for up to a minute per [`CALLS_AT_ONCE`] of them.
     async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, AdapterFailed> {
         let ready = &self.adapter.ready().await?;
         let offers = &*self.offers(ready).await?;
-        let down = &AtomicBool::new(false);
         let branches = plan.branches.iter().map(Ask::Branch);
         let links = plan.links.iter().map(Ask::Summary);
         let details = plan.details.iter().map(Ask::Detail);
-        let calls: Vec<_> = branches
-            .chain(links)
-            .chain(details)
-            .map(|ask| async move {
-                if down.load(Ordering::Relaxed) {
-                    return ask.given_up();
-                }
-                let answered = self.answer(ready, offers, ask).await;
-                down.store(answered.timed_out(), Ordering::Relaxed);
-                answered
-            })
-            .collect();
+        let mut asks: VecDeque<_> = branches.chain(links).chain(details).collect();
+        let call = |ask| async move {
+            let repo = Ask::repo(ask);
+            let started = Instant::now();
+            let answered = self.answer(ready, offers, ask).await;
+            (repo, answered, started.elapsed())
+        };
         let mut batch = Batch::default();
-        let mut answers = stream::iter(calls).buffer_unordered(CALLS_AT_ONCE);
-        while let Some(answered) = answers.next().await {
+        let mut running = FuturesUnordered::new();
+        running.extend(asks.drain(..asks.len().min(CALLS_AT_ONCE)).map(call));
+        // The repositories of the slow failures since a call last said that
+        // the forge is there.
+        let mut silent = HashSet::new();
+        let mut asked_others = false;
+        while let Some((repo, answered, took)) = running.next().await {
+            if may_be_out_of_reach(answered.failed_as(), took) {
+                silent.insert(repo);
+                if running.is_empty() && !asked_others {
+                    asked_others = true;
+                    // The silent ones go last, or an answer about another
+                    // would only start more calls about them.
+                    asks.make_contiguous()
+                        .sort_by_key(|ask| silent.contains(ask.repo()));
+                    running.extend(take_one_per_repo(&mut asks, &mut silent).map(call));
+                }
+            } else {
+                silent.clear();
+                asked_others = false;
+                let free = asks.len().min(CALLS_AT_ONCE - running.len());
+                running.extend(asks.drain(..free).map(call));
+            }
             answered.keep(&mut batch);
+        }
+        for ask in asks {
+            ask.given_up().keep(&mut batch);
         }
         Ok(batch)
     }
+}
+
+/// Whether a call that `took` this long, and failed as `failed` if it did,
+/// may have failed because the forge is out of reach, and not for its own
+/// branch or pull request alone.
+pub(super) fn may_be_out_of_reach(failed: Option<FailedAs>, took: Duration) -> bool {
+    match failed {
+        Some(FailedAs::TimedOut | FailedAs::Failed) => took >= SLOW_FAILURE,
+        // The forge answered, or the program never ran.
+        None
+        | Some(
+            FailedAs::NoProgram
+            | FailedAs::NoVariable
+            | FailedAs::NotStarted
+            | FailedAs::BadAnswer
+            | FailedAs::NotFound
+            | FailedAs::SignedOut,
+        ) => false,
+    }
+}
+
+/// Takes the first of `asks` about each repository that isn't in `asked`
+/// yet, up to [`CALLS_AT_ONCE`], and adds those repositories to it.
+fn take_one_per_repo<'a>(
+    asks: &mut VecDeque<Ask<'a>>,
+    asked: &mut HashSet<&'a RepoId>,
+) -> impl Iterator<Item = Ask<'a>> {
+    let mut taken = Vec::new();
+    asks.retain(|ask| {
+        let take = taken.len() < CALLS_AT_ONCE && asked.insert(ask.repo());
+        if take {
+            taken.push(*ask);
+        }
+        !take
+    });
+    taken.into_iter()
 }
 
 /// Whether `summary` may merge at `head`, the commit the person saw, or why
@@ -349,11 +415,17 @@ fn repo(repo: &RepoId) -> Repo {
     Repo::new(&repo.owner, &repo.name)
 }
 
-impl Ask<'_> {
+impl<'a> Ask<'a> {
+    fn repo(self) -> &'a RepoId {
+        match self {
+            Self::Branch(branch) => &branch.repo,
+            Self::Summary(pr) | Self::Detail(pr) => &pr.repo,
+        }
+    }
+
     fn given_up(self) -> Answered {
         let failed = || {
-            let why =
-                "The adapter didn't answer rho's last call in time, so rho didn't make this one.";
+            let why = "The adapter's last calls all failed slowly, so rho didn't make this one.";
             AdapterFailed::new(FailedAs::TimedOut, why)
         };
         match self {
@@ -365,13 +437,13 @@ impl Ask<'_> {
 }
 
 impl Answered {
-    fn timed_out(&self) -> bool {
+    fn failed_as(&self) -> Option<FailedAs> {
         let failed = match self {
             Self::Branch(_, found) => found.as_ref().err(),
             Self::Summary(_, summary) => summary.as_ref().err(),
             Self::Detail(_, detail) => detail.as_ref().err(),
         };
-        failed.is_some_and(|failed| failed.kind == FailedAs::TimedOut)
+        failed.map(|failed| failed.kind)
     }
 
     fn keep(self, batch: &mut Batch) {
