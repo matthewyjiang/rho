@@ -206,8 +206,7 @@ fn failure(outcome: LoginOutcome) -> String {
 // one brings the same link again with another instruction, and the whole one
 // ends it with success. Meanwhile a second client is refused as busy for
 // that runtime only, a code nobody waits for is refused, and no agent opens
-// a browser on the daemon's machine. Nothing of an agent runs once its end
-// is told.
+// a browser on the daemon's machine. No process of an agent's is left.
 // Owner: daemon runtime logins (daemon_host/runtime_logins.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_signs_in_a_runtimes_agent() {

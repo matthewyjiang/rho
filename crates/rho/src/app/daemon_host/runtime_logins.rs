@@ -19,7 +19,9 @@
 //!
 //! However a login ends, its agent has ended and what it started has been
 //! killed before the login's place is free and its client hears of the end.
-//! A stopping daemon waits for that ([`Logins::agents_stopped`]).
+//! A stopping daemon waits for that ([`Logins::agents_stopped`]). Only a
+//! daemon that is itself killed leaves one: Claude Code goes on once its
+//! input closes.
 
 use std::{
     process::{ExitStatus, Stdio},
@@ -225,7 +227,11 @@ pub(super) async fn start(
 ) -> Result<(RuntimeLoginResponse, LoginStream), RpcError> {
     let environment = session_environment(&params.environment)?;
     let login = AgentLogin::find(params.runtime, &environment)?;
-    login.check_version(&environment).await?;
+    tokio::select! {
+        checked = login.check_version(&environment) => checked?,
+        // A stop does not wait for the answer; the claim below refuses.
+        () = logins.stopping() => {}
+    }
     let id = LoginId::new(uuid::Uuid::new_v4().to_string());
     let cancel = CancellationToken::new();
     let slot = logins.claim(LoginKey::Runtime(login.runtime()), &id, &cancel)?;
@@ -261,8 +267,8 @@ pub(super) fn hand_code(
     logins.hand_code(params)
 }
 
-/// Runs one sign-in to its end and tells its client how it ended, once
-/// nothing of the agent is left.
+/// Runs one sign-in to its end and tells its client how it ended, once the
+/// agent has ended and what it started has been killed.
 async fn run(
     login: AgentLogin,
     mut agent: Agent,
