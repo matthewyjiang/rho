@@ -107,6 +107,7 @@ unload_idle_after = "5m" # close the browser after this long unused
 advisor_mode = false
 enable_subagents = true
 agent_concurrency = 10 # 1 to 512, or "unlimited"
+provider_max_retries = 9 # waits double from 1 second up to 5 minutes; 0 never retries
 workspace_rewind = true # native file-tool checkpoints; restart after changing; false opts out
 edit_tool = "auto" # auto, str_replace, or apply_patch
 permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised

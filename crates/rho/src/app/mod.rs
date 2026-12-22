@@ -61,6 +61,7 @@ pub(crate) mod question_choices;
 #[cfg(debug_assertions)]
 pub(crate) mod quiet_notice_signal;
 mod read_only_session;
+mod retry_wait;
 mod runtime_builder;
 pub(crate) mod sdk_config;
 mod secret_input;

@@ -106,6 +106,10 @@ fn out_of_range_values_name_the_key_limit_and_value() {
             "`behavior.agent_concurrency`: must be a whole number or \"unlimited\"; got \"lots\"",
         ),
         (
+            "[behavior]\nprovider_max_retries = 4294967296\n",
+            "`behavior.provider_max_retries`: must be at most 4294967295; got 4294967296",
+        ),
+        (
             "[output]\nmax_output_bytes = -1\n",
             "`output.max_output_bytes`: must be at least 1; got -1",
         ),

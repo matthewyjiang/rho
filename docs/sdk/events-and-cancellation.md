@@ -103,10 +103,12 @@ Retracting a steer that the provider already claimed or delivered mid-turn retur
 
 The core runtime retries a model turn when either of these conditions occurs:
 
-- The normalized assistant response is malformed. At most two malformed responses are accepted within the turn budget.
-- The provider returns a `ProviderError` classified as retryable. Retryable failures use exponential delays of 1, 2, and 4 seconds. When the provider supplies `Retry-After`, the runtime waits the greater of that hint (capped at 60 seconds) and the exponential delay so short provider waits are honored without stalling interactive sessions on multi-hour quota resets.
+- The normalized assistant response is malformed. It is retried once, without a wait.
+- The provider returns a `ProviderError` classified as retryable. The wait before each retry doubles from 1 second and is capped at 5 minutes. When the provider supplies `Retry-After`, the runtime waits the greater of that hint and the doubling delay, under the same cap.
 
-A model turn makes at most four logical provider requests in total. Malformed responses and retryable provider failures share that bound. Permanent provider failures are returned immediately. Cancellation interrupts both an active request and a retry delay.
+`RhoBuilder::provider_max_retries` sets how many retries one model turn makes after its first request. It defaults to `DEFAULT_PROVIDER_MAX_RETRIES`, 9, whose waits add up to about 8.5 minutes; `0` never retries, so set it low for work that must fail fast. Malformed responses and retryable provider failures share that budget. Permanent provider failures are returned immediately. Cancellation interrupts both an active request and a retry delay, and the run keeps accepting steering and reporting its async jobs during the delay.
+
+When a retryable failure is about to be retried, the runtime emits `ProviderRetryScheduled { retry, max_retries, wait }`, with the actual wait, and then the `ProviderStreamReset` for the same failure. Show it, since a wait of minutes otherwise looks like a hang. `NEXT_MAJOR(rho-sdk): move retry, max_retries and wait into ProviderStreamResetReason::RetryableFailure and remove RunEvent::ProviderRetryScheduled.`
 
 Before retrying, the runtime emits `ProviderStreamReset` with a structured reason. Retryable provider failures use `RetryableFailure { kind, retry_after }`, where `retry_after` is `Some` only when the provider supplied a nonzero wait. Any text, reasoning, or tool-call deltas emitted since the preceding model-step boundary belong to the abandoned attempt. Hosts rendering live output must discard that attempt before rendering subsequent deltas. Usage reported by the abandoned attempt remains billable and is recorded as a separate physical request; hosts should retain it when presenting cumulative usage. The terminal `RunOutcome` contains usage from the successful response. The Rho TUI and headless reporter handle the reset. Rate-limit failures include a `/limits` pointer in the sanitized error message so hosts can direct users to usage windows.
 

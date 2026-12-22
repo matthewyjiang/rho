@@ -123,6 +123,7 @@ async fn switchable_session(
             system_prompt: SystemPrompt::None,
             reasoning: rho_sdk::ReasoningLevel::Medium,
             service_tier: None,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction: CompactionConfig {
                 auto_compact: true,
                 threshold_percent: 80,

@@ -266,6 +266,7 @@ fn agent_runtime(
             system_prompt: SystemPrompt::None,
             reasoning: rho_sdk::ReasoningLevel::Off,
             service_tier: None,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction,
             context_window: Some(1_000),
             usage_purpose: "agent",

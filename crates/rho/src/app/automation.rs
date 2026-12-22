@@ -317,9 +317,10 @@ async fn run_session(
     if let Some(reporter) = reporter {
         view = view.reporting_to(reporter);
     }
-    if let Some(stream) = jsonl {
-        view = view.streaming_jsonl(stream);
-    }
+    view = match jsonl {
+        Some(stream) => view.streaming_jsonl(stream),
+        None => view.telling_waits_on_stderr(),
+    };
     let herdr = &startup.herdr;
     let open = async {
         let runtime = SessionRuntime::open_new(

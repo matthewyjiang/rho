@@ -300,6 +300,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     inline_shell::INLINE_SHELL_DURING_TURN_SCENARIO,
     run_events::PROVIDER_RETRY_SCENARIO,
+    run_events::PROVIDER_OUTAGE_SCENARIO,
     run_events::WEB_SEARCH_ACTIVITY_SCENARIO,
     run_events::PROVIDER_DIAGNOSTIC_SCENARIO,
     AGENT_PROMPT_SCENARIO,

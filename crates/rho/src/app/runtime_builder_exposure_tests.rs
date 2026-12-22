@@ -69,6 +69,7 @@ fn runtime_for(
             system_prompt: SystemPrompt::None,
             reasoning: rho_sdk::ReasoningLevel::Off,
             service_tier: None,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction: CompactionConfig::from(config),
             context_window: None,
             usage_purpose: "agent",

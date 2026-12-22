@@ -39,6 +39,7 @@ pub(crate) static AGENT_SETTINGS: &[&dyn AnySetting<Config>] = &[
     &AGENT_CONCURRENCY,
     &MAX_SESSION_DEPTH,
     &MAX_PEER_CONVERSATION_HOPS,
+    &PROVIDER_MAX_RETRIES,
     &QUESTIONNAIRE_TIMEOUT,
     &WORKSPACE_REWIND,
     &KEEP_CACHE_WARM,
@@ -367,6 +368,27 @@ static MAX_PEER_CONVERSATION_HOPS: Setting<Config, u64> = Setting {
     },
     get: |config| u64::from(config.max_peer_conversation_hops),
     set: |config, hops| config.max_peer_conversation_hops = hops as u32,
+    validate: any_value,
+};
+
+static PROVIDER_MAX_RETRIES: Setting<Config, u64> = Setting {
+    key: "behavior.provider_max_retries",
+    meta: meta(
+        "agent",
+        Some("Provider"),
+        "Provider retries",
+        "Most times a turn asks the model provider again after a failure that may pass, such as a refused connection. Waits double from 1 second up to 5 minutes, so 9 retries last about 8.5 minutes, or up to 45 if the provider asks for longer waits. 0 means no retries.",
+        Apply::NextSession,
+    ),
+    // The ceiling is the type's: the wait is capped, so no count overflows.
+    // Receipt for the default: `DEFAULT_PROVIDER_MAX_RETRIES`.
+    spec: IntegerSpec {
+        min: 0,
+        max: Some(u32::MAX as u64),
+        unit: None,
+    },
+    get: |config| u64::from(config.provider_max_retries),
+    set: |config, retries| config.provider_max_retries = retries as u32,
     validate: any_value,
 };
 

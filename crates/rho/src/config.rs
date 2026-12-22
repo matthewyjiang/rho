@@ -259,6 +259,9 @@ pub struct Config {
     /// The most hops a peer conversation may take between a person's
     /// prompts (see [`DEFAULT_MAX_PEER_CONVERSATION_HOPS`]).
     pub max_peer_conversation_hops: u32,
+    /// The most times one model turn asks the provider again after its first
+    /// request (see [`rho_sdk::RhoBuilder::provider_max_retries`]).
+    pub provider_max_retries: u32,
     /// Offer the `advisor` tool, which reviews the session with the model
     /// configured for the `advisor` internal agent.
     pub advisor_mode: bool,
@@ -346,6 +349,7 @@ impl Default for Config {
             agent_concurrency: Some(DEFAULT_AGENT_CONCURRENCY),
             max_session_depth: DEFAULT_MAX_SESSION_DEPTH,
             max_peer_conversation_hops: DEFAULT_MAX_PEER_CONVERSATION_HOPS,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,

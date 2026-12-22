@@ -3,6 +3,9 @@ use pretty_assertions::assert_eq;
 use super::RunReporter;
 use crate::run_artifacts::RunArtifactIdentity;
 
+// Covers: a failed attempt's partial text leaves the status, which says which
+// retry the run waits for, and how long, through the reset that follows.
+// Owner: headless run status
 #[test]
 fn reporter_discards_partial_text_when_provider_attempt_resets() {
     let root = tempfile::tempdir().unwrap();
@@ -26,6 +29,11 @@ fn reporter_discards_partial_text_when_provider_attempt_resets() {
     reporter.on_event(&rho_sdk::RunEvent::AssistantTextDelta {
         text: "stale partial response".into(),
     });
+    reporter.on_event(&rho_sdk::RunEvent::ProviderRetryScheduled {
+        retry: 9,
+        max_retries: 9,
+        wait: std::time::Duration::from_secs(256),
+    });
     reporter.on_event(&rho_sdk::RunEvent::ProviderStreamReset {
         reason: rho_sdk::ProviderStreamResetReason::RetryableFailure {
             kind: rho_sdk::ProviderErrorKind::Unavailable,
@@ -37,6 +45,6 @@ fn reporter_discards_partial_text_when_provider_attempt_resets() {
     assert_eq!(reporter.status().last_text, None);
     assert_eq!(
         reporter.status().last_activity.as_deref(),
-        Some("retrying provider response")
+        Some("provider request failed; retry 9 of 9 in 4m 16s")
     );
 }
