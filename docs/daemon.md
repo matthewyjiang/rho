@@ -221,7 +221,7 @@ Only a folder that [`rho/fs/make_folder`](/protocol#files-on-the-daemon-s-machin
 
 - a folder it didn't make, or one that took the place of a folder it made
 - a folder that holds anything, hidden files included
-- a folder another job or a running process, such as a terminal, works in, one another session added, or one that has a saved session. A [session another agent runs](#external-agent-sessions), such as Claude Code, counts as saved from the start
+- a folder another job or a running process of yours, such as a terminal, works in, one another session added, or one that has a saved session. A [session another agent runs](#external-agent-sessions), such as Claude Code, counts as saved from the start
 - `leads` and `scratch` themselves, or anything made through one that is a symlink
 - a folder it made before it last started, since it keeps no record of them on disk
 

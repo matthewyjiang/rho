@@ -125,8 +125,7 @@ impl Sessions {
         );
         let change = Change::parse(params.change)?;
         if let Change::AddDirectory(dir) = &change {
-            // Absolute, so it is joined to nothing.
-            self.keep_added_dirs(&self.rho_home, std::slice::from_ref(dir));
+            self.keep_added_dirs(std::slice::from_ref(dir));
         }
         let (options, _) = self
             .apply_change(&params.session, change, after_compaction)

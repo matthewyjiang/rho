@@ -33,7 +33,7 @@ pub(super) fn make_folder(
     let Some(name) = name else {
         return Ok(root_path);
     };
-    // First: on Windows a removed folder still held open keeps its name.
+    // First: on Windows a removed folder may keep its name while held open.
     made.prune();
     for n in 1..=MAX_NAME_TRIES {
         let dest = if n == 1 {
@@ -58,8 +58,8 @@ pub(super) fn make_folder(
 
 /// Removes the folder at `path` when it is empty, as
 /// `remove_empty_folder` asks; one that isn't stays, and the call fails.
-/// Never recursive. `made` lets go of it first: Windows keeps a removed
-/// folder's name taken while anything holds the folder open.
+/// Never recursive. `made` lets go of it first: Windows may keep a
+/// removed folder's name taken while anything holds the folder open.
 pub(super) fn remove_empty_folder(path: &HostPath, made: &MadeFolders) -> Result<(), RpcError> {
     if let Ok(folder) = crate::paths::canonicalize(Path::new(path.as_str())) {
         made.forget(&folder);

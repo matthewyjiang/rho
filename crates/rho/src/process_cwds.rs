@@ -1,6 +1,7 @@
 //! The working directories of the processes running now, so worktree
 //! cleanup keeps one a shell, build, or `rho run --worktree` still works in
-//! though no daemon session knows of it.
+//! though no daemon session knows of it, and so does the removal of a dropped
+//! session's folder.
 
 use std::path::PathBuf;
 

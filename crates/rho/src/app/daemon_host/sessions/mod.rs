@@ -857,8 +857,9 @@ impl Sessions {
         first: FirstTurn,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let session = opened.engine.session_id().clone();
-        let added_dirs = &opened.setup.additional_directories;
-        self.keep_added_dirs(opened.engine.workspace_root(), added_dirs);
+        if let Some(runtime) = opened.engine.as_rho() {
+            self.keep_added_dirs(runtime.added_dirs().as_slice());
+        }
         let agent = opened.engine.job_agent();
         // A session new to the daemon leaves nothing saved if it is refused;
         // a reopened one keeps its file.

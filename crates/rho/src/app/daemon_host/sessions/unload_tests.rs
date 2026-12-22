@@ -6,7 +6,9 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{methods::FsMakeFolderParams, FsService as _};
+use rho_protocol::{
+    methods::FsMakeFolderParams, FsService as _, SessionChange, SessionConfigureParams,
+};
 use tempfile::TempDir;
 
 use crate::{
@@ -22,6 +24,7 @@ use crate::{
                 test_sessions::{load, load_in, Load},
                 LoadedSession, Sessions,
             },
+            wire::session_to_wire,
         },
         pull_requests::ScriptedForge,
     },
@@ -304,7 +307,7 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
             load_opened_in(&sessions, &root, Load::Unsaved, folder).await;
         }
         let saved = make_folder(&machine, &leads, "saved").await;
-        load_opened_in(&sessions, &root, Load::Saved, &saved).await;
+        let adding = load_opened_in(&sessions, &root, Load::Saved, &saved).await;
         let followed = make_folder(&machine, &leads, "followed").await;
         let following = load_opened_in(&sessions, &root, Load::Unsaved, &followed).await;
         let _follower = following.feed.attach(ResumeFrom::default());
@@ -317,7 +320,11 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
         std::fs::create_dir(&remade).unwrap();
         std::fs::remove_dir(&anew).unwrap();
         assert_eq!(make_folder(&machine, &leads, "anew").await, anew);
-        sessions.keep_added_dirs(&home, &[added]);
+        let add = SessionConfigureParams {
+            session: session_to_wire(adding.id.clone()),
+            change: SessionChange::AddDirectory { path: added },
+        };
+        sessions.configure(add).await.unwrap();
         let mut works_there = waiting_in(&worked_in);
         std::fs::write(filled.join("notes.md"), "").unwrap();
         kept.extend([saved, followed, moved]);

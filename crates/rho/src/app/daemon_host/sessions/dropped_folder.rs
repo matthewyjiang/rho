@@ -4,6 +4,7 @@
 //! daemon removes it (#2512). `MadeFolders` decides which folders those are.
 
 use std::{
+    cell::LazyCell,
     collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
@@ -50,11 +51,11 @@ impl Sessions {
         Ok((Workspace::parse("cwd", cwd)?, opening))
     }
 
-    /// Leaves the added directories `dirs` of a session in `workspace` to it:
-    /// none goes with another session.
-    pub(super) fn keep_added_dirs(&self, workspace: &Path, dirs: &[PathBuf]) {
+    /// Leaves `dirs`, absolute, to the session that adds them: none goes with
+    /// another session.
+    pub(super) fn keep_added_dirs(&self, dirs: &[PathBuf]) {
         for dir in dirs {
-            if let Ok(dir) = crate::paths::canonicalize(&workspace.join(dir)) {
+            if let Ok(dir) = crate::paths::canonicalize(dir) {
                 self.made_folders.forget(&dir);
             }
         }
@@ -70,12 +71,15 @@ impl Sessions {
             let gone: HashSet<&JobId> = dropped.iter().map(|session| &session.job).collect();
             let folders: HashSet<&PathBuf> =
                 dropped.iter().map(|session| &session.folder).collect();
+            // Read once, and only if a folder gets that far: it lists every
+            // process.
+            let cwds = LazyCell::new(crate::process_cwds::scan_blocking);
             for folder in folders {
                 let in_use = || {
                     jobs.list()
                         .iter()
                         .any(|job| job.workspace == *folder && !gone.contains(&job.id))
-                        || a_process_works_in(folder)
+                        || a_process_works_in(folder, cwds.as_deref())
                 };
                 let shown = folder.display();
                 match made.discard(folder, in_use) {
@@ -99,9 +103,10 @@ impl Sessions {
 }
 
 /// Whether a process works in `folder`, as a terminal a client opened there
-/// does; one rho cannot tell of counts. Blocking.
-fn a_process_works_in(folder: &Path) -> bool {
-    match crate::process_cwds::scan_blocking() {
+/// does, given the `cwds` of those rho may inspect. Where it can inspect none,
+/// one may.
+fn a_process_works_in(folder: &Path, cwds: Option<&[PathBuf]>) -> bool {
+    match cwds {
         Some(cwds) => cwds.iter().any(|cwd| cwd.starts_with(folder)),
         // Windows itself refuses to remove a folder a process works in.
         None => !cfg!(windows),

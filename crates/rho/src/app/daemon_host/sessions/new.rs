@@ -340,6 +340,8 @@ impl Sessions {
         };
         self.refuse_when_stopping()?;
         let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
+        // Before the open resolves them, so one gone already fails it.
+        self.keep_added_dirs(&setup.additional_directories);
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
         let parent = parent.as_ref().map(reopen::parse_session).transpose()?;
