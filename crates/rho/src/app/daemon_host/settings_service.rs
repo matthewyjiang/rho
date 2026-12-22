@@ -312,7 +312,7 @@ impl SettingsService for DaemonHost {
         params: McpSecretSetParams,
     ) -> Result<McpSecretSetResponse, RpcError> {
         let _held = self.sync.hold_stored_secrets().await;
-        mcp_secrets::set(params).await
+        mcp_secrets::set(params, self.sessions.settings()).await
     }
 
     async fn mcp_probe(&self, params: McpProbeParams) -> Result<McpProbeResponse, RpcError> {

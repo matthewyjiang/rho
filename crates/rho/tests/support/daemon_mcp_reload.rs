@@ -1,7 +1,7 @@
 //! A daemon session's MCP servers after `config.toml` changed, through the
 //! real binary: reloaded in place, from a client
-//! (`rho/session/mcp/reload`) and from the agent's `mcp_reload` tool, and
-//! those of the agents the session starts.
+//! (`rho/session/mcp/reload`) and from the agent's `mcp_reload` tool, those
+//! of the agents the session starts, and those of a saved session reopened.
 
 use std::path::{Path, PathBuf};
 
@@ -22,7 +22,7 @@ use serde_json::json;
 use super::{
     sessions::{
         delegate_and_deliver, files_holding, follow_up, settled, settled_job, through_codemode,
-        Sandbox, DEADLINE, WORKFLOW_AGENT,
+        Sandbox, DEADLINE, UNLOAD_SOON, WORKFLOW_AGENT,
     },
     setup::turn,
 };
@@ -653,6 +653,34 @@ async fn an_agent_command_starts_no_configured_server_while_config_does_not_load
             1,
             ["token-host\ntoken-host\n", "token-1\n"].map(str::to_owned),
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a secret stored for a server a hand edit moved never reaches the
+// place it left, even from a saved session that reopens once config stops
+// loading, on the last one the daemon read.
+// Owner: stored MCP secrets (`daemon_host/mcp_secrets.rs`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_servers_secret_stays_with_it_when_config_breaks() {
+    let sandbox = Sandbox::new();
+    let first = Probe::new(&sandbox);
+    let second = first.moved("second.txt");
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
+    move_probe(&sandbox, &client, &first, "token-1").await;
+    let session = sandbox.new_session(&client).await;
+    // Saved, so the unload has a file to reopen.
+    run(&sandbox, &client, &session, bash_true()).await;
+    sandbox.wait_unloaded(&session, /*times*/ 1).await;
+
+    move_probe(&sandbox, &client, &second, "token-2").await;
+    sandbox.set_config("bypass", "[unclosed\n");
+    run(&sandbox, &client, &session, bash_true()).await;
+
+    assert_eq!(
+        [first.starts(), second.starts()],
+        ["token-1\n", "token-2\n"].map(str::to_owned),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

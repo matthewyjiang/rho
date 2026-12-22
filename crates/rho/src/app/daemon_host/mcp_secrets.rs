@@ -15,14 +15,20 @@ use rho_protocol::{
 
 use rho_providers::credentials::CredentialError;
 
-use super::auth::{off_workers, repository};
+use super::{
+    auth::{off_workers, repository},
+    settings::ConfigStore,
+};
 use crate::{
     app::credential_writes,
     credential_store::UntrackedCredentialStore,
     tools::mcp::{secrets, validate_identity, validate_secret_name, McpSightings},
 };
 
-pub(super) async fn set(params: McpSecretSetParams) -> Result<McpSecretSetResponse, RpcError> {
+pub(super) async fn set(
+    params: McpSecretSetParams,
+    settings: &ConfigStore,
+) -> Result<McpSecretSetResponse, RpcError> {
     let McpSecretSetParams {
         server,
         name,
@@ -36,6 +42,13 @@ pub(super) async fn set(params: McpSecretSetParams) -> Result<McpSecretSetRespon
             format!("MCP secret `{name}` must not be empty"),
         ));
     }
+    // A saved session reopens on the last config the daemon read once the
+    // file stops loading. Read now, that one names the server where it is as
+    // its secret is stored, not where it was before a hand edit moved it.
+    settings
+        .config_to_open()
+        .await
+        .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
     off_workers(move || {
         open_store()?;
         secrets::store(&UntrackedCredentialStore, &server, &name, &value).map_err(store_error)?;
