@@ -332,10 +332,11 @@ pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bo
 }
 
 /// Whether settings that may win over [`STATUS_ARGS`] apply: an
-/// administrator's in `managed`, or at the path a variable names instead, or
-/// an organization's, which Claude Code keeps in its own folder. Only those
-/// in Linux's own folder were seen to win. The others are Claude Code's names for more
-/// of the same kind, so they count until they are known not to.
+/// administrator's in the folders `managed`, or at the path a variable names
+/// instead, or an organization's, which Claude Code keeps in its own folder.
+/// Only those in Linux's own folder were seen to win. The others are Claude
+/// Code's names for more of the same kind, so they count until they are known
+/// not to.
 fn settings_are_managed(managed: &[&Path], environment: &Ambient) -> bool {
     // One that cannot be looked at may be there.
     let exists = |path: &Path| {

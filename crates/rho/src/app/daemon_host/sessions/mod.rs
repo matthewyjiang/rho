@@ -187,7 +187,6 @@ mod workflows;
 mod worktree;
 
 use super::settings::ConfigStore;
-pub(super) use acp_turns::failure_kind;
 use background::SessionBackground;
 use browser::watch_browser;
 use cache_warm::KeepWarm;

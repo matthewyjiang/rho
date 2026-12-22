@@ -59,7 +59,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::{
         agent_binding::{CliRunInputs, ExternalAgent},
-        daemon_host::{jobs::JobRecord, wire::state_event},
+        daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
         session_events::{external_options, runtime_model, ExternalEvents},
         session_runtime::{
@@ -983,16 +983,4 @@ fn model_of(agent: &ExternalAgent) -> ModelIdentity {
         identity.runtime.as_str(),
         runtime_model(identity.model.as_deref()),
     )
-}
-
-/// What clients are told of a failed run of an external agent's, from what
-/// its status says of the failure.
-pub(in crate::app::daemon_host) fn failure_kind(
-    failure: Option<RunFailure>,
-) -> wire::TurnErrorKind {
-    match failure {
-        Some(RunFailure::ConversationNotRestored) => wire::TurnErrorKind::ConversationNotRestored,
-        Some(RunFailure::SignInRequired) => wire::TurnErrorKind::Authentication,
-        Some(RunFailure::Other) | None => wire::TurnErrorKind::Other,
-    }
 }

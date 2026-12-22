@@ -252,7 +252,7 @@ fn input_works_during_the_post_login_check() {
         .unwrap();
     let script = std::fs::read_to_string(&fake.adapter).unwrap();
     let hold = format!(
-        "#!/bin/sh\nif [ \"$3\" = status ] && [ -f '{}' ]; then touch '{}'; read -r _ < '{}'; fi\n",
+        "#!/bin/sh\nif [ \"$5\" = status ] && [ -f '{}' ]; then touch '{}'; read -r _ < '{}'; fi\n",
         fake.marker.display(),
         checking.display(),
         release.display(),
