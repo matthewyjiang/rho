@@ -60,9 +60,8 @@ pub enum VersionFix {
 /// counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct RestartCost {
-    /// How many things the restart would interrupt: jobs in progress
-    /// (queued, running, or waiting for input), logins under way, and
-    /// sessions with work of their own, such as a background process.
+    /// How many things the restart would interrupt, counted as
+    /// [`crate::DaemonStatus::in_progress`] counts them.
     pub in_progress: u64,
     /// How many other clients are connected, which the restart disconnects.
     /// They speak the daemon's protocol, so each needs updating or

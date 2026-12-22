@@ -8,7 +8,8 @@
 //!
 //! The adapter on the `PATH` wins; without one there, Rho runs its own copy,
 //! which [`super::install`] puts in the rho home ([`own_copy`]). Every lookup
-//! of the adapter goes through here, so none misses that copy.
+//! of the adapter goes through here, or as a workflow's does, which looks up
+//! any program by name, takes [`own_copy`] last, so none misses that copy.
 
 use std::{
     ffi::OsStr,

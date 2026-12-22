@@ -268,15 +268,14 @@ pub enum UpdateRestarting {
     /// [`super::DAEMON_STOPPING`] first, where the daemon names
     /// [`super::DaemonFeature::StoppingNotice`].
     Now,
-    /// It restarts once the `waiting_for` jobs, logins and turns in progress
-    /// finish, as [`super::DAEMON_STATUS`]'s `upgrade` reports.
+    /// It restarts once the `waiting_for` things in progress finish, as [`super::DAEMON_STATUS`]'s `upgrade` reports.
     #[non_exhaustive]
     WhenIdle { waiting_for: u64 },
     /// The new rho is installed at another path than the daemon's own,
     /// `at`, as mise and Scoop install it: this daemon stops rather than
     /// restarts ([`super::DaemonEnding::Replace`]), and the next client
-    /// starts the new rho. It stops once the `waiting_for` jobs, logins and
-    /// turns in progress finish, when the update asked
+    /// starts the new rho. It stops once the `waiting_for` things in
+    /// progress finish, when the update asked
     /// [`UpdateRestart::WhenIdle`] and some are; at once otherwise.
     #[non_exhaustive]
     Replaced {
@@ -291,7 +290,7 @@ pub enum UpdateRestarting {
 }
 
 impl UpdateRestarting {
-    /// [`Self::WhenIdle`], once `waiting_for` jobs, logins and turns finish.
+    /// [`Self::WhenIdle`], once `waiting_for` things in progress finish.
     pub fn when_idle(waiting_for: u64) -> Self {
         Self::WhenIdle { waiting_for }
     }

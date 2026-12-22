@@ -22,6 +22,7 @@
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
 use super::{
+    runtime_installs::install_command,
     sessions::{new_session_modes, session_environment},
     settings::ConfigStore,
 };
@@ -32,7 +33,7 @@ use crate::{
     },
     agent::AgentRuntime,
     app::session_events::runtime_model,
-    claude_runtime::{auth::ClaudeAuthError, executable::INSTALL_COMMAND, models::offered_models},
+    claude_runtime::{auth::ClaudeAuthError, models::offered_models},
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
     session_environment::Ambient,
@@ -107,7 +108,9 @@ impl Missing {
     /// Node.js an installed one lacks.
     fn claude(missing: ClaudeAuthError) -> Self {
         let install = matches!(missing, ClaudeAuthError::BinaryMissing { .. })
-            .then(|| wire::RuntimeInstall::new(INSTALL_COMMAND));
+            .then(|| install_command(AgentRuntime::ClaudeCli))
+            .flatten()
+            .map(wire::RuntimeInstall::new);
         Self {
             install,
             ..Self::by_hand(missing)

@@ -27,7 +27,7 @@ pub(super) enum LoginConfirm<S, E> {
         prompt_unsigned: fn(&mut App),
         prompt_signed_in: fn(&mut App, S),
         failed_status: &'static str,
-        is_binary_missing: fn(&E) -> bool,
+        cannot_start: fn(&E) -> bool,
     },
     /// Hand off immediately (Antigravity).
     Direct,
@@ -102,7 +102,7 @@ impl App {
                 prompt_unsigned,
                 prompt_signed_in,
                 failed_status,
-                is_binary_missing,
+                cannot_start,
             } => match (spec.query)().await {
                 Ok(status) if (spec.is_signed_in)(&status) => {
                     prompt_signed_in(self, status);
@@ -112,7 +112,7 @@ impl App {
                     prompt_unsigned(self);
                     Ok(())
                 }
-                Err(error) if is_binary_missing(&error) => {
+                Err(error) if cannot_start(&error) => {
                     prompt_unsigned(self);
                     Ok(())
                 }

@@ -23,7 +23,7 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, RpcError, RuntimeInstallParams, RuntimeInstallResponse, ShellService,
 };
-use tokio::sync::OnceCell;
+use tokio::sync::Mutex;
 
 use super::{
     devices::Devices,
@@ -31,10 +31,10 @@ use super::{
     machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
     mesh::Mesh,
-    runtime_installs::RuntimeInstalls,
+    runtime_installs::{LoginEnvironment, RuntimeInstalls},
     sessions::session_environment,
 };
-use crate::app::mesh::identity::ThisMachine;
+use crate::{app::mesh::identity::ThisMachine, claude_runtime::install::has_npm};
 
 /// How long the login shell may take to print its environment.
 //
@@ -134,11 +134,12 @@ impl Machine {
 /// Where the environment a machine's calls run programs with comes from.
 enum Environment {
     /// The user's login, as the passwd database names it, which sshd starts
-    /// too: an auto-started daemon's environment has no `SHELL`. The cell
+    /// too: an auto-started daemon's environment has no `SHELL`. The lock
     /// keeps what its shell printed the first time a call needed it, until
-    /// the daemon restarts. A shell that failed fast is asked again; one
-    /// that hung keeps its fallback, so no call waits on it twice.
-    Login(Login, OnceCell<(ClientEnvironment, Origin)>),
+    /// the daemon restarts or [`Machine::login_environment_again`] reads it
+    /// anew. A shell that failed fast is asked again; one that hung keeps
+    /// its fallback, so no call waits on it twice.
+    Login(Login, Mutex<Option<(ClientEnvironment, Origin)>>),
     /// No login, as on Windows or when the lookup failed: the daemon's own.
     Daemon,
     /// A test's, standing for what a login shell printed.
@@ -157,7 +158,8 @@ pub(super) enum Origin {
     /// programs this `PATH` doesn't, and the shell is asked again next time.
     Fallback,
     /// The login shell hung, and this is what it starts from until the
-    /// daemon restarts: nothing asks that shell again.
+    /// daemon restarts: only [`Machine::login_environment_again`] asks that
+    /// shell again.
     Hung,
 }
 
@@ -223,7 +225,7 @@ impl Machine {
 
     fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
         let environment = match login {
-            Some(login) => Environment::Login(login, OnceCell::new()),
+            Some(login) => Environment::Login(login, Mutex::default()),
             None => Environment::Daemon,
         };
         Self::with(rho_home, environment, daemon)
@@ -296,33 +298,51 @@ impl Machine {
             #[cfg(test)]
             Environment::Given(environment) => return (environment.clone(), Origin::LoginShell),
         };
-        let read = read
-            .get_or_try_init(|| async {
-                match login_shell_environment(login).await {
-                    Ok(environment) => Ok((environment, Origin::LoginShell)),
-                    Err(ShellFailed::Hung) => {
-                        tracing::warn!(
-                            shell = %login.shell.display(),
-                            "the login shell printed no environment within {} s, so host info gives the one it starts from until the daemon restarts",
-                            LOGIN_SHELL_DEADLINE.as_secs()
-                        );
-                        Ok((starting_environment(login), Origin::Hung))
-                    }
-                    Err(ShellFailed::Failed(why)) => Err(why),
-                }
-            })
-            .await;
-        match read {
-            Ok(read) => read.clone(),
-            Err(why) => {
-                tracing::warn!(
-                    shell = %login.shell.display(),
-                    "the login shell printed no environment, so host info gives the one it starts from: {why}"
-                );
-                (starting_environment(login), Origin::Fallback)
-            }
+        // Held while the shell runs, so calls meanwhile wait for its answer.
+        let mut read = read.lock().await;
+        if let Some(read) = &*read {
+            return read.clone();
         }
+        let answer = read_login(login).await;
+        if answer.1 != Origin::Fallback {
+            *read = Some(answer.clone());
+        }
+        answer
     }
+
+    /// [`Self::login_environment_and_origin`], asking the login shell anew:
+    /// for a call that found a program missing which the user may have
+    /// installed since. Later calls get what it prints now.
+    async fn login_environment_again(&self) -> (ClientEnvironment, Origin) {
+        let Environment::Login(login, read) = &self.environment else {
+            return self.login_environment_and_origin().await;
+        };
+        // Not under the lock: calls meanwhile have the last answer.
+        let answer = read_login(login).await;
+        if answer.1 == Origin::LoginShell {
+            *read.lock().await = Some(answer.clone());
+        }
+        answer
+    }
+}
+
+/// What `login`'s shell prints as its environment, or what it starts from
+/// when it prints none.
+async fn read_login(login: &Login) -> (ClientEnvironment, Origin) {
+    let (why, origin) = match login_shell_environment(login).await {
+        Ok(environment) => return (environment, Origin::LoginShell),
+        Err(ShellFailed::Hung) => (
+            format!("nothing within {} s", LOGIN_SHELL_DEADLINE.as_secs()),
+            Origin::Hung,
+        ),
+        Err(ShellFailed::Failed(why)) => (why, Origin::Fallback),
+    };
+    tracing::warn!(
+        shell = %login.shell.display(),
+        ?origin,
+        "the login shell printed no environment, so calls get the one it starts from: {why}"
+    );
+    (starting_environment(login), origin)
 }
 
 impl Machine {
@@ -441,8 +461,17 @@ impl HostService for Machine {
         log_call(&caller, RUNTIME_INSTALL, []);
         RuntimeInstalls::check(params.runtime)?;
         // npm runs as in a login there, as an update's installer does.
-        let environment = session_environment(&self.login_environment().await)?;
-        self.runtime_installs.claude(environment).await?;
+        let (environment, mut origin) = self.login_environment_and_origin().await;
+        let mut variables = session_environment(&environment)?;
+        if !has_npm(&variables) {
+            // Told to install Node.js, a person asks again once they did, and
+            // it may have changed what their login files set.
+            let again = self.login_environment_again().await;
+            (variables, origin) = (session_environment(&again.0)?, again.1);
+        }
+        self.runtime_installs
+            .claude(LoginEnvironment { variables, origin })
+            .await?;
         Ok(RuntimeInstallResponse::default())
     }
 

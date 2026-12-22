@@ -4947,7 +4947,7 @@
           "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
-          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins under way, and sessions with work\nof their own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
+          "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins and runtime installs\n([`super::RUNTIME_INSTALL`]) under way, and sessions with work of\ntheir own, such as a background process. Zero is what the daemon\nwaits for before it upgrades in place.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -14902,7 +14902,7 @@
           "type": "string"
         },
         "waiting_for": {
-          "description": "How many things the upgrade waits for: jobs in progress (queued,\nrunning, or waiting for input), logins under way, and sessions with\nwork of their own, such as a background process.",
+          "description": "How many things the upgrade waits for, counted as\n[`DaemonStatus::in_progress`] counts them.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -17115,7 +17115,7 @@
           "type": "integer"
         },
         "in_progress": {
-          "description": "How many things the restart would interrupt: jobs in progress\n(queued, running, or waiting for input), logins under way, and\nsessions with work of their own, such as a background process.",
+          "description": "How many things the restart would interrupt, counted as\n[`crate::DaemonStatus::in_progress`] counts them.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -17561,7 +17561,7 @@
               "type": "null"
             }
           ],
-          "description": "How to install the runtime's program, present exactly when it is\nmissing and this daemon serves [`RUNTIME_INSTALL`] for it, so a\nclient offers to install it where this is present. Absent from a\ndaemon of an earlier minor, which serves no install."
+          "description": "How to install the runtime's program, present exactly when it is\nmissing and this daemon serves [`RUNTIME_INSTALL`] for it, so a\nclient offers to install it where this is present. Absent from a\ndaemon of an earlier minor, which serves no install.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make RuntimeInfo::unavailable an object of the reason and an optional install, and remove RuntimeInfo::install.\n\n`unavailable` is a string on the wire, so a minor cannot nest this in\nit, though it is only ever present beside a reason."
         },
         "models": {
           "$ref": "#/$defs/RuntimeModels",
@@ -25941,7 +25941,7 @@
           "type": "object"
         },
         {
-          "description": "It restarts once the `waiting_for` jobs, logins and turns in progress\nfinish, as [`super::DAEMON_STATUS`]'s `upgrade` reports.",
+          "description": "It restarts once the `waiting_for` things in progress finish, as [`super::DAEMON_STATUS`]'s `upgrade` reports.",
           "properties": {
             "kind": {
               "const": "when_idle",
@@ -25960,7 +25960,7 @@
           "type": "object"
         },
         {
-          "description": "The new rho is installed at another path than the daemon's own,\n`at`, as mise and Scoop install it: this daemon stops rather than\nrestarts ([`super::DaemonEnding::Replace`]), and the next client\nstarts the new rho. It stops once the `waiting_for` jobs, logins and\nturns in progress finish, when the update asked\n[`UpdateRestart::WhenIdle`] and some are; at once otherwise.",
+          "description": "The new rho is installed at another path than the daemon's own,\n`at`, as mise and Scoop install it: this daemon stops rather than\nrestarts ([`super::DaemonEnding::Replace`]), and the next client\nstarts the new rho. It stops once the `waiting_for` things in\nprogress finish, when the update asked\n[`UpdateRestart::WhenIdle`] and some are; at once otherwise.",
           "properties": {
             "at": {
               "$ref": "#/$defs/HostPath"

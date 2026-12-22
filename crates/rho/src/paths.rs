@@ -389,7 +389,8 @@ fn path_is_resolved_dir_child(path: &Path, root: &AnchoredPath) -> bool {
 
 /// Host-owned surfaces the built-in `workflow` tool may read without the
 /// agent-facing outside-workspace gate: the Rho workflow tree, the default
-/// host config, Rho's own copy of Claude Code's adapter, and directories on `PATH` at construction.
+/// host config, Rho's own copy of Claude Code's adapter, and directories on
+/// `PATH` at construction.
 ///
 /// Graph-supplied absolute paths outside this set still follow the normal
 /// gate. The model's `read_file` of the same paths is not exempt. A PATH
@@ -720,8 +721,8 @@ mod tests {
     }
 
     // Covers: workflow host reads are the Rho workflow tree, default config,
-    // Rho's own copy of Claude Code's adapter, and PATH dirs — not the rest of $HOME or an
-    // arbitrary absolute path.
+    // Rho's own copy of Claude Code's adapter, and PATH dirs — not the rest of
+    // $HOME or an arbitrary absolute path.
     // Owner: paths catalog
     #[test]
     fn host_owned_surfaces_cover_workflow_state_and_path_dirs() {

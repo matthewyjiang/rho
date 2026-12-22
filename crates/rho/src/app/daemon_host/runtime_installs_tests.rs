@@ -41,10 +41,17 @@ impl Held {
         }
     }
 
+    fn login(&self) -> LoginEnvironment {
+        LoginEnvironment {
+            variables: self.login.environment(),
+            origin: Origin::LoginShell,
+        }
+    }
+
     /// Asks for the install, as a connection does.
-    fn ask(&self) -> JoinHandle<Result<(), RpcError>> {
-        let (installs, environment) = (Arc::clone(&self.installs), self.login.environment());
-        tokio::spawn(async move { installs.claude(environment).await })
+    fn ask(&self) -> tokio::task::JoinHandle<Result<(), RpcError>> {
+        let (installs, login) = (Arc::clone(&self.installs), self.login());
+        tokio::spawn(async move { installs.claude(login).await })
     }
 
     /// Waits until npm runs and waits, and answers what lets it go on.
@@ -73,8 +80,8 @@ async fn an_install_outlives_who_asked_and_later_calls_join_it() {
     let during = held.installs.under_way();
     // Polled in order, so both joined before npm goes on.
     let (one, other, ()) = tokio::join!(
-        held.installs.claude(held.login.environment()),
-        held.installs.claude(held.login.environment()),
+        held.installs.claude(held.login()),
+        held.installs.claude(held.login()),
         async { gate.write_all(b"go\n").unwrap() },
     );
 
@@ -113,14 +120,14 @@ async fn a_stopping_daemon_leaves_no_npm_and_no_adapter() {
         (
             crate::process_tree::process_is_running(pid),
             failed(asked.await.unwrap()),
-            failed(held.installs.claude(held.login.environment()).await),
-            held.login.installed(),
+            failed(held.installs.claude(held.login()).await),
+            held.login.own_copy().exists(),
         ),
         (
             false,
             Some(ErrorCode::HostCallFailed),
             Some(ErrorCode::HostCallFailed),
-            vec![]
+            false
         )
     );
 }

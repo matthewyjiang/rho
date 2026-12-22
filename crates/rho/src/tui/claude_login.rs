@@ -260,7 +260,7 @@ fn claude_login_spec() -> ExternalLoginSpec<ClaudeAuthStatus, ClaudeAuthError> {
             prompt_unsigned: App::prompt_claude_code_login,
             prompt_signed_in: App::prompt_claude_code_relogin,
             failed_status: "claude code login failed",
-            is_binary_missing: ClaudeAuthError::cannot_start,
+            cannot_start: ClaudeAuthError::cannot_start,
         },
         handoff_notice: auth::login_handoff_notice().into(),
         handoff_status: auth::login_handoff_status(),

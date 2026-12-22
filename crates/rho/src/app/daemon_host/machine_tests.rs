@@ -2,6 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ClientInfo, ConnectionId};
 
 use super::*;
+use crate::claude_runtime::install::test_support::{Login as Install, RUNS};
 
 fn caller() -> Caller {
     Caller::new(
@@ -129,6 +130,44 @@ async fn a_failing_login_shell_gives_what_it_starts_from_and_is_asked_again() {
         .find(|(name, _)| *name == "PATH");
     assert_eq!(path, Some(("PATH", STANDARD_PATH)));
     assert_eq!(runs(dir.path()), 2);
+}
+
+// Covers: a person told to install Node.js who did, and asks again, gets the
+// install without a daemon restart, although the login's PATH was read
+// before; later calls, such as the host info a remote client takes its PATH
+// from, then have the new one.
+// Owner: daemon host calls (`rho/runtime/install`).
+#[tokio::test]
+async fn an_install_finds_the_npm_a_login_gained_since_it_was_read() {
+    let node = Install::new().with_npm(RUNS, "");
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    let body = format!("[ ! -f '{0}' ] || . '{0}'", profile.display());
+    let machine = Machine::with_login(
+        &node.rho_home(),
+        Some(fake_login(dir.path(), &body)),
+        Daemon::idle(),
+    );
+    let install = || {
+        machine.install_runtime(
+            caller(),
+            RuntimeInstallParams::new(rho_protocol::AgentRuntime::ClaudeCli),
+        )
+    };
+
+    let without = install().await.map(drop);
+    let path = format!("{}:{STANDARD_PATH}", node.bin().display());
+    std::fs::write(&profile, format!("export PATH='{path}'")).unwrap();
+    let with = install().await.map(drop);
+
+    assert_eq!(
+        without.unwrap_err().error_code(),
+        Some(ErrorCode::HostCallFailed)
+    );
+    assert_eq!(with, Ok(()));
+    let later = machine.login_environment().await;
+    let later = later.iter().find(|(name, _)| *name == "PATH");
+    assert_eq!(later, Some(("PATH", path.as_str())));
 }
 
 // Covers: `env` output whose lines continue a value or name no variable,

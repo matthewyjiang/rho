@@ -147,6 +147,13 @@ pub struct RuntimeInfo {
     /// missing and this daemon serves [`RUNTIME_INSTALL`] for it, so a
     /// client offers to install it where this is present. Absent from a
     /// daemon of an earlier minor, which serves no install.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make RuntimeInfo::unavailable an object of the reason and an optional install, and remove RuntimeInfo::install.
+    ///
+    /// `unavailable` is a string on the wire, so a minor cannot nest this in
+    /// it, though it is only ever present beside a reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<RuntimeInstall>,
     /// How to sign in before the first turn. Unlike [`Self::unavailable`],

@@ -337,10 +337,10 @@ impl DaemonHost {
         }
     }
 
-    /// Stops the turns under way, waits for them to save, and records
-    /// them interrupted, and waits for a runtime's install the stop cut
-    /// short, so no npm outlives the daemon; the turns' budget runs from `stop_requested`. Call
-    /// once the transport stopped serving, before releasing the daemon lock.
+    /// Stops the turns under way, waits for them to save, and records them
+    /// interrupted; that wait's budget runs from `stop_requested`. Waits too
+    /// for the runtime install the stop cut short to kill its npm. Call once
+    /// the transport stopped serving, before releasing the daemon lock.
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {

@@ -632,8 +632,9 @@ pub struct DaemonStatus {
     /// [`crate::JobState::WaitingForInput`].
     pub jobs: u64,
     /// How many things stopping or restarting the daemon would interrupt:
-    /// the jobs counted in `jobs`, logins under way, and sessions with work
-    /// of their own, such as a background process. Zero is what the daemon
+    /// the jobs counted in `jobs`, logins and runtime installs
+    /// ([`super::RUNTIME_INSTALL`]) under way, and sessions with work of
+    /// their own, such as a background process. Zero is what the daemon
     /// waits for before it upgrades in place.
     pub in_progress: u64,
     /// The socket the daemon listens on.
@@ -702,9 +703,8 @@ impl DaemonStatusAnswer {
 pub struct PendingUpgrade {
     /// The rho version the replacement reports.
     pub version: String,
-    /// How many things the upgrade waits for: jobs in progress (queued,
-    /// running, or waiting for input), logins under way, and sessions with
-    /// work of their own, such as a background process.
+    /// How many things the upgrade waits for, counted as
+    /// [`DaemonStatus::in_progress`] counts them.
     pub waiting_for: u64,
 }
 

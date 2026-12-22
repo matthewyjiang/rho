@@ -8,11 +8,16 @@
 //! changes, and neither a prefix they cannot write nor one missing from
 //! their `PATH` matters.
 
-use std::{io, path::Path, process::Stdio, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 
 use rho_sdk::CancellationToken;
 use thiserror::Error;
-use tokio::{process::Command, time::Instant};
+use tokio::process::{ChildStderr, Command};
 
 use super::executable::{program_in, ADAPTER_PROGRAM, CLI, PACKAGE};
 use crate::{
@@ -20,13 +25,29 @@ use crate::{
     session_environment::Ambient,
 };
 
-/// How long an install may take, the check that the adapter runs included.
+const NPM: &str = "npm";
+
+/// How long npm may take.
 //
 // Tripwire: npm downloads 205 MB for adapter 0.119.0 (its cache after an
 // install into an empty one, npm 11.20.0 on Linux, 2026-12-21), which took
 // 5 s here. An hour still fits it at 0.46 Mbit/s, and frees an install npm
 // hung.
 const INSTALL_DEADLINE: Duration = Duration::from_secs(60 * 60);
+
+/// How long the adapter may take to say its version.
+//
+// Tripwire: it took 0.3 s here. `auth::PROBE_TIMEOUT` gives the same command
+// 10 s, for a cold start; this also fits a virus scanner reading a copy of
+// 394 MB before its first run, as a wrong timeout costs a whole download.
+const CHECK_DEADLINE: Duration = Duration::from_secs(60);
+
+/// How long a program's stderr is still read once it exited.
+//
+// Tripwire, as `update_unattended::PIPE_DRAIN_AFTER_EXIT`: what it printed is
+// in the pipe by then, at most 64 KiB; only a process it left running keeps
+// the pipe open.
+const PIPE_DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 
 /// Begins the name of the folder an install works in, beside the final one.
 const WORK_PREFIX: &str = ".claude-agent-acp-";
@@ -58,8 +79,11 @@ pub(crate) enum InstallError {
     },
     #[error("could not write rho's folder for {ADAPTER_PROGRAM}: {0}")]
     Folder(#[from] io::Error),
-    #[error("it ran past INSTALL_DEADLINE ({} min), so rho stopped it", INSTALL_DEADLINE.as_secs() / 60)]
-    TimedOut,
+    #[error("{program} ran past its limit of {} s, so rho stopped it", limit.as_secs())]
+    TimedOut {
+        program: &'static str,
+        limit: Duration,
+    },
     #[error("the daemon is stopping, so it stopped the install; ask again once it runs")]
     Stopped,
 }
@@ -75,55 +99,67 @@ impl InstallError {
             | Self::Start { .. }
             | Self::Invocation { .. }
             | Self::Folder(_)
-            | Self::TimedOut
+            | Self::TimedOut { .. }
             | Self::Stopped => None,
         }
     }
 }
 
+/// Whether `environment` finds the npm an install runs.
+pub(crate) fn has_npm(environment: &Ambient) -> bool {
+    npm_in(environment).is_some()
+}
+
+fn npm_in(environment: &Ambient) -> Option<CliExecutable> {
+    CliExecutable::resolve_in(NPM, environment.path().as_deref())
+}
+
 /// Installs the adapter in `rho_home` with the npm of `environment`, the
 /// machine's login, unless the copy there already runs. Only one may run at
 /// a time for a `rho_home`: it deletes what earlier ones left. Once `stop`
-/// is cancelled it kills what it started and fails.
+/// is cancelled it kills what it started and fails, leaving the folder it
+/// worked in to the next install rather than holding up a stopping daemon.
 pub(crate) async fn install(
     rho_home: &Path,
     environment: &Ambient,
     stop: &CancellationToken,
 ) -> Result<(), InstallError> {
-    let run = Run {
-        environment,
-        stop,
-        deadline: Instant::now() + INSTALL_DEADLINE,
-    };
+    let run = Run { environment, stop };
     let installed = crate::paths::claude_adapter_dir(rho_home);
     let runtimes = installed
         .parent()
-        .expect("the adapter's folder is in `runtimes`")
-        .to_owned();
-    let work = blocking(move || {
-        std::fs::create_dir_all(&runtimes)?;
-        remove_leftovers(&runtimes)?;
-        tempfile::Builder::new()
-            .prefix(WORK_PREFIX)
-            .tempdir_in(&runtimes)
-    })
-    .await?;
-    let result = install_through(&run, work.path(), &installed).await;
-    // Hundreds of megabytes when the install failed. One that cannot be
-    // deleted now is deleted by the next install.
-    let _ = blocking(move || work.close()).await;
+        .expect("the adapter's folder is in `runtimes`");
+    let keep = if crate::executable::is_executable_file(&program_in(&installed)) {
+        match run.check(&installed).await {
+            Ok(()) => true,
+            // Broken, as after a Node.js upgrade it cannot run on: replace it.
+            Err(
+                InstallError::DoesNotRun { .. }
+                | InstallError::Start { .. }
+                | InstallError::TimedOut { .. },
+            ) => false,
+            Err(error) => return Err(error),
+        }
+    } else {
+        false
+    };
+    std::fs::create_dir_all(runtimes)?;
+    discard(leftovers(runtimes)?, stop).await;
+    if keep {
+        return Ok(());
+    }
+    let work = tempfile::Builder::new()
+        .prefix(WORK_PREFIX)
+        .tempdir_in(runtimes)?
+        .keep();
+    let result = replace(&run, &work, &installed).await;
+    discard(vec![work], stop).await;
     result
 }
 
-/// [`install`], preparing the copy in the folder `work`.
-async fn install_through(run: &Run<'_>, work: &Path, installed: &Path) -> Result<(), InstallError> {
-    if crate::executable::is_executable_file(&program_in(installed)) {
-        match run.check(installed).await {
-            // Broken, as after a Node.js upgrade it cannot run on: replace it.
-            Err(InstallError::DoesNotRun { .. } | InstallError::Start { .. }) => {}
-            answered => return answered,
-        }
-    }
+/// Installs a new copy in the folder `work`, and once it ran there, moves it
+/// to `installed` in place of the one there, if any.
+async fn replace(run: &Run<'_>, work: &Path, installed: &Path) -> Result<(), InstallError> {
     let staged = work.join("new");
     std::fs::create_dir(&staged)?;
     run.npm_install(&staged).await?;
@@ -140,14 +176,11 @@ async fn install_through(run: &Run<'_>, work: &Path, installed: &Path) -> Result
 struct Run<'a> {
     environment: &'a Ambient,
     stop: &'a CancellationToken,
-    deadline: Instant,
 }
 
 impl Run<'_> {
     async fn npm_install(&self, prefix: &Path) -> Result<(), InstallError> {
-        const PROGRAM: &str = "npm";
-        let npm = CliExecutable::resolve_in(PROGRAM, self.environment.path().as_deref())
-            .ok_or(InstallError::NpmMissing)?;
+        let npm = npm_in(self.environment).ok_or(InstallError::NpmMissing)?;
         let args = [
             "install".as_ref(),
             "-g".as_ref(),
@@ -158,12 +191,12 @@ impl Run<'_> {
         let mut command = npm
             .try_command(args)
             .map_err(|source| InstallError::Invocation {
-                program: PROGRAM,
+                program: NPM,
                 source,
             })?;
         // Empty, so no project's `.npmrc` or tool versions apply.
         command.current_dir(prefix);
-        let (status, output) = self.run(PROGRAM, command).await?;
+        let (status, output) = self.run(NPM, INSTALL_DEADLINE, command).await?;
         if status.success() {
             return Ok(());
         }
@@ -184,7 +217,7 @@ impl Run<'_> {
                 source,
             })?;
         command.current_dir(prefix);
-        let (status, output) = self.run(ADAPTER_PROGRAM, command).await?;
+        let (status, output) = self.run(ADAPTER_PROGRAM, CHECK_DEADLINE, command).await?;
         if status.success() {
             Ok(())
         } else {
@@ -194,10 +227,11 @@ impl Run<'_> {
 
     /// Runs `command` to its end, with nothing on its stdin, answering the
     /// end of its stderr, where npm and Node.js say what failed. Kills it,
-    /// with all it started, at the deadline or once the install is stopped.
+    /// with all it started, past `limit` or once the install is stopped.
     async fn run(
         &self,
         program: &'static str,
+        limit: Duration,
         mut command: Command,
     ) -> Result<(std::process::ExitStatus, String), InstallError> {
         self.environment.apply_full(&mut command);
@@ -208,21 +242,43 @@ impl Run<'_> {
         let start = |source| InstallError::Start { program, source };
         let mut child = OwnedChild::spawn(command).map_err(start)?;
         let stderr = child.stderr();
+        let mut tail = StderrTail::default();
         let ended = tokio::select! {
             biased;
             () = self.stop.cancelled() => Err(InstallError::Stopped),
-            () = tokio::time::sleep_until(self.deadline) => Err(InstallError::TimedOut),
-            (status, output) = async {
-                tokio::join!(child.wait(), StderrTail::capture(stderr))
-            } => status
-                .map(|status| (status, output.finish()))
-                .map_err(start),
+            () = tokio::time::sleep(limit) => Err(InstallError::TimedOut { program, limit }),
+            status = wait_reading(&mut child, stderr, &mut tail) => status.map_err(start),
         };
-        if ended.is_err() {
-            child.terminate().await;
+        match ended {
+            Ok(status) => Ok((status, tail.finish())),
+            Err(error) => {
+                child.terminate().await;
+                Err(error)
+            }
         }
-        ended
     }
+}
+
+/// Waits for `child` to exit, reading its `stderr` into `tail` until then
+/// and for [`PIPE_DRAIN_AFTER_EXIT`] after, as a process it left running can
+/// hold the pipe open.
+async fn wait_reading(
+    child: &mut OwnedChild,
+    stderr: Option<ChildStderr>,
+    tail: &mut StderrTail,
+) -> io::Result<std::process::ExitStatus> {
+    let mut reading = std::pin::pin!(tail.read(stderr));
+    let mut read = false;
+    let status = loop {
+        tokio::select! {
+            status = child.wait() => break status,
+            () = &mut reading, if !read => read = true,
+        }
+    };
+    if !read {
+        let _ = tokio::time::timeout(PIPE_DRAIN_AFTER_EXIT, reading).await;
+    }
+    status
 }
 
 /// The code npm names its failure by, such as `EACCES`: its first line,
@@ -235,24 +291,46 @@ fn npm_error_code(output: &str) -> Option<&str> {
     })
 }
 
-/// Deletes the folders in `runtimes` that installs cut short worked in.
-fn remove_leftovers(runtimes: &Path) -> io::Result<()> {
+/// The folders in `runtimes` that installs cut short worked in.
+fn leftovers(runtimes: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut folders = Vec::new();
     for entry in std::fs::read_dir(runtimes)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with(WORK_PREFIX) {
-            std::fs::remove_dir_all(entry.path())?;
+            folders.push(entry.path());
         }
     }
-    Ok(())
+    Ok(folders)
 }
 
-/// Runs `work` on files off the runtime's threads.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .unwrap_or_else(|error| Err(io::Error::other(error)))
+/// Deletes `folders`, of up to hundreds of megabytes each, or gives up once
+/// `stop` is cancelled. One that cannot be deleted is left to the next
+/// install: no lookup reads it, and no install works in it again.
+async fn discard(folders: Vec<PathBuf>, stop: &CancellationToken) {
+    if folders.is_empty() || stop.is_cancelled() {
+        return;
+    }
+    let (done, deleted) = tokio::sync::oneshot::channel();
+    // A thread of its own: the runtime waits for its blocking threads when
+    // the daemon exits, however long a slow disk takes.
+    let started = std::thread::Builder::new()
+        .name("rho-install-cleanup".to_owned())
+        .spawn(move || {
+            for folder in folders {
+                if let Err(error) = std::fs::remove_dir_all(&folder) {
+                    tracing::warn!(folder = %folder.display(), %error, "could not delete what an install left");
+                }
+            }
+            let _ = done.send(());
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "could not start deleting what an install left");
+    }
+    tokio::select! {
+        () = stop.cancelled() => {}
+        // An error is a thread that did not start.
+        _ = deleted => {}
+    }
 }
 
 #[cfg(all(test, unix))]
