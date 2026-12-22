@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.28.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.27.0...rho-coding-agent-v3.28.0) (2026-12-22)
+
+
+### Features
+
+* **acp:** reopen sessions with session/load ([#2628](https://github.com/matthewyjiang/rho/issues/2628)) ([73bb755](https://github.com/matthewyjiang/rho/commit/73bb755870a8563e17964578eab5b836a4d26192))
+* **daemon:** answer each folder of rho/git/repos separately ([#2623](https://github.com/matthewyjiang/rho/issues/2623)) ([27488dd](https://github.com/matthewyjiang/rho/commit/27488dde25b6ce25be8840661e9a2956c1aeef17))
+* **daemon:** install Claude Code's adapter for a frontend ([#2610](https://github.com/matthewyjiang/rho/issues/2610)) ([69dc503](https://github.com/matthewyjiang/rho/commit/69dc503c39301a3fe911cfac11083179549d7bd8))
+* **daemon:** say who prompted each session's turn ([#2626](https://github.com/matthewyjiang/rho/issues/2626)) ([fa2a1d6](https://github.com/matthewyjiang/rho/commit/fa2a1d660642a69326d95bf3a0e3bd19857b4d09))
+* **sync:** copy an MCP server's stored secrets with it ([#2613](https://github.com/matthewyjiang/rho/issues/2613)) ([89e04d1](https://github.com/matthewyjiang/rho/commit/89e04d1e938704df16a6f604bd0bf65437a06f8e))
+
+
+### Bug Fixes
+
+* **daemon:** remove the empty folder left by a session that never saved ([#2619](https://github.com/matthewyjiang/rho/issues/2619)) ([45f8e49](https://github.com/matthewyjiang/rho/commit/45f8e491a21048b1da39c57103048247b3cce1dd))
+* **mcp:** answer calls already sent when an upgrade begins ([#2614](https://github.com/matthewyjiang/rho/issues/2614)) ([5e7de29](https://github.com/matthewyjiang/rho/commit/5e7de299f0fe8d775c560af2422225e54260f2b8)), refs [#2010](https://github.com/matthewyjiang/rho/issues/2010)
+* **mcp:** stop agents sending a moved server's new secret to its old address ([#2618](https://github.com/matthewyjiang/rho/issues/2618)) ([5dd2074](https://github.com/matthewyjiang/rho/commit/5dd20743710cb9a54b9672d350331077b62dc8db))
+* **tui:** take input while an external login is checked after the handoff ([#2625](https://github.com/matthewyjiang/rho/issues/2625)) ([1012bc0](https://github.com/matthewyjiang/rho/commit/1012bc090bc2588bb3b5b4660350140d845bf5f8))
+
 ## [3.27.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.26.3...rho-coding-agent-v3.27.0) (2026-12-21)
 
 
