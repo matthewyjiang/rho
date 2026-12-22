@@ -170,10 +170,10 @@ pub(super) async fn load_test_source(
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("spec.json"), spec.to_string()).unwrap();
     let user: super::config::OpenApiConfig =
-        toml::from_str(&format!("[test]\nspec = \"spec.json\"\n{source}")).unwrap();
+        crate::toml_text::from_str(&format!("[test]\nspec = \"spec.json\"\n{source}")).unwrap();
     let sources = super::config::OpenApiSources {
         user,
-        user_dir: dir.path().to_path_buf(),
+        user_file: dir.path().join("config.toml"),
         project: None,
     };
     let env: BTreeMap<String, String> = env

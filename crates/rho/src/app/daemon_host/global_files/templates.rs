@@ -106,7 +106,7 @@ pub(super) fn set(
     home: &Path,
     params: PromptTemplatesFileSetParams,
 ) -> Result<PromptTemplatesFileSetResponse, RpcError> {
-    validate_entry(&params.name, &params.text).map_err(|error| invalid(error.to_string()))?;
+    validate_entry(&params.name, &params.text).map_err(invalid)?;
     let replaces = params
         .replaces
         .map(|replaces| Ok::<_, RpcError>((FileName::parse(replaces.file)?, replaces.revision)))

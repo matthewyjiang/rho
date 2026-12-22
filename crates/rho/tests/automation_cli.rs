@@ -516,7 +516,7 @@ fn startup_failure_writes_only_run_ended() {
     let message = events[0]["message"].as_str().unwrap();
     assert!(
         message.contains(
-            "`behavior.provider_max_retries`: must be at most 4294967295; got 4294967296"
+            "`behavior.provider_max_retries`: must be at most 4294967295 (line 2, column 24)"
         ),
         "{message}"
     );

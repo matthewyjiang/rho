@@ -381,7 +381,7 @@ If `config.toml` stops loading, open sessions keep the last good settings. A new
 
 ```text
 could not open session: invalid config file /home/you/.rho/config.toml:
-`behavior.edit_tool`: must be one of auto, str_replace, apply_patch; got "sed"
+`behavior.edit_tool`: must be one of auto, str_replace, apply_patch (line 12, column 13)
 ```
 
 Fix the file and open the session again.

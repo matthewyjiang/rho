@@ -4,16 +4,20 @@
 //! Keys are dotted paths (`web_search.openai.connection`). Reads and writes
 //! walk standard tables, dotted keys, and inline tables alike.
 
-use std::path::Path;
+use std::{fmt, path::Path, sync::Arc};
 
 use anyhow::Context;
 use serde::{de::DeserializeOwned, Serialize};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
+use crate::toml_text::{self, TomlProblem};
+
 /// A parsed TOML file that keeps everything the user wrote.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConfigDocument {
     doc: DocumentMut,
+    /// The text it was parsed from, to say where in it a problem is.
+    source: Option<Arc<str>>,
 }
 
 impl ConfigDocument {
@@ -30,10 +34,70 @@ impl ConfigDocument {
         }
     }
 
-    pub(crate) fn parse(text: &str) -> anyhow::Result<Self> {
+    pub(crate) fn parse(text: &str) -> Result<Self, TomlProblem> {
         Ok(Self {
-            doc: text.parse::<DocumentMut>()?,
+            doc: toml_text::document(text)?,
+            source: Some(text.into()),
         })
+    }
+
+    /// This document as read from the file it was saved to, so a problem's
+    /// place is one in the text it now writes.
+    pub(crate) fn saved(&self) -> Self {
+        Self::parse(&self.text()).unwrap_or_else(|_| self.clone())
+    }
+
+    /// The text this document was parsed from, while the entry at `path` is
+    /// still as that text has it: a problem with an entry changed since has
+    /// no place in the file a person sees.
+    fn source_at(&self, path: &[&str]) -> Option<&str> {
+        let source = self.source.as_deref()?;
+        let parsed = Self::from(toml_text::document(source).ok()?);
+        let found = |doc: &Self| {
+            let (_, item) = toml_text::entry(doc.doc.as_table(), path)?;
+            rendered(Some(item))
+        };
+        (found(&parsed)? == found(self)?).then_some(source)
+    }
+
+    /// `reason`, a problem with what the file sets at `path`, with where
+    /// that is. `reason` must not quote the file.
+    pub(crate) fn placed(&self, path: &[&str], reason: impl fmt::Display) -> String {
+        toml_text::placed(
+            self.source_at(path)
+                .and_then(|source| toml_text::position(source, path)),
+            reason,
+        )
+    }
+
+    /// [`Self::placed`], for a problem with the name at the end of `path`.
+    pub(crate) fn placed_name(&self, path: &[&str], reason: impl fmt::Display) -> String {
+        toml_text::placed(
+            self.source_at(path)
+                .and_then(|source| toml_text::name_position(source, path)),
+            reason,
+        )
+    }
+
+    /// Decodes the structured table `item` at the key `key` of this
+    /// document, as [`decode_table`] does. The error also says where in the
+    /// file the problem is.
+    pub(crate) fn decode<T: DeserializeOwned>(&self, key: &str, item: &Item) -> Result<T, String> {
+        let path = key.split('.').collect::<Vec<_>>();
+        let placed = self.source_at(&path).and_then(|source| {
+            let document = toml_text::spanned(source)?;
+            let mut item = document.as_item();
+            for segment in &path {
+                item = item.as_table_like()?.get(segment)?;
+            }
+            Some((item.clone().into_table().ok()?, source))
+        });
+        match placed {
+            Some((table, source)) => {
+                toml_text::from_table(table, Some(source)).map_err(|problem| problem.to_string())
+            }
+            None => decode_table(item).map_err(|error| self.placed(&path, error)),
+        }
     }
 
     /// The file text this document writes.
@@ -153,7 +217,7 @@ impl ConfigDocument {
 
 impl From<DocumentMut> for ConfigDocument {
     fn from(doc: DocumentMut) -> Self {
-        Self { doc }
+        Self { doc, source: None }
     }
 }
 
@@ -170,8 +234,7 @@ pub(crate) fn decode_table<T: DeserializeOwned>(item: &Item) -> Result<T, String
         .clone()
         .into_table()
         .map_err(|_| "must be a table".to_owned())?;
-    toml_edit::de::from_document(DocumentMut::from(table))
-        .map_err(|error| error.to_string().trim_end().to_owned())
+    toml_text::from_table(table, None).map_err(|error| error.to_string())
 }
 
 /// Encodes a serde value as a standard table, the way a person would write
@@ -195,6 +258,17 @@ pub(crate) fn shown(value: &Value) -> String {
     let mut value = value.clone();
     value.decor_mut().clear();
     value.to_string()
+}
+
+/// `item` as a file holding it would read. An item's own `Display` leaves
+/// out the sub-tables of an implicit table, which is most of what
+/// `internal_agents` holds, so two different tables could print alike.
+pub(super) fn rendered(item: Option<&Item>) -> Option<String> {
+    item.map(|item| {
+        let mut doc = DocumentMut::new();
+        doc.insert("table", item.clone());
+        doc.to_string()
+    })
 }
 
 fn split_key(key: &str) -> (Vec<&str>, &str) {

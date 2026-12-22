@@ -108,7 +108,7 @@ flowchart TD
 The default `--output text` contract has not changed: `rho run` writes one final
 assistant answer and a trailing newline to stdout. Reasoning, provider activity,
 tool lifecycle events, diagnostics, and errors stay off stdout. Actionable errors
-go to stderr and keep their detail (for example a spanned TOML parse error).
+go to stderr and keep their detail (for example the line and column of a TOML parse error).
 Authentication failures stay generic so credentials never appear on stderr or in
 JSONL. This keeps command substitution, pipes, and redirected output stable.
 When the model provider is down, a run may wait minutes to

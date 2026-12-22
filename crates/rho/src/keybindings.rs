@@ -261,7 +261,7 @@ impl<'de> Deserialize<'de> for Keybindings {
                 ReservedComposerKey::from_key(KeyEvent::new(binding.code, binding.modifiers))
             {
                 return Err(serde::de::Error::custom(format!(
-                    "cycle_permission_mode = \"{binding}\" conflicts with a reserved composer key: {}",
+                    "cycle_permission_mode conflicts with a reserved composer key: {}",
                     reserved.reason()
                 )));
             }
@@ -485,10 +485,15 @@ impl FromStr for KeyBinding {
                 part if part.chars().count() == 1 => {
                     set_code(&mut code, KeyCode::Char(part.chars().next().unwrap()))?;
                 }
-                part => return Err(format!("unknown key binding component: {part}")),
+                _ => {
+                    return Err(
+                        "a key binding is one key, such as \"g\" or \"pageup\", after any of ctrl, alt and shift, joined by +"
+                            .into(),
+                    )
+                }
             }
         }
-        let code = code.ok_or_else(|| format!("key binding has no key: {value}"))?;
+        let code = code.ok_or("key binding has no key")?;
         Ok(Self { modifiers, code })
     }
 }
@@ -601,7 +606,7 @@ mod tests {
             ),
         ];
         for (case, text, expected) in cases {
-            let parsed = toml::from_str::<Keybindings>(text)
+            let parsed = crate::toml_text::from_str::<Keybindings>(text)
                 .map(|keys| (keys.reset_conversation, keys.search_prompt_history))
                 .map_err(|_| ());
             assert_eq!(parsed, expected, "{case}");
@@ -612,7 +617,7 @@ mod tests {
     fn saved_defaults_reload_unchanged() {
         let saved = toml::to_string(&Keybindings::default()).unwrap();
         assert_eq!(
-            toml::from_str::<Keybindings>(&saved).unwrap(),
+            crate::toml_text::from_str::<Keybindings>(&saved).unwrap(),
             Keybindings::default()
         );
     }

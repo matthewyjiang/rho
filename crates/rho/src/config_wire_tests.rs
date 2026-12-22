@@ -90,8 +90,8 @@ fn agent_changes_write_by_setting_or_name_what_they_refuse() {
             ],
             Err(vec![
                 "`display.zen_mode`: no such setting",
-                "`behavior.agent_concurrency`: must be at most 512; got 513",
-                "`behavior.permission_mode`: must be one of bypass, auto, allow_edits, plan, supervised; got \"yolo\"",
+                "`behavior.agent_concurrency`: must be at most 512",
+                "`behavior.permission_mode`: must be one of bypass, auto, allow_edits, plan, supervised",
                 "`behavior.rtk`: takes true or false",
             ]),
         ),
@@ -292,13 +292,13 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
             "a change elsewhere leaves the file to a hand edit",
             broken.to_owned(),
             vec![set("behavior.rtk", SettingValue::Bool(false))],
-            Err(vec!["file: `output.max_output_bytes`: must be at least 1; got 0"]),
+            Err(vec!["file: `output.max_output_bytes`: must be at least 1 (line 2, column 20)"]),
         ),
         (
             "a value the file cannot store is refused",
             String::new(),
             vec![set("output.max_output_bytes", SettingValue::Integer(u64::MAX))],
-            Err(vec!["`output.max_output_bytes`: must be at most 9223372036854775807; got 18446744073709551615"]),
+            Err(vec!["`output.max_output_bytes`: must be at most 9223372036854775807"]),
         ),
         (
             "auto needs a classifier model",

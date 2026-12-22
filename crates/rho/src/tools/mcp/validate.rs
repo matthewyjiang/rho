@@ -119,7 +119,7 @@ pub(crate) fn validate_oauth_client(
             bail!("MCP oauth scopes must not contain an empty entry");
         }
         if scope.chars().any(char::is_whitespace) {
-            bail!("MCP oauth scope `{scope}` must not contain whitespace; list scopes separately");
+            bail!("an MCP oauth scope must not contain whitespace; list scopes separately");
         }
     }
     Ok(())
@@ -256,7 +256,7 @@ pub(crate) fn validate_secret_name(name: &str) -> anyhow::Result<()> {
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
     {
-        bail!("MCP secret name `{name}` must contain only ASCII letters, digits, '-' or '_'");
+        bail!("an MCP secret name must contain only ASCII letters, digits, '-' or '_'");
     }
     Ok(())
 }
@@ -266,7 +266,7 @@ fn validate_process_env_name(name: &str, field: &str) -> anyhow::Result<()> {
         bail!("stdio {field} variable name must not be empty");
     }
     if name.contains('=') {
-        bail!("stdio {field} variable name `{name}` must not contain '='");
+        bail!("stdio {field} variable name must not contain '='");
     }
     if name.contains('\0') {
         bail!("stdio {field} variable name must not contain NUL");
