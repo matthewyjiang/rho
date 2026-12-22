@@ -385,6 +385,51 @@ fn started_worker(root: &Path, cwd: &Path) -> crate::session::Session {
     .unwrap()
 }
 
+// Covers: a listing reads again a session whose header names its runtime
+// when a rho that knew no such header wrote its row at the file's own
+// stamp, and reports the runtime the header names.
+// Owner: session index reconciliation
+#[test]
+fn a_listing_reads_the_runtime_an_older_rho_left_out_of_a_row() {
+    let home = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let cwd = workspace.path().canonicalize().unwrap();
+    let (session, _) = crate::session::Session::create_on_agent_in(
+        home.path(),
+        &cwd,
+        "lead",
+        crate::session::SavedAgent::named("lead", "fingerprint"),
+        crate::agent::AgentRuntime::ClaudeCli,
+        SessionOrigin::Daemon.into(),
+        rho_protocol::PermissionMode::Bypass,
+    )
+    .unwrap();
+    let root = &session.session_root;
+    let runs_on = || list_workspace_sessions(root, &cwd).unwrap()[0].runs_on;
+    let created = runs_on();
+    let connection = open_index(root).unwrap();
+    let column: String = connection
+        .lock()
+        .unwrap()
+        .query_row("select agent_starter from sessions", [], |row| row.get(0))
+        .unwrap();
+    let mut older: serde_json::Value = serde_json::from_str(&column).unwrap();
+    for key in ["handed_off_to", "reads_runtime"] {
+        older.as_object_mut().unwrap().remove(key).unwrap();
+    }
+    connection
+        .lock()
+        .unwrap()
+        .execute(
+            "update sessions set agent_starter = ?1",
+            [older.to_string()],
+        )
+        .unwrap();
+
+    let claude = Some(rho_protocol::AgentRuntime::ClaudeCli);
+    assert_eq!((created, runs_on()), (claude, claude));
+}
+
 /// Each session `list_workspace_sessions` lists: its agent and starter.
 fn listed_agents_and_starters(root: &Path, cwd: &Path) -> Vec<(Option<String>, Option<String>)> {
     list_workspace_sessions(root, cwd)
@@ -707,7 +752,7 @@ fn test_index_record(id: &str, path: &str, first_user: &str) -> SessionIndexReco
             origin: None,
             agent: None,
             started_by: None,
-            handed_off_to: None,
+            runs_on: None,
             mark: None,
         },
         file_size: Some(10),

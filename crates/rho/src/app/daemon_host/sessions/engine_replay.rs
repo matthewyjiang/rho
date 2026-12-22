@@ -90,6 +90,11 @@ pub(super) async fn read(
         SessionEngine::AcpSession {
             artifacts,
             permission_mode,
+        }
+        | SessionEngine::AgentSession {
+            artifacts,
+            permission_mode,
+            ..
         } => {
             let (cwd, session) = (workspace.to_path_buf(), id.clone());
             let (folder, directory, run) = store_blocking("read the session's agent", move || {

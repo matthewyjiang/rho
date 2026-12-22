@@ -96,9 +96,9 @@ error_codes! {
         /// `access` in `rho/agents/list` says what it allows.
         AgentNotEditable = -32056,
         /// The agent a new or reopened session would run as is defined on
-        /// another runtime than rho's, which runs a session only as its
-        /// built-in agent: open the session with
-        /// [`crate::SessionNewQuery::runtime`] instead. `data` is a
+        /// another runtime than rho's and is not that runtime's built-in
+        /// one: only the `agent` tool runs it. Open the session with
+        /// [`crate::SessionNewQuery::runtime`] and no `agent` instead. `data` is a
         /// [`crate::AgentNotForSessions`] naming the agent and its runtime.
         AgentNotForSessions = -32034 => crate::AgentNotForSessions,
         /// No agent of the id a `rho/agents/*` request names loads for the

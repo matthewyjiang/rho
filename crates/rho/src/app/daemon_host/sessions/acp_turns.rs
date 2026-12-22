@@ -1,5 +1,6 @@
 //! Daemon sessions whose turns an agent on an external runtime (Claude
-//! Code, Antigravity) runs over ACP ([`SessionEngine::AcpSession`]). Each
+//! Code, Antigravity) runs over ACP ([`SessionEngine::AcpSession`], or
+//! [`SessionEngine::AgentSession`] for an agent of rho's there). Each
 //! turn is one run of the agent's process: the first starts the agent's own
 //! session, which keeps the conversation, and each later one reopens it
 //! (`session/resume` or `session/load`). Nothing runs between turns, so an
@@ -155,7 +156,11 @@ pub(super) fn open(
             "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
         ),
     }?;
-    turns.children = tools.subagent_pool.child_observer();
+    // Without one, the agent's own subagent tools stay off.
+    turns.children = match turns.agent.starts_subagents() {
+        true => tools.subagent_pool.child_observer(),
+        false => None,
+    };
     turns.tools = tools.serve(&turns.id, &turns.file, &turns.agent);
     Ok(turns)
 }
@@ -220,10 +225,8 @@ impl AcpTurns {
         let (file, artifacts) = StoredSession::create_on_agent(
             &workspace,
             id.as_str(),
-            (
-                agent.agent().id().as_str(),
-                &agent.agent().fingerprint().to_string(),
-            ),
+            agent.agent().saved(),
+            agent.runtime(),
             provenance,
             agent.permission_mode().into(),
         )?;
@@ -259,6 +262,12 @@ impl AcpTurns {
             SessionEngine::AcpSession {
                 artifacts,
                 permission_mode,
+            }
+            // `agent` is bound to the runtime it names (`open.rs`).
+            | SessionEngine::AgentSession {
+                artifacts,
+                permission_mode,
+                ..
             } => (
                 artifacts.directory(&crate::paths::rho_dir()?),
                 permission_mode,

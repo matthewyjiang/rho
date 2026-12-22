@@ -28,6 +28,8 @@ use std::path::Path;
 use rho_protocol::{AgentRuntime, ContextHandoff, PermissionMode};
 use rho_providers::model::Message;
 
+use crate::agent::session_engine;
+
 use super::{
     agent_identity::{self, HeaderEngine},
     append_cursor::AppendCursor,
@@ -96,6 +98,21 @@ impl Session {
         SessionUnit::from_path(&self.path)?.agent_dir()
     }
 
+    /// The runtime that runs this session's turns: the one the latest
+    /// handoff on its active branch moved them to, else the one its header
+    /// names, else, in a file that names none, its agent's.
+    pub(crate) fn runtime(&self) -> anyhow::Result<AgentRuntime> {
+        if let Some(moved) = self.handed_off_runtime()? {
+            return Ok(moved);
+        }
+        let header = agent_identity::read_header_engine(&self.path)?.engine;
+        if let Some(named) = header.as_ref().and_then(SessionEngine::runtime) {
+            return Ok(named);
+        }
+        let root = self.root_agent()?;
+        Ok(session_engine(root.as_ref().map(|root| root.agent().id.as_str())).into())
+    }
+
     /// The session as a handoff from Rho's loop to an agent left it, if
     /// one did.
     pub(crate) fn handed_off(&self) -> anyhow::Result<Option<HandedOff>> {
@@ -105,7 +122,7 @@ impl Session {
     /// What runs the turns of the session saved under exactly `id` in
     /// `cwd`'s workspace, and how a handoff to that engine left it, read
     /// without opening it, which another process may hold; an error when
-    /// nothing is saved under `id` there. Only a version 6 file holds a
+    /// nothing is saved under `id` there. Only a version 6 file may hold a
     /// handoff that moves them, so another file's header is all it reads.
     pub(crate) fn turn_engine_by_id(cwd: &Path, id: &str) -> anyhow::Result<TurnEngine> {
         let path = resolve_saved(cwd, id)?.path;
@@ -126,7 +143,12 @@ impl Session {
         // Only an engine a handoff moved the session to was left by it.
         let handed_off = match engine {
             Some(SessionEngine::AcpSession { .. }) => handed_off_in(&tree)?,
-            Some(SessionEngine::Acp { .. } | SessionEngine::Unknown) | None => None,
+            Some(
+                SessionEngine::Acp { .. }
+                | SessionEngine::AgentSession { .. }
+                | SessionEngine::Unknown,
+            )
+            | None => None,
         };
         Ok(TurnEngine { engine, handed_off })
     }

@@ -117,10 +117,11 @@ pub struct SessionSummary {
     /// The session that started this one through session control, by id:
     /// see `SessionProvenance::started_by`.
     pub started_by: Option<String>,
-    /// The agent runtime the latest handoff on the active branch moved the
-    /// session's turns to, which runs them in place of what [`Self::agent`]
-    /// runs; `None` when no handoff there moved them to one.
-    pub(crate) handed_off_to: Option<crate::agent::AgentRuntime>,
+    /// The runtime that runs the session's turns, where its file names one:
+    /// the one the latest handoff on the active branch moved them to, else
+    /// the one its header names. `None` leaves it to [`Self::agent`]
+    /// ([`Self::runtime`]).
+    pub(crate) runs_on: Option<rho_protocol::AgentRuntime>,
     /// How a person has marked the session, if they have. Kept in the
     /// index alone: a summary read from the transcript has none.
     pub(crate) mark: Option<SessionMark>,
@@ -158,6 +159,12 @@ pub(crate) enum SessionOrigin {
 }
 
 impl SessionSummary {
+    /// The runtime that runs the session's turns.
+    pub(crate) fn runtime(&self) -> rho_protocol::AgentRuntime {
+        self.runs_on
+            .unwrap_or_else(|| crate::agent::session_engine(self.agent.as_deref()).into())
+    }
+
     /// Whether person-facing listings show this session: its origin is
     /// person-facing, or the file predates origins.
     pub(crate) fn is_person_facing(&self) -> bool {

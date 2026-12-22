@@ -33,7 +33,10 @@ pub(in crate::app::daemon_host::sessions) fn saved_by_id(
     id: &str,
 ) -> anyhow::Result<StartedSessions> {
     match StoredSession::engine_by_id(cwd, id)? {
-        Some(SessionEngine::AcpSession { artifacts, .. }) => Ok(kept_or_saved(
+        Some(
+            SessionEngine::AcpSession { artifacts, .. }
+            | SessionEngine::AgentSession { artifacts, .. },
+        ) => Ok(kept_or_saved(
             &artifacts.directory(&crate::paths::rho_dir()?),
             cwd,
             id,

@@ -33,7 +33,7 @@
 //! the config's. So does a session started without a parent, or under one
 //! nothing is saved under, as any new session does.
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, path::Path, pin::Pin};
 
 use anyhow::Context as _;
 use rho_protocol::{
@@ -48,7 +48,7 @@ use super::{
     },
     engine::Engine,
     grant, mode_cap,
-    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
+    open::{bind_external, config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
     open_failed::{open_failed, ModeUnsupported},
     options, reopen,
     reopen::FirstTurn,
@@ -57,71 +57,89 @@ use super::{
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
+    agent::{AgentRuntime, SessionAge},
     app::{
+        agent_binding::{root_host_tools, AgentBinder, ExternalAgent, LaunchTools},
         daemon_host::{runtimes, wire::session_to_wire},
         mesh::addressed::Addressed,
     },
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
+    session_environment::SessionEnvironment,
 };
 
-/// The agent a new session on `runtime` runs as, given the `agent` its
-/// client named: on rho's loop that agent, which may not be another
-/// runtime's session agent; on another runtime its session agent, which
-/// `agent` may name. No `runtime` leaves `agent` to say.
+/// The agent a new session runs as and what runs it, given the `runtime`
+/// and `agent` its client named. On rho's loop the agent may not be another
+/// runtime's session agent; on another runtime it is that runtime's own
+/// unless `agent` names one, which the bind refuses where the runtime can't
+/// run it (`agent::on_runtime`). With no `runtime`, another runtime's
+/// session agent runs on its own, any other on rho's loop.
 fn runtime_agent(
     runtime: Option<wire::AgentRuntime>,
     agent: Option<String>,
-) -> Result<Option<String>, RpcError> {
+) -> Result<(Option<String>, AgentRuntime), RpcError> {
     let invalid = |message: String| RpcError::new(ErrorCode::InvalidParams, message);
-    let Some(runtime) = runtime else {
-        return Ok(agent);
-    };
-    let runtime = crate::agent::AgentRuntime::try_from(runtime).map_err(|_| {
-        invalid("the session's runtime is one this daemon does not know".to_owned())
-    })?;
     let named = agent
         .as_deref()
         .and_then(crate::agent::session_agent_runtime);
+    let Some(runtime) = runtime else {
+        return Ok((agent, named.unwrap_or(AgentRuntime::Rho)));
+    };
+    let runtime = AgentRuntime::try_from(runtime).map_err(|_| {
+        invalid("the session's runtime is one this daemon does not know".to_owned())
+    })?;
     match (runtime.session_agent(), agent, named) {
         (None, Some(agent), Some(named)) => Err(invalid(format!(
             "agent '{agent}' runs only sessions on {named}"
         ))),
-        (None, agent, _) => Ok(agent),
-        (Some(session_agent), Some(agent), _) if agent != session_agent => Err(invalid(format!(
-            "a session on {runtime} runs as its built-in agent '{session_agent}', not '{agent}'"
-        ))),
-        (Some(session_agent), _, _) => Ok(Some(session_agent.to_owned())),
+        (None, agent, _) => Ok((agent, runtime)),
+        (Some(session_agent), agent, _) => Ok((agent.or(Some(session_agent.to_owned())), runtime)),
     }
+}
+
+/// The agent a session in a worktree of `workspace` is to run as on
+/// `runtime`, an external one, bound to check the session before the
+/// worktree is added. One of rho's own agents is found in `workspace`'s
+/// catalog, as the worktree's is not there yet to read.
+async fn worktree_external(
+    agent: Option<&str>,
+    runtime: AgentRuntime,
+    workspace: &Path,
+    global: &crate::config::Config,
+    with: &OpenWith,
+) -> anyhow::Result<ExternalAgent> {
+    let id = match agent {
+        Some(agent) if runtime.session_agent() != Some(agent) => agent.to_owned(),
+        _ => return worktree_agent(runtime, global, with),
+    };
+    let (workspace, config) = (workspace.to_path_buf(), global.clone());
+    let environment = SessionEnvironment::new(with.environment.clone());
+    crate::credential_store::read_off_workers(move || {
+        bind_external(&workspace, &config, &id, runtime, &environment)
+    })
+    .await?
 }
 
 /// Bind only the embedded session agent. Even an untrusted catalog lookup
 /// reads plugin manifests from a checkout the session won't run in.
 fn worktree_agent(
-    id: &str,
+    runtime: AgentRuntime,
     config: &crate::config::Config,
     with: &OpenWith,
-) -> anyhow::Result<crate::app::agent_binding::ExternalAgent> {
-    use crate::app::agent_binding::{
-        root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools,
-    };
-
-    let source = crate::agent::builtin_source(id).context("missing built-in session agent")?;
-    let path = std::path::PathBuf::from(format!("<builtin:{id}>"));
-    let definition = crate::agent::parse_definition(&path, id, source)?;
-    let invocation = AgentInvocation {
-        role: AgentRole::DaemonRoot,
-        available_tools: root_host_tools(config, LaunchTools::All),
-    };
-    AgentBinder::bind_with_credentials(
+) -> anyhow::Result<ExternalAgent> {
+    let definition = runtime
+        .session_agent()
+        .and_then(crate::agent::builtin_definition)
+        .context("missing built-in session agent")?;
+    AgentBinder::bind_session(
         definition.into(),
-        invocation,
+        (runtime, SessionAge::New),
+        root_host_tools(config, LaunchTools::All),
         config,
-        /*model_override*/ None,
         with.environment.credentials().as_ref(),
     )?
     .into_external()
-    .map_err(|_| anyhow::anyhow!("session agent '{id}' runs on rho's own loop"))
+    .map_err(|_| anyhow::anyhow!("{runtime}'s session agent runs on rho's own loop"))
 }
 
 pub(super) const UNREADABLE_CHOICE: &str =
@@ -249,24 +267,19 @@ pub(in crate::app::daemon_host) enum RemoteStarter {
 }
 
 impl Sessions {
-    /// Check the mode before adding a worktree. The actual open still binds
-    /// in the checkout and reads the starter's choice again before setup.
+    /// Checks the mode `agent`, bound by [`worktree_external`], opens in
+    /// before a worktree is added. The actual open still binds in the
+    /// checkout and reads the starter's choice again before setup.
     async fn check_worktree_modes(
         &self,
-        runtime: crate::agent::AgentRuntime,
-        global: &crate::config::Config,
+        agent: ExternalAgent,
         with: &OpenWith,
         started: bool,
         opens_in: Option<PermissionMode>,
         choice: Option<(&Choosing, RuntimeFrom)>,
     ) -> Result<(), RpcError> {
-        let Some(id) = runtime.session_agent() else {
-            return Ok(());
-        };
         let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
-        let agent = worktree_agent(id, global, with)
-            .map_err(open_failed)?
-            .attended_as(attendance);
+        let agent = agent.attended_as(attendance);
         let inherited = match choice {
             Some((choosing, from)) => {
                 let now = self.chosen_by(choosing).await?;
@@ -371,7 +384,7 @@ impl Sessions {
             RuntimeFrom::Choice(runtime) => runtime,
             RuntimeFrom::Request => None,
         };
-        let agent = runtime_agent(runtime.or(chosen_runtime), agent)?;
+        let (agent, engine) = runtime_agent(runtime.or(chosen_runtime), agent)?;
         // The session job whose turn runs the parent: the parent's own, or,
         // when a subagent run or workflow node writes the parent, that of
         // the session that started it. The new session opens with no more
@@ -400,7 +413,6 @@ impl Sessions {
         // before a worktree is added for it. A runtime the starting session
         // chose fails the same way, naming the choice, rather than open the
         // session on rho's loop.
-        let engine = crate::agent::session_engine(agent.as_deref());
         if let Some(reason) = runtimes::unavailable(engine, &with.environment) {
             let message = match (chosen_runtime, &choosing) {
                 (Some(_), Some(choosing)) => format!(
@@ -424,7 +436,7 @@ impl Sessions {
             (None, None) => OwnModel::Undecided,
         };
         let started_agent = match (engine, &choosing) {
-            (crate::agent::AgentRuntime::Rho, Some(choosing)) => {
+            (AgentRuntime::Rho, Some(choosing)) => {
                 let request = StartRequest {
                     workspace: workspace.path(),
                     agent: agent.as_deref(),
@@ -443,15 +455,20 @@ impl Sessions {
         let (workspace, worktree) = match worktree {
             false => (workspace, None),
             true => {
-                self.check_worktree_modes(
-                    engine,
-                    &global,
-                    &with,
-                    starter.is_some(),
-                    opens_in,
-                    choosing.as_ref().map(|choosing| (choosing, runtime_from)),
-                )
-                .await?;
+                if engine != AgentRuntime::Rho {
+                    let agent = agent.as_deref();
+                    let bound = worktree_external(agent, engine, workspace.path(), &global, &with)
+                        .await
+                        .map_err(open_failed)?;
+                    self.check_worktree_modes(
+                        bound,
+                        &with,
+                        starter.is_some(),
+                        opens_in,
+                        choosing.as_ref().map(|choosing| (choosing, runtime_from)),
+                    )
+                    .await?;
+                }
                 let start = crate::worktree::Start::of(&global);
                 let (workspace, added) =
                     worktree::add_for_session(&self.worktrees, &workspace, start).await?;
@@ -468,15 +485,9 @@ impl Sessions {
         // (below). An agent on another runtime takes its chosen model once
         // it opened.
         let opens_on = match (engine, &with.setup.model, starters, chosen) {
-            (crate::agent::AgentRuntime::Rho, Some(asked), ..) => {
-                Some(OpensOn::Asked(asked.clone()))
-            }
-            (crate::agent::AgentRuntime::Rho, None, Some(starters), _) => {
-                Some(OpensOn::Starters(starters))
-            }
-            (crate::agent::AgentRuntime::Rho, None, None, Some(chosen))
-                if chosen.runtime.is_none() =>
-            {
+            (AgentRuntime::Rho, Some(asked), ..) => Some(OpensOn::Asked(asked.clone())),
+            (AgentRuntime::Rho, None, Some(starters), _) => Some(OpensOn::Starters(starters)),
+            (AgentRuntime::Rho, None, None, Some(chosen)) if chosen.runtime.is_none() => {
                 chosen.model.map(OpensOn::Chosen)
             }
             _ => None,
@@ -493,6 +504,7 @@ impl Sessions {
             Opening::New {
                 workspace,
                 agent,
+                runtime: engine,
                 started_by: starter.map(|starter| starter.session),
                 model: opens_on,
                 permission_mode: opens_in,

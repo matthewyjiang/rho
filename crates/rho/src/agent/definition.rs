@@ -297,8 +297,9 @@ impl AgentRuntime {
 
     /// The built-in agent a daemon session on this runtime runs as, whose
     /// id is the runtime's name: `None` for rho, whose sessions run as any
-    /// agent of rho's runtime. Only these agents run a session on another
-    /// runtime; a user's agent on one runs only through the `agent` tool.
+    /// agent of rho's runtime. Of the agents written for another runtime
+    /// only these run a session; a user's runs only through the `agent`
+    /// tool. Claude Code also runs agents of rho's (`on_runtime`).
     /// The ids are reserved from every tier, so no file stands in for them.
     pub fn session_agent(self) -> Option<&'static str> {
         match self {

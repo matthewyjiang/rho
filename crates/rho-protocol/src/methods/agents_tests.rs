@@ -49,7 +49,8 @@ fn an_agent_list_round_trips_through_its_wire_form() {
                 /*fast*/ false,
                 /*inherits_claude_config*/ false,
                 AgentPrompt::new(AgentPromptPolicy::Extend, "Review.".into()),
-            ),
+            )
+            .with_runtimes(vec![AgentRuntime::Rho, AgentRuntime::ClaudeCli]),
             AgentInfo::new(
                 "advisor".into(),
                 AgentOrigin::Internal,
@@ -102,6 +103,7 @@ fn an_agent_list_round_trips_through_its_wire_form() {
                 "fast": false,
                 "inherits_claude_config": false,
                 "prompt": { "policy": "extend", "text": "Review." },
+                "runtimes": ["rho", "claude-cli"],
             },
             {
                 "id": "advisor",

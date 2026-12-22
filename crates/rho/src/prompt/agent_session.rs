@@ -1,6 +1,7 @@
 //! The instructions rho gives an agent that runs a daemon session on
 //! another runtime (Claude Code, Antigravity): its session definition's
-//! own text, then how to write for rho's clients, then how to use the
+//! own text, then, for an agent of rho's, which tools stand in for those it
+//! names, then how to write for rho's clients, then how to use the
 //! tools rho serves it, if any, then the AGENTS.md files the agent does not
 //! read itself, then the skills it does not find itself.
 //!
@@ -8,7 +9,7 @@
 //! per-model prompt files and the guidance for tools rho does not serve it
 //! stay out.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use super::{
     agent_instruction_paths, project_instructions::AGENTS_MD_HEADER, push_context_file,
@@ -17,6 +18,7 @@ use super::{
 };
 use crate::{
     acp_runtime::agent_tools::McpToolNaming,
+    agent::ClaudeNames,
     skills::{Skill, SkillSource},
     tools::{sdk_registry::IdleDelivery, ui::notation_note},
 };
@@ -58,6 +60,9 @@ pub(crate) struct ServedToolGuide {
     pub(crate) idle: IdleDelivery,
     /// How the agent names them.
     pub(crate) naming: McpToolNaming,
+    /// Claude's own tool in place of each of rho's that has one, for an
+    /// agent whose definition names rho's tools.
+    pub(crate) claude_names: Option<ClaudeNames>,
 }
 
 impl ServedToolGuide {
@@ -80,6 +85,36 @@ Work you start with them in the background, such as a `process` task, an `agent`
         naming.name_of("<name>"),
         naming.name_of("questionnaire"),
     )
+}
+
+/// Which tool to use for each of rho's names the agent's definition, written
+/// for rho's loop, may use: `claude`'s own, those `served`, or either.
+fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
+    let mut names: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (rho, claude) in claude {
+        names.entry(rho).or_default().push(format!("`{claude}`"));
+    }
+    for tool in &served.tools {
+        let name = format!("`{}`", served.naming.name_of(tool));
+        names.entry(tool).or_default().push(name);
+    }
+    let mut text = "
+# Tool names in this session
+
+The instructions above use rho's names for tools. Use these for them:
+
+"
+    .to_owned();
+    for (rho, here) in names {
+        text.push_str(&format!("- `{rho}`: {}\n", here.join(" or ")));
+    }
+    if served.serves("sessions") {
+        text.push_str(&format!(
+            "\n`{}` has no `quiet_handoff` action in this session: use `prompt`, then end your turn in one line.\n",
+            served.naming.name_of("sessions")
+        ));
+    }
+    text
 }
 
 /// What `ui` does for an agent that runs a daemon session on another
@@ -113,6 +148,11 @@ pub(crate) fn agent_session_instructions(
 ) -> String {
     let mut text = definition.trim_end().to_owned();
     text.push('\n');
+    if let Some((claude, served)) =
+        served.and_then(|served| Some((served.claude_names.as_ref()?, served)))
+    {
+        text.push_str(&tool_names(claude, served));
+    }
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {
         text.push_str(&served_tools(served.naming));
