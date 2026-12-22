@@ -14,7 +14,6 @@ use super::{
 
 #[path = "index_connection.rs"]
 mod connection;
-pub(crate) use connection::INDEX_FILE_NAME;
 pub(super) use connection::{open_index, sync_committed_writes};
 #[path = "index_list.rs"]
 mod list;
@@ -366,8 +365,6 @@ struct IndexedFile {
     path: String,
     file_size: Option<i64>,
     file_mtime: Option<i64>,
-    message_count: i64,
-    first_user_message: Option<String>,
     /// The transcript stamp `added_dirs` was read at, if it was.
     added_dirs_read_at: Option<FileStamp>,
     /// The transcript stamp `agent_starter` was read at, if it was.
@@ -379,7 +376,6 @@ impl IndexedFile {
         self.path == path.to_string_lossy().as_ref()
             && self.file_size == file_size
             && self.file_mtime == file_mtime
-            && (self.message_count == 0 || self.first_user_message.is_some())
             && self.added_dirs_read_at == Some(FileStamp(file_size, file_mtime))
             && self.agent_starter_read_at == Some(FileStamp(file_size, file_mtime))
     }
@@ -482,10 +478,8 @@ fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey,
             path: row.get(3)?,
             file_size: row.get(4)?,
             file_mtime: row.get(5)?,
-            message_count: row.get(6)?,
-            first_user_message: row.get(7)?,
-            added_dirs_read_at: StampedDirs::decode(row.get(8)?).map(|dirs| dirs.read_at),
-            agent_starter_read_at: StampedAgentStarter::decode(row.get(9)?)
+            added_dirs_read_at: StampedDirs::decode(row.get(6)?).map(|dirs| dirs.read_at),
+            agent_starter_read_at: StampedAgentStarter::decode(row.get(7)?)
                 .and_then(StampedAgentStarter::current_at),
         },
     ))
@@ -500,7 +494,7 @@ fn indexed_file(
     connection
         .prepare_cached(
             "select workspace_key, id, cwd, path, file_size, file_mtime,
-                    message_count, first_user_message, added_dirs, agent_starter
+                    added_dirs, agent_starter
              from sessions where workspace_key = ?1 and id = ?2",
         )?
         .query_row(params![workspace_key, id], indexed_file_from_row)

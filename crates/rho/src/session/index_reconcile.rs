@@ -27,7 +27,6 @@ pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> any
         session_root,
         ReconcileScope::Workspace {
             workspace_key: workspace_key(cwd),
-            dir: session_dir_in_root(session_root, cwd),
         },
     )
 }
@@ -40,7 +39,7 @@ pub(in crate::session) fn reconcile_all_workspaces(session_root: &Path) -> anyho
 pub(in crate::session) type IndexKey = (String, String);
 
 pub(super) enum ReconcileScope {
-    Workspace { workspace_key: String, dir: PathBuf },
+    Workspace { workspace_key: String },
     All,
 }
 
@@ -155,9 +154,12 @@ fn scan_sessions(
 ) -> anyhow::Result<Vec<ScannedSession>> {
     let mut scanned = Vec::new();
     match scope {
-        ReconcileScope::Workspace {
-            workspace_key, dir, ..
-        } => scan_workspace_dir(dir, workspace_key, |_| true, &mut scanned)?,
+        ReconcileScope::Workspace { workspace_key } => scan_workspace_dir(
+            &session_root.join(workspace_key),
+            workspace_key,
+            |_| true,
+            &mut scanned,
+        )?,
         ReconcileScope::All => {
             if !session_root.is_dir() {
                 return Ok(scanned);
@@ -244,10 +246,10 @@ fn indexed_files_for_scope(
     scope: &ReconcileScope,
 ) -> rusqlite::Result<HashMap<IndexKey, IndexedFile>> {
     match scope {
-        ReconcileScope::Workspace { workspace_key, .. } => {
+        ReconcileScope::Workspace { workspace_key } => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        message_count, first_user_message, added_dirs, agent_starter
+                        added_dirs, agent_starter
                  from sessions where workspace_key = ?1",
             )?;
             let rows = statement.query_map(params![workspace_key], indexed_file_from_row)?;
@@ -256,7 +258,7 @@ fn indexed_files_for_scope(
         ReconcileScope::All => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        message_count, first_user_message, added_dirs, agent_starter
+                        added_dirs, agent_starter
                  from sessions",
             )?;
             let rows = statement.query_map([], indexed_file_from_row)?;

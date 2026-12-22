@@ -184,7 +184,6 @@ fn reconciliation_revalidates_competing_index_writes() {
     let stale_key = workspace_key(stale_owner.path());
     let stale_scope = ReconcileScope::Workspace {
         workspace_key: stale_key.clone(),
-        dir: session_dir_in_root(stale_root.path(), stale_owner.path()),
     };
     reconcile_sessions_with_hook(stale_root.path(), stale_scope, || {
         fs::write(&stale_path, stale_transcript)?;
@@ -222,7 +221,6 @@ fn reconciliation_revalidates_competing_index_writes() {
     let upsert_key = workspace_key(upsert_owner.path());
     let upsert_scope = ReconcileScope::Workspace {
         workspace_key: upsert_key.clone(),
-        dir: session_dir_in_root(upsert_root.path(), upsert_owner.path()),
     };
     reconcile_sessions_with_hook(upsert_root.path(), upsert_scope, || {
         let competing = Connection::open(upsert_root.path().join("index.sqlite3"))?;
@@ -500,8 +498,16 @@ fn an_unchanged_list_does_not_need_the_write_lock() {
     let root = TempDir::new().unwrap();
     let cwd = TempDir::new().unwrap();
     write_test_session(root.path(), cwd.path(), "saved", 10, "prompt");
+    // Reads as an image-only prompt does: a message, but no text to show.
+    write_test_session(root.path(), cwd.path(), "textless", 20, "");
     let listed = list_all_sessions(root.path()).unwrap();
-    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|session| (session.message_count, session.first_user_message.as_deref()))
+            .collect::<Vec<_>>(),
+        [(1, None), (1, Some("prompt"))]
+    );
 
     let other_process = Connection::open(root.path().join("index.sqlite3")).unwrap();
     other_process.execute_batch("begin immediate").unwrap();

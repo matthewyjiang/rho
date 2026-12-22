@@ -47,7 +47,6 @@ use crate::{
     session::{
         catalog::{self, CatalogError},
         ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
-        INDEX_FILE_NAME,
     },
     sqlite_support::extended_code,
 };
@@ -641,10 +640,11 @@ fn catalog_failed(action: &'static str) -> impl Fn(CatalogError) -> RpcError {
         CatalogError::Store(error) => {
             // The client may show the refusal only until its next list
             // succeeds, so the log is where its cause can still be found.
+            let sqlite_code = extended_code(&error);
             tracing::warn!(
                 operation = action,
-                database = INDEX_FILE_NAME,
-                sqlite_code = extended_code(&error),
+                database = sqlite_code.map(|_| "sessions/index.sqlite3"),
+                sqlite_code,
                 error = %format_args!("{error:#}"),
                 "a session list failed"
             );
