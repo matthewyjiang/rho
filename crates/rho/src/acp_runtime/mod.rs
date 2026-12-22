@@ -16,6 +16,7 @@ pub(crate) mod one_shot;
 pub(crate) mod permission;
 pub(crate) mod person;
 pub(crate) mod policy;
+mod reopen;
 pub(crate) mod runtime_children;
 pub(crate) mod seen_models;
 pub(crate) mod seen_options;

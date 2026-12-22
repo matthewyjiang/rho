@@ -274,9 +274,9 @@ pub(super) async fn prompt(
 }
 
 /// The ACP methods the scripted agent heard, in order, with the session
-/// each `session/resume` named. A last line without its newline is one the
-/// agent is still writing, and is left out: the agent appends each line in
-/// one write, so every line before it is whole.
+/// each `session/resume` or `session/load` named. A last line without its
+/// newline is one the agent is still writing, and is left out: the agent
+/// appends each line in one write, so every line before it is whole.
 fn heard(journal: &Path) -> Vec<String> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
@@ -287,7 +287,9 @@ fn heard(journal: &Path) -> Vec<String> {
             let request = entry.get("request")?;
             let method = request["method"].as_str()?;
             Some(match method {
-                "session/resume" => format!("{method} {}", request["params"]["sessionId"]),
+                "session/resume" | "session/load" => {
+                    format!("{method} {}", request["params"]["sessionId"])
+                }
                 _ => method.to_owned(),
             })
         })
@@ -322,13 +324,26 @@ fn conversation(events: &[SessionEvent]) -> Vec<String> {
 
 // Covers: a daemon session an ACP agent runs keeps its conversation across
 // turns and across a daemon restart: the first turn opens the agent's
-// session, every later one resumes it in a new process, and a client that
-// attaches after the restart sees every turn the agent's journal holds.
+// session, every later one reopens it in a new process, with
+// `session/resume` or, for an agent that lacks it, `session/load`, and a
+// client that attaches after the restart sees every turn once, without what
+// the load replayed.
 // Owner: daemon sessions on an external runtime (acp_turns).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agents_session_resumes_its_conversation_each_turn() {
+    for (script, reopens_with) in [
+        ("session.json", "session/resume"),
+        ("session_load.json", "session/load"),
+    ] {
+        keeps_its_conversation(script, reopens_with).await;
+    }
+}
+
+/// Two turns, a daemon killed and restarted, and a third turn, on an agent
+/// that plays `script` and reopens its session with `reopens_with`.
+async fn keeps_its_conversation(script: &str, reopens_with: &str) {
     let sandbox = Sandbox::new();
-    let environment = fake_antigravity_playing(&sandbox, "session.json");
+    let environment = fake_antigravity_playing(&sandbox, script);
     // Antigravity runs only in modes whose permissions it can enforce.
     sandbox.set_permission_mode("bypass");
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
@@ -354,7 +369,11 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
     let records = sandbox.session_records(&session);
     let journal = fake_antigravity_journal(&sandbox);
 
-    let resumed = r#"session/resume "scripted-session""#.to_owned();
+    let tool_calls = shown
+        .iter()
+        .filter(|event| matches!(event, SessionEvent::ToolCall(_)))
+        .count();
+    let reopened = format!(r#"{reopens_with} "scripted-session""#);
     assert_eq!(
         (
             (first, second, after_restart),
@@ -362,10 +381,11 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
             heard(&journal)
                 .into_iter()
                 .filter(|method| method.starts_with("session/new")
-                    || method.starts_with("session/resume")
+                    || method.starts_with(reopens_with)
                     || method == "session/prompt")
                 .collect::<Vec<_>>(),
             conversation(&shown),
+            tool_calls,
         ),
         (
             (
@@ -377,9 +397,9 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
             vec![
                 "session/new".to_owned(),
                 "session/prompt".to_owned(),
-                resumed.clone(),
+                reopened.clone(),
                 "session/prompt".to_owned(),
-                resumed,
+                reopened,
                 "session/prompt".to_owned(),
             ],
             vec![
@@ -390,6 +410,7 @@ async fn an_agents_session_resumes_its_conversation_each_turn() {
                 "person: Still there?".to_owned(),
                 format!("agent: {RESUMED_REPLY}"),
             ],
+            0,
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -662,7 +683,8 @@ async fn a_users_agent_of_another_runtime_runs_no_session() {
 
 // Covers: a turn whose agent cannot resume the session's conversation
 // fails as `conversation_not_restored`, so a client can offer to start
-// fresh; here the agent advertises no `session/resume`.
+// fresh; here the agent advertises neither `session/resume` nor
+// `session/load`.
 // Owner: daemon sessions on an external runtime (acp_turns).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_conversation_the_agent_cannot_resume_fails_typed() {

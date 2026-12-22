@@ -80,9 +80,9 @@ pub enum TurnErrorKind {
     /// not offer.
     Configuration,
     /// The agent of another runtime that runs the session could not bring
-    /// back its conversation, which it keeps itself: it could not resume
-    /// its own session (`session/resume`), as when its copy was cleaned up
-    /// or is on another machine. The turn's prompt never reached the agent.
+    /// back its conversation, which it keeps itself: it could not reopen
+    /// its own session (`session/resume` or `session/load`), as when its
+    /// copy was cleaned up or is on another machine. The turn's prompt never reached the agent.
     /// A later turn tries to resume again, which fails the same way unless
     /// the agent's copy comes back, so a client offers to start a new
     /// session on the same runtime and workspace; the transcript stays to

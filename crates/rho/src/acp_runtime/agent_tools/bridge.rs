@@ -2,8 +2,8 @@
 //! server over its ACP connection, as agy (Antigravity's ACP server 1.5.21,
 //! which advertises no `mcpCapabilities`) takes only stdio servers.
 //!
-//! The run declares a stdio server, [`super::SERVER_NAME`], on `session/new`
-//! and on `session/resume`, whose command is rho itself, as
+//! The run declares a stdio server, [`super::SERVER_NAME`], on
+//! `session/new`, `session/resume` and `session/load`, whose command is rho itself, as
 //! `rho __session-tools <endpoint>`; agy starts it as the session sets up.
 //! rho goes by the path the process was started from, the one the daemon
 //! watches for upgrades ([`relay_program`]), so the relay still starts once

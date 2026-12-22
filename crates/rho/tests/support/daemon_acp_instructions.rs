@@ -137,13 +137,25 @@ async fn a_claude_session_gets_rhos_instructions_and_their_changes() {
 }
 
 // Covers: agy, which reads the project's AGENTS.md itself and takes a
-// resumed session's system prompt anew, gets the user's rule as the system
-// prompt of every setup, new and resumed, and each prompt alone.
+// reopened session's system prompt anew, gets the user's rule as the system
+// prompt of every setup, new, resumed or, where it only loads sessions,
+// loaded, and each prompt alone.
 // Owner: daemon sessions on an external runtime (instructions).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_antigravity_session_gets_rhos_instructions_each_turn() {
+    for (script, reopens_with) in [
+        ("session.json", "session/resume"),
+        ("session_load.json", "session/load"),
+    ] {
+        gets_rhos_instructions_each_turn(script, reopens_with).await;
+    }
+}
+
+/// Two turns on an agent that plays `script` and reopens its session with
+/// `reopens_with`.
+async fn gets_rhos_instructions_each_turn(script: &str, reopens_with: &str) {
     let sandbox = with_rules();
-    let environment = fake_antigravity_playing(&sandbox, "session.json");
+    let environment = fake_antigravity_playing(&sandbox, script);
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
     let session = new_agent_session(&sandbox, &client, environment.clone()).await;
@@ -157,7 +169,7 @@ async fn an_antigravity_session_gets_rhos_instructions_each_turn() {
     assert_eq!(
         (
             appended(&journal, "session/new", pointer),
-            appended(&journal, "session/resume", pointer),
+            appended(&journal, reopens_with, pointer),
             prompts(&journal),
         ),
         (
