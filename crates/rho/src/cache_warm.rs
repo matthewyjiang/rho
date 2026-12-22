@@ -77,7 +77,7 @@ pub(crate) struct WarmLimits {
     pub(crate) max_pings: u32,
 }
 
-/// What the idle loop allows the warmer to do right now.
+/// What the host allows the warmer to do right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WarmGate {
     /// No live hold, or the user turned warming off.
@@ -103,7 +103,7 @@ pub(crate) enum WarmHalt {
     Failed,
 }
 
-/// The idle loop's next action.
+/// The host's next action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WarmStep {
     Rest,
@@ -177,7 +177,7 @@ pub(crate) struct CacheWarmer {
 }
 
 impl CacheWarmer {
-    /// The deadline the idle loop should wake for, if any.
+    /// The deadline the host should wake for, if any.
     pub(crate) fn next_wake(&self) -> Option<Instant> {
         self.wake
     }

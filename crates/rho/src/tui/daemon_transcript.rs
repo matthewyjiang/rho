@@ -411,6 +411,9 @@ impl App {
         // Before the rows go: what the stream held is replayed with them.
         self.reset_streams();
         self.usage.live_stream.clear();
+        // A live counter is replayed too, but a restarted daemon that warms
+        // nothing never says so.
+        self.usage.daemon_cache_warm = None;
         self.set_history_entries(Vec::new());
         self.turn.clear_tool_calls();
         self.clear_surfaces();
@@ -467,6 +470,10 @@ impl App {
         // However the turn ended, it may have written files its messages named.
         self.history.lines_mut().recheck_missing_paths();
         self.turn.set_activity_phase(ActivityPhase::default());
+        if matches!(rest, Rest::Unfollowed) {
+            // Nothing will report the end of the warming.
+            self.usage.daemon_cache_warm = None;
+        }
         if !self.turn.is_provider_turn() {
             return;
         }

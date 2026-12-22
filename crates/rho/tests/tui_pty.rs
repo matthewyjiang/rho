@@ -1520,6 +1520,15 @@ fn keep_warm_pings_the_prompt_cache_while_a_process_holds_it() {
     assert_pass("keep_warm_pings");
 }
 
+// Covers: the status line drops the cache-warming counter when the daemon
+// that warmed restarts or stops, which nothing reports to the TUI.
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+#[test]
+fn keep_warm_counter_goes_with_the_daemon_that_warmed() {
+    assert_pass("keep_warm_daemon_gone");
+}
+
 // Covers: Esc cancels an inline shell, idle or during a model turn, which goes
 // on, and `!!` and `!` commands run to their end during one.
 // Owner: interactive UX (PTY)
