@@ -18,7 +18,7 @@ use super::{
 use crate::{
     acp_runtime::agent_tools::McpToolNaming,
     skills::{Skill, SkillSource},
-    tools::sdk_registry::IdleDelivery,
+    tools::{sdk_registry::IdleDelivery, ui::notation_note},
 };
 
 /// Whether the agent's runtime reads the project's AGENTS.md files itself.
@@ -85,19 +85,17 @@ Work you start with them in the background, such as a `process` task, an `agent`
 /// What `ui` does for an agent that runs a daemon session on another
 /// runtime: what the tool's description tells a Rho session, and how the person's
 /// actions reach it: through a call that waits, or, for one taken after the
-/// call returned, as a background result. The Express notation follows
-/// ([`crate::tools::ui::express_notation`]): the tool's own description
-/// leaves it out, since Claude Code cuts an MCP tool's description past
-/// 4,096 characters, and nothing else would load it when the agent needs it.
+/// call returned, as a background result. The agent reads the Express
+/// notation from a call ([`notation_note`]).
 fn ui_tool(naming: McpToolNaming) -> String {
+    let tool = naming.name_of("ui");
+    let notation = notation_note(&tool);
     format!(
         "
 # User interface
 
-`{}` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer now: an action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express:
-
-",
-        naming.name_of("ui"),
+`{tool}` shows the person a form, a choice or a result card in rho's transcript. With `wait: true` it returns what they do on it. Use `wait: true` whenever you need their answer now: an action taken after a call returned reaches you later, as a background result naming the surface. Write the call's `express` block in A2UI Express. {notation}
+"
     )
 }
 
@@ -122,8 +120,6 @@ pub(crate) fn agent_session_instructions(
         text.push('\n');
         if served.serves("ui") {
             text.push_str(&ui_tool(served.naming));
-            text.push_str(crate::tools::ui::express_notation().trim_end());
-            text.push('\n');
         }
         if served.serves("agent") {
             push_delegation_guidance(&mut text);

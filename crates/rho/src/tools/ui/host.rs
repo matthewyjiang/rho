@@ -45,9 +45,7 @@ static EXPRESS: LazyLock<Express> = LazyLock::new(|| {
     Express::new(vec![Catalog::basic().clone()]).expect("the basic catalog compiles")
 });
 
-/// The Express prompt for the basic catalog, which the `ui` tool's
-/// description teaches the notation with.
-pub(super) fn express_prompt() -> String {
+static EXPRESS_PROMPT: LazyLock<String> = LazyLock::new(|| {
     EXPRESS
         .prompt(&PromptOptions {
             framing: Framing::Bare,
@@ -55,6 +53,12 @@ pub(super) fn express_prompt() -> String {
             examples: Vec::new(),
         })
         .expect("a prompt without examples has nothing to decompile")
+});
+
+/// The Express notation for the basic catalog, which a `ui` call with
+/// `notation: true` returns.
+pub(crate) fn express_prompt() -> &'static str {
+    &EXPRESS_PROMPT
 }
 
 /// What one `ui` call asks to show.
@@ -72,7 +76,7 @@ impl SurfaceRequest {
     pub(crate) fn of_arguments(arguments: &Value) -> Option<Self> {
         match super::Call::parse(arguments) {
             Ok(super::Call::Show(arguments)) => Some(arguments.request),
-            Ok(super::Call::Notation) | Err(_) => None,
+            Ok(super::Call::Notation { .. }) | Err(_) => None,
         }
     }
 
@@ -387,7 +391,10 @@ impl State {
         let surface = request.surface_id(call_id);
         let messages = EXPRESS
             .compile(&request.express, &surface)
-            .map_err(|error| error.to_string())?;
+            // The agent may have skipped the notation, or lost it since.
+            .map_err(|error| {
+                format!("{error}\nTo read the notation, call this tool with `notation: true`.")
+            })?;
         let surface = one_surface(&messages)?;
         let processed = self.processor.process(&Value::Array(messages.clone()));
         let refused = processed

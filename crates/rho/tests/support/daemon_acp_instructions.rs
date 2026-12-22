@@ -79,7 +79,7 @@ fn appended(journal: &std::path::Path, method: &str, pointer: &str) -> Vec<Vec<&
 // and reads no project AGENTS.md in a Supervised session, gets both rules
 // as the system prompt its session starts with; a later turn sends its
 // prompt alone, until the project's file changes, when the turn's prompt
-// carries the changed instructions ahead of the person's text, while
+// carries the changed instructions once, ahead of the person's text, while
 // clients show the person's text alone.
 // Owner: daemon sessions on an external runtime (instructions).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -100,6 +100,8 @@ async fn a_claude_session_gets_rhos_instructions_and_their_changes() {
     .unwrap();
     prompt(&client, &session, "Third.", &environment).await;
     settled_job(&sandbox, &client, &session).await;
+    prompt(&client, &session, "Fourth.", &environment).await;
+    settled_job(&sandbox, &client, &session).await;
     let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     for _ in 0..attached.replay_events {
         follower.read_until(|_| true).await;
@@ -118,6 +120,7 @@ async fn a_claude_session_gets_rhos_instructions_and_their_changes() {
             prompts[..2].to_vec(),
             rules(&prompts[2]),
             prompts[2].ends_with("\n\nThird."),
+            prompts[3].clone(),
             people,
         ),
         (
@@ -125,10 +128,12 @@ async fn a_claude_session_gets_rhos_instructions_and_their_changes() {
             vec!["First.".to_owned(), "Second.".to_owned()],
             vec![USER_RULE, CHANGED_PROJECT_RULE],
             true,
+            "Fourth.".to_owned(),
             vec![
                 "person: First.".to_owned(),
                 "person: Second.".to_owned(),
                 "person: Third.".to_owned(),
+                "person: Fourth.".to_owned(),
             ],
         ),
         "log:\n{}",

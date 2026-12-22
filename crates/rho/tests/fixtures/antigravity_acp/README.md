@@ -34,4 +34,6 @@ stdio.
   lists its tools in MCP 2026-07-28 before answering, then in its turn
   announces a call of `mcp_rho_questionnaire` (kind `other`, with `name` and
   no tool call id in the MCP call), asks permission for it, calls
-  `questionnaire` over stdio, and replies `rho-antigravity-tools-done`.
+  `questionnaire` over stdio, calls `ui` for the two parts of the Express
+  notation (`notation: true`, then with `part: 2`), and replies
+  `rho-antigravity-tools-done`.

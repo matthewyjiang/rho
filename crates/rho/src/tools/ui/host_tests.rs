@@ -231,7 +231,7 @@ fn replay_reads_a_saved_call_as_the_live_call_did() {
             None,
         ),
         (
-            json!({"notation": false, "express": CONFIRM, "surface": "s"}),
+            json!({"notation": false, "part": 1, "express": CONFIRM, "surface": "s"}),
             Some(request(CONFIRM, "s")),
         ),
     ];
