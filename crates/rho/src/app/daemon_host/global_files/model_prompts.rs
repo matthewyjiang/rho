@@ -5,10 +5,7 @@
 //! One lock covers the folder, since a write also depends on which models
 //! the other files name: the one `rho model-prompt edit` takes.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use rho_protocol::{
     ErrorCode, ModelPrompt, ModelPromptMode as WireMode, ModelPromptStatus,
@@ -19,7 +16,7 @@ use serde::Deserialize;
 
 use super::super::text_file;
 use crate::{
-    config_writer::edit_lock::EditFileLock,
+    config_writer::{edit_lock::EditFileLock, link_destination},
     frontmatter,
     prompt::{
         model_prompt_edit::{available_path, compose, lock_catalog},
@@ -173,8 +170,8 @@ pub(super) fn delete(
     Ok(ModelPromptsFileDeleteResponse::new())
 }
 
-/// Refuses to give `edited` to another model than `target` while its own
-/// model's sessions use it.
+/// Refuses to give `edited` to `target` when it names another model whose
+/// sessions use it.
 fn refuse_renaming(
     catalog: &ModelPromptCatalog,
     edited: &ModelPromptFile,
@@ -243,21 +240,9 @@ fn refuse_shared(catalog: &ModelPromptCatalog, folder: &Path, path: &Path) -> Re
     )))
 }
 
-/// The file `path` leads to, there or missing, spelled one way for every
-/// link to it.
+/// The file a write to `path` reaches, spelled one way for every link to it.
 fn destination(path: &Path) -> PathBuf {
-    /// As many links as Linux follows; a longer chain leads nowhere.
-    const MAX_LINKS: usize = 40;
-    if let Ok(reached) = path.canonicalize() {
-        return reached;
-    }
-    let mut reached = path.to_owned();
-    for _ in 0..MAX_LINKS {
-        let Ok(next) = fs::read_link(&reached) else {
-            break;
-        };
-        reached = reached.with_file_name("").join(next);
-    }
+    let reached = link_destination(path);
     let folder = reached
         .parent()
         .and_then(|parent| parent.canonicalize().ok());

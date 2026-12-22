@@ -1,3 +1,5 @@
+use std::fs;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::ModelPromptFile as Replaces;
 use tempfile::TempDir;
@@ -483,7 +485,9 @@ fn links_and_modes_survive_a_write() {
     let link = home.folder.join("a.md");
     symlink("../../kept.md", &link).unwrap();
     let missing = home.path().join("missing.md");
-    symlink(&missing, home.folder.join("gone.md")).unwrap();
+    // Through a second link, as from a dotfiles repository to a mount.
+    symlink(&missing, home.path().join("hop.md")).unwrap();
+    symlink("../../hop.md", home.folder.join("gone.md")).unwrap();
 
     home.edit("a.md", ("p", "m", APPEND, "new")).unwrap();
     let written = "---\nprovider: p\nmodel: m\n---\nnew";
@@ -494,6 +498,7 @@ fn links_and_modes_survive_a_write() {
 
     home.edit("gone.md", ("p", "back", APPEND, "back")).unwrap();
     assert!(home.folder.join("gone.md").is_symlink());
+    assert!(home.path().join("hop.md").is_symlink());
     assert!(fs::read_to_string(&missing).unwrap().ends_with("back"));
 
     fs::set_permissions(&kept, fs::Permissions::from_mode(0o440)).unwrap();
@@ -501,6 +506,10 @@ fn links_and_modes_survive_a_write() {
         home.edit("a.md", ("p", "m", APPEND, "newer")),
         Err(ErrorCode::InternalError)
     );
+    // A link that can't be read through can still go.
+    symlink("loop.md", home.folder.join("loop.md")).unwrap();
+    home.delete("loop.md", None).unwrap();
+    assert!(!home.folder.join("loop.md").is_symlink());
     home.delete("a.md", Some(written.as_bytes())).unwrap();
     assert!(!link.is_symlink());
     assert_eq!(fs::read_to_string(&kept).unwrap(), written);

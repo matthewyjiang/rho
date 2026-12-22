@@ -41,10 +41,13 @@ pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>, RpcError> {
 }
 
 /// What the file at `path` holds, while it is there and still at `expected`;
-/// `None` for a link that leads nowhere, which has an absent file's
-/// revision.
+/// `None` for a link that leads nowhere, or to what cannot be read, which a
+/// list gives an absent file's revision.
 pub(super) fn current(path: &Path, expected: &ConfigRevision) -> Result<Option<Vec<u8>>, RpcError> {
-    let bytes = read(path)?;
+    let bytes = match read(path) {
+        Err(_) if path.is_symlink() => None,
+        bytes => bytes?,
+    };
     let there = bytes.is_some() || path.is_symlink();
     if !there || revision(bytes.as_deref()) != *expected {
         return Err(changed(path));

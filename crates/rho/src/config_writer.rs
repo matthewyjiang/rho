@@ -65,12 +65,21 @@ pub(crate) fn replace_regular_file_atomically(path: &Path, contents: &[u8]) -> s
 }
 
 /// The file a write to `path` reaches: its own path, or where the link there
-/// leads, also when nothing is there yet. Of a chain of links whose last
-/// leads nowhere, the first one's.
+/// leads through every link, also when nothing is there yet.
 pub(crate) fn link_destination(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .or_else(|_| fs::read_link(path).map(|target| path.with_file_name("").join(target)))
-        .unwrap_or_else(|_| path.to_path_buf())
+    /// As many links as Linux follows; a longer chain is a loop.
+    const MAX_LINKS: usize = 40;
+    if let Ok(target) = path.canonicalize() {
+        return target;
+    }
+    let mut target = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        let Ok(next) = fs::read_link(&target) else {
+            break;
+        };
+        target = target.with_file_name("").join(next);
+    }
+    target
 }
 
 /// Fails when the permissions of the file at `path` refuse a write, which
