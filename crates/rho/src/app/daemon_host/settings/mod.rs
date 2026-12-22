@@ -212,7 +212,7 @@ impl ConfigStore {
         let current = self.agent_state.borrow().revision.clone();
         let admitted = file.run.admit(current, &revision, writer)?;
         let loaded = apply_agent_changes(&mut edit.doc, &changes).map_err(change_error)?;
-        let (_, revision) = self.save_agent(&mut file, edit, loaded)?;
+        let revision = self.save_agent(&mut file, &edit, loaded)?;
         file.run.landed(admitted, revision.clone());
         Ok(ConfigSetResponse { revision })
     }
@@ -231,7 +231,7 @@ impl ConfigStore {
         // Locked before the read, so the change lands on the file as it is.
         let mut opened = Edit::open(&self.agent_path)?;
         let ((), loaded) = apply_config_edit(&mut opened.doc, edit).map_err(change_error)?;
-        self.save_agent(&mut file, opened, loaded)?;
+        self.save_agent(&mut file, &opened, loaded)?;
         Ok(self
             .config()
             .clone()
@@ -240,18 +240,17 @@ impl ConfigStore {
 
     /// Saves a change to `config.toml` that loads as `loaded`, under the
     /// agent lock `file`, and publishes the agent namespace's new state.
-    /// Returns the file as saved and the namespace's revision.
+    /// Returns the namespace's revision. The file stays locked until `edit`
+    /// is dropped.
     fn save_agent(
         &self,
         file: &mut AgentFile,
-        edit: Edit,
+        edit: &Edit,
         (config, warnings): (Config, Vec<ConfigWarning>),
-    ) -> Result<(ConfigDocument, ConfigRevision), RpcError> {
-        let (stat, doc) = edit.save()?;
-        file.seen = Some(stat);
+    ) -> Result<ConfigRevision, RpcError> {
+        file.seen = Some(edit.write()?);
         log_warnings(&self.agent_path, &warnings);
-        let revision = self.publish_loaded(&doc, config);
-        Ok((doc, revision))
+        Ok(self.publish_loaded(&edit.doc, config))
     }
 
     /// Reads `config.toml` again if it changed since `seen`, the agent

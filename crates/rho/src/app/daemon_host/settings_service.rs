@@ -311,6 +311,7 @@ impl SettingsService for DaemonHost {
         &self,
         params: McpSecretSetParams,
     ) -> Result<McpSecretSetResponse, RpcError> {
+        let _held = self.sync.hold_stored_secrets().await;
         mcp_secrets::set(params).await
     }
 
@@ -342,6 +343,7 @@ impl SettingsService for DaemonHost {
         &self,
         params: McpSecretDeleteParams,
     ) -> Result<McpSecretDeleteResponse, RpcError> {
+        let _held = self.sync.hold_stored_secrets().await;
         mcp_secrets::delete(params).await
     }
 }

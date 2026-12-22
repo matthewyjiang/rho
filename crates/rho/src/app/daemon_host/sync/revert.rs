@@ -1,8 +1,8 @@
 //! `rho/sync/status` and `rho/sync/revert` over every kind of journaled
 //! item: API keys, which [`keys`] reads and restores in the credential
-//! store, and MCP servers, which [`mcp`] reads and restores in
-//! `config.toml`. Both run under the journal lock, which every journaled
-//! write takes too.
+//! store, and MCP servers, which [`mcp_restore`] reads and restores in
+//! `config.toml` with the secrets stored for them. Both run under the
+//! journal lock, which every journaled write takes too.
 
 use rho_protocol::{
     RevertOutcome, RevertedItem, RpcError, SyncItemState, SyncItemStatus, SyncRevertParams,
@@ -11,7 +11,7 @@ use rho_protocol::{
 
 use super::{
     journal::{self, JournalItem, Place},
-    keys, mcp, store_error, SecretSync,
+    keys, store_error, stored, SecretSync,
 };
 use crate::{app::daemon_host::settings::ConfigStore, config::mcp_server};
 
@@ -49,21 +49,30 @@ impl SecretSync {
                 .items
                 .iter()
                 .map(|journaled| {
-                    let current = match &journaled.place {
+                    let place = &journaled.place;
+                    let unchanged = match place {
                         Place::ApiKey { account, .. } => {
-                            keys::current(stores.keys, account).map_err(store_error)?
+                            let current =
+                                keys::current(stores.keys, account).map_err(store_error)?;
+                            journaled.unchanged(current.as_deref().map(String::as_str))
                         }
-                        Place::McpServer { identity } => {
-                            mcp_server(doc.as_ref().map_err(Clone::clone)?, identity)
-                                .map(Into::into)
+                        Place::McpServer { identity }
+                        | Place::McpServerWithSecrets { identity, .. } => {
+                            let entry = mcp_server(doc.as_ref().map_err(Clone::clone)?, identity);
+                            let secrets = stored::journaled(
+                                stores.untracked,
+                                identity,
+                                place.stored_secrets(),
+                            )?;
+                            secrets.unchanged && journaled.unchanged(entry.as_deref())
                         }
                     };
-                    let state = if journaled.unchanged(current.as_deref().map(String::as_str)) {
+                    let state = if unchanged {
                         SyncItemState::Unchanged
                     } else {
                         SyncItemState::Changed
                     };
-                    Ok(SyncItemStatus::new(journaled.place.item(), state))
+                    Ok(SyncItemStatus::new(place.item(), state))
                 })
                 .collect::<Result<_, RpcError>>()?;
             Ok(SyncStatusResponse::new(journal.expires_at, items))
@@ -109,7 +118,9 @@ impl SecretSync {
             };
             match &journaled.place {
                 Place::ApiKey { account, .. } => key_reverts.push((account.clone(), pending)),
-                Place::McpServer { identity } => server_reverts.push((identity.clone(), pending)),
+                Place::McpServer { identity } | Place::McpServerWithSecrets { identity, .. } => {
+                    server_reverts.push((identity.clone(), pending));
+                }
             }
         }
         let restored_keys = self
@@ -135,7 +146,7 @@ impl SecretSync {
             .iter()
             .any(|(_, outcome)| *outcome == RevertOutcome::Restored);
         outcomes.extend(restored_keys);
-        outcomes.extend(mcp::restore_servers(settings, server_reverts).await);
+        outcomes.extend(self.restore_servers(settings, server_reverts).await);
         outcomes.sort_unstable_by_key(|(index, _)| *index);
         let mut restored_any = false;
         for (index, outcome) in &outcomes {
@@ -147,7 +158,7 @@ impl SecretSync {
         if restored_any {
             let saved = self
                 .offload(move |stores, _| {
-                    journal::save(stores.journal, &journal).map_err(store_error)
+                    journal::save(stores.untracked, &journal).map_err(store_error)
                 })
                 .await;
             if let Err(error) = saved {

@@ -104,8 +104,8 @@ impl Clients {
         let current = client.refresh(&path);
         let admitted = client.run.admit(current, revision, writer)?;
         write_changes(&mut edit.doc, &client.specs, changes).map_err(refused)?;
-        let (stat, doc) = edit.save()?;
-        let revision = client.publish(stat, Ok(doc), &path);
+        let stat = edit.write()?;
+        let revision = client.publish(stat, Ok(edit.doc), &path);
         client.run.landed(admitted, revision.clone());
         Ok(ConfigSetResponse { revision })
     }

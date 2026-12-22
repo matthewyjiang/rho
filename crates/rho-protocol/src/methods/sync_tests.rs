@@ -3,6 +3,39 @@ use serde_json::json;
 
 use super::*;
 
+// Covers: a stored MCP secret and the revision an export of it is checked
+// against travel in their wire form, and an export without a revision leaves
+// the field out, as an older client's does.
+// Owner: protocol wire contract.
+#[test]
+fn an_export_names_stored_secrets_and_the_revision_they_were_read_at() {
+    let recipient = SealRecipient::new(
+        SealSuite::X25519HkdfSha256ChaCha20Poly1305,
+        "cGs=".into(),
+        7,
+    );
+    let plain = SyncExportParams::new(recipient, vec![SecretItem::mcp_stored("docs", "TOKEN")]);
+    let plain_wire = json!({
+        "recipient": {
+            "suite": "x25519-hkdf-sha256-chacha20poly1305",
+            "public_key": "cGs=",
+            "expires_at": 7,
+        },
+        "items": [{"type": "mcp_stored", "server": "docs", "name": "TOKEN"}],
+    });
+    let mut checked_wire = plain_wire.clone();
+    checked_wire["mcp_revision"] = json!("r1");
+    let checked = plain.clone().with_mcp_revision(ConfigRevision::new("r1"));
+
+    for (params, wire) in [(plain, plain_wire), (checked, checked_wire)] {
+        assert_eq!(serde_json::to_value(&params).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<SyncExportParams>(wire).unwrap(),
+            params
+        );
+    }
+}
+
 // Covers: a sealed bundle and a comparison travel in their wire form: the
 // suite's name, the item tag, and the compare states. Reading unknown
 // values is `schema_tests`'s.

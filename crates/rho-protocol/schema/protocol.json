@@ -4872,6 +4872,11 @@
           "type": "string"
         },
         {
+          "const": "stored_mcp_secrets",
+          "description": "It copies the secrets MCP servers read from its credential store: it\ntakes [`super::SecretItem::McpStored`] in [`super::SYNC_EXPORT`],\n[`super::SYNC_COMPARE`] and the `sealed` bundle of\n[`super::MCP_CONFIG_SET`]. An earlier daemon refuses the item with\n[`crate::ErrorCode::InvalidParams`], so a client copies stored\nsecrets only when both the source and the target name this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the StoredMcpSecrets feature gate; every daemon copies stored MCP secrets.\n\nA daemon of an earlier minor refuses the item, so a client tells one\nthat takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -11064,7 +11069,7 @@
               "type": "null"
             }
           ],
-          "description": "The values of the secrets whose source is\n[`SecretSource::Sealed`], sealed to a recipient this daemon issued.\nIts items must be exactly those secrets. Opening it, once the\nrevision holds, uses the recipient up, as [`super::SYNC_COMPARE`]\ndoes, so a set refused after that needs a new recipient and export."
+          "description": "The values of the secrets whose source is\n[`SecretSource::Sealed`], sealed to a recipient this daemon issued.\nIts items must be exactly those secrets, and any\n[`super::SecretItem::McpStored`] of a server the changes leave put,\nwhose `value` lists the secret's name in `env_from_secret` or\n`headers_from_secret`: the daemon stores those with the server, and\nneeds `sync` to. A stored secret a server lists and the bundle lacks\nkeeps the value this daemon holds, if any. Opening it, once the\nrevision holds, uses the recipient up, as [`super::SYNC_COMPARE`]\ndoes, so a set refused after that needs a new recipient and export."
         },
         "sync": {
           "anyOf": [
@@ -11075,7 +11080,7 @@
               "type": "null"
             }
           ],
-          "description": "Journal what the changes replace under this sync, so\n[`super::SYNC_REVERT`] can restore each server. Without it the\nwrite cannot be reverted."
+          "description": "Journal what the changes replace under this sync, so\n[`super::SYNC_REVERT`] can restore each server. Without it the\nwrite cannot be reverted, so a `sealed` holding a\n[`super::SecretItem::McpStored`] is refused."
         }
       },
       "required": [
@@ -18240,6 +18245,27 @@
           "type": "object"
         },
         {
+          "description": "Secret `name` MCP server `server` reads from the daemon's credential\nstore, as [`super::MCP_SECRET_SET`] stores it and the server's\n`env_from_secret` or `headers_from_secret` lists it. A target saves\nit only with the server that reads it ([`super::MCP_CONFIG_SET`]),\nnever through [`super::SYNC_IMPORT_KEYS`]. A client sends it only to\na daemon that names [`super::DaemonFeature::StoredMcpSecrets`];\nanother refuses it with [`crate::ErrorCode::InvalidParams`]. Built\nwith [`SecretItem::mcp_stored`].",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "server": {
+              "type": "string"
+            },
+            "type": {
+              "const": "mcp_stored",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "server",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "type": {
@@ -23945,6 +23971,17 @@
           },
           "type": "array"
         },
+        "mcp_revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The revision [`super::MCP_CONFIG_GET`] gave the servers the client\nis copying. Required when `items` holds a\n[`SecretItem::McpStored`], so a secret stored for a server that has\nchanged since is not sealed for the one the client read: a stale\nrevision is refused with [`crate::ErrorCode::ConfigConflict`]. An\nearlier daemon ignores it."
+        },
         "recipient": {
           "$ref": "#/$defs/SealRecipient",
           "description": "The key another daemon issued with [`SYNC_RECIPIENT`]. The exporting\ndaemon cannot tell who issued it: the client vouches for it."
@@ -24034,7 +24071,7 @@
           "type": "object"
         },
         {
-          "description": "The whole MCP server `identity` under `[mcp.servers]`, its secret\nvalues included, as [`super::MCP_CONFIG_SET`] wrote it. Built with\n[`SyncItem::mcp_server`].",
+          "description": "The whole MCP server `identity` under `[mcp.servers]`, its secret\nvalues included, as [`super::MCP_CONFIG_SET`] wrote it, together with\nthe stored secrets the sync wrote for it\n([`SecretItem::McpStored`]): they change, and revert, as one. Built with\n[`SyncItem::mcp_server`].",
           "properties": {
             "identity": {
               "type": "string"

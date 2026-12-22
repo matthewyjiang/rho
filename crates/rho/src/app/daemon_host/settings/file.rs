@@ -13,7 +13,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::ConfigDocument,
-    config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
+    config_writer::{
+        edit_lock::{acquire_edit_lock, EditFileLock},
+        write_bytes_atomically,
+    },
     daemon::FileIdentity,
 };
 
@@ -77,7 +80,7 @@ pub(super) fn read_document(path: &Path) -> Result<ConfigDocument, RpcError> {
 /// A settings file open for a change, under its edit lock, which every
 /// writer of the file outside the daemon takes too: `rho login` recording a
 /// login, choosing a credential store, an agent edit. Nothing else writes
-/// the file between [`Edit::open`]'s read and [`Edit::save`].
+/// the file between [`Edit::open`]'s read and the edit's drop.
 pub(super) struct Edit {
     _lock: EditFileLock,
     path: PathBuf,
@@ -116,17 +119,26 @@ impl Edit {
         })
     }
 
-    /// Writes the document if the change altered it, then unlocks. Returns
-    /// the file's `stat` taken under the lock, so the store's next touch
-    /// does not read its own write back, and the document as saved.
-    pub(super) fn save(self) -> Result<(Stat, ConfigDocument), RpcError> {
+    /// Writes the document if the change altered it, keeping the file
+    /// locked. Returns the file's `stat` taken under the lock, so the
+    /// store's next touch does not read its own write back.
+    pub(super) fn write(&self) -> Result<Stat, RpcError> {
         if self.doc.text() != self.original {
-            self.doc
-                .write(&self.path)
-                .map_err(|error| RpcError::new(ErrorCode::InternalError, format!("{error:#}")))?;
+            self.doc.write(&self.path).map_err(write_error)?;
         }
-        Ok((Stat::of(&self.path), self.doc))
+        Ok(Stat::of(&self.path))
     }
+
+    /// Writes back the text the file held when it was opened, after
+    /// [`Self::write`] changed it.
+    pub(super) fn write_original(&self) -> Result<(), RpcError> {
+        write_bytes_atomically(&self.path, self.original.as_bytes())
+            .map_err(|error| write_error(error.into()))
+    }
+}
+
+fn write_error(error: anyhow::Error) -> RpcError {
+    RpcError::new(ErrorCode::InternalError, format!("{error:#}"))
 }
 
 /// The revision of `values`: the SHA-256 of their JSON, so equal values

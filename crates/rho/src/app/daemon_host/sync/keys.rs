@@ -20,12 +20,13 @@ use super::{
 use crate::app::credential_writes::{self, CredentialWriteError};
 
 /// The daemon's credential store, twice: `keys` for the API keys, whose
-/// writes rebuild the sessions' providers, and `journal` for the journal,
-/// whose writes must not, since no provider reads it.
+/// writes rebuild the sessions' providers, and `untracked` for the journal
+/// and MCP servers' secrets, whose writes must not, since no provider reads
+/// them.
 #[derive(Clone, Copy)]
 pub(super) struct Stores<'a> {
     pub(super) keys: &'a dyn CredentialStore,
-    pub(super) journal: &'a dyn CredentialStore,
+    pub(super) untracked: &'a dyn CredentialStore,
 }
 
 /// Saves `values`, one per item of `items`, which name each item once,
@@ -44,7 +45,7 @@ pub(super) fn import(
     values: &[String],
     now: u64,
 ) -> Result<Vec<ImportedSecret>, RpcError> {
-    let mut draft = Draft::begin(stores.journal, sync, now).map_err(store_error)?;
+    let mut draft = Draft::begin(stores.untracked, sync, now).map_err(store_error)?;
     let mut outcomes = Vec::with_capacity(items.len());
     let mut writes = Vec::new();
     for (item, value) in items.iter().zip(values) {
@@ -77,7 +78,7 @@ pub(super) fn import(
     if writes.is_empty() {
         return Ok(imported(items, outcomes));
     }
-    draft.save(stores.journal).map_err(store_error)?;
+    draft.save(stores.untracked).map_err(store_error)?;
     let attempted = writes.len();
     let mut unwritten = 0;
     for write in writes {
@@ -91,8 +92,8 @@ pub(super) fn import(
     let settled = match unwritten {
         0 => Ok(()),
         // Nothing written replaces nothing.
-        unwritten if unwritten == attempted => draft.abandon(stores.journal),
-        _ => draft.save(stores.journal),
+        unwritten if unwritten == attempted => draft.abandon(stores.untracked),
+        _ => draft.save(stores.untracked),
     };
     if let Err(error) = settled {
         // The journal still names the keys that were not written; they read
@@ -145,7 +146,7 @@ pub(super) fn restore(
 /// The journal of `sync`, or `SyncNotFound` when the daemon keeps another
 /// sync's or none.
 pub(super) fn journal_of(stores: Stores, sync: &SyncId, now: u64) -> Result<Journal, RpcError> {
-    journal::load(stores.journal, now)
+    journal::load(stores.untracked, now)
         .map_err(store_error)?
         .filter(|journal| &journal.sync == sync)
         .ok_or_else(|| {
@@ -161,7 +162,7 @@ pub(super) fn journal_of(stores: Stores, sync: &SyncId, now: u64) -> Result<Jour
 /// Deletes `sync`'s journal, leaving what it wrote.
 pub(super) fn discard(stores: Stores, sync: &SyncId, now: u64) -> Result<(), RpcError> {
     journal_of(stores, sync, now)?;
-    journal::delete(stores.journal).map_err(store_error)
+    journal::delete(stores.untracked).map_err(store_error)
 }
 
 fn imported(items: Vec<SecretItem>, outcomes: Vec<ImportOutcome>) -> Vec<ImportedSecret> {
