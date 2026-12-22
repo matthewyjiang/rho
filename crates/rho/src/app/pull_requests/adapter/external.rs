@@ -336,6 +336,10 @@ impl ExternalForge {
                 silent.insert(repo);
                 if running.is_empty() && !asked_others {
                     asked_others = true;
+                    // The silent ones go last, or an answer about another
+                    // would only start more calls about them.
+                    asks.make_contiguous()
+                        .sort_by_key(|ask| silent.contains(ask.repo()));
                     running.extend(take_one_per_repo(&mut asks, &mut silent).map(call));
                 }
             } else {

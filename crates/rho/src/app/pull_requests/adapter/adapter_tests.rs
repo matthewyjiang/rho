@@ -310,47 +310,45 @@ fn only_slow_failures_without_an_answer_put_the_forge_in_doubt() {
 // Covers: once every running call has failed slowly, as one does whose
 // adapter gives up on a forge that is down, the rest of the read fails
 // without a call. An answer from one of them, or from another repository,
-// which is asked before that, lets the read go on.
+// which is asked before that, lets the read go on, and with the other
+// repository first.
 // Owner: forge adapters
 #[tokio::test]
 async fn slow_failures_end_the_read_only_when_nothing_else_answers() {
-    let other = PrId {
+    let other = |number| PrId {
         repo: RepoId {
             name: "other".to_owned(),
             ..repo()
         },
-        number: 11,
+        number,
     };
-    // Whether pull request 1 answers, one of another repository after the 10
-    // of this one, and how many then answer, fail, and are never asked for.
+    // Whether pull request 1 answers, those of another repository after the
+    // 10 of this one, and how many then answer, fail, and are never asked for.
     let cases = [
-        (false, None, (0, 8, 2)),
-        (true, None, (3, 7, 0)),
-        (false, Some(other), (3, 8, 0)),
+        (false, vec![], (0, 8, 2)),
+        (true, vec![], (3, 7, 0)),
+        (false, (11..=27).map(other).collect(), (19, 8, 0)),
     ];
-    for (first_answers, other, expected) in cases {
-        // The first 8 say they started, then wait to be let go.
+    for (first_answers, others, expected) in cases {
+        // The first 8 say they started, then wait to be let go. Where there
+        // are others, 9 and 10 answer only once 9 of 12 to 27 have, as is
+        // sure when those 16 go first, 8 at once.
         let fake = Fake::new(
             "",
             &format!(
-                r#"case "$request" in
-*'"number":9}}') echo '{nine}'; exit ;;
-*'"number":10}}') echo '{ten}'; exit ;;
-*'"number":11}}') echo '{eleven}'; exit ;;
+                r#"n=${{request##*:}}; n=${{n%%\}}*}}
+says() {{ echo '{answer}' | sed "s/1000/$n/g; s/\"app\"/\"$1\"/"; exit; }}
+fails() {{ echo '{{"error":{{"kind":"failed","message":"No answer."}}}}'; exit 1; }}
+case $n in
+9|10) if {alone} || [ $(wc -l < "$dir/others") -ge 9 ]; then says app; else fails; fi ;;
+11) says other ;;
+1?|2?) echo >> "$dir/others"; says other ;;
 esac
 echo > "$dir/started"
 read -r go < "$dir/go"
-case "{first_answers} $request" in
-true*'"number":1}}') echo '{one}' ;;
-*) echo '{{"error":{{"kind":"failed","message":"No answer."}}}}'; exit 1 ;;
-esac"#,
-                one = answer(1, json!({})),
-                nine = answer(9, json!({})),
-                ten = answer(10, json!({})),
-                eleven = answer(
-                    11,
-                    json!({ "repo": { "owner": "group/sub", "name": "other" } })
-                ),
+if {first_answers} && [ $n = 1 ]; then says app; else fails; fi"#,
+                answer = answer(1000, json!({})),
+                alone = others.is_empty(),
             ),
         );
         let pipe = |name: &str| {
@@ -364,7 +362,7 @@ esac"#,
         let (mut started, mut go) = (pipe("started"), pipe("go"));
         let forge = fake.forge();
         let plan = FetchPlan {
-            links: (1..=10).map(pr).chain(other.clone()).collect(),
+            links: (1..=10).map(pr).chain(others.clone()).collect(),
             ..FetchPlan::default()
         };
 
@@ -394,7 +392,7 @@ esac"#,
             failed_as(FailedAs::Failed),
             failed_as(FailedAs::TimedOut),
         );
-        assert_eq!(ended, expected, "{first_answers}, {other:?}");
+        assert_eq!(ended, expected, "{first_answers}, {others:?}");
     }
 }
 
