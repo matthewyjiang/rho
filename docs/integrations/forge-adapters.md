@@ -85,7 +85,9 @@ Rules for every answer:
 }
 ```
 
-Print its [summary](#summary), or `null` when it has none. Prefer an open pull request, then the newest. Leave out one that comes from a fork's branch of the same name.
+Print its [summary](#summary), or `null` when it has none. Prefer an open pull request, then the newest. Leave out one that merges from a branch of the same name in another repository, such as a fork of this one.
+
+The summary's `repo` is the one the pull request is in. That may be another repository on the same host than the one in the request. When the branch is in a fork, for example, its pull request is usually in the repository the fork was made from.
 
 ### `summary`
 
@@ -103,7 +105,8 @@ It prints:
 
 ```json
 {
-  "id": { "owner": "team", "name": "app", "number": 12 },
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
   "title": "Fix login",
   "url": "https://git.example.com/team/app/pulls/12",
   "state": "open",
@@ -116,7 +119,7 @@ It prints:
 
 | Field | Value |
 | --- | --- |
-| `id` | Required. For `summary` and `detail`, the pull request rho asked for, with the owner and name spelled as in the request. |
+| `repo`, `number` | Required. For `summary` and `detail`, copy them from the request. For `branch`, see [above](#branch). |
 | `title` | Required. |
 | `url` | Required. Its page on the forge. |
 | `state` | Required. `open`, `draft`, `merged` or `closed`. |
@@ -148,7 +151,8 @@ It prints:
 
 ```json
 {
-  "id": { "owner": "team", "name": "app", "number": 12 },
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
   "title": "Fix login",
   "url": "https://git.example.com/team/app/pulls/12",
   "state": "open",
@@ -269,7 +273,7 @@ An adapter that can't answer exits nonzero and prints:
 | `not_found` | There is no such repository or pull request, or the account can't see it. |
 | `failed` | Anything else. |
 
-The person sees `message`, so say what to do about it, and never put a token in it. If stdout isn't JSON, rho reports `failed` with the first line of stderr.
+The person sees `message`, so say what to do about it, and never put a token in it. If stdout isn't JSON, rho reports `failed` with the last line of stderr that isn't empty. For a Python traceback, that is the error itself.
 
 ## The smallest useful adapter
 
@@ -310,9 +314,9 @@ def summary(pull):
         state = "closed"
     else:
         state = "draft" if pull["draft"] else "open"
-    repo = request["repo"]
     return {
-        "id": {"owner": repo["owner"], "name": repo["name"], "number": pull["number"]},
+        "repo": request["repo"],
+        "number": pull["number"],
         "title": pull["title"],
         "url": pull["html_url"],
         "state": state,
@@ -363,4 +367,4 @@ echo '{"host": "gitea.com", "repo": {"owner": "gitea", "name": "tea"}, "number":
 check-jsonschema --schemafile summary.json answer.json
 ```
 
-A schema can't check the rules that span two answers: `head_oid` when the adapter can merge, and an `id` that matches the request.
+A schema can't check the rules that span two answers: `head_oid` when the adapter can merge, and a `repo` and `number` that match the request.

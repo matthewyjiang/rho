@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{CommitId, OrLater, Timestamp, WebUrl, PROTOCOL};
+use super::{CommitId, OrLater, Repo, Timestamp, WebUrl, PROTOCOL};
 
 /// What `describe` answers: who the adapter is and what it can do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -53,9 +53,13 @@ pub enum ActionKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct Summary {
-    /// The pull request. Answering `summary` or `detail`, the one rho asked
-    /// for, spelled as rho spelled it.
-    pub id: PullRequest,
+    /// The repository the pull request is in. Answering `summary` or
+    /// `detail`, the one rho asked for, spelled as rho spelled it. Answering
+    /// `branch`, it may be another on the same host, such as the one a fork
+    /// was made from.
+    pub repo: Repo,
+    /// The pull request's number in `repo`.
+    pub number: u32,
     pub title: String,
     /// Its page on the forge.
     pub url: WebUrl,
@@ -77,19 +81,6 @@ pub struct Summary {
     /// When it merged. Absent while it has not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<Timestamp>,
-}
-
-/// Which pull request an answer is about. It names no host: rho knows which
-/// one it asked.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct PullRequest {
-    /// The repository's owner. It may contain `/`.
-    pub owner: String,
-    /// The repository's name.
-    pub name: String,
-    /// The pull request's number in its repository.
-    pub number: u32,
 }
 
 /// Where a pull request is.

@@ -416,10 +416,6 @@
           ],
           "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`."
         },
-        "id": {
-          "$ref": "#/$defs/PullRequest",
-          "description": "The pull request. Answering `summary` or `detail`, the one rho asked\nfor, spelled as rho spelled it."
-        },
         "merge_commit": {
           "anyOf": [
             {
@@ -481,6 +477,12 @@
             "null"
           ]
         },
+        "number": {
+          "description": "The pull request's number in `repo`.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
         "older_posts": {
           "default": 0,
           "description": "How many comments and reviews are older than `posts`. Absent: 0.",
@@ -521,6 +523,10 @@
             "array",
             "null"
           ]
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo",
+          "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
         "review": {
           "anyOf": [
@@ -585,7 +591,8 @@
         }
       },
       "required": [
-        "id",
+        "repo",
+        "number",
         "title",
         "url",
         "state"
@@ -755,31 +762,6 @@
       ],
       "type": "object"
     },
-    "PullRequest": {
-      "description": "Which pull request an answer is about. It names no host: rho knows which\none it asked.",
-      "properties": {
-        "name": {
-          "description": "The repository's name.",
-          "type": "string"
-        },
-        "number": {
-          "description": "The pull request's number in its repository.",
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "owner": {
-          "description": "The repository's owner. It may contain `/`.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "owner",
-        "name",
-        "number"
-      ],
-      "type": "object"
-    },
     "PullRequestRequest": {
       "description": "What `summary` and `detail` read.",
       "properties": {
@@ -926,10 +908,6 @@
           ],
           "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`."
         },
-        "id": {
-          "$ref": "#/$defs/PullRequest",
-          "description": "The pull request. Answering `summary` or `detail`, the one rho asked\nfor, spelled as rho spelled it."
-        },
         "merged_at": {
           "anyOf": [
             {
@@ -941,6 +919,12 @@
           ],
           "description": "When it merged. Absent while it has not."
         },
+        "number": {
+          "description": "The pull request's number in `repo`.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
         "opened_at": {
           "anyOf": [
             {
@@ -950,6 +934,10 @@
               "type": "null"
             }
           ]
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo",
+          "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
         "rollup": {
           "anyOf": [
@@ -985,7 +973,8 @@
         }
       },
       "required": [
-        "id",
+        "repo",
+        "number",
         "title",
         "url",
         "state"

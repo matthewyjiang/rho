@@ -4,12 +4,13 @@ use serde_json::{json, Value};
 use super::*;
 use crate::forge_adapter::{
     ActionKind, AdapterError, FailureKind, MergeMethod, Mergeable, OptionalVerb, OrLater,
-    PullRequest, PullRequestState,
+    PullRequestState, Repo,
 };
 
 fn smallest_summary() -> Value {
     json!({
-        "id": { "owner": "group/subgroup", "name": "app", "number": 12 },
+        "repo": { "owner": "group/subgroup", "name": "app" },
+        "number": 12,
         "title": "Fix login",
         "url": "https://git.example.com/group/subgroup/app/pulls/12",
         "state": "open",
@@ -38,11 +39,8 @@ fn text(answer: &Value) -> Vec<u8> {
 #[test]
 fn absent_and_null_fields_take_their_defaults() {
     let summary = Summary {
-        id: PullRequest {
-            owner: "group/subgroup".to_owned(),
-            name: "app".to_owned(),
-            number: 12,
-        },
+        repo: Repo::new("group/subgroup", "app"),
+        number: 12,
         title: "Fix login".to_owned(),
         url: "https://git.example.com/group/subgroup/app/pulls/12"
             .to_owned()
@@ -123,9 +121,9 @@ fn a_wrong_value_names_its_field() {
             field(read_detail(&wrong(json!({ "state": "opened" })))),
         ),
         (
-            "id.number",
+            "repo.name",
             field(read_detail(&wrong(
-                json!({ "id": { "owner": "o", "name": "n", "number": "12" } }),
+                json!({ "repo": { "owner": "o", "name": 12 } }),
             ))),
         ),
         (

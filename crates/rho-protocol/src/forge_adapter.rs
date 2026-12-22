@@ -38,7 +38,7 @@ pub mod schema;
 
 pub use answer::{
     Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, OptionalVerb,
-    PullRequest, PullRequestState, Rollup, Status, Summary,
+    PullRequestState, Rollup, Status, Summary,
 };
 pub use detail::{
     Check, CheckStatus, Detail, Mergeable, Post, Review, Thread, ThreadState, Verdict,
