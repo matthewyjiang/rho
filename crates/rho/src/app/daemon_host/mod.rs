@@ -104,23 +104,6 @@ pub(super) use sessions::{DAEMON_COMMANDS, UNLOAD_IDLE_AFTER};
 use upgrade::Upgrades;
 use work::Work;
 
-/// How often the daemon prunes session worktrees, after the pass it runs
-/// at start.
-//
-// Policy: once a day, as the cleanup proposal Matt approved in #1917 says.
-// A pass runs git on each kept worktree, so it does not run per listing.
-const WORKTREE_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// How long after the daemon starts its first worktree pass runs.
-//
-// Tripwire, not measured to the millisecond: a client that starts the
-// daemon, as `rho worktrees prune` can, sends its request well under a
-// second after the daemon answers (each e2e prune test runs in about 1 s
-// whole), so its own pass removes, and reports, what the daemon's would
-// have. The daemon's pass skips sessions used within the last day, so
-// waiting a minute delays nothing it would remove.
-const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
-
 // Allow a local and a paired frontend to read together. Each scan sorts
 // independently and consumes a blocking worker even after disconnect.
 const HISTORY_READS: usize = 2;
@@ -327,23 +310,10 @@ impl DaemonHost {
         self.sessions.poll_pull_requests().await;
     }
 
-    /// Prunes the worktrees [`WORKTREE_PRUNE_AFTER_START`] after
-    /// the daemon starts and every [`WORKTREE_PRUNE_INTERVAL`] after that,
-    /// until the daemon starts stopping.
+    /// Prunes the worktrees soon after the daemon starts and once a day after
+    /// that, until the daemon starts stopping.
     pub(super) async fn prune_worktrees_daily(&self) {
-        let mut wait = WORKTREE_PRUNE_AFTER_START;
-        loop {
-            tokio::select! {
-                () = tokio::time::sleep(wait) => {}
-                () = self.shutdown.requested() => return,
-            }
-            let pass = Pass {
-                prune: Prune::Daily,
-                measure: false,
-            };
-            self.sessions.prune_worktrees(pass).await;
-            wait = WORKTREE_PRUNE_INTERVAL;
-        }
+        self.sessions.prune_worktrees_daily().await;
     }
 
     /// Stops the turns under way, waits for them to save, and records them

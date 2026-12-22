@@ -63,6 +63,23 @@ const STALE_AFTER: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 // shorter than a day remove nothing sooner.
 const QUIET_BEFORE_DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How often the daemon prunes session worktrees, after the pass it runs
+/// at start.
+//
+// Policy: once a day, as the cleanup proposal Matt approved in #1917 says.
+// A pass runs git on each kept worktree, so it does not run per listing.
+const WORKTREE_PRUNE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long after the daemon starts its first worktree pass runs.
+//
+// Tripwire, not measured to the millisecond: a client that starts the
+// daemon, as `rho worktrees prune` can, sends its request well under a
+// second after the daemon answers (each e2e prune test runs in about 1 s
+// whole), so its own pass removes, and reports, what the daemon's would
+// have. The daemon's pass skips sessions used within the last day, so
+// waiting a minute delays nothing it would remove.
+const WORKTREE_PRUNE_AFTER_START: Duration = Duration::from_secs(60);
+
 /// What a cleanup pass does with the worktrees it may remove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum Prune {
@@ -281,6 +298,25 @@ impl Sessions {
                 .map(|record| record.workspace.clone())
                 .collect(),
         )
+    }
+
+    /// Runs the daemon's own pass [`WORKTREE_PRUNE_AFTER_START`] after this is
+    /// called and every [`WORKTREE_PRUNE_INTERVAL`] after that, until the
+    /// daemon starts stopping.
+    pub(in crate::app::daemon_host) async fn prune_worktrees_daily(&self) {
+        let mut wait = WORKTREE_PRUNE_AFTER_START;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = self.stopping.cancelled() => return,
+            }
+            let pass = Pass {
+                prune: Prune::Daily,
+                measure: false,
+            };
+            self.prune_worktrees(pass).await;
+            wait = WORKTREE_PRUNE_INTERVAL;
+        }
     }
 
     /// Runs one cleanup pass over every session worktree the daemon knows,
