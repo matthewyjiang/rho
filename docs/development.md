@@ -137,7 +137,7 @@ gh workflow run macos.yml --ref <branch>
 
 ### Before a release
 
-The commit a release is cut from needs a green macOS run. A run tests the commit its branch pointed to when it was started, and nothing cancels or replaces it. `main` can move before you start one, so give the commit its own branch:
+The commit a release is cut from needs a green macOS run. A run tests the commit its branch pointed to when it was started, and nothing cancels or replaces it. `main` can move before you start one, so give the commit its own branch. Holding other merges until the release PR is in saves repeating this.
 
 1. Point a temporary branch at the commit and start a run there:
 
@@ -151,14 +151,15 @@ The commit a release is cut from needs a green macOS run. A run tests the commit
 2. Check that the exact commit has a green run. This lists only successful runs on it, so an empty list means it has none:
 
    ```bash
-   gh run list --workflow macos.yml --event workflow_dispatch --commit "$commit" --status success
+   gh run list --workflow macos.yml --event workflow_dispatch \
+     --commit "${commit:?set it to the full hash from step 1}" --status success
    ```
 
 3. Just before merging the release PR, check that `main` is still at that commit. Anything this prints would ship without a macOS run, so start again from step 1 if it prints a commit:
 
    ```bash
    git fetch origin main
-   git log --oneline "$commit..origin/main"
+   git log --oneline "${commit:?set it to the full hash from step 1}..origin/main"
    ```
 
    The release PR itself adds only versions, changelogs, and lockfiles.
