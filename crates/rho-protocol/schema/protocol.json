@@ -9636,6 +9636,68 @@
       ],
       "type": "object"
     },
+    "InstructionsFileGetParams": {
+      "description": "Params of [`INSTRUCTIONS_FILE_GET`].",
+      "type": "object"
+    },
+    "InstructionsFileGetResponse": {
+      "description": "Result of [`INSTRUCTIONS_FILE_GET`].",
+      "properties": {
+        "path": {
+          "description": "Where the file is, or would be, on the daemon's machine. A link there\nis not resolved.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Send it with the next [`INSTRUCTIONS_FILE_SET`]. It changes with any\nbyte of the file, and an absent file has its own."
+        },
+        "text": {
+          "description": "The file's whole text; absent when there is no file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "InstructionsFileSetParams": {
+      "description": "Params of [`INSTRUCTIONS_FILE_SET`].",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The revision the text replaces. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
+        },
+        "text": {
+          "description": "The file's new text, written as sent. A link at the file is kept and\nits target written. Absent or `null` deletes the file, or the link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "revision"
+      ],
+      "type": "object"
+    },
+    "InstructionsFileSetResponse": {
+      "description": "Result of [`INSTRUCTIONS_FILE_SET`].",
+      "properties": {
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The file's revision with the new text."
+        }
+      },
+      "required": [
+        "revision"
+      ],
+      "type": "object"
+    },
     "IntegerUnit": {
       "anyOf": [
         {
@@ -16232,6 +16294,346 @@
         }
       ],
       "description": "What a part of the system prompt is."
+    },
+    "PromptTemplate": {
+      "description": "One global prompt template, used or not.",
+      "properties": {
+        "name": {
+          "description": "What follows `/prompt:`. For a file, its name without the extension,\nwhich may be one rho skips the file for.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/PromptTemplateSource",
+          "description": "Where it comes from."
+        },
+        "status": {
+          "$ref": "#/$defs/PromptTemplateStatus",
+          "description": "Whether a session uses it."
+        },
+        "text": {
+          "description": "The template's whole text, as the file holds it; absent when the file\ncould not be read as UTF-8 text, which its status then says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "status"
+      ],
+      "type": "object"
+    },
+    "PromptTemplateFile": {
+      "description": "One global prompt template file as a client read it.",
+      "properties": {
+        "file": {
+          "description": "Its name in [`PromptTemplatesListResponse::directory`], never a path.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Its revision when read. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "PromptTemplateOverride": {
+      "anyOf": [
+        {
+          "description": "`config.toml`'s.",
+          "properties": {
+            "type": {
+              "const": "config",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The workspace's project's, in the file at `path`.",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "const": "project",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Another file of the global folder, by its name there.",
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "type": {
+              "const": "file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "file"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The template that wins over an overridden one."
+    },
+    "PromptTemplateSource": {
+      "anyOf": [
+        {
+          "description": "A file of the global folder.",
+          "properties": {
+            "file": {
+              "description": "The file's name in [`PromptTemplatesListResponse::directory`],\nwhich names it to [`PROMPT_TEMPLATES_FILE_SET`] and\n[`PROMPT_TEMPLATES_FILE_DELETE`].",
+              "type": "string"
+            },
+            "path": {
+              "description": "The file's whole path, for showing.",
+              "type": "string"
+            },
+            "revision": {
+              "$ref": "#/$defs/ConfigRevision",
+              "description": "Send it to change the file. Any byte of the file changes it."
+            },
+            "type": {
+              "const": "file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "file",
+            "path",
+            "revision"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`config.toml`'s `[prompt_templates]`, which these methods do not\nchange.",
+          "properties": {
+            "type": {
+              "const": "config",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where a listed prompt template comes from."
+    },
+    "PromptTemplateStatus": {
+      "anyOf": [
+        {
+          "description": "`/prompt:<name>` expands it.",
+          "properties": {
+            "type": {
+              "const": "used",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Another template of the same name, ignoring case, wins over it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/PromptTemplateOverride"
+            },
+            "type": {
+              "const": "overridden",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "rho cannot use the file; `message` says why, for people.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "skipped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a session uses a listed prompt template."
+    },
+    "PromptTemplatesFileDeleteParams": {
+      "description": "Params of [`PROMPT_TEMPLATES_FILE_DELETE`].",
+      "properties": {
+        "file": {
+          "description": "The file's name in [`PromptTemplatesListResponse::directory`], never\na path. Deleting a link leaves its target.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Its revision when read. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "PromptTemplatesFileDeleteResponse": {
+      "description": "Result of [`PROMPT_TEMPLATES_FILE_DELETE`].",
+      "type": "object"
+    },
+    "PromptTemplatesFileSetParams": {
+      "description": "Params of [`PROMPT_TEMPLATES_FILE_SET`].",
+      "properties": {
+        "name": {
+          "description": "The template's name: letters, numbers, `-` and `_`, not a built-in\ncommand's. One another global file has, ignoring case, is refused\nwith [`crate::ErrorCode::InvalidParams`]. When it differs from the\nedited file's, the file is renamed, keeping its extension.",
+          "type": "string"
+        },
+        "replaces": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptTemplateFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file to edit; absent adds `<name>.md`."
+        },
+        "text": {
+          "description": "The file's new text, written as sent. One that is empty or only\nwhitespace is refused with [`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PromptTemplatesFileSetResponse": {
+      "description": "Result of [`PROMPT_TEMPLATES_FILE_SET`].",
+      "properties": {
+        "file": {
+          "description": "The file's name now.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The file's revision with the new text."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "PromptTemplatesListParams": {
+      "description": "Params of [`PROMPT_TEMPLATES_LIST`].",
+      "properties": {
+        "workspace": {
+          "description": "The absolute path of a directory a session would open in. The\nstatuses then say what a new session there would use, so a project's\ntemplate may override a global one. Absent, no project counts.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PromptTemplatesListResponse": {
+      "description": "Result of [`PROMPT_TEMPLATES_LIST`].",
+      "properties": {
+        "directory": {
+          "description": "The folder of the global files on the daemon's machine, which may not\nexist yet. A link there is not resolved.",
+          "type": "string"
+        },
+        "templates": {
+          "description": "The global files in file name order, then `config.toml`'s templates\nin name order. A project's are not listed.",
+          "items": {
+            "$ref": "#/$defs/PromptTemplate"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "directory",
+        "templates"
+      ],
+      "type": "object"
     },
     "PromptedBy": {
       "anyOf": [
@@ -28226,6 +28628,22 @@
         "$ref": "#/$defs/UploadWriteResponse"
       }
     },
+    "rho/instructions/file/get": {
+      "params": {
+        "$ref": "#/$defs/InstructionsFileGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/InstructionsFileGetResponse"
+      }
+    },
+    "rho/instructions/file/set": {
+      "params": {
+        "$ref": "#/$defs/InstructionsFileSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/InstructionsFileSetResponse"
+      }
+    },
     "rho/job/list": {
       "params": {
         "$ref": "#/$defs/JobListQuery"
@@ -28568,6 +28986,30 @@
       },
       "result": {
         "$ref": "#/$defs/PluginsUpdateResponse"
+      }
+    },
+    "rho/prompt_templates/file/delete": {
+      "params": {
+        "$ref": "#/$defs/PromptTemplatesFileDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PromptTemplatesFileDeleteResponse"
+      }
+    },
+    "rho/prompt_templates/file/set": {
+      "params": {
+        "$ref": "#/$defs/PromptTemplatesFileSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PromptTemplatesFileSetResponse"
+      }
+    },
+    "rho/prompt_templates/list": {
+      "params": {
+        "$ref": "#/$defs/PromptTemplatesListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PromptTemplatesListResponse"
       }
     },
     "rho/provider/list": {
