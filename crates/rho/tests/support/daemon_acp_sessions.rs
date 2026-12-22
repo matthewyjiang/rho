@@ -1693,6 +1693,79 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
     );
 }
 
+// Covers: the runtime list offers to install Claude Code's adapter, with the
+// command a person can run instead, exactly while it is missing. Once rho's
+// own copy is there, a client whose PATH has Node.js may open a session on
+// it, and one whose PATH has none is told so, with no install to offer, since
+// another would not help.
+// Owner: the runtime list (daemon_host/runtimes.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_offers_to_install_claude_codes_missing_adapter() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = Sandbox::new();
+    let root = sandbox.workspace.parent().unwrap();
+    let program = |path: &Path| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    program(&root.join("node-bin/node"));
+    let client_with = |bin: &str| -> ClientEnvironment {
+        sandbox
+            .client_environment()
+            .into_iter()
+            .filter(|(name, _)| name != "PATH")
+            .chain([("PATH".to_owned(), root.join(bin).display().to_string())])
+            .collect()
+    };
+    let client = sandbox.start_daemon("tool-call").await;
+    let listed = async |bin: &str| {
+        let claude = client
+            .request::<RuntimeList>(&RuntimeListParams::new(client_with(bin)))
+            .await
+            .unwrap()
+            .runtimes
+            .into_iter()
+            .find(|runtime| runtime.runtime == AgentRuntime::ClaudeCli)
+            .unwrap();
+        (
+            claude.unavailable.is_none(),
+            claude.install.map(|install| install.command),
+        )
+    };
+
+    let missing = listed("node-bin").await;
+    program(
+        &sandbox
+            .isolated
+            .rho_home()
+            .join("runtimes/claude-agent-acp/bin/claude-agent-acp"),
+    );
+    let installed = listed("node-bin").await;
+    let without_node = listed("no-bin").await;
+    let opened = client
+        .request::<SessionNewQueried>(&on_claude_code(
+            &sandbox,
+            client_with("node-bin"),
+            /*parent*/ None,
+        ))
+        .await;
+
+    assert_eq!(
+        (missing, installed, without_node),
+        (
+            (
+                false,
+                Some("npm install -g @agentclientprotocol/claude-agent-acp".to_owned())
+            ),
+            (true, None),
+            (false, None),
+        )
+    );
+    opened.expect("a session opens on rho's own copy");
+}
+
 /// How a daemon comes to know agy's models.
 #[derive(Debug)]
 enum LearnsAgyModels {

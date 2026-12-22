@@ -256,5 +256,9 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[cfg(all(test, unix))]
+#[path = "install_test_support.rs"]
+pub(crate) mod test_support;
+
+#[cfg(all(test, unix))]
 #[path = "install_tests.rs"]
 mod tests;

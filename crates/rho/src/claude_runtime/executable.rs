@@ -57,7 +57,11 @@ pub(crate) fn resolve_on(path: Option<&OsStr>) -> Result<CliExecutable, Missing>
     resolve_in(path, own_copy().as_deref())
 }
 
-fn resolve_in(path: Option<&OsStr>, own_copy: Option<&Path>) -> Result<CliExecutable, Missing> {
+/// [`resolve_on`], with Rho's own copy, if installed, at `own_copy`.
+pub(crate) fn resolve_in(
+    path: Option<&OsStr>,
+    own_copy: Option<&Path>,
+) -> Result<CliExecutable, Missing> {
     if let Some(found) = CliExecutable::resolve_in(ADAPTER_PROGRAM, path) {
         return Ok(found);
     }

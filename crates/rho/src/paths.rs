@@ -720,7 +720,7 @@ mod tests {
     }
 
     // Covers: workflow host reads are the Rho workflow tree, default config,
-    // and PATH dirs — not the rest of $HOME or an
+    // Rho's own copy of Claude Code's adapter, and PATH dirs — not the rest of $HOME or an
     // arbitrary absolute path.
     // Owner: paths catalog
     #[test]
@@ -732,6 +732,7 @@ mod tests {
         let surfaces = HostOwnedSurfaces::from_env(Some(rho_home), Some(path_var));
         assert!(surfaces.contains(&user_workflows_dir(rho_home).join("runs/1")));
         assert!(surfaces.contains(&user_config_toml(rho_home)));
+        assert!(surfaces.contains(&claude_adapter_dir(rho_home).join("lib/index.js")));
         assert!(surfaces.contains(&usr_bin.join("git")));
         assert!(surfaces.contains(&opt_bin.join("claude")));
         assert!(!surfaces.contains(Path::new("/home/rho/.ssh/id_rsa")));
