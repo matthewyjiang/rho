@@ -96,7 +96,7 @@ fn load(text: &str) -> Result<Store, Vec<ConfigError>> {
 }
 
 // Covers: each value type rejects a wrong value with the key and what it
-// got, instead of falling back to the default.
+// takes, instead of falling back to the default.
 // Owner: config settings
 #[test]
 fn bad_values_are_errors_at_their_key() {
@@ -104,47 +104,47 @@ fn bad_values_are_errors_at_their_key() {
         (
             "group.flag = 1",
             "group.flag",
-            "must be true or false; got 1",
+            "must be true or false (line 1, column 14)",
         ),
         (
             "group.count = 1",
             "group.count",
-            "must be at least 2; got 1",
+            "must be at least 2 (line 1, column 15)",
         ),
         (
             "group.count = 10",
             "group.count",
-            "must be at most 9; got 10",
+            "must be at most 9 (line 1, column 15)",
         ),
         (
             "group.count = 2.5",
             "group.count",
-            "must be a whole number; got 2.5",
+            "must be a whole number (line 1, column 15)",
         ),
         (
             "mode = \"ask\"",
             "mode",
-            "must be one of bypass, auto, allow_edits, plan, supervised; got \"ask\"",
+            "must be one of bypass, auto, allow_edits, plan, supervised (line 1, column 8)",
         ),
         (
             "group.endpoint = \"http://x\"",
             "group.endpoint",
-            "must use https",
+            "must use https (line 1, column 18)",
         ),
         (
             "agents.helper = \"gpt-5.5\"",
             "agents.helper",
-            "must be a table with provider and model keys",
+            "must be a table with provider and model keys (line 1, column 17)",
         ),
         (
             "[agents.helper]\nruntime = \"claude-cli\"\nprovider = \"anthropic\"",
             "agents.helper",
-            "runtime claude-cli takes no provider or auth",
+            "runtime claude-cli takes no provider or auth (line 1, column 2)",
         ),
         (
             "[agents.helper]\nruntime = \"codex\"",
             "agents.helper",
-            "runtime must be one of rho, claude-cli; got \"codex\"",
+            "runtime must be one of rho, claude-cli (line 1, column 2)",
         ),
     ] {
         assert_eq!(
@@ -167,8 +167,8 @@ fn unknown_keys_skip_owned_leaves_and_tables() {
     assert_eq!(
         errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
         [
-            "unknown key `agents.helper.extra`",
-            "unknown key `group.flg`"
+            "unknown key `agents.helper.extra` (line 4, column 1)",
+            "unknown key `group.flg` (line 8, column 1)"
         ]
     );
 }

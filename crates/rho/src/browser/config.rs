@@ -66,10 +66,7 @@ fn absolute_path<'de, D: serde::Deserializer<'de>>(
     let path = PathBuf::deserialize(deserializer)?;
     match path.is_absolute() {
         true => Ok(Some(path)),
-        false => Err(serde::de::Error::custom(format!(
-            "must be an absolute path; got {}",
-            path.display()
-        ))),
+        false => Err(serde::de::Error::custom("must be an absolute path")),
     }
 }
 
@@ -94,8 +91,9 @@ mod duration_text {
         deserializer: D,
     ) -> Result<Option<Duration>, D::Error> {
         let text = String::deserialize(deserializer)?;
-        let duration = crate::app::automation_protocol::parse_duration(text.trim())
-            .map_err(serde::de::Error::custom)?;
+        // Not the parser's own words: they quote the value.
+        let duration = humantime::parse_duration(text.trim())
+            .map_err(|_| serde::de::Error::custom("must be a duration such as \"5m\""))?;
         if duration.is_zero() {
             return Err(serde::de::Error::custom("must be greater than zero"));
         }

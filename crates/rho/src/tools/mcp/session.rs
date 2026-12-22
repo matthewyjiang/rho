@@ -786,7 +786,7 @@ fn apply_stdio_environment(
     command.envs(env);
     for (name, variable) in env_from_env {
         let value = environment.read(variable).with_context(|| {
-            format!("environment variable `{variable}` for MCP child variable `{name}` is not set")
+            format!("the environment variable that MCP child variable `{name}` takes its value from is not set")
         })?;
         command.env(name, value);
     }

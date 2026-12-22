@@ -178,9 +178,10 @@ impl TryFrom<String> for ForgeHost {
             || host.starts_with(edges)
             || host.ends_with(edges)
         {
-            return Err(format!(
-                "a forge is named by its host alone, in lowercase, such as \"ghe.corp.com\", with no scheme, port or path; got {host:?}"
-            ));
+            return Err(
+                "a forge is named by its host alone, in lowercase, such as \"ghe.corp.com\", with no scheme, port or path"
+                    .to_owned(),
+            );
         }
         Ok(Self(host))
     }
@@ -246,9 +247,10 @@ impl TryFrom<String> for ForgeProgram {
             {
                 Ok(Self::Named(program))
             }
-            _ => Err(format!(
-                "a forge's program is an absolute path, one from the home (\"~/bin/gh\"), or a name on the PATH; got {program:?}"
-            )),
+            _ => Err(
+                "a forge's program is an absolute path, one from the home (\"~/bin/gh\"), or a name on the PATH"
+                    .to_owned(),
+            ),
         }
     }
 }

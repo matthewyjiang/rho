@@ -84,12 +84,8 @@ impl TuiSettings {
 
         let local_path = rho_dir.join("tui.toml");
         let local = match std::fs::read_to_string(&local_path) {
-            Ok(text) => toml::from_str::<TuiLocal>(&text).map_err(|error| {
-                anyhow::anyhow!(
-                    "invalid {}: {}",
-                    local_path.display(),
-                    error.to_string().trim_end()
-                )
+            Ok(text) => crate::toml_text::from_str::<TuiLocal>(&text).map_err(|problem| {
+                anyhow::anyhow!("invalid {}: {problem}", local_path.display())
             })?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => TuiLocal::default(),
             Err(error) => {

@@ -13,6 +13,8 @@ use serde::Deserialize;
 
 use rho_sdk::hooks::HookEventKind;
 
+use crate::toml_text::{self, Position};
+
 use super::{
     matcher::{ToolMatcher, ToolMatcherError},
     HookSource,
@@ -119,7 +121,8 @@ struct RawHooksFile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawHook {
-    id: String,
+    /// With its place, for an ID that cannot be shown.
+    id: toml::Spanned<String>,
     on: String,
     #[serde(default)]
     tools: Option<Vec<String>>,
@@ -258,28 +261,34 @@ pub fn parse_hooks_file(
     project_root: Option<&Path>,
     canonical_tools: &[&str],
 ) -> Result<Vec<HookDefinition>, HookConfigError> {
-    let raw: RawHooksFile = toml::from_str(contents)
-        .map_err(|error| HookConfigError::at_file(path, error.message().to_owned()))?;
+    let raw: RawHooksFile = toml_text::from_str(contents)
+        .map_err(|problem| HookConfigError::at_file(path, problem.to_string()))?;
     if raw.version != HOOKS_SCHEMA_VERSION {
         return Err(HookConfigError::at_field(
             path,
             "version",
             format!(
-                "unsupported hooks schema version {}; this build understands {HOOKS_SCHEMA_VERSION}",
-                raw.version
+                "unsupported hooks schema version; this build understands {HOOKS_SCHEMA_VERSION}"
             ),
         ));
     }
 
     let mut definitions: Vec<HookDefinition> = Vec::with_capacity(raw.hook.len());
     for hook in raw.hook {
-        if definitions
-            .iter()
-            .any(|existing| existing.id == hook.id.trim())
-        {
+        let id = hook.id.get_ref().trim();
+        if !is_hook_id(id) {
+            // Without the ID, which is what is wrong and may be anything.
+            let at = Position::at(contents, hook.id.span().start);
+            return Err(HookConfigError::at_field(
+                path,
+                "id",
+                at.mark("a hook ID is one or more ASCII letters, digits, '-', '_', and '.'"),
+            ));
+        }
+        if definitions.iter().any(|existing| existing.id == id) {
             return Err(HookConfigError::at_hook(
                 path,
-                hook.id.trim(),
+                id,
                 "id",
                 "duplicate hook ID in this file",
             ));
@@ -289,6 +298,14 @@ pub fn parse_hooks_file(
     Ok(definitions)
 }
 
+fn is_hook_id(id: &str) -> bool {
+    let allowed =
+        |character: char| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.');
+    !id.is_empty() && id.chars().all(allowed)
+}
+
+/// `raw`, whose ID [`is_hook_id`] accepts, as a hook. An error names the hook
+/// and the field, never what the field holds.
 fn validate(
     path: &Path,
     raw: RawHook,
@@ -296,32 +313,14 @@ fn validate(
     project_root: Option<&Path>,
     canonical_tools: &[&str],
 ) -> Result<HookDefinition, HookConfigError> {
-    let id = raw.id.trim().to_owned();
-    if id.is_empty() {
-        return Err(HookConfigError::at_field(path, "id", "hook ID is empty"));
-    }
-    if !id
-        .chars()
-        .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
-    {
-        return Err(HookConfigError::at_hook(
-            path,
-            &id,
-            "id",
-            "hook ID may contain only ASCII letters, digits, '-', '_', and '.'",
-        ));
-    }
+    let id = raw.id.get_ref().trim().to_owned();
 
     let event = ConfiguredHookEvent::from_wire_name(&raw.on).ok_or_else(|| {
         HookConfigError::at_hook(
             path,
             &id,
             "on",
-            format!(
-                "unknown event '{}'; known events are {}",
-                raw.on,
-                known_events()
-            ),
+            format!("unknown event; known events are {}", known_events()),
         )
     })?;
 
@@ -371,18 +370,18 @@ fn build_matcher(
         ToolMatcherError::BlankPattern => {
             HookConfigError::at_hook(path, id, "tools", "tool pattern is blank")
         }
-        ToolMatcherError::UnsupportedGlob { pattern } => HookConfigError::at_hook(
+        ToolMatcherError::UnsupportedGlob { .. } => HookConfigError::at_hook(
             path,
             id,
             "tools",
-            format!("tool pattern '{pattern}' is unsupported; use a name or a single trailing '*'"),
+            "a tool pattern is unsupported; use a name or a single trailing '*'",
         ),
-        ToolMatcherError::UnknownTool { pattern } => HookConfigError::at_hook(
+        ToolMatcherError::UnknownTool { .. } => HookConfigError::at_hook(
             path,
             id,
             "tools",
             format!(
-                "tool '{pattern}' is not in the canonical tool list: {}",
+                "a tool is not in the canonical tool list: {}",
                 canonical_tools.join(", ")
             ),
         ),
@@ -421,10 +420,8 @@ fn resolve_command(
             path,
             id,
             "command",
-            format!(
-                "project hooks must name a program by path, not a bare PATH name like '{program}'; \
-                 use './relative/path' or an absolute path"
-            ),
+            "project hooks must name a program by path, not a bare PATH name; \
+             use './relative/path' or an absolute path",
         ));
     }
 
@@ -442,10 +439,7 @@ fn resolve_command(
             path,
             id,
             "command",
-            format!(
-                "hook program '{}' does not exist",
-                crate::paths::display(&executable)
-            ),
+            "hook program does not exist",
         ));
     }
     let mut display_command = command;
@@ -467,8 +461,9 @@ fn join_relative(root: &Path, relative: &Path) -> PathBuf {
 }
 
 fn parse_timeout(path: &Path, id: &str, raw: &str) -> Result<Duration, HookConfigError> {
-    let timeout = humantime::parse_duration(raw.trim()).map_err(|error| {
-        HookConfigError::at_hook(path, id, "timeout", format!("invalid duration: {error}"))
+    let timeout = humantime::parse_duration(raw.trim()).map_err(|_| {
+        // Not the parser's own words: they quote the value.
+        HookConfigError::at_hook(path, id, "timeout", "must be a duration such as \"30s\"")
     })?;
     if timeout.is_zero() {
         return Err(HookConfigError::at_hook(
@@ -484,7 +479,7 @@ fn parse_timeout(path: &Path, id: &str, raw: &str) -> Result<Duration, HookConfi
             id,
             "timeout",
             format!(
-                "timeout {raw} exceeds the {} second maximum",
+                "timeout exceeds the {} second maximum",
                 MAX_HOOK_TIMEOUT.as_secs()
             ),
         ));
@@ -511,7 +506,7 @@ fn validate_env(
                 path,
                 id,
                 "env",
-                format!("'{name}' is a name/value pair; list only variable names"),
+                "a name/value pair is listed; list only variable names",
             ));
         }
     }

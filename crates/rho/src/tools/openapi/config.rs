@@ -250,9 +250,9 @@ fn parse_project_file(text: &str) -> Result<OpenApiConfig, String> {
         #[serde(default)]
         openapi: OpenApiConfig,
     }
-    toml::from_str::<ProjectFile>(text)
+    crate::toml_text::from_str::<ProjectFile>(text)
         .map(|file| file.openapi)
-        .map_err(|error| error.to_string())
+        .map_err(|problem| problem.to_string())
 }
 
 /// The planned sources and the ones that failed validation.
@@ -273,7 +273,9 @@ impl SourcePlans {
         match plan {
             Ok(plan) => self.sources.push(plan),
             Err(error) => self.failures.push(SourceFailure {
-                name: Some(name.to_owned()),
+                // One that is misnamed may be named anything, so its error
+                // says so without the name.
+                name: is_source_name(name).then(|| name.to_owned()),
                 error,
             }),
         }
@@ -281,7 +283,8 @@ impl SourcePlans {
 }
 
 /// A source that will not load, and why. `name` is `None` when a whole
-/// config file could not be read.
+/// config file could not be read, and for a source whose name is what is
+/// wrong. `error` never quotes a value of the source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceFailure {
     pub(crate) name: Option<String>,
@@ -315,6 +318,10 @@ pub(crate) struct SourceHeaders {
     pub(crate) query: Option<(String, String)>,
 }
 
+fn is_source_name(name: &str) -> bool {
+    !name.is_empty() && sanitize_segment(name) == name
+}
+
 fn plan_source(
     name: &str,
     source: &OpenApiSourceConfig,
@@ -322,10 +329,11 @@ fn plan_source(
     origin: ConfigOrigin,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<SourcePlan, String> {
-    if name.is_empty() || sanitize_segment(name) != name {
-        return Err(format!(
-            "source name `{name}` must be ASCII letters and digits, optionally joined by single underscores"
-        ));
+    if !is_source_name(name) {
+        return Err(
+            "the name of a source, as in `[openapi.<name>]`, must be ASCII letters and digits, optionally joined by single underscores"
+                .to_owned(),
+        );
     }
     match origin {
         ConfigOrigin::User => {}
@@ -380,15 +388,15 @@ fn plan_source(
 
 fn parse_base_url(name: &str, base_url: &str) -> Result<Url, String> {
     let url = Url::parse(base_url)
-        .map_err(|error| format!("source `{name}` base_url `{base_url}` is invalid: {error}"))?;
+        .map_err(|error| format!("source `{name}` base_url is invalid: {error}"))?;
     if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
         return Err(format!(
-            "source `{name}` base_url `{base_url}` must be an HTTP(S) URL with a host"
+            "source `{name}` base_url must be an HTTP(S) URL with a host"
         ));
     }
     if url.query().is_some() || url.fragment().is_some() {
         return Err(format!(
-            "source `{name}` base_url `{base_url}` must not have a query or fragment"
+            "source `{name}` base_url must not have a query or fragment"
         ));
     }
     Ok(url)
@@ -404,11 +412,11 @@ fn spec_location(name: &str, spec: &str, base_dir: &Path) -> Result<SpecLocation
             "file" => url
                 .to_file_path()
                 .map(SpecLocation::Path)
-                .map_err(|()| format!("source `{name}` spec `{spec}` is not a local file URL")),
+                .map_err(|()| format!("source `{name}` spec is not a local file URL")),
             // A Windows path such as `C:\specs\api.yaml` parses as scheme `c`.
             _ if Path::new(spec).is_absolute() => Ok(SpecLocation::Path(PathBuf::from(spec))),
-            scheme => Err(format!(
-                "source `{name}` spec `{spec}` uses unsupported scheme `{scheme}`"
+            _ => Err(format!(
+                "source `{name}` spec must be an HTTP(S) or file URL, or a path"
             )),
         };
     }
@@ -425,7 +433,7 @@ fn resolve_headers(
     let mut resolved = SourceHeaders::default();
     let mut insert = |header: &str, value: &str, what: &str| -> Result<(), String> {
         let header = HeaderName::try_from(header)
-            .map_err(|_| format!("source `{name}` {what} `{header}` is not a valid header name"))?;
+            .map_err(|_| format!("source `{name}` {what} is not a valid header name"))?;
         let mut value = HeaderValue::try_from(value)
             .map_err(|_| format!("source `{name}` {what} `{header}` has an invalid value"))?;
         value.set_sensitive(true);
@@ -437,9 +445,7 @@ fn resolve_headers(
     }
     let read = |variable: &str, field: &str| {
         env(variable).ok_or_else(|| {
-            format!(
-                "source `{name}` {field} names environment variable `{variable}`, which is not set"
-            )
+            format!("source `{name}` {field} names an environment variable that is not set")
         })
     };
     for (header, variable) in &source.headers_from_env {

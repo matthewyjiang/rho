@@ -187,6 +187,8 @@ mod ended_background;
 mod agents;
 #[path = "support/daemon_config.rs"]
 mod config;
+#[path = "support/daemon_config_secrets.rs"]
+mod config_secrets;
 #[path = "support/daemon_config_tables.rs"]
 mod config_tables;
 #[path = "support/daemon_configured.rs"]

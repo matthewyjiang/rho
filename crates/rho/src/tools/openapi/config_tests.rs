@@ -145,12 +145,16 @@ headers_from_env = { x-key = "TOKEN" }"#,
         (
             r#"base_url = "https://api.example.com"
 auth = { type = "bearer", token_env = "MISSING" }"#,
-            "source `api` auth.token_env names environment variable `MISSING`, which is not set",
+            "source `api` auth.token_env names an environment variable that is not set",
         ),
         ("timeout_secs = 0", "source `api` timeout_secs must be at least 1"),
         (
             r#"base_url = "https://api.example.com/?v=1""#,
-            "source `api` base_url `https://api.example.com/?v=1` must not have a query or fragment",
+            "source `api` base_url must not have a query or fragment",
+        ),
+        (
+            r#"base_url = "sk-MADEUP""#,
+            "source `api` base_url is invalid: relative URL without a base",
         ),
     ];
     for (table, error) in cases {

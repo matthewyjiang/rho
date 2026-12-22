@@ -61,13 +61,15 @@ impl fmt::Display for ModelAliasResolutionError {
 impl std::error::Error for ModelAliasResolutionError {}
 
 impl ModelAliases {
+    /// Errors never quote a name or a value.
     pub fn from_entries(entries: BTreeMap<String, String>) -> Result<Self, String> {
         let mut aliases = BTreeMap::new();
         for (name, value) in entries {
             if name.is_empty() || name.contains(char::is_whitespace) || name.contains(['/', '@']) {
-                return Err(format!(
-                    "invalid model alias name '{name}': must be non-empty with no whitespace, '/', or '@'"
-                ));
+                return Err(
+                    "invalid model alias name: must be non-empty with no whitespace, '/', or '@'"
+                        .to_owned(),
+                );
             }
             aliases.insert(name, parse_target(&value)?);
         }
@@ -122,17 +124,16 @@ fn split_target(value: &str) -> (Option<&str>, &str) {
 }
 
 fn parse_target(value: &str) -> Result<AliasTarget, String> {
-    let invalid = |value: &str| {
-        format!(
-            "invalid model alias value '{value}': expected a concrete 'provider/model' or 'model' with no whitespace"
-        )
+    let invalid = || {
+        "invalid model alias value: expected a concrete 'provider/model' or 'model' with no whitespace"
+            .to_owned()
     };
     if value.is_empty() || value.starts_with('@') || value.contains(char::is_whitespace) {
-        return Err(invalid(value));
+        return Err(invalid());
     }
     let (provider, model) = split_target(value);
     if provider.is_some_and(str::is_empty) || model.is_empty() {
-        return Err(invalid(value));
+        return Err(invalid());
     }
     Ok(AliasTarget {
         provider: provider.map(str::to_string),

@@ -112,6 +112,24 @@
       "roots": ["crates/rho/src/app/session_runtime"],
       "sequences": [["agent_client_protocol"], ["app", "::", "acp"]],
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"
+    },
+    {
+      "roots": ["crates/rho/src"],
+      "sequences": [
+        ["toml", "::", "from_str"],
+        ["toml", "::", "de"],
+        ["toml_edit", "::", "de"],
+        ["toml_edit", "::", "TomlError"],
+        ["parse", "::", "<", "DocumentMut"],
+        ["parse", "::", "<", "toml_edit"],
+        ["parse", "::", "<", "toml"]
+      ],
+      "allow": [
+        "crates/rho/src/toml_text.rs",
+        "crates/rho/src/config_upgrade_2x.rs"
+      ],
+      "production_only": true,
+      "reason": "a TOML error quotes the file, which may hold a secret, and ends up in logs and transcripts; use crate::toml_text"
     }
   ]
 }

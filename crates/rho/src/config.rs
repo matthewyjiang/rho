@@ -122,6 +122,7 @@ pub enum EffectiveModelSource {
 pub(crate) enum ConfigWarning {
     Normalized {
         key: &'static str,
+        /// Whose value it was, never the value: a log gets this too.
         from: String,
         to: String,
     },
@@ -602,6 +603,9 @@ impl<'de> Deserialize<'de> for EditTool {
     }
 }
 
+/// Why a model's `@alias` does not load.
+const UNDEFINED_ALIAS: &str = "names an alias that [model.aliases] does not define";
+
 impl Config {
     pub fn default_path() -> anyhow::Result<PathBuf> {
         Ok(paths::rho_dir()?.join("config.toml"))
@@ -668,7 +672,7 @@ impl Config {
         Self::edit(&path, |saved| *saved = self.clone())
     }
 
-    fn validate_model_aliases(&self) -> anyhow::Result<()> {
+    fn validate_model_aliases(&self) -> Result<(), ConfigError> {
         let implemented_providers = catalog::implemented_providers();
         for (name, target) in self.model_aliases.iter() {
             let Some(provider) = target.provider.as_deref() else {
@@ -676,7 +680,10 @@ impl Config {
             };
             if !implemented_providers.contains(&provider) && self.providers.host(provider).is_none()
             {
-                anyhow::bail!("model alias '{name}' targets unknown provider '{provider}'");
+                return Err(ConfigError::at(
+                    format!("model.aliases.{name}"),
+                    "names a provider rho does not have",
+                ));
             }
         }
         Ok(())
@@ -690,14 +697,14 @@ impl Config {
     /// A `[model]` table may leave `provider` empty for an `@alias` to name;
     /// one whose alias names none chooses nothing, so this leaves the
     /// conversation model unset.
-    fn resolve_model_alias(&mut self) -> anyhow::Result<()> {
+    fn resolve_model_alias(&mut self) -> Result<(), ConfigError> {
         let Some(chosen) = &mut self.conversation_model else {
             return Ok(());
         };
         let resolved = self
             .model_aliases
             .resolve(&chosen.model)
-            .map_err(|error| anyhow::anyhow!("session model: {error}"))?;
+            .map_err(|_| ConfigError::at("model.model", UNDEFINED_ALIAS))?;
         chosen.alias = resolved.alias;
         if let Some(provider) = resolved
             .provider
@@ -723,14 +730,13 @@ impl Config {
     /// Only Rho selections take part: the Claude Code runtime passes its model
     /// straight to `--model` and never resolves a Rho alias, the same rule the
     /// agent parser applies to `runtime: claude-cli` definitions.
-    fn resolve_internal_agent_model_aliases(&mut self) -> anyhow::Result<()> {
+    fn resolve_internal_agent_model_aliases(&mut self) -> Result<(), ConfigError> {
         for (id, selection) in &mut self.internal_agents {
             match &mut selection.target {
                 InternalAgentTarget::Rho(rho) => {
-                    let resolved = self
-                        .model_aliases
-                        .resolve(&rho.model)
-                        .map_err(|error| anyhow::anyhow!("internal agent '{id}' model: {error}"))?;
+                    let resolved = self.model_aliases.resolve(&rho.model).map_err(|_| {
+                        ConfigError::at(format!("internal_agents.{id}.model"), UNDEFINED_ALIAS)
+                    })?;
                     rho.model_alias = resolved.alias;
                     if let Some(provider) = resolved.provider {
                         if rho.provider != provider {

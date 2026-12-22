@@ -11,13 +11,13 @@ use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
 use {
-    crate::model_aliases::ModelAliases,
+    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
 
 use super::{
-    document::{decode_table, encode_table, ConfigDocument},
+    document::{encode_table, ConfigDocument},
     inferred_provider_auth,
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
@@ -89,7 +89,7 @@ const FILE_ONLY: [FileOnly; 9] = [
         key: "mcp",
         label: "MCP servers",
         docs: "/integrations/mcp#configuration-source-and-precedence",
-        encode: |config| non_empty(&config.mcp, crate::tools::mcp::config::McpConfig::is_empty),
+        encode: |config| non_empty(&config.mcp, McpConfig::is_empty),
     },
     FileOnly {
         key: "openapi",
@@ -198,26 +198,56 @@ pub(crate) fn resolve(
             continue;
         };
         let loaded = match key {
-            "model.aliases" => decode_table(item).map(|aliases| config.model_aliases = aliases),
-            "model.favorite_models" => favorite_models(item).map(|models| {
-                config.favorite_models =
-                    favorite_model_values(&normalized_favorite_models(&models));
-            }),
-            "internal_agents" => decode_table::<BTreeMap<String, PartialInternalAgent>>(item)
+            "model.aliases" => match misfit_alias(item) {
+                Some((name, reason)) => Err(doc.placed(&["model", "aliases", name], reason)),
+                None => doc
+                    .decode(key, item)
+                    .map(|aliases| config.model_aliases = aliases),
+            },
+            "model.favorite_models" => favorite_models(item)
+                .map(|models| {
+                    config.favorite_models =
+                        favorite_model_values(&normalized_favorite_models(&models));
+                })
+                .map_err(|reason| doc.placed(&["model", "favorite_models"], reason)),
+            "internal_agents" => doc
+                .decode::<BTreeMap<String, PartialInternalAgent>>(key, item)
                 .map(|entries| internal_agents = Some(entries)),
-            "providers" => decode_table::<PartialProviderConfigs>(item).and_then(|providers| {
-                config
-                    .providers
-                    .apply(providers, &mut warnings)
-                    .map_err(|error| format!("{error:#}"))
+            "providers" => doc
+                .decode::<PartialProviderConfigs>(key, item)
+                .and_then(|providers| {
+                    if let Some(name) = providers.misnamed_host() {
+                        return Err(doc.placed_name(
+                            &["providers", "custom", name],
+                            "a custom provider's name must be lowercase letters, digits, and hyphens, starting with a letter",
+                        ));
+                    }
+                    config
+                        .providers
+                        .apply(providers, &mut warnings)
+                        .map_err(|ConfigError { key, message }| match key {
+                            Some(key) => {
+                                let path = key.split('.').collect::<Vec<_>>();
+                                format!("{key} {}", doc.placed(&path, message))
+                            }
+                            None => message,
+                        })
+                }),
+            "mcp" => doc.decode(key, item).map(|mut mcp: McpConfig| {
+                place_invalid_servers(doc, &mut mcp);
+                config.mcp = mcp;
             }),
-            "mcp" => decode_table(item).map(|mcp| config.mcp = mcp),
-            "openapi" => decode_table(item).map(|openapi| config.openapi = openapi),
-            "browser" => decode_table(item).map(|browser| config.browser = browser),
-            "forges" => decode_table(item).map(|forges| config.forges = forges),
-            "prompt_templates" => decode_table(item).and_then(|templates| {
-                crate::prompt_templates::validate(&templates)
-                    .map_err(|error| format!("{error:#}"))?;
+            "openapi" => doc
+                .decode(key, item)
+                .map(|openapi| config.openapi = openapi),
+            "browser" => doc
+                .decode(key, item)
+                .map(|browser| config.browser = browser),
+            "forges" => doc.decode(key, item).map(|forges| config.forges = forges),
+            "prompt_templates" => doc.decode(key, item).and_then(|templates| {
+                crate::prompt_templates::validate(&templates).map_err(|misfit| {
+                    doc.placed_name(&["prompt_templates", &misfit.name], misfit.reason)
+                })?;
                 config.prompt_templates = templates;
                 Ok(())
             }),
@@ -231,12 +261,17 @@ pub(crate) fn resolve(
         return Err(errors);
     }
 
-    let cross_field = |result: anyhow::Result<()>, errors: &mut Vec<ConfigError>| {
-        if let Err(error) = result {
-            errors.push(ConfigError {
-                key: None,
-                message: format!("{error:#}"),
-            });
+    // The setting is named in the message: a client shows `key` errors at
+    // the setting, and these concern more than one.
+    let cross_field = |result: Result<(), ConfigError>, errors: &mut Vec<ConfigError>| {
+        if let Err(ConfigError { key, message }) = result {
+            errors.push(ConfigError::unkeyed(match key {
+                Some(key) => {
+                    let path = key.split('.').collect::<Vec<_>>();
+                    format!("`{key}`: {}", doc.placed(&path, message))
+                }
+                None => message,
+            }));
         }
     };
     cross_field(config.validate_model_aliases(), &mut errors);
@@ -276,9 +311,9 @@ pub(crate) fn resolve(
     if config.compact_target_percent >= config.compact_threshold_percent {
         errors.push(ConfigError::at(
             "compaction.compact_target_percent",
-            format!(
-                "must be below compaction.compact_threshold_percent ({}); got {}",
-                config.compact_threshold_percent, config.compact_target_percent
+            doc.placed(
+                &["compaction", "compact_target_percent"],
+                "must be below compaction.compact_threshold_percent",
             ),
         ));
     }
@@ -286,6 +321,29 @@ pub(crate) fn resolve(
         Ok((config, warnings))
     } else {
         Err(errors)
+    }
+}
+
+/// The first alias in `[model.aliases]`, as `item` holds it, that does not
+/// load, and why.
+fn misfit_alias(item: &Item) -> Option<(&str, String)> {
+    item.as_table_like()?.iter().find_map(|(name, target)| {
+        let entry = BTreeMap::from([(name.to_owned(), target.as_str()?.to_owned())]);
+        ModelAliases::from_entries(entry)
+            .err()
+            .map(|reason| (name, reason))
+    })
+}
+
+/// Says where in `doc` each server that does not load is. One whose name is
+/// what is wrong loses the name: it may be a URL with a login in it.
+fn place_invalid_servers(doc: &ConfigDocument, mcp: &mut McpConfig) {
+    for (index, server) in mcp.invalid_servers.iter_mut().enumerate() {
+        let path = ["mcp", "servers", &server.identity];
+        server.error = doc.placed_name(&path, &server.error);
+        if crate::tools::mcp::validate_identity(&server.identity).is_err() {
+            server.identity = format!("(misnamed {})", index + 1);
+        }
     }
 }
 
@@ -510,10 +568,10 @@ fn internal_agent_selection(
                 ("internal_agents.provider", group.provider),
                 ("internal_agents.auth", group.auth),
             ] {
-                if let Some(value) = value {
+                if value.is_some() {
                     warnings.push(ConfigWarning::Normalized {
                         key,
-                        from: format!("\"{value}\""),
+                        from: format!("for agent '{id}'"),
                         to: format!(
                             "no value; [internal_agents.{id}] runtime claude-cli has no Rho provider or auth"
                         ),
@@ -554,31 +612,25 @@ fn internal_agent_runtime_key(
     runtime: Option<&str>,
     warnings: &mut Vec<ConfigWarning>,
 ) -> InternalAgentRuntimeKey {
-    let (from, to) = match runtime {
+    let to = match runtime {
         None | Some(crate::config::RHO_RUNTIME_KEY) => return InternalAgentRuntimeKey::Rho,
         Some(crate::config::CLAUDE_CLI_RUNTIME_KEY)
             if crate::agent::internal_agent_accepts_claude_runtime(id) =>
         {
             return InternalAgentRuntimeKey::ClaudeCli
         }
-        Some(crate::config::CLAUDE_CLI_RUNTIME_KEY) => (
-            crate::config::CLAUDE_CLI_RUNTIME_KEY,
-            format!(
-                "\"{}\" with the conversation selection; agent '{id}' cannot delegate",
-                crate::config::RHO_RUNTIME_KEY
-            ),
+        Some(crate::config::CLAUDE_CLI_RUNTIME_KEY) => format!(
+            "\"{}\" with the conversation selection; agent '{id}' cannot delegate",
+            crate::config::RHO_RUNTIME_KEY
         ),
-        Some(other) => (
-            other,
-            format!(
-                "\"{}\" with the conversation selection",
-                crate::config::RHO_RUNTIME_KEY
-            ),
+        Some(_) => format!(
+            "\"{}\" with the conversation selection",
+            crate::config::RHO_RUNTIME_KEY
         ),
     };
     warnings.push(ConfigWarning::Normalized {
         key: "internal_agents.runtime",
-        from: format!("\"{from}\""),
+        from: format!("for agent '{id}'"),
         to,
     });
     InternalAgentRuntimeKey::Rejected

@@ -72,6 +72,7 @@ mod sqlite_support;
 mod stdio;
 mod subagent;
 mod title;
+mod toml_text;
 mod tools;
 mod transcript;
 mod tui;
