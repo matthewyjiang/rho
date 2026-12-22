@@ -464,6 +464,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
                 RuntimeModels::Unknown,
             ),
         ),
+        (
+            "RuntimeSignInState",
+            reads_as(unseen(), RuntimeSignInState::Unknown),
+        ),
         ("SealSuite", reads_as(unseen(), SealSuite::Unknown)),
         (
             "SearchLocation",
