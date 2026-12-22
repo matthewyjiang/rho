@@ -100,6 +100,7 @@
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
+//! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
 //! | [`LIMITS_CLIPROXYAPI_GET`] | [`MonitorGetParams`] | [`MonitorGetResponse`] |
 //! | [`LIMITS_CLIPROXYAPI_VALIDATE`] | [`MonitorValidateParams`] | [`MonitorValidateResponse`] |
 //! | [`LIMITS_CLIPROXYAPI_ENABLE`] | [`MonitorEnableParams`] | [`MonitorEnableResponse`] |
@@ -785,6 +786,7 @@ protocol! {
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
+        RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
         MonitorGet = LIMITS_CLIPROXYAPI_GET: MonitorGetParams => MonitorGetResponse,
         MonitorValidate = LIMITS_CLIPROXYAPI_VALIDATE: MonitorValidateParams => MonitorValidateResponse,
         MonitorEnable = LIMITS_CLIPROXYAPI_ENABLE: MonitorEnableParams => MonitorEnableResponse,

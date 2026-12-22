@@ -49,8 +49,8 @@ use rho_protocol::{
         AUTH_CHOOSE_STORE, AUTH_CLIPROXYAPI_GET, AUTH_CLIPROXYAPI_SET, AUTH_KEY, AUTH_LIST,
         AUTH_LOGIN, AUTH_LOGOUT, HELLO, HOOKS_LIST, MCP_LIST, MCP_LOGIN, MCP_PROBE, MODEL_LIST,
         MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_SET_ENABLED, PLUGINS_UPDATE,
-        RUNTIME_LIST, SESSION_ATTACH, SESSION_CONTROL_ACT, SESSION_FORK, SESSION_NEW,
-        SESSION_PROMPT,
+        RUNTIME_LIST, RUNTIME_SIGN_IN_STATUS, SESSION_ATTACH, SESSION_CONTROL_ACT, SESSION_FORK,
+        SESSION_NEW, SESSION_PROMPT,
     },
     DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
 };
@@ -121,7 +121,7 @@ pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
 
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
-const ENVIRONMENT_METHODS: [&str; 28] = [
+const ENVIRONMENT_METHODS: [&str; 29] = [
     SESSION_NEW,
     SESSION_FORK,
     SESSION_PROMPT,
@@ -136,6 +136,7 @@ const ENVIRONMENT_METHODS: [&str; 28] = [
     MODEL_LIST,
     MODEL_REFRESH,
     RUNTIME_LIST,
+    RUNTIME_SIGN_IN_STATUS,
     MCP_LIST,
     MCP_LOGIN,
     MCP_PROBE,

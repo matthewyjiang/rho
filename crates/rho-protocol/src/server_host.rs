@@ -380,6 +380,17 @@ pub trait HostService: Send + Sync {
         unsupported(RUNTIME_INSTALL)
     }
 
+    /// Answers `rho/runtime/sign_in_status`: whether the agent of `params`'
+    /// runtime is signed in, once its own check said.
+    fn runtime_sign_in_status(
+        &self,
+        caller: Caller,
+        params: RuntimeSignInStatusParams,
+    ) -> impl Future<Output = Result<RuntimeSignInStatusResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_SIGN_IN_STATUS)
+    }
+
     /// What answers `rho/forge/*`. A host that keeps this answers each with
     /// [`ErrorCode::MethodNotFound`].
     fn forge(&self) -> &impl ForgeService {
@@ -497,6 +508,7 @@ pub(crate) enum HostCall {
     UpdateResult(DaemonUpdateResultParams),
     UpdateCheck(DaemonUpdateCheckParams),
     InstallRuntime(RuntimeInstallParams),
+    RuntimeSignInStatus(RuntimeSignInStatusParams),
     Fs(FsCall),
     Git(GitCall),
     Forge(ForgeCall),
@@ -509,11 +521,12 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 4] = [
+    const ELSEWHERE: [&str; 5] = [
         DAEMON_UPDATE,
         DAEMON_UPDATE_RESULT,
         DAEMON_UPDATE_CHECK,
         RUNTIME_INSTALL,
+        RUNTIME_SIGN_IN_STATUS,
     ];
 
     /// Whether `method` is a host call, of any area, by its prefix, or one
@@ -549,6 +562,7 @@ impl HostCall {
             | Self::UpdateResult(_)
             | Self::UpdateCheck(_)
             | Self::InstallRuntime(_)
+            | Self::RuntimeSignInStatus(_)
             | Self::Fs(_)
             | Self::Git(_)
             | Self::Forge(_)
@@ -583,6 +597,9 @@ impl HostCall {
             }
             RUNTIME_INSTALL => {
                 decode_params::<RuntimeInstallMethod>(params).map(Self::InstallRuntime)
+            }
+            RUNTIME_SIGN_IN_STATUS => {
+                decode_params::<RuntimeSignInStatus>(params).map(Self::RuntimeSignInStatus)
             }
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)
@@ -639,6 +656,9 @@ impl HostCall {
             Self::InstallRuntime(params) => {
                 encode_result::<RuntimeInstallMethod>(&host.install_runtime(caller, params).await?)
             }
+            Self::RuntimeSignInStatus(params) => encode_result::<RuntimeSignInStatus>(
+                &host.runtime_sign_in_status(caller, params).await?,
+            ),
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,
             Self::Forge(call) => call.run(host.forge(), caller).await,
