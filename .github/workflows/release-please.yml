@@ -413,7 +413,7 @@ jobs:
             -v "$PWD:$PWD" -w "$PWD" "$BUILD_IMAGE" \
             "$HOME/.cargo/bin/cargo" build --release --locked --bin rho --target ${{ matrix.target }}
       # Recovery can check out an older tag, so keep this inline in the workflow.
-      # docs/installation.md and README.md name the limit.
+      # README.md, docs/installation.md and docs/src/pages/index.astro name the limit.
       - name: Check Linux binary runs on older systems
         if: runner.os == 'Linux' && steps.existing.outputs.complete != 'true'
         env:
