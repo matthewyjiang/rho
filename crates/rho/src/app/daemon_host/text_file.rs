@@ -90,23 +90,14 @@ pub(super) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     config_writer::replace_regular_file_atomically(&target, contents)
 }
 
-/// Creates the file at `path`, where there is none, in the umask's mode. A
-/// link whose target is missing gets it.
+/// Creates the file at `path`, where there is none, in the umask's mode, or
+/// the missing one the link there names.
 pub(super) fn create(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    if path.is_symlink() {
-        // Follows the link, which `create_new` does not.
-        fs::File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)?;
-    } else {
-        fs::File::create_new(path)?;
-    }
-    let target = path.canonicalize()?;
+    let target = config_writer::link_destination(path);
+    fs::File::create_new(&target)?;
     replace(&target, contents).inspect_err(|_| {
         let _ = fs::remove_file(&target);
     })

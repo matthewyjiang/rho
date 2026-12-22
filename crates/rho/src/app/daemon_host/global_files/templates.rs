@@ -25,7 +25,7 @@ use crate::{
     },
     prompt_templates::{
         file_template_name, validate_entry, Contents, Definition, Definitions, Origin,
-        PromptTemplates,
+        PromptTemplates, Standing,
     },
 };
 
@@ -37,12 +37,13 @@ pub(super) fn list(
     configured: PromptTemplates,
 ) -> Result<PromptTemplatesListResponse, RpcError> {
     let folder = crate::paths::user_prompts_dir(home);
-    // A session goes without a folder it cannot read; a person should know.
-    entry_names(&folder)?;
     let found = Definitions::find(workspace, Some(home), configured);
+    if let Some(error) = &found.unread {
+        return Err(unreadable(&folder, error));
+    }
     let templates = found
         .iter()
-        .filter_map(|(definition, winner)| listed(definition, winner))
+        .filter_map(|(definition, standing)| listed(definition, standing))
         .collect();
     Ok(PromptTemplatesListResponse::new(
         crate::paths::without_verbatim_prefix(folder),
@@ -50,9 +51,8 @@ pub(super) fn list(
     ))
 }
 
-/// `definition` as the list shows it, given the one that wins its name;
-/// `None` for a project's.
-fn listed(definition: &Definition, winner: Option<&Definition>) -> Option<PromptTemplate> {
+/// `definition` as the list shows it; `None` for a project's.
+fn listed(definition: &Definition, standing: Standing<'_>) -> Option<PromptTemplate> {
     let (text, bytes) = match &definition.contents {
         Contents::Text(text) => (Some(text.clone()), Some(text.as_bytes())),
         Contents::NotUtf8(bytes) => (None, Some(bytes.as_slice())),
@@ -67,24 +67,22 @@ fn listed(definition: &Definition, winner: Option<&Definition>) -> Option<Prompt
         Origin::Config => PromptTemplateSource::Config,
         Origin::Project(_) => return None,
     };
-    let status = match (&definition.skipped, winner) {
-        (Some(message), _) => PromptTemplateStatus::Skipped {
-            message: message.clone(),
+    let status = match standing {
+        Standing::Used => PromptTemplateStatus::Used,
+        Standing::Skipped(message) => PromptTemplateStatus::Skipped {
+            message: message.to_owned(),
         },
-        (None, Some(winner)) if !std::ptr::eq(winner, definition) => {
-            PromptTemplateStatus::Overridden {
-                by: match &winner.origin {
-                    Origin::Config => PromptTemplateOverride::Config,
-                    Origin::Project(path) => PromptTemplateOverride::Project {
-                        path: crate::paths::without_verbatim_prefix(path.clone()),
-                    },
-                    Origin::Global(path) => PromptTemplateOverride::File {
-                        file: file_name(path),
-                    },
+        Standing::Overridden(winner) => PromptTemplateStatus::Overridden {
+            by: match &winner.origin {
+                Origin::Config => PromptTemplateOverride::Config,
+                Origin::Project(path) => PromptTemplateOverride::Project {
+                    path: crate::paths::without_verbatim_prefix(path.clone()),
                 },
-            }
-        }
-        (None, _) => PromptTemplateStatus::Used,
+                Origin::Global(path) => PromptTemplateOverride::File {
+                    file: file_name(path),
+                },
+            },
+        },
     };
     Some(PromptTemplate::new(
         definition.name.clone(),
@@ -131,7 +129,7 @@ pub(super) fn set(
             if edited != file {
                 refuse_taken(&folder, &params.name, Some(&file))?;
             }
-            let text = (current != text).then_some(text);
+            let text = (current.as_deref() != Some(text)).then_some(text);
             change(&folder.join(&file.0), &folder.join(&edited.0), text)
                 .map_err(|error| text_file::not_written(&folder.join(&file.0), &error))?;
             edited
@@ -218,13 +216,20 @@ fn lock(folder: &Path) -> Result<EditFileLock, RpcError> {
     acquire_edit_lock(folder).map_err(|error| text_file::not_locked(folder, &error))
 }
 
-/// What `file` holds, while it is still at `expected`. One that is gone is
-/// at no revision.
-fn current(folder: &Path, file: &FileName, expected: &ConfigRevision) -> Result<Vec<u8>, RpcError> {
+/// What `file` holds, while it is there and still at `expected`; `None` for
+/// a link that leads nowhere, which has an absent file's revision.
+fn current(
+    folder: &Path,
+    file: &FileName,
+    expected: &ConfigRevision,
+) -> Result<Option<Vec<u8>>, RpcError> {
     let path = folder.join(&file.0);
-    text_file::read(&path)?
-        .filter(|bytes| text_file::revision(Some(bytes)) == *expected)
-        .ok_or_else(|| text_file::changed(&path))
+    let bytes = text_file::read(&path)?;
+    let there = bytes.is_some() || path.is_symlink();
+    if !there || text_file::revision(bytes.as_deref()) != *expected {
+        return Err(text_file::changed(&path));
+    }
+    Ok(bytes)
 }
 
 /// Refuses `name` when an entry of the folder other than `except` has it,
@@ -253,13 +258,15 @@ fn entry_names(folder: &Path) -> Result<Vec<String>, RpcError> {
     };
     match read() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        names => names.map_err(|error| {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not read {}: {error}", folder.display()),
-            )
-        }),
+        names => names.map_err(|error| unreadable(folder, &error)),
     }
+}
+
+fn unreadable(folder: &Path, error: &io::Error) -> RpcError {
+    RpcError::new(
+        ErrorCode::InternalError,
+        format!("could not read {}: {error}", folder.display()),
+    )
 }
 
 /// Renames the template file at `from` to `to` when they differ, a link and
@@ -294,18 +301,40 @@ fn change(from: &Path, to: &Path, text: Option<&[u8]>) -> io::Result<()> {
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
     // An empty file takes the name first, and only it is replaced.
     match fs::File::create_new(to) {
-        Ok(_) => fs::rename(from, to).inspect_err(|_| {
-            let _ = fs::remove_file(to);
-        }),
+        Ok(placeholder) => {
+            // Windows may refuse to replace an open file.
+            drop(placeholder);
+            fs::rename(from, to).inspect_err(|_| {
+                let _ = fs::remove_file(to);
+            })
+        }
         // Only the case differs, on a file system that ignores it, so the
         // file in the way is `from`: `refuse_taken` found no other.
         Err(error)
             if error.kind() == io::ErrorKind::AlreadyExists && differ_only_in_case(from, to) =>
         {
-            fs::rename(from, to)
+            rename_case(from, to)
         }
         Err(error) => Err(error),
     }
+}
+
+/// Renames `from` to `to`, which name one file on a file system that ignores
+/// case. Linux reports success there and changes nothing, so the file then
+/// goes through a third name.
+fn rename_case(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)?;
+    let listed = fs::read_dir(to.with_file_name(""))?
+        .filter_map(Result::ok)
+        .any(|entry| Some(entry.file_name().as_os_str()) == to.file_name());
+    if listed {
+        return Ok(());
+    }
+    let aside = to.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    fs::rename(from, &aside)?;
+    fs::rename(&aside, to).inspect_err(|_| {
+        let _ = fs::rename(&aside, from);
+    })
 }
 
 fn differ_only_in_case(a: &Path, b: &Path) -> bool {

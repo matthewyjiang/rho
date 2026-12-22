@@ -58,10 +58,11 @@ pub(crate) fn lock_instructions(path: &Path, lock_dir: &Path) -> io::Result<Vec<
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut lock_paths = vec![instruction_lock_path(path, lock_dir)];
-    if let Ok(target) = path.canonicalize() {
-        lock_paths.push(instruction_lock_path(&target, lock_dir));
-    }
+    let target = config_writer::link_destination(path);
+    let mut lock_paths = vec![
+        instruction_lock_path(path, lock_dir),
+        instruction_lock_path(&target, lock_dir),
+    ];
     lock_paths.dedup();
     lock_paths
         .iter()

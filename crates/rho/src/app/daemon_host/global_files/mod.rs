@@ -3,8 +3,9 @@
 //! global prompt templates, `~/.rho/prompts/` (`templates.rs`).
 //!
 //! Both are found through the home, not `RHO_HOME`, as a session finds
-//! them. Sessions read the instructions as they open and the templates as
-//! they use them, so a write tells no session.
+//! them. The sessions rho runs read the instructions as they open and the
+//! templates as they use them, and those on another runtime hear of changed
+//! instructions at their next turn, so a write tells no session.
 //!
 //! A write holds its files' lock from the read its revision is checked
 //! against through its last change, so no other rho process changes them in
@@ -24,12 +25,7 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
-use super::{
-    agents::{self, blocking},
-    configured,
-    sessions::Workspace,
-    settings::ConfigStore,
-};
+use super::{agents, configured, machine::blocking, sessions::Workspace, settings::ConfigStore};
 
 mod instructions;
 mod templates;
@@ -68,7 +64,7 @@ impl GlobalFiles {
             let read = instructions::get(files.home()?)?;
             fitting(read, || "the global instructions".to_owned())
         })
-        .await
+        .await?
     }
 
     pub(super) async fn write_instructions(
@@ -104,7 +100,7 @@ impl GlobalFiles {
                 format!("the prompt templates in {}", folder.display())
             })
         })
-        .await
+        .await?
     }
 
     pub(super) async fn write_template(
@@ -133,7 +129,7 @@ impl GlobalFiles {
             let _editing = files.edits.lock().unwrap_or_else(PoisonError::into_inner);
             edit(&files, files.home()?)
         })
-        .await
+        .await?
     }
 
     fn home(&self) -> Result<&Path, RpcError> {

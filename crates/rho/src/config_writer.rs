@@ -64,6 +64,15 @@ pub(crate) fn replace_regular_file_atomically(path: &Path, contents: &[u8]) -> s
     )
 }
 
+/// The file a write to `path` reaches: its own path, or where the link there
+/// leads, also when nothing is there yet. Of a chain of links whose last
+/// leads nowhere, the first one's.
+pub(crate) fn link_destination(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .or_else(|_| fs::read_link(path).map(|target| path.with_file_name("").join(target)))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Fails when the permissions of the file at `path` refuse a write, which
 /// replacing it through its writable folder would get around.
 pub(crate) fn ensure_writable(path: &Path) -> std::io::Result<()> {

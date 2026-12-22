@@ -20,7 +20,7 @@ pub(crate) fn load(
     home: Option<&Path>,
     configured: PromptTemplates,
 ) -> PromptTemplates {
-    Definitions::find(Some(cwd), home, configured).into_templates()
+    Definitions::find(Some(cwd), home, configured).templates()
 }
 
 /// Every prompt template a session finds, used or not.
@@ -30,6 +30,9 @@ pub(crate) struct Definitions {
     /// The index in `all` of the usable definition that wins each name, by
     /// the name in lower case.
     used: BTreeMap<String, usize>,
+    /// Why the global folder could not be read, when it is there and could
+    /// not. A session goes without it.
+    pub(crate) unread: Option<io::Error>,
 }
 
 /// One prompt template, as its file or `config.toml` holds it.
@@ -39,7 +42,16 @@ pub(crate) struct Definition {
     pub(crate) origin: Origin,
     pub(crate) contents: Contents,
     /// Why rho skips it, when it does.
-    pub(crate) skipped: Option<String>,
+    skipped: Option<String>,
+}
+
+/// Whether a session uses a definition.
+pub(crate) enum Standing<'a> {
+    Used,
+    /// This one wins its name, ignoring case.
+    Overridden(&'a Definition),
+    /// rho cannot use it, for this reason.
+    Skipped(&'a str),
 }
 
 /// Where a prompt template comes from.
@@ -81,14 +93,19 @@ impl Definitions {
             .map(|dir| dir.join(".rho").join("prompts"))
             .collect();
         // A session in the home, or below it in one repository, finds the
-        // global folder again as a project's, at that precedence.
-        if !folders.iter().any(|folder| is_global(folder)) {
-            folders.splice(0..0, global.clone());
+        // global folder again as a project's: only the last counts.
+        match folders.iter().rposition(|folder| is_global(folder)) {
+            Some(last) => {
+                let mut index = 0..;
+                folders.retain(|folder| index.next() == Some(last) || !is_global(folder));
+            }
+            None => folders.splice(0..0, global.clone()).for_each(drop),
         }
 
         let mut found = Self {
             all: Vec::new(),
             used: BTreeMap::new(),
+            unread: None,
         };
         for folder in &folders {
             let origin = if is_global(folder) {
@@ -96,7 +113,16 @@ impl Definitions {
             } else {
                 Origin::Project
             };
-            for path in template_paths(folder) {
+            let paths = match template_paths(folder) {
+                Ok(paths) => paths,
+                Err(error) => {
+                    if is_global(folder) && error.kind() != io::ErrorKind::NotFound {
+                        found.unread = Some(error);
+                    }
+                    continue;
+                }
+            };
+            for path in paths {
                 if let Some(definition) = Definition::read(path, origin) {
                     found.add(definition);
                 }
@@ -122,35 +148,35 @@ impl Definitions {
         self.all.push(definition);
     }
 
-    /// Each definition, lowest precedence first, with the one that wins its
-    /// name, which may be itself. A skipped one has none.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Definition, Option<&Definition>)> {
-        self.all.iter().map(|definition| {
-            let winner = definition
-                .skipped
-                .is_none()
-                .then(|| &self.all[self.used[&definition.name.to_ascii_lowercase()]]);
-            (definition, winner)
+    /// Each definition, lowest precedence first, with whether it is used.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Definition, Standing<'_>)> {
+        self.all.iter().enumerate().map(|(index, definition)| {
+            let standing = match &definition.skipped {
+                Some(reason) => Standing::Skipped(reason),
+                None => match self.used[&definition.name.to_ascii_lowercase()] {
+                    winner if winner == index => Standing::Used,
+                    winner => Standing::Overridden(&self.all[winner]),
+                },
+            };
+            (definition, standing)
         })
     }
 
-    /// The templates in use, as a session expands them: a file's without
-    /// the whitespace around it.
-    fn into_templates(self) -> PromptTemplates {
-        let used: BTreeSet<usize> = self.used.into_values().collect();
-        self.all
-            .into_iter()
-            .enumerate()
-            .filter(|(index, _)| used.contains(index))
-            .filter_map(
-                |(_, definition)| match (definition.contents, definition.origin) {
-                    (Contents::Text(text), Origin::Config) => Some((definition.name, text)),
-                    (Contents::Text(text), Origin::Global(_) | Origin::Project(_)) => {
-                        Some((definition.name, text.trim().to_owned()))
-                    }
-                    (Contents::NotUtf8(_) | Contents::Unreadable(_), _) => None,
-                },
-            )
+    /// The templates in use, as a session expands them.
+    fn templates(&self) -> PromptTemplates {
+        self.iter()
+            .filter(|(_, standing)| matches!(standing, Standing::Used))
+            .filter_map(|(definition, _)| {
+                let Contents::Text(text) = &definition.contents else {
+                    return None;
+                };
+                let text = match definition.origin {
+                    Origin::Config => text,
+                    // A file's without the whitespace around it.
+                    Origin::Global(_) | Origin::Project(_) => text.trim(),
+                };
+                Some((definition.name.clone(), text.to_owned()))
+            })
             .collect()
     }
 }
@@ -189,17 +215,17 @@ pub(crate) fn file_template_name(path: &Path) -> Option<&str> {
         .flatten()
 }
 
-fn template_paths(root: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut paths = entries
+/// The template files of `root` in path order, one that cannot be read, as a
+/// link that leads nowhere, included.
+fn template_paths(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut paths = std::fs::read_dir(root)?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| file_template_name(path).is_some() && path.is_file())
+        .filter(|path| file_template_name(path).is_some())
+        .filter(|path| std::fs::metadata(path).map_or(true, |metadata| metadata.is_file()))
         .collect::<Vec<_>>();
     paths.sort();
-    paths
+    Ok(paths)
 }
 
 pub fn validate(templates: &PromptTemplates) -> anyhow::Result<()> {

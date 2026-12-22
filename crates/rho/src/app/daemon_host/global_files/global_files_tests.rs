@@ -245,6 +245,14 @@ fn a_write_conflicts_with_another_rho_holding_the_lock() {
         );
         drop(held);
         assert_eq!(home.set_instructions(Some(&text), Some("new")), Ok(()));
+        // The same while the project has none yet.
+        fs::remove_file(&project).unwrap();
+        let held = lock_instructions(&project, &home.locks()).unwrap();
+        assert_eq!(
+            home.set_instructions(None, Some("new")),
+            Err(ErrorCode::ConfigConflict)
+        );
+        drop(held);
     }
 
     let held = crate::config_writer::edit_lock::acquire_edit_lock(&home.folder).unwrap();
@@ -292,6 +300,21 @@ fn links_are_written_through_and_deleted_alone() {
     .unwrap();
     assert_eq!(home.files(), owned(&[("added.md", "added")]));
     assert_eq!(fs::read_to_string(&kept).unwrap(), "renamed");
+
+    // One that leads nowhere is listed, since it holds its name, and can go.
+    symlink("missing.md", dotfiles.join("gone.md")).unwrap();
+    let listed = templates::list(home.path(), None, PromptTemplates::new()).unwrap();
+    let gone = listed.templates.last().unwrap();
+    assert!(matches!(gone.status, PromptTemplateStatus::Skipped { .. }));
+    let PromptTemplateSource::File { file, revision, .. } = gone.source.clone() else {
+        panic!("a file: {gone:?}");
+    };
+    templates::delete(
+        home.path(),
+        PromptTemplatesFileDeleteParams::new(file, revision),
+    )
+    .unwrap();
+    assert_eq!(home.files(), owned(&[("added.md", "added")]));
 
     let instructions = crate::paths::user_agents_md(home.path());
     let target = home.path().join("AGENTS.md");
@@ -369,6 +392,22 @@ fn files_keep_their_mode_and_read_only_ones_their_text() {
             ("moved.md", "newer"),
         ])
     );
+}
+
+// Covers: a project folder that links to the global one, below a home that
+// is a repository, lists no file twice.
+// Owner: prompt template discovery.
+#[cfg(unix)]
+#[test]
+fn a_global_file_found_twice_is_listed_once() {
+    let home = Home::with(&[("a.md", "text")]);
+    fs::create_dir(home.path().join(".git")).unwrap();
+    let project = home.path().join("project");
+    fs::create_dir_all(project.join(".rho")).unwrap();
+    std::os::unix::fs::symlink(&home.folder, project.join(".rho/prompts")).unwrap();
+    let listed = templates::list(home.path(), Some(&project), PromptTemplates::new()).unwrap();
+    let statuses: Vec<_> = listed.templates.into_iter().map(|t| t.status).collect();
+    assert_eq!(statuses, [PromptTemplateStatus::Used]);
 }
 
 // Covers: the list says of each global file and config template whether a
