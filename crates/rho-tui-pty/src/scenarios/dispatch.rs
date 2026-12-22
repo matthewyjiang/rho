@@ -95,6 +95,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_restart_mcp::run(runner);
     }
     #[cfg(unix)]
+    if name == super::keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO.id {
+        return super::keep_warm::run_daemon_gone(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_restart::SCENARIO.id {
         return super::daemon_restart::run(runner);
     }

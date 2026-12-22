@@ -43,9 +43,8 @@ use clock::now;
 /// the turn that paused the warming to end, the setting to change, or the
 /// process to exit.
 ///
-/// Receipt: the in-process idle loop steps its warmer every 500 ms while a
-/// process is live (`tui/app_loop.rs`), so a hold is picked up, paused, and
-/// released as promptly here.
+/// Clients show the counter this look keeps true, so it is short enough that
+/// a finished process does not seem to go on warming.
 const HOLD_POLL: Duration = Duration::from_millis(500);
 
 /// A session's side of its cache warmer.

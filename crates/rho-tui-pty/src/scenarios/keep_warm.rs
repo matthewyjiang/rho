@@ -2,19 +2,25 @@
 //! holds the provider prompt cache, and the daemon pings it while the session
 //! idles.
 
-#[cfg(unix)]
-use anyhow::Context;
 use anyhow::Result;
+#[cfg(unix)]
+use anyhow::{ensure, Context};
 
 #[cfg(unix)]
 use super::{fixture_release::release_fixture, SETTLE, TURN_IDLE};
 use super::{DEFAULT_SIZE, STARTUP, STREAM};
+#[cfg(unix)]
+use crate::{
+    artifacts::ArtifactWriter,
+    env::RhoLaunchPlan,
+    pty::PtySize,
+    scenario::{ScenarioOutcome, ScenarioRunner},
+    PtyHarness,
+};
 use crate::{
     env::IsolatedHome,
     scenario::{Scenario, Step},
 };
-#[cfg(unix)]
-use crate::{pty::PtySize, PtyHarness};
 
 /// The custom host's model, as the status line names it.
 const MODEL: &str = "warm-model";
@@ -83,7 +89,8 @@ fn step_to_ping(harness: &PtyHarness, nth: u64) -> Result<()> {
 // Covers: a `keep_warm` process holds the cache once its turn ends, the
 // daemon pings when the cache's schedule comes due with nobody typing, a
 // ping that read the cache earns another, one that missed stops the warming
-// with a notice, and `/info` totals what both cost.
+// with a notice, the status line counts the pings only while it warms, and
+// `/info` totals what both cost.
 // Owner: interactive UX (PTY)
 #[cfg(unix)]
 pub(super) const KEEP_WARM_PINGS_SCENARIO: Scenario = Scenario::new(
@@ -108,12 +115,21 @@ pub(super) const KEEP_WARM_PINGS_SCENARIO: Scenario = Scenario::new(
         },
         // The turn's last model call has read the cache by then.
         TURN_IDLE,
+        // A model with no catalog price gets five pings.
+        Step::WaitText {
+            text: "warming cache · 0/5",
+            timeout: STREAM,
+        },
         Step::Phase("first_ping_reads"),
         Step::Custom(|harness| step_to_ping(harness, 1)),
         // The status line's session cost: the fixture prices only pings, at
         // $0.001 each.
         Step::WaitText {
             text: "$0.001",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "warming cache · 1/5",
             timeout: STREAM,
         },
         Step::Phase("second_ping_misses"),
@@ -126,6 +142,10 @@ pub(super) const KEEP_WARM_PINGS_SCENARIO: Scenario = Scenario::new(
         Step::WaitText {
             text: "cache warm stopped: a ping missed the prompt cache",
             timeout: STREAM,
+        },
+        Step::WaitTextGone {
+            text: "warming cache",
+            timeout: SETTLE,
         },
         Step::Phase("spend"),
         Step::SubmitText("/info"),
@@ -144,6 +164,79 @@ pub(super) const KEEP_WARM_PINGS_SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(held_process)
 .with_env(&[("RHO_TUI_TEST_CACHE_WARM_CLOCK", CLOCK_FILE)]);
+
+#[cfg(unix)]
+pub(super) const KEEP_WARM_DAEMON_GONE_SCENARIO: Scenario = Scenario::new(
+    "keep_warm_daemon_gone",
+    "Drop the cache-warming counter when the daemon restarts or stops",
+    DEFAULT_SIZE,
+    &[],
+    /*smoke*/ false,
+);
+
+// Covers: a daemon that restarts or stops ends its processes, and with them
+// the warming, without a last report: the counter must go anyway.
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
+    let scenario = KEEP_WARM_DAEMON_GONE_SCENARIO;
+    let home = IsolatedHome::new()?;
+    held_process(&home)?;
+    let plan = RhoLaunchPlan::matrix(&runner.binary, &home, scenario.size);
+    let spawn = || -> Result<PtyHarness> {
+        let mut harness = PtyHarness::spawn_named(&plan, scenario.id)?;
+        harness.enable_timing(runner.record_timing);
+        if let Some(root) = &runner.artifact_root {
+            harness.set_artifact_writer(ArtifactWriter::new(root));
+        }
+        Ok(harness)
+    };
+    let mut harness = spawn()?;
+    let result = (|| -> Result<()> {
+        for (command, told) in [
+            ("restart", "reconnected to rho daemon"),
+            ("stop", "could not follow the daemon session"),
+        ] {
+            harness.set_phase(command);
+            harness.wait_for_text(MODEL, STARTUP)?;
+            harness.submit_text(PROMPT)?;
+            harness.wait_for_text("warming cache · 0/5", STREAM)?;
+            let ended = home
+                .command(&runner.binary)
+                .args(["daemon", command])
+                .output()?;
+            // The error names the daemon's log, which goes with the sandbox.
+            ensure!(
+                ended.status.success(),
+                "rho daemon {command} failed: {}\ndaemon log:\n{}",
+                String::from_utf8_lossy(&ended.stderr),
+                home.daemon_log()
+            );
+            harness.wait_for_text(told, STREAM)?;
+            harness.wait_for_text_gone("warming cache", SETTLE)?;
+            let code = harness.quit_with_exit_command()?;
+            ensure!(code == 0, "the TUI exited with code {code}");
+            if command == "restart" {
+                harness = spawn()?;
+            }
+        }
+        Ok(())
+    })();
+
+    if result.is_err() && harness.is_running() {
+        let _ = harness.kill();
+    }
+    Ok(ScenarioOutcome {
+        id: scenario.id.into(),
+        passed: result.is_ok(),
+        message: result
+            .err()
+            .map(|error| format!("{error:#}"))
+            .unwrap_or_default(),
+        timing: harness.timing().clone(),
+        artifact_dir: runner.artifact_root.clone(),
+    })
+}
 
 // Covers: with the setting off, `process start` offers the model no
 // `keep_warm`, so nothing can hold the cache.

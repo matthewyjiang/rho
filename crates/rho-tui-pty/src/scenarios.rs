@@ -818,6 +818,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ATTACH_VIEW_QUIT_RESTORES_SCENARIO,
     #[cfg(unix)]
     keep_warm::KEEP_WARM_PINGS_SCENARIO,
+    #[cfg(unix)]
+    keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
