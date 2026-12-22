@@ -24,6 +24,8 @@ use ratatui::{
     Terminal,
 };
 
+use super::handled_panic;
+
 mod hyperlinks;
 mod main_screen;
 
@@ -48,13 +50,13 @@ pub(crate) enum TerminalScreen {
 }
 
 /// `ratatui::try_init` for [`SyncedBackend`]: install a panic hook that
-/// restores the terminal, enter raw mode, and enter `screen`.
+/// restores the terminal, enter raw mode, and enter `screen`. The hook leaves
+/// the terminal alone for a panic [`handled_panic::catch`] recovers from.
 pub(crate) fn try_init(screen: TerminalScreen) -> io::Result<DefaultTerminal> {
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore(screen);
-        hook(info);
-    }));
+    std::panic::set_hook(handled_panic::terminal_hook(
+        move || restore(screen),
+        std::panic::take_hook(),
+    ));
     enable_raw_mode()?;
     match screen {
         TerminalScreen::Alternate => execute!(io::stdout(), EnterAlternateScreen)?,
