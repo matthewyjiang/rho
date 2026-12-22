@@ -90,6 +90,9 @@ pub struct SystemPrompt {
     pub text: String,
     pub sources: Vec<PromptSource>,
     pub(crate) model_prompt: Option<model_prompts::ModelPrompt>,
+    /// Problems with other models' prompt files, for the person and never
+    /// for the model. Empty for a prompt rendered without reading the files.
+    pub(crate) ignored_model_prompts: Vec<model_prompts::ModelPromptProblem>,
 }
 
 /// How plugin skills are supplied to system prompt assembly.

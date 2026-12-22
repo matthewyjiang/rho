@@ -27,8 +27,8 @@ fn new_names_preserve_identity_and_skip_occupied_paths() {
         let directory = home.path().join(".rho/model-prompts");
         // The private blank draft must never enter catalog validation.
         assert_eq!(
-            model_prompts::load(Some(home.path()), &identity(provider, model)).unwrap(),
-            None
+            ModelPromptCatalog::read(home.path()).unwrap(),
+            ModelPromptCatalog::default()
         );
         let occupied = directory.join(expected);
         fs::create_dir(&occupied).unwrap();
@@ -40,11 +40,12 @@ fn new_names_preserve_identity_and_skip_occupied_paths() {
         assert_eq!(edit.finish().unwrap(), EditOutcome::Saved(expected.clone()));
         assert_eq!(fs::read(expected).unwrap(), bytes);
         assert!(occupied.is_dir() && second.is_dir());
-        assert!(
-            model_prompts::load(Some(home.path()), &identity(provider, model))
-                .unwrap()
-                .is_some()
-        );
+        let target = NamedModel {
+            provider: provider.into(),
+            model: model.into(),
+        };
+        let saved = ModelPromptCatalog::read(home.path()).unwrap();
+        assert!(saved.select(&target).unwrap().prompt.is_some());
     }
 }
 
@@ -79,7 +80,6 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
         Delete,
         Directory,
         Duplicate,
-        Malformed,
         NewIdentity,
         Locked,
     }
@@ -88,7 +88,6 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
         Change::Delete,
         Change::Directory,
         Change::Duplicate,
-        Change::Malformed,
         Change::NewIdentity,
         Change::Locked,
     ] {
@@ -115,7 +114,6 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
                 fs::create_dir(&original_path).unwrap();
             }
             Change::Duplicate => fs::write(directory.join("duplicate.md"), &original).unwrap(),
-            Change::Malformed => fs::write(directory.join("unrelated.md"), "invalid").unwrap(),
             Change::NewIdentity => fs::write(&original_path, &original).unwrap(),
             Change::Locked => lock = Some(lock_catalog(&directory).unwrap()),
         }
@@ -127,6 +125,47 @@ fn concurrent_catalog_changes_reject_commit_and_preserve_draft() {
         assert_eq!(fs::read(&original_path).ok(), before);
         drop(lock);
     }
+}
+
+// Covers: a file rho refuses the model's sessions over must open for repair,
+// whatever other broken files the folder holds, while two files for the model
+// leave no one file to open.
+// Owner: model prompt editing.
+#[test]
+fn a_broken_file_is_repaired_beside_other_broken_files() {
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join(".rho/model-prompts");
+    fs::create_dir_all(&directory).unwrap();
+    let broken = directory.join("mine.md");
+    let original = b"---\nprovider: p\nmodel: m\nmode: bad\n---\nbody";
+    fs::write(&broken, original).unwrap();
+    fs::write(directory.join("nameless.md"), "no frontmatter").unwrap();
+    let other = b"---\nprovider: other\nmodel: m\n---\n";
+    fs::write(directory.join("other.md"), other).unwrap();
+
+    let edit = ModelPromptEdit::prepare(home.path(), "p", "m").unwrap();
+    assert_eq!(fs::read(edit.path()).unwrap(), original);
+    let repaired = document("p", "m", "body");
+    fs::write(edit.path(), &repaired).unwrap();
+    assert_eq!(edit.finish().unwrap(), EditOutcome::Saved(broken.clone()));
+    assert_eq!(fs::read(&broken).unwrap(), repaired);
+
+    fs::write(directory.join("second.md"), original).unwrap();
+    let refused = ModelPromptEdit::prepare(home.path(), "p", "m")
+        .err()
+        .unwrap();
+    assert_eq!(
+        refused
+            .downcast::<model_prompts::ModelPromptProblem>()
+            .unwrap(),
+        model_prompts::ModelPromptProblem::Duplicate {
+            names: NamedModel {
+                provider: "p".into(),
+                model: "m".into(),
+            },
+            paths: vec![broken, directory.join("second.md")],
+        }
+    );
 }
 
 #[test]
