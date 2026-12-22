@@ -57,7 +57,7 @@ fn listed(definition: &Definition, standing: Standing<'_>) -> Option<PromptTempl
     };
     let source = match &definition.origin {
         Origin::Global(path) => PromptTemplateSource::File {
-            file: file_name(path),
+            file: text_file::name(path),
             path: crate::paths::without_verbatim_prefix(path.clone()),
             revision: text_file::revision(bytes),
         },
@@ -76,7 +76,7 @@ fn listed(definition: &Definition, standing: Standing<'_>) -> Option<PromptTempl
                     path: crate::paths::without_verbatim_prefix(path.clone()),
                 },
                 Origin::Global(path) => PromptTemplateOverride::File {
-                    file: file_name(path),
+                    file: text_file::name(path),
                 },
             },
         },
@@ -87,15 +87,6 @@ fn listed(definition: &Definition, standing: Standing<'_>) -> Option<PromptTempl
         source,
         status,
     ))
-}
-
-/// The file name of a template file, which [`file_template_name`] found to
-/// be Unicode.
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// Answers `rho/prompt_templates/file/set`.

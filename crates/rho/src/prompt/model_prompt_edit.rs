@@ -258,11 +258,15 @@ pub(crate) fn lock_catalog(directory: &Path) -> io::Result<EditFileLock> {
 
 /// [`lock_catalog`] for the editor, whose person reads the error.
 fn lock_for_editor(directory: &Path) -> Result<EditFileLock> {
-    lock_catalog(directory).with_context(|| {
-        format!(
-            "could not lock the model prompts in {}; another edit may be saving",
+    lock_catalog(directory).map_err(|error| {
+        let hint = match error.kind() {
+            ErrorKind::WouldBlock => "; another edit may be saving",
+            _ => "",
+        };
+        anyhow::Error::new(error).context(format!(
+            "could not lock the model prompts in {}{hint}",
             directory.display()
-        )
+        ))
     })
 }
 

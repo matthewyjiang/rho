@@ -52,6 +52,14 @@ pub(super) fn current(path: &Path, expected: &ConfigRevision) -> Result<Option<V
     Ok(bytes)
 }
 
+/// The name of the file at `path`, as a list gives it to a client.
+pub(super) fn name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Whether `file`, which a client sent, can name only an entry directly in
 /// the folder it is joined to.
 pub(super) fn is_plain_name(file: &str) -> bool {

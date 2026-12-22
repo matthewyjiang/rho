@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use super::super::text_file;
 use crate::{
-    config_writer::edit_lock::EditFileLock,
+    config_writer::{edit_lock::EditFileLock, link_destination},
     frontmatter,
     prompt::{
         model_prompt_edit::{available_path, compose, lock_catalog},
@@ -49,7 +49,7 @@ fn listed(catalog: &ModelPromptCatalog, file: &ModelPromptFile) -> ModelPrompt {
         },
     };
     let mut prompt = ModelPrompt::new(
-        file_name(&file.path),
+        text_file::name(&file.path),
         shown(&file.path),
         text_file::revision(file.bytes.as_deref()),
         status,
@@ -92,13 +92,6 @@ fn shown(path: &Path) -> PathBuf {
         Some(_) => path,
         None => path.to_string_lossy().into_owned().into(),
     }
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// Answers `rho/model_prompts/file/set`.
@@ -154,6 +147,7 @@ pub(super) fn set(
                 }
             }
             refuse_taken(&catalog, &target, Some(&path))?;
+            refuse_shared(&catalog, &folder, &path)?;
             let contents = compose(source(current.as_deref()))?;
             let written = match &current {
                 Some(current) if current == contents.as_bytes() => Ok(()),
@@ -166,7 +160,7 @@ pub(super) fn set(
         }
     };
     Ok(ModelPromptsFileSetResponse::new(
-        file_name(&path),
+        text_file::name(&path),
         text_file::revision(Some(contents.as_bytes())),
     ))
 }
@@ -203,6 +197,46 @@ fn refuse_taken(
             file.path.display()
         ))),
         None => Ok(()),
+    }
+}
+
+/// Refuses to write `path` when the write, which goes through links, would
+/// also change or make another file of the folder: both would then name the
+/// model.
+fn refuse_shared(catalog: &ModelPromptCatalog, folder: &Path, path: &Path) -> Result<(), RpcError> {
+    let written = destination(path);
+    let shared = catalog
+        .files
+        .iter()
+        .map(|file| &file.path)
+        .find(|other| *other != path && destination(other) == written);
+    // A link's missing target is no file of the catalog yet.
+    let made = path.is_symlink()
+        && written
+            .extension()
+            .is_some_and(|extension| extension == "md")
+        && folder.canonicalize().ok().as_deref() == written.parent();
+    let other = match shared {
+        Some(other) => other,
+        None if made => &written,
+        None => return Ok(()),
+    };
+    Err(invalid(format!(
+        "{} and {} are one file through a link, so both would name the model; delete the link first",
+        path.display(),
+        other.display()
+    )))
+}
+
+/// The file a write to `path` reaches, spelled one way for every link to it.
+fn destination(path: &Path) -> PathBuf {
+    let reached = link_destination(path);
+    let folder = reached
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok());
+    match (folder, reached.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => reached,
     }
 }
 

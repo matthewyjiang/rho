@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::ModelPromptFile as Replaces;
 use tempfile::TempDir;
 
-use super::{super::super::text_file::revision, *};
+use super::{text_file::revision, *};
 
 /// A temporary home, never the process's own.
 struct Home {
@@ -42,7 +42,7 @@ impl Home {
             .into_iter()
             .map(|file| {
                 let text = String::from_utf8(file.bytes.unwrap()).unwrap();
-                (file_name(&file.path), text)
+                (text_file::name(&file.path), text)
             })
             .collect()
     }
@@ -196,7 +196,7 @@ fn the_list_shows_what_a_session_on_each_model_uses() {
             .select(&NamedModel { provider, model })
             .ok()
             .and_then(|selected| selected.prompt)
-            .map(|prompt| file_name(&prompt.path));
+            .map(|prompt| text_file::name(&prompt.path));
         let listed = (prompt.status == ModelPromptStatus::Used).then(|| prompt.file.clone());
         assert_eq!(used, listed, "{}", prompt.file);
     }
@@ -402,6 +402,56 @@ fn a_write_and_the_editor_exclude_each_other() {
     assert_eq!(
         home.files(),
         owned(&[("a.md", "---\nprovider: p\nmodel: m\n---\nnew")])
+    );
+}
+
+// Covers: a write that would reach another file of the folder through a link,
+// or make one, is refused, since two files would then name the model; the
+// link can still be deleted.
+// Owner: model prompt files on Unix, where people link them.
+#[cfg(unix)]
+#[test]
+fn a_write_through_a_link_never_leaves_two_files_for_a_model() {
+    use std::os::unix::fs::symlink;
+
+    let text = "---\nprovider: p\nmodel: m\n---\nbody";
+    let home = Home::with(&[("real.md", text)]);
+    let elsewhere = home.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join("kept"), "notes").unwrap();
+    for (link, target) in [
+        ("inside.md", "real.md"),
+        ("makes.md", "../model-prompts/new.md"),
+        ("one.md", "../../elsewhere/kept"),
+        ("two.md", "../../elsewhere/../elsewhere/kept"),
+        ("gone-1.md", "../../elsewhere/gone"),
+        ("gone-2.md", "../../elsewhere/../elsewhere/gone"),
+    ] {
+        symlink(target, home.folder.join(link)).unwrap();
+        assert!(home.folder.join(link).is_symlink());
+    }
+    for file in [
+        "inside.md",
+        "real.md",
+        "makes.md",
+        "one.md",
+        "two.md",
+        "gone-1.md",
+        "gone-2.md",
+    ] {
+        assert_eq!(
+            home.edit(file, ("p", "free", APPEND, "new")),
+            INVALID,
+            "{file}"
+        );
+    }
+    assert!(!home.folder.join("new.md").exists());
+    assert!(!elsewhere.join("gone").exists());
+
+    home.delete("inside.md", Some(text.as_bytes())).unwrap();
+    assert_eq!(
+        home.edit("real.md", ("p", "m", APPEND, "new")),
+        Ok("real.md".into())
     );
 }
 
