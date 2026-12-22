@@ -10,9 +10,8 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use tempfile::{NamedTempFile, TempDir};
 
-use super::model_prompts;
+use super::model_prompts::{self, ModelPromptCatalog, NamedModel};
 use crate::config_writer::edit_lock::{acquire_lock_file, EditFileLock};
-use crate::model_identity::PromptModel;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum EditOutcome {
@@ -22,8 +21,7 @@ pub(crate) enum EditOutcome {
 
 pub(crate) struct ModelPromptEdit {
     home: PathBuf,
-    provider: String,
-    model: String,
+    target: NamedModel,
     existing: Option<PathBuf>,
     original: Vec<u8>,
     draft: TempDir,
@@ -31,8 +29,10 @@ pub(crate) struct ModelPromptEdit {
 }
 
 impl ModelPromptEdit {
+    /// Drafts the one file that names this model, even a broken one, so it can
+    /// be repaired, or a new one. Other models' files don't matter.
     pub(crate) fn prepare(home: &Path, provider: &str, model: &str) -> Result<Self> {
-        let directory = home.join(".rho/model-prompts");
+        let directory = model_prompts::directory(home);
         fs::create_dir_all(&directory).with_context(|| {
             format!(
                 "could not create model prompt directory {}",
@@ -40,21 +40,13 @@ impl ModelPromptEdit {
             )
         })?;
         let _lock = lock_catalog(&directory)?;
-        let selected = model_prompts::load(Some(home), &identity(provider, model))?;
-        let (existing, original) = if let Some(prompt) = selected {
-            editable_metadata(&prompt.path)?;
-            let bytes = fs::read(&prompt.path).with_context(|| {
-                format!("could not read model prompt {}", prompt.path.display())
-            })?;
-            let source = std::str::from_utf8(&bytes).context("model prompt is not UTF-8")?;
-            let (_, reread) = model_prompts::parse(&prompt.path, source)?;
-            if reread.sha256 != prompt.sha256 {
-                bail!(
-                    "model prompt changed while preparing edit: {}",
-                    prompt.path.display()
-                );
-            }
-            (Some(prompt.path), bytes)
+        let target = NamedModel {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        };
+        let (existing, original) = if let Some((path, bytes)) = current_file(home, &target)? {
+            editable_metadata(&path)?;
+            (Some(path), bytes)
         } else {
             #[derive(Serialize)]
             struct Seed<'a> {
@@ -82,8 +74,7 @@ impl ModelPromptEdit {
         fs::write(&draft_path, &original).context("could not write model prompt draft")?;
         Ok(Self {
             home: home.to_owned(),
-            provider: provider.to_owned(),
-            model: model.to_owned(),
+            target,
             existing,
             original,
             draft,
@@ -122,37 +113,30 @@ impl ModelPromptEdit {
         }
         let source = std::str::from_utf8(&bytes).context("edited model prompt is not UTF-8")?;
         let (frontmatter, _) = model_prompts::parse(self.path(), source)?;
-        if frontmatter.provider != self.provider || frontmatter.model != self.model {
-            bail!(
-                "edited model prompt must retain provider {} and model {}",
-                self.provider,
-                self.model
-            );
+        let NamedModel { provider, model } = &self.target;
+        if frontmatter.provider != *provider || frontmatter.model != *model {
+            bail!("edited model prompt must retain provider {provider} and model {model}");
         }
-        let directory = self.home.join(".rho/model-prompts");
+        let directory = model_prompts::directory(&self.home);
         let _lock = lock_catalog(&directory)?;
-        let selected =
-            model_prompts::load(Some(&self.home), &identity(&self.provider, &self.model))?;
+        let current = current_file(&self.home, &self.target)?;
         let (destination, permissions) = if let Some(path) = &self.existing {
             let metadata = editable_metadata(path)?;
-            if selected.as_ref().map(|prompt| &prompt.path) != Some(path)
-                || fs::read(path).with_context(|| format!("could not reread {}", path.display()))?
-                    != self.original
+            if current
+                .as_ref()
+                .is_none_or(|(now, bytes)| now != path || *bytes != self.original)
             {
                 bail!("model prompt changed during editing: {}", path.display());
             }
             (path.clone(), Some(metadata.permissions()))
         } else {
-            if let Some(prompt) = selected {
+            if let Some((path, _)) = current {
                 bail!(
                     "model prompt was created during editing: {}",
-                    prompt.path.display()
+                    path.display()
                 );
             }
-            (
-                available_path(&directory, &self.provider, &self.model)?,
-                None,
-            )
+            (available_path(&directory, provider, model)?, None)
         };
         // A separate staging file keeps the user's draft intact if persistence fails.
         let mut staged = NamedTempFile::new_in(self.draft.path())
@@ -180,11 +164,13 @@ impl ModelPromptEdit {
     }
 }
 
-fn identity(provider: &str, model: &str) -> PromptModel {
-    PromptModel::Rho {
-        provider: provider.to_owned(),
-        model: model.to_owned(),
-    }
+/// The one file that names `target` and its bytes, valid or not.
+fn current_file(home: &Path, target: &NamedModel) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    let catalog = ModelPromptCatalog::read(home)?;
+    // A file whose model could be read has bytes.
+    Ok(catalog
+        .only_file_naming(target)?
+        .and_then(|file| Some((file.path.clone(), file.bytes.clone()?))))
 }
 
 fn editable_metadata(path: &Path) -> Result<fs::Metadata> {

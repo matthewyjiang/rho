@@ -198,7 +198,10 @@ pub(in super::super) async fn set_up_new_session(
         return Ok(());
     }
     // A part the starting session chose fails the open naming that choice;
-    // the model the client asked for keeps its refusal's code.
+    // the model the client asked for keeps its refusal's code, except that
+    // one that could not be applied, as when its prompt file is broken,
+    // fails the open as it does under an agent that names no model, which
+    // opens on it directly.
     let refused = |part: &str, by: ChosenBy, error: RpcError| match (by, choosing) {
         (ChosenBy::Starter, Some(choosing)) => RpcError::new(
             ErrorCode::SessionOpenFailed,
@@ -211,10 +214,15 @@ pub(in super::super) async fn set_up_new_session(
             ErrorCode::SessionOpenFailed,
             format!("could not open the session {part}: {}", error.message),
         ),
-        (ChosenBy::Client, _) | (ChosenBy::Starter, None) => RpcError {
-            message: format!("could not open the session {part}: {}", error.message),
-            ..error
-        },
+        (ChosenBy::Client, _) | (ChosenBy::Starter, None) => {
+            let message = format!("could not open the session {part}: {}", error.message);
+            match error.error_code() {
+                Some(ErrorCode::InternalError) => {
+                    RpcError::new(ErrorCode::SessionOpenFailed, message)
+                }
+                _ => RpcError { message, ..error },
+            }
+        }
     };
     let Decoded {
         mode,

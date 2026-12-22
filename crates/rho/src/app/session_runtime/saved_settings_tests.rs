@@ -40,7 +40,7 @@ async fn a_reopened_session_restores_its_saved_settings() {
         SessionStorage::saved(stored),
         &config,
     );
-    reopened.restore_settings(&config).await;
+    reopened.restore_settings(&config).await.unwrap();
 
     assert_eq!(SavedSettings::of(&reopened), SavedSettings::of(&saved));
 }

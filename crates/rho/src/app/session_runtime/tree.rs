@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use super::{model_scoped_config, open::prompt_cache_key, SessionRuntime, SettingChangeError};
 use crate::{
     config::Config,
+    prompt::model_prompts::ModelPromptProblem,
     session::{
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
@@ -206,6 +207,16 @@ impl SessionRuntime {
                 model = writer.model,
                 "could not continue on the model that wrote this point; the next turn hands it off"
             );
+            // The person can repair the file, so it is never passed over
+            // silently.
+            if let SettingChangeError::Apply(error) = &error {
+                if error.is::<ModelPromptProblem>() {
+                    self.notice_with_next_turn(Some(format!(
+                        "could not continue on {}: {error}",
+                        rho_providers::provider::model_reference(&writer.provider, &writer.model)
+                    )));
+                }
+            }
             return;
         }
         if let Err(error) = self.keep_settings() {

@@ -33,6 +33,23 @@ fn composes_prompt_arguments_stdin_and_combined_input() {
     assert_eq!(user_prompt(&combined), "review\n\ndiff contents");
 }
 
+// Covers: a prompt file broken for another model must not stop a run, and is
+// said on stderr alone: its answer and its model's request stay clean.
+// Owner: `rho run` output.
+#[test]
+fn a_prompt_file_broken_for_another_model_is_a_warning_on_stderr() {
+    let root = TempDir::new().unwrap();
+    let folder = root.path().join(".rho/model-prompts");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("broken-prompt.md"), "no frontmatter").unwrap();
+
+    let output = run(&root, "inspect", &["run", "hello"], None);
+
+    assert_success(&output);
+    let named = |text: &str| text.matches("broken-prompt.md").count();
+    assert_eq!((named(stderr(&output)), named(stdout(&output))), (1, 0));
+}
+
 #[test]
 fn applies_runtime_configuration_tools_and_workspace_instructions() {
     let root = TempDir::new().unwrap();

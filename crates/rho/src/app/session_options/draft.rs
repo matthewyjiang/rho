@@ -212,6 +212,11 @@ impl SettingOrigins {
         flags
     }
 
+    /// Where the model comes from.
+    pub(crate) fn model_origin(&self) -> SettingOrigin {
+        self.model.from
+    }
+
     /// Whether `change` moves a setting, which a choice of it records.
     pub(crate) fn moves_a_setting(change: &wire::SessionChange) -> bool {
         Setting::of(change).is_some()

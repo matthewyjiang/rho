@@ -13,7 +13,7 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
 };
 
-use super::{assemble_tools_and_prompt, ToolsAndPromptOptions};
+use super::{assemble_tools_and_prompt, ModelSettles, ToolsAndPromptOptions};
 
 /// Tripwire for an assembly that finishes at once unless it waits on
 /// something it should not.
@@ -74,6 +74,7 @@ async fn assemble_awaiting_catalog(
     let diagnostics = RuntimeDiagnostics::new(config);
     let agent = bound_agent(config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles: ModelSettles::AtOpen,
         config,
         config_path: cwd.join("config.toml"),
         cwd,
@@ -153,6 +154,7 @@ async fn the_advisor_receives_the_executor_system_prompt() {
     let agent = bound_agent(&config);
 
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles: ModelSettles::AtOpen,
         config: &config,
         config_path: cwd.path().join("config.toml"),
         cwd: cwd.path(),
@@ -279,6 +281,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
     let assembled = tokio::time::timeout(
         TEST_BUDGET,
         assemble_tools_and_prompt(ToolsAndPromptOptions {
+            model_settles: ModelSettles::AtOpen,
             config: &config,
             config_path: cwd.path().join("config.toml"),
             cwd: cwd.path(),
@@ -346,6 +349,7 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
     let diagnostics = RuntimeDiagnostics::new(&config);
     let agent = bound_agent(&config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles: ModelSettles::AtOpen,
         config: &config,
         config_path: cwd.path().join("config.toml"),
         cwd: cwd.path(),

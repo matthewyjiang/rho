@@ -6,7 +6,7 @@ use crate::model_identity::PromptModel;
 
 use super::{
     host_prompt::HostPrompt,
-    model_prompts::{self, ModelPrompt, ModelPromptMode},
+    model_prompts::{self, ModelPrompt, ModelPromptMode, SelectedModelPrompt},
     project_instructions::ProjectInstructions,
     PromptSource, PromptSourceKind, SystemPrompt, BASE_SYSTEM_PROMPT,
 };
@@ -147,12 +147,18 @@ impl ModelPromptTemplate {
 
     /// A model switch preserves instruction files cached for the current session.
     /// A host's override reads no model prompt file, which it would drop.
+    /// Fails with a [`model_prompts::ModelPromptProblem`] when the running
+    /// model's own file is broken.
     pub(crate) fn build(&self, running: &PromptModel) -> anyhow::Result<SystemPrompt> {
-        let selected = match self.host.as_ref().and_then(HostPrompt::override_text) {
-            Some(_) => None,
-            None => model_prompts::load(self.home.as_deref(), running)?,
-        };
-        Ok(self.render(running, selected.as_ref()))
+        let SelectedModelPrompt { prompt, ignored } =
+            match self.host.as_ref().and_then(HostPrompt::override_text) {
+                Some(_) => SelectedModelPrompt::default(),
+                None => model_prompts::load(self.home.as_deref(), running)?,
+            };
+        Ok(SystemPrompt {
+            ignored_model_prompts: ignored,
+            ..self.render(running, prompt.as_ref())
+        })
     }
 
     /// Refresh runtime labels using the already-loaded model prompt. Catalog or
@@ -245,6 +251,7 @@ impl ModelPromptTemplate {
             text,
             sources,
             model_prompt: selected.cloned(),
+            ignored_model_prompts: Vec::new(),
         }
     }
 }

@@ -329,7 +329,11 @@ fn remember_appends_instructions_without_model_turn() {
 // interrupt the interactive session. Owner: interactive TUI lifecycle.
 #[test]
 fn model_prompt_switch_and_invalid_file_recovery() {
-    for scenario in ["model_prompt_switch", "model_prompt_before_first_prompt"] {
+    for scenario in [
+        "model_prompt_switch",
+        "model_prompt_before_first_prompt",
+        "model_prompt_broken_for_config_model",
+    ] {
         assert_pass(scenario);
     }
 }

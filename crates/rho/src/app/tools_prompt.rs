@@ -7,7 +7,7 @@ use {
     crate::agent::{PromptPolicy, ToolCapability},
     crate::config::Config,
     crate::diagnostics::RuntimeDiagnostics,
-    crate::prompt::{self, HostPrompt},
+    crate::prompt::{self, model_prompts::ModelPromptProblem, HostPrompt},
     crate::tools::{
         advisor::AdvisorSessionStore,
         sdk_registry::{AppToolSet, DelegationConfig, ToolSetOptions},
@@ -16,7 +16,21 @@ use {
 
 use super::{active_prompt::ActivePrompt, agent_binding::BoundAgent};
 
+/// When the model a session opens on is the one it runs on, which decides
+/// when a broken prompt file of that model's refuses the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModelSettles {
+    /// As it opens: the file refuses the open.
+    AtOpen,
+    /// Its host may first switch it to another, as a reopen does to the
+    /// model the session saved: the file is kept as the problem
+    /// `SessionRuntime::check_model_prompt` then reports, unless the switch
+    /// replaced the prompt. The host must check it before the first turn.
+    AfterOpen,
+}
+
 pub(crate) struct ToolsAndPromptOptions<'a> {
+    pub(crate) model_settles: ModelSettles,
     pub(crate) config: &'a Config,
     pub(crate) config_path: PathBuf,
     pub(crate) cwd: &'a Path,
@@ -434,8 +448,18 @@ pub(crate) async fn assemble_tools_and_prompt(
             }
             template.append_retained(&retained);
             template.set_host_prompt(options.host_prompt.cloned());
-            let built = match template.build(&running) {
-                Ok(built) => built,
+            let built = match (options.model_settles, template.build(&running)) {
+                (_, Ok(built)) => Ok(ActivePrompt::from_prepared(built)),
+                (ModelSettles::AtOpen, Err(error)) => Err(error),
+                (ModelSettles::AfterOpen, Err(error)) => {
+                    error.downcast::<ModelPromptProblem>().map(|problem| {
+                        ActivePrompt::from_prepared(template.render(&running, /*selected*/ None))
+                            .refusing(problem)
+                    })
+                }
+            };
+            let prompt = match built {
+                Ok(prompt) => prompt,
                 Err(error) => {
                     if let Some(pending) = pending_tool_sources {
                         pending.abort();
@@ -447,7 +471,7 @@ pub(crate) async fn assemble_tools_and_prompt(
             // Advisor steering lives on the tool description / enable
             // notice, not here, so mid-session /advisor toggles never
             // require a prompt rewrite.
-            (ActivePrompt::from_prepared(built), Some(template))
+            (prompt, Some(template))
         }
     };
     prompt.install(options.diagnostics, tools.advisor());

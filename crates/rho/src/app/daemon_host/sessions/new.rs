@@ -547,7 +547,9 @@ impl Sessions {
             match (started, &mut opened.engine) {
                 (Err(error), _) => Err(error),
                 (Ok(started), Engine::Rho(runtime)) => {
-                    set_up_new_session(runtime, &opened.config, started, new_model, opens_in).await
+                    set_up_new_session(runtime, &opened.config, started, new_model, opens_in)
+                        .await
+                        .and_then(|()| runtime.check_model_prompt().map_err(open_failed))
                 }
                 (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
                     let model = match starters {

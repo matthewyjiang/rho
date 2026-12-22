@@ -56,9 +56,9 @@ const REPORT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10)
 pub(crate) struct HeadlessView<'a> {
     reporter: Option<&'a mut RunReporter>,
     wire: Option<WireView<'a>>,
-    /// Whether a long wait to retry the provider also goes to stderr, for
-    /// a run whose output shows nothing until it answers.
-    waits_on_stderr: bool,
+    /// Whether the session's notices and long waits to retry the provider
+    /// also go to stderr, for a run whose output shows only its answer.
+    notices_on_stderr: bool,
     /// The parent that answers a delegated child's questions.
     parent: Option<ParentQuestions>,
 }
@@ -69,7 +69,7 @@ impl<'a> HeadlessView<'a> {
         Self {
             reporter: None,
             wire: None,
-            waits_on_stderr: false,
+            notices_on_stderr: false,
             parent: None,
         }
     }
@@ -80,9 +80,10 @@ impl<'a> HeadlessView<'a> {
         self
     }
 
-    /// Also says on stderr when the run waits long to retry its provider.
-    pub(crate) fn telling_waits_on_stderr(mut self) -> Self {
-        self.waits_on_stderr = true;
+    /// Also writes the session's notices to stderr, and when the run waits
+    /// long to retry its provider.
+    pub(crate) fn telling_notices_on_stderr(mut self) -> Self {
+        self.notices_on_stderr = true;
         self
     }
 
@@ -208,7 +209,7 @@ impl<'a> HeadlessView<'a> {
         }
         match event {
             SessionEvent::Run(event) => {
-                if self.waits_on_stderr {
+                if self.notices_on_stderr {
                     if let Some(text) = retry_wait::long_wait_notice(&event) {
                         eprintln!("rho: {text}");
                     }
@@ -252,6 +253,9 @@ impl<'a> HeadlessView<'a> {
                 }
             }
             SessionEvent::Notice { text } => {
+                if self.notices_on_stderr {
+                    eprintln!("rho: {text}");
+                }
                 if let Some(reporter) = self.reporter.as_deref_mut() {
                     reporter.notice(text);
                 }

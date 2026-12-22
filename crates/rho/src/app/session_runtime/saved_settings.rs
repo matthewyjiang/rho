@@ -21,7 +21,10 @@ use serde::{Deserialize, Serialize};
 use super::{
     switch::NextProvider, CurrentModel, SessionRuntime, SettingChangeError, StartedSessions,
 };
-use crate::{config::Config, permission::PermissionMode, session::Session as StoredSession};
+use crate::{
+    config::Config, permission::PermissionMode, prompt::model_prompts::ModelPromptProblem,
+    session::Session as StoredSession,
+};
 
 /// The snapshot metadata key of a session's [`SavedSettings`].
 const SETTINGS_METADATA: &str = "rho.session.settings";
@@ -161,14 +164,18 @@ impl SessionRuntime {
     /// save then records what it runs with. Also takes back what the
     /// sessions it starts open with, which its file keeps apart (see
     /// `started_sessions.rs`), whether or not it keeps its settings.
-    pub(crate) async fn restore_settings(&mut self, process_config: &Config) {
+    ///
+    /// Fails, leaving the session on the config's model, only when the saved
+    /// model's prompt file is broken: running another model instead would
+    /// ignore that file silently.
+    pub(super) async fn restore_settings(&mut self, process_config: &Config) -> anyhow::Result<()> {
         let Some(stored) = self.storage.file() else {
-            return;
+            return Ok(());
         };
         let saved = saved_settings(stored);
         let started = StartedSessions::saved_in(stored);
         self.restore_started_session_defaults(started);
-        self.apply_saved_settings(saved, process_config).await;
+        self.apply_saved_settings(saved, process_config).await
     }
 
     /// [`Self::restore_settings`] from the file of `source`, the session a
@@ -177,26 +184,26 @@ impl SessionRuntime {
         &mut self,
         source: &StoredSession,
         process_config: &Config,
-    ) {
+    ) -> anyhow::Result<()> {
         self.restore_started_session_defaults(StartedSessions::saved_in(source));
         self.apply_saved_settings(saved_settings(source), process_config)
-            .await;
+            .await
     }
 
     async fn apply_saved_settings(
         &mut self,
         saved: anyhow::Result<Option<SavedSettings>>,
         process_config: &Config,
-    ) {
+    ) -> anyhow::Result<()> {
         let saved = match saved {
             Ok(Some(saved)) => saved,
-            Ok(None) => return,
+            Ok(None) => return Ok(()),
             Err(error) => {
                 tracing::warn!(
                     error = format!("{error:#}"),
                     "could not read the session's saved settings; keeping the config's"
                 );
-                return;
+                return Ok(());
             }
         };
         let SavedSettings {
@@ -216,7 +223,12 @@ impl SessionRuntime {
         // The model first: a switch keeps the level it can, which the saved
         // level then replaces.
         let model = self.switch_model(&selection, process_config).await;
-        warn_unrestored("model", model);
+        match model {
+            Err(SettingChangeError::Apply(error)) if error.is::<ModelPromptProblem>() => {
+                return Err(error);
+            }
+            model => warn_unrestored("model", model),
+        }
         let reasoning = self.set_reasoning_level(reasoning, process_config);
         warn_unrestored("reasoning level", reasoning);
         // The preference itself, which a model switch keeps even on a model
@@ -236,6 +248,7 @@ impl SessionRuntime {
             ))),
         };
         warn_unrestored("permission mode", mode);
+        Ok(())
     }
 }
 

@@ -6,7 +6,10 @@ use rho_sdk::{SessionSnapshot, SystemPrompt};
 
 use crate::{
     diagnostics::RuntimeDiagnostics,
-    prompt::{model_prompts::ModelPrompt, PromptSource},
+    prompt::{
+        model_prompts::{ModelPrompt, ModelPromptProblem},
+        PromptSource,
+    },
     tools::advisor::AdvisorSessionStore,
 };
 
@@ -22,6 +25,12 @@ pub(super) struct ActivePrompt {
     /// fingerprint is deliberately not reconstructed as a fictitious file.
     pub loaded: Option<ModelPrompt>,
     sources: Vec<PromptSource>,
+    /// Why the running model's own prompt file can't be used, for a session
+    /// whose model settles only after it opens
+    /// (`tools_prompt::ModelSettles::AfterOpen`).
+    pub refused: Option<ModelPromptProblem>,
+    /// Problems with other models' prompt files, for the session to report.
+    pub ignored: Vec<ModelPromptProblem>,
 }
 
 impl ActivePrompt {
@@ -35,15 +44,27 @@ impl ActivePrompt {
             provenance: loaded.as_ref().map(ModelPromptProvenance::from),
             loaded,
             sources,
+            refused: None,
+            ignored: Vec::new(),
         }
     }
 
     pub fn from_prepared(prompt: crate::prompt::SystemPrompt) -> Self {
-        Self::new(
-            SystemPrompt::Custom(prompt.text),
-            prompt.model_prompt,
-            prompt.sources,
-        )
+        Self {
+            ignored: prompt.ignored_model_prompts,
+            ..Self::new(
+                SystemPrompt::Custom(prompt.text),
+                prompt.model_prompt,
+                prompt.sources,
+            )
+        }
+    }
+
+    /// The prompt of a session that must not stay on its model, whose own
+    /// prompt file has `problem`.
+    pub fn refusing(mut self, problem: ModelPromptProblem) -> Self {
+        self.refused = Some(problem);
+        self
     }
 
     /// Keep host-added instructions and their source accounting together.

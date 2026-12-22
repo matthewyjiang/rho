@@ -648,6 +648,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_env(OPENAI_AND_XAI_KEY_ENV),
     model_prompts::MODEL_PROMPTS_SCENARIO,
     model_prompts::BEFORE_FIRST_PROMPT_SCENARIO,
+    model_prompts::BROKEN_CONFIG_MODEL_SCENARIO,
     model_cycle_reasoning::IDLE,
     model_cycle_reasoning::QUEUED,
     config_2x_upgrade::SCENARIO,
