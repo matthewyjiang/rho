@@ -231,9 +231,9 @@ To change the idle period, run the daemon yourself with `rho daemon run --unload
 
 ### Guest links
 
-A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI or automatic download.
+A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI, and Rho never downloads the pack. Rho UI, from 0.27.0, does when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or was installed by hand. It notes the pack's release in `guest/rho-ui-guest-v1.release`, which Rho doesn't read.
 
-**Install or upgrade on the session host**, not the laptop controlling it. Choose a Rho UI release that includes `rho-ui-guest-v1.zip`. Download only that asset and `SHA256SUMS` from the **same tag**. Run as the daemon user in a private Rho home, set `RHO_HOME` if needed and replace `TAG` below. The checksum detects corruption, not a compromised release. Do not extract the archive. A running link keeps its original bytes until it ends.
+**To install or upgrade it by hand**, work on the session host, not the laptop controlling it. Choose a Rho UI release that includes `rho-ui-guest-v1.zip`. Download only that asset and `SHA256SUMS` from the **same tag**. Run as the daemon user in a private Rho home, set `RHO_HOME` if needed and replace `TAG` below. The checksum detects corruption, not a compromised release. Do not extract the archive. A running link keeps its original bytes until it ends.
 
 On Linux or macOS with GitHub CLI:
 
@@ -248,6 +248,7 @@ On Linux or macOS with GitHub CLI:
   asset=rho-ui-guest-v1.zip
   gh release download TAG -R matthewyjiang/rho-ui -D "$tmp" -p "$asset" -p SHA256SUMS
   (cd "$tmp" && awk -v name="$asset" '$2==name {print; n++} END {exit n!=1}' SHA256SUMS > check && shasum -a 256 -c check)
+  rm -f "$dir/rho-ui-guest-v1.release"
   mv -f "$tmp/$asset" "$dir/$asset"
 )
 ```
@@ -265,6 +266,8 @@ try {
   $source = Join-Path $tmp.FullName $asset
   $lines = @(Get-Content (Join-Path $tmp.FullName SHA256SUMS) | Where-Object { $_ -match '^[a-f0-9]{64}\s+rho-ui-guest-v1\.zip$' })
   if ($lines.Count -ne 1 -or (Get-FileHash $source -Algorithm SHA256).Hash -ne $lines[0].Substring(0,64)) { throw 'Checksum mismatch' }
+  $record = Join-Path $dir rho-ui-guest-v1.release
+  if (Test-Path -LiteralPath $record) { Remove-Item -Force -LiteralPath $record }
   [IO.File]::Move($source, (Join-Path $dir $asset), $true)
 } finally { Remove-Item -LiteralPath $tmp.FullName -Recurse -Force }
 ```
