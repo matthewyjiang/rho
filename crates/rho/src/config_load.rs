@@ -8,20 +8,16 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use toml_edit::{Array, Item, Table, Value};
+use toml_edit::{Array, Item, Value};
 
 use {
-    crate::{
-        model_aliases::ModelAliases,
-        toml_text,
-        tools::mcp::config::{McpConfig, McpServerConfig},
-    },
+    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
 
 use super::{
-    document::{encode_table, ConfigDocument},
+    document::{encode_table, rendered, ConfigDocument},
     inferred_provider_auth,
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
@@ -365,37 +361,17 @@ fn place_invalid_servers(doc: &ConfigDocument, mcp: &mut McpConfig) {
             server.identity = format!("(misnamed {misnamed})");
             continue;
         }
-        let table = doc
-            .get("mcp.servers")
-            .and_then(|servers| servers.get(&server.identity)?.clone().into_table().ok());
-        server.error = match table.as_ref().and_then(wrong_server_setting) {
+        let setting = doc
+            .get_at(&path)
+            .and_then(super::mcp_servers::wrong_setting);
+        server.error = match &setting {
             Some(setting) => doc.placed(
-                &["mcp", "servers", &server.identity, setting],
+                &["mcp", "servers", &server.identity, setting.as_str()],
                 format!("`{setting}`: {}", server.error),
             ),
             None => doc.placed_name(&path, &server.error),
         };
     }
-}
-
-/// The setting of an MCP server that keeps `table` from loading: without it,
-/// the table fails for another reason or not at all. The parser cannot say,
-/// since it reads the whole table to learn its `transport` first. `None` when
-/// a setting is missing or unknown, which the reason names itself.
-fn wrong_server_setting(table: &Table) -> Option<&str> {
-    let problem = |table: Table| toml_text::from_table::<McpServerConfig>(table, None).err();
-    let whole = problem(table.clone())?;
-    if ["missing field ", "unknown field "]
-        .iter()
-        .any(|named| whole.to_string().starts_with(named))
-    {
-        return None;
-    }
-    table.iter().map(|(name, _)| name).find(|name| {
-        let mut without = table.clone();
-        without.remove(name);
-        problem(without).as_ref() != Some(&whole)
-    })
 }
 
 fn favorite_models(item: &Item) -> Result<Vec<String>, String> {
@@ -423,17 +399,6 @@ pub(super) fn save_diff(
         }
     }
     Ok(())
-}
-
-/// `item` as a file holding it would read. An item's own `Display` leaves
-/// out the sub-tables of an implicit table, which is most of what
-/// `internal_agents` holds, so two different tables could print alike.
-fn rendered(item: Option<&Item>) -> Option<String> {
-    item.map(|item| {
-        let mut doc = toml_edit::DocumentMut::new();
-        doc.insert("table", item.clone());
-        doc.to_string()
-    })
 }
 
 /// On-disk form of one `[internal_agents.<id>]` entry.

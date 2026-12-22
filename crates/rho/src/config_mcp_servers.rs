@@ -17,6 +17,7 @@ use rho_protocol::{
 };
 use serde_json::{Map, Value as Json};
 use sha2::Sha256;
+use toml_edit::{Item, Table};
 
 use super::{
     document::decode_table,
@@ -208,7 +209,7 @@ fn apply(
                 }
             }
             let item = entries::to_item(&value)?;
-            decode_table::<McpServerConfig>(&item)?;
+            decode_server(&item)?;
             edited.set_item_at(&path, Some(item));
         }
         McpServerChange::Remove { .. } => {
@@ -245,7 +246,39 @@ fn load_error(identity: &str, value: &Json) -> Option<String> {
 /// The server a `[mcp.servers]` table holding `value` configures, read as
 /// the daemon loads `config.toml`.
 pub(crate) fn mcp_server_from_json(value: &Json) -> Result<McpServerConfig, String> {
-    entries::to_item(value).and_then(|item| decode_table::<McpServerConfig>(&item))
+    entries::to_item(value).and_then(|item| decode_server(&item))
+}
+
+fn decode_server(item: &Item) -> Result<McpServerConfig, String> {
+    decode_table(item).map_err(|reason| match wrong_setting(item) {
+        Some(setting) => format!("`{setting}`: {reason}"),
+        None => reason,
+    })
+}
+
+/// The setting that keeps the server `item` from loading: without it, the
+/// server fails for another reason or not at all. The parser cannot say,
+/// since it reads the whole table to learn its `transport` first. `None` when
+/// a setting is missing or unknown, which the reason names itself.
+pub(super) fn wrong_setting(item: &Item) -> Option<String> {
+    let table = item.clone().into_table().ok()?;
+    let problem = |table: Table| decode_table::<McpServerConfig>(&Item::Table(table)).err();
+    let whole = problem(table.clone())?;
+    if ["missing field ", "unknown field "]
+        .iter()
+        .any(|named| whole.starts_with(named))
+    {
+        return None;
+    }
+    table
+        .iter()
+        .map(|(name, _)| name)
+        .find(|name| {
+            let mut without = table.clone();
+            without.remove(name);
+            problem(without).as_ref() != Some(&whole)
+        })
+        .map(str::to_owned)
 }
 
 /// The map of a server that holds secrets of `kind`.

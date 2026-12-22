@@ -41,20 +41,20 @@ impl ConfigDocument {
         })
     }
 
-    /// The text this document was parsed from, while it still holds what
-    /// that text does: an edited document's problems have no place in the
-    /// file a person sees.
-    fn unedited_source(&self) -> Option<&str> {
+    /// The text this document was parsed from, while the entry at `path` is
+    /// still as that text has it: a problem with an entry changed since has
+    /// no place in the file a person sees.
+    fn source_at(&self, path: &[&str]) -> Option<&str> {
         let source = self.source.as_deref()?;
-        let parsed = toml_text::document(source).ok()?;
-        (parsed.to_string() == self.text()).then_some(source)
+        let parsed = Self::from(toml_text::document(source).ok()?);
+        (rendered(parsed.get_at(path)) == rendered(self.get_at(path))).then_some(source)
     }
 
     /// `reason`, a problem with what the file sets at `path`, with where
     /// that is. `reason` must not quote the file.
     pub(crate) fn placed(&self, path: &[&str], reason: impl fmt::Display) -> String {
         toml_text::placed(
-            self.unedited_source()
+            self.source_at(path)
                 .and_then(|source| toml_text::position(source, path)),
             reason,
         )
@@ -63,7 +63,7 @@ impl ConfigDocument {
     /// [`Self::placed`], for a problem with the name at the end of `path`.
     pub(crate) fn placed_name(&self, path: &[&str], reason: impl fmt::Display) -> String {
         toml_text::placed(
-            self.unedited_source()
+            self.source_at(path)
                 .and_then(|source| toml_text::name_position(source, path)),
             reason,
         )
@@ -73,10 +73,11 @@ impl ConfigDocument {
     /// document, as [`decode_table`] does. The error also says where in the
     /// file the problem is.
     pub(crate) fn decode<T: DeserializeOwned>(&self, key: &str, item: &Item) -> Result<T, String> {
-        let placed = self.unedited_source().and_then(|source| {
+        let path = key.split('.').collect::<Vec<_>>();
+        let placed = self.source_at(&path).and_then(|source| {
             let document = toml_text::spanned(source)?;
             let mut item = document.as_item();
-            for segment in key.split('.') {
+            for segment in path {
                 item = item.as_table_like()?.get(segment)?;
             }
             Some((item.clone().into_table().ok()?, source))
@@ -247,6 +248,17 @@ pub(crate) fn shown(value: &Value) -> String {
     let mut value = value.clone();
     value.decor_mut().clear();
     value.to_string()
+}
+
+/// `item` as a file holding it would read. An item's own `Display` leaves
+/// out the sub-tables of an implicit table, which is most of what
+/// `internal_agents` holds, so two different tables could print alike.
+pub(super) fn rendered(item: Option<&Item>) -> Option<String> {
+    item.map(|item| {
+        let mut doc = DocumentMut::new();
+        doc.insert("table", item.clone());
+        doc.to_string()
+    })
 }
 
 fn split_key(key: &str) -> (Vec<&str>, &str) {
