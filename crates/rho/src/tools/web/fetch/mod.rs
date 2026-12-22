@@ -114,7 +114,7 @@ pub(super) async fn fetch_url_bytes(
     }
     let response = response
         .error_for_status()
-        .map_err(|err| ToolError::Message(format!("request failed: {}", with_causes(&err))))?;
+        .map_err(|err| ToolError::Message(format!("request failed: {err}")))?;
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

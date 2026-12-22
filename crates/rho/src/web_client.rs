@@ -12,9 +12,9 @@ use rustls_platform_verifier::BuilderVerifierExt;
 ///
 /// Building it loads the system trust store, which costs a few milliseconds,
 /// and a content fetch needs its own client to pin the connection. Sharing the
-/// config keeps that client build in the microseconds. `None` means TLS is
-/// unavailable, and reqwest then reports the same failure it would have
-/// reported for a config it built itself.
+/// config keeps that client build in the microseconds. `None` leaves the TLS
+/// configuration of [`crate::reqwest_client_builder`], which refuses HTTPS on
+/// a machine without CA certificates.
 static TLS_CONFIG: LazyLock<Option<rustls::ClientConfig>> = LazyLock::new(rustls_client_config);
 
 fn rustls_client_config() -> Option<rustls::ClientConfig> {

@@ -12,8 +12,7 @@ use rustls::{
 };
 use rustls_platform_verifier::Verifier;
 
-/// A client with the default configuration. Building it never fails; see
-/// [`reqwest_client_builder`].
+/// A client with the default configuration, from [`reqwest_client_builder`].
 #[cfg(test)]
 pub(crate) fn reqwest_client() -> reqwest::Client {
     reqwest_client_builder()
@@ -40,16 +39,19 @@ pub(crate) fn reqwest_client_builder() -> reqwest::ClientBuilder {
     builder.tls_backend_preconfigured(refuses_https)
 }
 
-/// Whether the platform verifier reqwest uses finds CA certificates. Loading
-/// them takes milliseconds, so one look serves the process.
+/// Whether the platform verifier reqwest uses finds CA certificates. Finding
+/// them is remembered, as loading them takes milliseconds. Missing ones are
+/// looked for again, so installing them reaches the next session's clients.
 fn has_ca_certificates(provider: &Arc<CryptoProvider>) -> bool {
-    static FOUND: OnceLock<bool> = OnceLock::new();
-    *FOUND.get_or_init(|| Verifier::new(Arc::clone(provider)).is_ok())
+    static FOUND: OnceLock<()> = OnceLock::new();
+    if FOUND.get().is_none() && Verifier::new(Arc::clone(provider)).is_ok() {
+        let _ = FOUND.set(());
+    }
+    FOUND.get().is_some()
 }
 
 const NO_CA_CERTIFICATES: &str = "this machine has no CA certificates, so HTTPS can't be used; \
-     install its `ca-certificates` package, or set SSL_CERT_FILE to a certificate bundle, \
-     and restart rho";
+     install its `ca-certificates` package and open a new session";
 
 /// Trusts no server: every certificate fails with [`NO_CA_CERTIFICATES`].
 #[derive(Debug)]

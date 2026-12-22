@@ -88,7 +88,10 @@ pub enum UsageLimitsError {
     InvalidReport,
     #[error("could not load credentials: {0}")]
     Credentials(#[from] rho_providers::credentials::CredentialError),
-    #[error("{provider} usage request failed: {source}")]
+    #[error(
+        "{provider} usage request failed: {}",
+        crate::error_causes::with_causes(source)
+    )]
     Request {
         provider: &'static str,
         #[source]

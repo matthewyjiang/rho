@@ -181,9 +181,7 @@ async fn github_api_json(
             ToolError::Message(format!("GitHub API request failed: {}", with_causes(&err)))
         })?
         .error_for_status()
-        .map_err(|err| {
-            ToolError::Message(format!("GitHub API request failed: {}", with_causes(&err)))
-        })?
+        .map_err(|err| ToolError::Message(format!("GitHub API request failed: {err}")))?
         .json()
         .await
         .map_err(|err| ToolError::Message(format!("GitHub API response was not JSON: {err}")))
