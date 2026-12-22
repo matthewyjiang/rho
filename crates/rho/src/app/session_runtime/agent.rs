@@ -20,7 +20,7 @@ use crate::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent, ModelOverride},
         agent_reopen::{reopened, Instructions},
         session_assembly::BuiltSession,
-        tools_prompt::ToolSourceLoad,
+        tools_prompt::{ModelSettles, ToolSourceLoad},
     },
     config::Config,
     session::Session as StoredSession,
@@ -186,6 +186,7 @@ impl SessionRuntime {
                     // A rebind runs within a prompt, which must find its
                     // tools there.
                     ToolSourceLoad::Inline,
+                    ModelSettles::AtOpen,
                     |_| Ok(session_options_for_id(id)),
                 ))
                 .await
@@ -247,8 +248,7 @@ impl SessionRuntime {
                 })
             })
             .transpose()?;
-        let (built, permission) = build(bound.clone(), config.clone(), id).await?;
-        let mut built = built.with_usable_model_prompt().await?;
+        let (mut built, permission) = build(bound.clone(), config.clone(), id).await?;
         if prompt.reasoning.is_some()
             && !rho_providers::providers::openai::supports_persistent_reasoning(
                 &built.provider.identity(),

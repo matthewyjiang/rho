@@ -21,12 +21,12 @@ use super::{
     agent::loaded_agent,
     build::{bind_mcp_sources, build_session, session_config},
     credentials::SessionCredentials,
-    OpenedSession, SessionBuild, SessionRuntime, SessionStorage, SessionTools,
+    saved_model, OpenedSession, SessionBuild, SessionRuntime, SessionStorage, SessionTools,
 };
 use crate::{
     added_dirs::AddedDirs,
     agent::AgentCatalog,
-    app::agent_binding::BoundAgent,
+    app::{agent_binding::BoundAgent, tools_prompt::ModelSettles},
     config::Config,
     credential_store::AppCredentialStore,
     permission::PermissionMode,
@@ -51,6 +51,23 @@ pub(crate) struct SessionOpening<'a> {
     pub(crate) cwd: &'a Path,
     /// Launch `--add-dir` values plus the host's own roots.
     pub(crate) added_dirs: AddedDirs,
+    /// Whether the host may switch a new session's model before its first
+    /// turn. A reopen or a fork decides it from the model it restores.
+    pub(crate) model_settles: ModelSettles,
+}
+
+/// When the model of a session that restores `source`'s settings settles,
+/// opened under `config`: at once when that is the model it restores.
+fn restored_model_settles(source: &StoredSession, config: &Config) -> ModelSettles {
+    let opens_on = config.conversation_model.as_ref();
+    match (saved_model(source), opens_on) {
+        (Some(saved), Some(opens_on))
+            if (&saved.provider, &saved.model) != (&opens_on.provider, &opens_on.model) =>
+        {
+            ModelSettles::AfterOpen
+        }
+        _ => ModelSettles::AtOpen,
+    }
 }
 
 /// What a workflow node's attempt finds under the session id it recorded.
@@ -187,11 +204,10 @@ impl SessionRuntime {
             started_by: started_by.map(|session| session.to_string()),
             ..opening.build.run.role.provenance()
         };
-        let runtime = Self::open_fresh(opening, id.clone(), persistence, provenance, |_| {
+        Self::open_fresh(opening, id.clone(), persistence, provenance, |_| {
             Ok(session_options_for_id(id))
         })
-        .await?;
-        runtime.settled_on_its_model(Ok(())).await
+        .await
     }
 
     /// Opens new session `id` as a fork of `parent`, as the build's launch
@@ -212,6 +228,10 @@ impl SessionRuntime {
     ) -> anyhow::Result<Self> {
         require_rho_turns(parent)?;
         let process_config = opening.process_config;
+        let opening = SessionOpening {
+            model_settles: restored_model_settles(parent, process_config),
+            ..opening
+        };
         let provenance = SessionProvenance {
             origin: SessionOrigin::Fork,
             parent: Some(SessionTarget::new(parent.id(), parent.cwd())),
@@ -254,6 +274,7 @@ impl SessionRuntime {
             host_mcp,
             cwd,
             added_dirs,
+            model_settles,
         } = opening;
         let config = session_config(process_config, &host_mcp);
         let agent = build.launch.agent.clone();
@@ -265,6 +286,7 @@ impl SessionRuntime {
             cwd,
             &added_dirs,
             build.host.tool_sources,
+            model_settles,
             session_options,
         )
         .await?;
@@ -311,6 +333,7 @@ impl SessionRuntime {
             host_mcp,
             cwd,
             added_dirs,
+            model_settles: _,
         } = opening;
         let (agent, config) = loaded_agent(
             &build.launch.agent,
@@ -332,6 +355,7 @@ impl SessionRuntime {
             cwd,
             &added_dirs,
             build.host.tool_sources,
+            restored_model_settles(&stored, &config),
             |provider| {
                 let snapshot = stored
                     .snapshot_for_resume(provider.identity(), prompt_cache_key(stored.id()))?;
@@ -374,22 +398,26 @@ impl SessionRuntime {
         Ok(runtime)
     }
 
+    /// Why the session can't run on its model: that model's prompt file is
+    /// broken. Only a session opened with [`ModelSettles::AfterOpen`] can
+    /// have such a problem, until its host switches it to another model.
+    pub(crate) fn check_model_prompt(&self) -> anyhow::Result<()> {
+        match &self.built.prompt.refused {
+            Some(problem) => Err(problem.clone().into()),
+            None => Ok(()),
+        }
+    }
+
     /// The opened session, once it has `restored` the settings its file
     /// keeps, or, shut down, why it can't run: the prompt file of the model
-    /// it runs on, or was to be restored to, is broken. A reopened session
-    /// starts on the config's model, so that model's file is no reason yet
-    /// while it opens.
-    async fn settled_on_its_model(mut self, restored: anyhow::Result<()>) -> anyhow::Result<Self> {
-        let refused = match restored {
-            Ok(()) => self.built.prompt.refused.take().map(anyhow::Error::new),
-            Err(error) => Some(error),
-        };
-        match refused {
-            Some(error) => {
+    /// it runs on, or was to be restored to, is broken.
+    async fn settled_on_its_model(self, restored: anyhow::Result<()>) -> anyhow::Result<Self> {
+        match restored.and_then(|()| self.check_model_prompt()) {
+            Ok(()) => Ok(self),
+            Err(error) => {
                 self.shutdown().await;
                 Err(error)
             }
-            None => Ok(self),
         }
     }
 

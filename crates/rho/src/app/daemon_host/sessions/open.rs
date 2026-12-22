@@ -80,7 +80,7 @@ use crate::{
         },
         starter_report::StarterReport,
         subagent_pool::SubagentPool,
-        tools_prompt::ToolSourceLoad,
+        tools_prompt::{ModelSettles, ToolSourceLoad},
     },
     browser::Browsers,
     browser::SessionBrowser,
@@ -764,7 +764,17 @@ async fn open_runtime(
             hook_labels: Default::default(),
         },
     };
+    let model_settles = match &opening {
+        // `new.rs` switches it to the model its client asked for, which
+        // replaces one its agent names.
+        Opening::New {
+            model: Some(OpensOn::Asked(_)),
+            ..
+        } => ModelSettles::AfterOpen,
+        Opening::New { .. } | Opening::Fork(_) | Opening::Saved(_) => ModelSettles::AtOpen,
+    };
     let session = SessionOpening {
+        model_settles,
         build,
         process_config: &config,
         host_mcp,

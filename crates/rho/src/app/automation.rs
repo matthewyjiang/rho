@@ -28,6 +28,7 @@ use super::{
         SessionOpening, SessionRole, SessionRuntime, Turn, TurnOutcome, UnattendedApprovals,
     },
     shutdown_signal::{ShutdownSignal, ShutdownSignals},
+    tools_prompt::ModelSettles,
 };
 use crate::{
     cli::{Command, OutputFormat},
@@ -307,6 +308,7 @@ async fn run_session(
         },
     };
     let opening = SessionOpening {
+        model_settles: ModelSettles::AtOpen,
         build,
         process_config: startup.config,
         host_mcp: Default::default(),

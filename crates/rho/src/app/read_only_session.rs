@@ -18,7 +18,7 @@ use super::{
         assemble_session, ApprovalInputs, BuiltSession, HookStart, ModelOwner, SessionApproval,
         SessionAssemblyOptions, SignIn,
     },
-    tools_prompt::{ToolSourceAttach, ToolSourceLoad},
+    tools_prompt::{ModelSettles, ToolSourceAttach, ToolSourceLoad},
 };
 use crate::{
     added_dirs::AddedDirs,
@@ -76,6 +76,7 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
     config.permission_mode = PermissionMode::Plan;
     let diagnostics = RuntimeDiagnostics::new(&config);
     let assembled = assemble_session(SessionAssemblyOptions {
+        model_settles: ModelSettles::AtOpen,
         config: &config,
         config_path,
         cwd,
@@ -121,5 +122,5 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
         session_options: move |_| Ok(SessionOptions::new().id(SessionId::new())),
     })
     .await?;
-    assembled.built.with_usable_model_prompt().await
+    Ok(assembled.built)
 }

@@ -56,7 +56,7 @@ Every `.md` file needs valid frontmatter and a nonempty body, and only one file 
 
 A file that names no model only warns, whatever the session's model. That covers a file without frontmatter, with YAML that can't be read, with only one of the two fields, or that isn't UTF-8 or can't be read at all. If the directory itself can't be read, every session is refused, since any model's file may be in it.
 
-The same rule applies to a new session, a resumed one, and a switch to another model. A session shows each warning once, as a notice with its next turn. `rho run` prints it on stderr. The model never sees it, and a subagent doesn't repeat it. `rho doctor` and `/doctor` list every broken file.
+The same rule applies to a new session, a resumed one, and a switch to another model. Reading a saved session without opening it needs no prompt file. A session shows each warning once each time it opens, as a notice with its next turn. `rho run` prints it on stderr. The model never sees it, and a subagent doesn't repeat it. `rho doctor` and `/doctor` list every broken file.
 
 To repair a file that names a model, run `rho model-prompt edit` for that model: it opens the broken file, whatever else the directory holds. With two files for one model, remove one or change its model by hand first.
 

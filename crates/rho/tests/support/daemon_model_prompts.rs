@@ -5,8 +5,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::SessionAttach, Client, ClientError, ModelRef, RpcError, SessionAttachParams,
-    SessionChange, SessionEvent, SessionId, SessionSetup,
+    methods::{SessionAttach, SessionObserve},
+    Client, ClientError, ModelRef, RpcError, SessionAttachParams, SessionChange, SessionEvent,
+    SessionId, SessionObserveParams, SessionSetup,
 };
 
 use super::{
@@ -114,7 +115,8 @@ async fn a_session_opens_beside_broken_prompt_files_and_says_so_once() {
 // Covers: a broken file stops a switch to its model, a new session on it,
 // and the reopening of a session that runs on it, which must not come back
 // on the config's model instead; a session on another model reopens even
-// while the config's own model has a broken file.
+// while the config's own model has a broken file, and is read even without
+// the credentials to run.
 // Owner: daemon session opening.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_prompt_file_stops_only_the_sessions_of_its_model() {
@@ -144,6 +146,14 @@ async fn a_broken_prompt_file_stops_only_the_sessions_of_its_model() {
         .await
         .unwrap_err();
     assert!(refused.message.contains("config-model.md"), "{refused:?}");
+    // Read without the key its model needs, which a run would.
+    let read = client
+        .request::<SessionObserve>(&SessionObserveParams {
+            session: session.clone(),
+            after: None,
+        })
+        .await;
+    assert!(read.is_ok(), "{read:?}");
     let reader = sandbox.connect().await;
     assert_eq!(
         attach(&sandbox, &reader, &session).await,

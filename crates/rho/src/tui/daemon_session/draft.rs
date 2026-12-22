@@ -128,24 +128,30 @@ impl DaemonSession {
         let mut setup = self.launch.setup.clone();
         // The launch's, and those `/add-dir` added since.
         setup.additional_directories = draft.options.added_dirs().to_vec();
-        // While `config.toml` names no model the daemon opens a session
-        // only on one its setup names, so a model someone chose or carried
-        // goes there rather than in a switch after the open.
+        // The daemon opens the session on the model its setup names, else
+        // on the config's, which a chosen one is switched from once open.
+        // The setup names it while `config.toml` names none, and when it is
+        // carried, so a broken prompt file for it fails the open rather
+        // than leave the session on the config's model.
         let applies_setup_models = self
             .daemon
             .link()
             .await
             .context(LOST)?
             .applies_setup_models();
-        if applies_setup_models
-            && self
+        let picked = applies_setup_models
+            .then(|| draft.options.picked_model())
+            .flatten();
+        let carried = draft.options.origins().model_origin() == SettingOrigin::Carried;
+        if carried
+            || self
                 .launch
                 .config_now()
                 .is_none_or(|(settled, _)| settled.conversation_model.is_none())
         {
-            setup.model = draft.options.picked_model();
+            setup.model = picked.clone();
         }
-        let params = SessionNewParams {
+        let mut params = SessionNewParams {
             cwd: self.launch.cwd.clone(),
             environment: ClientEnvironment::of_this_process(),
             agent: self.launch.agent.clone(),
@@ -154,7 +160,26 @@ impl DaemonSession {
             grant: None,
             worktree: false,
         };
-        let created = match self.daemon.request::<SessionNew>(&params).await {
+        let mut created = self.daemon.request::<SessionNew>(&params).await;
+        let refused = match &created {
+            Err(DaemonError::Request(refused)) => refused.error_code(),
+            _ => None,
+        };
+        let instead = match refused {
+            // A carried model the daemon does not take: the config's.
+            Some(ErrorCode::InvalidParams) if carried && params.setup.model.is_some() => Some(None),
+            // The config's model can't open a session, as when its prompt
+            // file is broken, which need not stop one on the chosen model.
+            Some(ErrorCode::SessionOpenFailed) if params.setup.model.is_none() => {
+                picked.is_some().then_some(picked)
+            }
+            _ => None,
+        };
+        if let Some(model) = instead {
+            params.setup.model = model;
+            created = self.daemon.request::<SessionNew>(&params).await;
+        }
+        let created = match created {
             Ok(created) => created,
             Err(DaemonError::Request(refused))
                 if refused.error_code() == Some(ErrorCode::ModelRequired) =>

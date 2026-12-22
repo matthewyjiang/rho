@@ -29,7 +29,9 @@ use super::{
         build_runtime_with_max_steps, configured_context_window, RuntimeBuildOptions,
     },
     sdk_config::SdkBootstrapOptions,
-    tools_prompt::{assemble_tools_and_prompt, ToolsAndPrompt, ToolsAndPromptOptions},
+    tools_prompt::{
+        assemble_tools_and_prompt, ModelSettles, ToolsAndPrompt, ToolsAndPromptOptions,
+    },
 };
 use crate::{
     config::Config, diagnostics::RuntimeDiagnostics, permission::SessionWriteLog,
@@ -39,6 +41,7 @@ use crate::{
 /// Everything a caller must supply to assemble a session, including the three
 /// policy hooks that differ between callers.
 pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
+    pub model_settles: ModelSettles,
     pub config: &'a Config,
     pub config_path: PathBuf,
     pub cwd: &'a Path,
@@ -176,19 +179,6 @@ pub(super) enum ProviderCredentials {
 }
 
 impl BuiltSession {
-    /// The session, or, torn down, why its model's own prompt file can't be
-    /// used. Everything that builds a session goes through this before it
-    /// runs one, but a reopen, which first settles on its model.
-    pub(super) async fn with_usable_model_prompt(mut self) -> anyhow::Result<Self> {
-        match self.prompt.refused.take() {
-            Some(problem) => {
-                self.teardown().await;
-                Err(problem.into())
-            }
-            None => Ok(self),
-        }
-    }
-
     /// Shuts the runtime down first so in-flight work stops before the hook
     /// pipeline drains and the tool hosts close.
     pub(super) async fn teardown(self) {
@@ -266,6 +256,7 @@ where
         host_prompt,
         approval,
         session_options,
+        model_settles,
     } = options;
     // A host logged in through its endpoint (Ollama) and not logged in is
     // missing its credential like a provider without a key.
@@ -332,6 +323,7 @@ where
         prompt_template,
         pending_tool_sources,
     } = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles,
         config,
         config_path,
         cwd,

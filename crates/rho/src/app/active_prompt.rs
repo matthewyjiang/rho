@@ -26,9 +26,8 @@ pub(super) struct ActivePrompt {
     pub loaded: Option<ModelPrompt>,
     sources: Vec<PromptSource>,
     /// Why the running model's own prompt file can't be used, for a session
-    /// still opening: a reopened one may yet move to the model its file
-    /// keeps. A session that stays on this model must not open
-    /// (`BuiltSession::with_usable_model_prompt`).
+    /// whose model settles only after it opens
+    /// (`tools_prompt::ModelSettles::AfterOpen`).
     pub refused: Option<ModelPromptProblem>,
     /// Problems with other models' prompt files, for the session to report.
     pub ignored: Vec<ModelPromptProblem>,

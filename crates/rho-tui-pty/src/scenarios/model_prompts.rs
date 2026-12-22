@@ -131,6 +131,47 @@ pub(super) const BEFORE_FIRST_PROMPT_SCENARIO: Scenario = Scenario::new(
 .with_setup(setup)
 .with_env(OPENAI_AND_XAI_KEY_ENV);
 
+/// The config's model has a broken prompt file, which must stop neither a
+/// session on a model chosen before its first prompt, nor the next one,
+/// which `/new` carries that model to.
+pub(super) const BROKEN_CONFIG_MODEL_SCENARIO: Scenario = Scenario::new(
+    "model_prompt_broken_for_config_model",
+    "Run another model while the configured model's prompt file is broken",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText("/model xai/grok-4.6"),
+        Step::WaitText {
+            text: "model switched to xai/grok-4.6",
+            timeout: SETTLE,
+        },
+        Step::SubmitText("on the chosen model"),
+        Step::WaitText {
+            text: "fixture response: on the chosen model",
+            timeout: STREAM,
+        },
+        Step::Custom(wait_for_chosen_turn_completion),
+        Step::SubmitText("/new"),
+        Step::WaitText {
+            text: "new session",
+            timeout: SETTLE,
+        },
+        Step::SubmitText("on the carried model"),
+        Step::WaitText {
+            text: "fixture response: on the carried model",
+            timeout: STREAM,
+        },
+        Step::AssertText("grok-4.6"),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup_broken_config_model)
+.with_env(OPENAI_AND_XAI_KEY_ENV);
+
 /// The prompt files, each with the model it names and its mode.
 const APPENDED: PromptFile = PromptFile {
     name: "appended.md",
@@ -190,6 +231,15 @@ fn setup(home: &IsolatedHome) -> Result<()> {
     setup_pinned_models(home)?;
     APPENDED.write(&home.home)?;
     REPLACEMENT.write(&home.home)
+}
+
+fn setup_broken_config_model(home: &IsolatedHome) -> Result<()> {
+    setup(home)?;
+    APPENDED.write_with_mode(&home.home, "invalid")
+}
+
+fn wait_for_chosen_turn_completion(harness: &mut PtyHarness) -> Result<()> {
+    wait_for_turn_completion_after(harness, "fixture response: on the chosen model")
 }
 
 fn wait_for_usable_turn_completion(harness: &mut PtyHarness) -> Result<()> {

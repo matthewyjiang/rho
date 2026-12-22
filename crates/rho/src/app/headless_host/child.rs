@@ -28,6 +28,7 @@ use crate::{
         shutdown_signal::ShutdownSignals,
         subagent_messaging::{NoticePoster, SteeringSlot, CHILD_COMMUNICATION_CONTRACT},
         subagent_pool::ChildEventSender,
+        tools_prompt::ModelSettles,
     },
     session::SessionPersistence,
     subagent::RunStatus,
@@ -266,6 +267,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         },
     };
     let opening = SessionOpening {
+        model_settles: ModelSettles::AtOpen,
         build,
         process_config: &config,
         host_mcp,
