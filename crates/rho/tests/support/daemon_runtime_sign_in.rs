@@ -66,6 +66,10 @@ fn program(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Whether the daemon asks Claude Code here. On macOS that depends on the
+/// machine's Keychain, which a test leaves alone.
+const ASKS_CLAUDE: bool = !cfg!(target_os = "macos");
+
 const CLAUDE_SIGNED_IN: &str = r#"printf '%s' '{"loggedIn":true}'; exit 0"#;
 const CLAUDE_SIGNED_OUT: &str = r#"printf '%s' '{"loggedIn":false}'; exit 1"#;
 const AGY_SIGNED_OUT: &str = "echo 'Please sign in.' >&2; exit 1";
@@ -99,24 +103,14 @@ async fn a_client_is_told_whether_a_runtime_is_signed_in() {
     let expired = r#"printf '%s' '{"loggedIn":true,"loginExpiresAt":"2020-01-01T00:00:00.000Z"}'"#;
     let claude = "claude-agent-acp --cli auth login --claudeai";
     let agy = "agy acp --login";
-    // Claude Code's sign-in is read on Linux alone.
-    let on_linux = |state| match cfg!(target_os = "linux") {
-        true => state,
-        false => RuntimeSignInState::Unknown,
-    };
     use RuntimeSignInState::{Expired, SignedIn, SignedOut, Unknown};
     let cases = [
-        (
-            AgentRuntime::ClaudeCli,
-            CLAUDE_SIGNED_IN,
-            on_linux(SignedIn),
-            claude,
-        ),
-        (AgentRuntime::ClaudeCli, expired, on_linux(Expired), claude),
+        (AgentRuntime::ClaudeCli, CLAUDE_SIGNED_IN, SignedIn, claude),
+        (AgentRuntime::ClaudeCli, expired, Expired, claude),
         (
             AgentRuntime::ClaudeCli,
             CLAUDE_SIGNED_OUT,
-            on_linux(SignedOut),
+            SignedOut,
             claude,
         ),
         (AgentRuntime::ClaudeCli, "exit 3", Unknown, claude),
@@ -135,6 +129,9 @@ async fn a_client_is_told_whether_a_runtime_is_signed_in() {
         ),
     ];
     for (index, (runtime, status, state, command)) in cases.into_iter().enumerate() {
+        if runtime == AgentRuntime::ClaudeCli && !ASKS_CLAUDE {
+            continue;
+        }
         let name = match runtime {
             AgentRuntime::ClaudeCli => "claude-agent-acp",
             _ => "agy",
@@ -178,15 +175,18 @@ async fn a_client_is_told_whether_a_runtime_is_signed_in() {
         .rho_home()
         .join("runtimes/claude-agent-acp/bin/claude-agent-acp");
     program(&own_copy, CLAUDE_SIGNED_OUT);
+    let answer = asked(&client, AgentRuntime::ClaudeCli, &bare.environment)
+        .await
+        .unwrap();
     assert_eq!(
-        asked(&client, AgentRuntime::ClaudeCli, &bare.environment).await,
-        Ok(RuntimeSignInStatusResponse::new(
-            on_linux(SignedOut),
+        (answer.state, answer.command),
+        (
+            if ASKS_CLAUDE { SignedOut } else { answer.state },
             Some(format!(
                 "{} --cli auth login --claudeai",
                 own_copy.display()
             ))
-        ))
+        )
     );
 }
 
@@ -270,10 +270,8 @@ async fn a_turn_that_fails_for_want_of_a_sign_in_is_an_authentication_failure() 
         "{message}"
     );
 
-    // Claude Code's sign-in is read on Linux alone.
-    let signed_out = cfg!(target_os = "linux");
     for (name, status, project, authentication) in [
-        ("signed-out", CLAUDE_SIGNED_OUT, json!({}), signed_out),
+        ("signed-out", CLAUDE_SIGNED_OUT, json!({}), true),
         ("signed-in", CLAUDE_SIGNED_IN, json!({}), false),
         (
             "project-key",
@@ -282,6 +280,9 @@ async fn a_turn_that_fails_for_want_of_a_sign_in_is_an_authentication_failure() 
             false,
         ),
     ] {
+        if authentication && !ASKS_CLAUDE {
+            continue;
+        }
         let settings = sandbox.workspace.join(".claude/settings.json");
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
         std::fs::write(settings, project.to_string()).unwrap();

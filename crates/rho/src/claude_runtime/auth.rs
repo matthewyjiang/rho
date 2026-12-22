@@ -24,7 +24,10 @@ use crate::session_environment::{Ambient, PathOwner};
 #[cfg(all(test, unix))]
 pub(crate) use crate::cli_runtime::{run_bounded_command_with_timeout, PROBE_OUTPUT_CAP_BYTES};
 
-use super::executable::{self, CLI};
+use super::{
+    executable::{self, CLI},
+    unattended::{self, ManagedPlaces},
+};
 
 /// Default wall-clock budget for status/version/logout probes.
 ///
@@ -42,9 +45,10 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// so these settings point the CLI at a closed port. `--settings` wins over
 /// the environment and the user's settings, whose own proxy variables would
 /// undo this otherwise: the CLI reads both spellings, so all four are needed.
-/// Measured with Claude Code 2.1.355 on Linux (0 of 40 runs refreshed;
-/// without them every run in a new home did). Only settings an administrator
-/// manages win over it ([`settings_are_managed`]).
+/// Measured with Claude Code 2.1.355 against proxy variables set the wrong
+/// way: 0 of 40 runs refreshed on Linux, and 0 of 15 each on macOS and
+/// Windows; without these settings every run in a new home did. Only settings
+/// an administrator manages win over it ([`ManagedPlaces`]).
 pub(super) const STATUS_ARGS: &[&str] = &[
     CLI,
     "--settings",
@@ -52,11 +56,6 @@ pub(super) const STATUS_ARGS: &[&str] = &[
     "auth",
     "status",
 ];
-
-/// Where an administrator manages Claude Code's settings on Linux: its own
-/// folder, and inside WSL the folder of Windows, whose policy may apply there
-/// too (from Claude Code's documentation).
-const MANAGED_SETTINGS_DIRS: [&str; 2] = ["/etc/claude-code", "/mnt/c/Program Files/ClaudeCode"];
 
 /// Parsed `claude auth status` payload.
 ///
@@ -279,22 +278,21 @@ pub(crate) async fn sign_in_state(
     executable: &CliExecutable,
     environment: &Ambient,
 ) -> SignInState {
-    sign_in_state_managed_in(
-        &MANAGED_SETTINGS_DIRS.map(Path::new),
-        executable,
-        environment,
-    )
-    .await
+    let Some(managed) = ManagedPlaces::of_this_system() else {
+        return SignInState::Unknown;
+    };
+    sign_in_state_in(&managed, unattended::store_is_open, executable, environment).await
 }
 
-/// [`sign_in_state`], with an administrator's settings in the folders `managed`.
-async fn sign_in_state_managed_in(
-    managed: &[&Path],
+/// [`sign_in_state`], with an administrator's settings in `managed`, and the
+/// sign-in in a store that `store_is_open` tells of.
+async fn sign_in_state_in(
+    managed: &ManagedPlaces,
+    store_is_open: impl FnOnce() -> bool,
     executable: &CliExecutable,
     environment: &Ambient,
 ) -> SignInState {
-    // The blocked network was measured on Linux alone.
-    if !cfg!(target_os = "linux") || settings_are_managed(managed, environment) {
+    if managed.may_apply(environment) || !store_is_open() {
         return SignInState::Unknown;
     }
     match query_in(executable, environment).await {
@@ -313,9 +311,10 @@ async fn sign_in_state_managed_in(
 /// Whether a session in `workspace` may sign in with what its project's
 /// settings give it, which `auth status` does not tell of: with an API key in
 /// a project's `env`, a turn worked and the status said signed out (measured
-/// with Claude Code 2.1.355). The user's own settings, in `HOME`, it reads.
+/// with Claude Code 2.1.355). The user's own settings, in their home folder,
+/// it reads.
 pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bool {
-    let home = environment.read_os("HOME").map(std::path::PathBuf::from);
+    let home = unattended::home(environment);
     workspace
         .ancestors()
         .take_while(|folder| Some(*folder) != home.as_deref())
@@ -329,31 +328,6 @@ pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bo
                 }),
             Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         })
-}
-
-/// Whether settings that may win over [`STATUS_ARGS`] apply: an
-/// administrator's in the folders `managed`, or at the path a variable names
-/// instead, or an organization's, which Claude Code keeps in its own folder.
-/// Only those in Linux's own folder were seen to win. The others are Claude
-/// Code's names for more of the same kind, so they count until they are known
-/// not to.
-fn settings_are_managed(managed: &[&Path], environment: &Ambient) -> bool {
-    // One that cannot be looked at may be there.
-    let exists = |path: &Path| {
-        !std::fs::symlink_metadata(path)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    };
-    let set = |name| environment.read_os(name).filter(|value| !value.is_empty());
-    let own_folder = set("CLAUDE_CONFIG_DIR")
-        .map(std::path::PathBuf::from)
-        .or_else(|| set("HOME").map(|home| Path::new(&home).join(".claude")));
-    set("CLAUDE_CODE_MANAGED_SETTINGS_PATH").is_some()
-        || set("CLAUDE_CODE_REMOTE_SETTINGS_PATH").is_some()
-        || managed.iter().any(|folder| {
-            exists(&folder.join("managed-settings.json"))
-                || exists(&folder.join("managed-settings.d"))
-        })
-        || own_folder.is_some_and(|folder| exists(&folder.join("remote-settings.json")))
 }
 
 /// Run `claude auth logout`. Signs the user out of Claude Code globally.
