@@ -171,5 +171,7 @@ pub use crate::methods::UPLOAD_BODY_MAX_BYTES;
 pub use crate::methods::UPLOAD_CHUNK_MAX_BYTES;
 pub use crate::methods::UPLOAD_MAX_FILES;
 pub use crate::methods::USAGE_HISTORY_READ;
+pub use crate::methods::WORKTREE_DELETE;
+pub use crate::methods::WORKTREE_LIST;
 pub use crate::methods::WORKTREE_PRUNE;
 pub use crate::methods::ZSTD_MAX_WINDOW_BYTES;
