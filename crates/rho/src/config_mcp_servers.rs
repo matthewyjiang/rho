@@ -270,7 +270,7 @@ pub(super) fn wrong_setting(item: &Item) -> Option<String> {
     {
         return None;
     }
-    table
+    let wrong = table
         .iter()
         .map(|(name, _)| name)
         .find(|name| {
@@ -278,7 +278,8 @@ pub(super) fn wrong_setting(item: &Item) -> Option<String> {
             without.remove(name);
             problem(without).as_ref() != Some(&whole)
         })
-        .map(str::to_owned)
+        .map(str::to_owned);
+    wrong
 }
 
 /// The map of a server that holds secrets of `kind`.
