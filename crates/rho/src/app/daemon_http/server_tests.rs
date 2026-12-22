@@ -1236,7 +1236,11 @@ fn redeemed_as_the_server_stops(
         body.len()
     )
     .unwrap();
-    server.block_on(store.read_started(reads + 1));
+    server.block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), store.read_started(reads + 1))
+            .await
+            .expect("the redeem reaches the store");
+    });
     let left = server.block_on(async {
         let settle = harness.state.drain.settle(Duration::from_secs(30));
         tokio::pin!(settle);

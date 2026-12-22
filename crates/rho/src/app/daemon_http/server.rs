@@ -484,14 +484,16 @@ async fn stop(drain: &Drain) {
     let left = drain.settle(DRAIN_TIMEOUT).await;
     if left > 0 {
         eprintln!(
-            "rho daemon serve: {left} still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
+            "rho daemon serve: {left} connections, WebSockets or redeems still under way after DRAIN_TIMEOUT ({DRAIN_TIMEOUT:?}); ending them"
         );
     }
 }
 
 /// Serves each connection `listener` accepts until `until` resolves, and
 /// returns its output. Once `state.drain` begins, a connection closes after
-/// the request it serves, and an idle one at once.
+/// the request it serves, and an idle one at once. One that sent only part
+/// of a request holds the drain until it sends the rest or the drain's limit
+/// runs out.
 ///
 /// The drain counts each connection from here until it closes or becomes a
 /// WebSocket, which is counted itself. Counting a redeem only until its
