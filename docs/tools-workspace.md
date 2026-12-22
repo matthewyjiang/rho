@@ -192,11 +192,11 @@ A surface is not operated with the mouse. A field edits as one run of text: the 
 
 ## Pull requests
 
-A daemon session's agent can link GitHub pull requests to its session and have the daemon watch them, instead of polling with `sleep` or `gh pr checks --watch`. Every tool but `list_session_pull_requests` takes `pull_request`: a URL, `owner/name#12`, or `#12` in the workspace's `origin` repository.
+A daemon session's agent can link pull requests to its session and have the daemon watch them, on GitHub and on any forge you set up in [`[forges]`](/configuration#source-control-forges), instead of polling with `sleep` or `gh pr checks --watch`. Every tool but `list_session_pull_requests` takes `pull_request`: a URL, `owner/name#12`, or `#12` in the workspace's `origin` repository.
 
 `watch_pull_request` links the pull request, reads it once, and returns that read as the baseline: its head, its checks, whether it conflicts, and how many comments it has. The agent handles the baseline and ends its turn. The daemon then wakes the session when checks fail, when the required checks pass (all checks when none is required) and no GitHub Actions workflow still has jobs to start, on new comments or reviews by other people, on a merge conflict, and once when the pull request merges or closes. The watch stays on until `unwatch_pull_request`, `unlink_pull_request`, or the merge or close. Text quoted from comments and reviews reaches the model as information from other people, not as instructions.
 
-`watch_pull_request` refuses, naming the cause, when the pull request already merged or closed, when `gh` is missing or not signed in to the host on the daemon's machine, when the account's GitHub API budget is at the daemon's floor, and past 25 watched pull requests in one session.
+`watch_pull_request` refuses, naming the cause, when the pull request already merged or closed, when `gh` is missing or not signed in to the host on the daemon's machine, when the account's GitHub API budget is at the daemon's floor, when the host's [forge adapter](/integrations/forge-adapters) can't read the pull request, and past 25 watched pull requests in one session.
 
 `watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`) have the tools, and not those a T3 Code thread opens. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
 

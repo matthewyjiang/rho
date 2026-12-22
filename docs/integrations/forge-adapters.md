@@ -362,6 +362,21 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 - **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
 - **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
 
+### Addresses rho misreads
+
+rho takes everything between the host and the repository's name as the owner. That is wrong in two cases:
+
+| Address | rho reads the owner as | It should be |
+| --- | --- | --- |
+| A forge served under a path: `https://git.example.com/git/team/app/pulls/12` | `git/team` | `team` |
+| Bitbucket Data Center: `https://git.example.com/projects/TEAM/repos/app/pull-requests/12` | `projects/TEAM/repos` | `TEAM` |
+
+rho then asks your adapter for a repository that normally doesn't exist. rho still links the pull request, and clients get your adapter's error for it, not its state. `watch_pull_request` refuses with that error.
+
+Name the pull request as `team/app#12` instead, in a workspace whose `origin` is on that host. This works in both cases. Unlink the misread one if it was linked: it never reads as merged, so it keeps rho from marking the session done.
+
+An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/app.git` or Bitbucket's `https://git.example.com/scm/team/app.git`, is misread the same way. `#12` alone then fails too, and `branch` gets the wrong owner. An `origin` without the path, as SSH ones usually are, is read correctly. Your adapter can also drop the path from the owner `branch` gives it, and answer with the right `repo`: rho uses that one for this pull request from then on.
+
 ## Checking an adapter
 
 `rho forge check` runs an adapter as the daemon would, against a pull request you give:
