@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.29.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.28.0...rho-protocol-v1.29.0) (2026-12-22)
+
+
+### Features
+
+* **agents:** raise the concurrent agent cap to 512 and let it be turned off ([#2635](https://github.com/matthewyjiang/rho/issues/2635)) ([6df99ab](https://github.com/matthewyjiang/rho/commit/6df99ab59afe6ab3db9f974c181be9528c41b33d))
+* **daemon:** act on a pull request by its id alone, on GitHub Enterprise too ([#2627](https://github.com/matthewyjiang/rho/issues/2627)) ([8d28de6](https://github.com/matthewyjiang/rho/commit/8d28de6ebc46898339a84e149083d0a289cde327))
+* **daemon:** connect any source control forge with a small adapter program ([#2638](https://github.com/matthewyjiang/rho/issues/2638)) ([c85b92b](https://github.com/matthewyjiang/rho/commit/c85b92bc0e95fa8e4d80781e93c54a7bbabfeb8b))
+* **daemon:** read and edit global instructions and prompt templates from a frontend ([#2640](https://github.com/matthewyjiang/rho/issues/2640)) ([8e6e1be](https://github.com/matthewyjiang/rho/commit/8e6e1be0e6c06fd39162e68510f64878b49248d4))
+
 ## [1.28.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.27.0...rho-protocol-v1.28.0) (2026-12-22)
 
 
