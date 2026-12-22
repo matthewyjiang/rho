@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::forge_adapter::{
-    ActionKind, AdapterError, FailureKind, MergeMethod, Mergeable, OptionalVerb, OrLater,
+    ActionKind, AdapterError, FailureKind, LinkHost, MergeMethod, Mergeable, OptionalVerb, OrLater,
     PullRequestState, Repo,
 };
 
@@ -245,6 +245,8 @@ fn an_offer_from_a_later_rho_is_not_an_error() {
             ],
             custom_actions: Vec::new(),
             groups: Vec::new(),
+            link_hosts: Vec::new(),
+            reference_pattern: None,
         })
     );
     let methods = json!({ "merge_methods": ["squash", "fast_forward"] });
@@ -283,4 +285,36 @@ fn a_failure_reads_from_its_envelope() {
         );
     }
     assert!(read_failure(b"Traceback (most recent call last):").is_err());
+}
+
+// Covers: a link host names itself, or with `*.` each of its subdomains and
+// not itself, so an adapter never claims a look-alike host's links; a host
+// with a scheme, port, path or capitals is refused.
+// Owner: forge adapter reader.
+#[test]
+fn a_link_host_matches_itself_or_its_subdomains() {
+    let cases = [
+        ("review.example.com", "review.example.com", true),
+        ("review.example.com", "code.review.example.com", false),
+        ("*.review.example.com", "code.review.example.com", true),
+        ("*.review.example.com", "a.b.review.example.com", true),
+        ("*.review.example.com", "review.example.com", false),
+        ("*.review.example.com", "evilreview.example.com", false),
+        ("*.review.example.com", ".review.example.com", false),
+    ];
+    for (pattern, host, matches) in cases {
+        let link = LinkHost::try_from(pattern.to_owned()).expect("a link host");
+        assert_eq!(link.matches(host), matches, "{pattern} {host}");
+    }
+    for wrong in [
+        "https://review.example.com",
+        "review.example.com:443",
+        "review.example.com/reviews",
+        "Review.example.com",
+        "*.",
+        "a.*.example.com",
+        "",
+    ] {
+        assert!(LinkHost::try_from(wrong.to_owned()).is_err(), "{wrong}");
+    }
 }

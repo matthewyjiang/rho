@@ -473,6 +473,17 @@
             "null"
           ]
         },
+        "link_hosts": {
+          "default": [],
+          "description": "The hosts of the forge's links to its pull requests, when they are\nnot rho's forms on the forge's own host. rho asks `resolve` about a\nlink on one of them. Needs the verb `resolve`.",
+          "items": {
+            "$ref": "#/$defs/LinkHost"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "name": {
           "description": "The forge's name, as rho shows it, such as `Gitea`.",
           "type": "string"
@@ -483,6 +494,13 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
+        },
+        "reference_pattern": {
+          "description": "A regular expression, of up to 512 characters, that the forge's\nbare ids for a pull request match whole, such as `PR-[0-9]+`. rho\nasks `resolve` about a reference it matches, trimmed. Needs the verb\n`resolve`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "verbs": {
           "default": [],
@@ -855,6 +873,11 @@
       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,80}$",
       "type": "string"
     },
+    "LinkHost": {
+      "description": "A host an adapter's links are on: `review.example.com`, or\n`*.review.example.com` for each of its subdomains and not itself. In\nlowercase, with no scheme, port or path.",
+      "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
+      "type": "string"
+    },
     "MergeMethod": {
       "description": "A way to merge a pull request.",
       "oneOf": [
@@ -899,11 +922,20 @@
     },
     "OptionalVerb": {
       "description": "A verb an adapter may leave out.",
-      "enum": [
-        "detail",
-        "status"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "detail",
+            "status"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "resolve",
+          "description": "Turns a link or id of `link_hosts` or `reference_pattern` into a\npull request.",
+          "type": "string"
+        }
+      ]
     },
     "Post": {
       "description": "A comment, or a review.",
@@ -1040,6 +1072,44 @@
       "required": [
         "owner",
         "name"
+      ],
+      "type": "object"
+    },
+    "ResolveRequest": {
+      "description": "What `resolve` reads: a reference the adapter claims, as the person or\nthe agent gave it, trimmed. A URL keeps its query and fragment.",
+      "properties": {
+        "host": {
+          "description": "The forge's host, as the entry in `config.toml` names it.",
+          "type": "string"
+        },
+        "reference": {
+          "description": "At most [`REFERENCE_MAX_CHARS`] characters. Anyone may have written\nit: read it as data.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "reference"
+      ],
+      "type": "object"
+    },
+    "Resolved": {
+      "description": "What `resolve` answers when the reference names one of its forge's pull\nrequests, and otherwise `null`.",
+      "properties": {
+        "number": {
+          "description": "The pull request's number in `repo`.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo",
+          "description": "The repository the pull request is in, as `summary` reads it."
+        }
+      },
+      "required": [
+        "repo",
+        "number"
       ],
       "type": "object"
     },
@@ -1360,6 +1430,19 @@
     },
     "failure": {
       "$ref": "#/$defs/Failure"
+    },
+    "resolve_input": {
+      "$ref": "#/$defs/ResolveRequest"
+    },
+    "resolve_output": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Resolved"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "status_input": {
       "$ref": "#/$defs/HostRequest"

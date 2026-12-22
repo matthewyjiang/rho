@@ -43,6 +43,7 @@ An adapter runs in the background, with no client connected, so an adapter must 
 | `summary` | `host`, `repo`, `number` | A summary | Yes |
 | `detail` | `host`, `repo`, `number` | A summary with more fields | If `verbs` lists it |
 | `status` | `host` | The accounts it is signed in with | If `verbs` lists it |
+| `resolve` | `host`, `reference` | The pull request a link or id names, or `null` | If `verbs` lists it |
 | `act` | `host`, `repo`, `number`, `action` | `{}` | If `actions` lists anything |
 
 `repo` is `{"owner": "group/subgroup", "name": "app"}`. The owner is everything before the repository's name, so it may contain `/`.
@@ -257,6 +258,37 @@ rho merges only the commit the person saw:
 ```
 
 Pass `head_oid` to the forge, so that it refuses a commit pushed after rho looked. Gitea takes it as `head_commit_id`, and GitLab as `sha`. Bitbucket Cloud's merge call takes no commit. There, read the head again right before you merge and fail if it differs. A push between those two calls can still get in.
+
+## Links and references
+
+rho reads a pull request's URL in its own forms on the forge's host ([below](#what-rho-does-with-it)). A forge whose pull requests show on another host, at another path, or by an id such as `PR-123`, says so in `describe`, and answers `resolve`:
+
+```json
+{
+  "protocol": 1,
+  "name": "Review",
+  "verbs": ["detail", "resolve"],
+  "link_hosts": ["review.example.com", "*.review.example.com"],
+  "reference_pattern": "PR-[0-9]+"
+}
+```
+
+- `link_hosts` are the hosts of its links, in lowercase, with no scheme, port or path. `*.review.example.com` is each subdomain of `review.example.com`, not that host itself.
+- `reference_pattern` is a regular expression, of up to 512 characters, in the syntax of Rust's `regex` crate. rho matches it against the whole reference, trimmed, as if it began with `^` and ended with `$`, and refuses a `describe` whose pattern doesn't compile or is too large.
+
+rho asks `resolve` about each link on one of `link_hosts`, and each text the pattern matches, wherever a pull request is named: by a person, a client, or a session's agent. It reads:
+
+```json
+{ "host": "git.example.com", "reference": "https://review.example.com/reviews/PR-123/revisions/1#/details" }
+```
+
+`host` is the host of the entry, and `reference` the text as given, trimmed, with a URL's query and fragment. Read it as data: anyone may have written it, and rho sends one of up to 2048 characters. Print the pull request it names, or `null` when it names none of yours:
+
+```json
+{ "repo": { "owner": "team", "name": "app" }, "number": 123 }
+```
+
+The pull request is then on the entry's host, and the other verbs read it by that `repo` and `number`. A reference an adapter claims is never read as GitHub's or another forge's: when `resolve` answers `null` or fails, rho says so. When two adapters claim one reference, rho refuses it and names both. Claims come only from the adapters in your own `config.toml`, never from a repository.
 
 ## Custom actions
 
@@ -492,7 +524,7 @@ An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/ap
 rho forge check https://git.example.com/team/app/pulls/12 -- rho-forge-gitea --url https://git.example.com
 ```
 
-It runs `describe`, then each verb that `describe` lists. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
+It runs `describe`, then each verb that `describe` lists. It takes a link that only your `resolve` reads, too, when the link is on the entry's host. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
 
 It gives the adapter the variables that `env_from_env` names under the host in `config.toml`. Before you have an entry, name them with `--env GITEA_TOKEN`, or `--env GITEA_TOKEN=WORK_TOKEN` to read another one.
 

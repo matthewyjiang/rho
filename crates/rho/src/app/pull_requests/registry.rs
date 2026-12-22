@@ -173,6 +173,19 @@ impl ForgeRegistry {
         }
     }
 
+    /// Each host's adapter, by host.
+    pub(crate) async fn adapters(&self) -> Vec<(String, Arc<ExternalForge>)> {
+        let entries = self.entries().await;
+        entries
+            .by_host
+            .iter()
+            .filter_map(|(host, entry)| match &entry.runs {
+                Runs::Adapter(adapter) => Some((host.clone(), Arc::clone(adapter))),
+                Runs::Gh(_) => None,
+            })
+            .collect()
+    }
+
     /// Whether `host` is trusted.
     pub(super) async fn trusts(&self, host: &str) -> bool {
         let entries = self.entries().await;

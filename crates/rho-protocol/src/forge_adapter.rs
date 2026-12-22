@@ -11,6 +11,7 @@
 //! | `summary` | [`PullRequestRequest`] | [`Summary`] | [`read_summary`] |
 //! | `detail` | [`PullRequestRequest`] | [`Detail`] | [`read_detail`] |
 //! | `status` | [`HostRequest`] | [`Status`] | [`read_status`] |
+//! | `resolve` | [`ResolveRequest`] | [`Resolved`] or `null` | [`read_resolved`] |
 //! | `act` | [`ActRequest`] | [`Acted`] | [`read_acted`] |
 //!
 //! `describe`, `branch` and `summary` are required, and the rest are the
@@ -34,6 +35,7 @@
 mod answer;
 mod custom;
 mod detail;
+mod link;
 mod read;
 mod request;
 mod scalar;
@@ -50,9 +52,12 @@ pub use custom::{
 pub use detail::{
     Check, CheckStatus, Detail, Mergeable, Post, Review, Thread, ThreadState, Verdict,
 };
+pub use link::{
+    InvalidLinkHost, LinkHost, ResolveRequest, Resolved, PATTERN_MAX_CHARS, REFERENCE_MAX_CHARS,
+};
 pub use read::{
-    read_acted, read_branch, read_description, read_detail, read_failure, read_status,
-    read_summary, AnswerError,
+    read_acted, read_branch, read_description, read_detail, read_failure, read_resolved,
+    read_status, read_summary, AnswerError,
 };
 pub use request::{
     ActRequest, Action, BranchRequest, HostRequest, MergeMethod, PullRequestRequest, Repo,

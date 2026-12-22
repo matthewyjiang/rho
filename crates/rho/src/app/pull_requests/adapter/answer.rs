@@ -9,7 +9,7 @@ use rho_protocol::{
     methods::PullRequestActionKind,
 };
 
-use super::custom;
+use super::{custom, links::Links};
 use crate::app::pull_requests::model::{
     ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
     PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
@@ -37,10 +37,17 @@ pub(crate) struct Offers {
     pub(crate) custom: Vec<format::CustomAction>,
     /// The groups of `custom`, each id once.
     pub(crate) groups: Vec<format::CustomGroup>,
+    /// Whether it answers `resolve`.
+    pub(crate) resolve: bool,
+    /// The references `resolve` is asked about: none without it.
+    pub(crate) links: Links,
 }
 
-impl From<Description> for Offers {
-    fn from(description: Description) -> Self {
+impl TryFrom<Description> for Offers {
+    /// Why its `reference_pattern` is wrong.
+    type Error = String;
+
+    fn try_from(description: Description) -> Result<Self, String> {
         let has = |verb| description.verbs.contains(&OrLater::Known(verb));
         let detail = has(OptionalVerb::Detail);
         let kinds = [
@@ -64,14 +71,21 @@ impl From<Description> for Offers {
         let mut groups = description.groups;
         let mut seen = HashSet::new();
         groups.retain(|group| seen.insert(group.id.clone()));
-        Self {
+        let resolve = has(OptionalVerb::Resolve);
+        let links = Links::read(
+            description.link_hosts,
+            description.reference_pattern.as_deref(),
+        )?;
+        Ok(Self {
             detail,
             status: has(OptionalVerb::Status),
             actions,
             custom,
             groups,
+            resolve,
+            links: if resolve { links } else { Links::default() },
             name: description.name,
-        }
+        })
     }
 }
 

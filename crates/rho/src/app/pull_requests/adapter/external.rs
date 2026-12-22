@@ -12,9 +12,9 @@ use std::{
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
-        read_acted, read_branch, read_description, read_detail, read_status, read_summary,
-        ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod, PullRequestRequest,
-        Repo, Status,
+        read_acted, read_branch, read_description, read_detail, read_resolved, read_status,
+        read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod,
+        PullRequestRequest, Repo, ResolveRequest, Resolved, Status, REFERENCE_MAX_CHARS,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
@@ -241,6 +241,60 @@ impl ExternalForge {
             .map(|_| ())
     }
 
+    /// Whether `reference` is one of its forge's links or ids, which only
+    /// its `resolve` reads. An adapter that doesn't answer `describe`
+    /// claims none.
+    pub(crate) async fn claims(&self, reference: &str) -> bool {
+        let Ok(ready) = self.adapter.ready().await else {
+            return false;
+        };
+        match self.offers(&ready).await {
+            Ok(offers) => offers.links.claims(reference),
+            Err(_) => false,
+        }
+    }
+
+    /// The pull request `reference` names, as `resolve` reads it: `None`
+    /// when it is none of the forge's. The reference is at most
+    /// [`REFERENCE_MAX_CHARS`] characters.
+    pub(crate) async fn resolve(&self, reference: &str) -> Result<Option<PrId>, AdapterFailed> {
+        let ready = self.adapter.ready().await?;
+        let offers = self.offers(&ready).await?;
+        if !offers.resolve {
+            return Err(AdapterFailed::new(
+                FailedAs::Failed,
+                "The adapter has no resolve.",
+            ));
+        }
+        if reference.chars().count() > REFERENCE_MAX_CHARS {
+            return Err(AdapterFailed::new(
+                FailedAs::Failed,
+                format!("The reference is longer than {REFERENCE_MAX_CHARS} characters."),
+            ));
+        }
+        let host = self.adapter.host();
+        let request = ResolveRequest::new(host, reference);
+        let answer = ready
+            .ask(Verb::Resolve, "", &request, read_resolved)
+            .await?;
+        let Some(answer) = answer else {
+            return Ok(None);
+        };
+        let Resolved { repo, number, .. } = answer;
+        if repo.owner.is_empty() || repo.name.is_empty() || number == 0 {
+            let why = "it names no repository and number of a pull request";
+            return Err(AdapterFailed::bad_answer(Verb::Resolve, why.to_owned()));
+        }
+        Ok(Some(PrId {
+            repo: RepoId {
+                host: host.to_owned(),
+                owner: repo.owner,
+                name: repo.name,
+            },
+            number,
+        }))
+    }
+
     /// What it said it can do, asked again once that is
     /// [`DESCRIBED_FOR`] old.
     async fn offers(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, AdapterFailed> {
@@ -258,7 +312,9 @@ impl ExternalForge {
     async fn describe(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, AdapterFailed> {
         let request = HostRequest::new(self.adapter.host());
         let asked = ready.ask(Verb::Describe, "", &request, read_description);
-        let offers = Arc::new(Offers::from(asked.await?));
+        let offers = Offers::try_from(asked.await?)
+            .map_err(|why| AdapterFailed::bad_answer(Verb::Describe, why))?;
+        let offers = Arc::new(offers);
         let mut described = self
             .described
             .lock()

@@ -4,7 +4,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{CommitId, CustomAction, CustomGroup, OrLater, Repo, Timestamp, WebUrl, PROTOCOL};
+use super::{
+    CommitId, CustomAction, CustomGroup, LinkHost, OrLater, Repo, Timestamp, WebUrl, PROTOCOL,
+};
 
 /// What `describe` answers: who the adapter is and what it can do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -39,6 +41,18 @@ pub struct Description {
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<Vec<CustomGroup>>")]
     pub groups: Vec<CustomGroup>,
+    /// The hosts of the forge's links to its pull requests, when they are
+    /// not rho's forms on the forge's own host. rho asks `resolve` about a
+    /// link on one of them. Needs the verb `resolve`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<LinkHost>>")]
+    pub link_hosts: Vec<LinkHost>,
+    /// A regular expression, of up to 512 characters, that the forge's
+    /// bare ids for a pull request match whole, such as `PR-[0-9]+`. rho
+    /// asks `resolve` about a reference it matches, trimmed. Needs the verb
+    /// `resolve`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_pattern: Option<String>,
 }
 
 /// A verb an adapter may leave out.
@@ -48,6 +62,9 @@ pub struct Description {
 pub enum OptionalVerb {
     Detail,
     Status,
+    /// Turns a link or id of `link_hosts` or `reference_pattern` into a
+    /// pull request.
+    Resolve,
 }
 
 /// The `kind` of an action `act` can do.

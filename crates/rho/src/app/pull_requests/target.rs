@@ -4,11 +4,13 @@
 
 use std::path::Path;
 
-use rho_protocol::forge_adapter::WebUrl;
+use rho_protocol::forge_adapter::{WebUrl, REFERENCE_MAX_CHARS};
 
+#[cfg(doc)]
+use super::adapter::ExternalForge;
 use super::{
-    checkout::origin, inbox::PullRequestError, model::PrId, model::RepoId, record::Link,
-    registry::ForgeRegistry,
+    adapter::run::FailedAs, checkout::origin, inbox::PullRequestError, model::PrId, model::RepoId,
+    record::Link, registry::ForgeRegistry,
 };
 use crate::git::remote::without_user;
 
@@ -43,6 +45,9 @@ pub(super) async fn resolve(
             pr: link.pr.clone(),
             url: link.url.clone(),
         });
+    }
+    if let Some(named) = claimed(forges, target).await? {
+        return Ok(named);
     }
     let invalid = |why: &str| PullRequestError::InvalidTarget(why.to_owned());
     if let Some((host, _)) = split_url(target) {
@@ -86,6 +91,55 @@ pub(super) async fn resolve(
         trusted.join(", "),
         pr.repo.host
     )))
+}
+
+/// The PR `target` names when an adapter claims it as one of its forge's
+/// links or ids ([`ExternalForge::claims`]): its `resolve` says which, and
+/// nothing else may. `None` when no adapter claims it.
+async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Option<Named>, PullRequestError> {
+    let mut claims = Vec::new();
+    for (host, adapter) in forges.adapters().await {
+        if adapter.claims(target).await {
+            claims.push((host, adapter));
+        }
+    }
+    let (host, adapter) = match claims.len() {
+        0 => return Ok(None),
+        1 => claims.remove(0),
+        _ => {
+            let hosts: Vec<&str> = claims.iter().map(|(host, _)| host.as_str()).collect();
+            return Err(PullRequestError::InvalidTarget(format!(
+                "The forge adapters for {} all claim that reference, so rho can't tell which forge's it is. Change one's link_hosts or reference_pattern in its adapter.",
+                hosts.join(" and ")
+            )));
+        }
+    };
+    if target.chars().count() > REFERENCE_MAX_CHARS {
+        return Err(PullRequestError::InvalidTarget(format!(
+            "That reference is longer than {REFERENCE_MAX_CHARS} characters."
+        )));
+    }
+    match adapter.resolve(target).await {
+        Ok(Some(pr)) => Ok(Some(Named {
+            url: page(target)
+                .or_else(|| made_up(&pr.repo, pr.number))
+                .ok_or_else(|| PullRequestError::InvalidTarget(SHORT_FORMS.to_owned()))?,
+            pr,
+        })),
+        Ok(None) => Err(PullRequestError::NotFound(format!(
+            "The forge adapter for {host} says that is none of its pull requests."
+        ))),
+        Err(failed) => Err(match failed.kind {
+            FailedAs::NotFound => PullRequestError::NotFound(failed.message),
+            FailedAs::NoProgram
+            | FailedAs::NoVariable
+            | FailedAs::NotStarted
+            | FailedAs::TimedOut
+            | FailedAs::BadAnswer
+            | FailedAs::SignedOut
+            | FailedAs::Failed => PullRequestError::Read(failed.message),
+        }),
+    }
 }
 
 const ADAPTER_FORMS: &str = "That URL is not a pull request's; rho reads one that ends in \

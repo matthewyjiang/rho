@@ -26,10 +26,12 @@ use crate::{
     app::{
         pull_requests::{
             gh::{Forge as _, ReadError},
+            inbox::PullRequestError,
             model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
             record::LinkOrigin,
             registry::ForgeRegistry,
             service::{Detailed, PullRequests},
+            target,
         },
         user_login::{Login, UserLogin},
     },
@@ -134,6 +136,8 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
         actions: actions.to_vec(),
         custom: Vec::new(),
         groups: Vec::new(),
+        resolve: false,
+        links: Default::default(),
     }
 }
 
@@ -619,7 +623,7 @@ fn custom_actions_take_their_groups_and_order() {
         .as_bytes(),
     )
     .unwrap();
-    let offers = Offers::from(described);
+    let offers = Offers::try_from(described).unwrap();
     let said = read_detail(
         answer(
             1,
@@ -826,6 +830,83 @@ async fn a_linked_pull_request_reads_through_its_hosts_adapter() {
             message: "Set TOKEN.".to_owned()
         })
     );
+}
+
+// Covers: a link on an adapter's link hosts, or an id its pattern matches,
+// names the pull request its `resolve` gives, on the adapter's host; a
+// look-alike host isn't claimed; a claimed reference `resolve` answers null
+// for is not found, never read as GitHub's; one two adapters claim is
+// refused; other references keep rho's own forms.
+// Owner: PR service
+#[tokio::test]
+async fn an_adapter_resolves_the_references_it_claims() {
+    let resolves = |pattern: &str, hosts: &str, number: u32| {
+        (
+            format!(r#","verbs":["resolve"],"link_hosts":{hosts},"reference_pattern":"{pattern}""#),
+            format!(
+                r#"case "$request" in
+*PR-404*) echo null ;;
+*) echo '{{"repo":{{"owner":"team","name":"app"}},"number":{number}}}' ;;
+esac"#
+            ),
+        )
+    };
+    let (offers, body) = resolves(
+        "PR-[0-9]+",
+        r#"["review.example.com","*.review.example.com"]"#,
+        123,
+    );
+    let fake = Fake::new(&offers, &body);
+    let (offers, body) = resolves("PR-9[0-9]*", "[]", 9);
+    fake.write("other", &offers, &body);
+    let text = format!(
+        "\"{HOST}\".command = [\"~/adapter\"]\n\"other.example.com\".command = [\"~/other\"]"
+    );
+    let config: ForgesConfig = toml_edit::de::from_str(&text).unwrap();
+    let forges = ForgeRegistry::for_daemon(fake.login()).following(Box::new(move || {
+        Box::pin(std::future::ready(config.clone()))
+    }));
+    let workspace = TempDir::new().unwrap();
+    let at =
+        |host: &str, owner: &str, name: &str, number| Ok(format!("{host}/{owner}/{name}#{number}"));
+    let resolved = at(HOST, "team", "app", 123);
+
+    for (reference, expected) in [
+        (
+            "https://review.example.com/reviews/PR-123/revisions/1#/details",
+            resolved.clone(),
+        ),
+        (
+            " https://code.review.example.com/reviews/PR-123/revisions/1?x#/commits ",
+            resolved.clone(),
+        ),
+        ("PR-123", resolved.clone()),
+        (
+            "https://evilreview.example.com/team/app/pull/5",
+            Err("invalid"),
+        ),
+        ("PR-404", Err("not found")),
+        ("PR-95", Err("invalid")),
+        (
+            "https://github.com/acme/rho/pull/5",
+            at("github.com", "acme", "rho", 5),
+        ),
+    ] {
+        let named = target::resolve(&forges, reference, workspace.path(), &[]).await;
+        let found = match named {
+            Ok(named) => {
+                let PrId { repo, number } = named.pr;
+                Ok(format!(
+                    "{}/{}/{}#{number}",
+                    repo.host, repo.owner, repo.name
+                ))
+            }
+            Err(PullRequestError::NotFound(_)) => Err("not found"),
+            Err(PullRequestError::InvalidTarget(_)) => Err("invalid"),
+            Err(other) => panic!("{reference}: {other}"),
+        };
+        assert_eq!(found, expected, "{reference}");
+    }
 }
 
 // Covers: what an adapter leaves out reaches clients as not said, never as

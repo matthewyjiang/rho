@@ -9,9 +9,9 @@ use std::{collections::BTreeMap, fmt, sync::Arc, time::Instant};
 use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
     forge_adapter::{
-        read_branch, read_description, read_detail, read_status, read_summary, ActionKind,
-        AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, HostRequest, OptionalVerb,
-        OrLater, PullRequestRequest, Repo, Rollup, Summary,
+        read_branch, read_description, read_detail, read_resolved, read_status, read_summary,
+        ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, HostRequest,
+        OptionalVerb, OrLater, PullRequestRequest, Repo, ResolveRequest, Rollup, Summary,
     },
     methods::PullRequestActionKind,
 };
@@ -25,7 +25,7 @@ use super::{
             answer::{self, About, Offers},
             run::{Adapter, Ready, Verb},
         },
-        url_on_adapter, Named,
+        url_on_adapter, Named, PrId, RepoId,
     },
     read_config_file,
     shutdown_signal::{ShutdownSignals, TerminalClosed},
@@ -46,10 +46,16 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
         env,
         command,
     } = command;
-    let named = url_on_adapter(pull_request).ok_or_else(|| {
-        anyhow!("{pull_request} is not a pull request's URL; give one that ends in /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12")
-    })?;
-    let host = &named.pr.repo.host;
+    let named = url_on_adapter(pull_request);
+    // A link only the adapter reads is checked on the link's own host.
+    let host = match &named {
+        Some(named) => named.pr.repo.host.clone(),
+        None => link_host(pull_request).ok_or_else(|| {
+            anyhow!("{pull_request} is not a pull request's URL; give one that ends in /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12, or a link the adapter's resolve reads")
+        })?,
+    };
+    let adapter_host = host.clone();
+    let host = &host;
     let mut variables = configured_variables(host)?;
     for variable in env {
         let (name, source) = variable.split_once('=').unwrap_or((variable, variable));
@@ -61,12 +67,18 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     entry.may_serve(&host).map_err(anyhow::Error::msg)?;
 
     let login = Arc::new(UserLogin::of_this_account());
-    let adapter = Adapter::new(named.pr.repo.host.clone(), config, login);
+    let adapter = Adapter::new(adapter_host, config, login);
     // The adapter has a session of its own, which none of these reach:
     // dropping the check kills it.
     let (mut stops, mut closed) = (ShutdownSignals::install()?, TerminalClosed::install()?);
     let report = tokio::select! {
-        report = check(&adapter, &named) => report,
+        report = async {
+            let named = match named {
+                Some(named) => named,
+                None => resolve_link(&adapter, pull_request).await?,
+            };
+            anyhow::Ok(check(&adapter, &named, pull_request).await)
+        } => report?,
         signal = stops.recv() => bail!("interrupted by {}", signal?),
         () = closed.recv() => bail!("the terminal closed"),
     };
@@ -142,8 +154,54 @@ impl fmt::Display for Report {
     }
 }
 
-/// Runs what `adapter` says it answers against the pull request `named`.
-async fn check(adapter: &Adapter, named: &Named) -> Report {
+/// The host of `link`, an `http` or `https` URL.
+fn link_host(link: &str) -> Option<String> {
+    let url = url::Url::parse(link).ok()?;
+    matches!(url.scheme(), "http" | "https")
+        .then(|| url.host_str().map(str::to_ascii_lowercase))
+        .flatten()
+}
+
+/// The pull request `link` names, as the adapter's `resolve` reads it,
+/// when its `link_hosts` claim it.
+async fn resolve_link(adapter: &Adapter, link: &str) -> anyhow::Result<Named> {
+    let ready = adapter
+        .ready()
+        .await
+        .map_err(|failed| anyhow!(failed.message))?;
+    let request = HostRequest::new(adapter.host());
+    let description = ready
+        .ask(Verb::Describe, "", &request, read_description)
+        .await
+        .map_err(|failed| anyhow!(failed.message))?;
+    let offers = Offers::try_from(description).map_err(anyhow::Error::msg)?;
+    if !offers.links.claims(link) {
+        bail!("{link} is not a pull request's URL in rho's forms, and the adapter's link_hosts don't claim it");
+    }
+    let request = ResolveRequest::new(adapter.host(), link);
+    let resolved = ready
+        .ask(Verb::Resolve, "", &request, read_resolved)
+        .await
+        .map_err(|failed| anyhow!(failed.message))?;
+    let Some(resolved) = resolved else {
+        bail!("the adapter's resolve says {link} is none of its pull requests");
+    };
+    Ok(Named {
+        pr: PrId {
+            repo: RepoId {
+                host: adapter.host().to_owned(),
+                owner: resolved.repo.owner,
+                name: resolved.repo.name,
+            },
+            number: resolved.number,
+        },
+        url: link.to_owned(),
+    })
+}
+
+/// Runs what `adapter` says it answers against the pull request `named`,
+/// which the person gave as `reference`.
+async fn check(adapter: &Adapter, named: &Named, reference: &str) -> Report {
     let mut report = Report::default();
     let ready = match adapter.ready().await {
         Ok(ready) => ready,
@@ -161,6 +219,7 @@ async fn check(adapter: &Adapter, named: &Named) -> Report {
         host: adapter.host(),
         repo: Repo::new(&named.pr.repo.owner, &named.pr.repo.name),
         named,
+        reference,
         format: Format::new(),
     };
     check.run(&mut report).await;
@@ -172,6 +231,8 @@ struct Check<'a> {
     host: &'a str,
     repo: Repo,
     named: &'a Named,
+    /// The pull request as the person gave it.
+    reference: &'a str,
     format: Format,
 }
 
@@ -194,12 +255,45 @@ impl Check<'_> {
         if let Some(head) = head {
             self.branch(&head, &offers, report).await;
         }
+        if offers.resolve {
+            self.resolve(&offers, report).await;
+        }
+    }
+
+    /// Checks that `resolve` names the pull request the person gave, when
+    /// the adapter claims how they gave it.
+    async fn resolve(&self, offers: &Offers, report: &mut Report) {
+        let request = ResolveRequest::new(self.host, self.reference);
+        let (mut call, answer) = self.ask(Verb::Resolve, &request, read_resolved).await;
+        let claimed = offers.links.claims(self.reference);
+        match answer {
+            Some(Some(resolved)) => {
+                let named = &self.named.pr;
+                let same = resolved.repo == self.repo && resolved.number == named.number;
+                call.said = format!(
+                    "names {}/{}#{}",
+                    resolved.repo.owner, resolved.repo.name, resolved.number
+                );
+                if !same {
+                    call.findings.wrong.push(format!(
+                        "it names another pull request than {named}, which the check reads"
+                    ));
+                }
+            }
+            Some(None) if claimed => call.findings.wrong.push(
+                "it answered null for a reference that `link_hosts` or `reference_pattern` claims"
+                    .to_owned(),
+            ),
+            Some(None) => call.said = "not one of its references".to_owned(),
+            None => {}
+        }
+        report.calls.push(call);
     }
 
     async fn describe(&self, report: &mut Report) -> Option<Offers> {
         let request = HostRequest::new(self.host);
         let (mut call, answer) = self.ask(Verb::Describe, &request, read_description).await;
-        let offers = answer.map(|description| {
+        let offers = answer.and_then(|description| {
             let merges = description
                 .actions
                 .contains(&OrLater::Known(ActionKind::Merge));
@@ -212,7 +306,17 @@ impl Check<'_> {
                         .to_owned(),
                 );
             }
-            Offers::from(description)
+            let links_without_resolve = !description.verbs.contains(&OrLater::Known(OptionalVerb::Resolve))
+                && (!description.link_hosts.is_empty() || description.reference_pattern.is_some());
+            if links_without_resolve {
+                call.findings.wrong.push(
+                    "`link_hosts` and `reference_pattern` need the verb `resolve`, which reads what they claim"
+                        .to_owned(),
+                );
+            }
+            Offers::try_from(description)
+                .map_err(|why| call.findings.wrong.push(why))
+                .ok()
         });
         if let Some(offers) = &offers {
             call.said = format!(

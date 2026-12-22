@@ -27,7 +27,7 @@ async fn checked(body: &str) -> Report {
     let config = AdapterConfig::new(vec!["~/adapter".to_owned()], BTreeMap::new()).unwrap();
     let login = Arc::new(UserLogin::given(login));
     let adapter = Adapter::new("git.example.com".to_owned(), config, login);
-    check(&adapter, &url_on_adapter(URL).unwrap()).await
+    check(&adapter, &url_on_adapter(URL).unwrap(), URL).await
 }
 
 /// A summary's fields, with `more`.

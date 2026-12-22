@@ -6,6 +6,7 @@
 //! - [`answer`]: its answers as the pull request service's model.
 //! - [`custom`]: its custom actions as clients get them for one pull
 //!   request.
+//! - [`links`]: the references it claims, which its `resolve` reads.
 //! - [`external`]: [`ExternalForge`], the daemon's forge for a host whose
 //!   entry in `[forges]` has a `command`.
 //!
@@ -15,6 +16,7 @@
 pub(crate) mod answer;
 mod custom;
 mod external;
+mod links;
 pub(crate) mod run;
 
 pub(crate) use external::{ExternalForge, Look};
