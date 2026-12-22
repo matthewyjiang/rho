@@ -301,7 +301,7 @@ use login::SecretInput;
 use paste_burst::PasteBurstEnter;
 use picker::{
     sort_items_by_ascii_label, PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerCursor,
-    PickerItem, PickerKeyHints, PickerLayout, RowDeleteKeys, TabKey, UiPicker,
+    PickerItem, PickerKeyHints, PickerLayout, TabKey, UiPicker,
 };
 use process_panel::ProcessPanel;
 use questionnaire::{

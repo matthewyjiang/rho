@@ -201,7 +201,7 @@ fn manage_sessions_picker(title: impl Into<String>, items: Vec<PickerItem>) -> U
     UiPicker::manage_sessions(title, items)
         .with_key_hints(PickerKeyHints {
             tab: super::TabKey::None,
-            row_delete: super::RowDeleteKeys::DOrDelete,
+            row_delete: true,
             ..Default::default()
         })
         .with_layout(PickerLayout::Overlay)

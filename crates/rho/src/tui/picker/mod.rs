@@ -65,7 +65,7 @@ impl PartialEq<Vec<usize>> for PickerMatches<'_> {
 ///
 /// Renderers and input both read these fields so hints cannot drift from keys.
 /// Model-list labels come from the live keybindings; flags stay for the
-/// remaining hardcoded shortcuts (Tab, d/Delete).
+/// remaining hardcoded shortcuts (Tab, Delete).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct PickerKeyHints {
     /// Bound key that pins or unpins the selected model, when shown.
@@ -74,41 +74,9 @@ pub(super) struct PickerKeyHints {
     pub(super) scope_toggle: Option<String>,
     /// What Tab does. Shift+Tab mirrors [`TabKey::CycleItems`].
     pub(super) tab: TabKey,
-    /// Keys that remove the selected row.
-    pub(super) row_delete: RowDeleteKeys,
-}
-
-/// Keys that remove the selected picker row.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::tui) enum RowDeleteKeys {
-    #[default]
-    Disabled,
-    /// `d` or Delete (sessions, workflows).
-    DOrDelete,
-    /// Delete only, so `d` still types into the filter (agents, whose ids
-    /// are commonly filtered by name).
-    DeleteOnly,
-}
-
-impl RowDeleteKeys {
-    /// Whether an unmodified `code` removes the selected row.
-    pub(in crate::tui) fn deletes(self, code: crossterm::event::KeyCode) -> bool {
-        use crossterm::event::KeyCode;
-        match self {
-            Self::Disabled => false,
-            Self::DOrDelete => matches!(code, KeyCode::Char('d') | KeyCode::Delete),
-            Self::DeleteOnly => code == KeyCode::Delete,
-        }
-    }
-
-    /// Footer hint for the bound keys.
-    fn hint(self) -> Option<&'static str> {
-        match self {
-            Self::Disabled => None,
-            Self::DOrDelete => Some("d delete"),
-            Self::DeleteOnly => Some("Del delete"),
-        }
-    }
+    /// Whether the Delete key removes the selected row. Never a letter:
+    /// letters type into the filter.
+    pub(super) row_delete: bool,
 }
 
 /// Picker behaviour bound to Tab.
@@ -688,8 +656,8 @@ impl UiPicker {
             TabKey::CompleteFilter => parts.push("Tab complete".into()),
             TabKey::CycleItems => parts.push("Tab next".into()),
         }
-        if let Some(hint) = self.key_hints.row_delete.hint() {
-            parts.push(hint.into());
+        if self.key_hints.row_delete {
+            parts.push("Del delete".into());
         }
         if confirm != escape {
             parts.push(format!("Esc {escape}"));
