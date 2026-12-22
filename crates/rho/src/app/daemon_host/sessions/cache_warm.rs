@@ -44,8 +44,7 @@ use clock::now;
 /// process to exit.
 ///
 /// Clients show the counter this look keeps true, so it is short enough that
-/// a finished process does not seem to go on warming, and costs one look at
-/// the live processes.
+/// a finished process does not seem to go on warming.
 const HOLD_POLL: Duration = Duration::from_millis(500);
 
 /// A session's side of its cache warmer.

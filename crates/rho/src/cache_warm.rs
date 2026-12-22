@@ -36,7 +36,7 @@ pub(crate) const CACHE_MISS_NOISE_FLOOR_TOKENS: u64 = 1024;
 ///
 /// Receipt: five capped cached pings through the Responses route took
 /// 2.54-4.76 s end to end (`/tmp/spike_latency.log`). 30 s covers six times the
-/// slowest round trip plus idle-loop wake latency.
+/// slowest round trip plus the host's wake latency.
 pub(crate) const PING_MARGIN: Duration = Duration::from_secs(30);
 
 /// Pings per idle stretch when the model's cache prices are unknown.
