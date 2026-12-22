@@ -48,9 +48,10 @@ pub(crate) fn append_instruction(path: &Path, lock_dir: &Path, text: &str) -> Re
     Ok(())
 }
 
-/// Takes the lock every rho writer of the instructions at `path` holds from
-/// its read through its write, without waiting: one held elsewhere fails
-/// with [`ErrorKind::WouldBlock`]. A link's target is locked too, since it
+/// Takes the lock every rho writer of the instructions at `path` with this
+/// `lock_dir`, which is under `RHO_HOME`, holds from its read through its
+/// write, without waiting: one held elsewhere fails with
+/// [`ErrorKind::WouldBlock`]. A link's target is locked too, since it
 /// may be a project's instructions that a session there appends to.
 pub(crate) fn lock_instructions(path: &Path, lock_dir: &Path) -> io::Result<Vec<EditFileLock>> {
     // Create the parent first so every caller canonicalizes the same

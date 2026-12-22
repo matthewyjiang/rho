@@ -120,7 +120,7 @@ pub(super) fn set(
             refuse_taken(&folder, &params.name, None)?;
             let path = folder.join(&file.0);
             text_file::create(&path, text)
-                .map_err(|error| text_file::not_written(&path, &error))?;
+                .map_err(|error| not_written(&path, &params.name, &path, &error))?;
             file
         }
         Some((file, revision)) => {
@@ -130,8 +130,9 @@ pub(super) fn set(
                 refuse_taken(&folder, &params.name, Some(&file))?;
             }
             let text = (current.as_deref() != Some(text)).then_some(text);
-            change(&folder.join(&file.0), &folder.join(&edited.0), text)
-                .map_err(|error| text_file::not_written(&folder.join(&file.0), &error))?;
+            let (from, to) = (folder.join(&file.0), folder.join(&edited.0));
+            change(&from, &to, text)
+                .map_err(|error| not_written(&from, &params.name, &to, &error))?;
             edited
         }
     };
@@ -240,11 +241,26 @@ fn refuse_taken(folder: &Path, name: &str, except: Option<&FileName>) -> Result<
             && except.is_none_or(|except| except.0 != *entry)
     });
     match taken {
-        Some(entry) => Err(invalid(format!(
-            "prompt template '{name}' already exists, in {}",
-            folder.join(entry).display()
-        ))),
+        Some(entry) => Err(taken_by(name, &folder.join(entry))),
         None => Ok(()),
+    }
+}
+
+fn taken_by(name: &str, path: &Path) -> RpcError {
+    invalid(format!(
+        "prompt template '{name}' already exists, in {}",
+        path.display()
+    ))
+}
+
+/// The template file at `path` did not become template `name` at `to`. An
+/// entry [`refuse_taken`] let through can still hold that path: `a.MD`
+/// makes no template, but is `a.md` where case is ignored.
+fn not_written(path: &Path, name: &str, to: &Path, error: &io::Error) -> RpcError {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        taken_by(name, to)
+    } else {
+        text_file::not_written(path, error)
     }
 }
 
@@ -271,35 +287,57 @@ fn unreadable(folder: &Path, error: &io::Error) -> RpcError {
 
 /// Renames the template file at `from` to `to` when they differ, a link and
 /// not its target, and writes `text` to it, if any. A failure leaves the
-/// file at `from` as it was, and one that stops the daemon halfway leaves
-/// the old text under one of the names.
+/// file at `from` as it was, or says where it is now. A daemon that stops
+/// halfway leaves the old text under one of the names, or under the third
+/// one [`rename_case`] may use.
 fn change(from: &Path, to: &Path, text: Option<&[u8]>) -> io::Result<()> {
+    let leads_somewhere = from.exists();
+    let write = if leads_somewhere {
+        text_file::replace
+    } else {
+        // A link whose target is missing, which this creates.
+        text_file::create
+    };
     if from == to {
-        return text.map_or(Ok(()), |text| text_file::replace(from, text));
+        return text.map_or(Ok(()), |text| write(from, text));
     }
     text_file::ensure_removable(from)?;
-    if text.is_some() {
+    if text.is_some() && leads_somewhere {
         config_writer::ensure_writable(from)?;
     }
     rename(from, to)?;
     let Some(text) = text else {
         return Ok(());
     };
-    text_file::replace(to, text).map_err(|error| match fs::rename(to, from) {
-        Ok(()) => error,
-        Err(undo) => io::Error::new(
-            error.kind(),
-            format!(
-                "{error}; it is now {} with its old text, since renaming it back failed: {undo}",
-                to.display()
-            ),
-        ),
+    write(to, text).map_err(|error| {
+        let undone = if differ_only_in_case(from, to) {
+            rename_case(to, from)
+        } else {
+            fs::rename(to, from)
+        };
+        match undone {
+            Ok(()) => error,
+            Err(undo) => stranded(&error, to, &undo),
+        }
     })
+}
+
+/// `error`, saying that the file is now at `path`, since `undo` kept it from
+/// its old name.
+fn stranded(error: &io::Error, path: &Path, undo: &io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!(
+            "{error}; it is now {} with its old text, since renaming it back failed: {undo}",
+            path.display()
+        ),
+    )
 }
 
 /// Renames `from` to `to` without ever replacing another file.
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    // An empty file takes the name first, and only it is replaced.
+    // An empty file takes the name first, and only it is replaced. A daemon
+    // that stops in between leaves it, listed as skipped, to be deleted.
     match fs::File::create_new(to) {
         Ok(placeholder) => {
             // Windows may refuse to replace an open file.
@@ -332,8 +370,9 @@ fn rename_case(from: &Path, to: &Path) -> io::Result<()> {
     }
     let aside = to.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     fs::rename(from, &aside)?;
-    fs::rename(&aside, to).inspect_err(|_| {
-        let _ = fs::rename(&aside, from);
+    fs::rename(&aside, to).map_err(|error| match fs::rename(&aside, from) {
+        Ok(()) => error,
+        Err(undo) => stranded(&error, &aside, &undo),
     })
 }
 

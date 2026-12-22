@@ -116,8 +116,9 @@ pub(super) async fn set_model(
     ))
 }
 
-/// The config a settings page shows agents and prompt templates from: the last `config.toml` that
-/// loaded, so a hand edit that breaks the file leaves the page as it was.
+/// The config a settings page shows agents and prompt templates from: the
+/// last `config.toml` that loaded, so a hand edit that breaks the file leaves
+/// the page as it was.
 pub(super) async fn config(settings: &ConfigStore) -> Result<std::sync::Arc<Config>, RpcError> {
     settings
         .agent_config()

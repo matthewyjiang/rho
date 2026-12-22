@@ -301,17 +301,27 @@ fn links_are_written_through_and_deleted_alone() {
     assert_eq!(home.files(), owned(&[("added.md", "added")]));
     assert_eq!(fs::read_to_string(&kept).unwrap(), "renamed");
 
-    // One that leads nowhere is listed, since it holds its name, and can go.
-    symlink("missing.md", dotfiles.join("gone.md")).unwrap();
+    // One that leads nowhere is listed, since it holds its name. A write
+    // creates its target, and without one it can still go.
+    let missing = home.path().join("missing.md");
+    symlink("../missing.md", dotfiles.join("gone.md")).unwrap();
     let listed = templates::list(home.path(), None, PromptTemplates::new()).unwrap();
     let gone = listed.templates.last().unwrap();
     assert!(matches!(gone.status, PromptTemplateStatus::Skipped { .. }));
     let PromptTemplateSource::File { file, revision, .. } = gone.source.clone() else {
         panic!("a file: {gone:?}");
     };
+    let replaces = PromptTemplateFile::new(file, revision.clone());
+    assert_eq!(
+        home.set(Some(replaces), "back", "back"),
+        Ok("back.md".into())
+    );
+    assert!(dotfiles.join("back.md").is_symlink());
+    assert_eq!(fs::read_to_string(&missing).unwrap(), "back");
+    fs::remove_file(&missing).unwrap();
     templates::delete(
         home.path(),
-        PromptTemplatesFileDeleteParams::new(file, revision),
+        PromptTemplatesFileDeleteParams::new("back.md".into(), revision),
     )
     .unwrap();
     assert_eq!(home.files(), owned(&[("added.md", "added")]));
@@ -395,7 +405,7 @@ fn files_keep_their_mode_and_read_only_ones_their_text() {
 }
 
 // Covers: a project folder that links to the global one, below a home that
-// is a repository, lists no file twice.
+// is a repository, lists each file once, as the global one.
 // Owner: prompt template discovery.
 #[cfg(unix)]
 #[test]
@@ -405,9 +415,8 @@ fn a_global_file_found_twice_is_listed_once() {
     let project = home.path().join("project");
     fs::create_dir_all(project.join(".rho")).unwrap();
     std::os::unix::fs::symlink(&home.folder, project.join(".rho/prompts")).unwrap();
-    let listed = templates::list(home.path(), Some(&project), PromptTemplates::new()).unwrap();
-    let statuses: Vec<_> = listed.templates.into_iter().map(|t| t.status).collect();
-    assert_eq!(statuses, [PromptTemplateStatus::Used]);
+    let list = |workspace| templates::list(home.path(), workspace, PromptTemplates::new()).unwrap();
+    assert_eq!(list(Some(&project)), list(None));
 }
 
 // Covers: the list says of each global file and config template whether a

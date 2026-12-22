@@ -85,38 +85,37 @@ impl Definitions {
                 .as_deref()
                 .is_some_and(|global| crate::plugins::state::same_location(folder, global))
         };
-        let mut folders: Vec<PathBuf> = cwd
-            .map(crate::workspace::project_ancestor_dirs)
-            .unwrap_or_default()
+        let folders: Vec<PathBuf> = global
+            .clone()
             .into_iter()
-            .rev()
-            .map(|dir| dir.join(".rho").join("prompts"))
+            .chain(
+                cwd.map(crate::workspace::project_ancestor_dirs)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .rev()
+                    .map(|dir| dir.join(".rho").join("prompts")),
+            )
             .collect();
         // A session in the home, or below it in one repository, finds the
         // global folder again as a project's: only the last counts.
-        match folders.iter().rposition(|folder| is_global(folder)) {
-            Some(last) => {
-                let mut index = 0..;
-                folders.retain(|folder| index.next() == Some(last) || !is_global(folder));
-            }
-            None => folders.splice(0..0, global.clone()).for_each(drop),
-        }
+        let last_global = folders.iter().rposition(|folder| is_global(folder));
 
         let mut found = Self {
             all: Vec::new(),
             used: BTreeMap::new(),
             unread: None,
         };
-        for folder in &folders {
-            let origin = if is_global(folder) {
-                Origin::Global
-            } else {
-                Origin::Project
+        for (index, folder) in folders.iter().enumerate() {
+            let (folder, origin): (_, fn(PathBuf) -> Origin) = match &global {
+                Some(_) if is_global(folder) && last_global != Some(index) => continue,
+                // By its own path, also when a project's link led to it.
+                Some(global) if last_global == Some(index) => (global, Origin::Global),
+                _ => (folder, Origin::Project),
             };
             let paths = match template_paths(folder) {
                 Ok(paths) => paths,
                 Err(error) => {
-                    if is_global(folder) && error.kind() != io::ErrorKind::NotFound {
+                    if last_global == Some(index) && error.kind() != io::ErrorKind::NotFound {
                         found.unread = Some(error);
                     }
                     continue;

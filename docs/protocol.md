@@ -1411,7 +1411,7 @@ With `workspace`, the absolute path of a directory, the statuses say what a new 
 
 For all three writes:
 
-- A `revision` is opaque: any byte of the file changes it, and absent instructions have one of their own. One the file no longer has gets `ConfigConflict`, and nothing is written: read again. So does a write while another rho process is changing the files, as `/remember global` does.
+- A `revision` is opaque: any byte of the file changes it, and absent instructions have one of their own. One the file no longer has gets `ConfigConflict`, and nothing is written: read again. So does a write while another rho process is changing the files, as `/remember global` does; for the instructions, only a process with the same `RHO_HOME` counts.
 - Text is written as sent, line endings included, and atomically. A failed write leaves the file as it was.
 - A link is kept and its target written, so files may live in a dotfiles repository. Deleting or renaming one acts on the link.
 - An existing file keeps its permissions, and a read-only one is refused with `InternalError`.

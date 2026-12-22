@@ -9,7 +9,8 @@
 //!
 //! A write holds its files' lock from the read its revision is checked
 //! against through its last change, so no other rho process changes them in
-//! between. A text editor takes no lock, so its save can still land in that
+//! between. A text editor takes no lock, nor does `/remember` under another
+//! `RHO_HOME` take the same one, so their saves can still land in that
 //! window, which lasts microseconds.
 
 use std::{
