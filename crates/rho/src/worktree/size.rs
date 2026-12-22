@@ -16,14 +16,18 @@ pub(crate) async fn size(path: &Path) -> u64 {
 /// A file's identity on its device, where the platform tells it.
 type FileId = (u64, u64);
 
+/// [`size`] of `dir`, given the linked files `seen` so far. It closes each
+/// directory before walking those in it, so a walk holds one open however
+/// deep it is, and many can run at once.
 fn walk(dir: &Path, seen: &mut HashSet<FileId>) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     let mut bytes = 0;
+    let mut dirs = Vec::new();
     for entry in entries.flatten() {
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => bytes += walk(&entry.path(), seen),
+            Ok(kind) if kind.is_dir() => dirs.push(entry.path()),
             Ok(_) => {
                 let Ok(meta) = entry.metadata() else {
                     continue;
@@ -35,7 +39,7 @@ fn walk(dir: &Path, seen: &mut HashSet<FileId>) -> u64 {
             Err(_) => {}
         }
     }
-    bytes
+    bytes + dirs.iter().map(|dir| walk(dir, seen)).sum::<u64>()
 }
 
 /// The identity of a file with more than one link, which a walk must count

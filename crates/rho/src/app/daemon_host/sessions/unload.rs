@@ -33,7 +33,7 @@ use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{
-    dropped_folder::Dropped, engine::Engine, self_questions::OwnQuestions, worktree::Prune,
+    dropped_folder::Dropped, engine::Engine, self_questions::OwnQuestions, worktree::Act,
     LoadedSession, Sessions,
 };
 use crate::app::{
@@ -211,7 +211,7 @@ impl Sessions {
             self.pull_requests.forget(id);
             self.background_history.forget(id);
             let kept = match record {
-                Some(record) => self.prune_worktree(&record, Prune::Now).await,
+                Some(record) => self.prune_worktree(&record, Act::Remove).await,
                 None => None,
             };
             // No record names it now, so nothing flags it stale later;

@@ -100,8 +100,8 @@ impl fmt::Display for Started {
     }
 }
 
-/// How many worktrees cleanup checks at once: half the cores, so a pass
-/// leaves the daemon's live sessions the rest.
+/// How many worktrees the daemon checks at once: half the cores, so cleanup
+/// leaves its live sessions the rest, but at least 2.
 ///
 /// Each check runs its git commands one after another, nearly all CPU time
 /// once the disk is cached. Receipt: the git commands for 85 worktrees of two
@@ -718,7 +718,7 @@ async fn succeeded(
 }
 
 /// The output of `git args` in `dir`, or `None` when git answers no with
-/// exit 1, as `merge-base --is-ancestor` and `rev-parse --verify --quiet`
+/// exit 1, as `merge-base` and `rev-parse --verify --quiet`
 /// do; any other failure is one as `action` there.
 async fn answered(
     dir: &Path,

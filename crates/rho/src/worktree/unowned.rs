@@ -5,10 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use futures_util::{stream, StreamExt as _};
+use futures_util::future::join_all;
 use rho_protocol::SessionWorktree;
+use tokio::sync::Semaphore;
 
-use super::{canonical, checks_at_once, succeeded, WorktreeError};
+use super::{canonical, succeeded, WorktreeError};
 
 /// A worktree no daemon session owns.
 #[derive(Debug)]
@@ -22,8 +23,9 @@ pub(crate) struct Unowned {
 
 /// Every git worktree directly under `root` but those in `owned`, which
 /// are canonical. A directory that is no linked worktree, as a clone is
-/// not, stays out, and so does one git cannot read, with a warning.
-pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
+/// not, stays out, and so does one git cannot read, with a warning. Each is
+/// read under one of the `checks` permits.
+pub(crate) async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) -> Vec<Unowned> {
     let entries = match canonical(root).and_then(|root| {
         std::fs::read_dir(&root).map_err(|error| WorktreeError::Io { path: root, error })
     }) {
@@ -73,23 +75,23 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
         }
         linked.push(path);
     }
-    stream::iter(linked)
-        .map(|path| async move {
-            read(path.clone())
-                .await
-                .inspect_err(|error| {
-                    tracing::warn!(
-                        path = %path.display(),
-                        %error,
-                        "could not read a worktree no session owns; leaving it"
-                    );
-                })
-                .ok()
-        })
-        .buffered(checks_at_once())
-        .filter_map(std::future::ready)
-        .collect()
-        .await
+    join_all(linked.into_iter().map(|path| async move {
+        let _permit = checks.acquire().await;
+        read(path.clone())
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "could not read a worktree no session owns; leaving it"
+                );
+            })
+            .ok()
+    }))
+    .await
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub(super) async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {

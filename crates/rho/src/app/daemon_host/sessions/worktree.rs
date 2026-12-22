@@ -26,7 +26,7 @@
 //! A worktree that stays on disk unused for [`STALE_AFTER`] is stale:
 //! clients flag it, and only a person removes it.
 //!
-//! The pass then checks the worktrees in the directory no job names, such
+//! The pass also checks the worktrees in the directory no job names, such
 //! as a foreground `rho run --worktree`'s or one an agent added with `git
 //! worktree add`, by the same rules. With no lock to hold, it keeps one
 //! whose checkout moved within [`QUIET_BEFORE_DAILY`], every pass alike:
@@ -40,7 +40,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use futures_util::{stream, StreamExt as _};
+use futures_util::future::join_all;
 use rho_protocol::{ErrorCode, RpcError, SessionWorktree, WorktreeReport, WorktreeVerdict};
 
 use super::{open::Workspace, Sessions};
@@ -288,47 +288,56 @@ impl Sessions {
     /// then the others in its worktree directory, and reports each that
     /// was on disk.
     ///
-    /// It surveys them all first, several at once, removing nothing. Those
-    /// the survey would remove it then takes one at a time, each checked
-    /// again from the start and removed right after: what the survey found
-    /// never removes one, and no two git commands change a repository's
-    /// worktrees at once.
+    /// It surveys them all first, as many at once as [`Self`] has
+    /// `worktree_checks`, removing nothing. Those the survey would remove it
+    /// then takes one at a time, each checked again from the start and
+    /// removed right after: what the survey found never removes one.
     pub(in crate::app::daemon_host) async fn prune_worktrees(
         &self,
         pass: Pass,
     ) -> Vec<WorktreeReport> {
-        let prune = pass.prune;
-        let surveyed: Vec<_> = stream::iter(self.worktree_targets().await)
-            .map(|target| async move {
-                let mut report = self.check_target(&target, prune, Stage::Survey).await?;
+        let surveyed = join_all(self.worktree_targets().await.into_iter().map(
+            |target| async move {
+                let _permit = self.worktree_checks.acquire().await;
+                let mut report = self.check_target(&target, pass.prune, Act::Report).await?;
                 // Walked once the session may load again: a build's output
                 // takes long.
                 report.bytes = pass.measure(&report.worktree).await;
                 Some((target, report))
-            })
-            .buffered(crate::worktree::checks_at_once())
-            .filter_map(std::future::ready)
-            .collect()
-            .await;
+            },
+        ))
+        .await;
         let mut reports = Vec::with_capacity(surveyed.len());
-        for (target, report) in surveyed {
-            let removes = match prune {
-                Prune::Daily | Prune::Now => report.verdict.removes(),
+        let mut removed: Vec<PathBuf> = Vec::new();
+        for (target, surveyed) in surveyed.into_iter().flatten() {
+            // One added from inside a worktree this pass removed was
+            // surveyed against that one's `HEAD`; the main checkout stands
+            // in for it now.
+            let origin_removed = removed
+                .iter()
+                .any(|path| surveyed.worktree.origin.starts_with(path));
+            let again = match pass.prune {
+                Prune::Daily | Prune::Now => surveyed.verdict.removes() || origin_removed,
                 Prune::DryRun => false,
             };
-            match removes {
-                true => reports.extend(self.check_target(&target, prune, Stage::Remove).await),
-                false => reports.push(report),
+            let report = match again {
+                true => self.check_target(&target, pass.prune, Act::Remove).await,
+                false => Some(surveyed),
+            };
+            let Some(report) = report else { continue };
+            if again && report.verdict.removes() {
+                removed.push(report.worktree.path.clone());
             }
+            reports.push(report);
         }
-        let removed = reports
+        let removes = reports
             .iter()
             .filter(|report| report.verdict.removes())
             .count();
         tracing::info!(
             ?pass,
-            removed,
-            kept = reports.len() - removed,
+            removed = removes,
+            kept = reports.len() - removes,
             "pruned worktrees"
         );
         reports
@@ -343,7 +352,8 @@ impl Sessions {
             .iter()
             .filter_map(|record| Some(record.worktree.as_ref()?.path.as_path()))
             .collect();
-        let unowned = crate::worktree::unowned(&self.worktrees, &owned).await;
+        let unowned =
+            crate::worktree::unowned(&self.worktrees, &owned, &self.worktree_checks).await;
         // Only a new session's job gets a worktree, and a reopen reuses
         // that job, so one record holds each.
         records
@@ -359,19 +369,14 @@ impl Sessions {
             .collect()
     }
 
-    /// Checks `target` as it is now, and removes it when `stage` and
-    /// `prune` say so and it may; `None` when it is not on disk, or `prune`
-    /// skips it.
+    /// Checks `target` as it is now, and removes it when `act` says so and
+    /// it may; `None` when it is not on disk, or `prune` skips it.
     async fn check_target(
         &self,
         target: &Target,
         prune: Prune,
-        stage: Stage,
+        act: Act,
     ) -> Option<WorktreeReport> {
-        let action = match stage {
-            Stage::Survey => Prune::DryRun,
-            Stage::Remove => prune,
-        };
         match target {
             Target::Session { job, session } => {
                 let _reopening = self.reopening.lock(session).await;
@@ -380,10 +385,10 @@ impl Sessions {
                 if !prune.checks(record.updated_at, unix_now()) {
                     return None;
                 }
-                self.prune_worktree(&record, action).await
+                self.prune_worktree(&record, act).await
             }
             Target::Unowned(unowned) => {
-                let report = self.prune_unowned(unowned, action).await?;
+                let report = self.prune_unowned(unowned, act).await?;
                 // The daemon's own pass skips what was used lately unreported.
                 match (&report.verdict, prune) {
                     (WorktreeVerdict::Recent, Prune::Daily) => None,
@@ -393,13 +398,13 @@ impl Sessions {
         }
     }
 
-    /// Checks `record`'s worktree, and removes it as `prune` says when it
+    /// Checks `record`'s worktree, and removes it when `act` says so and it
     /// may; `None` when it is not on disk. The caller holds the session's
     /// reopen lock, so the session cannot load meanwhile.
     pub(super) async fn prune_worktree(
         &self,
         record: &JobRecord,
-        prune: Prune,
+        act: Act,
     ) -> Option<WorktreeReport> {
         let worktree = record.worktree.as_ref()?;
         // Read under the lock: an earlier pass may have removed it.
@@ -418,7 +423,7 @@ impl Sessions {
                     error: error.to_string(),
                 },
                 Ok((resolved, git_dir)) => {
-                    let checked = check_and_remove(&resolved, prune, Guard::None).await;
+                    let checked = check_and_remove(&resolved, act, Guard::None).await;
                     if let Some(commit) = checked.removed_at {
                         self.jobs
                             .set_worktree_removed_at(&record.id, Some((commit, git_dir)));
@@ -439,11 +444,11 @@ impl Sessions {
         })
     }
 
-    /// Checks a worktree no session owns, and removes it as `prune` says
-    /// when it may; `None` when it is not on disk. With no session's reopen
+    /// Checks a worktree no session owns, and removes it when `act` says so
+    /// and it may; `None` when it is not on disk. With no session's reopen
     /// lock to hold, it keeps one [`Guard::Unowned`] keeps, checked again
     /// just before removing it.
-    async fn prune_unowned(&self, unowned: &Unowned, prune: Prune) -> Option<WorktreeReport> {
+    async fn prune_unowned(&self, unowned: &Unowned, act: Act) -> Option<WorktreeReport> {
         let worktree = &unowned.worktree;
         // Gone since the pass listed it.
         if matches!(crate::worktree::present(&worktree.path), Ok(false)) {
@@ -455,7 +460,7 @@ impl Sessions {
         };
         let verdict = match guard.verdict().await {
             Some(verdict) => verdict,
-            None => check_and_remove(worktree, prune, guard).await.verdict,
+            None => check_and_remove(worktree, act, guard).await.verdict,
         };
         Some(WorktreeReport {
             job: None,
@@ -478,12 +483,12 @@ enum Target {
     Unowned(Unowned),
 }
 
-/// Which half of a cleanup pass checks a worktree.
-#[derive(Clone, Copy)]
-enum Stage {
-    /// Reports what the pass would do, changing nothing.
-    Survey,
-    /// Checks again, and removes it as the pass says.
+/// What a check does with a worktree it finds may be removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Act {
+    /// Only reports it.
+    Report,
+    /// Removes it.
     Remove,
 }
 
@@ -573,10 +578,10 @@ struct Checked {
     removed_at: Option<String>,
 }
 
-/// Inspects `worktree`, which nothing uses, and removes it as `prune`
-/// says when it holds nothing unmerged and `guard` still lets it; the
+/// Inspects `worktree`, which nothing uses, and removes it when `act` says
+/// so, it holds nothing unmerged and `guard` still lets it; the
 /// inspection can take seconds, so the guard is checked again after.
-async fn check_and_remove(worktree: &SessionWorktree, prune: Prune, guard: Guard<'_>) -> Checked {
+async fn check_and_remove(worktree: &SessionWorktree, act: Act, guard: Guard<'_>) -> Checked {
     let kept = |verdict| Checked {
         verdict,
         removed_at: None,
@@ -598,9 +603,9 @@ async fn check_and_remove(worktree: &SessionWorktree, prune: Prune, guard: Guard
         Ok(_) => {}
         Err(error) => return failed(error),
     }
-    match prune {
-        Prune::DryRun => return kept(WorktreeVerdict::Merged { base }),
-        Prune::Daily | Prune::Now => {}
+    match act {
+        Act::Report => return kept(WorktreeVerdict::Merged { base }),
+        Act::Remove => {}
     }
     if let Some(verdict) = guard.verdict().await {
         return kept(verdict);

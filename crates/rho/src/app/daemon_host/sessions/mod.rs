@@ -255,6 +255,9 @@ pub(super) struct Sessions {
     /// Where the daemon adds the worktrees sessions ask to work in, under
     /// its rho home (see `crate::worktree`).
     worktrees: PathBuf,
+    /// How many worktrees cleanup may check at once, over every pass
+    /// running: a person can ask again while a pass still runs.
+    worktree_checks: tokio::sync::Semaphore,
     /// This, for the tasks that start a turn on their own (see
     /// [`idle_wake`]).
     myself: Weak<Sessions>,
@@ -782,6 +785,7 @@ impl Sessions {
             made_folders: Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             wakes: WakeDir::in_home(rho_home),
             worktrees: crate::worktree::root(rho_home),
+            worktree_checks: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
             restart_resumes: RestartResumes::default(),
             restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
