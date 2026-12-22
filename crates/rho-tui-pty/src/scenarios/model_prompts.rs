@@ -1,5 +1,7 @@
 //! Model switches must activate matching instructions or leave the session usable.
 
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, Result};
 
 use super::{
@@ -70,9 +72,12 @@ pub(super) const MODEL_PROMPTS_SCENARIO: Scenario = Scenario::new(
         },
         // A new session builds its model prompt from disk as its first
         // prompt opens it; the failure must hand the prompt back instead of
-        // exiting Rho, and the prompt goes once the file is fixed.
+        // exiting Rho, and the prompt goes once the file is fixed. Only the
+        // file of the model it runs on can fail it: the other model's is
+        // still broken once this one opens.
         Step::Phase("failed_open_keeps_the_prompt"),
         Step::Custom(wait_for_usable_turn_completion),
+        Step::Custom(invalidate_appended),
         Step::SubmitText("/new"),
         Step::WaitText {
             text: "new session",
@@ -84,7 +89,7 @@ pub(super) const MODEL_PROMPTS_SCENARIO: Scenario = Scenario::new(
             timeout: STREAM,
         },
         Step::AssertText("model prompt after failed open"),
-        Step::Custom(restore_replacement),
+        Step::Custom(restore_appended),
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "fixture response: model prompt after failed open",
@@ -126,45 +131,87 @@ pub(super) const BEFORE_FIRST_PROMPT_SCENARIO: Scenario = Scenario::new(
 .with_setup(setup)
 .with_env(OPENAI_AND_XAI_KEY_ENV);
 
+/// The prompt files, each with the model it names and its mode.
+const APPENDED: PromptFile = PromptFile {
+    name: "appended.md",
+    provider: "openai",
+    model: "gpt-5.5",
+    mode: "append",
+};
+const REPLACEMENT: PromptFile = PromptFile {
+    name: "replacement.md",
+    provider: "xai",
+    model: "grok-4.6",
+    mode: "replace",
+};
+
+struct PromptFile {
+    name: &'static str,
+    provider: &'static str,
+    model: &'static str,
+    mode: &'static str,
+}
+
+impl PromptFile {
+    fn write(&self, home: &Path) -> Result<()> {
+        self.write_with_mode(home, self.mode)
+    }
+
+    /// Breaks the file while it still names its model, which is what stops
+    /// that model's sessions.
+    fn invalidate(&self, harness: &PtyHarness) -> Result<()> {
+        self.write_with_mode(&home_of(harness)?, "invalid")
+    }
+
+    fn restore(&self, harness: &PtyHarness) -> Result<()> {
+        self.write(&home_of(harness)?)
+    }
+
+    fn write_with_mode(&self, home: &Path, mode: &str) -> Result<()> {
+        let directory = home.join(".rho/model-prompts");
+        std::fs::create_dir_all(&directory)?;
+        let Self {
+            name,
+            provider,
+            model,
+            ..
+        } = self;
+        std::fs::write(
+            directory.join(name),
+            format!(
+                "---\nprovider: {provider}\nmodel: {model}\nmode: {mode}\n---\nUse the fixture tools when requested.\n",
+            ),
+        )?;
+        Ok(())
+    }
+}
+
 fn setup(home: &IsolatedHome) -> Result<()> {
     setup_pinned_models(home)?;
-    let directory = home.home.join(".rho/model-prompts");
-    std::fs::create_dir_all(&directory)?;
-    for (file, provider, model, mode) in [
-        ("appended.md", "openai", "gpt-5.5", "append"),
-        ("replacement.md", "xai", "grok-4.6", "replace"),
-    ] {
-        std::fs::write(directory.join(file), format!(
-            "---\nprovider: {provider}\nmodel: {model}\nmode: {mode}\n---\nUse the fixture tools when requested.\n",
-        ))?;
-    }
-    Ok(())
+    APPENDED.write(&home.home)?;
+    REPLACEMENT.write(&home.home)
 }
 
 fn wait_for_usable_turn_completion(harness: &mut PtyHarness) -> Result<()> {
     wait_for_turn_completion_after(harness, "fixture response: model prompt still usable")
 }
 
-fn replacement_path(harness: &PtyHarness) -> Result<std::path::PathBuf> {
+fn home_of(harness: &PtyHarness) -> Result<PathBuf> {
     let root = harness
         .working_directory()
-        .and_then(std::path::Path::parent)
+        .and_then(Path::parent)
         .context("matrix workspace has no isolated home parent")?;
-    Ok(root.join("home/.rho/model-prompts/replacement.md"))
-}
-
-fn restore_replacement(harness: &mut PtyHarness) -> Result<()> {
-    std::fs::write(
-        replacement_path(harness)?,
-        "---\nprovider: xai\nmodel: grok-4.6\nmode: replace\n---\nUse the fixture tools when requested.\n",
-    )?;
-    Ok(())
+    Ok(root.join("home"))
 }
 
 fn invalidate_replacement(harness: &mut PtyHarness) -> Result<()> {
-    std::fs::write(
-        replacement_path(harness)?,
-        "---\nprovider: xai\nmodel: grok-4.6\nmode: invalid\n---\nbody\n",
-    )?;
-    Ok(())
+    REPLACEMENT.invalidate(harness)
+}
+
+fn invalidate_appended(harness: &mut PtyHarness) -> Result<()> {
+    APPENDED.invalidate(harness)
+}
+
+fn restore_appended(harness: &mut PtyHarness) -> Result<()> {
+    APPENDED.restore(harness)
 }
