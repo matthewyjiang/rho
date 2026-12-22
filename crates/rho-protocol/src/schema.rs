@@ -76,6 +76,15 @@ impl Serialize for Document<'_> {
     }
 }
 
+/// `value` as pretty JSON with a final newline, each object's members in name
+/// order.
+pub(crate) fn sorted_text(value: &Value) -> String {
+    let mut text =
+        serde_json::to_string_pretty(&Sorted(value)).expect("a JSON value always serializes");
+    text.push('\n');
+    text
+}
+
 /// A value with each object's members in name order, whatever order
 /// `serde_json` keeps them in for this build: its `preserve_order` feature,
 /// which another crate of the build may turn on, keeps insertion order.
