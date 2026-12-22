@@ -13,6 +13,7 @@ use super::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, MergeMethod,
         Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
+    registry::ForgeRegistry,
 };
 
 /// The default branch of every repository a [`ScriptedForge`] answers for.
@@ -211,6 +212,13 @@ impl ScriptedForge {
             details,
             missing: Vec::new(),
         })
+    }
+}
+
+/// The scripted forge as the built-in `gh`, for tests that need no other.
+impl From<Arc<ScriptedForge>> for ForgeRegistry {
+    fn from(gh: Arc<ScriptedForge>) -> Self {
+        Self::built_in(gh)
     }
 }
 

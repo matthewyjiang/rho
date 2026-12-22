@@ -17,10 +17,11 @@ use rho_sdk::SessionId;
 use super::{
     checkout::{self, origin, Checkout, Worktree},
     gh::ReadError,
-    model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState, GITHUB},
+    model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState},
     news,
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
+    registry::ForgeRegistry,
     service::{Entry, Shared},
     state::{CheckTally, End, Gate, News, WatchState},
     watch,
@@ -316,12 +317,12 @@ impl PullRequestInbox {
     /// `now` (unix milliseconds), when `worktree` says that workspace is
     /// the session's own, and links the pull request it finds as a tick's
     /// lookup would (see `poller::link_branch_pull_requests`). Nothing for
-    /// a shared checkout, or one on no branch of a github.com repository.
+    /// a shared checkout, or one on no branch to look up.
     pub(crate) async fn look_up_own_branch(&self, worktree: Worktree, now: u64) {
         let Checkout::Branch {
             branch,
             worktree: Worktree::Own { added_at },
-        } = checkout::resolve(&self.cwd, worktree).await
+        } = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await
         else {
             return;
         };
@@ -330,12 +331,17 @@ impl PullRequestInbox {
             .await;
     }
 
+    /// The PR `target` names in the session's workspace.
+    async fn resolve(&self, target: &str) -> Result<PrId, PullRequestError> {
+        resolve_pull_request(&self.shared.forges, target, &self.cwd).await
+    }
+
     /// Watches `target` for the session, linking it first, at `now` (unix
     /// milliseconds). Reads the PR once as the watch's baseline, which is
     /// not news. A PR watched already keeps its watch as it is.
     pub(crate) async fn watch(&self, target: &str, now: u64) -> Result<Watched, PullRequestError> {
         self.shared.store()?;
-        let pr = resolve_pull_request(target, &self.cwd).await?;
+        let pr = self.resolve(target).await?;
         let known = {
             let state = self.shared.state();
             let watching = self.watching(&state.sessions, &pr)?;
@@ -390,7 +396,7 @@ impl PullRequestInbox {
     /// Stops watching `target`; it stays linked.
     pub(crate) async fn unwatch(&self, target: &str) -> Result<Unwatched, PullRequestError> {
         self.shared.store()?;
-        let pr = resolve_pull_request(target, &self.cwd).await?;
+        let pr = self.resolve(target).await?;
         let was_watched = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {
                 return false;
@@ -420,7 +426,7 @@ impl PullRequestInbox {
         now: u64,
     ) -> Result<Linked, PullRequestError> {
         self.shared.store()?;
-        let pr = resolve_pull_request(target, &self.cwd).await?;
+        let pr = self.resolve(target).await?;
         let url = pr.url();
         let new = self.shared.update(|state| {
             let entry = state.entry(&self.session);
@@ -444,7 +450,7 @@ impl PullRequestInbox {
     /// Unlinks `target` from the session, ending its watch if it has one.
     pub(crate) async fn unlink(&self, target: &str) -> Result<Unlinked, PullRequestError> {
         self.shared.store()?;
-        let pr = resolve_pull_request(target, &self.cwd).await?;
+        let pr = self.resolve(target).await?;
         let was_linked = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {
                 return Ok(false);
@@ -524,18 +530,19 @@ impl PullRequestInbox {
 
 /// The PR `target` names in `workspace`: a URL or `owner/name#N` as it is,
 /// and `#N` in the repository of the workspace's `origin`, whatever its
-/// checkout. Only a PR on github.com or on the host of the workspace's
-/// `origin` is read: `gh` would send that host the user's sign-in for it,
-/// so neither the agent nor a client can pick the host. Git is asked for
-/// `origin` only when github.com does not settle it. The agent's tools and
-/// every client request resolve their text here, so text that linked a PR
-/// names the same PR again.
+/// checkout. Only a PR on a host `forges` serves or on the host of the
+/// workspace's `origin` is read: a read sends that host the user's sign-in
+/// for it, so neither the agent nor a client can pick the host. Git is
+/// asked for `origin` only when `forges` does not settle it. The agent's
+/// tools and every client request resolve their text here, so text that
+/// linked a PR names the same PR again.
 pub(crate) async fn resolve_pull_request(
+    forges: &ForgeRegistry,
     target: &str,
     workspace: &Path,
 ) -> Result<PrId, PullRequestError> {
     let pr = match PrId::parse(target, None) {
-        Ok(pr) if pr.repo.host == GITHUB => return Ok(pr),
+        Ok(pr) if forges.serves(&pr.repo.host) => return Ok(pr),
         Ok(pr) => pr,
         Err(_) => {
             let origin = origin(workspace).await;
@@ -550,7 +557,8 @@ pub(crate) async fn resolve_pull_request(
         return Ok(pr);
     }
     Err(PullRequestError::InvalidTarget(format!(
-        "rho only reads pull requests on {GITHUB} or this workspace's origin host, not {}",
+        "rho only reads pull requests on {} or this workspace's origin host, not {}",
+        forges.hosts().collect::<Vec<_>>().join(", "),
         pr.repo.host
     )))
 }

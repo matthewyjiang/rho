@@ -1,8 +1,8 @@
 //! The poller: one pass over what is due ([`Shared::tick`]), the reads a
 //! watch's baseline and a client's show make themselves
-//! ([`Shared::read_detail`], [`Shared::read_branch`]), and the one door to
-//! the forge ([`Reader`]), which all of them go through, one read at a
-//! time.
+//! ([`Shared::read_detail`], [`Shared::read_branch`]). All of them go
+//! through the one door to the forges ([`super::registry::Reader`]), one
+//! read at a time.
 //!
 //! A tick reads each host once for what [`due`] says is due: branch
 //! lookups, cheap summaries, and the full detail of those that need it. A
@@ -31,8 +31,8 @@ use rho_sdk::SessionId;
 use super::{
     checkout::{Checkout, Worktree},
     due::{self, Due},
-    gh::{Forge, ReadError},
-    model::{Batch, BranchId, Budget, FetchPlan, Found, PrDetail, PrId},
+    gh::ReadError,
+    model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId},
     reads::{keep, read_into, Read, Reads},
     record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
     service::{AllMerged, Applied, Detailed, Shared, State, Told, Trouble},
@@ -84,10 +84,11 @@ pub(crate) const WATCHES_PER_SESSION: usize = 25;
 /// A query's rate-limit cost above which the poller warns: the dearest
 /// query measured, 25 full details, cost 10 points (2026-11-22). A cost
 /// above it means the receipts above are wrong.
-const DEAREST_MEASURED_COST: u32 = 10;
+pub(super) const DEAREST_MEASURED_COST: u32 = 10;
 
-/// Each host's budget as its last answer told it. [`Reader`] is its one
-/// writer; anything may read it without waiting on a read in flight.
+/// Each host's budget as its last answer told it. [`super::registry::Reader`]
+/// is its one writer; anything may read it without waiting on a read in
+/// flight.
 #[derive(Debug, Default)]
 pub(super) struct Budgets(Mutex<HashMap<String, Budget>>);
 
@@ -101,75 +102,11 @@ impl Budgets {
         (budget.remaining <= BUDGET_FLOOR && now < budget.resets_at).then(|| budget.clone())
     }
 
-    fn keep(&self, host: &str, budget: Budget) {
+    pub(super) fn keep(&self, host: &str, budget: Budget) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(host.to_owned(), budget);
-    }
-}
-
-/// The only way to the forge. It lives behind the service's async lock, so
-/// holding `&mut Reader` is what lets a caller read: reads never overlap,
-/// and each passes the host's budget guard.
-pub(super) struct Reader {
-    forge: Arc<dyn Forge>,
-    /// Shared with the service, which reads it for clients.
-    budgets: Arc<Budgets>,
-}
-
-impl Reader {
-    pub(super) fn new(forge: Arc<dyn Forge>, budgets: Arc<Budgets>) -> Self {
-        Self { forge, budgets }
-    }
-
-    /// `host`'s budget while reads of it wait; see [`Budgets::paused`].
-    pub(super) fn paused(&self, host: &str, now: u64) -> Option<Budget> {
-        self.budgets.paused(host, now)
-    }
-
-    /// Asks `host` what `plan` asks, and keeps the budget it answers with.
-    /// Callers check [`Self::paused`] first.
-    pub(super) async fn read(&mut self, host: &str, plan: &FetchPlan) -> Result<Batch, ReadError> {
-        let read = self.forge.read(host, plan).await;
-        if let Ok(Batch {
-            budget: Some(budget),
-            ..
-        }) = &read
-        {
-            self.keep_budget(host, budget);
-        }
-        read
-    }
-
-    fn keep_budget(&mut self, host: &str, budget: &Budget) {
-        let Budget {
-            remaining,
-            resets_at,
-            cost,
-        } = *budget;
-        match cost {
-            Some(cost) if cost > DEAREST_MEASURED_COST => tracing::warn!(
-                host,
-                cost,
-                remaining,
-                dearest_measured = DEAREST_MEASURED_COST,
-                "a pull request query cost more rate-limit points than rho measured for its dearest"
-            ),
-            cost => tracing::debug!(host, ?cost, remaining, "read pull requests"),
-        }
-        // Nothing reads the host again until the reset, so this is the one
-        // warning of the pause.
-        if remaining <= BUDGET_FLOOR {
-            tracing::warn!(
-                host,
-                remaining,
-                floor = BUDGET_FLOOR,
-                resets_at,
-                "pausing pull request reads on this host until its rate limit resets"
-            );
-        }
-        self.budgets.keep(host, budget.clone());
     }
 }
 

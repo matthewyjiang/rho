@@ -32,7 +32,7 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use rho_sdk::SessionId;
@@ -43,7 +43,7 @@ use crate::app::pull_requests::ScriptedForge;
 use crate::{
     app::{
         daemon_host::wire::session_to_wire,
-        pull_requests::{unix_ms, Forge, PullRequestInbox, PullRequests, WATCH_POLL},
+        pull_requests::{unix_ms, ForgeRegistry, PullRequestInbox, PullRequests, WATCH_POLL},
     },
     session::Session as StoredSession,
 };
@@ -68,10 +68,10 @@ struct Kept {
 
 impl PullRequestWake {
     /// Opens the service over the records in the daemon's state dir under
-    /// `rho_home`, reading pull requests through `forge`.
-    pub(super) fn open(rho_home: &Path, forge: Arc<dyn Forge>) -> Self {
+    /// `rho_home`, reading pull requests through `forges`.
+    pub(super) fn open(rho_home: &Path, forges: impl Into<ForgeRegistry>) -> Self {
         Self {
-            service: PullRequests::open(&rho_home.join("daemon"), forge),
+            service: PullRequests::open(&rho_home.join("daemon"), forges),
             kept: Mutex::default(),
         }
     }

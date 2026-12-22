@@ -100,8 +100,8 @@ impl Sessions {
                 Some((named, (workspace, worktree)))
             })
             .unzip();
-        let checkouts = checkout::resolve_each(workspaces).await;
         let service = self.pull_requests.service();
+        let checkouts = checkout::resolve_each(service.forges(), workspaces).await;
         let sessions = found
             .into_iter()
             .zip(checkouts)
@@ -130,10 +130,11 @@ impl Sessions {
             _ => return Err(not_known("read")),
         };
         let workspace = self.required_workspace(&id).await?;
+        let service = self.pull_requests.service();
         let target = match &params.target {
             wire::PullRequestTarget::Branch => ShowTarget::Branch,
             wire::PullRequestTarget::Linked { pull_request } => ShowTarget::Linked(
-                resolve_pull_request(pull_request, &workspace)
+                resolve_pull_request(service.forges(), pull_request, &workspace)
                     .await
                     .map_err(refusal)?,
             ),
@@ -145,10 +146,9 @@ impl Sessions {
             .session_worktrees(std::slice::from_ref(&id))
             .pop()
             .flatten();
-        let checkout = checkout::resolve(&workspace, worktree_of(&workspace, own.as_ref())).await;
-        let detail = self
-            .pull_requests
-            .service()
+        let worktree = worktree_of(&workspace, own.as_ref());
+        let checkout = checkout::resolve(service.forges(), &workspace, worktree).await;
+        let detail = service
             .show(&id, checkout, target, read, now)
             .await
             .map_err(refusal)?;

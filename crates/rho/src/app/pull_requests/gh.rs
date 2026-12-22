@@ -31,11 +31,12 @@ use crate::{
 /// Reads pull requests from a forge host.
 ///
 /// The PR service's poller is the only caller, and it makes one read at a
-/// time, so implementors need not queue. `GhCli` is the one production
-/// implementor; tests script answers. An implementor answers what it could
-/// read, with parts it couldn't (a missing repository, a PR number with no
-/// PR) inside the [`Batch`], and returns [`ReadError`] only when nothing in
-/// the query was answered.
+/// time, so implementors need not queue. Which one reads a host is
+/// [`super::registry::ForgeRegistry`]'s to say. `GhCli` is the one
+/// production implementor; tests script answers. An implementor answers
+/// what it could read, with parts it couldn't (a missing repository, a PR
+/// number with no PR) inside the [`Batch`], and returns [`ReadError`] only
+/// when nothing in the query was answered.
 pub(crate) trait Forge: Send + Sync {
     /// Asks `host`, such as `github.com`, what `plan` asks, in one query.
     fn read<'a>(

@@ -1,8 +1,8 @@
 //! What a session's workspace has checked out, asked of `git` when a
 //! client lists or shows the session: the branch whose pull request the
-//! session shows. Only a branch whose `origin` is on github.com is looked
-//! up: a lookup runs `gh` against the origin's host, and `gh` would send
-//! that host the user's sign-in for it.
+//! session shows. Only a branch whose `origin` is on a host the
+//! [`ForgeRegistry`] serves is looked up: a lookup sends the origin's host
+//! the user's sign-in for it.
 
 use std::{
     path::{Path, PathBuf},
@@ -12,7 +12,10 @@ use std::{
 use futures_util::{stream, StreamExt as _};
 use tokio::process::Command;
 
-use super::model::{BranchId, RepoId, GITHUB};
+use super::{
+    model::{BranchId, RepoId},
+    registry::ForgeRegistry,
+};
 use crate::git::output_within;
 
 /// The most workspaces [`resolve_each`] asks `git` about at once.
@@ -31,10 +34,10 @@ pub(crate) enum Checkout {
     /// No branch: a commit, abbreviated as `git` abbreviates it.
     Detached { commit: String },
     /// A branch of a repository with no `origin`, or one whose `origin` is
-    /// not on github.com.
+    /// on a host the registry does not serve.
     NoForge { branch: String },
-    /// A branch of the github.com repository `origin` names, checked out in
-    /// `worktree`.
+    /// A branch of the repository `origin` names, on a host the registry
+    /// serves, checked out in `worktree`.
     Branch {
         branch: BranchId,
         worktree: Worktree,
@@ -55,7 +58,7 @@ pub(crate) enum Worktree {
 
 impl Checkout {
     /// The branch whose pull request is looked up; `None` when the checkout
-    /// is on no branch of a github.com repository.
+    /// is on no branch of a repository on a host the registry serves.
     pub(super) fn branch(&self) -> Option<&BranchId> {
         match self {
             Self::Branch { branch, .. } => Some(branch),
@@ -67,8 +70,12 @@ impl Checkout {
 /// What `workspace`, which is `worktree`, has checked out: `git
 /// symbolic-ref --short -q HEAD` names the branch (exit 1 means none, and
 /// `rev-parse --short HEAD` names the commit; anything else, no
-/// repository), and `origin` its repository, when that is on github.com.
-pub(crate) async fn resolve(workspace: &Path, worktree: Worktree) -> Checkout {
+/// repository), and `origin` its repository, when `forges` serves its host.
+pub(crate) async fn resolve(
+    forges: &ForgeRegistry,
+    workspace: &Path,
+    worktree: Worktree,
+) -> Checkout {
     let Some(head) = git(workspace, &["symbolic-ref", "--short", "-q", "HEAD"]).await else {
         return Checkout::NotGit;
     };
@@ -87,7 +94,7 @@ pub(crate) async fn resolve(workspace: &Path, worktree: Worktree) -> Checkout {
     }
     let branch = stdout(&head);
     match origin(workspace).await {
-        Some(repo) if repo.host == GITHUB => Checkout::Branch {
+        Some(repo) if forges.serves(&repo.host) => Checkout::Branch {
             branch: BranchId { repo, branch },
             worktree,
         },
@@ -97,9 +104,12 @@ pub(crate) async fn resolve(workspace: &Path, worktree: Worktree) -> Checkout {
 
 /// What each workspace, which is its worktree, has checked out, in order,
 /// [`RESOLVES_AT_ONCE`] at a time.
-pub(crate) async fn resolve_each(workspaces: Vec<(PathBuf, Worktree)>) -> Vec<Checkout> {
+pub(crate) async fn resolve_each(
+    forges: &ForgeRegistry,
+    workspaces: Vec<(PathBuf, Worktree)>,
+) -> Vec<Checkout> {
     stream::iter(workspaces)
-        .map(|(workspace, worktree)| async move { resolve(&workspace, worktree).await })
+        .map(|(workspace, worktree)| async move { resolve(forges, &workspace, worktree).await })
         .buffered(RESOLVES_AT_ONCE)
         .collect()
         .await

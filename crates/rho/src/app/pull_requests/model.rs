@@ -5,8 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The host every session may read pull requests on, and the only one a
-/// branch's pull request is looked up on.
+/// GitHub's host, which the built-in `gh` serves in every
+/// [`super::registry::ForgeRegistry`].
 pub(crate) const GITHUB: &str = "github.com";
 
 /// A repository on a forge, named as its origin remote's URL names it.

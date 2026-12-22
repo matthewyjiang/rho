@@ -1,8 +1,10 @@
-//! GitHub pull requests the daemon links to sessions and watches for them.
+//! Pull requests the daemon links to sessions and watches for them.
 //!
 //! - [`model`]: what a PR is, and what one batched read asks and answers.
 //! - [`gh_query`]: the GraphQL query for a read, and its parser.
 //! - [`gh`]: the [`gh::Forge`] seam and `GhCli`, which runs `gh` for it.
+//! - [`registry`]: [`ForgeRegistry`], which forge serves a host, and the
+//!   one door to the forges.
 //! - [`watch`]: the pure evaluator of one watch against one read.
 //! - [`news`]: news as the model reads it and as clients show it.
 //! - [`record`]: what the daemon keeps for one session: links, watches, news.
@@ -11,8 +13,7 @@
 //! - [`checkout`]: what a session's workspace has checked out.
 //! - [`interest`]: the leases clients take on what they list and show.
 //! - [`due`]: what a poll pass reads, from the state and the leases.
-//! - [`poller`]: one poll pass, the reads a show or a watch makes itself,
-//!   and the one door to the forge.
+//! - [`poller`]: one poll pass, the reads a show or a watch makes itself.
 //! - [`reads`]: what reads of the forge learned, and how it is kept.
 //! - [`inbox`]: [`PullRequestInbox`], one session's side of the service.
 //! - [`wire`]: a session's pull requests as `rho-protocol` sends them.
@@ -32,6 +33,7 @@ mod news;
 mod poller;
 mod reads;
 mod record;
+mod registry;
 mod service;
 mod state;
 mod store;
@@ -42,7 +44,7 @@ mod wire;
 
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
-    gh::{gh_failure, login_shell_gh, quiet_gh, Forge, GhCli},
+    gh::{gh_failure, login_shell_gh, quiet_gh, GhCli},
     inbox::{
         resolve_pull_request, CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch,
         PullRequestError, PullRequestInbox, Unlinked, Unwatched, Watched,
@@ -50,6 +52,7 @@ pub(crate) use self::{
     model::{Mergeable, PrState, Rollup},
     poller::WATCH_POLL,
     record::LinkOrigin,
+    registry::ForgeRegistry,
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
     state::Gate,
 };
