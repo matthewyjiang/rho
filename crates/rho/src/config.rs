@@ -51,7 +51,7 @@ pub(crate) mod entries;
 
 #[path = "config_forges.rs"]
 mod forges;
-pub(crate) use forges::{ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
+pub(crate) use forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
 
 #[path = "config_mcp_servers.rs"]
 mod mcp_servers;

@@ -40,6 +40,7 @@ use crate::{
     app::{
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
+        user_login::UserLogin,
     },
     daemon::{Ending, Shutdown},
 };
@@ -172,7 +173,8 @@ impl DaemonHost {
         store_environment: Option<CredentialStoreBackend>,
         this_machine: ThisMachine,
     ) -> Self {
-        let forges = ForgeRegistry::for_daemon();
+        let login = Arc::new(UserLogin::of_this_account());
+        let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
@@ -207,7 +209,7 @@ impl DaemonHost {
             history_reads: Arc::new(tokio::sync::Semaphore::new(HISTORY_READS)),
             monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
-            machine: machine::Machine::new(rho_home, daemon, uploads, &sessions)
+            machine: machine::Machine::new(rho_home, daemon, uploads, &sessions, login)
                 .with_runtime_installs(Arc::clone(&work.installs))
                 .with_push(Arc::clone(&push))
                 .with_mesh(this_machine.clone(), Arc::clone(&sessions)),

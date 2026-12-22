@@ -11,7 +11,7 @@
 //! branch's pull request is then the session's own; it leases what it
 //! names, so the service reads it while clients look. Pull request text is
 //! resolved in that workspace by the one resolver the agent's tools use
-//! (`resolve_pull_request`). Each handler takes `now` from the daemon host,
+//! (`PullRequestInbox::resolve`). Each handler takes `now` from the daemon host,
 //! so tests run them at a fixed time.
 //!
 //! A loaded session's clients follow its pull requests as
@@ -37,8 +37,7 @@ use super::{
 use crate::{
     app::pull_requests::{
         checkout::{self, Worktree},
-        resolve_pull_request, ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead,
-        ShowTarget,
+        ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
     },
     config::ForgesConfig,
     session::Session as StoredSession,
@@ -155,9 +154,12 @@ impl Sessions {
         let target = match &params.target {
             wire::PullRequestTarget::Branch => ShowTarget::Branch,
             wire::PullRequestTarget::Linked { pull_request } => ShowTarget::Linked(
-                resolve_pull_request(service.forges(), pull_request, &workspace)
+                self.pull_requests
+                    .inbox(&id, &workspace)
+                    .resolve(pull_request)
                     .await
-                    .map_err(refusal)?,
+                    .map_err(refusal)?
+                    .pr,
             ),
             // Unreachable, as for `read` above.
             _ => return Err(not_known("target")),

@@ -94,6 +94,7 @@ pub mod display;
 #[cfg(not(target_family = "wasm"))]
 mod endpoint;
 mod error;
+pub mod forge_adapter;
 mod forward;
 mod frame_stream;
 mod host_streams;

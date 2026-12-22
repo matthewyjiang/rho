@@ -36,6 +36,10 @@ pub(crate) enum Checkout {
     /// A branch of a repository with no `origin`, or one whose `origin` is
     /// on a host the registry does not trust.
     NoForge { branch: String },
+    /// The default branch, which has no pull request of its own, of a
+    /// repository on a host with an adapter: git says so, as the format has
+    /// no word for it.
+    DefaultBranch { branch: String },
     /// A branch of the repository `origin` names, on a host the registry
     /// trusts, checked out in `worktree`.
     Branch {
@@ -62,7 +66,10 @@ impl Checkout {
     pub(super) fn branch(&self) -> Option<&BranchId> {
         match self {
             Self::Branch { branch, .. } => Some(branch),
-            Self::NotGit | Self::Detached { .. } | Self::NoForge { .. } => None,
+            Self::NotGit
+            | Self::Detached { .. }
+            | Self::NoForge { .. }
+            | Self::DefaultBranch { .. } => None,
         }
     }
 }
@@ -93,13 +100,28 @@ pub(crate) async fn resolve(
         Some(_) | None => return Checkout::NotGit,
     }
     let branch = stdout(&head);
-    match origin(workspace).await {
-        Some(repo) if forges.trusts(&repo.host).await => Checkout::Branch {
-            branch: BranchId { repo, branch },
-            worktree,
-        },
-        Some(_) | None => Checkout::NoForge { branch },
+    let repo = match origin(forges, workspace).await {
+        Some(repo) if forges.trusts(&repo.host).await => repo,
+        Some(_) | None => return Checkout::NoForge { branch },
+    };
+    if forges.adapter(&repo.host).await.is_some()
+        && default_branch(workspace).await.as_ref() == Some(&branch)
+    {
+        return Checkout::DefaultBranch { branch };
     }
+    Checkout::Branch {
+        branch: BranchId { repo, branch },
+        worktree,
+    }
+}
+
+/// The default branch of `workspace`'s `origin`, as the clone or a later
+/// `git remote set-head` kept it; `None` when neither did.
+async fn default_branch(workspace: &Path) -> Option<String> {
+    let args = ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"];
+    let output = git(workspace, &args).await?;
+    let head = output.status.success().then(|| stdout(&output))?;
+    head.strip_prefix("origin/").map(str::to_owned)
 }
 
 /// What each workspace, which is its worktree, has checked out, in order,
@@ -116,13 +138,19 @@ pub(crate) async fn resolve_each(
 }
 
 /// The repository `workspace`'s `origin` remote names on any forge, if
-/// git answers in time.
-pub(super) async fn origin(workspace: &Path) -> Option<RepoId> {
+/// git answers in time, read as the forge `forges` has for its host names
+/// repositories.
+pub(super) async fn origin(forges: &ForgeRegistry, workspace: &Path) -> Option<RepoId> {
     let output = git(workspace, &["remote", "get-url", "origin"]).await?;
     if !output.status.success() {
         return None;
     }
-    RepoId::from_url(std::str::from_utf8(&output.stdout).ok()?)
+    let url = std::str::from_utf8(&output.stdout).ok()?;
+    let repo = RepoId::from_url(url)?;
+    if forges.adapter(&repo.host).await.is_some() {
+        return RepoId::from_url_nested(url);
+    }
+    Some(repo)
 }
 
 /// `git -C workspace args`, run with the daemon's own environment within

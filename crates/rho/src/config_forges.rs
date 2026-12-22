@@ -12,8 +12,28 @@ use serde::{Deserialize, Serialize};
 
 /// Each configured host's forge.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(transparent)]
+#[serde(
+    try_from = "BTreeMap<ForgeHost, ForgeConfig>",
+    into = "BTreeMap<ForgeHost, ForgeConfig>"
+)]
 pub(crate) struct ForgesConfig(BTreeMap<ForgeHost, ForgeConfig>);
+
+impl TryFrom<BTreeMap<ForgeHost, ForgeConfig>> for ForgesConfig {
+    type Error = String;
+
+    fn try_from(forges: BTreeMap<ForgeHost, ForgeConfig>) -> Result<Self, String> {
+        for (host, forge) in &forges {
+            forge.may_serve(host)?;
+        }
+        Ok(Self(forges))
+    }
+}
+
+impl From<ForgesConfig> for BTreeMap<ForgeHost, ForgeConfig> {
+    fn from(forges: ForgesConfig) -> Self {
+        forges.0
+    }
+}
 
 impl ForgesConfig {
     pub(crate) fn is_empty(&self) -> bool {
@@ -26,12 +46,116 @@ impl ForgesConfig {
     }
 }
 
-/// One `[forges."<host>"]` entry: the built-in `gh` forge, run as the
-/// program `gh` names.
+/// One `[forges."<host>"]` entry.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "ForgeEntry", into = "ForgeEntry")]
+pub(crate) enum ForgeConfig {
+    /// The built-in `gh` forge, run as this program.
+    Gh(ForgeProgram),
+    /// An adapter: a program that connects another forge.
+    Adapter(AdapterConfig),
+}
+
+/// How to run an adapter. rho adds the verb as the last argument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AdapterConfig {
+    pub(crate) program: ForgeProgram,
+    pub(crate) args: Vec<String>,
+    /// The variables it gets besides the base set, by the name it sees:
+    /// each one's name in the login environment, as for an MCP server.
+    pub(crate) env_from_env: BTreeMap<String, String>,
+}
+
+/// A [`ForgeConfig`] as `config.toml` holds it.
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ForgeConfig {
-    pub(crate) gh: ForgeProgram,
+struct ForgeEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gh: Option<ForgeProgram>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    env_from_env: BTreeMap<String, String>,
+}
+
+impl ForgeConfig {
+    /// Refuses an adapter for github.com, which rho serves itself.
+    pub(crate) fn may_serve(&self, host: &ForgeHost) -> Result<(), String> {
+        match self {
+            Self::Adapter(_) if host.0 == "github.com" => Err(
+                "rho reads github.com itself, so its entry takes `gh` and no `command`".to_owned(),
+            ),
+            Self::Adapter(_) | Self::Gh(_) => Ok(()),
+        }
+    }
+}
+
+impl AdapterConfig {
+    /// `command`, the program and its arguments, given `env_from_env`.
+    pub(crate) fn new(
+        command: Vec<String>,
+        env_from_env: BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let mut words = command.into_iter();
+        let program = words
+            .next()
+            .ok_or("`command` names no program; give it as the first of the list")?;
+        crate::tools::mcp::validate_stdio_environment(&BTreeMap::new(), &env_from_env, &[])
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            program: ForgeProgram::try_from(program)?,
+            args: words.collect(),
+            env_from_env,
+        })
+    }
+}
+
+impl TryFrom<ForgeEntry> for ForgeConfig {
+    type Error = String;
+
+    fn try_from(entry: ForgeEntry) -> Result<Self, String> {
+        match entry {
+            ForgeEntry {
+                gh: Some(gh),
+                command: None,
+                env_from_env,
+            } if env_from_env.is_empty() => Ok(Self::Gh(gh)),
+            ForgeEntry {
+                gh: Some(_),
+                command: None,
+                ..
+            } => Err("`env_from_env` goes with `command`; `gh` gets the login environment".into()),
+            ForgeEntry {
+                gh: None,
+                command: Some(command),
+                env_from_env,
+            } => AdapterConfig::new(command, env_from_env).map(Self::Adapter),
+            ForgeEntry { .. } => {
+                Err("a forge has either `gh` or `command`, and not both".to_owned())
+            }
+        }
+    }
+}
+
+impl From<ForgeConfig> for ForgeEntry {
+    fn from(forge: ForgeConfig) -> Self {
+        match forge {
+            ForgeConfig::Gh(gh) => Self {
+                gh: Some(gh),
+                command: None,
+                env_from_env: BTreeMap::new(),
+            },
+            ForgeConfig::Adapter(AdapterConfig {
+                program,
+                args,
+                env_from_env,
+            }) => Self {
+                gh: None,
+                command: Some(std::iter::once(program.into()).chain(args).collect()),
+                env_from_env,
+            },
+        }
+    }
 }
 
 /// A forge's host as rho keeps every host: in lowercase, with no scheme,

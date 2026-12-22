@@ -22,14 +22,15 @@ use super::{
 #[cfg(doc)]
 use crate::app::pull_requests::ForgeRegistry;
 use crate::{
-    app::pull_requests::{gh_failure, holds_sign_in, no_forge},
+    app::pull_requests::{gh_failure, holds_sign_in, no_forge, PrId, RepoId, Runs},
     config::ForgeProgram,
 };
 
 /// Answers `rho/forge/act`: does the action through the forge that serves
 /// the pull request's host ([`ForgeRegistry::serving`]). Refuses what
 /// [`act`] does before anything runs, and fails when no forge serves the
-/// host or its program is missing.
+/// host or its program is missing. An adapter does it as
+/// `ExternalForge::act` says.
 pub(super) async fn act_by_host(
     machine: &Machine,
     caller: Caller,
@@ -42,7 +43,7 @@ pub(super) async fn act_by_host(
     } = params;
     pull_request.host.make_ascii_lowercase();
     log_act(&caller, FORGE_ACT, &pull_request, &action, None);
-    let pr = pr(action)?;
+    let pr = pr(action.clone())?;
     within_deadline(async {
         let host = pull_request.host.as_str();
         let (environment, origin) = machine.login_environment_and_origin().await;
@@ -61,7 +62,22 @@ pub(super) async fn act_by_host(
             held.map_err(|error| failed(error.to_string()))
         };
         let served = machine.forges().serving(host, signed_in).await?;
-        let program = served.ok_or_else(|| failed(no_forge(host)))?.program;
+        let program = match served.ok_or_else(|| failed(no_forge(host)))?.runs {
+            Runs::Gh(program) => program,
+            Runs::Adapter(adapter) => {
+                let PullRequestId { owner, name, .. } = &pull_request;
+                let id = PrId {
+                    repo: RepoId {
+                        host: host.to_owned(),
+                        owner: owner.clone(),
+                        name: name.clone(),
+                    },
+                    number: pull_request.number,
+                };
+                let acted = adapter.act(&id, action).await;
+                return acted.map_err(|error| failed(error.message));
+            }
+        };
         let gh = locate(program).await?;
         run(&gh, &environment, &pull_request, pr).await
     })

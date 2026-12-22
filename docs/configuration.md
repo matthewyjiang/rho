@@ -99,7 +99,7 @@ cycle_permission_mode = "alt+m"
 | Permission mode | [Permission modes](/configuration/permissions) |
 | Concurrent agents, subagents, session depth, rewind | [Behavior](#behavior) |
 | Where session worktrees start | [Git](#git) |
-| Pull requests on GitHub Enterprise | [Source control forges](#source-control-forges) |
+| Pull requests on GitHub Enterprise, Gitea, GitLab and other forges | [Source control forges](#source-control-forges) |
 | Questionnaire timeout | [Questionnaire timeout](#questionnaire-timeout) |
 | Push notification grace period | [Push notifications](#push-notifications) |
 | Prompt templates | [Prompt templates](#prompt-templates) |
@@ -425,7 +425,9 @@ Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
 ## Source control forges
 
-The [daemon](/daemon#pull-requests) reads and acts on pull requests with GitHub's CLI, `gh`. On github.com it needs no config. `[forges]` adds another host, such as a GitHub Enterprise server. Each entry is named by its host, and `gh` says which `gh` to run for it:
+The [daemon](/daemon#pull-requests) reads and acts on pull requests with GitHub's CLI, `gh`. On github.com it needs no config. `[forges]` adds another host. Each entry is named by its host and has either `gh`, for a GitHub Enterprise server, or `command`, for any other forge.
+
+`gh` says which `gh` to run:
 
 ```toml
 [forges."ghe.example.com"]
@@ -446,9 +448,20 @@ A github.com entry replaces the `gh` rho finds by itself:
 gh = "/opt/gh/bin/gh"
 ```
 
+`command` runs a [forge adapter](/integrations/forge-adapters), a program that connects a forge such as Gitea or GitLab:
+
+```toml
+[forges."git.example.com"]
+command = ["rho-forge-gitea", "--url", "https://git.example.com"]
+env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
+```
+
+- `command` is the program and its arguments. The program is a name on your login `PATH`, an absolute path, or one from your home. rho runs it without a shell, from your home folder. github.com takes no `command`.
+- `env_from_env` is optional. It names the variables the adapter gets from your login environment, as for an [MCP server](/integrations/mcp#stdio-servers): each key is the name the adapter sees, and its value the name in your environment. The adapter gets no other variables but the base ones, such as `PATH` and `HOME`. Put a token in your environment, never in `command`.
+
 A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on github.com and on hosts with an entry.
 
-Write the host in lowercase, with no scheme, port or path. A change applies without a restart. Only your own `~/.rho/config.toml` can hold these entries, never a repository's files, since each names a program the daemon runs. A rho older than this section refuses a config that has it, so remove it before going back to one.
+Write the host in lowercase, with no scheme, port or path. A change applies without a restart. Only your own `~/.rho/config.toml` can hold these entries, never a repository's files, since each names a program the daemon runs. A rho older than this section refuses a config that has it, and one older than `command` refuses an entry with that, so remove them before going back to one.
 
 ## Codemode
 

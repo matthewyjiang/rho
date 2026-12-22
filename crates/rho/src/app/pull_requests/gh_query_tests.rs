@@ -131,7 +131,7 @@ fn a_real_answer_reads_by_its_aliases() {
     assert_eq!(detail.summary, **found, "the detail reads the same summary");
     assert_eq!(
         (detail.additions, detail.deletions, detail.changed_files),
-        (111, 4, 8)
+        (Some(111), Some(4), Some(8))
     );
     assert_eq!(detail.checks_total, 2);
     let checks: Vec<(CheckStatus, Option<&str>)> = detail
@@ -503,9 +503,9 @@ fn a_full_read_takes_what_the_watch_needs() {
         head: "widgets".to_owned(),
         base: "main".to_owned(),
         body: String::new(),
-        additions: 1,
-        deletions: 0,
-        changed_files: 1,
+        additions: Some(1),
+        deletions: Some(0),
+        changed_files: Some(1),
         review: Review::Approved,
         checks: vec![
             check("test", 2, Some(true)),
@@ -558,6 +558,7 @@ fn a_full_read_takes_what_the_watch_needs() {
         viewer: Some("rho-bot".to_owned()),
         merged_by: Some("bob".to_owned()),
         merge_commit: Some("9f8e7d6".to_owned()),
+        actions: GH_ACTIONS.to_vec(),
     };
     let widgets = id.repo.clone();
     assert_eq!(
@@ -569,10 +570,8 @@ fn a_full_read_takes_what_the_watch_needs() {
                 cost: Some(1),
             }),
             default_branches: vec![(widgets, Some("main".to_owned()))],
-            branches: Vec::new(),
-            links: Vec::new(),
             details: vec![(id, Some(detail))],
-            missing: Vec::new(),
+            ..Batch::default()
         }
     );
 }

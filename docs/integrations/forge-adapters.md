@@ -1,0 +1,395 @@
+---
+title: Forge adapters
+---
+
+A forge adapter connects a source control forge, such as Gitea, GitLab or Bitbucket, to rho. It is a program you write in any language. It wraps the forge's API or CLI and prints a fixed JSON format, and rho shows the forge's pull requests from that. "Pull request" here also means a GitLab merge request.
+
+The whole format is in one JSON Schema, [`forge-adapter.json`](https://github.com/matthewyjiang/rho/blob/main/crates/rho-protocol/schema/forge-adapter.json).
+
+## How rho runs an adapter
+
+rho starts one process for each call. It runs your command with the verb as the last argument, writes one JSON object to its stdin, and reads one JSON value from its stdout:
+
+```bash
+echo '{"host": "git.example.com"}' | rho-forge-gitea --url https://git.example.com describe
+```
+
+An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds, and an answer may be up to 8 MiB. rho then stops the adapter and everything it started. It reads with up to 8 calls of one adapter at once, and what a person does, such as a merge, doesn't wait for those.
+
+You add an adapter under its host in `~/.rho/config.toml`, on the machine whose sessions use it:
+
+```toml
+[forges."git.example.com"]
+command = ["rho-forge-gitea", "--url", "https://git.example.com"]
+env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
+```
+
+- **Program.** Give an absolute path, a path that starts with `~/`, or a name to find on the login `PATH`. rho skips relative `PATH` entries. It runs the program without a shell, from your home folder, so a repository can't supply it.
+- **Environment.** The environment starts empty. rho sets the same base variables as for [hooks](/hooks/protocol) and [MCP servers](/integrations/mcp#stdio-servers), such as `PATH`, `HOME` and the locale, from your login environment. Then it sets the variables `env_from_env` names. Its keys are the names your adapter sees, and its values are the names in your login environment.
+- **Credentials.** rho passes nothing from its credential store. Your adapter reads its token from a variable you list, or uses the sign-in of the CLI it wraps.
+- **Logs.** rho logs the host, the verb, the pull request, how long the call took and the kind of error. It never logs stdin, stdout, stderr or the command's arguments.
+- **github.com.** rho reads github.com itself and refuses an adapter for it.
+
+An edit of the entry applies to the next call. rho reads your login environment once, so after you change the value of a variable, restart the daemon with `rho daemon stop`. A variable or program that was missing is looked for again.
+
+An adapter runs in the background, with no client connected, so an adapter must never ask a question.
+
+## Verbs
+
+| Verb | Reads | Prints | Required |
+| --- | --- | --- | --- |
+| `describe` | `host` | What the adapter can do | Yes |
+| `branch` | `host`, `repo`, `branch` | A summary, or `null` | Yes |
+| `summary` | `host`, `repo`, `number` | A summary | Yes |
+| `detail` | `host`, `repo`, `number` | A summary with more fields | If `verbs` lists it |
+| `status` | `host` | The accounts it is signed in with | If `verbs` lists it |
+| `act` | `host`, `repo`, `number`, `action` | `{}` | If `actions` lists anything |
+
+`repo` is `{"owner": "group/subgroup", "name": "app"}`. The owner is everything before the repository's name, so it may contain `/`.
+
+Rules for every answer:
+
+- **A field may be left out** unless this page calls it required. `null` means the same as leaving it out.
+- **A field rho doesn't know is ignored.** Ignore the fields you don't know in a request too, since a later rho may add some.
+- **A value that isn't in a field's list is an error.** Translate your forge's words into rho's. If a `state` is `opened`, rho reports that `state` is wrong. The exceptions are `verbs`, `actions`, `merge_methods` and an error's `kind`, where a later rho may know more values. rho ignores a verb, action or method it doesn't know.
+- **Times** are RFC 3339 strings, such as `2026-12-21T21:22:00Z`.
+- **Links** are whole `http` or `https` URLs.
+- **Ids** are strings, also when the forge gives numbers.
+- **Commit ids** are whole: 40 hex digits, or 64 in a SHA-256 repository. Bitbucket Cloud's pull requests give 12, so look up the whole id there.
+
+### `describe`
+
+```json
+{
+  "protocol": 1,
+  "name": "Gitea",
+  "verbs": ["detail", "status"],
+  "actions": ["comment", "ready", "draft", "merge"]
+}
+```
+
+`protocol` and `name` are required. `protocol` is `1`, the version of this format.
+
+### `branch`
+
+`branch` finds the pull request that merges from a branch. It reads:
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "branch": "fix/login"
+}
+```
+
+Print its [summary](#summary), or `null` when it has none. Prefer an open pull request, then the newest. Leave out one that merges from a branch of the same name in another repository, such as a fork of this one.
+
+The summary's `repo` is the one the pull request is in. That may be another repository on the same host than the one in the request. When the branch is in a fork, for example, its pull request is usually in the repository the fork was made from.
+
+### `summary`
+
+`summary` reads one pull request by its number:
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12
+}
+```
+
+It prints:
+
+```json
+{
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "title": "Fix login",
+  "url": "https://git.example.com/team/app/pulls/12",
+  "state": "open",
+  "rollup": "passing",
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+  "updated_at": "2026-12-21T21:22:00Z",
+  "opened_at": "2026-12-20T09:00:00Z"
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `repo`, `number` | Required. For `summary` and `detail`, copy them from the request. For `branch`, see [above](#branch). |
+| `title` | Required. |
+| `url` | Required. Its page on the forge. |
+| `state` | Required. `open`, `draft`, `merged` or `closed`. |
+| `rollup` | Its checks together: `none`, `pending`, `passing` or `failing`. `none` says it has no checks, so leave `rollup` out if you don't read them. |
+| `head_oid` | Its head commit. Required to [merge](#merging). |
+| `updated_at` | When it last changed, which a new comment does too. rho reads the detail again when this, `head_oid` or `rollup` changes. |
+| `opened_at` | When it was opened. |
+| `merged_at` | When it merged. |
+
+### `detail`
+
+`detail` reads what `summary` reads. It prints the summary's fields, with the same values, and any of these:
+
+| Field | Value |
+| --- | --- |
+| `author` | The login that opened it. |
+| `head`, `base` | The branch it merges from, and the one it merges into. |
+| `body` | Its description, in Markdown. |
+| `additions`, `deletions`, `changed_files` | Counts. Leave out one the forge doesn't give. |
+| `review` | `none`, `required`, `changes_requested` or `approved`. `none` says that none is required or given, so leave `review` out if you don't read it. |
+| `mergeable` | `clean`, `conflicting` or `undetermined`. Default `undetermined`. |
+| `merge_methods` | Any of `merge`, `squash` and `rebase`, the repository's default first. |
+| `checks` | The checks on its head commit. If there are too many, give the ones that need a look first: failed, running, pending, cancelled. |
+| `checks_total` | How many checks it has, when `checks` leaves some out. |
+| `posts`, `older_posts` | Its newest comments and reviews, oldest first, and how many older ones you left out. |
+| `threads`, `older_threads` | Its newest threads on the code, oldest first, and how many older ones you left out. |
+| `viewer` | The login the adapter is signed in as. rho doesn't report that account's own posts as news. |
+| `merged_by`, `merge_commit` | Who merged it, and the commit it merged as. |
+
+```json
+{
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "title": "Fix login",
+  "url": "https://git.example.com/team/app/pulls/12",
+  "state": "open",
+  "rollup": "failing",
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+  "author": "ana",
+  "head": "fix/login",
+  "base": "main",
+  "body": "Keeps the session after a redirect.",
+  "review": "changes_requested",
+  "mergeable": "clean",
+  "merge_methods": ["squash", "merge"],
+  "checks": [
+    {
+      "name": "test",
+      "status": "failed",
+      "workflow": "ci",
+      "url": "https://git.example.com/team/app/actions/runs/7",
+      "required": true
+    }
+  ],
+  "posts": [
+    {
+      "id": "review-31",
+      "author": "ben",
+      "at": "2026-12-21T20:00:00Z",
+      "body": "One question on the redirect.",
+      "verdict": "changes_requested",
+      "url": "https://git.example.com/team/app/pulls/12#issuecomment-31"
+    }
+  ],
+  "threads": [
+    {
+      "id": "58",
+      "path": "src/login.rs",
+      "line": 40,
+      "state": "open",
+      "comments": [
+        { "id": "58", "author": "ben", "at": "2026-12-21T20:00:00Z", "body": "Why 302?" }
+      ]
+    }
+  ],
+  "viewer": "ana"
+}
+```
+
+- **Check.** `name` and `status` are required. `status` is `failed`, `running`, `pending`, `cancelled`, `passed`, `neutral` or `skipped`.
+- **Post.** `id` and `at` are required. An `id` stays the same on every read and differs from every other post's on the pull request. Some forges number comments and reviews apart, so add a prefix there. A review has a `verdict`: `approved`, `changes_requested`, `commented` or `dismissed`.
+- **Thread.** `id`, `path`, `state` and `comments` are required. `state` is `open`, `outdated` or `resolved`. Leave `line` out for a thread on a whole file. If there are too many comments, give the ones that start the thread and the newest, and count the rest in `more_comments`.
+
+### `status`
+
+```json
+{
+  "version": "0.1.0",
+  "accounts": [{ "login": "ana" }]
+}
+```
+
+`accounts` is required, and empty when the adapter is signed out. An account may have `active`, which is `false` for one the adapter isn't using, and `error`, which says why it doesn't work.
+
+### `act`
+
+`act` changes the pull request. rho asks only for the actions `describe` lists:
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "action": { "kind": "comment", "body": "Fixed in the last commit." }
+}
+```
+
+| `kind` | What to do |
+| --- | --- |
+| `comment` | Post `body`, in Markdown, on the pull request. |
+| `ready` | Mark it ready for review. |
+| `draft` | Turn it back into a draft. |
+| `merge` | Merge it with `method`, only at `head_oid`. |
+
+Print `{}` once the forge has taken the action. That includes a merge the forge put in a queue. The pull request stays `open` until it merges. An answer with an `error` counts as a failure even if the adapter exits 0.
+
+## Merging
+
+rho merges only the commit the person saw:
+
+1. An adapter that lists `merge` gives `head_oid` for every pull request that is `open` or `draft`. rho reports an error when it is missing. It also answers `detail`, whose `merge_methods` are the methods rho offers.
+2. Just before a merge, rho reads the summary again and refuses if `head_oid` has changed.
+3. rho runs `act`:
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "action": {
+    "kind": "merge",
+    "method": "squash",
+    "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c"
+  }
+}
+```
+
+Pass `head_oid` to the forge, so that it refuses a commit pushed after rho looked. Gitea takes it as `head_commit_id`, and GitLab as `sha`. Bitbucket Cloud's merge call takes no commit. There, read the head again right before you merge and fail if it differs. A push between those two calls can still get in.
+
+## Errors
+
+An adapter that can't answer exits nonzero and prints:
+
+```json
+{ "error": { "kind": "signed_out", "message": "Set GITEA_TOKEN to a Gitea access token." } }
+```
+
+| `kind` | When |
+| --- | --- |
+| `signed_out` | There is no sign-in for the host, or the forge refused it. |
+| `not_found` | There is no such repository or pull request, or the account can't see it. |
+| `failed` | Anything else. |
+
+The person sees `message`, so say what to do about it, and never put a token in it. If stdout isn't JSON, rho reports `failed` with the last line of stderr that isn't empty. For a Python traceback, that is the error itself.
+
+## The smallest useful adapter
+
+This Python program answers the three required verbs for a Gitea or Forgejo server. It takes the server's address as `--url`:
+
+```python
+#!/usr/bin/env python3
+import json, os, sys, urllib.error, urllib.parse, urllib.request
+
+request = json.load(sys.stdin)
+server = sys.argv[sys.argv.index("--url") + 1].rstrip("/")
+
+
+def fail(kind, message):
+    print(json.dumps({"error": {"kind": kind, "message": message}}))
+    sys.exit(1)
+
+
+def get(path):
+    call = urllib.request.Request(f"{server}/api/v1/{path}")
+    if token := os.environ.get("GITEA_TOKEN"):
+        call.add_header("Authorization", f"token {token}")
+    try:
+        with urllib.request.urlopen(call, timeout=30) as answer:
+            return json.load(answer)
+    except urllib.error.HTTPError as error:
+        kind = {401: "signed_out", 404: "not_found"}.get(error.code, "failed")
+        fail(kind, f"Gitea answered {error.code} {error.reason}.")
+    except OSError as error:
+        fail("failed", f"Could not reach {server}: {error}")
+    except ValueError:
+        fail("failed", f"{server} did not answer with JSON.")
+
+
+def summary(pull):
+    if pull["merged"]:
+        state = "merged"
+    elif pull["state"] == "closed":
+        state = "closed"
+    else:
+        state = "draft" if pull["draft"] else "open"
+    return {
+        "repo": request["repo"],
+        "number": pull["number"],
+        "title": pull["title"],
+        "url": pull["html_url"],
+        "state": state,
+        "head_oid": pull["head"]["sha"],
+        "updated_at": pull["updated_at"],
+        "opened_at": pull["created_at"],
+        "merged_at": pull["merged_at"],
+    }
+
+
+def pulls():
+    repo = request["repo"]
+    owner, name = (urllib.parse.quote(repo[key], safe="") for key in ("owner", "name"))
+    return f"repos/{owner}/{name}/pulls"
+
+
+match sys.argv[-1]:
+    case "describe":
+        answer = {"protocol": 1, "name": "Gitea"}
+    case "summary":
+        answer = summary(get(f"{pulls()}/{request['number']}"))
+    case "branch":
+        # Looks at the 50 pull requests that changed last, in this repository
+        # only: a fork's pull request in its parent repository is not found.
+        found = [
+            pull
+            for pull in get(f"{pulls()}?state=all&sort=recentupdate&limit=50")
+            if pull["head"]["label"] == request["branch"]
+            and pull["head"]["repo_id"] == pull["base"]["repo_id"]
+        ]
+        found.sort(key=lambda pull: (pull["state"] == "open", pull["number"]), reverse=True)
+        answer = summary(found[0]) if found else None
+    case verb:
+        fail("failed", f"This adapter has no {verb}.")
+
+print(json.dumps(answer))
+```
+
+With only these verbs rho shows the pull request's title, state and link, and can tell a session when it merges or closes. Add `detail` to show its description, checks and conversation, then `act`.
+
+## What rho does with it
+
+- **Links.** On a host with an adapter, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
+- **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
+- **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
+- **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
+
+## Checking an adapter
+
+`rho forge check` runs an adapter as the daemon would, against a pull request you give:
+
+```bash
+rho forge check https://git.example.com/team/app/pulls/12 -- rho-forge-gitea --url https://git.example.com
+```
+
+It runs `describe`, then each verb that `describe` lists. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
+
+It gives the adapter the variables that `env_from_env` names under the host in `config.toml`. Before you have an entry, name them with `--env GITEA_TOKEN`, or `--env GITEA_TOKEN=WORK_TOKEN` to read another one.
+
+Any JSON Schema validator that knows draft 2020-12 can check an adapter. The schema has a definition for what each verb reads and prints, such as `summary_input` and `summary_output`, and one for an error, `failure`. The file as a whole accepts anything, so point a small schema at the definition you want:
+
+```bash
+echo '{ "$ref": "forge-adapter.json#/$defs/summary_output" }' > summary.json
+echo '{"host": "gitea.com", "repo": {"owner": "gitea", "name": "tea"}, "number": 1}' \
+  | rho-forge-gitea --url https://gitea.com summary > answer.json
+check-jsonschema --schemafile summary.json answer.json
+```
+
+A schema can't check the rules that span two answers: `head_oid` when the adapter can merge, and a `repo` and `number` that match the request.
+
+## What was tried
+
+One adapter was tried with rho, on Gitea 28.5.0. It answered every verb, and rho showed, commented on, drafted, readied and squash-merged its pull requests. Gitea refused a merge when a commit was pushed after rho looked. The small program above was tried there too.
+
+Nothing else was tried:
+
+- No adapter was written for GitLab, Bitbucket or Forgejo. What this page says about them comes from their documentation.
+- On Gitea, these were not tried: merging with `merge` or `rebase`, a merge that has conflicts or that branch protection holds back, a scheduled merge, resolved and outdated threads, and a server behind HTTPS.

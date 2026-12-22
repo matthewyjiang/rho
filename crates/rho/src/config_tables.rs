@@ -189,8 +189,8 @@ fn apply(
         }
         (EditableTable::Forges, TableChange::Put { key, value }) => {
             let item = entries::to_item(value)?;
-            ForgeHost::try_from(key.to_owned())?;
-            decode_table::<ForgeConfig>(&item)?;
+            let host = ForgeHost::try_from(key.to_owned())?;
+            decode_table::<ForgeConfig>(&item)?.may_serve(&host)?;
             doc.set_item_at(&table.entry_path(key), Some(item));
             Ok(())
         }

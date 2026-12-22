@@ -26,7 +26,7 @@ use super::{
     agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
     automation, cli_config,
     config_repository::ConfigRepository,
-    daemon_cli, doctor_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
+    daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
     sdk_config::SdkBootstrapOptions,
     session_runtime::LeftOut,
     sessions_cli, workflow_cli, worktrees_cli,
@@ -237,6 +237,9 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     }
     if let Some(Command::Worktrees { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(worktrees_cli::run(command).await));
+    }
+    if let Some(Command::Forge { command }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(forge_cli::run(command).await));
     }
     if let Some(Command::Doctor { json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(doctor_cli::run(*json, cli).await));

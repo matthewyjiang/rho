@@ -4,26 +4,21 @@
 //! for the durable removal); its tool half links and watches pull requests
 //! for the session's agent.
 
-use std::{
-    collections::HashMap,
-    fmt,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use rho_sdk::SessionId;
 
 use super::{
-    checkout::{self, origin, Checkout, Worktree},
+    adapter::run::{AdapterFailed, FailedAs},
+    checkout::{self, Checkout, Worktree},
     gh::ReadError,
     model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState},
     news,
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
-    registry::ForgeRegistry,
     service::{Entry, Shared},
     state::{CheckTally, End, Gate, News, WatchState},
+    target::{self, Named},
     watch,
 };
 
@@ -69,9 +64,11 @@ pub(crate) struct Watched {
     pub(crate) pr: PrId,
     pub(crate) url: String,
     pub(crate) state: PrState,
-    /// The head commit's oid.
+    /// The head commit's oid; empty when an adapter didn't say.
     pub(crate) head: String,
     pub(crate) checks: CheckCounts,
+    /// How they stand together, as the forge says.
+    pub(crate) rollup: Rollup,
     /// Which checks must pass, and how many there are.
     pub(crate) gate: Gate,
     pub(crate) gate_checks: u32,
@@ -335,9 +332,15 @@ impl PullRequestInbox {
             .await;
     }
 
-    /// The PR `target` names in the session's workspace.
-    async fn resolve(&self, target: &str) -> Result<PrId, PullRequestError> {
-        resolve_pull_request(&self.shared.forges, target, &self.cwd).await
+    /// The PR `target` names in the session's workspace, as
+    /// [`target::resolve`] reads it.
+    pub(crate) async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
+        let links = {
+            let state = self.shared.state();
+            let entry = state.sessions.get(&self.session);
+            entry.map_or_else(Vec::new, |entry| entry.record.links().to_vec())
+        };
+        target::resolve(&self.shared.forges, target, &self.cwd, &links).await
     }
 
     /// Watches `target` for the session, linking it first, at `now` (unix
@@ -345,7 +348,7 @@ impl PullRequestInbox {
     /// not news. A PR watched already keeps its watch as it is.
     pub(crate) async fn watch(&self, target: &str, now: u64) -> Result<Watched, PullRequestError> {
         self.shared.store()?;
-        let pr = self.resolve(target).await?;
+        let Named { pr, .. } = self.resolve(target).await?;
         let known = {
             let state = self.shared.state();
             let watching = self.watching(&state.sessions, &pr)?;
@@ -373,7 +376,7 @@ impl PullRequestInbox {
                 if let Some(link) = entry.record.link_mut(&pr) {
                     let baseline = watch::evaluate(&WatchState::new(now), &detail, now);
                     link.watch = Some(baseline.next);
-                    link.told_head = Some(detail.summary.change.head_oid.clone());
+                    link.told_head = link.watch.as_ref().and_then(|watch| watch.head_oid.clone());
                     // Read open just now. Only the tick keeps an end, so
                     // it finds each merge.
                     link.stood = Some(Stood::Open);
@@ -400,7 +403,7 @@ impl PullRequestInbox {
     /// Stops watching `target`; it stays linked.
     pub(crate) async fn unwatch(&self, target: &str) -> Result<Unwatched, PullRequestError> {
         self.shared.store()?;
-        let pr = self.resolve(target).await?;
+        let Named { pr, .. } = self.resolve(target).await?;
         let was_watched = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {
                 return false;
@@ -430,8 +433,7 @@ impl PullRequestInbox {
         now: u64,
     ) -> Result<Linked, PullRequestError> {
         self.shared.store()?;
-        let pr = self.resolve(target).await?;
-        let url = pr.url();
+        let Named { pr, url } = self.resolve(target).await?;
         let new = self.shared.update(|state| {
             let entry = state.entry(&self.session);
             // Changed in a copy until it is saved, so a retry after a failed
@@ -454,7 +456,7 @@ impl PullRequestInbox {
     /// Unlinks `target` from the session, ending its watch if it has one.
     pub(crate) async fn unlink(&self, target: &str) -> Result<Unlinked, PullRequestError> {
         self.shared.store()?;
-        let pr = self.resolve(target).await?;
+        let Named { pr, .. } = self.resolve(target).await?;
         let was_linked = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {
                 return Ok(false);
@@ -532,47 +534,6 @@ impl PullRequestInbox {
     }
 }
 
-/// The PR `target` names in `workspace`: a URL or `owner/name#N` as it is,
-/// and `#N` in the repository of the workspace's `origin`, whatever its
-/// checkout. Only a PR on a host `forges` trusts or on the host of the
-/// workspace's `origin` is read: a read sends that host the user's sign-in
-/// for it, so neither the agent nor a client can pick the host. Git is
-/// asked for `origin` only when `forges` does not settle it. The agent's
-/// tools and every client request resolve their text here, so text that
-/// linked a PR names the same PR again.
-pub(crate) async fn resolve_pull_request(
-    forges: &ForgeRegistry,
-    target: &str,
-    workspace: &Path,
-) -> Result<PrId, PullRequestError> {
-    let pr = match PrId::parse(target, None) {
-        Ok(pr) if forges.trusts(&pr.repo.host).await => return Ok(pr),
-        Ok(pr) => pr,
-        Err(_) => {
-            let origin = origin(workspace).await;
-            return PrId::parse(target, origin.as_ref())
-                .map_err(|why| PullRequestError::InvalidTarget(why.to_owned()));
-        }
-    };
-    if origin(workspace)
-        .await
-        .is_some_and(|origin| origin.host == pr.repo.host)
-    {
-        return Ok(pr);
-    }
-    let trusted: Vec<String> = forges
-        .trusted()
-        .await
-        .into_iter()
-        .map(|served| served.host)
-        .collect();
-    Err(PullRequestError::InvalidTarget(format!(
-        "rho only reads pull requests on {} or this workspace's origin host, not {}",
-        trusted.join(", "),
-        pr.repo.host
-    )))
-}
-
 impl fmt::Debug for PullRequestInbox {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -616,6 +577,7 @@ impl Watched {
             state: detail.summary.state,
             head: detail.summary.change.head_oid.clone(),
             checks,
+            rollup: detail.summary.change.rollup,
             gate,
             gate_checks,
             mergeable: detail.mergeable,
@@ -648,7 +610,13 @@ fn refusal(error: DetailError, host: &str) -> PullRequestError {
             host: host.to_owned(),
         },
         DetailError::Failed(ReadError::NoForge(why)) => PullRequestError::NoForge(why),
-        DetailError::Failed(ReadError::Failed(why)) => PullRequestError::Read(why),
+        DetailError::Failed(ReadError::Adapter(AdapterFailed {
+            kind: FailedAs::NotFound,
+            message,
+        })) => PullRequestError::NotFound(message),
+        DetailError::Failed(
+            ReadError::Failed(why) | ReadError::Adapter(AdapterFailed { message: why, .. }),
+        ) => PullRequestError::Read(why),
     }
 }
 

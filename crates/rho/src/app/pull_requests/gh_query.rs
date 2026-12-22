@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    gh::{classify, Ended, ReadError},
+    gh::{classify, Ended, ReadError, GH_ACTIONS},
     model::{
         Batch, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, MergeMethod, Mergeable,
         Post, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState,
@@ -881,9 +881,9 @@ impl GhDetail {
             head: self.head_ref_name,
             base: self.base_ref_name,
             body: self.body,
-            additions: self.additions,
-            deletions: self.deletions,
-            changed_files: self.changed_files,
+            additions: Some(self.additions),
+            deletions: Some(self.deletions),
+            changed_files: Some(self.changed_files),
             review,
             checks,
             checks_total,
@@ -894,6 +894,7 @@ impl GhDetail {
             viewer: viewer.map(str::to_owned),
             merged_by: self.merged_by.map(|author| author.login),
             merge_commit: self.merge_commit.map(|commit| commit.oid),
+            actions: GH_ACTIONS.to_vec(),
         }
     }
 }

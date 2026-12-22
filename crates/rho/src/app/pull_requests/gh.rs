@@ -23,6 +23,7 @@ use rho_protocol::{
 use tokio::process::Command;
 
 use super::{
+    adapter::run::AdapterFailed,
     gh_query,
     model::{Batch, FetchPlan},
 };
@@ -36,13 +37,14 @@ use crate::{
 ///
 /// The PR service's poller is the only caller, and it reads one host at a
 /// time through each, though several hosts at once. Which one reads a host is
-/// [`super::registry::ForgeRegistry`]'s to say. `GhCli` is the one
-/// production implementor; tests script answers. An implementor answers
+/// [`super::registry::ForgeRegistry`]'s to say: `GhCli`, or
+/// [`super::adapter::ExternalForge`] for a host with an adapter; tests
+/// script answers. An implementor answers
 /// what it could read, with parts it couldn't (a missing repository, a PR
 /// number with no PR) inside the [`Batch`], and returns [`ReadError`] only
 /// when nothing in the query was answered.
 pub(crate) trait Forge: Send + Sync {
-    /// Asks `host`, such as `github.com`, what `plan` asks, in one query.
+    /// Asks `host`, such as `github.com`, what `plan` asks.
     fn read<'a>(
         &'a self,
         host: &'a str,
@@ -60,7 +62,7 @@ pub(crate) trait Forge: Send + Sync {
 }
 
 /// Why a read got no answer. Each holds the reason in the words of `gh`, the
-/// OS or GitHub.
+/// OS, GitHub or an adapter.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ReadError {
     /// There is no `gh` to run on the daemon's machine.
@@ -74,6 +76,9 @@ pub(crate) enum ReadError {
     /// ([`super::registry::no_forge`]).
     #[error("{0}")]
     NoForge(String),
+    /// The host's adapter gave no answer.
+    #[error(transparent)]
+    Adapter(AdapterFailed),
     /// Anything else: the network, the deadline, GitHub refusing the query.
     #[error("{0}")]
     Failed(String),

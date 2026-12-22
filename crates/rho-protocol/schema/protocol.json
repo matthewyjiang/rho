@@ -16860,6 +16860,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "counts_incomplete": {
+          "description": "Whether the forge left out any of `additions`, `deletions` and\n`changed_files`, as GitLab does the lines. The ones it left out are\n0 here, so show none of the three. Absent when it gave them all.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make PullRequestDetail::{additions, deletions, changed_files} optional and remove counts_incomplete.",
+          "type": "boolean"
+        },
         "deletions": {
           "format": "uint32",
           "minimum": 0,

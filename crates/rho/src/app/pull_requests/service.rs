@@ -322,7 +322,7 @@ pub(crate) enum ShowRead {
 pub(crate) enum ShowTarget {
     /// The pull request of the branch its workspace has checked out.
     Branch,
-    /// A pull request linked to it, as `inbox::resolve_pull_request`
+    /// A pull request linked to it, as [`PullRequestInbox::resolve`]
     /// resolved the client's text.
     Linked(PrId),
 }

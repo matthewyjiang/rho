@@ -50,6 +50,8 @@ daemon and its frontends: the Rho TUI, Rho UI, the `rho acp` adapter, and MCP.
 - `schema/protocol.json` is the protocol as JSON Schema, for clients in other
   languages: every method, notification, and error code. CI keeps it current
   and compatible with the last release's.
+- `forge_adapter` holds the JSON format a source control forge adapter
+  speaks to rho, and `schema/forge-adapter.json` is its JSON Schema.
 - No dependency on `rho-sdk`, so an SDK major never breaks a frontend build.
 
 ```rust

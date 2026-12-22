@@ -10,6 +10,7 @@ use rho_protocol::{
 };
 
 use super::{
+    model::GITHUB,
     record::NEWS_PER_SESSION,
     state::{Change, CheckRef, CheckTally, End, Failure, Gate, News, Remark, Reviewed},
     watch::{COMMENT_WAKE_LIMIT, READ_FAILURE_LIMIT},
@@ -64,7 +65,7 @@ pub(crate) fn prompt(news: &[News], dropped: u32) -> String {
 fn omitted(count: usize) -> String {
     let updates = plural(count, "update", "updates");
     format!(
-        "... {count} more pull request {updates} left out to fit {} KiB; read their current state with gh.",
+        "... {count} more pull request {updates} left out to fit {} KiB; read their current state.",
         MODEL_NOTIFICATION_BYTES / 1024
     )
 }
@@ -137,7 +138,11 @@ impl News {
         details.extend(self.head.as_ref().map(|head| format!("head: {head}")));
         NotificationCard {
             title: format!("{} · {label}", capitalized(&outcomes.join(", "))),
-            sender: "github".into(),
+            sender: match self.pr.repo.host.as_str() {
+                GITHUB => "github",
+                host => host,
+            }
+            .into(),
             recipient: "session".into(),
             delivery: NotificationDelivery::Received,
             tone,
@@ -312,6 +317,15 @@ fn remark_line(remark: &Remark) -> String {
     )
 }
 
+/// ` into main`, or nothing for a base an adapter didn't name.
+fn into(base: &str) -> String {
+    if base.is_empty() {
+        String::new()
+    } else {
+        format!(" into {base}")
+    }
+}
+
 fn end_line(end: &End, label: &str, url: &str) -> String {
     match end {
         End::Merged { by, commit, base } => {
@@ -324,7 +338,8 @@ fn end_line(end: &End, label: &str, url: &str) -> String {
                 .map(|commit| format!(" as {}", short(commit)))
                 .unwrap_or_default();
             format!(
-                "Pull request {label} ({url}) was merged into {base}{by}{commit}, so rho stopped watching it."
+                "Pull request {label} ({url}) was merged{}{by}{commit}, so rho stopped watching it.",
+                into(base)
             )
         }
         End::Closed => format!(
@@ -411,7 +426,7 @@ fn end_item(end: &End) -> (NotificationOutcome, String) {
                 .unwrap_or_default();
             (
                 NotificationOutcome::Merged,
-                format!("Merged into {base}{by}"),
+                format!("Merged{}{by}", into(base)),
             )
         }
         End::Closed => (
