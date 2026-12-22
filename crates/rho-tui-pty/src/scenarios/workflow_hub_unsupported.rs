@@ -19,7 +19,8 @@ const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
 const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 
 /// Writes a plan and a run manifest in the version 1 single-graph store format.
-/// Inventory reads only the manifest of such records.
+/// Inventory reads only the manifest of such records; deleting a run also takes
+/// its lock.
 pub(super) fn setup_workflow_hub_unsupported_records(home: &IsolatedHome) -> Result<()> {
     let workspace = fs::canonicalize(&home.workspace).context("canonicalize workspace")?;
     let workflows = home.home.join(".rho/workflows");
@@ -56,7 +57,8 @@ pub(super) fn setup_workflow_hub_unsupported_records(home: &IsolatedHome) -> Res
             "name": "old run",
             "step_count": 1,
         }),
-    )
+    )?;
+    write_private(&run.join("mutation.lock"), b"")
 }
 
 fn create_private_directory(path: &Path) -> Result<()> {
@@ -70,8 +72,11 @@ fn create_private_directory(path: &Path) -> Result<()> {
 }
 
 fn write_private_json(path: &Path, value: &serde_json::Value) -> Result<()> {
-    fs::write(path, serde_json::to_vec(value)?)
-        .with_context(|| format!("write {}", path.display()))?;
+    write_private(path, &serde_json::to_vec(value)?)
+}
+
+fn write_private(path: &Path, contents: &[u8]) -> Result<()> {
+    fs::write(path, contents).with_context(|| format!("write {}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
