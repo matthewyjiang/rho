@@ -331,30 +331,30 @@ async fn the_sign_in_is_not_checked_under_managed_settings() {
     let elsewhere = tempfile::tempdir().unwrap();
     std::fs::write(elsewhere.path().join("remote-settings.json"), "{}").unwrap();
     let elsewhere = elsewhere.path().to_str().unwrap();
-    let cases: [(Option<&str>, &[(&str, &str)]); 6] = [
-        (Some("managed/managed-settings.json"), &[]),
-        (Some("managed/managed-settings.d/10-proxy.json"), &[]),
-        (Some("home/.claude/remote-settings.json"), &[]),
-        (None, &[("CLAUDE_CONFIG_DIR", elsewhere)]),
+    let cases = [
+        (Some("managed/managed-settings.json"), None),
+        (Some("managed/managed-settings.d/10-proxy.json"), None),
+        (Some("home/.claude/remote-settings.json"), None),
+        (None, Some(("CLAUDE_CONFIG_DIR", elsewhere))),
         (
             None,
-            &[("CLAUDE_CODE_MANAGED_SETTINGS_PATH", "/srv/claude")],
+            Some(("CLAUDE_CODE_MANAGED_SETTINGS_PATH", "/srv/claude")),
         ),
         (
             None,
-            &[("CLAUDE_CODE_REMOTE_SETTINGS_PATH", "/srv/remote.json")],
+            Some(("CLAUDE_CODE_REMOTE_SETTINGS_PATH", "/srv/remote.json")),
         ),
     ];
-    for (file, variables) in cases {
+    for (file, variable) in cases {
         let adapter = StandIn::new(r#"printf '%s' '{"loggedIn":false}'"#);
         if let Some(file) = file.map(|file| adapter.path(file)) {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, "{}").unwrap();
         }
         assert_eq!(
-            (adapter.state(variables).await, adapter.args()),
+            (adapter.state(variable.as_slice()).await, adapter.args()),
             (SignInState::Unknown, None),
-            "{file:?} {variables:?}"
+            "{file:?} {variable:?}"
         );
     }
 }
