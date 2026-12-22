@@ -251,9 +251,17 @@ pub(crate) fn mcp_server_from_json(value: &Json) -> Result<McpServerConfig, Stri
 
 fn decode_server(item: &Item) -> Result<McpServerConfig, String> {
     decode_table(item).map_err(|reason| match wrong_setting(item) {
-        Some(setting) => format!("`{setting}`: {reason}"),
+        Some(setting) => reason_of(&setting, &reason),
         None => reason,
     })
+}
+
+/// `reason` as one about `setting`, which the parser may name after it.
+pub(super) fn reason_of(setting: &str, reason: &str) -> String {
+    let reason = reason
+        .strip_suffix(&format!(", in `{setting}`"))
+        .unwrap_or(reason);
+    format!("`{setting}`: {reason}")
 }
 
 /// The setting that alone keeps the server `item` from loading. The parser

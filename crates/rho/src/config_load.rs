@@ -367,7 +367,7 @@ fn place_invalid_servers(doc: &ConfigDocument, mcp: &mut McpConfig) {
         server.error = match &setting {
             Some(setting) => doc.placed(
                 &["mcp", "servers", &server.identity, setting.as_str()],
-                format!("`{setting}`: {}", server.error),
+                super::mcp_servers::reason_of(setting, &server.error),
             ),
             None => doc.placed_name(&path, &server.error),
         };
