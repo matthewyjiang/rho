@@ -23,10 +23,8 @@ on:
 permissions:
   contents: read
 
-# One run at a time per branch. The running one finishes, and only the newest
-# pending one waits.
-concurrency:
-  group: macos-${{ github.ref }}
+# No concurrency group: a newer run on the same ref would replace a pending
+# one, such as a release's. macos-batch.yml already counts queued runs.
 
 # Same as ci.yml's env; workspace-tests.yml repeats it for the tests.
 env:

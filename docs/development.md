@@ -137,24 +137,33 @@ gh workflow run macos.yml --ref <branch>
 
 ### Before a release
 
-The commit a release is cut from needs a green macOS run. Before merging the release PR:
+The commit a release is cut from needs a green macOS run. A run tests the commit its branch pointed to when it was started, and nothing cancels or replaces it. `main` can move before you start one, so give the commit its own branch:
 
-1. Merge everything else the release should have, then hold other merges and start a run on `main`:
-
-   ```bash
-   gh workflow run macos.yml --ref main
-   ```
-
-2. When it is green, check that it covers `main`. This lists the commits on `main` that the newest green run did not test, and prints nothing when it tested them all:
+1. Point a temporary branch at the commit and start a run there:
 
    ```bash
    git fetch origin main
-   covered=$(gh run list --workflow macos.yml --branch main --event workflow_dispatch \
-     --status success --limit 1 --json headSha --jq '.[0].headSha')
-   git log --oneline "${covered:?no green macOS run on main}..origin/main"
+   commit=$(git rev-parse origin/main)   # or any full commit hash
+   git push origin "$commit:refs/heads/macos-check"
+   gh workflow run macos.yml --ref macos-check
    ```
 
-3. If it prints nothing, merge the release PR, which adds only versions, changelogs, and lockfiles. After that merge the same command prints only the release commit.
+2. Check that the exact commit has a green run. This lists only successful runs on it, so an empty list means it has none:
+
+   ```bash
+   gh run list --workflow macos.yml --event workflow_dispatch --commit "$commit" --status success
+   ```
+
+3. Just before merging the release PR, check that `main` is still at that commit. Anything this prints would ship without a macOS run, so start again from step 1 if it prints a commit:
+
+   ```bash
+   git fetch origin main
+   git log --oneline "$commit..origin/main"
+   ```
+
+   The release PR itself adds only versions, changelogs, and lockfiles.
+
+4. Delete the branch once the run has finished: `git push origin --delete macos-check`.
 
 If the run is red, fix `main` and start again from step 1.
 
