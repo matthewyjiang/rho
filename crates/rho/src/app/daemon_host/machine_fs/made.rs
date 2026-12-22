@@ -29,20 +29,37 @@ pub(in crate::app::daemon_host) struct MadeFolders {
 
 #[derive(Default)]
 struct Folders {
-    /// Each by its resolved path, as a session's workspace is spelled, with
-    /// the folder held open: while it is, no other folder can take its
-    /// inode, so one put in its place never compares equal.
-    made: HashMap<PathBuf, Handle>,
+    /// Each by its resolved path, as a session's workspace is spelled.
+    made: HashMap<PathBuf, Made>,
     /// How many sessions are opening in each folder, whose jobs do not name
     /// it yet.
     opening: HashMap<PathBuf, usize>,
+}
+
+/// A folder the daemon made.
+struct Made {
+    /// The folder, held open: while it is, no other folder can take its
+    /// inode, so one put in its place never compares equal.
+    handle: Handle,
+    /// Whether a session has opened in it. Until one has, no dropped
+    /// session's folder is this one, though an earlier folder at its path
+    /// may have been.
+    opened: bool,
+}
+
+impl Made {
+    /// Whether `path` still leads to this folder, through no symlink.
+    fn is_at(&self, path: &Path) -> bool {
+        crate::paths::canonicalize(path).is_ok_and(|resolved| resolved == path)
+            && Handle::from_path(path).is_ok_and(|now| now == self.handle)
+    }
 }
 
 /// What became of a dropped session's folder.
 #[derive(Debug)]
 pub(in crate::app::daemon_host) enum Discarded {
     Removed,
-    /// Not a folder the daemon made, or another session uses it.
+    /// Not a folder the daemon made, or something uses it.
     Kept,
     /// The daemon made it, but could not remove it, as when it holds
     /// anything.
@@ -70,20 +87,26 @@ impl MadeFolders {
         }
         let made = crate::paths::canonicalize(folder)
             .and_then(|path| Handle::from_path(&path).map(|handle| (path, handle)));
-        let mut folders = self.lock();
-        // A saved session's folder is never removed, so it need not be held
-        // open any longer.
-        folders
-            .made
-            .retain(|folder, _| !self.has_saved_session(folder));
         match made {
             Ok((path, handle)) => {
-                folders.made.insert(path, handle);
+                let made = Made {
+                    handle,
+                    opened: false,
+                };
+                self.lock().made.insert(path, made);
             }
             Err(error) => {
                 tracing::warn!(folder = %folder.display(), %error, "could not record a session's folder, so it stays if the session is dropped");
             }
         }
+    }
+
+    /// Lets go of the folders it will never remove: those gone or replaced,
+    /// and those a session is saved in. Blocking.
+    pub(super) fn prune(&self) {
+        self.lock()
+            .made
+            .retain(|folder, made| made.is_at(folder) && !self.has_saved_session(folder));
     }
 
     /// Leaves `folder`, by its resolved path, to its client from now on: the
@@ -94,7 +117,12 @@ impl MadeFolders {
 
     /// Keeps `folder` until the guard drops, for a session opening in it.
     pub(in crate::app::daemon_host) fn opening(&self, folder: &Path) -> OpeningIn<'_> {
-        *self.lock().opening.entry(folder.to_owned()).or_default() += 1;
+        let mut folders = self.lock();
+        *folders.opening.entry(folder.to_owned()).or_default() += 1;
+        if let Some(made) = folders.made.get_mut(folder) {
+            made.opened = true;
+        }
+        drop(folders);
         OpeningIn {
             folders: self,
             folder: folder.to_owned(),
@@ -102,21 +130,22 @@ impl MadeFolders {
     }
 
     /// Removes `folder`, the workspace of a session dropped unsaved, if the
-    /// daemon made it, it is the same folder still, it is empty, and no
-    /// other session uses it: none opening or saved in it, and none
-    /// `named_by_a_job`. Never recursive. Blocking.
+    /// daemon made it and a session opened in it, it is the same folder
+    /// still, it is empty, and nothing uses it: no session is opening or
+    /// saved in it, and it is not `in_use` otherwise. Never recursive.
+    /// Blocking.
     pub(in crate::app::daemon_host) fn discard(
         &self,
         folder: &Path,
-        named_by_a_job: impl FnOnce() -> bool,
+        in_use: impl FnOnce() -> bool,
     ) -> Discarded {
         // Held to the end, so no session starts opening in it meanwhile.
         let mut folders = self.lock();
-        if !folders.made.contains_key(folder)
+        if !folders.made.get(folder).is_some_and(|made| made.opened)
             || folders.opening.contains_key(folder)
             // After `opening`: a session's job names it before its guard drops.
-            || named_by_a_job()
             || self.has_saved_session(folder)
+            || in_use()
         {
             return Discarded::Kept;
         }
@@ -124,10 +153,7 @@ impl MadeFolders {
         let Some(made) = folders.made.remove(folder) else {
             return Discarded::Kept;
         };
-        // Resolved again: a symlink may have taken its place, or a parent's.
-        let same = crate::paths::canonicalize(folder).is_ok_and(|path| path == folder)
-            && Handle::from_path(folder).is_ok_and(|now| now == made);
-        if !same {
+        if !made.is_at(folder) {
             return Discarded::Kept;
         }
         match std::fs::remove_dir(folder) {

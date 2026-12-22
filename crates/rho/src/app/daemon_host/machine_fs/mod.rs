@@ -108,9 +108,9 @@ impl FsService for Machine {
         if let Some(name) = &name {
             check_name(name)?;
         }
-        let made = self.made_folders();
+        let made = std::sync::Arc::clone(self.made_folders());
         let path = blocking(move || {
-            folders::make_folder(Path::new(parent.as_str()), name.as_deref(), made.as_deref())
+            folders::make_folder(Path::new(parent.as_str()), name.as_deref(), &made)
         })
         .await??;
         Ok(FsMakeFolderResponse::new(path))
@@ -123,8 +123,8 @@ impl FsService for Machine {
     ) -> Result<FsRemoveEmptyFolderResponse, RpcError> {
         log_call(&caller, FS_REMOVE_EMPTY_FOLDER, [&params.path]);
         let FsRemoveEmptyFolderParams { path, .. } = params;
-        let made = self.made_folders();
-        blocking(move || folders::remove_empty_folder(&path, made.as_deref())).await??;
+        let made = std::sync::Arc::clone(self.made_folders());
+        blocking(move || folders::remove_empty_folder(&path, &made)).await??;
         Ok(FsRemoveEmptyFolderResponse::default())
     }
 }

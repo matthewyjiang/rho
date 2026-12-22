@@ -339,8 +339,7 @@ impl Sessions {
             AskedMode::Unasked | AskedMode::HeldTo(_) => None,
         };
         self.refuse_when_stopping()?;
-        // Held until the session's job names the workspace.
-        let (workspace, _opening) = self.workspace_to_open(&cwd)?;
+        let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
         let parent = parent.as_ref().map(reopen::parse_session).transpose()?;
@@ -574,6 +573,8 @@ impl Sessions {
             )
             .await
             .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
+        // The session's job names its workspace now.
+        drop(opening_in);
         tracing::info!(%session, %job, "opened session");
         let mut opened = SessionNewResponse {
             session: session_to_wire(session),

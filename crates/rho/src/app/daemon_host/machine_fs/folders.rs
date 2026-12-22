@@ -25,7 +25,7 @@ const MAX_NAME_TRIES: u32 = 10_000;
 pub(super) fn make_folder(
     parent: &Path,
     name: Option<&str>,
-    made: Option<&MadeFolders>,
+    made: &MadeFolders,
 ) -> Result<HostPath, RpcError> {
     let root = make_root(parent)?;
     // Whatever is made in it can be named only if it can.
@@ -33,6 +33,8 @@ pub(super) fn make_folder(
     let Some(name) = name else {
         return Ok(root_path);
     };
+    // First: on Windows a removed folder still held open keeps its name.
+    made.prune();
     for n in 1..=MAX_NAME_TRIES {
         let dest = if n == 1 {
             root.join(name)
@@ -41,9 +43,7 @@ pub(super) fn make_folder(
         };
         match std::fs::create_dir(&dest) {
             Ok(()) => {
-                if let Some(made) = made {
-                    made.record(&root, &dest);
-                }
+                made.record(&root, &dest);
                 return host_path(&dest);
             }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
@@ -60,11 +60,8 @@ pub(super) fn make_folder(
 /// `remove_empty_folder` asks; one that isn't stays, and the call fails.
 /// Never recursive. `made` lets go of it first: Windows keeps a removed
 /// folder's name taken while anything holds the folder open.
-pub(super) fn remove_empty_folder(
-    path: &HostPath,
-    made: Option<&MadeFolders>,
-) -> Result<(), RpcError> {
-    if let (Some(made), Ok(folder)) = (made, crate::paths::canonicalize(Path::new(path.as_str()))) {
+pub(super) fn remove_empty_folder(path: &HostPath, made: &MadeFolders) -> Result<(), RpcError> {
+    if let Ok(folder) = crate::paths::canonicalize(Path::new(path.as_str())) {
         made.forget(&folder);
     }
     std::fs::remove_dir(path.as_str())

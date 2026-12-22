@@ -222,11 +222,36 @@ async fn make_folder(machine: &Machine, parent: &Path, name: &str) -> PathBuf {
     PathBuf::from(made.path.as_str())
 }
 
+/// A session loaded in `folder` as [`load_in`] loads one, once it opened
+/// there as `rho/session/new` opens it.
+async fn load_opened_in(
+    sessions: &Sessions,
+    root: &TempDir,
+    load: Load,
+    folder: &Path,
+) -> Arc<LoadedSession> {
+    let (workspace, _opening) = sessions.workspace_to_open(folder).unwrap();
+    load_in(sessions, root, load, workspace.path().to_path_buf()).await
+}
+
+/// A process working in `folder` until it is killed: it waits for input
+/// that never comes.
+fn waiting_in(folder: &Path) -> std::process::Child {
+    let program = if cfg!(windows) { "cmd" } else { "cat" };
+    std::process::Command::new(program)
+        .current_dir(folder)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 // Covers: a session dropped unsaved, by the idle sweep or the daemon's stop,
 // takes the empty folder the daemon made for it in `leads` or `scratch`, and
 // no other: not one that was there before, one put in its place, one that
-// holds something, one made elsewhere, or one another job, a saved session,
-// an opening session or a client still uses (#2512, #2533).
+// holds something, one made elsewhere or anew for another client, or one
+// another job, a saved or opening session, a session that added it, a client
+// or a process still uses (#2512, #2533).
 // Owner: daemon session teardown.
 #[tokio::test]
 async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
@@ -256,6 +281,9 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
         let shared = make_folder(&machine, &leads, "shared").await;
         let saved_outside = make_folder(&machine, &leads, "saved-outside").await;
         let opening = make_folder(&machine, &leads, "opening").await;
+        let anew = make_folder(&machine, &leads, "anew").await;
+        let added = make_folder(&machine, &leads, "added").await;
+        let worked_in = make_folder(&machine, &leads, "worked-in").await;
         let mut kept = vec![
             leads.clone(),
             scratch.clone(),
@@ -268,14 +296,17 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
             shared.clone(),
             saved_outside.clone(),
             opening.clone(),
+            anew.clone(),
+            added.clone(),
+            worked_in.clone(),
         ];
         for folder in gone.iter().chain([&both]).chain(&kept) {
-            load_in(&sessions, &root, Load::Unsaved, folder.clone()).await;
+            load_opened_in(&sessions, &root, Load::Unsaved, folder).await;
         }
         let saved = make_folder(&machine, &leads, "saved").await;
-        load_in(&sessions, &root, Load::Saved, saved.clone()).await;
+        load_opened_in(&sessions, &root, Load::Saved, &saved).await;
         let followed = make_folder(&machine, &leads, "followed").await;
-        let following = load_in(&sessions, &root, Load::Unsaved, followed.clone()).await;
+        let following = load_opened_in(&sessions, &root, Load::Unsaved, &followed).await;
         let _follower = following.feed.attach(ResumeFrom::default());
 
         let moved = leads.join("moved");
@@ -284,6 +315,10 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
         // Which a filesystem may give the removed one's inode.
         std::fs::remove_dir(&remade).unwrap();
         std::fs::create_dir(&remade).unwrap();
+        std::fs::remove_dir(&anew).unwrap();
+        assert_eq!(make_folder(&machine, &leads, "anew").await, anew);
+        sessions.keep_added_dirs(&home, &[added]);
+        let mut works_there = waiting_in(&worked_in);
         std::fs::write(filled.join("notes.md"), "").unwrap();
         kept.extend([saved, followed, moved]);
         let other = JobRecord::new_session(JobId::generate(), shared, rho_sdk::SessionId::new());
@@ -296,6 +331,8 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
         let (_, _opening) = sessions.workspace_to_open(&opening).unwrap();
 
         drops.run(&sessions).await;
+        works_there.kill().unwrap();
+        works_there.wait().unwrap();
 
         let there = |folders: &[PathBuf]| -> Vec<PathBuf> {
             let there = folders.iter().filter(|folder| folder.is_dir());
@@ -332,7 +369,7 @@ async fn a_dropped_session_never_takes_a_folder_through_a_symlink() {
     let scratch = home.join("scratch");
     let moved_away = make_folder(&machine, &scratch, "session").await;
     for folder in [&through_root, &moved_away] {
-        load_in(&sessions, &root, Load::Unsaved, folder.clone()).await;
+        load_opened_in(&sessions, &root, Load::Unsaved, folder).await;
     }
     let moved = outside.path().join("moved");
     std::fs::rename(&scratch, &moved).unwrap();

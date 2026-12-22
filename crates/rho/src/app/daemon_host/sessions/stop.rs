@@ -36,14 +36,21 @@ impl Sessions {
         let loaded = self.loaded();
         let told = *self.stop_told.get_or_init(|| told);
         self.stopping.cancel();
+        let mut followed = Vec::new();
         for session in loaded.values() {
-            // A client that follows an unsaved session may open another in
-            // its folder once a daemon answers again, as the TUI does after
-            // a restart, so the folder stays.
             if session.feed.followed() {
-                self.made_folders.forget(&session.workspace);
+                followed.push(session.workspace.clone());
             }
             session.feed.close(told);
+        }
+        // Forgetting may wait on a removal's file work, which must not hold
+        // up every request that takes this lock.
+        drop(loaded);
+        // A client that follows an unsaved session may open another in its
+        // folder once a daemon answers again, as the TUI does after a
+        // restart, so the folder stays.
+        for folder in followed {
+            self.made_folders.forget(&folder);
         }
     }
 

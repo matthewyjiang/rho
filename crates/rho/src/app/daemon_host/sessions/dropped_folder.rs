@@ -50,6 +50,16 @@ impl Sessions {
         Ok((Workspace::parse("cwd", cwd)?, opening))
     }
 
+    /// Leaves the added directories `dirs` of a session in `workspace` to it:
+    /// none goes with another session.
+    pub(super) fn keep_added_dirs(&self, workspace: &Path, dirs: &[PathBuf]) {
+        for dir in dirs {
+            if let Ok(dir) = crate::paths::canonicalize(&workspace.join(dir)) {
+                self.made_folders.forget(&dir);
+            }
+        }
+    }
+
     /// Removes the folders of the sessions `dropped`, those the daemon made
     /// for them that nothing else uses, and forgets the jobs of the sessions
     /// whose folder went. Nothing reopens one, and a record left naming the
@@ -61,13 +71,14 @@ impl Sessions {
             let folders: HashSet<&PathBuf> =
                 dropped.iter().map(|session| &session.folder).collect();
             for folder in folders {
-                let named_by_a_job = || {
+                let in_use = || {
                     jobs.list()
                         .iter()
                         .any(|job| job.workspace == *folder && !gone.contains(&job.id))
+                        || a_process_works_in(folder)
                 };
                 let shown = folder.display();
-                match made.discard(folder, named_by_a_job) {
+                match made.discard(folder, in_use) {
                     Discarded::Removed => {
                         for session in dropped.iter().filter(|session| session.folder == *folder) {
                             jobs.remove(&session.job);
@@ -84,5 +95,15 @@ impl Sessions {
         if let Err(error) = work.await {
             tracing::warn!(%error, "could not remove the folders of unsaved sessions");
         }
+    }
+}
+
+/// Whether a process works in `folder`, as a terminal a client opened there
+/// does; one rho cannot tell of counts. Blocking.
+fn a_process_works_in(folder: &Path) -> bool {
+    match crate::process_cwds::scan_blocking() {
+        Some(cwds) => cwds.iter().any(|cwd| cwd.starts_with(folder)),
+        // Windows itself refuses to remove a folder a process works in.
+        None => !cfg!(windows),
     }
 }
