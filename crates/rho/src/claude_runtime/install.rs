@@ -123,7 +123,12 @@ pub(crate) async fn install(
     stop: &CancellationToken,
 ) -> Result<(), InstallError> {
     let run = Run { environment, stop };
-    let installed = crate::paths::claude_adapter_dir(rho_home);
+    // On Windows the daemon's is verbatim, `\\?\C:\...`, which `cmd.exe`
+    // refuses as a working directory, and it runs the `.cmd` scripts of npm
+    // and the adapter. Both get this one spelling: `std` strips the prefix
+    // from a child's working directory, but not from npm's `--prefix`.
+    let rho_home = crate::paths::without_verbatim_prefix(rho_home.to_owned());
+    let installed = crate::paths::claude_adapter_dir(&rho_home);
     let runtimes = installed
         .parent()
         .expect("the adapter's folder is in `runtimes`");
@@ -179,8 +184,6 @@ struct Run<'a> {
 impl Run<'_> {
     async fn npm_install(&self, prefix: &Path) -> Result<(), InstallError> {
         let npm = npm_in(self.environment).ok_or(InstallError::NpmMissing)?;
-        // npm is not known to take Windows's `\\?\` paths.
-        let prefix = crate::paths::without_verbatim_prefix(prefix.to_owned());
         let args = [
             "install".as_ref(),
             "-g".as_ref(),
