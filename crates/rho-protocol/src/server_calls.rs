@@ -25,23 +25,25 @@ use crate::{
 /// grows with the handler.
 pub(crate) type Answer<'a> = Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send + 'a>>;
 
-/// Starts `handler`, whose answer is encoded as `M`'s result.
+/// The answer of the future `handler` makes, encoded as `M`'s result.
+///
+/// Takes a closure so the future is made in this frame, not the caller's. A
+/// debug build gives every future a function makes its own room in that
+/// function's frame, even one boxed at once, so [`ServiceCall::run`]'s would
+/// grow with each handler.
 pub(crate) fn answer<'a, M, F>(handler: impl FnOnce() -> F) -> Answer<'a>
 where
     M: Method,
     F: Future<Output = Result<M::Result, RpcError>> + Send + 'a,
 {
-    // Boxed on its own, so encoding its answer adds no copy of it to the
-    // stack either.
+    // Boxed on its own, or a debug build keeps a copy of it on the stack
+    // while the block below awaits it.
     let handling = Box::pin(handler());
     Box::pin(async move { encode_result::<M>(&handling.await?) })
 }
 
-/// Starts `call`, whose answer is encoded already.
-///
-/// Takes a closure so the future is made in this frame, which returns before
-/// anything polls it. A debug build makes a future on its caller's stack
-/// first, even one that is boxed at once.
+/// The answer of the future `call` makes, which encodes it itself. Takes a
+/// closure for the reason [`answer`] does.
 fn boxed<'a, F>(call: impl FnOnce() -> F) -> Answer<'a>
 where
     F: Future<Output = Result<Value, RpcError>> + Send + 'a,
@@ -597,10 +599,11 @@ impl ServiceCall {
         }
     }
 
-    /// Starts the call, which `caller` made, returning its [`Answer`].
+    /// The [`Answer`] to the call, which `caller` made. Its handler runs once
+    /// that is polled.
     ///
-    /// Not an `async fn`: one that awaited every handler would keep room on
-    /// the stack for all of them under whichever one runs.
+    /// Not an `async fn`: in a debug build, one that awaited every handler
+    /// would keep room on the stack for all of them under whichever one runs.
     pub(crate) fn run<'a, Svc: Service>(self, service: &'a Svc, caller: &'a Caller) -> Answer<'a> {
         // A linked machine's call runs as `LinkedService` decides, or is
         // refused, unless it only reads.

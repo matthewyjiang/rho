@@ -45,7 +45,7 @@ impl SyncCall {
         }
     }
 
-    /// Starts the call, returning its [`Answer`].
+    /// The [`Answer`] to the call.
     pub(crate) fn run<Svc: Service>(self, service: &Svc) -> Answer<'_> {
         match self {
             Self::Recipient(params) => {

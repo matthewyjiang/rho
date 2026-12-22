@@ -101,8 +101,8 @@ pub trait LinkedService: Send + Sync {
 }
 
 impl ServiceCall {
-    /// Starts the call linked machine `peer` made through `linked`, when it
-    /// starts or drives a session, and breaks with its [`Answer`]. A read,
+    /// Breaks with the [`Answer`] `linked` gives the call linked machine
+    /// `peer` made, when it starts or drives a session. A read,
     /// and a call that keeps the link to the caller up, continue, to run as
     /// any connection's does; any other call is refused.
     pub(crate) fn run_linked<'a>(
