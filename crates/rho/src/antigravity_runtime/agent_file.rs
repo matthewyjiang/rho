@@ -18,9 +18,16 @@
 //!
 //! `mcpServers:` takes one mapping per server, `- name: <server>`, by the
 //! name the session declared it under. agy rejects a file that lists plain
-//! names. An agent that lists its servers doesn't get the person's own; one
-//! that lists none gets those and the session's. This holds on every agy
-//! release from 1.5.0 to 1.6.2.
+//! names.
+//!
+//! Without `inheritMcp: false`, an agent that lists no servers gets the
+//! person's own, those of their agy config and plugins. So every run's file
+//! says it, and a run gets only what its definition lists. agy still starts
+//! the person's servers, but offers the agent none of their tools and refuses
+//! it their resources.
+//!
+//! This holds on every agy release from 1.5.0 to 1.6.2; for plugins it was
+//! checked on those two.
 
 use std::{
     io,
@@ -58,7 +65,8 @@ pub(crate) fn write(
 /// The agent Markdown. The body is empty: agy keeps its default system
 /// prompt, which Rho's prompt policy appends to (see `policy`).
 fn render(name: &str, tools: &[AntigravityTool], mcp_servers: &[&str]) -> String {
-    let mut out = format!("---\nname: {name}\ndescription: Rho delegated run.\ntools:\n");
+    let mut out =
+        format!("---\nname: {name}\ndescription: Rho delegated run.\ninheritMcp: false\ntools:\n");
     for tool in tools {
         out.push_str("  - ");
         out.push_str(tool.as_name());
