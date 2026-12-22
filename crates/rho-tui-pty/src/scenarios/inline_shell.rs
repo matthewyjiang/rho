@@ -93,7 +93,7 @@ fn cancel_held_shell(harness: &mut PtyHarness) -> Result<()> {
         .working_directory()
         .context("pty harness has no working directory")?
         .join(GATE);
-    let writer = fifo::open_writer(harness, &gate)?;
+    let _writer = fifo::open_writer(harness, &gate)?;
     harness.inject_key(&Key::Esc)?;
-    fifo::wait_for_reader_exit(harness, &writer)
+    fifo::wait_for_reader_exit(harness, &gate)
 }
