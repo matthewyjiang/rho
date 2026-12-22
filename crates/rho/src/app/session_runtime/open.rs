@@ -187,10 +187,11 @@ impl SessionRuntime {
             started_by: started_by.map(|session| session.to_string()),
             ..opening.build.run.role.provenance()
         };
-        Self::open_fresh(opening, id.clone(), persistence, provenance, |_| {
+        let runtime = Self::open_fresh(opening, id.clone(), persistence, provenance, |_| {
             Ok(session_options_for_id(id))
         })
-        .await
+        .await?;
+        runtime.settled_on_its_model(Ok(())).await
     }
 
     /// Opens new session `id` as a fork of `parent`, as the build's launch
@@ -223,7 +224,8 @@ impl SessionRuntime {
                 Ok(SessionOptions::from_snapshot(conversation))
             })
             .await?;
-        Box::pin(runtime.restore_settings_of(parent, process_config)).await;
+        let restored = Box::pin(runtime.restore_settings_of(parent, process_config)).await;
+        let mut runtime = runtime.settled_on_its_model(restored).await?;
         if runtime.permission_mode() != PermissionMode::Plan {
             runtime
                 .set_permission_mode(PermissionMode::Supervised, process_config)
@@ -289,7 +291,6 @@ impl SessionRuntime {
             host_mcp,
             added_dirs,
             permission,
-            reopen_notice: None,
             credentials,
             providers: config.providers,
         }))
@@ -340,18 +341,7 @@ impl SessionRuntime {
         .await?;
         bind_mcp_sources(&built, &build, &host_mcp, cwd);
         let credentials = SessionCredentials::opened(read, built.provider_credentials);
-        // Reported with the first turn, because hosts such as T3 Code
-        // discard live updates while a load is in flight.
-        let reopen_notice = built
-            .prompt_template
-            .is_some()
-            .then(|| {
-                crate::app::model_prompt_metadata::change_notice(
-                    &built.session.snapshot(),
-                    built.prompt.loaded.as_ref(),
-                )
-            })
-            .flatten();
+        let saved = built.session.snapshot();
         let chosen = config.require_conversation_model()?;
         let (auth, auth_origin) = (chosen.auth.clone(), chosen.auth_origin);
         let mut runtime = Self::new(OpenedSession {
@@ -366,15 +356,41 @@ impl SessionRuntime {
             host_mcp,
             added_dirs,
             permission,
-            reopen_notice,
             credentials,
             providers: config.providers,
         });
         // In every host, since every host's saves keep a record once the
         // file has one: a host that skipped this would overwrite it with
         // the config's settings.
-        Box::pin(runtime.restore_settings(process_config)).await;
+        let restored = Box::pin(runtime.restore_settings(process_config)).await;
+        let mut runtime = runtime.settled_on_its_model(restored).await?;
+        // Compared on the model it settled on, not the config's it opened on.
+        if runtime.built.prompt_template.is_some() {
+            runtime.notice_with_next_turn(crate::app::model_prompt_metadata::change_notice(
+                &saved,
+                runtime.built.prompt.loaded.as_ref(),
+            ));
+        }
         Ok(runtime)
+    }
+
+    /// The opened session, once it has `restored` the settings its file
+    /// keeps, or, shut down, why it can't run: the prompt file of the model
+    /// it runs on, or was to be restored to, is broken. A reopened session
+    /// starts on the config's model, so that model's file is no reason yet
+    /// while it opens.
+    async fn settled_on_its_model(mut self, restored: anyhow::Result<()>) -> anyhow::Result<Self> {
+        let refused = match restored {
+            Ok(()) => self.built.prompt.refused.take().map(anyhow::Error::new),
+            Err(error) => Some(error),
+        };
+        match refused {
+            Some(error) => {
+                self.shutdown().await;
+                Err(error)
+            }
+            None => Ok(self),
+        }
     }
 
     /// The session's saved conversation, or `None` while nothing is saved:

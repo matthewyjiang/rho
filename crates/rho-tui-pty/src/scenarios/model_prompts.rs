@@ -162,6 +162,9 @@ fn restore_replacement(harness: &mut PtyHarness) -> Result<()> {
 }
 
 fn invalidate_replacement(harness: &mut PtyHarness) -> Result<()> {
-    std::fs::write(replacement_path(harness)?, "invalid frontmatter")?;
+    std::fs::write(
+        replacement_path(harness)?,
+        "---\nprovider: xai\nmodel: grok-4.6\nmode: invalid\n---\nbody\n",
+    )?;
     Ok(())
 }

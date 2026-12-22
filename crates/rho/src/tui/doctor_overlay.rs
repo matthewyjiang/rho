@@ -139,6 +139,7 @@ impl App {
             available_auths: &self.available_auths,
             credential_store: self.credential_store.as_ref(),
             config_path: &config_path,
+            home: crate::paths::home_dir().as_deref(),
             session_root: &session_root,
             herdr: HerdrProbe::from_reporter(&self.info.services.herdr),
             clipboard: &clipboard,

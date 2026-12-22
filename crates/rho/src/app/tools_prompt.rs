@@ -7,7 +7,7 @@ use {
     crate::agent::{PromptPolicy, ToolCapability},
     crate::config::Config,
     crate::diagnostics::RuntimeDiagnostics,
-    crate::prompt::{self, HostPrompt},
+    crate::prompt::{self, model_prompts::ModelPromptProblem, HostPrompt},
     crate::tools::{
         advisor::AdvisorSessionStore,
         sdk_registry::{AppToolSet, DelegationConfig, ToolSetOptions},
@@ -434,20 +434,26 @@ pub(crate) async fn assemble_tools_and_prompt(
             }
             template.append_retained(&retained);
             template.set_host_prompt(options.host_prompt.cloned());
-            let built = match template.build(&running) {
-                Ok(built) => built,
-                Err(error) => {
-                    if let Some(pending) = pending_tool_sources {
-                        pending.abort();
+            let prompt = match template.build(&running) {
+                Ok(built) => ActivePrompt::from_prepared(built),
+                Err(error) => match error.downcast::<ModelPromptProblem>() {
+                    Ok(problem) => ActivePrompt {
+                        refused: Some(problem),
+                        ..ActivePrompt::from_prepared(template.render(&running, /*selected*/ None))
+                    },
+                    Err(error) => {
+                        if let Some(pending) = pending_tool_sources {
+                            pending.abort();
+                        }
+                        tools.shutdown().await;
+                        return Err(error);
                     }
-                    tools.shutdown().await;
-                    return Err(error);
-                }
+                },
             };
             // Advisor steering lives on the tool description / enable
             // notice, not here, so mid-session /advisor toggles never
             // require a prompt rewrite.
-            (ActivePrompt::from_prepared(built), Some(template))
+            (prompt, Some(template))
         }
     };
     prompt.install(options.diagnostics, tools.advisor());

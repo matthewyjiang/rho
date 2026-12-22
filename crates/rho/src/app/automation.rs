@@ -319,7 +319,7 @@ async fn run_session(
     }
     view = match jsonl {
         Some(stream) => view.streaming_jsonl(stream),
-        None => view.telling_waits_on_stderr(),
+        None => view.telling_notices_on_stderr(),
     };
     let herdr = &startup.herdr;
     let open = async {

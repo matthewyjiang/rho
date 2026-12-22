@@ -247,7 +247,8 @@ impl SessionRuntime {
                 })
             })
             .transpose()?;
-        let (mut built, permission) = build(bound.clone(), config.clone(), id).await?;
+        let (built, permission) = build(bound.clone(), config.clone(), id).await?;
+        let mut built = built.with_usable_model_prompt().await?;
         if prompt.reasoning.is_some()
             && !rho_providers::providers::openai::supports_persistent_reasoning(
                 &built.provider.identity(),
@@ -316,6 +317,7 @@ impl SessionRuntime {
         tracing::debug!(previous = %self.agent.id(), agent = %bound.id(), "rebound session agent");
         self.agent = bound;
         self.built.tools.bind_recall(self.storage.file());
+        self.report_ignored_model_prompts();
         // The rebuilt tools hold new subagents.
         self.send_child_questions_to_host();
         Ok(())

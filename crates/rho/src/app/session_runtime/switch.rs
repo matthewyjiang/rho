@@ -282,6 +282,7 @@ impl SessionRuntime {
                 &self.built.diagnostics,
                 self.built.tools.advisor(),
             );
+            self.report_ignored_model_prompts();
         }
         self.auth = next.auth.clone();
         self.publish_running_on();

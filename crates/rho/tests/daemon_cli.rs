@@ -89,6 +89,9 @@ mod surfaces;
 #[path = "support/daemon_configure.rs"]
 mod configure;
 
+#[path = "support/daemon_model_prompts.rs"]
+mod model_prompts;
+
 #[path = "support/daemon_catalog.rs"]
 mod catalog;
 

@@ -19,7 +19,7 @@ Without `--model`, the command opens a searchable picker. It does not edit the c
 
 The command uses `$VISUAL`, then `$EDITOR`. Editor arguments work, for example `EDITOR='code --wait'`. The editor must wait until you finish. Rho validates and saves when the process exits. The command works offline. It does not start a session, read provider credentials, or change the configured model. `rho --config /path/to/config.toml model-prompt edit` selects another config file.
 
-Rho finds an existing file by its frontmatter, even if you renamed it. If none matches, it creates a draft with the resolved provider and model and `mode: append`. A valid save writes `<provider>_<model>.md`. Filename characters other than ASCII letters, numbers, `.`, `-`, and `_` become `-`, with consecutive replacements collapsed. A leading `.` gets an `_` prefix. Occupied names get `-2.md`, `-3.md`, and so on.
+Rho finds an existing file by its frontmatter, even if you renamed it or it is [broken](#broken-files). If none matches, it creates a draft with the resolved provider and model and `mode: append`. A valid save writes `<provider>_<model>.md`. Filename characters other than ASCII letters, numbers, `.`, `-`, and `_` become `-`, with consecutive replacements collapsed. A leading `.` gets an `_` prefix. Occupied names get `-2.md`, `-3.md`, and so on.
 
 Edits use a private draft and an atomic save. An unchanged draft cancels creation or leaves the existing file alone. Invalid edits, a changed provider or model, and editor failures keep the draft and report its recovery path. Rho refuses to overwrite a file changed during editing, and refuses read-only or symlink targets. A running session keeps its loaded instructions until the next reload. There is no TUI command for this.
 
@@ -42,11 +42,27 @@ When a tool fails, inspect the error before retrying.
 - `append` puts the body after Rho's default behavioral prompt, before runtime and project instructions.
 - `replace` substitutes the body for that default behavioral block. It does not remove tool contracts, working directory, model identity, rendering guidance, `AGENTS.md`, skills, MCP instructions, or additional agent instructions. It does not change permission enforcement.
 
-This directory is global only. Rho does not load project-local model prompts, recurse into subdirectories, or apply wildcards or provider-wide inheritance. Every `.md` file needs valid frontmatter and a nonempty body. Unknown fields or modes, unreadable files, and duplicate provider/model pairs are errors, including errors in files for other models. A missing directory or no matching file uses the default prompt.
+This directory is global only. Rho does not load project-local model prompts, recurse into subdirectories, or apply wildcards or provider-wide inheritance. A missing directory or no matching file uses the default prompt.
+
+## Broken files
+
+Every `.md` file needs valid frontmatter and a nonempty body, and only one file may name a provider and model. A broken file stops sessions only on the model it names. It names a model when both `provider` and `model` can be read from its frontmatter, even if the rest is wrong, such as an unknown field or mode or an empty body.
+
+| Files that name the session's model | Sessions on that model | Sessions on other models |
+| --- | --- | --- |
+| One, valid | Use it | Nothing to report |
+| One, broken | Refused, with the file and the reason | Open with a warning |
+| Two or more, valid or not | Refused, naming the files | Open with a warning |
+
+A file that names no model only warns, whatever the session's model. That covers a file without frontmatter, with YAML that can't be read, with only one of the two fields, or that isn't UTF-8 or can't be read at all. If the directory itself can't be read, every session is refused, since any model's file may be in it.
+
+The same rule applies to a new session, a resumed one, and a switch to another model. A session shows each warning once, as a notice with its next turn. `rho run` prints it on stderr. The model never sees it, and a subagent doesn't repeat it. `rho doctor` and `/doctor` list every broken file.
+
+To repair a file that names a model, run `rho model-prompt edit` for that model: it opens the broken file, whatever else the directory holds. With two files for one model, remove one or change its model by hand first.
 
 ## When Rho reloads
 
-Rho reads these files at startup, `/new`, session resume, conversation-tree branch selection, and model switches. Not on every turn. A switch prepares the target prompt before changing the active model. An invalid catalog leaves the previous model and prompt active. An in-progress turn finishes before an interactive switch takes effect. Recovery after a failed save restores saved state without reloading prompt files.
+Rho reads these files at startup, `/new`, session resume, conversation-tree branch selection, and model switches. Not on every turn. A switch prepares the target prompt before changing the active model. A broken file for the target model leaves the previous model and prompt active. An in-progress turn finishes before an interactive switch takes effect. Recovery after a failed save restores saved state without reloading prompt files.
 
 The next request uses the target model's prompt. Rho removes the previous model's custom instructions rather than appending another patch. Conversation messages and tool results remain, so a switch is not a clean behavioral reset. Switching back reads that model's file again. There is no file watcher.
 

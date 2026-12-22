@@ -121,5 +121,5 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
         session_options: move |_| Ok(SessionOptions::new().id(SessionId::new())),
     })
     .await?;
-    Ok(assembled.built)
+    assembled.built.with_usable_model_prompt().await
 }

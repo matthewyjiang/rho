@@ -2809,6 +2809,10 @@ impl Follower {
         (follower, attached)
     }
 
+    pub(super) fn session(&self) -> &SessionId {
+        &self.session
+    }
+
     /// Where the follower is: the last event it has.
     fn cursor(&self) -> Cursor {
         let (seq, _) = self.events.last().expect("the follower has an event");
