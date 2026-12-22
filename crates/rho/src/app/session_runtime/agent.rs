@@ -154,7 +154,9 @@ impl SessionRuntime {
         let model_override = task.model_override.clone();
         let cwd = self.storage.cwd().to_path_buf();
         let added_dirs = self.added_dirs.clone();
-        let build = self.build.clone();
+        let mut build = self.build.clone();
+        // A rebind runs within a prompt, which must find its tools there.
+        build.host.tool_sources = ToolSourceLoad::Inline;
         let host_mcp = self.host_mcp.clone();
         let CurrentMcp { servers, notice } = CurrentMcp::read(&build.launch.config_path);
         let process_config = Config {
@@ -183,9 +185,6 @@ impl SessionRuntime {
                     &config,
                     &cwd,
                     &added_dirs,
-                    // A rebind runs within a prompt, which must find its
-                    // tools there.
-                    ToolSourceLoad::Inline,
                     ModelSettles::AtOpen,
                     |_| Ok(session_options_for_id(id)),
                 ))

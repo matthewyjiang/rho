@@ -369,7 +369,6 @@ pub(super) async fn build_session(
     config: &Config,
     workspace: &Path,
     added_dirs: &AddedDirs,
-    tool_source_load: ToolSourceLoad,
     model_settles: ModelSettles,
     session_options: impl FnOnce(Arc<dyn ModelProvider>) -> anyhow::Result<SessionOptions>,
 ) -> anyhow::Result<(BuiltSession, SessionPermission)> {
@@ -439,7 +438,7 @@ pub(super) async fn build_session(
             SessionUse::Run(_) => ToolSourceAttach::Connect,
             SessionUse::Read => ToolSourceAttach::None,
         },
-        tool_source_load,
+        tool_source_load: build.host.tool_sources,
         hook_start: match build.host.session_use {
             SessionUse::Run(_) => HookStart::Start,
             SessionUse::Read => HookStart::Skip,

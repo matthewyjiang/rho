@@ -285,7 +285,6 @@ impl SessionRuntime {
             &config,
             cwd,
             &added_dirs,
-            build.host.tool_sources,
             model_settles,
             session_options,
         )
@@ -354,7 +353,6 @@ impl SessionRuntime {
             &config,
             cwd,
             &added_dirs,
-            build.host.tool_sources,
             restored_model_settles(&stored, &config),
             |provider| {
                 let snapshot = stored
