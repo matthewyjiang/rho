@@ -131,8 +131,13 @@ pub(super) fn set(
             }
             let text = (current.as_deref() != Some(text)).then_some(text);
             let (from, to) = (folder.join(&file.0), folder.join(&edited.0));
-            change(&from, &to, text)
-                .map_err(|error| not_written(&from, &params.name, &to, &error))?;
+            change(&from, &to, text).map_err(|error| {
+                if from == to {
+                    text_file::not_written(&from, &error)
+                } else {
+                    not_written(&from, &params.name, &to, &error)
+                }
+            })?;
             edited
         }
     };
@@ -257,7 +262,8 @@ fn taken_by(name: &str, path: &Path) -> RpcError {
 /// entry [`refuse_taken`] let through can still hold that path: `a.MD`
 /// makes no template, but is `a.md` where case is ignored.
 fn not_written(path: &Path, name: &str, to: &Path, error: &io::Error) -> RpcError {
-    if error.kind() == io::ErrorKind::AlreadyExists {
+    // Creating the folder fails so too, where a link that leads nowhere is.
+    if error.kind() == io::ErrorKind::AlreadyExists && to.symlink_metadata().is_ok() {
         taken_by(name, to)
     } else {
         text_file::not_written(path, error)
