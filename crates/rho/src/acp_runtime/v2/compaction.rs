@@ -3,14 +3,15 @@
 //! one ([`AfterCompaction`]).
 //!
 //! The message goes through the run's inbox, ahead of what others queued,
-//! so it reaches the agent as any message does: in the turn that compacted,
-//! or as the next one. Only `completed` sends it: a steer while the
-//! compaction runs would abort it.
+//! so it reaches the agent as any message sent into its turn does. If the
+//! turn ends first, it stays owed to the session's next run. Only
+//! `completed` sends it: a steer while the compaction runs would abort it.
 //!
 //! What the message asks for can itself fill the context. So once it is
-//! sent, a further compaction sends it again only if the agent has worked
-//! since, by a tool call that did more than look; until then the message
-//! stays owed to the session's next run, and no run prompts itself forever.
+//! sent, a further compaction sends it again only if the agent has changed
+//! a file since, or was sent something else; until then it stays owed, and
+//! no run prompts itself forever. Other tool calls prove nothing: a command
+//! or a skill may be part of reading.
 
 use crate::cli_runtime::{
     after_compaction::AfterCompaction, agent_event::AgentEvent, parent_messages::ParentMessageInbox,
@@ -23,39 +24,40 @@ use std::collections::HashSet;
 const COMPACTED: &str = "the agent compacted its conversation";
 
 pub(super) struct Compactions<'a> {
-    after: Option<&'a AfterCompaction>,
+    after: Option<&'a mut AfterCompaction>,
     /// The compactions that completed: an agent may say so twice.
     completed: HashSet<v2::CompactionId>,
-    /// The agent was sent the message, and has only looked at things since.
+    /// The agent was sent the message, and may only have acted on it since.
     rereading: bool,
 }
 
 impl<'a> Compactions<'a> {
     /// For a run about to send its first prompt, which carries the message
     /// if it is owed.
-    pub(super) fn new(after: Option<&'a AfterCompaction>) -> Self {
+    pub(super) fn new(after: Option<&'a mut AfterCompaction>) -> Self {
         Self {
+            rereading: after.as_ref().is_some_and(|after| after.is_owed()),
             after,
             completed: HashSet::new(),
-            rereading: after.is_some_and(AfterCompaction::is_owed),
         }
     }
 
     /// Notes a tool call, whose updates after the first may leave its kind
     /// out.
     pub(super) fn tool_call(&mut self, call: &v2::ToolCallUpdate) {
-        if let MaybeUndefined::Value(kind) = &call.kind {
-            // A command may only print a file, so it counts as looking.
-            let looks = matches!(
-                kind,
-                v2::ToolKind::Read
-                    | v2::ToolKind::Search
-                    | v2::ToolKind::Fetch
-                    | v2::ToolKind::Think
-                    | v2::ToolKind::Execute
-                    | v2::ToolKind::SwitchMode
-            );
-            self.rereading &= looks;
+        if matches!(
+            call.kind,
+            MaybeUndefined::Value(v2::ToolKind::Edit | v2::ToolKind::Delete | v2::ToolKind::Move)
+        ) {
+            self.rereading = false;
+        }
+    }
+
+    /// The agent took a prompt: the message, which settles it, or someone
+    /// else's, which gives it something new to do.
+    pub(super) fn prompt_taken(&mut self) {
+        if let Some(after) = &mut self.after {
+            self.rereading &= after.prompt_taken();
         }
     }
 
@@ -73,7 +75,7 @@ impl<'a> Compactions<'a> {
         if !completed || !self.completed.insert(update.compaction_id) {
             return None;
         }
-        if let Some(after) = self.after {
+        if let Some(after) = &mut self.after {
             after.owe();
             if let (false, Some(inbox)) = (self.rereading, inbox) {
                 inbox.put_first(after.message());

@@ -101,7 +101,7 @@ fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
     let owed = request
         .overrides
         .after_compaction
-        .as_ref()
+        .as_mut()
         .filter(|after| after.is_owed())
         .map(AfterCompaction::message);
     SentPrompt {
@@ -314,7 +314,7 @@ async fn drive<P: AcpAgentPolicy>(
         sink,
         person: request.overrides.person.as_ref(),
         prompt_results: &mut prompt.carried,
-        after_compaction: request.overrides.after_compaction.as_ref(),
+        after_compaction: request.overrides.after_compaction.as_mut(),
         background_work: request.overrides.background_work,
         runtime_children: request.overrides.runtime_children.clone(),
         adapter: *adapter,

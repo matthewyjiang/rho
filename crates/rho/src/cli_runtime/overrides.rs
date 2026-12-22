@@ -43,8 +43,8 @@ pub(crate) struct CliSessionOverrides {
     pub(crate) prompt_results: Option<super::parent_messages::ParentMessage>,
     /// Whether the run asks its agent, after the agent compacted its own
     /// conversation, to read the files its instructions name again: set by
-    /// the host of a session whose instructions may name some. Its host's
-    /// instructions ([`Self::after_compaction`]) take it up.
+    /// a daemon session whose instructions may name some, which puts it in
+    /// [`Self::after_compaction`]. No other run reads it.
     pub(crate) reread_after_compaction: bool,
     /// What the run tells its agent after such a compaction, if anything.
     /// Taken by an ACP run only, and heard of on ACP v2 only.

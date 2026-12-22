@@ -125,7 +125,7 @@ pub(super) struct Turns<'a> {
     pub(super) renderer: &'a mut EventRenderer,
     pub(super) sink: &'a mut StatusSink,
     pub(super) prompt_results: &'a mut Vec<ParentMessage>,
-    pub(super) after_compaction: Option<&'a AfterCompaction>,
+    pub(super) after_compaction: Option<&'a mut AfterCompaction>,
     /// The tools the run serves the agent, if it gets any.
     pub(super) served: Option<&'a Served>,
     /// Who answers what the agent asks a person; `None` when nobody
@@ -277,6 +277,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     // asked for ([`Updates::ask`]).
                     Inbound::Answered => continue,
                     Inbound::Took(took) => {
+                        let taken = took.is_ok();
                         if let Steer::InFlight { .. } = steer {
                             let Steer::InFlight { text, late } = std::mem::replace(&mut steer, Steer::Ready) else { unreachable!() };
                             match took {
@@ -298,11 +299,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                                     }
                                 }
                             }
+                            if taken { compactions.prompt_taken(); }
                             continue;
                         }
                         awaiting = false;
                         match took {
-                            Ok(_) => {}
+                            Ok(_) => compactions.prompt_taken(),
                             // A cancel can drop a prompt the agent had not taken yet.
                             Err(_) if cancelled_by_us => {
                                 steer.drop_undelivered(renderer, sink);

@@ -14,12 +14,13 @@
 //! run's prompt instead, and later turns as Claude Code's do.
 //!
 //! An agent that compacts its own conversation keeps a summary of it, which
-//! may drop what a prompt told it. So the run sends the instructions again
-//! after a compaction, unless they are the ones the session started with
-//! ([`STARTED_WITH_FILE`]), which the runtime keeps. Where the run's caller
-//! asks, it also has the agent read the files they name again. What a turn
-//! ended before sending, the next turn's prompt carries
-//! ([`AfterCompaction`]).
+//! may drop what a prompt told it. So once a turn sent instructions that
+//! way ([`IN_PROMPT_FILE`]), the run sends them again after a compaction.
+//! Where the run's caller asks, it also has the agent read the files they
+//! name again. What a turn ended before sending, the next turn's prompt
+//! carries ([`AfterCompaction`]). Devin's first prompt does not count,
+//! though its instructions are in it: Devin is not known to report
+//! compactions.
 
 use std::path::Path;
 
@@ -33,9 +34,9 @@ use crate::{
 /// folder for a runtime that keeps the first ones.
 const INSTRUCTIONS_FILE: &str = "instructions.md";
 
-/// The instructions the agent's session started with, kept beside them. A
-/// session without the file may have got its instructions in a prompt.
-const STARTED_WITH_FILE: &str = "instructions-started-with.md";
+/// Marks that a turn's prompt carried instructions, which the conversation
+/// alone then holds.
+const IN_PROMPT_FILE: &str = "instructions-in-prompt";
 
 /// Marks that the agent compacted its conversation and has yet to hear what
 /// the run tells it then.
@@ -56,38 +57,44 @@ pub(super) fn instruct(
         text: instructions,
         resumed,
     } = launch.give_session_instructions(home.as_deref(), served);
-    let is_kept = |file: &str| {
-        std::fs::read_to_string(artifacts.join(file)).is_ok_and(|kept| kept == instructions)
-    };
-    let owed = artifacts.join(COMPACTED_FILE);
+    let path = artifacts.join(INSTRUCTIONS_FILE);
+    let in_prompt = artifacts.join(IN_PROMPT_FILE);
     let (sends, again) = match (resumed, launch.resumes()) {
-        (ResumedInstructions::Refreshed, _) => (None, None),
-        (ResumedInstructions::KeptFromStart, false) => {
-            (Some(&[INSTRUCTIONS_FILE, STARTED_WITH_FILE][..]), None)
-        }
+        (ResumedInstructions::Refreshed, _) => (false, false),
+        (ResumedInstructions::KeptFromStart, false) => (true, false),
         (ResumedInstructions::KeptFromStart, true) => {
-            let again = (!is_kept(STARTED_WITH_FILE)).then(|| updated(&instructions));
             // A session that predates the file never got them.
-            let sends = (!is_kept(INSTRUCTIONS_FILE)).then_some(&[INSTRUCTIONS_FILE][..]);
-            // A message this turn's prompt owes the agent has them already.
-            if sends.is_some() && !(owed.exists() && again.is_some()) {
+            let sends = !std::fs::read_to_string(&path).is_ok_and(|kept| kept == instructions);
+            if sends {
                 launch.overrides_mut().preamble = Some(updated(&instructions));
+                write(&in_prompt, "");
             }
-            (sends, again)
+            (sends, sends || in_prompt.exists())
         }
     };
     let overrides = launch.overrides_mut();
-    overrides.after_compaction = after_compaction(again, overrides.reread_after_compaction)
-        .map(|text| AfterCompaction::new(text, owed));
-    sends.map(|files| Unkept {
-        paths: files.iter().map(|file| artifacts.join(file)).collect(),
-        instructions,
-    })
+    overrides.after_compaction = after_compaction(
+        again.then(|| updated(&instructions)),
+        overrides.reread_after_compaction,
+    )
+    .map(|text| AfterCompaction::new(text, artifacts.join(COMPACTED_FILE)));
+    sends.then_some(Unkept { path, instructions })
+}
+
+/// Writes `text` to `path`, in the session's folder.
+fn write(path: &Path, text: &str) {
+    if let Err(error) = crate::config_writer::write_bytes_atomically(path, text.as_bytes()) {
+        tracing::warn!(
+            path = %path.display(),
+            %error,
+            "could not note the instructions the agent's session got"
+        );
+    }
 }
 
 /// Instructions a run sent that the session's folder does not keep yet.
 pub(super) struct Unkept {
-    paths: Vec<std::path::PathBuf>,
+    path: std::path::PathBuf,
     instructions: String,
 }
 
@@ -95,21 +102,8 @@ impl Unkept {
     /// Keeps them, once the turn completed: a turn that failed sends them
     /// again next time, which costs only tokens.
     pub(super) fn keep(self) {
-        let Self {
-            paths,
-            instructions,
-        } = self;
-        for path in paths {
-            if let Err(error) =
-                crate::config_writer::write_bytes_atomically(&path, instructions.as_bytes())
-            {
-                tracing::warn!(
-                    path = %path.display(),
-                    %error,
-                    "could not keep the instructions the agent's session got"
-                );
-            }
-        }
+        let Self { path, instructions } = self;
+        write(&path, &instructions);
     }
 }
 

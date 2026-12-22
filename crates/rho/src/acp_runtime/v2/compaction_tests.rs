@@ -60,12 +60,12 @@ struct Ran {
 /// whose folder is `session`. Its agent plays `script`, cancelled
 /// at the agent's first wait after `cancel_after` others, if set.
 async fn run(session: &Path, script: V2Script, cancel_after: Option<usize>) -> Ran {
-    let after = AfterCompaction::new(REMINDER.into(), session.join("compacted"));
+    let owed = session.join("compacted");
     let folder = tempfile::tempdir().unwrap();
     let dir = folder.path();
     let (_messages, inbox) = message_channel();
     let mut request = request(dir, Some(inbox));
-    request.overrides.after_compaction = Some(after.clone());
+    request.overrides.after_compaction = Some(AfterCompaction::new(REMINDER.into(), owed.clone()));
     let cancellation = request.cancellation.clone();
     let mut policy = TestPolicy::new(dir);
     policy.protocol = AcpProtocol::V2;
@@ -123,7 +123,7 @@ async fn run(session: &Path, script: V2Script, cancel_after: Option<usize>) -> R
         state: status.state,
         prompts,
         shown: (count(&compacted), count(&reminded)),
-        owed: after.is_owed(),
+        owed: owed.exists(),
     }
 }
 
@@ -171,12 +171,12 @@ async fn a_completed_compaction_reminds_the_agent_once() {
             false,
         ),
         (
-            "again after only reading",
+            "again while it may be reading",
             vec![vec![
                 V2Step::Running,
                 done("a"),
                 V2Step::AwaitSteer,
-                calls("read"),
+                calls("other"),
                 done("b"),
                 idle(),
             ]],
@@ -234,8 +234,8 @@ async fn a_completed_compaction_reminds_the_agent_once() {
     }
 }
 
-// Covers: a message the agent did not take before its turn was cancelled
-// stays owed on disk, so the session's next run, in this daemon or the
+// Covers: a message the agent did not take, since its turn was cancelled or
+// it refused the prompt that carried it, stays owed on disk, so the session's next run, in this daemon or the
 // next, carries it with its prompt, once, and shows it.
 // Owner: ACP v2 run boundary (compactions).
 #[tokio::test]
@@ -257,16 +257,24 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
         ..V2Script::default()
     };
     let first = run(dir.path(), cut_short, Some(1)).await;
+    // An agent with no turn to play refuses its prompt.
+    let refused = run(dir.path(), V2Script::default(), None).await;
     let second = run(dir.path(), answers(), None).await;
     let third = run(dir.path(), answers(), None).await;
 
     assert_eq!(
-        [first, second, third],
+        [first, refused, second, third],
         [
             Ran {
                 state: RunState::Stopped,
                 prompts: prompts(&["task", REMINDER]),
                 shown: (1, 0),
+                owed: true,
+            },
+            Ran {
+                state: RunState::Error,
+                prompts: vec![vec![REMINDER.to_owned(), "task".to_owned()]],
+                shown: (0, 1),
                 owed: true,
             },
             Ran {

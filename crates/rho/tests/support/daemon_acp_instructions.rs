@@ -178,6 +178,12 @@ async fn a_claude_session_gets_changed_instructions_again_after_a_compaction() {
     }
     let replayed = shown(follower.leave().await);
     let prompts = prompts(&fake_claude_journal(&sandbox));
+    let person = |text: &str| {
+        let text = text.to_owned();
+        format!("{:?}", [rho_protocol::ContentBlock::Text { text }])
+    };
+    let notice = || "notice".to_owned();
+    let expected = vec![person("First."), person("Second."), notice(), notice()];
 
     assert_eq!(
         (
@@ -186,8 +192,9 @@ async fn a_claude_session_gets_changed_instructions_again_after_a_compaction() {
                 .map(|text| text.contains(CHANGED_PROJECT_RULE))
                 .collect::<Vec<_>>(),
             live,
+            replayed,
         ),
-        (vec![false, true, true], 2, replayed,),
+        (vec![false, true, true], expected.clone(), expected),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
