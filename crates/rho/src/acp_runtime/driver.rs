@@ -14,6 +14,7 @@ use super::{
     ExtensionAnswer,
 };
 use crate::cli_runtime::{
+    after_compaction::AfterCompaction,
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
@@ -138,12 +139,16 @@ pub(super) struct DriverContext<'a> {
     /// Who answers what the agent asks a person; `None` when nobody
     /// attends the run.
     pub(super) person: Option<&'a Person>,
-    /// Background results the first prompt carries, as a content block
-    /// ahead of `prompt`, delivered once it is sent
+    /// Messages the first prompt carries, each a content block ahead of
+    /// `prompt`, delivered once it is sent: the reminder owed after a
+    /// compaction, and background results
     /// ([`crate::cli_runtime::CliSessionOverrides::prompt_results`]).
     /// Taken by the prompt that carries them, so an agent process that
     /// never prompted leaves them for the next.
-    pub(super) prompt_results: &'a mut Option<ParentMessage>,
+    pub(super) prompt_results: &'a mut Vec<ParentMessage>,
+    /// What the run tells the agent after it compacted its conversation
+    /// (v2 only).
+    pub(super) after_compaction: Option<&'a AfterCompaction>,
     /// What the run does with work the agent leaves running (v2 only).
     pub(super) background_work: BackgroundWork,
     /// Who records the children the agent starts on its own (v2 only).
@@ -175,6 +180,8 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         sink,
         person,
         prompt_results,
+        // A v1 agent reports no compaction.
+        after_compaction: _,
         background_work,
         // A v1 agent reports no children of its own.
         runtime_children: _,
@@ -271,7 +278,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, &set_up, &policy, runtime_options).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, after_compaction: None, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }
@@ -355,10 +362,10 @@ async fn turns<P: AcpAgentPolicy>(
     } = context;
     let session_id = session.session_id().to_string();
     sink.mark_running();
-    let prompt_results = prompt_results.take();
+    let prompt_results = std::mem::take(prompt_results);
     session.send_prompt_blocks(connection::v1_blocks(connection::first_prompt(
         prompt,
-        prompt_results.as_ref(),
+        &prompt_results,
     )))?;
     connection::prompt_sent(sink, prompt_results, &session_id);
     let connection = session.connection().clone();

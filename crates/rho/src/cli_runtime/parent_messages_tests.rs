@@ -5,7 +5,9 @@ use pretty_assertions::assert_eq;
 fn text(message: ParentMessage) -> String {
     match message.0 {
         MessageKind::Parent(text) => text,
-        MessageKind::Hosted { .. } | MessageKind::Steer { .. } => {
+        MessageKind::Hosted { .. }
+        | MessageKind::Steer { .. }
+        | MessageKind::AfterCompaction(_) => {
             panic!("expected a parent's message")
         }
     }

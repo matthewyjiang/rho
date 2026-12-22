@@ -1,0 +1,286 @@
+use std::path::Path;
+
+use pretty_assertions::assert_eq;
+use serde_json::{json, Value};
+
+use crate::{
+    acp_runtime::{
+        policy::AcpProtocol,
+        scripted_agent::{Script, ScriptedAgent, Signal, V2Script, V2Step},
+        session::run_on_channel,
+        test_support::{read_artifacts, request, TestPolicy, TEST_BUDGET},
+    },
+    cli_runtime::{
+        after_compaction::{AfterCompaction, SHOWN},
+        parent_messages::message_channel,
+    },
+    run_artifacts::AttachmentEvent,
+    subagent::RunState,
+};
+
+/// What the run's host has the agent told.
+const REMINDER: &str = "read your brief again";
+
+fn step(value: Value) -> V2Step {
+    serde_json::from_value(value).unwrap()
+}
+
+fn compaction(id: &str, status: &str) -> V2Step {
+    step(json!({"step": "update", "update": {
+        "sessionUpdate": "compaction_update", "compactionId": id, "status": status,
+    }}))
+}
+
+/// The agent's tool call `kind`, run at once.
+fn calls(kind: &str) -> V2Step {
+    step(json!({"step": "update", "update": {
+        "sessionUpdate": "tool_call_update", "toolCallId": kind, "title": kind,
+        "kind": kind, "status": "completed",
+    }}))
+}
+
+fn idle() -> V2Step {
+    step(json!({"step": "idle", "stop_reason": {"stopReason": "end_turn"}}))
+}
+
+/// What came of one run.
+#[derive(Debug, PartialEq)]
+struct Ran {
+    state: RunState,
+    /// The texts of each prompt the agent heard.
+    prompts: Vec<Vec<String>>,
+    /// How many times clients were shown that the agent compacted, and that
+    /// rho reminded it.
+    shown: (usize, usize),
+    /// Whether the reminder is left to the session's next run.
+    owed: bool,
+}
+
+/// Runs the prompt `task`, recorded in a folder of its own, for the session
+/// whose folder is `session`. Its agent plays `script`, cancelled
+/// at the agent's first wait after `cancel_after` others, if set.
+async fn run(session: &Path, script: V2Script, cancel_after: Option<usize>) -> Ran {
+    let after = AfterCompaction::new(REMINDER.into(), session.join("compacted"));
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let (_messages, inbox) = message_channel();
+    let mut request = request(dir, Some(inbox));
+    request.overrides.after_compaction = Some(after.clone());
+    let cancellation = request.cancellation.clone();
+    let mut policy = TestPolicy::new(dir);
+    policy.protocol = AcpProtocol::V2;
+    let (client, agent) = agent_client_protocol::Channel::duplex();
+    let (fake, record, mut signals) = ScriptedAgent::new(Script {
+        v2: Some(script),
+        ..Script::default()
+    });
+    tokio::time::timeout(TEST_BUDGET, async {
+        let cancel = async {
+            let Some(mut waits) = cancel_after else {
+                return;
+            };
+            while let Some(signal) = signals.recv().await {
+                if signal != Signal::Waiting {
+                    continue;
+                }
+                if waits == 0 {
+                    cancellation.cancel();
+                    return;
+                }
+                waits -= 1;
+            }
+        };
+        let (client, agent, ()) = tokio::join!(
+            run_on_channel(request, policy, client),
+            fake.run(agent),
+            cancel
+        );
+        client.unwrap();
+        agent.unwrap();
+    })
+    .await
+    .expect("ACP runtime/agent finished");
+    let (status, events) = read_artifacts(dir);
+    let reminded = AttachmentEvent::Notice(SHOWN.into());
+    let compacted = AttachmentEvent::Notice(super::COMPACTED.into());
+    let count = |wanted: &AttachmentEvent| events.iter().filter(|event| *event == wanted).count();
+    let prompts = record
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|request| request["method"] == "session/prompt")
+        .map(|request| {
+            request["params"]["prompt"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|block| block["text"].as_str().unwrap().to_owned())
+                .collect()
+        })
+        .collect();
+    Ran {
+        state: status.state,
+        prompts,
+        shown: (count(&compacted), count(&reminded)),
+        owed: after.is_owed(),
+    }
+}
+
+fn prompts(texts: &[&str]) -> Vec<Vec<String>> {
+    texts.iter().map(|text| vec![(*text).to_owned()]).collect()
+}
+
+// Covers: a compaction sends the agent its host's message once, when it
+// completed, into the turn or as the next one; a compaction the agent runs
+// into while it acts on that message sends no other, leaving it to the
+// session's next run, until the agent has done more than look.
+// Owner: ACP v2 run boundary (compactions).
+#[tokio::test]
+async fn a_completed_compaction_reminds_the_agent_once() {
+    let done = |id| compaction(id, "completed");
+    // (case, turns, whether the agent refuses steers, prompts, shown, owed)
+    let cases = [
+        (
+            "one that did not complete",
+            vec![vec![
+                V2Step::Running,
+                compaction("a", "in_progress"),
+                compaction("a", "failed"),
+                compaction("b", "cancelled"),
+                idle(),
+            ]],
+            false,
+            prompts(&["task"]),
+            (0, 0),
+            false,
+        ),
+        (
+            "completed twice",
+            vec![vec![
+                V2Step::Running,
+                compaction("a", "in_progress"),
+                done("a"),
+                done("a"),
+                V2Step::AwaitSteer,
+                idle(),
+            ]],
+            false,
+            prompts(&["task", REMINDER]),
+            (1, 1),
+            false,
+        ),
+        (
+            "again after only reading",
+            vec![vec![
+                V2Step::Running,
+                done("a"),
+                V2Step::AwaitSteer,
+                calls("read"),
+                done("b"),
+                idle(),
+            ]],
+            false,
+            prompts(&["task", REMINDER]),
+            (2, 1),
+            true,
+        ),
+        (
+            "again after work",
+            vec![vec![
+                V2Step::Running,
+                done("a"),
+                V2Step::AwaitSteer,
+                calls("edit"),
+                done("b"),
+                V2Step::AwaitSteer,
+                idle(),
+            ]],
+            false,
+            prompts(&["task", REMINDER, REMINDER]),
+            (2, 2),
+            false,
+        ),
+        (
+            "again in the next turn it started",
+            vec![
+                vec![V2Step::Running, done("a"), V2Step::AwaitSteer, idle()],
+                vec![V2Step::Running, done("b"), idle()],
+            ],
+            true,
+            // Refused as a steer, then sent as a turn.
+            prompts(&["task", REMINDER, REMINDER]),
+            (2, 1),
+            true,
+        ),
+    ];
+    for (case, turns, refuse_steers, prompts, shown, owed) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let script = V2Script {
+            turns,
+            refuse_steers,
+            ..V2Script::default()
+        };
+        assert_eq!(
+            run(dir.path(), script, None).await,
+            Ran {
+                state: RunState::Ok,
+                prompts,
+                shown,
+                owed
+            },
+            "{case}"
+        );
+    }
+}
+
+// Covers: a message the agent did not take before its turn was cancelled
+// stays owed on disk, so the session's next run, in this daemon or the
+// next, carries it with its prompt, once, and shows it.
+// Owner: ACP v2 run boundary (compactions).
+#[tokio::test]
+async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let cut_short = V2Script {
+        turns: vec![vec![
+            V2Step::Running,
+            compaction("a", "completed"),
+            V2Step::AwaitSteer,
+            V2Step::Hang,
+        ]],
+        // The steer stays unanswered until the cancel drops it.
+        hold_steers: true,
+        ..V2Script::default()
+    };
+    let answers = || V2Script {
+        turns: vec![vec![V2Step::Running, idle()]],
+        ..V2Script::default()
+    };
+    let first = run(dir.path(), cut_short, Some(1)).await;
+    let second = run(dir.path(), answers(), None).await;
+    let third = run(dir.path(), answers(), None).await;
+
+    assert_eq!(
+        [first, second, third],
+        [
+            Ran {
+                state: RunState::Stopped,
+                prompts: prompts(&["task", REMINDER]),
+                shown: (1, 0),
+                owed: true,
+            },
+            Ran {
+                state: RunState::Ok,
+                prompts: vec![vec![REMINDER.to_owned(), "task".to_owned()]],
+                shown: (0, 1),
+                owed: false,
+            },
+            Ran {
+                state: RunState::Ok,
+                prompts: prompts(&["task"]),
+                shown: (0, 0),
+                owed: false,
+            },
+        ]
+    );
+}

@@ -141,6 +141,70 @@ async fn a_claude_session_gets_rhos_instructions_and_their_changes() {
     );
 }
 
+// Covers: instructions a Claude Code session got in a prompt, since they
+// changed after it started, go to the agent again in the turn that compacts
+// the conversation holding them, once, while the ones it started with,
+// which Claude Code keeps, do not; clients see rho's notices, live and
+// replayed alike, and no message of the person's.
+// Owner: daemon sessions on an external runtime (instructions).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_session_gets_changed_instructions_again_after_a_compaction() {
+    let sandbox = with_rules();
+    let environment = fake_claude_playing(&sandbox, "session_v2_answers.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    prompt(&client, &session, "First.", &environment).await;
+    settled_job(&sandbox, &client, &session).await;
+    // The same agent, whose next turn compacts and waits to be steered.
+    fake_claude_playing(&sandbox, "session_v2_compacts.json");
+    std::fs::write(
+        sandbox.isolated.home.join(".rho/AGENTS.md"),
+        format!("{CHANGED_PROJECT_RULE}\n"),
+    )
+    .unwrap();
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, "Second.", &environment).await;
+    // That it compacted, then that rho told it its instructions again.
+    for _ in 0..2 {
+        live.read_until(|event| matches!(event, SessionEvent::Notice { .. }))
+            .await;
+    }
+    settled_job(&sandbox, &client, &session).await;
+    let live = shown(live.leave().await);
+    let (mut follower, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        follower.read_until(|_| true).await;
+    }
+    let replayed = shown(follower.leave().await);
+    let prompts = prompts(&fake_claude_journal(&sandbox));
+
+    assert_eq!(
+        (
+            prompts
+                .iter()
+                .map(|text| text.contains(CHANGED_PROJECT_RULE))
+                .collect::<Vec<_>>(),
+            live,
+        ),
+        (vec![false, true, true], 2, replayed,),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Each message of the person's in `events`, and each notice.
+fn shown<C>(events: Vec<(C, SessionEvent)>) -> Vec<String> {
+    events
+        .into_iter()
+        .filter_map(|(_, event)| match event {
+            SessionEvent::UserMessage { content, .. } => Some(format!("{content:?}")),
+            SessionEvent::Notice { .. } => Some("notice".to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
 // Covers: agy, which reads the project's AGENTS.md itself and takes a
 // reopened session's system prompt anew, gets the user's rule as the system
 // prompt of every setup, new, resumed or, where it only loads sessions,

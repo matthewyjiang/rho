@@ -3,15 +3,17 @@
 //! A message is a parent's course correction ([`ParentMessage::parent`]),
 //! framed and shown as one, a message its host framed and renders
 //! ([`ParentMessage::hosted`]), which tells the host once the run delivered
-//! it, or a person's steer of a session's turn ([`ParentMessage::steer`]),
-//! text and attachments, which they may withdraw until the run takes it.
+//! it, a person's steer of a session's turn ([`ParentMessage::steer`]),
+//! text and attachments, which they may withdraw until the run takes it, or
+//! the run's own word after its agent compacted its conversation
+//! ([`ParentMessage::after_compaction`]).
 
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
 
 use rho_protocol::display::NotificationDelivery;
 
-use super::PromptBlock;
+use super::{after_compaction::AfterCompaction, PromptBlock};
 use crate::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
 
 /// Existing Claude receipt: eight course-corrections provide a small backlog
@@ -48,6 +50,9 @@ enum MessageKind {
         /// What the run says if it never delivers it.
         undelivered: String,
     },
+    /// What the run tells its agent after a compaction, owed until it is
+    /// delivered.
+    AfterCompaction(AfterCompaction),
 }
 
 /// How the run delivered a message.
@@ -107,6 +112,11 @@ impl ParentMessage {
         (message, ticket)
     }
 
+    /// The run's own message after its agent compacted its conversation.
+    pub(super) fn after_compaction(message: AfterCompaction) -> Self {
+        Self(MessageKind::AfterCompaction(message))
+    }
+
     /// The message's text as the agent reads it. A steer's is its text
     /// blocks alone, which an ACP v1 run would send; a session steers only
     /// over v2, which takes [`Self::content`].
@@ -115,13 +125,16 @@ impl ParentMessage {
             MessageKind::Parent(text) => frame_parent_message(text),
             MessageKind::Hosted { framed, .. } => framed.clone(),
             MessageKind::Steer { content, .. } => super::prompt::text_of(content),
+            MessageKind::AfterCompaction(message) => message.text().to_owned(),
         }
     }
 
     /// The message as the agent reads it, images included.
     pub(crate) fn content(&self) -> Vec<PromptBlock> {
         match &self.0 {
-            MessageKind::Parent(_) | MessageKind::Hosted { .. } => {
+            MessageKind::Parent(_)
+            | MessageKind::Hosted { .. }
+            | MessageKind::AfterCompaction(_) => {
                 vec![PromptBlock::Text {
                     text: self.framed(),
                 }]
@@ -134,7 +147,9 @@ impl ParentMessage {
     /// person withdrew, which the run then drops.
     fn take(&self) -> bool {
         match &self.0 {
-            MessageKind::Parent(_) | MessageKind::Hosted { .. } => true,
+            MessageKind::Parent(_)
+            | MessageKind::Hosted { .. }
+            | MessageKind::AfterCompaction(_) => true,
             MessageKind::Steer { ticket, .. } => ticket.take(),
         }
     }
@@ -170,6 +185,7 @@ impl ParentMessage {
                 ticket.applied();
                 shown
             }
+            MessageKind::AfterCompaction(message) => vec![message.delivered()],
         }
     }
 
@@ -181,6 +197,9 @@ impl ParentMessage {
             }
             MessageKind::Hosted { undelivered, .. } | MessageKind::Steer { undelivered, .. } => {
                 undelivered
+            }
+            MessageKind::AfterCompaction(_) => {
+                "acp: the reminder after the agent's compaction was not delivered: the run ended before its next turn; the session's next turn carries it"
             }
         }
     }
@@ -227,6 +246,9 @@ impl ParentMessageHandle {
 pub(crate) struct ParentMessageInbox {
     gate: Arc<Mutex<Option<mpsc::Sender<ParentMessage>>>>,
     receiver: mpsc::Receiver<ParentMessage>,
+    /// The run's own message, which goes ahead of the queue and takes no
+    /// place in it, so a full queue never keeps it out.
+    first: Option<ParentMessage>,
 }
 
 impl ParentMessageInbox {
@@ -235,11 +257,20 @@ impl ParentMessageInbox {
         *self.gate.lock().expect("parent message gate") = None;
     }
 
+    /// Puts the run's own `message` ahead of the queued ones, in place of
+    /// one still waiting there.
+    pub(crate) fn put_first(&mut self, message: ParentMessage) {
+        self.first = Some(message);
+    }
+
     /// The next queued message, or close the port when none is queued.
     /// Atomic with [`ParentMessageHandle::send_message`]: a racing send is
     /// either returned here (and the port stays open) or rejected as closed.
     /// A steer its person withdrew is skipped.
     pub(crate) fn take_next_or_close(&mut self) -> Option<ParentMessage> {
+        if let Some(first) = self.first.take() {
+            return Some(first);
+        }
         let mut gate = self.gate.lock().expect("parent message gate");
         loop {
             match self.receiver.try_recv() {
@@ -256,6 +287,9 @@ impl ParentMessageInbox {
     /// The next message, once one is queued; a steer its person withdrew
     /// is skipped.
     pub(crate) async fn recv(&mut self) -> Option<ParentMessage> {
+        if let Some(first) = self.first.take() {
+            return Some(first);
+        }
         loop {
             let message = self.receiver.recv().await?;
             if message.take() {
@@ -346,7 +380,11 @@ pub(crate) fn message_channel() -> (ParentMessageHandle, ParentMessageInbox) {
         ParentMessageHandle {
             gate: Arc::clone(&gate),
         },
-        ParentMessageInbox { gate, receiver },
+        ParentMessageInbox {
+            gate,
+            receiver,
+            first: None,
+        },
     )
 }
 

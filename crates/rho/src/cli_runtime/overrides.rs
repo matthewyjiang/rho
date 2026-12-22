@@ -41,6 +41,14 @@ pub(crate) struct CliSessionOverrides {
     /// sent: a daemon session's agent gets what its work left since its
     /// last turn this way. Taken by an ACP run only.
     pub(crate) prompt_results: Option<super::parent_messages::ParentMessage>,
+    /// Whether the run asks its agent, after the agent compacted its own
+    /// conversation, to read the files its instructions name again: set by
+    /// the host of a session whose instructions may name some. Its host's
+    /// instructions ([`Self::after_compaction`]) take it up.
+    pub(crate) reread_after_compaction: bool,
+    /// What the run tells its agent after such a compaction, if anything.
+    /// Taken by an ACP run only, and heard of on ACP v2 only.
+    pub(crate) after_compaction: Option<super::after_compaction::AfterCompaction>,
     /// Rho's tools the run serves its ACP agent, when its host offers
     /// them ([`crate::acp_runtime::agent_tools`]).
     pub(crate) agent_tools: Option<std::sync::Arc<dyn crate::acp_runtime::agent_tools::AgentTools>>,

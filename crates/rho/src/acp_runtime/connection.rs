@@ -52,18 +52,16 @@ pub(super) fn reopen_refused(sink: &mut StatusSink, method: &str, refused: Error
     error(format!("acp: {method}: {refused}"))
 }
 
-/// The blocks of the run's first prompt, in order: the background results
-/// it carries as a text block of their own, ahead of the prompt's blocks,
-/// so the agent reads where they end and the person's content begins.
-pub(super) fn first_prompt(
-    prompt: &CliPrompt,
-    results: Option<&ParentMessage>,
-) -> Vec<PromptBlock> {
-    results
-        .map(|results| PromptBlock::Text {
-            text: results.framed(),
+/// The blocks of the run's first prompt, in order: the messages it carries,
+/// such as background results, each as a text block of its own, ahead of the
+/// prompt's blocks, so the agent reads where they end and the person's
+/// content begins.
+pub(super) fn first_prompt(prompt: &CliPrompt, carried: &[ParentMessage]) -> Vec<PromptBlock> {
+    carried
+        .iter()
+        .map(|message| PromptBlock::Text {
+            text: message.framed(),
         })
-        .into_iter()
         .chain(prompt.blocks().iter().cloned())
         .collect()
 }
@@ -114,13 +112,13 @@ pub(super) fn v2_blocks(blocks: Vec<PromptBlock>) -> Vec<v2::ContentBlock> {
         .collect()
 }
 
-/// The first prompt is out: the results it carried are delivered, and the
+/// The first prompt is out: the messages it carried are delivered, and the
 /// run names the agent's `session`. Recorded only now: a later turn resumes
 /// the session this names, and one that never took a prompt holds no
 /// conversation to resume.
-pub(super) fn prompt_sent(sink: &mut StatusSink, results: Option<ParentMessage>, session: &str) {
-    if let Some(results) = results {
-        delivered(sink, results, Delivered::NextTurn);
+pub(super) fn prompt_sent(sink: &mut StatusSink, carried: Vec<ParentMessage>, session: &str) {
+    for message in carried {
+        delivered(sink, message, Delivered::NextTurn);
     }
     sink.apply_effect(StreamEffect::Status(StatusPatch {
         runtime_session_id: Some(session.to_owned()),
