@@ -65,25 +65,19 @@ pub(super) fn log_call(caller: &Caller, what: &str) {
     );
 }
 
-/// `answer`, logging why when `caller` could not `what`. That no bridge runs
-/// is logged only for debugging: `rho machines pair --all` hears it each
-/// second until one does, and tells the person.
+/// `answer`, logging why when `caller` could not `what`.
 pub(super) fn log_failure<T>(
     caller: &Caller,
     what: &str,
     answer: Result<T, RpcError>,
 ) -> Result<T, RpcError> {
     if let Err(error) = &answer {
-        if error.error_code() == Some(ErrorCode::BridgeNotSetUp) {
-            tracing::debug!(connection = ?caller.connection, why = %error.message, "could not {what}");
-        } else {
-            tracing::warn!(
-                connection = ?caller.connection,
-                code = error.code,
-                why = %error.message,
-                "could not {what}"
-            );
-        }
+        tracing::warn!(
+            connection = ?caller.connection,
+            code = error.code,
+            why = %error.message,
+            "could not {what}"
+        );
     }
     answer
 }

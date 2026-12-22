@@ -86,7 +86,7 @@ impl Mesh {
             ))
         })
         .await?;
-        let minted = log_failure(&caller, "mint a code for a vouched device", minted)?;
+        let minted = log_polled(&caller, "mint a code for a vouched device", minted)?;
         tracing::info!(
             machine = %peer.name,
             daemon = %peer.id,
@@ -156,7 +156,7 @@ pub(in crate::app::daemon_host) async fn vouch(
             )),
         }
     };
-    let vouched = log_failure(caller, "vouch for a device", vouching.await)?;
+    let vouched = log_polled(caller, "vouch for a device", vouching.await)?;
     tracing::info!(
         connection = ?caller.connection,
         client = ?caller.client.name,
@@ -167,6 +167,19 @@ pub(in crate::app::daemon_host) async fn vouch(
         "vouched for a device to a linked machine"
     );
     Ok(vouched.pairing)
+}
+
+/// [`log_failure`], but that no bridge runs is logged only for debugging:
+/// `rho machines pair --all` asks each second until one does, and tells the
+/// person.
+fn log_polled<T>(caller: &Caller, what: &str, answer: Result<T, RpcError>) -> Result<T, RpcError> {
+    match answer {
+        Err(error) if error.error_code() == Some(ErrorCode::BridgeNotSetUp) => {
+            tracing::debug!(connection = ?caller.connection, why = %error.message, "could not {what}");
+            Err(error)
+        }
+        answer => log_failure(caller, what, answer),
+    }
 }
 
 /// Whether a vouch stands once this machine kept where it vouched to.

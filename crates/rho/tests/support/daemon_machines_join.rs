@@ -363,7 +363,7 @@ waiting for a device… (Ctrl+C stops waiting; the string stays good until HH:MM
 adding Phone to the machines workstation is linked with: lab, mac
 waiting for lab (rho stopped there since HH:MM) to come online; Phone gets its string then (Ctrl+C stops waiting)
 mac: give Phone this string; it works once, until HH:MM
-waiting for a bridge: lab: no bridge that records which credential store it reads its tokens from runs on this rho home, so a device could not redeem a pairing code here; start the bridge, or restart it if it runs an earlier rho, or set one up with `rho daemon bridge setup`; Phone gets its string then (Ctrl+C stops waiting)
+waiting for a bridge to add Phone to lab: lab: no bridge that records which credential store it reads its tokens from runs on this rho home, so a device could not redeem a pairing code here; start the bridge, or restart it if it runs an earlier rho, or set one up with `rho daemon bridge setup`; Phone gets its string once a bridge can hand one out (Ctrl+C stops waiting, as when you pair by hand instead)
 lab: give Phone this string; it works once, until HH:MM
 "
             .to_owned(),

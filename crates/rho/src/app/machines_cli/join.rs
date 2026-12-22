@@ -155,9 +155,10 @@ enum WaitsOn {
     Link,
     /// Answering in time.
     Answer,
-    /// Its bridge, where the device would redeem its string. It comes up on
-    /// its own while the machine starts, but one that was never set up needs
-    /// a person, whom the daemon's words here tell what to do: once that is
+    /// The bridge there, where the device would redeem its string, or the
+    /// one here, which knows the device. One comes up on its own while its
+    /// machine starts, but one never set up, or saved by hand, needs a
+    /// person, whom the daemon's words here tell what to do: once that is
     /// done, there may be more.
     Bridge(String),
 }
@@ -175,7 +176,16 @@ impl Waiting {
     /// Says that `device` waits on `on`, as `why` says, unless it said so.
     fn say(&mut self, on: WaitsOn, why: &str, device: &str) {
         if !self.said.contains(&on) {
-            eprintln!("{why}; {device} gets its string then (Ctrl+C stops waiting)");
+            let then = match &on {
+                WaitsOn::Link | WaitsOn::Answer => {
+                    format!("{device} gets its string then (Ctrl+C stops waiting)")
+                }
+                // Not every bridge can hand one out, as the words before say.
+                WaitsOn::Bridge(_) => format!(
+                    "{device} gets its string once a bridge can hand one out (Ctrl+C stops waiting, as when you pair by hand instead)"
+                ),
+            };
+            eprintln!("{why}; {then}");
             self.said.push(on);
         }
     }
@@ -217,11 +227,13 @@ async fn add(
             WaitsOn::Answer,
             format!("{name} did not answer in time; asking it again until it does"),
         )),
-        // The daemon's words name the machine and what to do about its
-        // bridge.
+        // The daemon's words say what to do about it.
         None if error.error_code() == Some(ErrorCode::BridgeNotSetUp) => Some((
             WaitsOn::Bridge(error.message.clone()),
-            format!("waiting for a bridge: {}", error.message),
+            format!(
+                "waiting for a bridge to add {} to {name}: {}",
+                device.name, error.message
+            ),
         )),
         _ => None,
     };
