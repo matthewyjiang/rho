@@ -198,7 +198,7 @@ A daemon session's agent can link pull requests to its session and have the daem
 
 `watch_pull_request` refuses, naming the cause, when the pull request already merged or closed, when `gh` is missing or not signed in to the host on the daemon's machine, when the account's GitHub API budget is at the daemon's floor, when the host's [forge adapter](/integrations/forge-adapters) can't read the pull request, and past 25 watched pull requests in one session.
 
-`watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`) have the tools, and not those a T3 Code thread opens. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
+`watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have the tools, and not those a T3 Code thread opens. A [Claude Code session](/daemon#external-agent-sessions) has those three without either, and calls them directly. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
 
 ## Secrets
 

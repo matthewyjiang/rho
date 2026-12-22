@@ -18,6 +18,9 @@ use crate::{
     sessions::{settled_job, Follower, Sandbox},
 };
 
+#[path = "daemon_acp_leads_tree.rs"]
+mod tree;
+
 /// What a started session's notice says of one that reported `done`.
 const REPORTED: &str = "completed, reporting done";
 

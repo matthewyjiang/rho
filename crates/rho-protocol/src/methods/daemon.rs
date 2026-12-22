@@ -649,6 +649,20 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Forges,
+    /// It runs an agent written for rho's loop, such as `lead`, on another
+    /// runtime: `rho/session/new` takes `runtime` with an `agent` that is
+    /// not the runtime's own, and [`super::AgentInfo::runtimes`] lists where
+    /// each agent can run. An earlier daemon refuses the pair with
+    /// [`crate::ErrorCode::InvalidParams`], so a client offers it only where
+    /// the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the AgentRuntimes feature gate; every daemon runs an agent on each runtime it lists.
+    ///
+    /// A daemon of an earlier minor refuses such a session, so a client
+    /// tells one that opens it by this name until then.
+    AgentRuntimes,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
