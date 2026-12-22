@@ -30,9 +30,10 @@ impl CurrentMcp {
             // parse: one of `[mcp]`'s may hold a secret, and the notice is
             // saved.
             Err(_) => {
+                let path = crate::paths::without_verbatim_prefix(config_path.to_path_buf());
+                let path = path.display();
                 let notice = format!(
-                    "could not start the config's MCP servers: {} does not load; `rho mcp list` says why",
-                    crate::paths::without_verbatim_prefix(config_path.to_path_buf()).display()
+                    "could not start the config's MCP servers: {path} does not load; run `rho --config \"{path}\" mcp list` to see why"
                 );
                 tracing::warn!("{notice}");
                 Self {
