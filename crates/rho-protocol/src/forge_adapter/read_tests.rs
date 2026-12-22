@@ -154,17 +154,24 @@ fn a_wrong_value_names_its_field() {
             "head_oid",
             field(read_summary(&wrong(json!({ "head_oid": "2204966717dd" })))),
         ),
-        (
-            "error",
-            field(read_acted(
-                br#"{"error": {"kind": "failed", "message": "no"}}"#,
-            )),
-        ),
     ];
     for (index, (expected, found)) in cases.into_iter().enumerate() {
         assert_eq!(found.as_deref(), Some(expected), "case {index}");
     }
     assert_eq!(field(read_summary(b"{} logged in")), None);
+}
+
+// Covers: a script that prints an error but exits 0 does not pass for a
+// merge, and the person still reads why. Owner: forge adapter reader.
+#[test]
+fn an_act_that_prints_an_error_failed() {
+    assert_eq!(
+        read_acted(br#"{"error": {"kind": "failed", "message": "needs an approval"}}"#),
+        Err(AnswerError {
+            field: Some("error".to_owned()),
+            message: "needs an approval".to_owned(),
+        })
+    );
     assert_eq!(read_acted(br#"{"error": null}"#), Ok(Acted {}));
 }
 

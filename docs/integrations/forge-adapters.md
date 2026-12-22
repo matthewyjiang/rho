@@ -339,7 +339,8 @@ match sys.argv[-1]:
     case "summary":
         answer = summary(get(f"{pulls()}/{request['number']}"))
     case "branch":
-        # The 50 pull requests that changed last.
+        # Looks at the 50 pull requests that changed last, in this repository
+        # only: a fork's pull request in its parent repository is not found.
         found = [
             pull
             for pull in get(f"{pulls()}?state=all&sort=recentupdate&limit=50")
