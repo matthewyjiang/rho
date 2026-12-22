@@ -1373,7 +1373,7 @@ A turn that fails because its agent is signed out ends as a `failed` turn of kin
 - One sign-in per runtime runs at a time, whichever client started it: another gets `LoginBusy`. It counts in `in_progress`, so an upgrade waits for it.
 - It ends `succeeded` when the agent says so and, for Claude Code, a check afterwards does not say `signed_out`; `refreshed` is left out. It ends `cancelled` by `rho/auth/login_cancel`. It ends `failed` when the agent gives no link within 30 seconds, no code comes within 30 minutes, or the agent refuses the code or takes over 60 seconds with it. The `message` is rho's own, for a person, and names the command to run in a terminal instead.
 - When the connection that started it closes, or the daemon stops or restarts, it ends with no notification. However it ends, the daemon ends the agent's program and everything that program started.
-- A runtime whose program is missing or does not start gets `HostCallFailed`, and any other runtime `InvalidParams`.
+- A runtime whose program is missing, does not start, or is an agy too old for it gets `HostCallFailed`, and any other runtime `InvalidParams`.
 
 The link and the code are secrets: whoever has both can finish the sign-in. The daemon writes neither anywhere, nor what the agent prints, and a client should not either.
 

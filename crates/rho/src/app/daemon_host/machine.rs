@@ -407,7 +407,7 @@ impl HostService for Machine {
         params: RuntimeLoginParams,
     ) -> Result<(RuntimeLoginResponse, LoginStream), RpcError> {
         log_runtime_call(&caller, RUNTIME_LOGIN, params.runtime);
-        runtime_logins::start(&self.logins, params)
+        runtime_logins::start(&self.logins, params).await
     }
 
     async fn runtime_login_code(

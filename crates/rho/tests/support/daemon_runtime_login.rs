@@ -80,10 +80,12 @@ impl Agents {
             ),
         );
         agents.says_signed_in(true);
+        agents.program("version", "echo 1.6.2");
         agents.program(
             "agy",
             &format!(
-                "[ \"$*\" = 'acp --login' ] || exit 8\n[ -n \"$SSH_CONNECTION\" ] || exit 9\n{starts}\n{agy}"
+                "[ \"$*\" = --version ] && exec '{version}'\n[ \"$*\" = 'acp --login' ] || exit 8\n[ -n \"$SSH_CONNECTION\" ] || exit 9\n{starts}\n{agy}",
+                version = agents.dir.join("version").display(),
             ),
         );
         agents
@@ -272,7 +274,8 @@ async fn a_client_signs_in_a_runtimes_agent() {
 // links to other hosts, or says after its success that nobody is signed in,
 // fails with a message that names the command to run and quotes nothing of
 // the agent's, with none of its processes left. A runtime that has no
-// sign-in of its own, and one whose program is missing, start none.
+// sign-in of its own, and one whose program is missing or too old, start
+// none.
 // Owner: daemon runtime logins (daemon_host/runtime_logins.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_sign_in_says_what_to_run() {
@@ -317,13 +320,17 @@ async fn a_failed_sign_in_says_what_to_run() {
     }
 
     let agents = Agents::new(&sandbox, "missing", "exit 1", "exit 1");
+    agents.program("version", "echo 1.4.9");
+    let too_old = start(&client, AgentRuntime::Antigravity, &agents).await;
     std::fs::remove_file(agents.dir.join("agy")).unwrap();
     assert_eq!(
         (
+            too_old,
             start(&client, AgentRuntime::Antigravity, &agents).await,
             start(&client, AgentRuntime::Devin, &agents).await,
         ),
         (
+            Err(Some(ErrorCode::HostCallFailed)),
             Err(Some(ErrorCode::HostCallFailed)),
             Err(Some(ErrorCode::InvalidParams)),
         )

@@ -45,8 +45,10 @@ use super::{
 };
 use crate::{
     agent::AgentRuntime,
+    antigravity_runtime::{self, auth::AntigravityProbeError},
+    claude_runtime,
     cli_runtime::{CliExecutable, OwnedChild},
-    runtime_sign_in::{SignIn, SignInState},
+    runtime_sign_in::SignIn,
     session_environment::Ambient,
 };
 
@@ -80,9 +82,7 @@ const MAX_LINE_BYTES: usize = 64 * 1024;
 /// What rho knows of how an agent signs in.
 struct AgentLogin {
     sign_in: SignIn,
-    runtime: AgentRuntime,
     program: CliExecutable,
-    args: &'static [&'static str],
     /// The service's hosts: a link to one, or to a name under one, is the
     /// sign-in's.
     hosts: &'static [&'static str],
@@ -95,34 +95,54 @@ impl AgentLogin {
     /// The sign-in of the agent sessions on `runtime` run from
     /// `environment`, found as they find it.
     fn find(runtime: rho_protocol::AgentRuntime, environment: &Ambient) -> Result<Self, RpcError> {
-        let known = AgentRuntime::try_from(runtime)
+        let sign_in = AgentRuntime::try_from(runtime)
             .ok()
-            .and_then(|runtime| Some((runtime, SignIn::of(runtime)?)));
-        match known {
-            Some((runtime, sign_in @ SignIn::ClaudeCode)) => Ok(Self {
+            .and_then(SignIn::of)
+            .ok_or_else(|| {
+                RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "this daemon can only sign in the agents of the runtimes `claude-cli` and `antigravity`",
+                )
+            })?;
+        match sign_in {
+            SignIn::ClaudeCode => Ok(Self {
                 sign_in,
-                runtime,
-                program: crate::claude_runtime::executable::resolve(environment)
+                program: claude_runtime::executable::resolve(environment)
                     .map_err(|missing| failed(missing.to_string()))?,
-                args: crate::claude_runtime::auth::login_args(),
                 hosts: &["claude.ai", "claude.com", "anthropic.com"],
                 // "That doesn't look like the full code. Copy all of it, …"
                 asks_again: Some("the full code"),
             }),
-            Some((runtime, sign_in @ SignIn::Antigravity)) => Ok(Self {
+            SignIn::Antigravity => Ok(Self {
                 sign_in,
-                runtime,
-                program: crate::antigravity_runtime::executable::resolve(environment)
+                program: antigravity_runtime::executable::resolve(environment)
                     .map_err(|missing| failed(missing.to_string()))?,
-                args: crate::antigravity_runtime::executable::LOGIN_ARGS,
                 hosts: &["accounts.google.com"],
                 asks_again: None,
             }),
-            None => Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "this daemon can only sign in the agents of the runtimes `claude-cli` and `antigravity`",
-            )),
         }
+    }
+
+    /// Refuses an agent known to be too old to sign in this way, saying how
+    /// to update it. One that does not tell its version may try.
+    async fn check_version(&self, environment: &Ambient) -> Result<(), RpcError> {
+        match self.sign_in {
+            SignIn::ClaudeCode => Ok(()),
+            SignIn::Antigravity => {
+                match antigravity_runtime::auth::supported_version(&self.program, environment).await
+                {
+                    Err(error @ AntigravityProbeError::TooOld { .. }) => {
+                        Err(failed(error.to_string()))
+                    }
+                    // Another error may quote the program.
+                    Ok(_) | Err(_) => Ok(()),
+                }
+            }
+        }
+    }
+
+    fn runtime(&self) -> AgentRuntime {
+        self.sign_in.runtime()
     }
 
     /// The first link in `line` to the agent's own service. Another is
@@ -150,20 +170,8 @@ impl AgentLogin {
         self.asks_again.is_some_and(|words| line.contains(words))
     }
 
-    /// Whether the agent says nobody is signed in although its sign-in
-    /// succeeded. Asked of Claude Code alone: asking Antigravity may renew
-    /// what it just stored.
-    async fn kept_nothing(&self, environment: &Ambient) -> bool {
-        match self.sign_in {
-            SignIn::ClaudeCode => {
-                self.sign_in.state(&self.program, environment).await == SignInState::SignedOut
-            }
-            SignIn::Antigravity => false,
-        }
-    }
-
     fn failed(&self, why: Failure) -> LoginOutcome {
-        let agent = self.runtime.display_name();
+        let agent = self.runtime().display_name();
         let why = match why {
             Failure::NoLink => format!("{agent} gave no sign-in link that rho can read"),
             Failure::NoCode => format!(
@@ -211,18 +219,19 @@ enum Failure {
 
 /// Starts `params`' sign-in in a task of its own, which relays it to the
 /// stream this returns.
-pub(super) fn start(
+pub(super) async fn start(
     logins: &Arc<Logins>,
     params: RuntimeLoginParams,
 ) -> Result<(RuntimeLoginResponse, LoginStream), RpcError> {
     let environment = session_environment(&params.environment)?;
     let login = AgentLogin::find(params.runtime, &environment)?;
+    login.check_version(&environment).await?;
     let id = LoginId::new(uuid::Uuid::new_v4().to_string());
     let cancel = CancellationToken::new();
-    let slot = logins.claim(LoginKey::Runtime(login.runtime), &id, &cancel)?;
+    let slot = logins.claim(LoginKey::Runtime(login.runtime()), &id, &cancel)?;
     let agent = Agent::start(&login, &environment)?;
     let (relay, stream) = login_relay();
-    tracing::info!(runtime = login.runtime.as_str(), "sign-in started");
+    tracing::info!(runtime = login.runtime().as_str(), "sign-in started");
     tokio::spawn(run(
         login,
         agent,
@@ -276,12 +285,13 @@ async fn run(
         () = logins.stopping() => Err(Unfinished::DaemonStops),
     };
     agent.end().await;
-    let subject = format!("runtime:{}", login.runtime.as_str());
+    let subject = format!("runtime:{}", login.runtime().as_str());
     conclude(slot, relay, &subject, waited, async |()| {
-        // Neither a cancel nor the daemon's stop waits for the question, or
+        // Whether the agent says nobody is signed in all the same. Neither a
+        // cancel nor the daemon's stop waits for the question, or
         // undoes the sign-in, which is over.
         let kept_nothing = tokio::select! {
-            kept_nothing = login.kept_nothing(&environment) => kept_nothing,
+            kept_nothing = login.sign_in.is_known_missing(&login.program, &environment) => kept_nothing,
             () = cancel.cancelled() => false,
             () = logins.stopping() => false,
         };
@@ -303,15 +313,18 @@ async fn converse(
 ) -> Result<(), Failure> {
     let url = agent.link(login).await?;
     tracing::debug!(
-        runtime = login.runtime.as_str(),
+        runtime = login.runtime().as_str(),
         "the agent gave its sign-in link"
     );
-    let name = login.runtime.display_name();
+    let name = login.runtime().display_name();
     let mut instruction = format!("Sign in to {name} on this page, then paste the code it gives.");
     loop {
         let (sender, code) = oneshot::channel();
         // Before the prompt, which a client may answer at once.
-        logins.take_from_client(&LoginKey::Runtime(login.runtime), FromClient::Code(sender));
+        logins.take_from_client(
+            &LoginKey::Runtime(login.runtime()),
+            FromClient::Code(sender),
+        );
         relay.prompt(LoginPrompt {
             url: url.clone(),
             user_code: None,
@@ -374,12 +387,12 @@ impl Agent {
         let could_not = |why: String| {
             failed(format!(
                 "could not start {}'s sign-in: {why}",
-                login.runtime.display_name()
+                login.runtime().display_name()
             ))
         };
         let mut command = login
             .program
-            .try_command(login.args)
+            .try_command(login.sign_in.login_args())
             .map_err(|error| could_not(error.to_string()))?;
         environment.apply_full(&mut command);
         command
