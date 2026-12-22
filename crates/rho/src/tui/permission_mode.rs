@@ -1,8 +1,5 @@
 use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode};
-use crate::{
-    agent::{AgentRuntime, PERMISSION_CLASSIFIER_AGENT_ID},
-    permission::PermissionMode,
-};
+use crate::{agent::PERMISSION_CLASSIFIER_AGENT_ID, permission::PermissionMode};
 
 const SELECT_CLASSIFIER_MODEL_STARTUP_STATUS: &str =
     "select a permission classifier model for Auto mode";
@@ -108,10 +105,6 @@ impl App {
             return None;
         }
         if self.info.runtime.permission_mode != PermissionMode::Auto {
-            return None;
-        }
-        // Another runtime judges Auto itself, with no classifier of rho's.
-        if AgentRuntime::of_model_provider(&self.info.runtime.provider) != AgentRuntime::Rho {
             return None;
         }
         if self.refresh_permission_classifier_models() {
