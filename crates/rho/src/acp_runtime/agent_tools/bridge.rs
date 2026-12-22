@@ -54,7 +54,7 @@ use super::{
     ToolCalls, SERVER_NAME,
 };
 use crate::{
-    accept::Listen,
+    accept::{Accepting, Listen},
     daemon::{LocalConnected, LocalListener},
 };
 
@@ -224,11 +224,12 @@ async fn listen<L>(mut listener: L, token: Arc<str>, calls: Arc<BridgeCalls>)
 where
     L: Listen<Connection: AsyncRead + AsyncWrite + Send + 'static>,
 {
+    let mut accepting = Accepting::new(|notice| tracing::warn!("rho's tools: {notice}"));
     let over = calls.calls.over.clone();
     loop {
         let stream = tokio::select! {
             () = over.cancelled() => return,
-            accepted = listener.accept() => match accepted {
+            accepted = accepting.next(&mut listener) => match accepted {
                 Ok(stream) => stream,
                 Err(error) => {
                     tracing::warn!(%error, "rho's tools stopped taking the agent's connections");

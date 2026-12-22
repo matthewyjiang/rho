@@ -15,6 +15,8 @@ use tokio::{
     time::{interval, timeout},
 };
 
+use crate::accept::Accepting;
+
 type Reply = Response<Full<Bytes>>;
 struct Server {
     pack: Pack,
@@ -30,6 +32,8 @@ pub(super) async fn serve(listener: TcpListener, pack: Pack, grant: Arc<Grant>, 
         token,
         feed: Mutex::new(()),
     });
+    let mut listening = &listener;
+    let mut accepting = Accepting::new(|notice| tracing::warn!("guest link: {notice}"));
     let mut connections = JoinSet::new();
     let mut poll = interval(Duration::from_secs(1));
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -46,8 +50,14 @@ pub(super) async fn serve(listener: TcpListener, pack: Pack, grant: Arc<Grant>, 
                 }
             }
             Some(_) = connections.join_next() => {}
-            incoming = listener.accept(), if connections.len() < CONNECTIONS => {
-                let Ok((socket, _)) = incoming else { break };
+            incoming = accepting.next(&mut listening), if connections.len() < CONNECTIONS => {
+                let (socket, _) = match incoming {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        tracing::warn!(%error, "the guest link stopped taking connections");
+                        break;
+                    }
+                };
                 connections.spawn(Arc::clone(&server).connection(socket));
             }
         }
