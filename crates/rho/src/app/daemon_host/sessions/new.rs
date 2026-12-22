@@ -155,6 +155,16 @@ pub(super) fn choice_refused(choosing: &SessionId, part: &str, message: &str) ->
     )
 }
 
+/// The mode chosen for the sessions `choosing` starts, refused when this rho
+/// does not know it.
+fn readable_mode(
+    choosing: &SessionId,
+    mode: wire::PermissionMode,
+) -> Result<PermissionMode, RpcError> {
+    PermissionMode::try_from(mode)
+        .map_err(|_| choice_refused(choosing, "in the permission mode", UNREADABLE_CHOICE))
+}
+
 /// An explicit opening mode replaces the starter's mode, not its saved choice.
 pub(super) fn apply_started_mode(
     choosing: &SessionId,
@@ -263,9 +273,7 @@ impl Sessions {
             None => None,
         };
         if let Some((choosing, Some(mode))) = inherited {
-            let mode = PermissionMode::try_from(mode).map_err(|_| {
-                choice_refused(choosing, "in the permission mode", UNREADABLE_CHOICE)
-            })?;
+            let mode = readable_mode(choosing, mode)?;
             apply_started_mode(choosing, Some(mode), opens_in, |mode| agent.admits(mode))?;
             if opens_in.is_none() {
                 return Ok(());
@@ -382,7 +390,7 @@ impl Sessions {
                     chosen: chosen.runtime,
                     names: match (&with.setup.model, &runtime) {
                         (Some(_), _) => Names::Model,
-                        (None, Some(_)) => Names::Runtime,
+                        (None, Some(runtime)) => Names::Runtime(*runtime),
                         (None, None) => Names::Neither,
                     },
                 };
@@ -419,6 +427,16 @@ impl Sessions {
         if let (Some(started), Some(choosing)) = (&started_agent, &choosing) {
             started.check_runs_on(engine, &choosing.id, &global.internal_agents)?;
         }
+        // The chosen mode, which an agent on another runtime opens in, in
+        // place of the config's, which its runtime may not take.
+        let chosen_mode = match (engine, opens_in, &choosing, &chosen) {
+            (AgentRuntime::Rho, ..) | (_, Some(_), ..) => None,
+            (_, None, Some(choosing), Some(chosen)) => chosen
+                .permission_mode
+                .map(|mode| readable_mode(&choosing.id, mode))
+                .transpose()?,
+            (_, None, ..) => None,
+        };
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
         let (workspace, worktree) = match worktree {
@@ -448,15 +466,6 @@ impl Sessions {
         let starters = started_agent
             .as_ref()
             .and_then(|started| started.starters_on(engine));
-        // The chosen mode, which an agent on another runtime opens in, in
-        // place of the config's, which its runtime may not take.
-        let chosen_mode = match (engine, opens_in, &chosen) {
-            (AgentRuntime::Rho, ..) | (_, Some(_), _) | (_, _, None) => None,
-            // One that does not read is refused once it opened (below).
-            (_, None, Some(chosen)) => chosen
-                .permission_mode
-                .and_then(|mode| PermissionMode::try_from(mode).ok()),
-        };
         // A model the client names, else its starter's for an agent that
         // opens on it, else the one the starting session chose for rho's
         // loop, which the session switches to once it opens all the same

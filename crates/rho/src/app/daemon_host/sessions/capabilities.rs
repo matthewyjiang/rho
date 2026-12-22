@@ -10,10 +10,11 @@
 //! its own conversation, tools and context, so rho can do none of what
 //! needs them (see `acp_turns.rs`), nor yet hand its session to another
 //! runtime; on Claude Code, the one of them that runs rho's own agents, it
-//! takes what the sessions it starts open with, and any takes image attachments, unless its adapter said it takes
-//! no images, steers once its adapter answered ACP v2, a model of its
-//! own runtime and a permission mode from its next turn on, and its
-//! runtime options until its first turn starts.
+//! takes what the sessions it starts open with, and any takes image
+//! attachments, unless its adapter said it takes no images, steers once its
+//! adapter answered ACP v2, a model of its own runtime and a permission mode
+//! from its next turn on, and its runtime options until its first turn
+//! starts.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 

@@ -39,6 +39,8 @@ enum Names {
     Nothing,
     Agent(&'static str),
     AgentOnRho(&'static str),
+    /// Claude Code, and no agent.
+    Claude,
 }
 
 /// What became of a `new`.
@@ -80,7 +82,7 @@ fn why(names: Names) -> &'static str {
     match names {
         Names::Agent("follower") => "advisor",
         Names::Agent(agent) | Names::AgentOnRho(agent) => agent,
-        Names::Nothing => "",
+        Names::Nothing | Names::Claude => "",
     }
 }
 
@@ -122,6 +124,7 @@ async fn start(
         Names::Nothing => (None, None),
         Names::Agent(agent) => (Some(agent), None),
         Names::AgentOnRho(agent) => (Some(agent), Some(AgentRuntime::Rho)),
+        Names::Claude => (None, Some(AgentRuntime::ClaudeCli)),
     };
     let query = SessionNewQuery::new(
         SessionNewParams {
@@ -175,6 +178,9 @@ async fn what_a_lead_starts_opens_where_its_agent_and_the_choice_say() {
         code: Some(ErrorCode::SessionOpenFailed),
         names: true,
     };
+    // Rho's agent for a session that names none, which Claude Code's own is
+    // not.
+    write_agent(sandbox, "default", "session_model: starter\n");
     use Names::{Agent, AgentOnRho, Nothing};
     let cases = [
         (Lead::Rho, Chosen::Nothing, Nothing, Opened::Rho),
@@ -198,6 +204,7 @@ async fn what_a_lead_starts_opens_where_its_agent_and_the_choice_say() {
         // Its starter's model, not the chosen one.
         (Lead::Claude, Chosen::Opus, Agent("orchestrator"), default()),
         (Lead::Claude, Chosen::Opus, Agent("plain"), Opened::Rho),
+        (Lead::Claude, Chosen::Opus, Names::Claude, on_opus()),
         (Lead::Claude, Chosen::Rho, Agent("follower"), refused()),
     ];
     let mut seen = Vec::new();

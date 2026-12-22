@@ -85,8 +85,9 @@ impl ServedToolGuide {
 }
 
 /// How the agent reaches rho's tools, those `served`, and how their calls
-/// run, a question's as [`QuestionWait`] says; the instructions follow it with how the results of the background work they start reach
-/// it ([`IdleDelivery::clause`]).
+/// run, a question's as [`QuestionWait`] says; the instructions follow it
+/// with how the results of the background work they start reach it
+/// ([`IdleDelivery::clause`]).
 fn served_tools(served: &ServedToolGuide) -> String {
     let naming = served.naming;
     let asks = match served.questions {

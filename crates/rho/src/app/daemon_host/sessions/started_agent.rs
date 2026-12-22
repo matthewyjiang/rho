@@ -57,8 +57,8 @@ pub(super) enum Names {
     /// A model of rho's, which replaces any other, so rho's loop unless it
     /// names a runtime too.
     Model,
-    /// A runtime, so its agent runs where it says.
-    Runtime,
+    /// This runtime, so its agent runs there.
+    Runtime(wire::AgentRuntime),
     /// Neither: its agent and its starter's choice decide.
     Neither,
 }
@@ -77,36 +77,25 @@ pub(super) enum RuntimeFrom {
 }
 
 impl RuntimeFrom {
-    /// The runtime of the session of a `new` that names `names` and an
-    /// agent that is `definition`, if it names one the catalog has, under
-    /// the choice `chosen`, whose starter runs on `starter`, if it is
-    /// loaded.
+    /// The runtime of the session of a `new` that names `names` and
+    /// `agent`, under the choice `chosen`. `starters` is the model its
+    /// starter runs on, for an agent that opens on it.
     fn of(
         names: Names,
         agent: NamedAgent<'_>,
         chosen: Option<wire::AgentRuntime>,
-        starter: Option<AgentRuntime>,
+        starters: Option<&StartersModel>,
     ) -> Self {
         match (names, agent) {
-            (Names::Model | Names::Runtime, _) => Self::Request,
+            (Names::Model | Names::Runtime(_), _) => Self::Request,
             (Names::Neither, NamedAgent::None) => Self::Choice(chosen),
             // Its bind fails, naming why.
             (Names::Neither, NamedAgent::Unknown) => Self::Request,
-            (Names::Neither, NamedAgent::Is(agent)) => {
-                match (agent.session_model, starter, agent.starter_hears) {
-                    (
-                        SessionModel::Starter,
-                        Some(runtime @ (AgentRuntime::Rho | AgentRuntime::ClaudeCli)),
-                        _,
-                    ) => Self::Starter(runtime),
-                    // Neither Antigravity nor Devin runs an agent of
-                    // rho's, and a starter that is not loaded, as one whose
-                    // finished run's subagent starts the session, names no
-                    // model: the agent then opens as any other of its kind.
-                    (_, _, StarterHears::Reports) => Self::Choice(chosen),
-                    (_, _, StarterHears::TurnEnds) => Self::Request,
-                }
-            }
+            (Names::Neither, NamedAgent::Is(agent)) => match (starters, agent.starter_hears) {
+                (Some(starters), _) => Self::Starter(starters.runtime()),
+                (None, StarterHears::Reports) => Self::Choice(chosen),
+                (None, StarterHears::TurnEnds) => Self::Request,
+            },
         }
     }
 
@@ -305,16 +294,47 @@ impl Sessions {
             chosen,
             names,
         } = request;
-        let cwd = workspace.to_path_buf();
-        let id = agent.unwrap_or(DEFAULT_AGENT_ID).to_owned();
-        let definition = tokio::task::spawn_blocking(move || {
-            let catalog = AgentCatalog::discover(&cwd, trust).ok()?;
-            Some(catalog.find(&id).ok()?.definition.clone())
-        })
-        .await
-        .ok()
-        .flatten();
-        let starter = self.loaded().get(choosing).cloned();
+        // With no agent named, another runtime than rho's loop runs its own
+        // agent, which is on no starter's model: nothing to look up.
+        let runs = agent.or_else(|| {
+            let on = match names {
+                Names::Model => None,
+                Names::Runtime(runtime) => Some(runtime),
+                Names::Neither => chosen,
+            };
+            on.is_none_or(|runtime| runtime == wire::AgentRuntime::Rho)
+                .then_some(DEFAULT_AGENT_ID)
+        });
+        let definition = match runs {
+            Some(id) => {
+                let (cwd, id) = (workspace.to_path_buf(), id.to_owned());
+                tokio::task::spawn_blocking(move || {
+                    let catalog = AgentCatalog::discover(&cwd, trust).ok()?;
+                    Some(catalog.find(&id).ok()?.definition.clone())
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            None => None,
+        };
+        let on_starters = names != Names::Model
+            && definition
+                .as_ref()
+                .is_some_and(|definition| definition.session_model == SessionModel::Starter);
+        // A starter that is not loaded, as one whose finished run's subagent
+        // starts the session, names no model, nor does one on a runtime that
+        // runs none of rho's agents: the agent then opens as any other.
+        let starters = on_starters
+            .then(|| {
+                let starter = self.loaded().get(choosing).cloned();
+                let model = starter.as_deref().and_then(StartersModel::of);
+                if model.is_none() {
+                    tracing::info!(%choosing, "the starter is not loaded, or on a runtime that runs none of rho's agents; the session opens on the chosen model");
+                }
+                model
+            })
+            .flatten();
         let runtime_from = RuntimeFrom::of(
             names,
             match (agent, &definition) {
@@ -323,24 +343,8 @@ impl Sessions {
                 (Some(_), Some(definition)) => NamedAgent::Is(definition),
             },
             chosen,
-            starter.as_ref().map(|starter| starter.runtime),
+            starters.as_ref(),
         );
-        // With no agent named, another runtime than rho's loop runs its
-        // own, which is on no starter's model.
-        let on_starters = definition
-            .as_ref()
-            .is_some_and(|definition| definition.session_model == SessionModel::Starter)
-            && names != Names::Model
-            && (agent.is_some() || runtime_from.runtime().is_none());
-        let starters = on_starters
-            .then(|| {
-                let model = starter.as_deref().and_then(StartersModel::of);
-                if model.is_none() {
-                    tracing::info!(%choosing, "the starter is not loaded, or on a runtime that runs none of rho's agents; the session opens on the chosen model");
-                }
-                model
-            })
-            .flatten();
         StartedAgent {
             runtime_from,
             named: definition.filter(|_| agent.is_some()),

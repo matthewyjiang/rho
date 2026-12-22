@@ -1,11 +1,11 @@
 //! What the agent of another runtime that runs a session is doing with the
 //! tools rho serves it, which two readers act on: the agent budget, which
 //! lends a turn's slot only while the agent waits on those tools, or on a
-//! person's answer, alone (see `budget`), and the background delivery, which sends nothing into a turn
-//! while they have the agent's attention (see `acp_background`). It counts,
-//! as the served tools, the budget and the turn's asks tell it (see
-//! `acp_tools`, `budget` and `acp_asks`), and holds the two predicates its
-//! readers act on: [`Activity::waits`] for the budget, and
+//! person's answer, alone (see `budget`), and the background delivery, which
+//! sends nothing into a turn while they have the agent's attention (see
+//! `acp_background`). It counts, as the served tools, the budget and the
+//! turn's asks tell it (see `acp_tools`, `budget` and `acp_asks`), and holds
+//! the two predicates its readers act on: [`Activity::waits`] for the budget, and
 //! [`Activity::served_tools_busy`] for the delivery.
 
 use std::{collections::BTreeSet, sync::Arc};

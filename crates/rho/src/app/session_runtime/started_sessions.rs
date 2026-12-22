@@ -48,8 +48,8 @@ pub(crate) struct StartedSessionDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) permission_mode: Option<StartedMode>,
     /// The runtime they run on, on another than rho's as its built-in agent
-    /// or the agent that reports to its starter; saved only then, so a choice of rho's loop reads in a rho that
-    /// predates the field.
+    /// or the agent that reports to its starter; saved only then, so a
+    /// choice of rho's loop reads in a rho that predates the field.
     #[serde(default, skip_serializing_if = "is_rho")]
     pub(crate) runtime: AgentRuntime,
     /// One of `runtime`'s models.

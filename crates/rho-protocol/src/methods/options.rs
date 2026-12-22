@@ -149,8 +149,9 @@ pub enum SessionChange {
     },
     /// Open the sessions this session starts through session control on
     /// `runtime`, as its built-in agent when the `new` names no agent, and
-    /// on `model`, one of the models [`super::RUNTIME_LIST`] lists for it: for rho's own loop one of
-    /// [`ModelOptions::available`], for a [`super::RuntimeModels::Static`]
+    /// on `model`, one of the models [`super::RUNTIME_LIST`] lists for it:
+    /// for rho's own loop one of [`ModelOptions::available`], for a
+    /// [`super::RuntimeModels::Static`]
     /// or [`super::RuntimeModels::LastSeen`] list one that list carries,
     /// though the runtime may take others, and for an
     /// [`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on

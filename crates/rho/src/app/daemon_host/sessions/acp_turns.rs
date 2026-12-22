@@ -92,10 +92,10 @@ use unsent::UnsentPrompt;
 
 /// Opens what runs the turns of the session `opening` names, which `agent`,
 /// on an external runtime, runs, as `opener` opens it, and `started` as it
-/// says, serving the agent the tools `tools` sets up: a new session's file is written now. A mode
-/// the agent's runtime refuses, the one it was bound in, the one a new
-/// session's client asked for in its place, or one the session keeps, is
-/// refused here, not as each turn starts.
+/// says, serving the agent the tools `tools` sets up: a new session's file
+/// is written now. A mode the agent's runtime refuses, the one it was bound
+/// in, the one a new session's client asked for in its place, or one the
+/// session keeps, is refused here, not as each turn starts.
 pub(super) fn open(
     opening: Opening,
     agent: ExternalAgent,

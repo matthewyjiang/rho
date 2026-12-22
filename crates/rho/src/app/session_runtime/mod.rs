@@ -111,7 +111,7 @@ pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;
 pub(crate) use left_out::LeftOut;
-pub(crate) use mode::{ModeMove, SameMode, SessionPermission};
+pub(crate) use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
 pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;

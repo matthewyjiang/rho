@@ -12,7 +12,7 @@ use super::{
 use crate::{
     app::{
         daemon_host::runtimes,
-        session_runtime::{ensure_auto_classifier_model, StartedSessions},
+        session_runtime::{config_in_mode, StartedSessions},
     },
     permission::PermissionMode,
     runtime_options::RuntimeOptions,
@@ -104,10 +104,10 @@ pub(super) async fn agent_change(
 /// it, as Auto without a permission-classifier model, checked against the
 /// classifier models as they are now, as on rho's loop.
 async fn check_mode(session: &LoadedSession, mode: PermissionMode) -> Result<(), RpcError> {
-    let mut config = (*session.config_for_permission_change().await).clone();
-    config.permission_mode = mode;
-    ensure_auto_classifier_model(&config, session.environment.credentials().as_ref())
-        .map_err(|error| invalid(error.to_string()))
+    let config = session.config_for_permission_change().await;
+    config_in_mode(&config, mode, session.environment.credentials().as_ref())
+        .map(drop)
+        .map_err(setting_error)
 }
 
 /// Opens the sessions `turns`, `session`'s, starts with `chosen`, saved
