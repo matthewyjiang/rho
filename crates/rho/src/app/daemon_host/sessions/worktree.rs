@@ -6,13 +6,13 @@
 //! loaded in it and no job in it under way, no uncommitted or untracked
 //! change, and what it has checked out merged into its origin's `HEAD` or
 //! the remote's default branch. If the origin disappeared, the verified
-//! main checkout stands in for it. Cleanup records the Git directory and commit
-//! it removed. A session reopened later gets its worktree back on that
+//! main checkout stands in for it. Cleanup records the Git directory, commit
+//! and branch it removed. A session reopened later gets its worktree back on that
 //! branch, made again at that commit when someone deleted it since. Reading the session does the same, or,
 //! when the branch is checked out elsewhere, checks the commit out alone
 //! for the read and removes it again after, so a read never fails on the
-//! branch and turns never run off it. A worktree a person removed has no
-//! commit recorded, and the daemon never adds it back.
+//! branch and turns never run off it. A worktree a person removed without the
+//! daemon has no commit recorded, and the daemon never adds it back.
 //!
 //! The daemon's own pass runs a minute after its start and once a day, and skips
 //! worktrees whose session changed within [`QUIET_BEFORE_DAILY`], so a
@@ -24,7 +24,8 @@
 //! session cannot load meanwhile.
 //!
 //! A worktree that stays on disk unused for [`STALE_AFTER`] is stale:
-//! clients flag it, and only a person removes it.
+//! clients flag it, and only a person deletes it (see
+//! [`super::worktree_delete`]).
 //!
 //! The pass also checks the worktrees in the directory no job names, such
 //! as a foreground `rho run --worktree`'s or one an agent added with `git
@@ -37,16 +38,16 @@
 
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use futures_util::future::join_all;
 use rho_protocol::{ErrorCode, RpcError, SessionWorktree, WorktreeReport, WorktreeVerdict};
 
-use super::{open::Workspace, Sessions};
+use super::{keyed_locks::KeyedLocks, open::Workspace, Sessions};
 use crate::{
-    app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject},
-    worktree::{Checkout, Holds, Start, Started, Unowned},
+    app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, RemovedWorktree},
+    worktree::{Checkout, Holds, Opening, Start, Started, Unowned},
 };
 
 /// How long a worktree sits on disk unused before it is stale: no change
@@ -104,12 +105,44 @@ impl Prune {
     }
 }
 
+/// The folder under the rho home that holds the worktrees, and what its
+/// checks and deletes take in turn.
+pub(super) struct Folders {
+    pub(super) root: PathBuf,
+    /// How many worktrees may be checked at once, over every pass, list and
+    /// delete running: a person can ask again while one still runs. Take a
+    /// permit before a session's reopen lock or one of `unowned`.
+    pub(super) checks: tokio::sync::Semaphore,
+    /// Held to check, prune or delete a folder no session owns; one a
+    /// session owns takes the session's reopen lock.
+    pub(super) unowned: KeyedLocks<PathBuf>,
+    /// Where the files of deleted folders are left that no delete under way
+    /// deletes.
+    pub(super) left_over: std::sync::Mutex<Vec<PathBuf>>,
+    /// What a test does as a delete gets to each step.
+    #[cfg(test)]
+    pub(super) at_delete_step: super::worktree_delete::AtStep,
+}
+
+impl Folders {
+    pub(super) fn new(rho_home: &Path) -> Self {
+        Self {
+            root: crate::worktree::root(rho_home),
+            checks: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
+            unowned: KeyedLocks::default(),
+            left_over: Default::default(),
+            #[cfg(test)]
+            at_delete_step: Default::default(),
+        }
+    }
+}
+
 /// The workspaces the daemon's jobs use now: those of loaded sessions and
 /// of jobs under way. A worktree holding one is in use.
 pub(in crate::app::daemon_host) struct InUse(Vec<PathBuf>);
 
 impl InUse {
-    fn holds(&self, worktree: &Path) -> bool {
+    pub(super) fn holds(&self, worktree: &Path) -> bool {
         self.0
             .iter()
             .any(|workspace| workspace.starts_with(worktree))
@@ -118,12 +151,13 @@ impl InUse {
 
 /// Adds a worktree under `root` for a session asked to open in
 /// `workspace`, from where `start` says: the workspace in it the session
-/// opens in, and the worktree.
+/// opens in, the worktree, and what keeps it from being deleted until the
+/// session's job names it.
 pub(super) async fn add_for_session(
     root: &Path,
     workspace: &Workspace,
     start: Start,
-) -> Result<(Workspace, SessionWorktree), RpcError> {
+) -> Result<(Workspace, SessionWorktree, Opening), RpcError> {
     let added = crate::worktree::add(root, workspace.path(), start)
         .await
         .map_err(|error| {
@@ -143,7 +177,7 @@ pub(super) async fn add_for_session(
     }
     let workspace =
         Workspace::parse("cwd", &added.cwd).map_err(|error| kept(error, Some(&added.worktree)))?;
-    Ok((workspace, added.worktree))
+    Ok((workspace, added.worktree, added.opening))
 }
 
 /// `error`, of a session that failed to open, naming the worktree added for
@@ -207,9 +241,15 @@ impl Sessions {
         record: &mut JobRecord,
         purpose: Restore,
     ) -> Result<Restored, RpcError> {
-        let (Some(worktree), Some(commit)) = (&record.worktree, &record.worktree_removed_at) else {
+        let (Some(own), Some(removed)) = (&record.worktree, record.removed_worktree()) else {
             return Ok(Restored::Nothing);
         };
+        // The session may have switched from the branch made for it.
+        let worktree = SessionWorktree {
+            branch: removed.branch.unwrap_or_else(|| own.branch.clone()),
+            ..own.clone()
+        };
+        let commit = removed.commit.as_str();
         let failed = |error: crate::worktree::WorktreeError| {
             RpcError::new(
                 ErrorCode::SessionOpenFailed,
@@ -222,7 +262,7 @@ impl Sessions {
         };
         // A checkout a daemon added back and died before it recorded so, or
         // before a read removed it again. Removed first, refused if dirty.
-        let resolved = crate::worktree::for_restore(worktree, record.worktree_git_dir.as_deref())
+        let resolved = crate::worktree::for_restore(&worktree, removed.git_dir.as_deref())
             .await
             .map_err(failed)?;
         let worktree = &resolved;
@@ -255,9 +295,8 @@ impl Sessions {
         );
         match checkout {
             Checkout::Branch => {
-                record.worktree_removed_at = None;
-                record.worktree_git_dir = None;
-                self.jobs.set_worktree_removed_at(&record.id, None);
+                record.set_removed_worktree(None);
+                self.record_removed(&record.id, None);
                 Ok(Restored::OnBranch)
             }
             Checkout::Detached => Ok(Restored::ForReading),
@@ -272,9 +311,11 @@ impl Sessions {
         let Some(worktree) = &record.worktree else {
             return;
         };
+        let git_dir = record
+            .removed_worktree()
+            .and_then(|removed| removed.git_dir);
         let cleanup = async {
-            let resolved =
-                crate::worktree::for_restore(worktree, record.worktree_git_dir.as_deref()).await?;
+            let resolved = crate::worktree::for_restore(worktree, git_dir.as_deref()).await?;
             crate::worktree::remove(&resolved).await
         };
         if let Err(error) = cleanup.await {
@@ -306,6 +347,8 @@ impl Sessions {
     /// daemon starts stopping.
     pub(in crate::app::daemon_host) async fn prune_worktrees_daily(&self) {
         let mut wait = WORKTREE_PRUNE_AFTER_START;
+        // What the last daemon left of the worktrees a person deleted.
+        self.sweep_deleted_worktrees().await;
         loop {
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
@@ -316,6 +359,7 @@ impl Sessions {
                 measure: false,
             };
             self.prune_worktrees(pass).await;
+            self.sweep_deleted_worktrees().await;
             wait = WORKTREE_PRUNE_INTERVAL;
         }
     }
@@ -325,7 +369,7 @@ impl Sessions {
     /// was on disk.
     ///
     /// It surveys them all first, as many at once as [`Self`] has
-    /// `worktree_checks`, removing nothing. Those the survey would remove it
+    /// `worktrees.checks`, removing nothing. Those the survey would remove it
     /// then takes one at a time, each checked again from the start and
     /// removed right after: what the survey found never removes one.
     pub(in crate::app::daemon_host) async fn prune_worktrees(
@@ -334,7 +378,7 @@ impl Sessions {
     ) -> Vec<WorktreeReport> {
         let surveyed = join_all(self.worktree_targets().await.into_iter().map(
             |target| async move {
-                let _permit = self.worktree_checks.acquire().await;
+                let _permit = self.worktrees.checks.acquire().await;
                 let mut report = self.check_target(&target, pass.prune, Act::Report).await?;
                 // Walked once the session may load again: a build's output
                 // takes long.
@@ -389,7 +433,7 @@ impl Sessions {
             .filter_map(|record| Some(record.worktree.as_ref()?.path.as_path()))
             .collect();
         let unowned =
-            crate::worktree::unowned(&self.worktrees, &owned, &self.worktree_checks).await;
+            crate::worktree::unowned(&self.worktrees.root, &owned, &self.worktrees.checks).await;
         // Only a new session's job gets a worktree, and a reopen reuses
         // that job, so one record holds each.
         records
@@ -424,6 +468,7 @@ impl Sessions {
                 self.prune_worktree(&record, act).await
             }
             Target::Unowned(unowned) => {
+                let _checking = self.worktrees.unowned.lock(&unowned.worktree.path).await;
                 let report = self.prune_unowned(unowned, act).await?;
                 // The daemon's own pass skips what was used lately unreported.
                 match (&report.verdict, prune) {
@@ -460,9 +505,13 @@ impl Sessions {
                 },
                 Ok((resolved, git_dir)) => {
                     let checked = check_and_remove(&resolved, act, Guard::None).await;
-                    if let Some(commit) = checked.removed_at {
-                        self.jobs
-                            .set_worktree_removed_at(&record.id, Some((commit, git_dir)));
+                    if let Some(Removed { commit, branch }) = checked.removed {
+                        let removed = RemovedWorktree {
+                            commit,
+                            branch,
+                            git_dir: Some(git_dir),
+                        };
+                        self.record_removed(&record.id, Some(removed));
                     }
                     checked.verdict
                 }
@@ -480,11 +529,24 @@ impl Sessions {
         })
     }
 
+    /// [`JobRegistry::set_worktree_removed`](crate::app::daemon_host::jobs::JobRegistry::set_worktree_removed)
+    /// for a worktree already removed, or added back: nothing undoes that
+    /// when the record can't be saved, so it is logged.
+    pub(super) fn record_removed(&self, job: &JobId, removed: Option<RemovedWorktree>) {
+        if let Err(error) = self.jobs.set_worktree_removed(job, removed) {
+            tracing::error!(%job, %error, "could not save what became of a session's worktree");
+        }
+    }
+
     /// Checks a worktree no session owns, and removes it when `act` says so
     /// and it may; `None` when it is not on disk. With no session's reopen
     /// lock to hold, it keeps one [`Guard::Unowned`] keeps, checked again
     /// just before removing it.
-    async fn prune_unowned(&self, unowned: &Unowned, act: Act) -> Option<WorktreeReport> {
+    pub(super) async fn prune_unowned(
+        &self,
+        unowned: &Unowned,
+        act: Act,
+    ) -> Option<WorktreeReport> {
         let worktree = &unowned.worktree;
         // Gone since the pass listed it.
         if matches!(crate::worktree::present(&worktree.path), Ok(false)) {
@@ -549,6 +611,25 @@ impl Pass {
     }
 }
 
+/// When the folder at `path`, whose checkout moved at `moved_at`, was last
+/// used, in Unix seconds, as far as rho can tell: when that was, or when one
+/// of `records`' jobs in it last changed.
+pub(super) fn used_at(
+    records: &[JobRecord],
+    path: &Path,
+    moved_at: Option<SystemTime>,
+) -> Option<u64> {
+    let moved_at = moved_at
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map(|since| since.as_secs());
+    records
+        .iter()
+        .filter(|record| record.workspace.starts_with(path))
+        .map(|record| record.updated_at)
+        .chain(moved_at)
+        .max()
+}
+
 /// What must still hold right before a worktree is removed.
 #[derive(Clone, Copy)]
 enum Guard<'a> {
@@ -581,16 +662,8 @@ impl Guard<'_> {
                 return Some(WorktreeVerdict::Failed { error });
             }
         };
-        let moved_at = admin
-            .moved_at
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |since| since.as_secs());
-        let used_at = records
-            .iter()
-            .filter(|record| record.workspace.starts_with(path))
-            .map(|record| record.updated_at)
-            .fold(moved_at, u64::max);
-        if unix_now().saturating_sub(used_at) < QUIET_BEFORE_DAILY.as_secs() {
+        let used_at = used_at(&records, path, admin.moved_at);
+        if used_at.is_some_and(|at| unix_now().saturating_sub(at) < QUIET_BEFORE_DAILY.as_secs()) {
             return Some(WorktreeVerdict::Recent);
         }
         match crate::process_cwds::scan().await {
@@ -610,8 +683,14 @@ impl Guard<'_> {
 /// What [`check_and_remove`] found and did.
 struct Checked {
     verdict: WorktreeVerdict,
-    /// The commit it removed the worktree at, when it did.
-    removed_at: Option<String>,
+    /// What it removed the worktree at, when it did.
+    removed: Option<Removed>,
+}
+
+/// What a removed worktree had checked out.
+struct Removed {
+    commit: String,
+    branch: Option<String>,
 }
 
 /// Inspects `worktree`, which nothing uses, and removes it when `act` says
@@ -620,7 +699,7 @@ struct Checked {
 async fn check_and_remove(worktree: &SessionWorktree, act: Act, guard: Guard<'_>) -> Checked {
     let kept = |verdict| Checked {
         verdict,
-        removed_at: None,
+        removed: None,
     };
     let failed = |error: crate::worktree::WorktreeError| {
         kept(WorktreeVerdict::Failed {
@@ -646,6 +725,10 @@ async fn check_and_remove(worktree: &SessionWorktree, act: Act, guard: Guard<'_>
     if let Some(verdict) = guard.verdict().await {
         return kept(verdict);
     }
+    let branch = match crate::worktree::branch_of(worktree).await {
+        Ok(branch) => branch,
+        Err(error) => return failed(error),
+    };
     if let Err(error) = crate::worktree::remove(worktree).await {
         return failed(error);
     }
@@ -658,7 +741,7 @@ async fn check_and_remove(worktree: &SessionWorktree, act: Act, guard: Guard<'_>
     );
     Checked {
         verdict: WorktreeVerdict::Merged { base },
-        removed_at: Some(commit),
+        removed: Some(Removed { commit, branch }),
     }
 }
 

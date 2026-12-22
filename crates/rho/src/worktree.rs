@@ -17,6 +17,9 @@
 //! worktrees under the directory the same way ([`unowned`]), once no
 //! process works in one, and never adds those back. It never removes one
 //! holding work nobody merged, nor one `git worktree lock` locked.
+//!
+//! A person can delete one of those too, after seeing what it loses:
+//! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
 
 use std::{
     ffi::OsStr,
@@ -30,15 +33,21 @@ use rho_protocol::SessionWorktree;
 
 use crate::{config::Config, process_tree::supervised_output};
 
+mod aside;
+mod folder;
+mod mounts;
+mod opening;
 mod repository;
-pub(crate) use repository::{for_prune, for_restore, present};
+mod size;
 mod squash;
 mod unowned;
 
-mod size;
-
+pub(crate) use aside::{is_held_open, remove_tree, Aside};
+pub(crate) use folder::{identify, survey, Folder, Head, Linked, Survey, Unfit};
+pub(crate) use opening::{is_opening_in, opening, Opening};
+pub(crate) use repository::{for_prune, for_restore, git_dir_of, lists, present, tip_of};
 pub(crate) use size::size;
-pub(crate) use unowned::{unowned, Unowned};
+pub(crate) use unowned::{read, unowned, Unowned};
 
 /// The remote whose default branch [`Start::Remote`] starts from.
 const REMOTE: &str = "origin";
@@ -126,6 +135,8 @@ pub(crate) struct Added {
     pub(crate) worktree: SessionWorktree,
     pub(crate) cwd: PathBuf,
     pub(crate) started: Started,
+    /// Keeps the worktree from being deleted until its job names it.
+    pub(crate) opening: Opening,
 }
 
 /// Why no worktree could be added, or used.
@@ -233,6 +244,7 @@ pub(crate) async fn add(
     // Without the Windows verbatim prefix a rho home can carry, which git
     // cannot create directories under.
     let path = canonical(root)?.join(&name);
+    let opening = opening(&path);
     let head = || "HEAD".to_owned();
     let (started, commit) = match start {
         Start::Head => (Started::Head, head()),
@@ -303,6 +315,7 @@ pub(crate) async fn add(
         },
         cwd,
         started,
+        opening,
     })
 }
 
@@ -544,18 +557,30 @@ pub(crate) struct Admin {
 pub(crate) async fn admin(path: &Path) -> Result<Admin, WorktreeError> {
     let dir = succeeded(path, "rev-parse", ["rev-parse", "--absolute-git-dir"]).await?;
     let dir = Path::new(&dir);
-    let moved_at = [dir.join("HEAD"), dir.join("logs/HEAD")]
+    Ok(Admin {
+        moved_at: moved_at(dir),
+        locked: dir.join("locked").exists(),
+    })
+}
+
+/// When the checkout whose admin directory is `admin` last moved.
+fn moved_at(admin: &Path) -> Option<std::time::SystemTime> {
+    [admin.join("HEAD"), admin.join("logs/HEAD")]
         .iter()
         .filter_map(|file| {
             std::fs::metadata(file)
                 .and_then(|meta| meta.modified())
                 .ok()
         })
-        .max();
-    Ok(Admin {
-        moved_at,
-        locked: dir.join("locked").exists(),
-    })
+        .max()
+}
+
+/// The branch `worktree` has checked out, `None` for a commit on no branch.
+pub(crate) async fn branch_of(worktree: &SessionWorktree) -> Result<Option<String>, WorktreeError> {
+    let read = ["symbolic-ref", "--quiet", "HEAD"];
+    Ok(answered(&worktree.path, "symbolic-ref", read)
+        .await?
+        .and_then(|head| head.strip_prefix("refs/heads/").map(str::to_owned)))
 }
 
 /// Removes `worktree` with `git worktree remove`, which refuses one with

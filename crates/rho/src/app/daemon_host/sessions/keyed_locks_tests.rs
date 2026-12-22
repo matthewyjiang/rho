@@ -4,7 +4,7 @@ use futures_util::FutureExt;
 use pretty_assertions::assert_eq;
 use rho_sdk::SessionId;
 
-use super::ReopenLocks;
+use super::KeyedLocks;
 
 // Covers: reopens of one session take its lock in turn, even when the first
 // holder lets go while another waits, so a third never reopens beside that
@@ -13,7 +13,7 @@ use super::ReopenLocks;
 // Owner: daemon session reopening (unit).
 #[tokio::test]
 async fn reopens_of_a_session_take_turns_and_leave_no_lock_behind() {
-    let locks = ReopenLocks::default();
+    let locks = KeyedLocks::default();
     let (session, other_session) = (SessionId::new(), SessionId::new());
 
     let first = locks.try_lock(&session).unwrap();

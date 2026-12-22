@@ -320,6 +320,12 @@ impl DaemonHost {
         self.sessions.poll_pull_requests().await;
     }
 
+    /// Finishes or undoes the deletes of worktrees the last daemon left
+    /// midway. Run it before serving, so no session opens before.
+    pub(super) async fn recover_worktree_deletes(&self) {
+        self.sessions.recover_worktree_deletes().await;
+    }
+
     /// Prunes the worktrees soon after the daemon starts and once a day after
     /// that, until the daemon starts stopping.
     pub(super) async fn prune_worktrees_daily(&self) {

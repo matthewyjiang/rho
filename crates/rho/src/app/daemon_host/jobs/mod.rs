@@ -228,15 +228,20 @@ pub(super) struct JobRecord {
     /// for a session in its own workspace and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
-    /// The commit `worktree` had checked out when the daemon's cleanup
-    /// removed it, which a reopen or read adds it back at. `None` while it
-    /// is on disk, and for one a person removed: the daemon never adds that
-    /// back.
+    /// The commit `worktree` had checked out when the daemon removed it, by
+    /// its cleanup or as a person asked it to, which a reopen or read adds
+    /// it back at. `None` while it is on disk, and for one a person removed
+    /// without the daemon: the daemon never adds that back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_removed_at: Option<String>,
     /// Shared Git directory for restoring a child after its creating workspace goes away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_git_dir: Option<PathBuf>,
+    /// The branch the removed `worktree` had checked out, which it is added
+    /// back on. `None` for its own branch, `worktree.branch`, and while it
+    /// is on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) worktree_branch: Option<String>,
     /// Whether the daemon's restart in place interrupted this session job's
     /// last turn, one that began and [`TurnRecord::continues_after_restart`], which
     /// the restarted daemon then continues (see
@@ -428,7 +433,48 @@ impl TurnRecord {
     }
 }
 
+/// A session's worktree as the daemon removed it, for adding it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RemovedWorktree {
+    /// The commit it had checked out.
+    pub(super) commit: String,
+    /// The branch to add it back on: the one it had checked out, or its own
+    /// when it had none.
+    pub(super) branch: Option<String>,
+    /// The Git directory its repository's worktrees share, which a record of
+    /// an older daemon lacks.
+    pub(super) git_dir: Option<PathBuf>,
+}
+
 impl JobRecord {
+    /// Its worktree as the daemon removed it, `None` while it is on disk.
+    pub(super) fn removed_worktree(&self) -> Option<RemovedWorktree> {
+        let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
+        Some(RemovedWorktree {
+            commit: self.worktree_removed_at.clone()?,
+            branch: self.worktree_branch.as_ref().or(own).cloned(),
+            git_dir: self.worktree_git_dir.clone(),
+        })
+    }
+
+    /// Records that the daemon removed its worktree, or, with `None`, that
+    /// it is on disk again.
+    pub(super) fn set_removed_worktree(&mut self, removed: Option<RemovedWorktree>) {
+        let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
+        (
+            self.worktree_removed_at,
+            self.worktree_branch,
+            self.worktree_git_dir,
+        ) = match removed {
+            Some(removed) => (
+                Some(removed.commit),
+                removed.branch.filter(|branch| Some(branch) != own),
+                removed.git_dir,
+            ),
+            None => (None, None, None),
+        };
+    }
+
     /// A new job `id` for the turns of `session` in `workspace`, before its
     /// first turn.
     pub(super) fn new_session(id: JobId, workspace: PathBuf, session: rho_sdk::SessionId) -> Self {
@@ -547,6 +593,7 @@ impl JobRecord {
             worktree: None,
             worktree_removed_at: None,
             worktree_git_dir: None,
+            worktree_branch: None,
             resume_after_restart: false,
             agent: None,
             title: None,

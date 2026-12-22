@@ -1,0 +1,165 @@
+use std::path::{Path, PathBuf};
+
+use pretty_assertions::assert_eq;
+use tempfile::TempDir;
+
+use super::*;
+use crate::git::test_git::git;
+
+/// A repository with `tracked.txt` and `other.txt` committed on `main`, and
+/// the canonical path a worktree of it is added at.
+fn repository_with_worktree(home: &TempDir) -> (PathBuf, PathBuf) {
+    let home = crate::paths::canonicalize(home.path()).unwrap();
+    let repository = home.join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    git(&repository, &["init", "--quiet", "--initial-branch=main"]);
+    git(&repository, &["config", "core.autocrlf", "false"]);
+    std::fs::write(repository.join("tracked.txt"), "tracked").unwrap();
+    std::fs::write(repository.join("other.txt"), "other").unwrap();
+    git(&repository, &["add", "."]);
+    git(&repository, &["commit", "--quiet", "-m", "base"]);
+    let worktree = home.join("worktree");
+    let at = worktree.to_str().unwrap();
+    git(
+        &repository,
+        &["worktree", "add", "--quiet", "-b", "work", at],
+    );
+    (repository, worktree)
+}
+
+/// What the folder at `dir` is and what deleting it loses.
+async fn loss(dir: &Path) -> Result<WorktreeLoss, Unfit> {
+    Ok(survey(dir, &identify(dir).await?).await?.loss)
+}
+
+// Covers: files a sparse checkout left out, which are marked as hidden
+// edits are, are not counted as lost, and one put on disk anyway is.
+// Owner: deleting a worktree (hidden edits).
+#[tokio::test]
+async fn a_sparse_checkout_loses_only_what_is_on_disk() {
+    let home = TempDir::new().unwrap();
+    let (_, worktree) = repository_with_worktree(&home);
+    let patterns = ["sparse-checkout", "set", "--no-cone", "/tracked.txt"];
+    git(&worktree, &patterns);
+    let left_out = worktree.join("other.txt");
+    let sparse = !left_out.exists();
+
+    let without = loss(&worktree).await.unwrap();
+    std::fs::write(&left_out, "written though left out").unwrap();
+    let with = loss(&worktree).await.unwrap();
+
+    let changed = |changed| WorktreeLoss::Worktree {
+        changed,
+        untracked: 0,
+        commits: 0,
+    };
+    assert_eq!((sparse, without, with), (true, changed(0), changed(1)));
+}
+
+// Covers: files where git tracks a submodule that is not checked out, which
+// `git status` never shows, are counted, and a change to one is seen.
+// Owner: deleting a worktree (files git keeps out of sight).
+#[tokio::test]
+async fn files_in_a_submodules_empty_folder_are_counted() {
+    let home = TempDir::new().unwrap();
+    let (repository, worktree) = repository_with_worktree(&home);
+    let head = git(&repository, &["rev-parse", "HEAD"]);
+    let link = format!("160000,{head},vendor/lib");
+    git(&worktree, &["update-index", "--add", "--cacheinfo", &link]);
+    git(&worktree, &["commit", "--quiet", "-m", "link a submodule"]);
+    let inside = worktree.join("vendor/lib/deeper");
+    std::fs::create_dir_all(&inside).unwrap();
+    let survey = async || {
+        let folder = identify(&worktree).await.unwrap();
+        survey(&worktree, &folder).await.unwrap()
+    };
+
+    let empty = survey().await;
+    std::fs::write(inside.join("draft.txt"), "draft").unwrap();
+    let drafted = survey().await;
+    std::fs::write(inside.join("draft.txt"), "second draft").unwrap();
+    let edited = survey().await;
+
+    let untracked = |untracked| WorktreeLoss::Worktree {
+        changed: 0,
+        untracked,
+        commits: 1,
+    };
+    assert_eq!(
+        [&empty, &drafted, &edited].map(|survey| survey.loss.clone()),
+        [untracked(0), untracked(1), untracked(1)]
+    );
+    assert_ne!(drafted.seen, edited.seen);
+}
+
+// Covers: only a folder without a `.git` file, or with one naming a place
+// that is gone, is a leftover; a clone, a copied worktree, and a pointer
+// rho can't read, whose files a count would misstate, are not deletable.
+// Owner: deleting a worktree (what a folder is).
+#[tokio::test]
+async fn only_a_folder_git_lost_is_a_leftover() {
+    let home = TempDir::new().unwrap();
+    let (repository, worktree) = repository_with_worktree(&home);
+    let root = worktree.parent().unwrap().to_owned();
+    let folder = |name: &str, pointer: Option<&str>| {
+        let dir = root.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+        if let Some(pointer) = pointer {
+            std::fs::write(dir.join(".git"), pointer).unwrap();
+        }
+        dir
+    };
+    let gone = format!("gitdir: {}\n", root.join("gone").display());
+    let copied = std::fs::read_to_string(worktree.join(".git")).unwrap();
+    let bare = folder("bare", None);
+    let dangling = folder("dangling", Some(&gone));
+    let copy = folder("copy", Some(&copied));
+    let garbled = folder("garbled", Some("not a pointer"));
+    let clone = root.join("clone");
+    let from = repository.to_str().unwrap();
+    git(&root, &["clone", "--quiet", from, clone.to_str().unwrap()]);
+
+    let mut read = Vec::new();
+    for dir in [&bare, &dangling, &copy, &garbled, &clone] {
+        read.push(match loss(dir).await {
+            Ok(WorktreeLoss::Leftover { files }) => format!("leftover of {files}"),
+            Ok(other) => format!("{other:?}"),
+            Err(Unfit::HoldsRepository(path)) => format!("repository at {}", path.display()),
+            Err(Unfit::Unreadable(_)) => "unreadable".to_owned(),
+        });
+    }
+
+    assert_eq!(
+        read,
+        [
+            "leftover of 1",
+            // Its `.git` file too.
+            "leftover of 2",
+            "unreadable",
+            "unreadable",
+            "repository at .",
+        ]
+    );
+}
+
+// Covers: changes a rebase put away with `--autostash`, and refs only the
+// worktree has, which its own git files hold, keep it, as no count shows
+// them.
+// Owner: deleting a worktree (work git keeps out of sight).
+#[tokio::test]
+async fn work_only_its_git_files_hold_keeps_a_worktree() {
+    let home = TempDir::new().unwrap();
+    let (_, worktree) = repository_with_worktree(&home);
+    let admin = PathBuf::from(git(&worktree, &["rev-parse", "--absolute-git-dir"]));
+    std::fs::create_dir(admin.join("rebase-merge")).unwrap();
+    std::fs::write(admin.join("rebase-merge/autostash"), "a stash commit").unwrap();
+
+    let stashed = loss(&worktree).await;
+    std::fs::remove_dir_all(admin.join("rebase-merge")).unwrap();
+    git(&worktree, &["update-ref", "refs/worktree/kept", "HEAD"]);
+    let own_ref = loss(&worktree).await;
+
+    assert!(matches!(stashed, Err(Unfit::Unreadable(_))), "{stashed:?}");
+    assert!(matches!(own_ref, Err(Unfit::Unreadable(_))), "{own_ref:?}");
+}

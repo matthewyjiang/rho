@@ -9,7 +9,7 @@ use futures_util::future::join_all;
 use rho_protocol::SessionWorktree;
 use tokio::sync::Semaphore;
 
-use super::{canonical, succeeded, WorktreeError};
+use super::{canonical, succeeded, Aside, WorktreeError};
 
 /// A worktree no daemon session owns.
 #[derive(Debug)]
@@ -70,7 +70,12 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) ->
             }
         };
         // A linked worktree's `.git` is a file naming its admin directory.
-        if !is_dir || !path.join(".git").is_file() || owned.contains(&path.as_path()) {
+        // One set aside is being deleted.
+        if !is_dir
+            || !path.join(".git").is_file()
+            || owned.contains(&path.as_path())
+            || Aside::is(&path)
+        {
             continue;
         }
         linked.push(path);
@@ -94,7 +99,8 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path], checks: &Semaphore) ->
     .collect()
 }
 
-pub(super) async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {
+/// The worktree at `path`, canonical.
+pub(crate) async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {
     let malformed = |detail: &str| WorktreeError::Git {
         action: "worktree list".to_owned(),
         repository: path.clone(),

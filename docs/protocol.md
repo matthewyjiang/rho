@@ -1147,7 +1147,7 @@ A `loss` is a `worktree`'s, with the number of `changed` files (staged, deleted 
 | `not_ours` | The name isn't a plain folder directly in the worktree directory: it is a path, `..`, a symlink, or a file. |
 | `unreadable` | The daemon couldn't read it, as `error` says, so it can't tell what would be lost. |
 
-A repository inside a folder git ignores isn't noticed, and is deleted with the ignored files.
+Some losses aren't noticed: a repository inside a folder git ignores, deleted with the ignored files, and commits only the worktree's reflog still names, such as amended ones. Nor is a subagent of a `rho run` in the foreground, which runs outside the daemon, except while a command of its works in the folder.
 
 `rho/worktree/delete` takes `worktrees`, each `{name, seen}`, with the `seen` the list gave for the loss the person confirmed. `seen` stands for exactly what was in the folder: a second edit to a file already changed makes it another, though the counts stay the same. Treat it as opaque. The daemon checks every refusal and `seen` again right before it deletes, and answers an `outcome` for each, by `kind`:
 
