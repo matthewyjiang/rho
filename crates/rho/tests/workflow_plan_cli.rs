@@ -52,6 +52,7 @@ const AGENT_WORKFLOW: &str = r#"def build(inputs):
 WORKFLOW = define(inputs = {}, build = build)
 "#;
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const CLAUDE_WORKFLOW: &str = r#"def build(inputs):
     return workflow(name = "claude", nodes = [
         agent(
