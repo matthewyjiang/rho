@@ -635,8 +635,11 @@ impl HostCall {
                     .map(Self::RuntimeLoginCode)
                     // The decoder's own message quotes a value of the wrong
                     // type, which may be the code.
-                    .map_err(|error| {
-                        RpcError::new(error.code, "`login` and `code` must be strings")
+                    .map_err(|_| {
+                        RpcError::new(
+                            ErrorCode::InvalidParams,
+                            "`login` and `code` must be strings",
+                        )
                     })
             }
             method if method.starts_with(FsCall::PREFIX) => {
