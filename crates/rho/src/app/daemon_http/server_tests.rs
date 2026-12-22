@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    io::{Read as _, Write as _},
     net::SocketAddr,
     path::PathBuf,
     sync::{
@@ -22,7 +23,7 @@ use rho_protocol::{
 };
 use rho_providers::credentials::CredentialError;
 use tokio::{
-    io::DuplexStream,
+    io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream},
     net::TcpListener,
     sync::{oneshot, Notify},
 };
@@ -36,16 +37,21 @@ use tokio_tungstenite::{
     },
 };
 
-use rho_protocol::{DaemonIdentity, PairResponse};
+use rho_protocol::{DaemonId, DaemonIdentity, PairResponse};
 use rho_providers::credentials::MemoryCredentialStore;
 use tempfile::TempDir;
 
 use super::{accept_until, BoxFuture, DaemonConnector, ServerState, TokenLoader};
 use crate::app::daemon_http::bridge::Opener;
-use crate::app::mesh::store::{DialToken, LinkSet, Linked};
+use crate::app::mesh::{
+    identity,
+    link::{link_features, LinkRequest, LINK_ENDPOINT},
+    store::{DialToken, LinkSet, Linked},
+};
 use crate::app::{
     daemon_http::{
-        pairing_codes::{DeviceName, PairingCodeSet},
+        pairing_codes::{DeviceName, MintedCode, PairingCodeSet},
+        redeem::PAIR_ENDPOINT,
         test_store::CodesStore,
         tokens::{unix_now, DaemonTokenSet},
     },
@@ -331,7 +337,7 @@ impl TestHarness {
             },
             loader,
             accounts.clone(),
-            std::path::PathBuf::new(),
+            locks.path().to_owned(),
         );
         let server = tokio::spawn({
             let state = Arc::clone(&state);
@@ -1199,34 +1205,109 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
     checking.abort();
 }
 
-// Covers: the server counts each redeem under way in its drain, so a stop
-// or an upgrade waits for it; the drain ends once the redeem does.
-// Owner: daemon_http::server pairing redeem + drain.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_drain_waits_for_a_redeem_under_way() {
+/// Presents a code `mint` makes in `POST path`, with the body `request` makes
+/// of it, to a server that stops while the store has yet to take the code,
+/// and that ends where it stands once its drain does, as an exit or a
+/// re-execution ends it. Returns how much the drain left under way, and
+/// whether the client got a whole answer with its token.
+fn redeemed_as_the_server_stops(
+    path: &str,
+    mint: impl FnOnce(&mut PairingCodeSet) -> anyhow::Result<MintedCode>,
+    request: impl FnOnce(String) -> serde_json::Value,
+) -> (usize, bool) {
+    // The server's tasks run only inside this runtime's `block_on`, so none
+    // goes on once the drain ended.
+    let server = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let (store, accounts, locks) = CodesStore::accounts();
-    let harness = TestHarness::start_in(accounts, locks).await;
-    let code = mint(&harness, DeviceName::FromDevice, unix_now());
+    identity::load_or_create(locks.path(), || "bridge".to_owned()).unwrap();
+    let code = accounts.update(mint).unwrap().code.secret().to_owned();
+    let harness = server.block_on(TestHarness::start_in(accounts, locks));
     let (reads, _) = store.reads_and_writes();
     let held = store.hold();
-    let url = format!("http://{}/pair", harness.addr);
-    let device = tokio::spawn(async move {
-        crate::reqwest_client()
-            .post(url)
-            .json(&serde_json::json!({"code": code, "device_name": "phone"}))
-            .send()
-            .await
-            .map(|response| response.status())
-    });
-    store.read_started(reads + 1).await;
 
-    let state = Arc::clone(&harness.state);
-    let settle = state.drain.settle(Duration::from_secs(30));
-    tokio::pin!(settle);
-    assert!(futures_util::poll!(&mut settle).is_pending());
-    drop(held);
-    assert_eq!(settle.await, 0);
-    assert_eq!(device.await.unwrap().unwrap(), StatusCode::OK);
+    let body = request(code).to_string();
+    let mut client = std::net::TcpStream::connect(harness.addr).unwrap();
+    write!(
+        client,
+        "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    server.block_on(store.read_started(reads + 1));
+    let left = server.block_on(async {
+        let settle = harness.state.drain.settle(Duration::from_secs(30));
+        tokio::pin!(settle);
+        assert!(futures_util::poll!(&mut settle).is_pending());
+        drop(held);
+        settle.await
+    });
+    drop(server);
+
+    let mut answer = String::new();
+    // A connection cut short may end in an error; what arrived says enough.
+    let _ = client.read_to_string(&mut answer);
+    let token = answer
+        .split_once("\r\n\r\n")
+        .and_then(|(_, body)| serde_json::from_str::<serde_json::Value>(body).ok())
+        .is_some_and(|answer| answer["token"].is_string());
+    (left, token)
+}
+
+// Covers: a stop or an upgrade that begins while a code is redeemed waits
+// until its answer is written, not only until the store spent the code, so
+// the device or machine gets the token the code bought.
+// Owner: daemon_http::server redeems + drain.
+#[test]
+fn a_stop_delivers_the_answer_to_a_redeem_under_way() {
+    let pair = redeemed_as_the_server_stops(
+        PAIR_ENDPOINT,
+        |codes| codes.mint(DeviceName::FromDevice, unix_now()),
+        |code| pairing_request(&code),
+    );
+    let link = redeemed_as_the_server_stops(
+        LINK_ENDPOINT,
+        |codes| codes.mint_link(unix_now()),
+        |code| {
+            serde_json::to_value(LinkRequest {
+                code,
+                machine: DaemonIdentity::new(
+                    DaemonId::new("0b5e7c1e-3f0a-4c55-9d5b-6f1f2f9a7d10").unwrap(),
+                    "laptop",
+                ),
+                features: link_features(),
+            })
+            .unwrap()
+        },
+    );
+    assert_eq!(
+        [("pair", pair), ("link", link)],
+        [("pair", (0, true)), ("link", (0, true))]
+    );
+}
+
+// Covers: a stop or an upgrade does not wait for a connection with no
+// request under way, neither one that never sent any nor one kept alive
+// after its answer.
+// Owner: daemon_http::server connections + drain.
+#[tokio::test]
+async fn a_drain_does_not_wait_for_an_idle_connection() {
+    let harness = TestHarness::start().await;
+    // Accepted before the next one, whose answer shows both were.
+    let _unused = tokio::net::TcpStream::connect(harness.addr).await.unwrap();
+    let mut answered = tokio::net::TcpStream::connect(harness.addr).await.unwrap();
+    answered
+        .write_all(b"GET /nothing HTTP/1.1\r\nhost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    while !answer.ends_with(b"not found") {
+        assert_ne!(answered.read_buf(&mut answer).await.unwrap(), 0);
+    }
+
+    assert_eq!(harness.state.drain.settle(Duration::from_secs(30)).await, 0);
     harness.stop().await;
 }
 
