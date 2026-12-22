@@ -178,12 +178,19 @@ pub(crate) fn quiet_gh(command: &mut Command) -> &mut Command {
 /// says, and whether it holds a sign-in stays unknown.
 //
 // rho-ui's `TOKEN_DEADLINE`: it took 0.08 s there, so this only stops one
-// waiting on a locked keyring.
+// that hangs.
 pub(crate) const GH_TOKEN_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The variables whose token `gh` gives for every host but GitHub's own, so
 /// they say nothing of a sign-in for one.
 const ANY_HOST_TOKENS: [&str; 2] = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+
+/// Makes `gh` answer from the sign-ins it holds, [`ANY_HOST_TOKENS`] aside.
+pub(crate) fn without_any_host_tokens(gh: &mut Command) {
+    for variable in ANY_HOST_TOKENS {
+        gh.env_remove(variable);
+    }
+}
 
 /// Whether `gh`, a command that runs it quietly with no arguments yet,
 /// holds a sign-in for `host` itself, [`ANY_HOST_TOKENS`] aside. It asks for
@@ -195,9 +202,7 @@ const ANY_HOST_TOKENS: [&str; 2] = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TO
 /// When `gh` didn't start, or didn't say within [`GH_TOKEN_DEADLINE`].
 pub(crate) async fn holds_sign_in(mut gh: Command, host: &str) -> Result<bool, ReadError> {
     gh.args(["auth", "token"]).arg(format!("--hostname={host}"));
-    for variable in ANY_HOST_TOKENS {
-        gh.env_remove(variable);
-    }
+    without_any_host_tokens(&mut gh);
     match tokio::time::timeout(GH_TOKEN_DEADLINE, supervised_status(&mut gh)).await {
         Ok(Ok(status)) => Ok(status.success()),
         Ok(Err(error)) => Err(classify(Ended::Unstarted(&error))),

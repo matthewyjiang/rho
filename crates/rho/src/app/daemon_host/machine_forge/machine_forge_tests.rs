@@ -342,7 +342,8 @@ fn with_config(machine: Machine, text: &str) -> Machine {
 
 // Covers: `act_by_host` runs the gh that serves the pull request's host:
 // its entry's; on github.com, and on a host that gh holds a sign-in for,
-// the gh the login finds; and on any other host none, which it says. The
+// the gh the login finds; and on any other host none, which it says, as it
+// does that there is no gh to ask. The
 // token gh prints to say it holds a sign-in reaches no answer. It refuses
 // what `act` refuses.
 // Owner: daemon host calls.
@@ -394,6 +395,15 @@ async fn act_by_host_runs_the_gh_that_serves_the_host() {
         Err(ErrorCode::InvalidParams.code())
     );
     assert!(!args.exists(), "gh ran for an action it was refused");
+
+    let without_gh = with_config(machine_in(&[]), "");
+    let pull_request = PullRequestId::new("signed.example.com", "acme", "rho", 7);
+    let params = ForgeActParams::new(pull_request, ForgePullRequestAction::Ready);
+    let missing = without_gh.act_by_host(caller(), params).await.unwrap_err();
+    assert_eq!(
+        missing.message,
+        "There's no gh on this machine to run for signed.example.com."
+    );
 }
 
 /// The `gh` forge of `host`, found as `found` says, with its accounts
@@ -423,7 +433,8 @@ async fn listed(machine: &Machine) -> Vec<ListedForge> {
 
 // Covers: `list` answers github.com first, then by host each with an entry
 // or that gh holds a sign-in for, once each, with its own gh's state and
-// its accounts alone.
+// its accounts alone. A host gh names only for a token it gives any host,
+// which `act_by_host` refuses, is left out.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn list_answers_for_every_forge_by_host() {
@@ -434,11 +445,12 @@ async fn list_answers_for_every_forge_by_host() {
         format!(r#""{host}":[{{"state":"success","active":true,"host":"{host}","login":"me"}}]"#)
     };
     let (github, signed) = (account("github.com"), account("signed.example.com"));
+    let any = account("any.example.com");
     let gh = bin.join("gh");
     write_program(
         &gh,
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  --version) echo 'gh version 2.99.0' ;;\n  'auth status --json hosts') echo '{{\"hosts\":{{{github},{signed}}}}}' ;;\n  'auth status --json hosts --hostname=github.com') echo '{{\"hosts\":{{{github}}}}}' ;;\n  *) exit 9 ;;\nesac\n"
+            "#!/bin/sh\ncase \"$*\" in\n  --version) echo 'gh version 2.99.0' ;;\n  'auth status --json hosts') [ -n \"$GH_ENTERPRISE_TOKEN\" ] && signed='{any}' || signed='{signed}'; echo '{{\"hosts\":{{{github},'\"$signed\"'}}}}' ;;\n  'auth status --json hosts --hostname=github.com') echo '{{\"hosts\":{{{github}}}}}' ;;\n  *) exit 9 ;;\nesac\n"
         ),
     );
     let failing = dir.path().join("failing-gh");
@@ -447,7 +459,10 @@ async fn list_answers_for_every_forge_by_host() {
         "#!/bin/sh\necho 'gh: cannot execute' >&2\nexit 2\n",
     );
     let machine = with_config(
-        machine_in(&[("PATH", bin.to_str().unwrap())]),
+        machine_in(&[
+            ("PATH", bin.to_str().unwrap()),
+            ("GH_ENTERPRISE_TOKEN", "x"),
+        ]),
         &format!("\"z.example.com\".gh = '{}'\n", failing.display()),
     );
 

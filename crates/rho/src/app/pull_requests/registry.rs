@@ -148,7 +148,8 @@ impl ForgeRegistry {
 
     /// Whether `host` is trusted.
     pub(super) async fn trusts(&self, host: &str) -> bool {
-        host == GITHUB || self.entries().await.by_host.contains_key(host)
+        let entries = self.entries().await;
+        self.trusted_among(&entries, host).is_some()
     }
 
     /// The forges of the trusted hosts: github.com, then those with an

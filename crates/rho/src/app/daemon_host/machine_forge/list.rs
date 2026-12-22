@@ -78,7 +78,7 @@ impl Asked<'_> {
     /// sign-in for. `gh` names them only once it asked each about its
     /// accounts, so none is listed when one hangs past the deadline.
     async fn signed_in_besides(&self, trusted: &[Served]) -> Vec<ListedForge> {
-        let mut said = self.ask(ForgeProgram::gh(), Accounts::OfEveryHost).await;
+        let mut said = self.ask(ForgeProgram::gh(), Accounts::SignedIn).await;
         if let ForgeState::Broken { why } = &said.state {
             tracing::warn!("could not list the hosts gh is signed in to: {why}");
         }

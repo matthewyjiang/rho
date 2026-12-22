@@ -356,8 +356,7 @@ async fn a_token_for_any_host_is_no_sign_in() {
     assert_eq!(holds_sign_in(command, "gitlab.com").await, Ok(false));
 }
 
-// Covers: a gh stuck on its keyring leaves it unknown whether it holds a
-// sign-in: a failure, which keeps a watch, not a refusal, which ends one.
+// Covers: a gh that hangs leaves it unknown whether it holds a sign-in: a failure, which keeps a watch, not a refusal, which ends one.
 // Owner: OS or process
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
