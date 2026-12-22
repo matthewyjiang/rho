@@ -103,7 +103,7 @@ fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
         .after_compaction
         .as_mut()
         .filter(|after| after.is_owed())
-        .map(AfterCompaction::opening_message);
+        .map(AfterCompaction::message);
     SentPrompt {
         prompt,
         carried: owed

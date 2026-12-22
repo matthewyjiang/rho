@@ -327,8 +327,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     v2::SessionUpdate::StateUpdate(state) => background.observe(state),
                     v2::SessionUpdate::ToolCallUpdate(call) => {
                         background.tool_call(call);
-                        compactions.tool_call(call);
-                        compactions.went_on(inbox.as_mut());
+                        compactions.tool_call(call, inbox.as_mut());
                     }
                     v2::SessionUpdate::AgentThoughtChunk(_) => compactions.went_on(inbox.as_mut()),
                     v2::SessionUpdate::AgentMessageChunk(chunk) => {

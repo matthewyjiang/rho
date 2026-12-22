@@ -20,8 +20,6 @@ use crate::{
 
 /// What the run's host has the agent told.
 const REMINDER: &str = "read your brief again";
-/// What it has the agent told with a run's first prompt.
-const OPENING: &str = "read it before you start";
 
 fn step(value: Value) -> V2Step {
     serde_json::from_value(value).unwrap()
@@ -43,6 +41,13 @@ fn says(update: &str) -> V2Step {
     step(json!({"step": "update", "update": {
         "sessionUpdate": update, "messageId": "message",
         "content": {"type": "text", "text": "on it"},
+    }}))
+}
+
+/// An update of the agent's tool call `id`, now `status`.
+fn tool_call(id: &str, status: &str) -> V2Step {
+    step(json!({"step": "update", "update": {
+        "sessionUpdate": "tool_call_update", "toolCallId": id, "title": id, "status": status,
     }}))
 }
 
@@ -88,11 +93,7 @@ async fn run(session: &Path, script: V2Script, act: Option<(usize, Act)>) -> Ran
     let dir = folder.path();
     let (messages, inbox) = message_channel();
     let mut request = request(dir, Some(inbox));
-    request.overrides.after_compaction = Some(AfterCompaction::new(
-        REMINDER.into(),
-        OPENING.into(),
-        owed.clone(),
-    ));
+    request.overrides.after_compaction = Some(AfterCompaction::new(REMINDER.into(), owed.clone()));
     let cancellation = request.cancellation.clone();
     let mut policy = TestPolicy::new(dir);
     policy.protocol = AcpProtocol::V2;
@@ -235,7 +236,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
             vec![vec![
                 V2Step::Running,
                 done("a"),
-                calls("read"),
+                tool_call("next", "pending"),
                 V2Step::AwaitSteer,
                 idle(),
             ]],
@@ -243,6 +244,19 @@ async fn a_completed_compaction_reminds_the_agent_once() {
             prompts(&["task", REMINDER]),
             (1, 1),
             false,
+        ),
+        (
+            "earlier background work ends before it is in place",
+            vec![vec![
+                V2Step::Running,
+                done("a"),
+                tool_call("earlier", "completed"),
+                idle(),
+            ]],
+            false,
+            prompts(&["task"]),
+            (1, 0),
+            true,
         ),
         (
             "the turn ends before it is in place",
@@ -360,7 +374,7 @@ async fn another_message_lets_a_compaction_remind_again() {
 // Covers: a message the agent did not take, since its turn was cancelled or
 // it refused the prompt that carried it, stays owed on disk, so the
 // session's next run, in this daemon or the next, carries it with its
-// prompt, in the words for one, once, and shows it.
+// prompt, once, and shows it.
 // Owner: ACP v2 run boundary (compactions).
 #[tokio::test]
 async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
@@ -398,13 +412,13 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
             },
             Ran {
                 state: RunState::Error,
-                prompts: vec![vec![OPENING.to_owned(), "task".to_owned()]],
+                prompts: vec![vec![REMINDER.to_owned(), "task".to_owned()]],
                 shown: (0, 1),
                 owed: true,
             },
             Ran {
                 state: RunState::Ok,
-                prompts: vec![vec![OPENING.to_owned(), "task".to_owned()]],
+                prompts: vec![vec![REMINDER.to_owned(), "task".to_owned()]],
                 shown: (0, 1),
                 owed: false,
             },

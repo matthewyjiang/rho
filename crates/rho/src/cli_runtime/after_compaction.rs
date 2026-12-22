@@ -23,8 +23,6 @@ const UNDELIVERED: &str = "acp: the reminder after the agent's compaction was no
 #[derive(Debug)]
 pub(crate) struct AfterCompaction {
     text: String,
-    /// What the run's first prompt carries instead, if owed by then.
-    opening: String,
     /// Exists while the agent has yet to take the message.
     owed: PathBuf,
     /// Says whether the run sent the message it last made.
@@ -32,13 +30,10 @@ pub(crate) struct AfterCompaction {
 }
 
 impl AfterCompaction {
-    /// Tells the agent `text`, or `opening` with the run's first prompt,
-    /// which may hold some of `text` already, marking it owed with the file
-    /// `owed`.
-    pub(crate) fn new(text: String, opening: String, owed: PathBuf) -> Self {
+    /// Tells the agent `text`, marking it owed with the file `owed`.
+    pub(crate) fn new(text: String, owed: PathBuf) -> Self {
         Self {
             text,
-            opening,
             owed,
             sent: None,
         }
@@ -60,19 +55,10 @@ impl AfterCompaction {
         }
     }
 
-    /// The message, for the run to send into a turn.
+    /// The message, for the run to send.
     pub(crate) fn message(&mut self) -> ParentMessage {
-        self.saying(self.text.clone())
-    }
-
-    /// The message, for the run's first prompt to carry.
-    pub(crate) fn opening_message(&mut self) -> ParentMessage {
-        self.saying(self.opening.clone())
-    }
-
-    fn saying(&mut self, text: String) -> ParentMessage {
         let (message, sent) = ParentMessage::hosted(
-            text,
+            self.text.clone(),
             vec![AttachmentEvent::Notice(SHOWN.to_owned())],
             UNDELIVERED.to_owned(),
         );

@@ -6,13 +6,13 @@
 //! written, and once the compacted conversation is in place. A steer
 //! between the two could interrupt it, so the message is owed from the
 //! first and sent on the second, or, from an agent that says it once, as
-//! the agent goes on: its next text, thought or tool call.
+//! the agent goes on: its next text, thought or new tool
+//! call.
 //!
 //! The message goes through the run's inbox, ahead of what others queued,
 //! so it reaches the agent as any message sent into its turn does. If the
-//! turn ends before it is sent, it stays owed to the session's next run;
-//! one the agent refused goes as the next turn, as any message does. Only
-//! `completed` sends it: a steer while the compaction runs would abort it.
+//! run ends before it is sent, it stays owed to the session's next run; one
+//! the agent refused goes as the next turn, as any message does.
 //!
 //! What the message asks for can itself fill the context. So once it is
 //! sent, a further compaction sends it again only if the agent has changed
@@ -63,8 +63,19 @@ impl<'a> Compactions<'a> {
     }
 
     /// Notes a tool call, whose updates after the first may leave its kind
-    /// out.
-    pub(super) fn tool_call(&mut self, call: &v2::ToolCallUpdate) {
+    /// out. Only a new one says the agent went on: background work from
+    /// before a compaction may end at any time.
+    pub(super) fn tool_call(
+        &mut self,
+        call: &v2::ToolCallUpdate,
+        inbox: Option<&mut ParentMessageInbox>,
+    ) {
+        if matches!(
+            call.status,
+            MaybeUndefined::Value(v2::ToolCallStatus::Pending)
+        ) {
+            self.went_on(inbox);
+        }
         if matches!(
             call.kind,
             MaybeUndefined::Value(v2::ToolKind::Edit | v2::ToolKind::Delete | v2::ToolKind::Move)
@@ -78,6 +89,9 @@ impl<'a> Compactions<'a> {
     pub(super) fn prompt_taken(&mut self) {
         if let Some(after) = &mut self.after {
             self.rereading = after.prompt_taken();
+            // One taken after the summary was written is still in the
+            // conversation.
+            self.due &= !self.rereading;
         }
     }
 
