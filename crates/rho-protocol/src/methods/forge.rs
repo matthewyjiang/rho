@@ -107,8 +107,10 @@ pub struct ListedForge {
     pub kind: ForgeKind,
     pub source: ForgeSource,
     pub state: ForgeState,
-    /// The accounts it is signed in to on `host`. Empty when it has none or
-    /// did not say.
+    /// The accounts it lists on `host`. Empty when it has none or did not
+    /// run, and when its token has no account to name, as `gh`'s from
+    /// `GH_ENTERPRISE_TOKEN`: that may still read and act, so none listed
+    /// does not say it is signed out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<GhAccount>,
     /// What it can do to a pull request. Empty when it only reads them, or
@@ -200,7 +202,7 @@ pub enum ForgeSource {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ForgeState {
-    /// It runs. [`ListedForge::accounts`] says whether it is signed in.
+    /// It runs. [`ListedForge::accounts`] are those it is signed in to.
     Ready {
         /// The program's version, such as `2.99.0`, when it gives one.
         #[serde(default, skip_serializing_if = "Option::is_none")]

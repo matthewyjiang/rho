@@ -46,8 +46,8 @@ mod wire;
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
     gh::{
-        gh_failure, holds_sign_in, login_shell_finds, quiet_gh, without_any_host_tokens, GhCli,
-        Sought, GH_ACTIONS, GH_TOKEN_DEADLINE,
+        gh_failure, holds_sign_in, login_shell_finds, quiet_gh, GhCli, Sought, GH_ACTIONS,
+        GH_TOKEN_DEADLINE,
     },
     inbox::{
         resolve_pull_request, CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch,

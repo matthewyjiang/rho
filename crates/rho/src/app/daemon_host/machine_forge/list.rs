@@ -15,12 +15,12 @@ use rho_protocol::{
 use tokio::time::{timeout_at, Instant};
 
 use super::{
-    host_path, log_call, out_of_time,
+    gh_command, host_path, log_call, out_of_time,
     status::{find, state_of, Accounts},
     Machine, Origin, FORGE_DEADLINE,
 };
 use crate::{
-    app::pull_requests::{Served, GH_ACTIONS, GITHUB},
+    app::pull_requests::{holds_sign_in, Served, GH_ACTIONS, GITHUB},
     config::{ForgeHost, ForgeProgram},
 };
 
@@ -78,7 +78,7 @@ impl Asked<'_> {
     /// sign-in for. `gh` names them only once it asked each about its
     /// accounts, so none is listed when one hangs past the deadline.
     async fn signed_in_besides(&self, trusted: &[Served]) -> Vec<ListedForge> {
-        let mut said = self.ask(ForgeProgram::gh(), Accounts::SignedIn).await;
+        let mut said = self.ask(ForgeProgram::gh(), Accounts::OfEveryHost).await;
         if let ForgeState::Broken { why } = &said.state {
             tracing::warn!("could not list the hosts gh is signed in to: {why}");
         }
@@ -87,15 +87,26 @@ impl Asked<'_> {
             let accounts = by_host.entry(account.host.to_ascii_lowercase());
             accounts.or_default().push(account);
         }
-        // An account is a sign-in `gh` holds, working or not.
-        by_host
-            .into_iter()
-            .filter(|(host, _)| {
-                ForgeHost::try_from(host.clone()).is_ok()
-                    && !trusted.iter().any(|served| served.host == *host)
-            })
-            .map(|(host, accounts)| listed(&host, ForgeSource::SignedIn, &said, accounts))
-            .collect()
+        let said = &said;
+        let Some((gh, _)) = &said.found else {
+            return Vec::new();
+        };
+        let others = by_host.into_iter().filter(|(host, _)| {
+            ForgeHost::try_from(host.clone()).is_ok()
+                && !trusted.iter().any(|served| served.host == *host)
+        });
+        let asked = others.map(|(host, accounts)| async move {
+            let held = holds_sign_in(gh_command(gh, self.environment), &host);
+            // `gh` also names the host of `GH_HOST`, signed in or not. One it
+            // couldn't tell of stays: acting on it doesn't say "no forge".
+            match timeout_at(self.deadline, held).await {
+                Ok(Ok(false)) => None,
+                Ok(Ok(true) | Err(_)) | Err(_) => {
+                    Some(listed(&host, ForgeSource::SignedIn, said, accounts))
+                }
+            }
+        });
+        join_all(asked).await.into_iter().flatten().collect()
     }
 
     /// Asks `program`, a `gh`, for its state and the accounts it has.

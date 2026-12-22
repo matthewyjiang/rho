@@ -24,7 +24,7 @@ use super::{
     Machine, Origin, LOGIN_SHELL_DEADLINE,
 };
 use crate::{
-    app::pull_requests::{login_shell_finds, without_any_host_tokens, GhCli, Sought},
+    app::pull_requests::{login_shell_finds, GhCli, Sought},
     config::ForgeProgram,
     executable::{find_on, is_executable_file},
 };
@@ -126,10 +126,6 @@ fn set_program(setting: &str, environment: &ClientEnvironment) -> PathBuf {
 #[derive(Clone, Copy)]
 pub(super) enum Accounts<'a> {
     OfEveryHost,
-    /// Of every host it holds a sign-in for, as [`holds_sign_in`] tells.
-    ///
-    /// [`holds_sign_in`]: crate::app::pull_requests::holds_sign_in
-    SignedIn,
     On(&'a str),
 }
 
@@ -163,12 +159,8 @@ pub(super) async fn state_of(
     };
     let mut command = gh_command(&gh, environment);
     command.args(["auth", "status", "--json", "hosts"]);
-    match of {
-        Accounts::OfEveryHost => {}
-        Accounts::SignedIn => without_any_host_tokens(&mut command),
-        Accounts::On(host) => {
-            command.arg(format!("--hostname={host}"));
-        }
+    if let Accounts::On(host) = of {
+        command.arg(format!("--hostname={host}"));
     }
     let listed = match supervised_output(&mut command).await {
         Err(error) => return broken(format!("Couldn't run it: {error}")),

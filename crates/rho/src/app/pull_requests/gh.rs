@@ -185,13 +185,6 @@ pub(crate) const GH_TOKEN_DEADLINE: Duration = Duration::from_secs(10);
 /// they say nothing of a sign-in for one.
 const ANY_HOST_TOKENS: [&str; 2] = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
 
-/// Makes `gh` answer from the sign-ins it holds, [`ANY_HOST_TOKENS`] aside.
-pub(crate) fn without_any_host_tokens(gh: &mut Command) {
-    for variable in ANY_HOST_TOKENS {
-        gh.env_remove(variable);
-    }
-}
-
 /// Whether `gh`, a command that runs it quietly with no arguments yet,
 /// holds a sign-in for `host` itself, [`ANY_HOST_TOKENS`] aside. It asks for
 /// the token, which `gh` reads on this machine without asking the host, and
@@ -202,7 +195,9 @@ pub(crate) fn without_any_host_tokens(gh: &mut Command) {
 /// When `gh` didn't start, or didn't say within [`GH_TOKEN_DEADLINE`].
 pub(crate) async fn holds_sign_in(mut gh: Command, host: &str) -> Result<bool, ReadError> {
     gh.args(["auth", "token"]).arg(format!("--hostname={host}"));
-    without_any_host_tokens(&mut gh);
+    for variable in ANY_HOST_TOKENS {
+        gh.env_remove(variable);
+    }
     match tokio::time::timeout(GH_TOKEN_DEADLINE, supervised_status(&mut gh)).await {
         Ok(Ok(status)) => Ok(status.success()),
         Ok(Err(error)) => Err(classify(Ended::Unstarted(&error))),
