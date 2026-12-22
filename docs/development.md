@@ -20,7 +20,7 @@ Use the local binary to test the [interactive TUI](/interactive-tui), [automatio
 
 Everything Cargo launches (`cargo run` and every test) keeps its data root (config, sessions, credentials) in `target/rho-home` in the checkout and uses the file credential store, so it never migrates or writes your real data or OS keyring. Global instructions, skills, agents, and prompts still load from `~/.rho`, as they always do. `.cargo/config.toml` forces `RHO_HOME` and `RHO_CREDENTIAL_STORE` over exported values, because the shell of a Rho session exports that session's own `RHO_HOME`. To use another home, pass it to `cargo run` or `cargo test` (cargo-nextest doesn't take this override): `cargo run --config 'env.RHO_HOME.value="/tmp/rho-dev"'`. To run exactly as the installed `rho` does, build it and run `target/debug/rho` directly.
 
-This covers only what Cargo and cargo-nextest launch from inside the checkout. A test binary or `target/debug/rho` that you run directly, as under a debugger or in a stress loop, uses your exported `RHO_HOME` or else your real `~/.rho`: set `RHO_HOME` to a temporary directory and `RHO_CREDENTIAL_STORE=file` for it. If it starts a daemon, that isn't enough: run it [in a sandbox](#testing-with-a-real-daemon). Model catalogs follow `XDG_CACHE_HOME`, not `RHO_HOME`, so tests can still share your user cache (`~/.cache/rho` on Linux).
+This covers only what Cargo and cargo-nextest launch from inside the checkout. A test binary or `target/debug/rho` that you run directly, as under a debugger or in a stress loop, uses your exported `RHO_HOME` or else your real `~/.rho`: set `RHO_HOME` to a temporary directory and `RHO_CREDENTIAL_STORE=file` for it. None of this isolates a daemon, including one that `cargo run` starts: for that, use [a sandbox](#testing-with-a-real-daemon). Model catalogs follow `XDG_CACHE_HOME`, not `RHO_HOME`, so tests can still share your user cache (`~/.cache/rho` on Linux).
 
 To reset the development home, for example when an older branch refuses a session index a newer build migrated, run `cargo run -- daemon stop` first (a development daemon outlives Cargo), then delete `target/rho-home`. Without `XDG_RUNTIME_DIR` (always on macOS) the daemon socket is `<home>/run/daemon.sock`, measured after symlinks resolve, so a `target` linked into a cache counts at its real location. On macOS a resolved home longer than 87 bytes passes the 103-byte socket limit and daemon commands fail with `SocketPathTooLong`; pass Cargo a short `RHO_HOME`, as above, there.
 
@@ -47,8 +47,9 @@ flowchart LR
 
 A temporary `HOME` and `RHO_HOME` don't isolate a real daemon, and many `rho` commands start one:
 
-- The daemon takes your home and login shell from your account, not from `HOME`. It runs your own shell files, and so finds your tokens and your signed-in `gh`.
+- To run `git` and `gh` for you, the daemon starts your account's login shell in your account's home, whatever `HOME` says. That runs your own shell files, and so finds your tokens and your signed-in `gh`.
 - `gh` can reach your keyring without `HOME`. With an empty `HOME` and no D-Bus address set, `gh` 2.102 still contacted the keyring on the user's session bus.
+- A daemon that `rho` starts doesn't inherit `RHO_CREDENTIAL_STORE`, so it uses your keyring unless `credential_store` in its config says `file`.
 - Lock files for tokens, pairing, push, and machine links still go in your account's home.
 
 On Linux, run it in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox instead. This opens a shell in one:
@@ -56,14 +57,12 @@ On Linux, run it in a [bubblewrap](https://github.com/containers/bubblewrap) san
 ```bash
 dir=$(mktemp -d) && mkdir -m 700 "$dir/run" && cp target/debug/rho "$dir"
 home=$(readlink -f "$(getent passwd "$(id -u)" | cut -d: -f6)")
-bwrap --die-with-parent --unshare-net --unshare-pid --unshare-ipc \
+env -i PATH=/usr/local/bin:/usr/bin:/bin TERM="$TERM" HOME="$dir" \
+  RHO_HOME="$dir/.rho" XDG_RUNTIME_DIR="$dir/run" RHO_CREDENTIAL_STORE=file \
+  bwrap --die-with-parent --unshare-net --unshare-pid --unshare-ipc \
   --ro-bind / / --dev /dev --proc /proc \
   --tmpfs /tmp --tmpfs /run --tmpfs "${home:?no account home}" \
-  --bind "$dir" "$dir" --chdir "$dir" \
-  --clearenv --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv TERM "$TERM" \
-  --setenv HOME "$dir" --setenv RHO_HOME "$dir/.rho" \
-  --setenv XDG_RUNTIME_DIR "$dir/run" --setenv RHO_CREDENTIAL_STORE file \
-  bash
+  --bind "$dir" "$dir" --chdir "$dir" bash
 ```
 
 In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon stop` work as usual. Exiting it ends everything it started, the daemon included.
