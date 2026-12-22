@@ -269,7 +269,8 @@ impl AppWorkflowToolService {
         let path = Path::new(executable);
         if path.components().count() == 1 {
             let candidates: Vec<_> =
-                crate::executable::candidates_on(executable, search_path).collect();
+                crate::app::workflow_cli::plan_host::executable_candidates(executable, search_path)
+                    .collect();
             for candidate in &candidates {
                 self.authorize_read(context, candidate, path_scope(&self.cwd, candidate))
                     .await?;

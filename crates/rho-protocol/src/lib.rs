@@ -107,6 +107,7 @@ pub mod methods;
 mod pairing;
 mod pairing_redeem;
 mod push_payload;
+mod root_method_names;
 mod root_methods;
 pub mod schema;
 mod server;
@@ -180,6 +181,7 @@ pub use push_payload::{
 };
 #[cfg(feature = "push-seal")]
 pub use push_payload::{open_push, seal_push, PushOpenError, PushSealError};
+pub use root_method_names::*;
 pub use root_methods::*;
 pub use server::Service;
 pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};

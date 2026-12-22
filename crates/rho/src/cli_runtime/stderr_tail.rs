@@ -45,14 +45,24 @@ impl StderrTail {
         R: AsyncRead + Unpin,
     {
         let mut tail = Self::default();
+        tail.read(stderr).await;
+        tail
+    }
+
+    /// [`Self::capture`] into this tail, which keeps what was read when the
+    /// read is dropped before EOF.
+    pub(crate) async fn read<R>(&mut self, stderr: Option<R>)
+    where
+        R: AsyncRead + Unpin,
+    {
         let Some(mut stderr) = stderr else {
-            return tail;
+            return;
         };
         let mut chunk = vec![0_u8; READ_CHUNK_BYTES];
         loop {
             match stderr.read(&mut chunk).await {
-                Ok(0) | Err(_) => return tail,
-                Ok(count) => tail.push(&chunk[..count]),
+                Ok(0) | Err(_) => return,
+                Ok(count) => self.push(&chunk[..count]),
             }
         }
     }

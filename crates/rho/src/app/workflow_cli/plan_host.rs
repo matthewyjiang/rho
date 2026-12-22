@@ -449,6 +449,19 @@ fn frozen_capabilities(capabilities: &crate::agent::AgentCapabilities) -> BTreeS
         .collect()
 }
 
+/// Where the bare name `executable` may be, in search order: on
+/// `search_path`, then, for Claude Code's adapter, Rho's own copy, as a
+/// session finds it.
+pub(super) fn executable_candidates<'a>(
+    executable: &'a str,
+    search_path: Option<&'a OsStr>,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    use crate::claude_runtime::executable::{own_copy, ADAPTER_PROGRAM};
+
+    let own_copy = (executable == ADAPTER_PROGRAM).then(own_copy).flatten();
+    crate::executable::candidates_on(executable, search_path).chain(own_copy)
+}
+
 /// `executable` canonicalized: a bare name found on `search_path`, a
 /// relative path under `workspace`.
 fn resolve_executable_path(
@@ -461,7 +474,8 @@ fn resolve_executable_path(
     // the identity's canonical path, and PATH entries are often symlinks
     // (`~/.local/bin/agy -> versions/<v>/agy`).
     let resolved = if path.components().count() == 1 {
-        crate::executable::find_on(executable, search_path)
+        executable_candidates(executable, search_path)
+            .find(|candidate| crate::executable::is_executable_file(candidate))
             .ok_or_else(|| anyhow::anyhow!("executable '{executable}' was not found on PATH"))?
             .canonicalize()?
     } else if path.is_absolute() {

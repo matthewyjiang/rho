@@ -117,7 +117,7 @@ What an update does to a running daemon depends on how you installed Rho:
 | Scoop | `rho update` stops an idle daemon and prints the update command to run. An update through the daemon runs that command itself (see below). The daemon runs from a copy under `~/.rho/daemon/bin`, so `scoop update` works while it runs, and the next `rho` command replaces the old daemon once it is idle. Scoop still skips Rho while a `rho` session or other `rho` command runs, so close those first. Updating from 3.3.0 or earlier also needs `rho daemon stop` first, because those daemons run from Scoop's app directory. |
 | `install.ps1` or a release archive on Windows | `rho update` replaces `rho.exe` itself ([`rho update`](/automation-cli#rho-update)), and the daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. Installing with `install.ps1` again still needs `rho daemon stop` first. |
 
-An idle daemon has no queued, running, or waiting job, no login under way, and no session with its own background process, subagent, or workflow. The table applies too when you update with a package manager or the install script.
+An idle daemon has no queued, running, or waiting job, no login or runtime install under way, and no session with its own background process, subagent, or workflow. The table applies too when you update with a package manager or the install script.
 
 A frontend can also ask the daemon to update Rho on its machine ([`rho/daemon/update`](/protocol#updating-rho-on-the-daemon-s-machine)), as Rho UI does for a machine it reaches over the bridge. The daemon updates as `rho update` would and moves to the new binary as the table says, with one addition on Windows: for a Scoop install in your own Scoop folder, the daemon runs `scoop update` (which refreshes Scoop's buckets, so the new release's manifest is seen) and then `scoop update rho` itself. Once no work would be cut short, the daemon stops, and the next `rho` command or Rho UI starts it from the new version. Two cases still need you at a terminal:
 
@@ -128,15 +128,25 @@ A frontend can also ask the daemon to update Rho on its machine ([`rho/daemon/up
 
 ## Claude Code binary (optional)
 
-Agent definitions with `runtime: claude-cli`, daemon sessions on Claude Code, and a Claude Code advisor, need [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp) on `PATH`. It is the Agent Client Protocol adapter for Claude Code and bundles its own Claude Code CLI, so a separate `claude` install is not needed. Rho does not ship or install it. It needs Node.js or Bun:
+Agent definitions with `runtime: claude-cli`, daemon sessions on Claude Code, and a Claude Code advisor, need [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp). It is the Agent Client Protocol adapter for Claude Code and bundles its own Claude Code CLI, so a separate `claude` install is not needed. Rho does not ship it. It needs [Node.js](https://nodejs.org):
 
 ```bash
 npm install -g @agentclientprotocol/claude-agent-acp
-# or
-bun add -g @agentclientprotocol/claude-agent-acp
 ```
 
-Confirm with `claude-agent-acp --cli --version`. Sign in from Rho with `/login claude-code` (terminal handoff; Claude Code stores the credential). Details: [Claude Code runtime sign-in](/authentication-and-models#claude-code-runtime-sign-in) and [Claude Code as a runtime](/subagents/claude-cli).
+`bun add -g @agentclientprotocol/claude-agent-acp` installs it too, but the adapter is a Node.js script, so Bun alone can't run it. Confirm with `claude-agent-acp --cli --version`.
+
+A frontend such as Rho UI can also ask the daemon to install it ([`rho/runtime/install`](/protocol#installing-a-runtime)). The daemon runs your npm but keeps this copy to itself, in `~/.rho/runtimes/claude-agent-acp` (under `$RHO_HOME` if you set it; about 400 MB), so it needs no write access to your global npm folder and changes nothing in it. Rho uses an adapter on `PATH` first and its own copy only when there is none. Rho doesn't update its copy by itself. To update it:
+
+```bash
+npm install -g --prefix ~/.rho/runtimes/claude-agent-acp @agentclientprotocol/claude-agent-acp
+```
+
+To remove it, delete that folder.
+
+Rho's copy is not on your own `PATH`. To run it yourself, use `~/.rho/runtimes/claude-agent-acp/bin/claude-agent-acp` (on Windows, `claude-agent-acp.cmd` in that folder).
+
+Sign in from Rho with `/login claude-code` (terminal handoff; Claude Code stores the credential). Details: [Claude Code runtime sign-in](/authentication-and-models#claude-code-runtime-sign-in) and [Claude Code as a runtime](/subagents/claude-cli).
 
 ## Antigravity CLI (optional)
 

@@ -28,6 +28,7 @@
 pub(crate) mod auth;
 pub(crate) mod executable;
 pub(crate) mod fence;
+pub(crate) mod install;
 pub(crate) mod models;
 pub(crate) mod one_shot;
 mod policy;

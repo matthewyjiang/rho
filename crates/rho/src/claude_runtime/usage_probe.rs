@@ -82,7 +82,7 @@ pub(crate) enum UsageProbeOutcome {
 }
 
 pub(crate) fn installed() -> Option<crate::cli_runtime::CliExecutable> {
-    probe::installed(executable::ADAPTER_PROGRAM)
+    executable::resolve_on(Some(&probe::lookup_path()?)).ok()
 }
 
 /// Auth preflight, then one print-mode `/usage` read.

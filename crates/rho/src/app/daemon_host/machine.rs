@@ -2,7 +2,8 @@
 //! (`rho/host/*`; `docs/protocol.md`, "The daemon's machine"). Each call is
 //! logged with the connection and client that made it, since host calls
 //! read the user's files and environment outside any session's approvals.
-//! Updating rho there is `machine_update.rs`'s.
+//! Updating rho there is `machine_update.rs`'s, and installing a runtime's
+//! program `runtime_installs.rs`'s.
 
 use std::{
     ffi::OsString,
@@ -15,14 +16,14 @@ use std::{
 use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO,
+        HOST_INFO, RUNTIME_INSTALL,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
-    HostStreamWriter, RpcError, ShellService,
+    HostStreamWriter, RpcError, RuntimeInstallParams, RuntimeInstallResponse, ShellService,
 };
-use tokio::sync::OnceCell;
+use tokio::sync::Mutex;
 
 use super::{
     devices::Devices,
@@ -30,8 +31,10 @@ use super::{
     machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
     mesh::Mesh,
+    runtime_installs::{LoginEnvironment, RuntimeInstalls},
+    sessions::session_environment,
 };
-use crate::app::mesh::identity::ThisMachine;
+use crate::{app::mesh::identity::ThisMachine, claude_runtime::install::has_npm};
 
 /// How long the login shell may take to print its environment.
 //
@@ -81,6 +84,8 @@ pub(super) struct Machine {
     /// fetch.
     forge_web: Web,
     updates: Updates,
+    /// Answers `rho/runtime/install`.
+    runtime_installs: std::sync::Arc<RuntimeInstalls>,
     /// The shells `rho/host/shell/*` runs, by connection.
     shells: Shells,
     /// Answers `rho/device/*`, knowing the bridge devices connected now.
@@ -96,6 +101,15 @@ impl Machine {
     pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
         self.devices.push_with(push);
         self
+    }
+
+    /// The machine, whose `rho/runtime/install` runs `installs`, which the
+    /// daemon counts and waits for.
+    pub(super) fn with_runtime_installs(self, installs: std::sync::Arc<RuntimeInstalls>) -> Self {
+        Self {
+            runtime_installs: installs,
+            ..self
+        }
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
@@ -120,11 +134,12 @@ impl Machine {
 /// Where the environment a machine's calls run programs with comes from.
 enum Environment {
     /// The user's login, as the passwd database names it, which sshd starts
-    /// too: an auto-started daemon's environment has no `SHELL`. The cell
+    /// too: an auto-started daemon's environment has no `SHELL`. The lock
     /// keeps what its shell printed the first time a call needed it, until
-    /// the daemon restarts. A shell that failed fast is asked again; one
-    /// that hung keeps its fallback, so no call waits on it twice.
-    Login(Login, OnceCell<(ClientEnvironment, Origin)>),
+    /// the daemon restarts or [`Machine::login_environment_finding`] reads it
+    /// anew. A shell that failed fast is asked again; one that hung keeps
+    /// its fallback, so no call waits on it twice.
+    Login(Login, Mutex<Option<(ClientEnvironment, Origin)>>),
     /// No login, as on Windows or when the lookup failed: the daemon's own.
     Daemon,
     /// A test's, standing for what a login shell printed.
@@ -143,7 +158,8 @@ pub(super) enum Origin {
     /// programs this `PATH` doesn't, and the shell is asked again next time.
     Fallback,
     /// The login shell hung, and this is what it starts from until the
-    /// daemon restarts: nothing asks that shell again.
+    /// daemon restarts: only [`Machine::login_environment_finding`] asks that
+    /// shell again.
     Hung,
 }
 
@@ -209,7 +225,7 @@ impl Machine {
 
     fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
         let environment = match login {
-            Some(login) => Environment::Login(login, OnceCell::new()),
+            Some(login) => Environment::Login(login, Mutex::default()),
             None => Environment::Daemon,
         };
         Self::with(rho_home, environment, daemon)
@@ -220,6 +236,11 @@ impl Machine {
             rho_home: rho_home.to_path_buf(),
             environment,
             forge_web: Web::public(),
+            // Its own; the daemon's machine is handed the daemon's.
+            runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(
+                rho_home,
+                daemon.shutdown.clone(),
+            )),
             updates: Updates::new(RhoInstall, daemon),
             shells: Shells::default(),
             // Off; the daemon's machine hands over its push.
@@ -277,33 +298,61 @@ impl Machine {
             #[cfg(test)]
             Environment::Given(environment) => return (environment.clone(), Origin::LoginShell),
         };
-        let read = read
-            .get_or_try_init(|| async {
-                match login_shell_environment(login).await {
-                    Ok(environment) => Ok((environment, Origin::LoginShell)),
-                    Err(ShellFailed::Hung) => {
-                        tracing::warn!(
-                            shell = %login.shell.display(),
-                            "the login shell printed no environment within {} s, so host info gives the one it starts from until the daemon restarts",
-                            LOGIN_SHELL_DEADLINE.as_secs()
-                        );
-                        Ok((starting_environment(login), Origin::Hung))
-                    }
-                    Err(ShellFailed::Failed(why)) => Err(why),
-                }
-            })
-            .await;
-        match read {
-            Ok(read) => read.clone(),
-            Err(why) => {
-                tracing::warn!(
-                    shell = %login.shell.display(),
-                    "the login shell printed no environment, so host info gives the one it starts from: {why}"
-                );
-                (starting_environment(login), Origin::Fallback)
-            }
+        // Held while the shell runs, so calls meanwhile wait for its answer.
+        let mut read = read.lock().await;
+        if let Some(read) = &*read {
+            return read.clone();
         }
+        let answer = read_login(login).await;
+        if answer.1 != Origin::Fallback {
+            *read = Some(answer.clone());
+        }
+        answer
     }
+
+    /// The login's environment, for a call that needs a program in it. When
+    /// `finds` misses that program in the environment kept from an earlier
+    /// call, the login shell is asked anew, as the user may have installed
+    /// it since; later calls get what it prints now.
+    async fn login_environment_finding(
+        &self,
+        finds: impl Fn(&ClientEnvironment) -> bool,
+    ) -> (ClientEnvironment, Origin) {
+        let Environment::Login(login, read) = &self.environment else {
+            return self.login_environment_and_origin().await;
+        };
+        let kept = read.lock().await.clone();
+        match kept {
+            None => return self.login_environment_and_origin().await,
+            Some(kept) if finds(&kept.0) => return kept,
+            Some(_) => {}
+        }
+        // Not under the lock: calls meanwhile have the kept answer.
+        let answer = read_login(login).await;
+        if answer.1 == Origin::LoginShell {
+            *read.lock().await = Some(answer.clone());
+        }
+        answer
+    }
+}
+
+/// What `login`'s shell prints as its environment, or what it starts from
+/// when it prints none.
+async fn read_login(login: &Login) -> (ClientEnvironment, Origin) {
+    let (why, origin) = match login_shell_environment(login).await {
+        Ok(environment) => return (environment, Origin::LoginShell),
+        Err(ShellFailed::Hung) => (
+            format!("nothing within {} s", LOGIN_SHELL_DEADLINE.as_secs()),
+            Origin::Hung,
+        ),
+        Err(ShellFailed::Failed(why)) => (why, Origin::Fallback),
+    };
+    tracing::warn!(
+        shell = %login.shell.display(),
+        ?origin,
+        "the login shell printed no environment, so calls get the one it starts from: {why}"
+    );
+    (starting_environment(login), origin)
 }
 
 impl Machine {
@@ -412,6 +461,42 @@ impl HostService for Machine {
         // How rho was installed is found as the update finds it.
         let environment = self.login_environment().await;
         machine_update::check(environment).await
+    }
+
+    async fn install_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeInstallParams,
+    ) -> Result<RuntimeInstallResponse, RpcError> {
+        log_call(&caller, RUNTIME_INSTALL, []);
+        RuntimeInstalls::check(params.runtime)?;
+        // npm runs as in a login there, as an update's installer does.
+        let (environment, origin) = self
+            .login_environment_finding(|environment| {
+                session_environment(environment).is_ok_and(|environment| has_npm(&environment))
+            })
+            .await;
+        // Asking again reads a login's environment anew, but a daemon that
+        // reads none has the `PATH` it was started with, which one it
+        // restarts into inherits.
+        let without_npm = match (self.login(), origin) {
+            (Some(_), Origin::LoginShell) => {
+                "Node.js must be installed on this machine first: npm was not found on the PATH your login shell sets. If it is installed, add it to that PATH in the file a login shell reads (zsh: ~/.zprofile; bash: the first of ~/.bash_profile, ~/.bash_login and ~/.profile that exists): rho does not see what only interactive shells set up, as nvm does in ~/.zshrc or ~/.bashrc"
+            }
+            (Some(_), Origin::Fallback | Origin::Hung) => {
+                "npm was not found, and your login shell did not print its PATH; check that the shell's login files work and that Node.js is installed, then try again"
+            }
+            (None, _) => {
+                "npm was not found on the rho daemon's PATH; install Node.js if it is missing, then run `rho daemon stop` and open rho again from a new terminal or app"
+            }
+        };
+        self.runtime_installs
+            .claude(LoginEnvironment {
+                variables: session_environment(&environment)?,
+                without_npm,
+            })
+            .await?;
+        Ok(RuntimeInstallResponse::default())
     }
 
     /// Answered in `machine_fs/`.
