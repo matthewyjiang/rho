@@ -4,8 +4,9 @@
 //!
 //! Measured with Claude Code 2.1.355: settings in each of
 //! [`ManagedPlaces::of_this_system`], but for WSL's folder, which is from its
-//! documentation, won over the check's own and undid its blocked network. With a locked Keychain macOS asked for its password
-//! and the check then said signed out, whatever was stored.
+//! documentation, won over the check's own and undid its blocked network. With
+//! a locked Keychain macOS asked for its password, and the check then said
+//! signed out, whatever was stored.
 
 use std::{
     io::ErrorKind,
