@@ -1,8 +1,9 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs::OpenOptions,
-    io::{BufRead as _, BufReader},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use pretty_assertions::assert_eq;
@@ -280,6 +281,86 @@ async fn hung_calls_are_killed_and_end_the_read() {
     // Killed already; the kernel may take a moment to say so.
     while pids.iter().any(|pid| process_is_running(*pid)) {
         tokio::task::yield_now().await;
+    }
+}
+
+// Covers: once every running call has failed slowly, as one does whose
+// adapter gives up on a forge that is down, the rest of the read fails
+// without a call. One answer among them, or failures that come quickly, stop
+// nothing.
+// Owner: forge adapters
+#[tokio::test]
+async fn slow_failures_end_the_read_only_when_no_call_beside_them_answers() {
+    let slow = Duration::from_secs(30);
+    // How long the first calls take, whether pull request 1 answers, and how
+    // many of the 10 then answer, fail, and are never asked for.
+    let cases = [
+        (slow, false, (0, 8, 2)),
+        (slow, true, (3, 7, 0)),
+        (Duration::ZERO, false, (2, 8, 0)),
+    ];
+    for (takes, first_answers, expected) in cases {
+        // The first 8 say they started, then wait to be let go.
+        let fake = Fake::new(
+            "",
+            &format!(
+                r#"case "$request" in
+*'"number":9}}') echo '{nine}'; exit ;;
+*'"number":10}}') echo '{ten}'; exit ;;
+esac
+echo > "$dir/started"
+read -r go < "$dir/go"
+case "{first_answers} $request" in
+true*'"number":1}}') echo '{one}' ;;
+*) echo '{{"error":{{"kind":"failed","message":"No answer."}}}}'; exit 1 ;;
+esac"#,
+                one = answer(1, json!({})),
+                nine = answer(9, json!({})),
+                ten = answer(10, json!({})),
+            ),
+        );
+        let pipe = |name: &str| {
+            let path = fake.dir.path().join(name);
+            let made = std::process::Command::new("mkfifo").arg(&path).status();
+            assert!(made.unwrap().success());
+            // Open to write too, so it never reads as ended between two writers.
+            let mut both = OpenOptions::new();
+            both.read(true).write(true).open(path).unwrap()
+        };
+        let (mut started, mut go) = (pipe("started"), pipe("go"));
+        let forge = fake.forge();
+        let plan = FetchPlan {
+            links: (1..=10).map(pr).collect(),
+            ..FetchPlan::default()
+        };
+
+        let all_started = tokio::task::spawn_blocking(move || {
+            started.read_exact(&mut [0; external::CALLS_AT_ONCE])
+        });
+        let let_go = async {
+            all_started.await.unwrap().unwrap();
+            tokio::time::pause();
+            tokio::time::advance(takes).await;
+            tokio::time::resume();
+            go.write_all(&[b'\n'; external::CALLS_AT_ONCE]).unwrap();
+        };
+        let (batch, ()) = tokio::join!(forge.read(HOST, &plan), let_go);
+
+        let batch = batch.unwrap();
+        let failed_as = |kind| {
+            let failed = batch.failed_prs.iter();
+            failed
+                .filter(
+                    |(_, error)| matches!(error, ReadError::Adapter(failed) if failed.kind == kind),
+                )
+                .count()
+        };
+        let ended = (
+            batch.links.len(),
+            failed_as(FailedAs::Failed),
+            failed_as(FailedAs::TimedOut),
+        );
+        assert_eq!(ended, expected, "{takes:?}, {first_answers}");
     }
 }
 

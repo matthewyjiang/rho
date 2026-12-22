@@ -4,14 +4,11 @@ use std::{
     future::Future,
     path::PathBuf,
     pin::Pin,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, PoisonError,
-    },
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
-use futures_util::{stream, StreamExt as _};
+use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
         read_acted, read_branch, read_description, read_detail, read_status, read_summary,
@@ -20,6 +17,7 @@ use rho_protocol::{
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
+use tokio::time::Instant;
 
 use super::{
     answer::{self, About, Offers},
@@ -45,6 +43,16 @@ use crate::{
 /// at 16, where the slowest call went from 0.4 s to 1.0 s; 25 details took
 /// 4.1 s, 1.1 s, 1.0 s and 1.1 s.
 pub(super) const CALLS_AT_ONCE: usize = 8;
+
+/// A call that failed after at least this long may have waited for a forge
+/// that is out of reach. One that failed sooner costs a read little: at this
+/// long each, a read of [`super::super::gh_query::SUMMARIES_PER_QUERY`] pull
+/// requests ends in 13 rounds, 65 s, about one call's deadline.
+///
+/// Receipt (2026-12-22): on a Gitea on this machine the slowest of
+/// [`CALLS_AT_ONCE`] calls took 0.4 s. The documented adapter gives an
+/// unreachable forge 30 s.
+const SLOW_FAILURE: Duration = Duration::from_secs(5);
 
 /// How long rho believes what an adapter's `describe` said. Listing the
 /// forges asks it anew, and so does any edit of `[forges]`.
@@ -295,33 +303,35 @@ impl ExternalForge {
     }
 
     /// Asks everything in `plan`, [`CALLS_AT_ONCE`] at a time. Each failure
-    /// is its own branch's or pull request's. While the last call to end is
-    /// one that hung, the forge is taken to be down, and the rest fail
-    /// without a call: they would hold up the host's reads for a minute per
-    /// [`CALLS_AT_ONCE`] of them.
+    /// is its own branch's or pull request's. After one that may be the
+    /// forge's (see [`Answered::may_be_out_of_reach`]) no call starts until
+    /// one that is running says otherwise. When none does, the forge is out
+    /// of reach, and the rest fail without a call: they would hold up the
+    /// host's reads for up to a minute per [`CALLS_AT_ONCE`] of them.
     async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, AdapterFailed> {
         let ready = &self.adapter.ready().await?;
         let offers = &*self.offers(ready).await?;
-        let down = &AtomicBool::new(false);
         let branches = plan.branches.iter().map(Ask::Branch);
         let links = plan.links.iter().map(Ask::Summary);
         let details = plan.details.iter().map(Ask::Detail);
-        let calls: Vec<_> = branches
-            .chain(links)
-            .chain(details)
-            .map(|ask| async move {
-                if down.load(Ordering::Relaxed) {
-                    return ask.given_up();
-                }
-                let answered = self.answer(ready, offers, ask).await;
-                down.store(answered.timed_out(), Ordering::Relaxed);
-                answered
-            })
-            .collect();
+        let mut asks = branches.chain(links).chain(details);
+        let call = |ask| async move {
+            let started = Instant::now();
+            let answered = self.answer(ready, offers, ask).await;
+            (answered, started.elapsed())
+        };
         let mut batch = Batch::default();
-        let mut answers = stream::iter(calls).buffer_unordered(CALLS_AT_ONCE);
-        while let Some(answered) = answers.next().await {
+        let mut running = FuturesUnordered::new();
+        running.extend(asks.by_ref().take(CALLS_AT_ONCE).map(call));
+        while let Some((answered, took)) = running.next().await {
+            if !answered.may_be_out_of_reach(took) {
+                let free = CALLS_AT_ONCE - running.len();
+                running.extend(asks.by_ref().take(free).map(call));
+            }
             answered.keep(&mut batch);
+        }
+        for ask in asks {
+            ask.given_up().keep(&mut batch);
         }
         Ok(batch)
     }
@@ -352,8 +362,7 @@ fn repo(repo: &RepoId) -> Repo {
 impl Ask<'_> {
     fn given_up(self) -> Answered {
         let failed = || {
-            let why =
-                "The adapter didn't answer rho's last call in time, so rho didn't make this one.";
+            let why = "The adapter's last calls all failed slowly, so rho didn't make this one.";
             AdapterFailed::new(FailedAs::TimedOut, why)
         };
         match self {
@@ -365,13 +374,27 @@ impl Ask<'_> {
 }
 
 impl Answered {
-    fn timed_out(&self) -> bool {
+    /// Whether a call that `took` this long may have failed because the forge
+    /// is out of reach, and not for its own branch or pull request alone.
+    fn may_be_out_of_reach(&self, took: Duration) -> bool {
         let failed = match self {
             Self::Branch(_, found) => found.as_ref().err(),
             Self::Summary(_, summary) => summary.as_ref().err(),
             Self::Detail(_, detail) => detail.as_ref().err(),
         };
-        failed.is_some_and(|failed| failed.kind == FailedAs::TimedOut)
+        match failed.map(|failed| failed.kind) {
+            Some(FailedAs::TimedOut | FailedAs::Failed) => took >= SLOW_FAILURE,
+            // The forge answered, or the program never ran.
+            None
+            | Some(
+                FailedAs::NoProgram
+                | FailedAs::NoVariable
+                | FailedAs::NotStarted
+                | FailedAs::BadAnswer
+                | FailedAs::NotFound
+                | FailedAs::SignedOut,
+            ) => false,
+        }
     }
 
     fn keep(self, batch: &mut Batch) {
