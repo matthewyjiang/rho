@@ -181,6 +181,11 @@ mod login;
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;
 
+// Linux: other systems' trust stores do not read `SSL_CERT_FILE`.
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_no_certificates.rs"]
+mod no_certificates;
+
 #[path = "support/daemon_headless.rs"]
 mod headless;
 

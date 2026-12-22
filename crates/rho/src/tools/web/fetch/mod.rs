@@ -14,6 +14,8 @@ use rho_tools::{
     tool::ToolError,
 };
 
+use crate::error_causes::with_causes;
+
 use super::util::{extract_title, html_to_text, is_video_extension};
 
 const MAX_FETCH_BYTES: usize = 2 * 1024 * 1024;
@@ -104,7 +106,7 @@ pub(super) async fn fetch_url_bytes(
         .header("User-Agent", "rho-coding-agent")
         .send()
         .await
-        .map_err(|err| ToolError::Message(format!("request failed: {err}")))?;
+        .map_err(|err| ToolError::Message(format!("request failed: {}", with_causes(&err))))?;
     if response.status().is_redirection() {
         return Err(ToolError::Message(format!(
             "refusing to follow redirect from {url}"
@@ -112,7 +114,7 @@ pub(super) async fn fetch_url_bytes(
     }
     let response = response
         .error_for_status()
-        .map_err(|err| ToolError::Message(format!("request failed: {err}")))?;
+        .map_err(|err| ToolError::Message(format!("request failed: {}", with_causes(&err))))?;
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -130,7 +132,8 @@ pub(super) async fn fetch_url_bytes(
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|err| ToolError::Message(format!("request failed: {err}")))?;
+        let chunk = chunk
+            .map_err(|err| ToolError::Message(format!("request failed: {}", with_causes(&err))))?;
         if pdf_detection == PdfDetection::NotDetected
             && bytes.len() < b"%PDF-".len()
             && bytes

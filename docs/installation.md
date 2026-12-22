@@ -16,6 +16,8 @@ irm https://matthewyjiang.github.io/rho/install.ps1 | iex
 
 The macOS and Linux installer writes to `$HOME/.local/bin` by default. The Windows installer writes to `%LOCALAPPDATA%\Programs\rho\bin` and adds that directory to your user `PATH`.
 
+On Linux, Rho uses the system's CA certificates for HTTPS. A minimal container may have none: sessions still open and a model server on plain HTTP works, but HTTPS requests fail. Install the `ca-certificates` package, or set `SSL_CERT_FILE` to a certificate bundle, then restart Rho.
+
 The credential backend stays unset, and Rho uses the OS store until you choose. The first interactive `/login` asks. Set `RHO_CREDENTIAL_STORE=os|file` during install, or later run `rho credential-store set os` or `rho credential-store set file`, to skip that picker. `file` is a local file protected by filesystem permissions, not encrypted at rest. See [where credentials live](/authentication-and-models#where-credentials-live).
 
 ```bash

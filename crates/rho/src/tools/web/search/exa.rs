@@ -2,6 +2,8 @@ use serde_json::{json, Value};
 
 use rho_tools::tool::ToolError;
 
+use crate::error_causes::with_causes;
+
 use super::{
     normalize_domain_filters, read_bounded_text, recency_label, search_error, SearchBackendConfig,
     SearchItem,
@@ -46,7 +48,12 @@ pub(super) async fn search_api(
         .json(&body)
         .send()
         .await
-        .map_err(|err| search_error(format!("Exa request failed: {err}"), &secrets))?;
+        .map_err(|err| {
+            search_error(
+                format!("Exa request failed: {}", with_causes(&err)),
+                &secrets,
+            )
+        })?;
     let (status, text) = read_bounded_text(response, &secrets).await?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|err| search_error(format!("Exa response was not JSON: {err}"), &secrets))?;
@@ -112,7 +119,9 @@ pub(super) async fn search_mcp(
         }))
         .send()
         .await
-        .map_err(|err| ToolError::Message(format!("Exa MCP request failed: {err}")))?;
+        .map_err(|err| {
+            ToolError::Message(format!("Exa MCP request failed: {}", with_causes(&err)))
+        })?;
     let (status, text) = read_bounded_text(response, &[]).await?;
     if !status.is_success() {
         return Err(ToolError::Message(format!(
