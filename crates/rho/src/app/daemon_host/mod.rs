@@ -37,7 +37,10 @@ use rho_protocol::{
 use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
-    app::{mesh::identity::ThisMachine, pull_requests::unix_ms},
+    app::{
+        mesh::identity::ThisMachine,
+        pull_requests::{unix_ms, ForgeRegistry},
+    },
     daemon::{Ending, Shutdown},
 };
 
@@ -182,8 +185,8 @@ impl DaemonHost {
         store_environment: Option<CredentialStoreBackend>,
         this_machine: ThisMachine,
     ) -> Self {
-        let forge = Arc::new(crate::app::pull_requests::GhCli::for_daemon());
-        let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forge);
+        let forges = ForgeRegistry::for_daemon();
+        let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
         let uploads = sessions::uploads::Service::start(&sessions);
         sessions.resume_after_restart(interrupted_by_restart);
         sessions.note_restart_notices();

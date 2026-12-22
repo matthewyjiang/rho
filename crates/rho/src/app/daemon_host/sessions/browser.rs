@@ -1,13 +1,41 @@
-//! A loaded session's browser, as its clients see it: each change its
-//! browser tools make to the session's [`BrowserView`] becomes a
+//! The browser service the daemon's sessions share ([`service`]), and a
+//! loaded session's browser as its clients see it: each change its browser
+//! tools make to the session's [`BrowserView`] becomes a
 //! [`wire::SessionEvent::Browser`] on the session's feed.
 
-use std::sync::{Arc, Weak};
+use std::{
+    path::Path,
+    sync::{Arc, Weak},
+};
 
 use rho_protocol as wire;
 
-use super::LoadedSession;
-use crate::browser::view::{BrowserState, BrowserView, Driver};
+use super::{ConfigStore, LoadedSession};
+use crate::browser::{
+    view::{BrowserState, BrowserView, Driver},
+    Browsers,
+};
+
+/// The browser service of the daemon of `rho_home`, if this build has one,
+/// which reads `[browser]` from `settings` as they stand when it asks.
+pub(super) fn service(rho_home: &Path, settings: &Arc<ConfigStore>) -> Option<Arc<Browsers>> {
+    let settings = Arc::clone(settings);
+    Browsers::for_daemon(
+        rho_home,
+        Box::new(move || {
+            let settings = Arc::clone(&settings);
+            Box::pin(async move {
+                // A config that never loaded leaves the defaults; one that
+                // stopped loading keeps its last good values.
+                settings
+                    .agent_config()
+                    .await
+                    .map(|config| config.browser.clone())
+                    .unwrap_or_default()
+            })
+        }),
+    )
+}
 
 /// Starts reporting `session`'s browser, if the daemon has one. Call once,
 /// as the session is added.

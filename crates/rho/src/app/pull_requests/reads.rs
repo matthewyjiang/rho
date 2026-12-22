@@ -1,6 +1,6 @@
 //! What reads of the forge learned ([`Reads`]): of each pull request, of
 //! each branch, and of each repository's default branch. [`read_into`]
-//! sends a plan through the poller's [`Reader`] in as many queries as it
+//! sends a plan through the service's [`Reader`] in as many queries as it
 //! takes, and [`keep`] keeps what came back in the service's state.
 
 use std::collections::{HashMap, HashSet};
@@ -9,7 +9,7 @@ use super::{
     gh::ReadError,
     gh_query,
     model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
-    poller::Reader,
+    registry::Reader,
     service::{DefaultBranch, State, Trouble},
 };
 

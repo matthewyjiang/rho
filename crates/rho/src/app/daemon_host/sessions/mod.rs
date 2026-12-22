@@ -61,7 +61,7 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    mesh::addressed::Addressed, pull_requests::Forge, session_events::LiveEvents,
+    mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
     session_runtime::SessionHandle,
 };
 use engine::Engine;
@@ -754,27 +754,17 @@ impl LoadedSession {
 impl Sessions {
     /// No sessions yet; their turns are recorded in `jobs`, they keep
     /// their T3 wake watchers' files under `rho_home`, the daemon's Rho
-    /// home, and their pull requests are read through `forge`.
-    pub(super) fn new(jobs: Arc<JobRegistry>, rho_home: &Path, forge: Arc<dyn Forge>) -> Arc<Self> {
+    /// home, and their pull requests are read through `forges`.
+    pub(super) fn new(
+        jobs: Arc<JobRegistry>,
+        rho_home: &Path,
+        forges: impl Into<ForgeRegistry>,
+    ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
         crate::tools::queue_in_agent_budget();
         let settings = Arc::new(ConfigStore::new(rho_home, subagents.concurrency()));
-        let browsers = crate::browser::Browsers::for_daemon(rho_home, {
-            let settings = Arc::clone(&settings);
-            Box::new(move || {
-                let settings = Arc::clone(&settings);
-                Box::pin(async move {
-                    // A config that never loaded leaves the defaults; one
-                    // that stopped loading keeps its last good values.
-                    settings
-                        .agent_config()
-                        .await
-                        .map(|config| config.browser.clone())
-                        .unwrap_or_default()
-                })
-            })
-        });
+        let browsers = browser::service(rho_home, &settings);
         Arc::new_cyclic(|myself| Self {
             myself: Weak::clone(myself),
             settings,
@@ -794,7 +784,7 @@ impl Sessions {
             restart_resumes: RestartResumes::default(),
             restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
-            pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forge),
+            pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             background_history: background_history::BackgroundHistory::open(
                 &rho_home.join("daemon"),
             ),

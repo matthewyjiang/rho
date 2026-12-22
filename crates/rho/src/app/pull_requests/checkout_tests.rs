@@ -4,7 +4,11 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::{resolve, Checkout, Worktree};
-use crate::app::pull_requests::model::{BranchId, RepoId};
+use crate::app::pull_requests::{
+    model::{BranchId, RepoId},
+    registry::ForgeRegistry,
+    test_forge::ScriptedForge,
+};
 use crate::git::test_git::git;
 
 /// How a test's workspace is made.
@@ -42,10 +46,10 @@ fn make(workspace: &Path, given: &Given) -> Option<String> {
 }
 
 // Covers: a workspace names its checkout: no repository, a branch of a
-// github.com repository, a detached head, and a branch whose origin is
-// missing, on another forge, or on none. A detached head is not "no
-// repository", and a branch is looked up only in the github.com repository
-// its origin names, so `gh` never sends a sign-in to another host.
+// repository on a served host, a detached head, and a branch whose origin
+// is missing, on a host the registry does not serve, or on none. A detached
+// head is not "no repository", and a branch is looked up only on a served
+// host, so no other host is sent a sign-in.
 // Owner: OS/process (git)
 #[tokio::test]
 async fn a_workspace_names_its_checkout() {
@@ -97,6 +101,7 @@ async fn a_workspace_names_its_checkout() {
             Checkout::NoForge { branch: feature() },
         ),
     ];
+    let forges = ForgeRegistry::from(ScriptedForge::new());
     for (name, given, mut expected) in cases {
         let dir = TempDir::new().unwrap();
         let head = make(dir.path(), &given);
@@ -105,7 +110,7 @@ async fn a_workspace_names_its_checkout() {
         }
 
         assert_eq!(
-            resolve(dir.path(), Worktree::Shared).await,
+            resolve(&forges, dir.path(), Worktree::Shared).await,
             expected,
             "{name}"
         );

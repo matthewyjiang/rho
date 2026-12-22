@@ -1,12 +1,12 @@
 //! The daemon's PR service, [`PullRequests`]: every session's record, the
 //! snapshot of each pull request read (shared by all sessions that link
-//! it), what clients look at and the branch lookups that serves, the forge
-//! behind its read lock, and the channel that asks the daemon to wake
+//! it), what clients look at and the branch lookups that serves, the forges
+//! behind their read lock, and the channel that asks the daemon to wake
 //! sessions with news.
 //!
 //! Locks, each taken before the next and never after it:
 //! - `reader`, the async lock every forge read takes (see
-//!   [`super::poller::Reader`]), held until what the read learned is kept
+//!   [`super::registry::Reader`]), held until what the read learned is kept
 //!   in `state`, so a read that started later is never overwritten by an
 //!   older one; a tick tells sessions their news only once it is released;
 //! - a session's feed lock in the daemon, under which its reporter reads
@@ -34,12 +34,13 @@ use tokio::sync::{mpsc, Notify};
 use super::{
     checkout::Checkout,
     due::{self, ShowOf},
-    gh::{Forge, ReadError},
+    gh::ReadError,
     inbox::{PullRequestError, PullRequestInbox},
     interest::{Interest, Lease, Shown},
     model::{BranchId, Found, PrDetail, PrId, PrSummary, RepoId},
-    poller::{Budgets, Reader},
+    poller::Budgets,
     record::SessionRecord,
+    registry::{ForgeRegistry, Reader},
     state::News,
     store::PullRequestStore,
     wire,
@@ -56,6 +57,9 @@ pub(super) struct Shared {
     /// operation fails with that cause.
     store: Result<PullRequestStore, String>,
     state: Mutex<State>,
+    /// Shared with `reader`, which alone can read through them; the rest
+    /// ask which hosts they serve.
+    pub(super) forges: Arc<ForgeRegistry>,
     pub(super) reader: tokio::sync::Mutex<Reader>,
     /// Each host's budget as `reader` last kept it, readable without
     /// waiting on a read in flight. `reader` is its one writer.
@@ -454,9 +458,11 @@ impl Shared {
 
 impl PullRequests {
     /// The service over the records in the daemon's `state_dir`, reading
-    /// through `forge`. A store that cannot open is logged, and yields a
-    /// service whose tool operations fail with that cause.
-    pub(crate) fn open(state_dir: &Path, forge: Arc<dyn Forge>) -> Self {
+    /// through `forges`; tests give one scripted forge, as `gh`. A store
+    /// that cannot open is logged, and yields a service whose tool
+    /// operations fail with that cause.
+    pub(crate) fn open(state_dir: &Path, forges: impl Into<ForgeRegistry>) -> Self {
+        let forges = Arc::new(forges.into());
         let (store, records) = match PullRequestStore::open(state_dir) {
             Ok(store) => {
                 let records = store.load_all();
@@ -482,7 +488,8 @@ impl PullRequests {
                 sessions,
                 ..State::default()
             }),
-            reader: tokio::sync::Mutex::new(Reader::new(forge, Arc::clone(&budgets))),
+            reader: tokio::sync::Mutex::new(Reader::new(Arc::clone(&forges), Arc::clone(&budgets))),
+            forges,
             budgets,
             changed: Arc::new(Notify::new()),
             poke: Notify::new(),
@@ -491,6 +498,11 @@ impl PullRequests {
             merges,
             merge_requests: Mutex::new(Some(merge_requests)),
         }))
+    }
+
+    /// Which forge serves a host.
+    pub(crate) fn forges(&self) -> &ForgeRegistry {
+        &self.0.forges
     }
 
     /// `session`'s handle. `cwd` resolves `#N` against its `origin`. The
@@ -666,7 +678,8 @@ impl PullRequests {
         let of = match (&shown, checkout.branch()) {
             (Shown::Linked(pr), _) => Some(ShowOf::Linked(pr)),
             (Shown::Branch, Some(branch)) => Some(ShowOf::Branch(branch)),
-            // On no branch of a github.com repository: nothing to look up.
+            // On no branch of a repository on a served host: nothing to
+            // look up.
             (Shown::Branch, None) => None,
         };
         let reads = of.is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
