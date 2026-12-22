@@ -5,7 +5,10 @@
 //! One lock covers the folder, since a write also depends on which models
 //! the other files name: the one `rho model-prompt edit` takes.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rho_protocol::{
     ErrorCode, ModelPrompt, ModelPromptMode as WireMode, ModelPromptStatus,
@@ -16,7 +19,7 @@ use serde::Deserialize;
 
 use super::super::text_file;
 use crate::{
-    config_writer::{edit_lock::EditFileLock, link_destination},
+    config_writer::edit_lock::EditFileLock,
     frontmatter,
     prompt::{
         model_prompt_edit::{available_path, compose, lock_catalog},
@@ -118,52 +121,39 @@ pub(super) fn set(
             .map_err(|error| invalid(format!("{error:#}")))
     };
     let folder = directory(home);
-    let (path, contents) = match params.replaces {
+    let replaces = match params.replaces {
+        Some(replaces) => Some((path_of(&folder, &replaces.file)?, replaces.revision)),
         None => {
             // Before the lock, which creates the folder.
-            let contents = compose(None)?;
-            let _locked = lock(&folder)?;
-            refuse_taken(&read(home)?, &target, None)?;
-            let path = available_path(&folder, &target).map_err(internal)?;
-            text_file::create(&path, contents.as_bytes())
-                .map_err(|error| text_file::not_written(&path, &error))?;
-            (path, contents)
+            compose(None)?;
+            None
         }
-        Some(replaces) => {
-            let path = path_of(&folder, &replaces.file)?;
-            let _locked = lock(&folder)?;
-            let current = text_file::current(&path, &replaces.revision)?;
-            let catalog = read(home)?;
+    };
+    let _locked = lock(&folder)?;
+    let catalog = read(home)?;
+    let (path, current) = match replaces {
+        None => (available_path(&folder, &target).map_err(internal)?, None),
+        Some((path, revision)) => {
+            let current = text_file::current(&path, &revision)?;
             let edited = catalog
                 .files
                 .iter()
                 .find(|file| file.path == path && file.bytes == current)
                 .ok_or_else(|| text_file::changed(&path))?;
-            if let (None, Some(names)) = (catalog.problem_with(edited), &edited.names) {
-                if *names != target {
-                    return Err(invalid(format!(
-                        "{} is the prompt of {}/{}; add another file for {}/{}",
-                        path.display(),
-                        names.provider,
-                        names.model,
-                        target.provider,
-                        target.model
-                    )));
-                }
-            }
-            refuse_taken(&catalog, &target, Some(&path))?;
-            refuse_shared(&catalog, &folder, &path)?;
-            let contents = compose(source(current.as_deref()))?;
-            let written = match &current {
-                Some(current) if current == contents.as_bytes() => Ok(()),
-                Some(_) => text_file::replace(&path, contents.as_bytes()),
-                // A link whose target is missing, which this creates.
-                None => text_file::create(&path, contents.as_bytes()),
-            };
-            written.map_err(|error| text_file::not_written(&path, &error))?;
-            (path, contents)
+            refuse_renaming(&catalog, edited, &target)?;
+            (path, current)
         }
     };
+    refuse_taken(&catalog, &target, &path)?;
+    refuse_shared(&catalog, &folder, &path)?;
+    let contents = compose(source(current.as_deref()))?;
+    let written = match &current {
+        Some(current) if current == contents.as_bytes() => Ok(()),
+        Some(_) => text_file::replace(&path, contents.as_bytes()),
+        // A new file, or a link whose target is missing, which this creates.
+        None => text_file::create(&path, contents.as_bytes()),
+    };
+    written.map_err(|error| text_file::not_written(&path, &error))?;
     Ok(ModelPromptsFileSetResponse::new(
         text_file::name(&path),
         text_file::revision(Some(contents.as_bytes())),
@@ -183,17 +173,37 @@ pub(super) fn delete(
     Ok(ModelPromptsFileDeleteResponse::new())
 }
 
-/// Refuses `target` when a file other than `except` names it, valid or not:
-/// with two, none of its sessions would start.
+/// Refuses to give `edited` to another model than `target` while its own
+/// model's sessions use it.
+fn refuse_renaming(
+    catalog: &ModelPromptCatalog,
+    edited: &ModelPromptFile,
+    target: &NamedModel,
+) -> Result<(), RpcError> {
+    match (catalog.problem_with(edited), &edited.names) {
+        (None, Some(names)) if names != target => Err(invalid(format!(
+            "{} is the prompt of {}/{}; add another file for {}/{}",
+            edited.path.display(),
+            names.provider,
+            names.model,
+            target.provider,
+            target.model
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses `target` when a file other than the one at `path` names it, valid
+/// or not: with two, none of its sessions would start.
 fn refuse_taken(
     catalog: &ModelPromptCatalog,
     target: &NamedModel,
-    except: Option<&Path>,
+    path: &Path,
 ) -> Result<(), RpcError> {
     let taken = catalog
         .files
         .iter()
-        .find(|file| file.names.as_ref() == Some(target) && Some(file.path.as_path()) != except);
+        .find(|file| file.names.as_ref() == Some(target) && file.path != path);
     match taken {
         Some(file) => Err(invalid(format!(
             "{}/{} already has a prompt, in {}",
@@ -233,9 +243,21 @@ fn refuse_shared(catalog: &ModelPromptCatalog, folder: &Path, path: &Path) -> Re
     )))
 }
 
-/// The file a write to `path` reaches, spelled one way for every link to it.
+/// The file `path` leads to, there or missing, spelled one way for every
+/// link to it.
 fn destination(path: &Path) -> PathBuf {
-    let reached = link_destination(path);
+    /// As many links as Linux follows; a longer chain leads nowhere.
+    const MAX_LINKS: usize = 40;
+    if let Ok(reached) = path.canonicalize() {
+        return reached;
+    }
+    let mut reached = path.to_owned();
+    for _ in 0..MAX_LINKS {
+        let Ok(next) = fs::read_link(&reached) else {
+            break;
+        };
+        reached = reached.with_file_name("").join(next);
+    }
     let folder = reached
         .parent()
         .and_then(|parent| parent.canonicalize().ok());

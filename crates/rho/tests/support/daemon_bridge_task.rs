@@ -37,7 +37,7 @@ use windows_sys::Win32::{
 };
 
 use super::{
-    serve_http::{free_port, swap_running_rho, took_over, write_newer_rho},
+    serve_http::{free_port, swap_running_rho, write_newer_rho},
     sessions::{Sandbox, DEADLINE},
 };
 

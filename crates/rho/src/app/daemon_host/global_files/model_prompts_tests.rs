@@ -1,5 +1,3 @@
-use std::fs;
-
 use pretty_assertions::assert_eq;
 use rho_protocol::ModelPromptFile as Replaces;
 use tempfile::TempDir;
@@ -426,6 +424,9 @@ fn a_write_through_a_link_never_leaves_two_files_for_a_model() {
         ("two.md", "../../elsewhere/../elsewhere/kept"),
         ("gone-1.md", "../../elsewhere/gone"),
         ("gone-2.md", "../../elsewhere/../elsewhere/gone"),
+        ("chain.md", "end.md"),
+        ("end.md", "../../elsewhere/missing"),
+        ("holds-the-name.md", "p_free.md"),
     ] {
         symlink(target, home.folder.join(link)).unwrap();
         assert!(home.folder.join(link).is_symlink());
@@ -438,6 +439,8 @@ fn a_write_through_a_link_never_leaves_two_files_for_a_model() {
         "two.md",
         "gone-1.md",
         "gone-2.md",
+        "chain.md",
+        "end.md",
     ] {
         assert_eq!(
             home.edit(file, ("p", "free", APPEND, "new")),
@@ -445,8 +448,16 @@ fn a_write_through_a_link_never_leaves_two_files_for_a_model() {
             "{file}"
         );
     }
-    assert!(!home.folder.join("new.md").exists());
-    assert!(!elsewhere.join("gone").exists());
+    // An added file would be the missing target of a link.
+    assert_eq!(home.add(("p", "free", APPEND, "new")), INVALID);
+    for missing in [
+        home.folder.join("new.md"),
+        home.folder.join("p_free.md"),
+        elsewhere.join("gone"),
+        elsewhere.join("missing"),
+    ] {
+        assert!(!missing.exists(), "{}", missing.display());
+    }
 
     home.delete("inside.md", Some(text.as_bytes())).unwrap();
     assert_eq!(
