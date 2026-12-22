@@ -76,7 +76,7 @@ use crate::{
         Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
     session_environment::Ambient,
-    subagent::{self, RunFailure, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
+    subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
 mod attendance;
