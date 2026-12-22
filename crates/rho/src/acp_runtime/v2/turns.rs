@@ -328,9 +328,14 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     v2::SessionUpdate::ToolCallUpdate(call) => {
                         background.tool_call(call);
                         compactions.tool_call(call);
+                        compactions.went_on(inbox.as_mut());
                     }
-                    v2::SessionUpdate::AgentMessageChunk(chunk) if working && chunk.meta.as_ref().is_some_and(|meta| policy.lock().expect("ACP policy").asks_after_turn(meta)) => {
-                        question.asked();
+                    v2::SessionUpdate::AgentThoughtChunk(_) => compactions.went_on(inbox.as_mut()),
+                    v2::SessionUpdate::AgentMessageChunk(chunk) => {
+                        compactions.went_on(inbox.as_mut());
+                        if working && chunk.meta.as_ref().is_some_and(|meta| policy.lock().expect("ACP policy").asks_after_turn(meta)) {
+                            question.asked();
+                        }
                     }
                     _ => {}
                 }

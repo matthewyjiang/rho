@@ -20,6 +20,8 @@ use crate::{
 
 /// What the run's host has the agent told.
 const REMINDER: &str = "read your brief again";
+/// What it has the agent told with a run's first prompt.
+const OPENING: &str = "read it before you start";
 
 fn step(value: Value) -> V2Step {
     serde_json::from_value(value).unwrap()
@@ -28,6 +30,19 @@ fn step(value: Value) -> V2Step {
 fn compaction(id: &str, status: &str) -> V2Step {
     step(json!({"step": "update", "update": {
         "sessionUpdate": "compaction_update", "compactionId": id, "status": status,
+    }}))
+}
+
+/// The agent says that compaction `id` completed.
+fn done(id: &str) -> V2Step {
+    compaction(id, "completed")
+}
+
+/// The agent's text or thought, as `update` says.
+fn says(update: &str) -> V2Step {
+    step(json!({"step": "update", "update": {
+        "sessionUpdate": update, "messageId": "message",
+        "content": {"type": "text", "text": "on it"},
     }}))
 }
 
@@ -73,7 +88,11 @@ async fn run(session: &Path, script: V2Script, act: Option<(usize, Act)>) -> Ran
     let dir = folder.path();
     let (messages, inbox) = message_channel();
     let mut request = request(dir, Some(inbox));
-    request.overrides.after_compaction = Some(AfterCompaction::new(REMINDER.into(), owed.clone()));
+    request.overrides.after_compaction = Some(AfterCompaction::new(
+        REMINDER.into(),
+        OPENING.into(),
+        owed.clone(),
+    ));
     let cancellation = request.cancellation.clone();
     let mut policy = TestPolicy::new(dir);
     policy.protocol = AcpProtocol::V2;
@@ -142,15 +161,16 @@ fn prompts(texts: &[&str]) -> Vec<Vec<String>> {
     texts.iter().map(|text| vec![(*text).to_owned()]).collect()
 }
 
-// Covers: a compaction sends the agent its host's message once, when it
-// completed, into the turn or as the next one; a compaction the agent runs
+// Covers: a compaction sends the agent its host's message once, when it is
+// in place (the agent says so again, or goes on with its turn), into the
+// turn or as the next one, and leaves it to the session's next run if the
+// turn ends before that; a compaction the agent runs
 // into while it acts on that message sends no other, leaving it to the
 // session's next run, until the agent changed a file or took
 // another message.
 // Owner: ACP v2 run boundary (compactions).
 #[tokio::test]
 async fn a_completed_compaction_reminds_the_agent_once() {
-    let done = |id| compaction(id, "completed");
     // (case, turns, whether the agent refuses steers, prompts, shown, owed)
     let cases = [
         (
@@ -183,12 +203,64 @@ async fn a_completed_compaction_reminds_the_agent_once() {
             false,
         ),
         (
+            "completed once, then text",
+            vec![vec![
+                V2Step::Running,
+                done("a"),
+                says("agent_message_chunk"),
+                V2Step::AwaitSteer,
+                idle(),
+            ]],
+            false,
+            prompts(&["task", REMINDER]),
+            (1, 1),
+            false,
+        ),
+        (
+            "completed once, then a thought",
+            vec![vec![
+                V2Step::Running,
+                done("a"),
+                says("agent_thought_chunk"),
+                V2Step::AwaitSteer,
+                idle(),
+            ]],
+            false,
+            prompts(&["task", REMINDER]),
+            (1, 1),
+            false,
+        ),
+        (
+            "completed once, then a tool call",
+            vec![vec![
+                V2Step::Running,
+                done("a"),
+                calls("read"),
+                V2Step::AwaitSteer,
+                idle(),
+            ]],
+            false,
+            prompts(&["task", REMINDER]),
+            (1, 1),
+            false,
+        ),
+        (
+            "the turn ends before it is in place",
+            vec![vec![V2Step::Running, done("a"), idle()]],
+            false,
+            prompts(&["task"]),
+            (1, 0),
+            true,
+        ),
+        (
             "again while it may be reading",
             vec![vec![
                 V2Step::Running,
                 done("a"),
+                done("a"),
                 V2Step::AwaitSteer,
                 calls("other"),
+                done("b"),
                 done("b"),
                 idle(),
             ]],
@@ -202,8 +274,10 @@ async fn a_completed_compaction_reminds_the_agent_once() {
             vec![vec![
                 V2Step::Running,
                 done("a"),
+                done("a"),
                 V2Step::AwaitSteer,
                 calls("edit"),
+                done("b"),
                 done("b"),
                 V2Step::AwaitSteer,
                 idle(),
@@ -216,8 +290,14 @@ async fn a_completed_compaction_reminds_the_agent_once() {
         (
             "again in the next turn it started",
             vec![
-                vec![V2Step::Running, done("a"), V2Step::AwaitSteer, idle()],
-                vec![V2Step::Running, done("b"), idle()],
+                vec![
+                    V2Step::Running,
+                    done("a"),
+                    done("a"),
+                    V2Step::AwaitSteer,
+                    idle(),
+                ],
+                vec![V2Step::Running, done("b"), done("b"), idle()],
             ],
             true,
             // Refused as a steer, then sent as a turn.
@@ -255,10 +335,12 @@ async fn another_message_lets_a_compaction_remind_again() {
     let script = V2Script {
         turns: vec![vec![
             V2Step::Running,
-            compaction("a", "completed"),
+            done("a"),
+            done("a"),
             V2Step::AwaitSteer,
             V2Step::AwaitSteer,
-            compaction("b", "completed"),
+            done("b"),
+            done("b"),
             V2Step::AwaitSteer,
             idle(),
         ]],
@@ -276,8 +358,9 @@ async fn another_message_lets_a_compaction_remind_again() {
 }
 
 // Covers: a message the agent did not take, since its turn was cancelled or
-// it refused the prompt that carried it, stays owed on disk, so the session's next run, in this daemon or the
-// next, carries it with its prompt, once, and shows it.
+// it refused the prompt that carried it, stays owed on disk, so the
+// session's next run, in this daemon or the next, carries it with its
+// prompt, in the words for one, once, and shows it.
 // Owner: ACP v2 run boundary (compactions).
 #[tokio::test]
 async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
@@ -285,7 +368,8 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
     let cut_short = V2Script {
         turns: vec![vec![
             V2Step::Running,
-            compaction("a", "completed"),
+            done("a"),
+            done("a"),
             V2Step::AwaitSteer,
             V2Step::Hang,
         ]],
@@ -314,13 +398,13 @@ async fn an_undelivered_reminder_goes_with_the_next_runs_prompt() {
             },
             Ran {
                 state: RunState::Error,
-                prompts: vec![vec![REMINDER.to_owned(), "task".to_owned()]],
+                prompts: vec![vec![OPENING.to_owned(), "task".to_owned()]],
                 shown: (0, 1),
                 owed: true,
             },
             Ran {
                 state: RunState::Ok,
-                prompts: vec![vec![REMINDER.to_owned(), "task".to_owned()]],
+                prompts: vec![vec![OPENING.to_owned(), "task".to_owned()]],
                 shown: (0, 1),
                 owed: false,
             },

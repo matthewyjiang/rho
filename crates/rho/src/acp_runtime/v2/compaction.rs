@@ -2,6 +2,12 @@
 //! (`compaction_update`), and the message the run's host wants sent after
 //! one ([`AfterCompaction`]).
 //!
+//! Claude Code says twice that a compaction completed: as its summary is
+//! written, and once the compacted conversation is in place. A steer
+//! between the two could interrupt it, so the message is owed from the
+//! first and sent on the second, or, from an agent that says it once, as
+//! the agent goes on: its next text, thought or tool call.
+//!
 //! The message goes through the run's inbox, ahead of what others queued,
 //! so it reaches the agent as any message sent into its turn does. If the
 //! turn ends before it is sent, it stays owed to the session's next run;
@@ -26,8 +32,10 @@ const COMPACTED: &str = "the agent compacted its conversation";
 
 pub(super) struct Compactions<'a> {
     after: Option<&'a mut AfterCompaction>,
-    /// The compactions that completed: an agent may say so twice.
+    /// The compactions that completed.
     completed: HashSet<v2::CompactionId>,
+    /// The message is to be sent once the agent goes on from a compaction.
+    due: bool,
     /// The agent was sent the message, and may only have acted on it since.
     rereading: bool,
 }
@@ -40,6 +48,17 @@ impl<'a> Compactions<'a> {
             rereading: after.as_ref().is_some_and(|after| after.is_owed()),
             after,
             completed: HashSet::new(),
+            due: false,
+        }
+    }
+
+    /// The agent went on with its turn, so a compaction before it is in
+    /// place: puts a message that is due into `inbox`.
+    pub(super) fn went_on(&mut self, inbox: Option<&mut ParentMessageInbox>) {
+        if let (true, Some(after), Some(inbox)) = (self.due, &mut self.after, inbox) {
+            inbox.put_first(after.message());
+            self.due = false;
+            self.rereading = true;
         }
     }
 
@@ -62,8 +81,8 @@ impl<'a> Compactions<'a> {
         }
     }
 
-    /// Takes `update`: a compaction that just completed puts the message
-    /// into `inbox`, and is news to record.
+    /// Takes `update`: a compaction that completed is news to record the
+    /// first time the agent says so, and in place the second.
     pub(super) fn updated(
         &mut self,
         update: v2::CompactionUpdate,
@@ -73,15 +92,16 @@ impl<'a> Compactions<'a> {
             update.status,
             MaybeUndefined::Value(v2::CompactionStatus::Completed)
         );
-        if !completed || !self.completed.insert(update.compaction_id) {
+        if !completed {
             return None;
         }
-        if let Some(after) = &mut self.after {
+        if !self.completed.insert(update.compaction_id) {
+            self.went_on(inbox);
+            return None;
+        }
+        if let Some(after) = &self.after {
             after.owe();
-            if let (false, Some(inbox)) = (self.rereading, inbox) {
-                inbox.put_first(after.message());
-                self.rereading = true;
-            }
+            self.due = !self.rereading;
         }
         Some(AgentEvent::Notice(COMPACTED.into()))
     }

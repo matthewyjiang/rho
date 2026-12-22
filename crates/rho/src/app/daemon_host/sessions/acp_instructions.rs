@@ -74,11 +74,13 @@ pub(super) fn instruct(
         }
     };
     let overrides = launch.overrides_mut();
-    overrides.after_compaction = after_compaction(
-        again.then(|| updated(&instructions)),
-        overrides.reread_after_compaction,
-    )
-    .map(|text| AfterCompaction::new(text, artifacts.join(COMPACTED_FILE)));
+    let rereads = overrides.reread_after_compaction;
+    overrides.after_compaction = (again || rereads).then(|| {
+        let told = |again: bool| after_compaction(again.then(|| updated(&instructions)), rereads);
+        // The first prompt of a turn that sends them has them already.
+        let opening = told(again && !sends);
+        AfterCompaction::new(told(again), opening, artifacts.join(COMPACTED_FILE))
+    });
     sends.then_some(Unkept { path, instructions })
 }
 
@@ -110,17 +112,14 @@ impl Unkept {
 
 /// What the agent reads after it compacted its conversation: its
 /// instructions `again`, if it may have lost them, and, if it `rereads`,
-/// that it read the files they name again. `None` when it needs neither.
-fn after_compaction(again: Option<String>, rereads: bool) -> Option<String> {
-    if again.is_none() && !rereads {
-        return None;
-    }
+/// that it read the files they name again.
+fn after_compaction(again: Option<String>, rereads: bool) -> String {
     let told = [
         Some("This is from rho, not a new task: this conversation was compacted, so earlier messages are now a summary.".to_owned()),
         again,
         rereads.then(|| "If your instructions name files to keep and reread, such as a brief, read them again in full now, before going on.".to_owned()),
     ];
-    Some(told.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+    told.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// Tells the agent `instructions` replace the ones its session started
