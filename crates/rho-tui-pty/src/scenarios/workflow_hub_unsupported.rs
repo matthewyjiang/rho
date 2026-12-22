@@ -1,6 +1,7 @@
 //! Plans and runs saved before Rho 2.15 (version 1 manifests) stay listed in
 //! the workflows hub, but this release cannot open them. Enter explains that
-//! in the transcript and the TUI keeps running.
+//! in the transcript and the TUI keeps running. Delete removes them, also
+//! while a filter is typed.
 
 use std::{fs, path::Path};
 
@@ -131,6 +132,46 @@ pub(super) const WORKFLOW_HUB_UNSUPPORTED_STEPS: &[Step] = &[
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "could not open workflow plan 1e9ac700",
+        timeout: SETTLE,
+    },
+    Step::Phase("delete_filtered_run"),
+    Step::SubmitText("/workflow"),
+    Step::WaitText {
+        text: "WORKFLOWS",
+        timeout: SETTLE,
+    },
+    Step::TypeIntoField("old run"),
+    Step::Key(Key::Delete),
+    Step::WaitText {
+        text: "Delete run 1e9ac700?",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "deleted run 1e9ac700",
+        timeout: SETTLE,
+    },
+    Step::Phase("delete_filtered_plan"),
+    Step::TypeIntoField("Saved plans"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Back to workflows",
+        timeout: SETTLE,
+    },
+    Step::TypeIntoField("old plan"),
+    Step::Key(Key::Delete),
+    Step::WaitText {
+        text: "Delete plan 1e9ac700?",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "deleted plan 1e9ac700",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Back to workflows",
         timeout: SETTLE,
     },
     Step::Phase("tui_still_running"),

@@ -663,7 +663,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ),
     Scenario::new(
         WORKFLOW_HUB_UNSUPPORTED_ID,
-        "List records saved before Rho 2.15 in the workflows hub and explain them without exiting",
+        "List records saved before Rho 2.15 in the workflows hub and explain and delete them without exiting",
         DEFAULT_SIZE,
         WORKFLOW_HUB_UNSUPPORTED_STEPS,
         false,

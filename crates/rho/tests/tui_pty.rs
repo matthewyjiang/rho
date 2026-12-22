@@ -602,6 +602,14 @@ fn workflow_hub_retries_planned_run() {
     assert_pass("workflow_hub_planned_retry");
 }
 
+// Covers: runs and plans saved before Rho 2.15 are listed but not opened, and
+// Delete, then Enter, removes each from its filtered workflow list.
+// Owner: workflow hub UX.
+#[test]
+fn workflow_hub_explains_and_deletes_unsupported_records() {
+    assert_pass("workflow_hub_unsupported_records");
+}
+
 // Covers: pasting an absolute document path must attach extracted text instead of parsing it as a
 // slash command.
 // Owner: interactive TUI
@@ -1545,8 +1553,9 @@ fn daemon_resume_shows_the_saved_conversation() {
     assert_pass("daemon_resume");
 }
 
-// Covers: `/resume` lists a session by its Markdown prompt as plain text,
-// and deletes it after a cancelled confirm.
+// Covers: `/resume` lists a session by its Markdown prompt as plain text;
+// typing `d` and a space into its filter deletes nothing; and Delete removes
+// the filtered session after a cancelled confirm.
 // Owner: interactive TUI resume picker
 #[test]
 fn resume_picker_shows_plain_prompts_and_deletes() {
