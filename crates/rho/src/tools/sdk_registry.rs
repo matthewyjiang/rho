@@ -121,6 +121,7 @@ pub struct ToolSetOptions {
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     browser: Option<crate::browser::SessionBrowser>,
     caller: ToolCaller,
+    result_limit: Option<usize>,
 }
 
 impl Default for ToolSetOptions {
@@ -143,6 +144,7 @@ impl ToolSetOptions {
             pull_requests: None,
             browser: None,
             caller: ToolCaller::RhoLoop,
+            result_limit: None,
         }
     }
 
@@ -150,6 +152,13 @@ impl ToolSetOptions {
     /// ([`ToolCaller::RhoLoop`]).
     pub(crate) fn caller(mut self, caller: ToolCaller) -> Self {
         self.caller = caller;
+        self
+    }
+
+    /// The longest tool result, in bytes, the caller's runtime keeps whole:
+    /// `ui` returns its notation in parts that fit. No limit unless set.
+    pub(crate) fn result_limit(mut self, bytes: usize) -> Self {
+        self.result_limit = Some(bytes);
         self
     }
 
@@ -374,6 +383,7 @@ impl AppToolSet {
             pull_requests,
             browser,
             caller,
+            result_limit,
         } = options;
         let mut tool_set = Self::disabled_for(environment.credentials());
         tool_set.secrets = environment.secrets_view();
@@ -448,7 +458,11 @@ impl AppToolSet {
             ));
         }
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
-            tool_set.add_bundle(super::ui::UiBundle::new(surfaces.clone(), caller));
+            tool_set.add_bundle(super::ui::UiBundle::new(
+                surfaces.clone(),
+                caller,
+                result_limit,
+            ));
             tool_set.surfaces = Some(surfaces);
         }
         if let (true, Some(inbox)) = (

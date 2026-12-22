@@ -274,6 +274,7 @@ impl ToolsSetup<'_> {
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
+            .result_limit(client.result_limit())
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
             .browser(crate::browser::Browsers::session(services.browsers, id))
             .workflow_tracker(tracker.clone())
@@ -385,8 +386,26 @@ pub(super) const CLAUDE_MCP_DESCRIPTION_LIMIT: usize = 4096;
 /// seen, not a cut agy makes.
 const ANTIGRAVITY_MCP_DESCRIPTION_KEPT: usize = 20_000;
 
+/// The longest MCP tool result Claude Code keeps in the conversation: past
+/// it, it saves the result to a file and gives the agent the path and a
+/// preview. Receipt: Claude Code 2.1.333, bundled with claude-agent-acp
+/// 0.114.0, saves an MCP result past `Qy = 50000` characters (the smaller
+/// of that and the tool's `maxResultSizeChars`, 100,000), and passes one of
+/// up to half of `MAX_MCP_OUTPUT_TOKENS` (25,000 by default) without
+/// counting its tokens, at 4 characters each: 50,000 characters too. A flag
+/// Anthropic sets remotely (`tengu_velvet_ibis`) can change both. Used as
+/// bytes, which no text has fewer of than characters.
+const CLAUDE_MCP_RESULT_LIMIT: usize = 50_000;
+
+/// The longest MCP tool result, in bytes, agy keeps in the conversation:
+/// past it, it saves the result to a file and gives the agent the path.
+/// Receipt: read from agy 1.6.2's binary, not run: `mcpToolCall.callTool`
+/// compares the result with `McpToolConfig.max_output_bytes`, `0x2800` in
+/// agy's default config. Its 1.4.7 changelog names the same 10 KB.
+const ANTIGRAVITY_MCP_RESULT_LIMIT: usize = 10_240;
+
 /// The MCP client of the agent's runtime, which names the served tools
-/// and keeps as much of their descriptions as it does.
+/// and keeps as much of their descriptions and results as it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum McpClient {
     ClaudeCode,
@@ -407,6 +426,14 @@ impl McpClient {
         match self {
             Self::ClaudeCode => CLAUDE_MCP_DESCRIPTION_LIMIT,
             Self::Antigravity => ANTIGRAVITY_MCP_DESCRIPTION_KEPT,
+        }
+    }
+
+    /// The longest tool result, in bytes, the agent keeps whole.
+    fn result_limit(self) -> usize {
+        match self {
+            Self::ClaudeCode => CLAUDE_MCP_RESULT_LIMIT,
+            Self::Antigravity => ANTIGRAVITY_MCP_RESULT_LIMIT,
         }
     }
 }

@@ -20,6 +20,13 @@ use super::code_mode::ContextExposure;
 use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
 
 mod host;
+mod notation;
+
+#[cfg(test)]
+pub(crate) use host::express_prompt;
+pub(crate) use notation::notation_note;
+#[cfg(test)]
+pub(crate) use notation::notation_part;
 
 pub(crate) use host::{SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer};
 
@@ -69,16 +76,26 @@ pub(crate) fn shown_surface(metadata: &ToolMetadata) -> Option<rho_protocol::Too
 /// read it.
 #[derive(Debug)]
 enum Call {
-    /// The A2UI Express notation ([`Notation::OnRequest`]), which shows
-    /// nothing, whatever else the call gives.
-    Notation,
+    /// The A2UI Express notation, some 16,000 characters, which would cost
+    /// every request if the description or the instructions held it. It
+    /// shows nothing, whatever else the call gives. `part` counts from 1.
+    Notation {
+        part: usize,
+    },
     Show(Arguments),
 }
 
 impl Call {
     fn parse(arguments: &Value) -> Result<Self, String> {
         if arguments.get("notation").and_then(Value::as_bool) == Some(true) {
-            return Ok(Self::Notation);
+            let part = match arguments.get("part") {
+                None | Some(Value::Null) => 1,
+                Some(part) => part
+                    .as_u64()
+                    .and_then(|part| usize::try_from(part).ok())
+                    .ok_or_else(|| "part must be a whole number from 1".to_owned())?,
+            };
+            return Ok(Self::Notation { part });
         }
         Arguments::parse(arguments).map(Self::Show)
     }
@@ -104,12 +121,16 @@ impl Arguments {
             /// `false`: [`Call::parse`] took a `true` already.
             #[serde(default, rename = "notation")]
             _notation: bool,
+            /// Only a call for the notation has a part.
+            #[serde(default, rename = "part")]
+            _part: serde::de::IgnoredAny,
         }
         let Raw {
             express,
             surface,
             wait,
             _notation,
+            _part,
         } = Raw::deserialize(arguments).map_err(|error| error.to_string())?;
         if express.trim().is_empty() {
             return Err("express must be a non-empty A2UI Express block".to_owned());
@@ -140,17 +161,8 @@ impl Arguments {
 struct UiTool {
     surfaces: SurfaceHost,
     description: String,
-    notation: Notation,
-}
-
-/// Where the model reads the A2UI Express notation, some 16,000
-/// characters, which would cost every request if the description held it.
-#[derive(Clone, Copy)]
-enum Notation {
-    /// From a call with `notation: true`, which shows nothing (rho's loop).
-    OnRequest,
-    /// From the agent's instructions (another runtime's agent).
-    InInstructions,
+    /// The longest result, in bytes, the caller keeps whole, if it has one.
+    result_limit: Option<usize>,
 }
 
 impl Tool for UiTool {
@@ -170,19 +182,20 @@ impl Tool for UiTool {
                     "type": "boolean",
                     "description": "Return the user's next action on the surface instead of returning at once.",
                 },
-            },
-            "required": ["express"],
-            "additionalProperties": false,
-        });
-        match self.notation {
-            Notation::OnRequest => {
-                input_schema["properties"]["notation"] = json!({
+                "notation": {
                     "type": "boolean",
                     "description": "Return the A2UI Express notation and show nothing.",
-                });
-                input_schema["required"] = json!([]);
-            }
-            Notation::InInstructions => {}
+                },
+            },
+            "required": [],
+            "additionalProperties": false,
+        });
+        if notation::is_split(self.result_limit) {
+            input_schema["properties"]["part"] = json!({
+                "type": "integer",
+                "minimum": 1,
+                "description": "With `notation`, the part of it to return; the first without this.",
+            });
         }
         ToolSpec {
             name: TOOL_NAME.into(),
@@ -201,7 +214,11 @@ impl Tool for UiTool {
             let invalid = |message| ToolError::new(ToolErrorKind::InvalidArguments, message);
             let Arguments { request, wait } =
                 match Call::parse(&invocation.into_arguments()).map_err(invalid)? {
-                    Call::Notation => return Ok(ToolOutput::text(host::express_prompt())),
+                    Call::Notation { part } => {
+                        return notation::notation_part(self.result_limit, part)
+                            .map(ToolOutput::text)
+                            .map_err(invalid);
+                    }
                     Call::Show(arguments) => arguments,
                 };
             let (content, waiting) = if wait {
@@ -253,13 +270,11 @@ impl Tool for UiTool {
     }
 }
 
-/// How an agent of another runtime is told what `ui` does: without the
-/// Express notation, which its instructions carry instead
-/// (`prompt/agent_session.rs`), since Claude Code cuts an MCP tool's
-/// description past 4,096 characters, and with how an action taken after
-/// the call returned reaches it, as `idle` says.
+/// How an agent of another runtime is told what `ui` does, with how an
+/// action taken after the call returned reaches it, as `idle` says.
 fn external_agent_description(idle: IdleDelivery) -> String {
     let delivery = idle.clause();
+    let notation = notation_note(TOOL_NAME);
     format!(
         "Show the user a small interface in rho's transcript, \
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
@@ -271,14 +286,8 @@ fn external_agent_description(idle: IdleDelivery) -> String {
      tells you what the user chose. Use `wait: true` whenever you need the user's answer now: an \
      action taken after the call returned is delivered as a result naming the surface. \
      {delivery} Function calls to the client are not available.\n\n\
-     The A2UI Express notation is in your instructions, under \"User interface\"."
+     {notation}"
     )
-}
-
-/// The A2UI Express notation `ui` takes, for the instructions of an agent
-/// whose `ui` description leaves it out ([`ToolCaller::ExternalAgent`]).
-pub(crate) fn express_notation() -> String {
-    host::express_prompt()
 }
 
 /// The `ui` tool over `surfaces`, declared directly: a reload shows its
@@ -289,26 +298,28 @@ pub(super) struct UiBundle {
 }
 
 impl UiBundle {
-    /// The `ui` tool over `surfaces`, described for `caller`.
-    pub(super) fn new(surfaces: SurfaceHost, caller: ToolCaller) -> Self {
-        let (description, notation) = match caller {
-            ToolCaller::RhoLoop => (rho_loop_description(), Notation::OnRequest),
-            ToolCaller::ExternalAgent(idle) => {
-                (external_agent_description(idle), Notation::InInstructions)
-            }
+    /// The `ui` tool over `surfaces`, described for `caller`, which keeps
+    /// results of at most `result_limit` bytes whole, if it has a limit.
+    pub(super) fn new(
+        surfaces: SurfaceHost,
+        caller: ToolCaller,
+        result_limit: Option<usize>,
+    ) -> Self {
+        let description = match caller {
+            ToolCaller::RhoLoop => rho_loop_description(),
+            ToolCaller::ExternalAgent(idle) => external_agent_description(idle),
         };
         Self {
             tools: vec![Arc::new(UiTool {
                 surfaces,
                 description,
-                notation,
+                result_limit,
             })],
         }
     }
 }
 
-/// What `ui` does for rho's own loop, which reads the notation from a
-/// call ([`Notation::OnRequest`]).
+/// What `ui` does for rho's own loop.
 fn rho_loop_description() -> String {
     String::from(
         "Show the user a confirmation, form or result card in the transcript, written in \
