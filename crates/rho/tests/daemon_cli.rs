@@ -29,7 +29,8 @@
 //! ids of a session's input requests across its reloads are in
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
-//! session's commands is in [`session_secrets`].
+//! session's commands is in [`session_secrets`]; a daemon that runs out of
+//! open files is in [`open_files`].
 
 use std::{
     fs::File,
@@ -208,6 +209,11 @@ mod devices;
 #[cfg(unix)]
 #[path = "support/daemon_limits.rs"]
 mod limits;
+// Linux: only there can a test lower the open-file limit of a daemon that
+// runs.
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_open_files.rs"]
+mod open_files;
 // Unix: it links with a machine whose bridge `devices` sets up.
 #[cfg(unix)]
 #[path = "support/daemon_mesh.rs"]

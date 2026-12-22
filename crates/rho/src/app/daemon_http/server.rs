@@ -35,16 +35,19 @@ use super::{
     redeem::{Redeemer, PAIR_ENDPOINT},
     tokens::DaemonTokenSet,
 };
-use crate::app::{
-    http_guard::{
-        bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost, AllowedOrigin,
-        Refusal, LOOPBACK_HOSTS,
-    },
-    http_upgrade::{adopted_listener, Drain, Upgrade},
-    mcp_server::token_store::Accounts,
-    mesh::{
-        link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
-        store::LinkSet,
+use crate::{
+    accept::Accepting,
+    app::{
+        http_guard::{
+            bearer_token, check_host, check_origin, is_private, own_hosts, AllowedHost,
+            AllowedOrigin, Refusal, LOOPBACK_HOSTS,
+        },
+        http_upgrade::{adopted_listener, Drain, Upgrade},
+        mcp_server::token_store::Accounts,
+        mesh::{
+            link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
+            store::LinkSet,
+        },
     },
 };
 
@@ -487,7 +490,7 @@ async fn stop(drain: &Drain) {
 /// Serves each connection `listener` accepts until `until` resolves, and
 /// returns its output. Connections close once `state.drain` begins.
 pub(super) async fn accept_until<C, T, U>(
-    listener: &TcpListener,
+    mut listener: &TcpListener,
     state: &Arc<ServerState<C, T>>,
     until: impl Future<Output = U>,
 ) -> std::io::Result<U>
@@ -495,18 +498,12 @@ where
     C: DaemonConnector,
     T: TokenLoader,
 {
+    let mut accepting = Accepting::new(|notice| eprintln!("rho daemon serve: {notice}"));
     tokio::pin!(until);
     loop {
         let (stream, peer) = tokio::select! {
             ended = &mut until => return Ok(ended),
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
-                Err(error) if is_transient_accept_error(&error) => {
-                    tracing::debug!(%error, "daemon HTTP accept failed");
-                    continue;
-                }
-                Err(error) => return Err(error),
-            }
+            accepted = accepting.next(&mut listener) => accepted?,
         };
         // Each daemon message goes out as its own small frame (a text
         // delta is about 250 bytes). Nagle would hold each one while an
@@ -781,16 +778,6 @@ pub(super) fn refusal(status: StatusCode, message: &str) -> Response<Body> {
     let mut response = Response::new(Full::new(Bytes::from(message.to_owned())).boxed());
     *response.status_mut() = status;
     response
-}
-
-fn is_transient_accept_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::ConnectionAborted
-            | std::io::ErrorKind::ConnectionReset
-            | std::io::ErrorKind::Interrupted
-            | std::io::ErrorKind::WouldBlock
-    )
 }
 
 #[cfg(test)]

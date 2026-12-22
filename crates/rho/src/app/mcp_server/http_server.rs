@@ -51,10 +51,13 @@ use super::{
     watch::Watches,
     DaemonControl, SessionTools, Transport,
 };
-use crate::app::{
-    http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
-    http_upgrade::{adopted_listener, Drain, Upgrade},
-    session_control::Limits,
+use crate::{
+    accept::Accepting,
+    app::{
+        http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
+        http_upgrade::{adopted_listener, Drain, Upgrade},
+        session_control::Limits,
+    },
 };
 
 /// The longest the MCP HTTP server waits for calls under way before
@@ -206,15 +209,16 @@ pub(crate) async fn serve_http(
 /// with the version to upgrade to. `drain` counts each from here on
 /// (`http_connection.rs`), and tells it to close.
 async fn accept_until(
-    listener: &tokio::net::TcpListener,
+    mut listener: &tokio::net::TcpListener,
     server: &Arc<HttpServer>,
     drain: &Drain,
     replaced: impl Future<Output = String>,
 ) -> std::io::Result<String> {
+    let mut accepting = Accepting::new(|notice| eprintln!("rho mcp serve: {notice}"));
     tokio::pin!(replaced);
     loop {
         let stream = tokio::select! {
-            accepted = listener.accept() => accepted?.0,
+            accepted = accepting.next(&mut listener) => accepted?.0,
             version = &mut replaced => return Ok(version),
         };
         let server = Arc::clone(server);
