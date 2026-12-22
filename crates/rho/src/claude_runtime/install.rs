@@ -340,3 +340,7 @@ pub(crate) mod test_support;
 #[cfg(all(test, unix))]
 #[path = "install_tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "install_windows_tests.rs"]
+mod windows_tests;
