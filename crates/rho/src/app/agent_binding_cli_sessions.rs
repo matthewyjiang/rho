@@ -3,6 +3,8 @@
 //! plus what one run launches with, including the environment it runs in
 //! (#1659).
 
+use rho_sdk::ReasoningLevel;
+
 use super::{BoundAgent, BoundRuntime};
 use crate::{
     acp_runtime::person::Attendance,
@@ -153,6 +155,9 @@ impl BoundAgent {
 pub(crate) struct ExternalAgent {
     agent: BoundAgent,
     attendance: Attendance,
+    /// The effort it takes from its session's starter
+    /// ([`Self::follow_effort`]).
+    starters_effort: Option<ReasoningLevel>,
 }
 
 /// One run of an [`ExternalAgent`]: its runtime's session request.
@@ -176,6 +181,7 @@ impl BoundAgent {
                     agent: self,
                     // The safe default; a daemon session's open sets it.
                     attendance: Attendance::Unattended,
+                    starters_effort: None,
                 })
             }
         }
@@ -287,6 +293,32 @@ impl ExternalAgent {
             | BoundRuntime::Devin { model: pinned, .. } => *pinned = Some(model),
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
+    }
+
+    /// The level the agent reasons at: `None` for its runtime's default, or
+    /// a runtime that takes none.
+    pub(crate) fn reasoning(&self) -> Option<ReasoningLevel> {
+        match &self.agent.runtime {
+            BoundRuntime::ClaudeCli { reasoning, .. } => *reasoning,
+            BoundRuntime::Antigravity { .. } | BoundRuntime::Devin { .. } => None,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
+    }
+
+    /// Runs the agent's later runs at `effort`, that of the session that
+    /// started its own. An agent that names its own level keeps it.
+    pub(crate) fn follow_effort(&mut self, effort: ReasoningLevel) {
+        if let BoundRuntime::ClaudeCli { reasoning, .. } = &mut self.agent.runtime {
+            if reasoning.is_none() || self.starters_effort.is_some() {
+                *reasoning = Some(effort);
+                self.starters_effort = Some(effort);
+            }
+        }
+    }
+
+    /// The effort the agent took from its session's starter, if it did.
+    pub(crate) fn starters_effort(&self) -> Option<ReasoningLevel> {
+        self.starters_effort
     }
 
     /// Opens the agent's later sessions with `options`, in place of the

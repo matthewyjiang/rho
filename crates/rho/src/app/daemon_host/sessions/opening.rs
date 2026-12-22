@@ -180,12 +180,14 @@ impl EngineParts {
     /// An agent of another runtime running the session's turns, recorded on
     /// `job`, under the config at `config_path`: its opening feed, the
     /// background work and subagents' questions of the tools it is served,
-    /// the idle watcher and the notices of the turns it starts in other
-    /// sessions where the daemon wakes it (see `acp_background`), and none
-    /// of the other watchers and views of Rho's own loop.
+    /// the reports and questions it passes up when it reports to its
+    /// starter, the idle watcher and the notices of the turns it starts in
+    /// other sessions where the daemon wakes it (see `acp_background`), and
+    /// none of the other watchers and views of Rho's own loop.
     pub(super) fn acp(mut turns: Box<AcpTurns>, job: &JobRecord, config_path: &Path) -> Self {
         let background = acp_background::background(turns.session_id().to_string(), turns.served());
         let peers = turns.served().and_then(ServedTools::peers).cloned();
+        let report = turns.served().and_then(ServedTools::report).cloned();
         // What Rho's loop saved before a handoff moved the session to the
         // agent keeps its keys.
         let keys = PromptKeys::loaded(job, &turns.saved_keys());
@@ -193,15 +195,9 @@ impl EngineParts {
             wake: None,
             idle_wake: IdleWatch::for_wait(background.wait()),
             cache_warm: None,
-            // Only Rho's loop reports to a starter: the parser refuses
-            // `starter_hears: reports` on another runtime.
-            peer_wake: PeerWake::new(turns.session_id(), peers, /*report*/ None),
-            child_questions: turns
-                .served_mut()
-                .and_then(ServedTools::take_child_questions)
-                .map(ChildQuestions::served),
-            // Only Rho's loop reports to a starter.
-            own_questions: None,
+            peer_wake: PeerWake::new(turns.session_id(), peers, report),
+            child_questions: turns.served_mut().and_then(ChildQuestions::served),
+            own_questions: turns.served().and_then(OwnQuestions::served),
             handle: SessionHandle::without_runtime(),
             live: LiveEvents::without_tools(turns.workspace()),
             mcp: SessionMcp::none(config_path.to_path_buf()),

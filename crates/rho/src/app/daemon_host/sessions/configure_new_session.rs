@@ -11,6 +11,7 @@ use super::super::{
     acp_turns::AcpTurns,
     new::{apply_started_mode, choice_refused, UNREADABLE_CHOICE},
     options::available_auths,
+    started_agent::ClaudeModel,
 };
 use super::{setting_error, Change};
 use crate::{
@@ -26,10 +27,11 @@ use crate::{
 /// Applies to `turns`, a new session on `engine`, another runtime than
 /// rho's, that `choosing`'s choice applies to, what `chosen` holds, as a
 /// person's changes would: its model, when chosen for `engine` (a model of
-/// another runtime is not the agent's), then its permission mode, and the
-/// choice itself, which the session keeps, so the sessions its agent starts
-/// open with it too. Its reasoning level is the agent's own: a chosen one
-/// is kept only for the sessions it starts. A part the agent's runtime
+/// another runtime is not the agent's) and `model` takes it, then its
+/// permission mode, and the choice itself, which the session keeps, so the
+/// sessions its agent starts open with it too. Its reasoning level is the
+/// agent's own, or its starter's: a chosen one is kept only for the
+/// sessions it starts. A part the agent's runtime
 /// refuses, as Supervised in a session nobody attends, or one this rho
 /// cannot read, fails the open rather than run looser or on another model.
 /// The agent checks the model as its first turn starts. A session its
@@ -40,6 +42,7 @@ pub(in super::super) fn set_up_started_agent_session(
     engine: AgentRuntime,
     choosing: &rho_sdk::SessionId,
     chosen: wire::StartedSessionDefaults,
+    model: AgentModel<'_>,
     asked: Option<PermissionMode>,
 ) -> Result<(), RpcError> {
     let Decoded {
@@ -47,11 +50,22 @@ pub(in super::super) fn set_up_started_agent_session(
         runtime: chosen_runtime,
         reasoning,
     } = decode_choice(&chosen).map_err(|part| choice_refused(choosing, part, UNREADABLE_CHOICE))?;
-    if let Some(model) = chosen.model.as_ref().filter(|_| chosen_runtime == engine) {
-        let part = format!("on the model {}/{}", model.provider, model.model);
-        turns
-            .set_model(model.model.clone())
-            .map_err(|error| choice_refused(choosing, &part, &format!("{error:#}")))?;
+    match (model, &chosen.model) {
+        (AgentModel::Starters(starters), _) => {
+            turns.follow_starter(starters).map_err(|error| {
+                RpcError::new(
+                    ErrorCode::InternalError,
+                    format!("could not keep the model of the session's starter: {error:#}"),
+                )
+            })?;
+        }
+        (AgentModel::Chosen, Some(model)) if chosen_runtime == engine => {
+            let part = format!("on the model {}/{}", model.provider, model.model);
+            turns
+                .set_model(model.model.clone())
+                .map_err(|error| choice_refused(choosing, &part, &format!("{error:#}")))?;
+        }
+        (AgentModel::Chosen, _) => {}
     }
     apply_started_mode(choosing, mode, asked, |mode| {
         turns.set_permission_mode(mode)
@@ -70,6 +84,17 @@ pub(in super::super) fn set_up_started_agent_session(
                 &format!("{error:#}"),
             )
         })
+}
+
+/// What model a new session on another runtime than rho's opens on.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) enum AgentModel<'a> {
+    /// The one its starter runs on, with its effort, in place of a chosen
+    /// one.
+    Starters(&'a ClaudeModel),
+    /// The one its starter chose for the sessions it starts, if any, else
+    /// the agent's own.
+    Chosen,
 }
 
 /// A choice for the sessions a session starts, as this rho reads it.

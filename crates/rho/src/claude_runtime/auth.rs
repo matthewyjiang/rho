@@ -53,8 +53,10 @@ pub(super) const STATUS_ARGS: &[&str] = &[
     "status",
 ];
 
-/// Where an administrator manages Claude Code's settings on Linux.
-const MANAGED_SETTINGS_DIR: &str = "/etc/claude-code";
+/// Where an administrator manages Claude Code's settings on Linux: its own
+/// folder, and inside WSL the folder of Windows, whose policy may apply there
+/// too (from Claude Code's documentation).
+const MANAGED_SETTINGS_DIRS: [&str; 2] = ["/etc/claude-code", "/mnt/c/Program Files/ClaudeCode"];
 
 /// Parsed `claude auth status` payload.
 ///
@@ -277,12 +279,17 @@ pub(crate) async fn sign_in_state(
     executable: &CliExecutable,
     environment: &Ambient,
 ) -> SignInState {
-    sign_in_state_managed_in(Path::new(MANAGED_SETTINGS_DIR), executable, environment).await
+    sign_in_state_managed_in(
+        &MANAGED_SETTINGS_DIRS.map(Path::new),
+        executable,
+        environment,
+    )
+    .await
 }
 
-/// [`sign_in_state`], with an administrator's settings in `managed`.
+/// [`sign_in_state`], with an administrator's settings in the folders `managed`.
 async fn sign_in_state_managed_in(
-    managed: &Path,
+    managed: &[&Path],
     executable: &CliExecutable,
     environment: &Ambient,
 ) -> SignInState {
@@ -325,11 +332,12 @@ pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bo
 }
 
 /// Whether settings that may win over [`STATUS_ARGS`] apply: an
-/// administrator's in `managed`, or at the path a variable names instead, or
-/// an organization's, which Claude Code keeps in its own folder. Only those
-/// in `managed` were seen to win. The others are Claude Code's names for more
-/// of the same kind, so they count until they are known not to.
-fn settings_are_managed(managed: &Path, environment: &Ambient) -> bool {
+/// administrator's in the folders `managed`, or at the path a variable names
+/// instead, or an organization's, which Claude Code keeps in its own folder.
+/// Only those in Linux's own folder were seen to win. The others are Claude
+/// Code's names for more of the same kind, so they count until they are known
+/// not to.
+fn settings_are_managed(managed: &[&Path], environment: &Ambient) -> bool {
     // One that cannot be looked at may be there.
     let exists = |path: &Path| {
         !std::fs::symlink_metadata(path)
@@ -341,8 +349,10 @@ fn settings_are_managed(managed: &Path, environment: &Ambient) -> bool {
         .or_else(|| set("HOME").map(|home| Path::new(&home).join(".claude")));
     set("CLAUDE_CODE_MANAGED_SETTINGS_PATH").is_some()
         || set("CLAUDE_CODE_REMOTE_SETTINGS_PATH").is_some()
-        || exists(&managed.join("managed-settings.json"))
-        || exists(&managed.join("managed-settings.d"))
+        || managed.iter().any(|folder| {
+            exists(&folder.join("managed-settings.json"))
+                || exists(&folder.join("managed-settings.d"))
+        })
         || own_folder.is_some_and(|folder| exists(&folder.join("remote-settings.json")))
 }
 

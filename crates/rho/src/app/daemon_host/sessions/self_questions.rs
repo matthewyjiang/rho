@@ -32,6 +32,7 @@ use tokio::sync::mpsc;
 
 use super::{
     super::jobs::{HeldBy, QuestionState, SavedQuestion},
+    acp_tools::ServedTools,
     held_questions::Kept,
     peer_wake::ask_of,
     LoadedSession, Sessions,
@@ -61,6 +62,17 @@ impl OwnQuestions {
         Some(Self {
             questions: runtime.self_questions()?.clone(),
             hooks: runtime.hooks(),
+            dropped: CancellationToken::new(),
+        })
+    }
+
+    /// The questions the agent of another runtime asks without waiting
+    /// through the tools it is `served`, when its session reports to its
+    /// starter.
+    pub(super) fn served(served: &ServedTools) -> Option<Self> {
+        Some(Self {
+            questions: served.report()?.questions().clone(),
+            hooks: served.hook_dispatcher(),
             dropped: CancellationToken::new(),
         })
     }

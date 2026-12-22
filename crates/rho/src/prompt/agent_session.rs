@@ -46,6 +46,17 @@ pub(crate) enum SkillFiles {
     FromRho,
 }
 
+/// What a `questionnaire` call of the agent's does until its answer comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuestionWait {
+    /// It waits for the answer, which it returns.
+    Held,
+    /// It returns at once, the question passed up to the session that
+    /// started this one, and the answer comes as a message (see
+    /// `app::self_questions`).
+    PassedUp,
+}
+
 /// The tools of rho's a run serves the agent
 /// ([`crate::acp_runtime::agent_tools`]), for the instructions on using
 /// them.
@@ -55,6 +66,8 @@ pub(crate) struct ServedToolGuide {
     pub(crate) tools: Vec<String>,
     /// The skills rho finds for the session, which the `skill` tool loads.
     pub(crate) skills: Vec<Skill>,
+    /// Whether a question the agent asks holds its call.
+    pub(crate) questions: QuestionWait,
     /// How the results of the work they start reach the agent once its turn
     /// ended: whether the daemon wakes the session for them.
     pub(crate) idle: IdleDelivery,
@@ -71,15 +84,25 @@ impl ServedToolGuide {
     }
 }
 
-/// How the agent reaches rho's tools, named as `naming` says, and how
-/// their calls run; the instructions follow it with how the results of the
-/// background work they start reach it ([`IdleDelivery::clause`]).
-fn served_tools(naming: McpToolNaming) -> String {
+/// How the agent reaches rho's tools, those `served`, and how their calls
+/// run, a question's as [`QuestionWait`] says; the instructions follow it
+/// with how the results of the background work they start reach it
+/// ([`IdleDelivery::clause`]).
+fn served_tools(served: &ServedToolGuide) -> String {
+    let naming = served.naming;
+    let asks = match served.questions {
+        QuestionWait::PassedUp if !served.serves("questionnaire") => "an approval a call needs goes to the person through rho, and the call waits for the answer.".to_owned(),
+        QuestionWait::Held => "an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.".to_owned(),
+        QuestionWait::PassedUp => format!(
+            "an approval a call needs goes to the person through rho, and the call waits for the answer. A question you ask with `{}` goes to the session that started you, or up to the person, and the call returns at once: its answer comes as a message in a later turn.",
+            naming.name_of("questionnaire"),
+        ),
+    };
     format!(
         "
 # rho's tools
 
-rho serves you tools of its own through the MCP server `rho`, which lists them as `{}`, such as `{}`. Each call runs in this rho session under its permission mode: an approval a call needs, or a question a tool asks, goes to the person through rho, and the call waits for the answer.
+rho serves you tools of its own through the MCP server `rho`, which lists them as `{}`, such as `{}`. Each call runs in this rho session under its permission mode: {asks}
 
 Work you start with them in the background, such as a `process` task, an `agent` run or a `workflow` run, outlives your turn, and its result comes as a message saying it is rho's background results. ",
         naming.name_of("<name>"),
@@ -155,7 +178,7 @@ pub(crate) fn agent_session_instructions(
     }
     text.push_str(RENDERING_GUIDANCE);
     if let Some(served) = served {
-        text.push_str(&served_tools(served.naming));
+        text.push_str(&served_tools(served));
         text.push_str(served.idle.clause());
         text.push('\n');
         if served.serves("ui") {

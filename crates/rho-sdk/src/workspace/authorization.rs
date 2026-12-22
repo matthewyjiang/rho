@@ -74,6 +74,10 @@ pub(crate) struct AuthorizationServices {
 }
 
 impl AuthorizationServices {
+    pub(crate) fn hooks(&self) -> &HookWiring {
+        &self.hooks
+    }
+
     pub(crate) fn new(
         policy: Arc<dyn WorkspacePolicy>,
         approvals: Arc<dyn ApprovalHandler>,
