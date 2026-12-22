@@ -10,7 +10,7 @@ use super::program_status::{BlockedKind, ProgramStatus, ProgramStatusReporter};
 use super::questionnaire::Attention;
 use super::{
     media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReceipt,
-    HerdrState, PanelOverlay, UserWait,
+    HerdrState, PanelOverlay, SetupEntry, UserWait,
 };
 
 /// What blocks the session on the user, while resting or during a turn.
@@ -93,7 +93,13 @@ impl App {
         // A first launch opens the full-screen setup instead of a session.
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
-        self.start_setup_screen(terminal);
+        // `--resume` has the person pick a session first, which may run on
+        // a model of its own.
+        let setup_waits_for_pick = open_resume_after_draw
+            && self.info.services.first_run == Some(SetupEntry::NoLaunchModel);
+        if !setup_waits_for_pick {
+            self.start_setup_screen(terminal);
+        }
         self.reconcile_auto_classifier_gate()?;
         if self.tool_sources_pending() {
             self.set_status_quiet("loading external tools");
@@ -137,6 +143,11 @@ impl App {
                     first_frame = false;
                     if open_resume_after_draw {
                         self.open_resume_picker()?;
+                        let nothing_to_pick =
+                            matches!(self.input_ui.composer(), ComposerMode::Input);
+                        if setup_waits_for_pick && nothing_to_pick {
+                            self.start_setup_screen(terminal);
+                        }
                     }
                     // Only skip the first event wait when startup work still
                     // needs a loop-top poll. A blanket continue changed paste

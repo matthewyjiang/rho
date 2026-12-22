@@ -24,7 +24,7 @@ This covers only what Cargo and cargo-nextest launch from inside the checkout. A
 
 To reset the development home, for example when an older branch refuses a session index a newer build migrated, run `cargo run -- daemon stop` first (a development daemon outlives Cargo), then delete `target/rho-home`. Without `XDG_RUNTIME_DIR` (always on macOS) the daemon socket is `<home>/run/daemon.sock`, measured after symlinks resolve, so a `target` linked into a cache counts at its real location. On macOS a resolved home longer than 87 bytes passes the 103-byte socket limit and daemon commands fail with `SocketPathTooLong`; pass Cargo a short `RHO_HOME`, as above, there.
 
-Setup opens by itself while no conversation model is set up. `RHO_FIRST_RUN` opens it on a machine that has one. It does not clear history, credentials, or the model.
+Setup opens by itself while no conversation model is set up, except over a resumed session, which runs on its own. `RHO_FIRST_RUN` opens it on a machine that has one. It does not clear history, credentials, or the model.
 
 ```bash
 RHO_FIRST_RUN=signin rho
