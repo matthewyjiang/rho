@@ -56,21 +56,6 @@ impl SdkFetchContent {
             allow_ranges_override: None,
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn with_allow_ranges(
-        max_output_bytes: usize,
-        allow_ranges: Vec<super::ssrf::Cidr>,
-    ) -> Self {
-        Self {
-            github_client: util::http_client(),
-            max_output_bytes,
-            process_environment: rho_sdk::ProcessEnvironment::InheritAll.into(),
-            store: WebAccessStore::new(),
-            credentials: std::sync::Arc::new(crate::credential_store::AppCredentialStore),
-            allow_ranges_override: Some(allow_ranges),
-        }
-    }
 }
 
 #[derive(Deserialize)]
