@@ -16,8 +16,9 @@ use crate::methods::{LoginOutcome, LoginPrompt, ModelListRefresh};
 /// Opens the relay of one login.
 ///
 /// Unbounded, yet bounded by construction: a login sends one prompt (each
-/// provider flow in `rho-providers`' `login_dispatch` shows one) and then
-/// its outcome, which consumes the relay.
+/// provider flow in `rho-providers`' `login_dispatch` shows one), a
+/// runtime's agent at most one more for each code its client hands over,
+/// and then its outcome, which consumes the relay.
 pub fn login_relay() -> (LoginRelay, LoginStream) {
     let (events, receiver) = mpsc::unbounded_channel();
     (LoginRelay { events }, LoginStream { events: receiver })

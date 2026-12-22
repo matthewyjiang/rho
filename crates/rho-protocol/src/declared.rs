@@ -287,6 +287,9 @@ const NEEDS_ANSWER: &[&str] = &[
     // not choose what it says.
     PROMPT_TEMPLATES_FILE_DELETE,
     PROMPT_TEMPLATES_FILE_SET,
+    // The sign-in of a runtime's agent on this machine acts for the person
+    // whose browser approves it, and runs a program for them.
+    RUNTIME_LOGIN,
     // An approval or a plan approval waits for a person.
     SESSION_ANSWER,
     SESSION_EXPORT_BEGIN,
