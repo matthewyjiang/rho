@@ -73,7 +73,7 @@ fn a_machine_starts_sessions_only_where_rho_takes_a_machine_starter() {
 // Covers: `new` asks for a daemon that runs rho's agents on other runtimes
 // exactly when it names an agent of rho's with Claude Code; a session on
 // rho's loop or as the runtime's own agent opens on any daemon, and no
-// update lets Devin run an agent of rho's.
+// update lets Devin run an agent of rho's, or Claude Code Devin's.
 // Owner: session-control new (the agent-runtimes feature gate).
 #[test]
 fn only_an_agent_of_rhos_on_claude_code_needs_a_daemon_that_runs_it() {
@@ -92,11 +92,12 @@ fn only_an_agent_of_rhos_on_claude_code_needs_a_daemon_that_runs_it() {
         [
             needs(Some("lead"), Some("claude-cli")),
             needs(Some("claude-cli"), Some("claude-cli")),
+            needs(Some("devin"), Some("claude-cli")),
             needs(None, Some("claude-cli")),
             needs(Some("lead"), Some("devin")),
             needs(Some("lead"), Some("rho")),
             needs(Some("lead"), None),
         ],
-        [Some("lead".to_owned()), None, None, None, None, None,]
+        [Some("lead".to_owned()), None, None, None, None, None, None]
     );
 }
