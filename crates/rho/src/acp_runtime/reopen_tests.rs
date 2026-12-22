@@ -6,6 +6,7 @@ use super::super::{
 use super::Reopen;
 use crate::{
     run_artifacts::AttachmentEvent,
+    runtime_sign_in::SignIn,
     subagent::{RunFailure, RunState, RunStatus},
 };
 use agent_client_protocol::{
@@ -48,6 +49,7 @@ async fn reopen_by_loading(load: LoadScript) -> (RunStatus, Vec<AttachmentEvent>
     request.overrides.resume = Some("earlier".into());
     let mut policy = TestPolicy::new(dir.path());
     policy.mode = Some("plan".into());
+    policy.sign_in = Some(SignIn::ClaudeCode);
     policy.load_meta = json!({"vendor": "load"}).as_object().cloned();
     let (client, agent) = Channel::duplex();
     let (fake, record, _signals) = ScriptedAgent::new(Script {
@@ -160,7 +162,7 @@ async fn only_a_refused_load_says_the_conversation_is_gone() {
         (
             refuses(Error::auth_required()),
             Some(RunFailure::SignInRequired),
-            "session/load",
+            "signed out",
         ),
         (leaves_its_mode, None, "leaving required mode `plan`"),
     ] {

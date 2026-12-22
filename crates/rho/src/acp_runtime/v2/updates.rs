@@ -47,8 +47,6 @@ pub(super) struct TurnEnd {
     /// What the renderer labels the turn's end with; `None` for a stop
     /// reason v1 has no name for.
     pub(super) reason: Option<v1::StopReason>,
-    /// The agent failed the turn for want of a sign-in.
-    pub(super) wants_sign_in: bool,
 }
 
 impl TurnEnd {
@@ -80,20 +78,16 @@ impl TurnEnd {
                     .error
                     .as_deref()
                     .map(|failure| failure.message.clone()),
+                wants_sign_in: stopped
+                    .error
+                    .as_deref()
+                    .is_some_and(|failure| ErrorCode::AUTH_REQUIRED == failure.code),
             },
             (None, _) => TurnClassification::Invalid,
-        };
-        let wants_sign_in = match stop {
-            Some(v2::StopReason::Error(stopped)) if !cancelled_by_us => stopped
-                .error
-                .as_deref()
-                .is_some_and(|failure| ErrorCode::AUTH_REQUIRED == failure.code),
-            _ => false,
         };
         Self {
             classification,
             reason,
-            wants_sign_in,
         }
     }
 }

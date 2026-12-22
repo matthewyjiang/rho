@@ -83,6 +83,7 @@ pub(crate) struct StatusSink {
     /// What the journal recorded for the run's prompt as the sink opened,
     /// which an observer hears first.
     opening: Option<AttachmentEvent>,
+    agent_wants_sign_in: bool,
 }
 
 impl StatusSink {
@@ -104,6 +105,7 @@ impl StatusSink {
             rate_limits,
             observer: None,
             opening: Some(opening),
+            agent_wants_sign_in: false,
         })
     }
 
@@ -134,6 +136,7 @@ impl StatusSink {
             rate_limits,
             observer: None,
             opening,
+            agent_wants_sign_in: false,
         })
     }
 
@@ -227,8 +230,18 @@ impl StatusSink {
         self.inner.status.failure = Some(crate::subagent::RunFailure::ConversationNotRestored);
     }
 
-    /// Records that the agent wants a sign-in, which the run's failure then
-    /// carries.
+    /// Notes that the agent refused the run for want of a sign-in, which the
+    /// run's end looks at ([`Self::agent_wants_sign_in`]).
+    pub(crate) fn note_agent_wants_sign_in(&mut self) {
+        self.agent_wants_sign_in = true;
+    }
+
+    pub(crate) fn agent_wants_sign_in(&self) -> bool {
+        self.agent_wants_sign_in
+    }
+
+    /// Records that the run failed because nobody is signed in to its agent,
+    /// which the run's failure then carries.
     pub(crate) fn sign_in_required(&mut self) {
         self.inner.status.failure = Some(crate::subagent::RunFailure::SignInRequired);
     }

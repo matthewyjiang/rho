@@ -34,7 +34,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::{AnswerStop, DetachReason, TurnError, TurnErrorKind, TurnOutcome};
+use rho_protocol::{AnswerStop, DetachReason, TurnError, TurnOutcome};
 use rho_sdk::CancellationToken;
 use tokio::sync::{oneshot, watch};
 
@@ -43,7 +43,7 @@ use super::{
         JobAgent, JobEvent, JobId, JobRecord, JobRegistry, JobState, Moved, RegisterError,
         TransitionError, TurnEnd,
     },
-    sessions::{ChildFeeds, ChildStream},
+    sessions::{failure_kind, ChildFeeds, ChildStream},
 };
 use crate::{
     app::{
@@ -435,7 +435,7 @@ pub(in crate::app::daemon_host) fn outcome(end: &TurnEnd, run: &RunStatus) -> Op
         TurnEnd::Cancelled => Some(TurnOutcome::Cancelled),
         TurnEnd::Failed(message) => Some(TurnOutcome::Failed {
             error: TurnError {
-                kind: TurnErrorKind::Other,
+                kind: failure_kind(run.failure),
                 message: message.clone(),
             },
         }),

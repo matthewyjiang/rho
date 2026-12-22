@@ -4,6 +4,7 @@ use super::{
     adapters::{Adapter, ADAPTERS},
     driver::{self, DriverOutcome},
     policy::{AcpAgentPolicy, AcpProtocol},
+    sign_in::say_signed_out,
     transport::child_transport,
     turn::TurnClassification,
     v2::{self, Driven},
@@ -20,9 +21,8 @@ use crate::{
         BeforeSpawn, CliExecutable, CliPrompt, CliSessionOverrides, OwnedChild,
     },
     run_artifacts::RunArtifactIdentity,
-    runtime_sign_in::SignIn,
     session_environment::Ambient,
-    subagent::{RunFailure, RunStatus},
+    subagent::RunStatus,
 };
 use rho_tools::cancellation::RunCancellation;
 use std::{
@@ -167,59 +167,20 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     match sign_in {
         Some(sign_in) => {
             // A frozen executable runs only as its launch checked it.
-            let asked = cached.then_some(&executable);
+            let checkable = (cached
+                && !sign_in.project_may_replace_it(&request.cwd, &request.environment))
+            .then_some(&executable);
             say_signed_out(
                 outcome,
                 sign_in,
-                asked,
-                (&request.environment, &request.cancellation),
+                checkable,
+                &request.environment,
+                &request.cancellation,
                 sink,
             )
             .await
         }
         None => outcome,
-    }
-}
-
-/// `outcome`, said in Rho's words if the run failed because nobody is signed
-/// in to its agent: the agent said so, or its `executable`, when set, says so
-/// now of a failure that gave another reason. What the agent said is not
-/// quoted, since it may name an account.
-async fn say_signed_out(
-    outcome: Result<DriverOutcome, String>,
-    sign_in: SignIn,
-    executable: Option<&CliExecutable>,
-    // Not the whole request, whose observer cannot be shared across threads.
-    (environment, cancellation): (&Ambient, &RunCancellation),
-    sink: &mut StatusSink,
-) -> Result<DriverOutcome, String> {
-    let agent_failed = match &outcome {
-        Ok(ended) => matches!(ended.classification, TurnClassification::AgentFailed { .. }),
-        Err(_) => true,
-    };
-    if !agent_failed {
-        return outcome;
-    }
-    let signed_out = match (sink.failure(), executable) {
-        (Some(RunFailure::SignInRequired), _) => true,
-        (Some(RunFailure::ConversationNotRestored | RunFailure::Other), _) | (None, None) => false,
-        (None, Some(executable)) => tokio::select! {
-            biased;
-            () = cancellation.cancelled() => false,
-            missing = sign_in.is_missing_after_failure(executable, environment) => missing,
-        },
-    };
-    if !signed_out {
-        return outcome;
-    }
-    sink.sign_in_required();
-    let message = sign_in.signed_out(environment);
-    match outcome {
-        Ok(ended) => Ok(DriverOutcome {
-            classification: TurnClassification::SignedOut { message },
-            ..ended
-        }),
-        Err(_) => Err(message),
     }
 }
 
@@ -499,6 +460,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
         Ok(()) => {
             let mut prompt = sent_prompt(&mut request);
             let asked = policy.protocol();
+            let sign_in = policy.sign_in();
             let policy = Arc::new(Mutex::new(policy));
             let mut run = Run {
                 request: &mut request,
@@ -508,7 +470,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                 adapter,
             };
             let mut protocol = start_on(asked, &mut run);
-            loop {
+            let outcome = loop {
                 let driven = match drive(protocol, connect(), &policy, &mut run).await {
                     Ok(driven) => driven,
                     Err(error) => break Err(error),
@@ -517,6 +479,20 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                     ControlFlow::Break(outcome) => break outcome,
                     ControlFlow::Continue(next) => protocol = next,
                 }
+            };
+            match sign_in {
+                Some(sign_in) => {
+                    say_signed_out(
+                        outcome,
+                        sign_in,
+                        /*executable*/ None,
+                        &request.environment,
+                        &request.cancellation,
+                        &mut sink,
+                    )
+                    .await
+                }
+                None => outcome,
             }
         }
         Err(error) => Err(error),

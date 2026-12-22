@@ -367,7 +367,7 @@ impl HostService for Machine {
         caller: Caller,
         params: RuntimeInstallParams,
     ) -> Result<RuntimeInstallResponse, RpcError> {
-        log_call(&caller, RUNTIME_INSTALL, []);
+        log_runtime_call(&caller, RUNTIME_INSTALL, params.runtime);
         RuntimeInstalls::check(params.runtime)?;
         // npm runs as in a login there, as an update's installer does.
         let (environment, origin) = self

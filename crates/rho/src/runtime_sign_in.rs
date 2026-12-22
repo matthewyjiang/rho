@@ -44,7 +44,8 @@ impl SignIn {
         }
     }
 
-    fn runtime(self) -> AgentRuntime {
+    /// The runtime whose agent keeps it.
+    pub(crate) fn runtime(self) -> AgentRuntime {
         match self {
             Self::ClaudeCode => AgentRuntime::ClaudeCli,
             Self::Antigravity => AgentRuntime::Antigravity,
@@ -72,11 +73,12 @@ impl SignIn {
         }
     }
 
-    /// Whether a run of `program` in `environment` that failed without
-    /// saying why did because nobody is signed in now. Claude Code can
-    /// report an ended sign-in as another problem. Antigravity asks for a
-    /// sign-in itself, and asking it could renew the stored one.
-    pub(crate) async fn is_missing_after_failure(
+    /// Whether nobody is signed in, asked by Rho on its own, as after a run
+    /// that failed without saying why. Claude Code can report an ended
+    /// sign-in as another problem, so it is asked. Antigravity asks for a
+    /// sign-in itself, and asking it could renew the stored one, so it is
+    /// not, and nothing is known of it.
+    pub(crate) async fn is_known_missing(
         self,
         program: &CliExecutable,
         environment: &Ambient,
@@ -87,25 +89,36 @@ impl SignIn {
         }
     }
 
+    /// Whether a session in `workspace` may use credentials of the project's
+    /// instead, so that a missing sign-in would not explain its failure.
+    pub(crate) fn project_may_replace_it(self, workspace: &Path, environment: &Ambient) -> bool {
+        match self {
+            Self::ClaudeCode => claude_runtime::auth::project_may_sign_in(workspace, environment),
+            Self::Antigravity => false,
+        }
+    }
+
+    /// The arguments its program signs a person in with.
+    pub(crate) fn login_args(self) -> &'static [&'static str] {
+        match self {
+            Self::ClaudeCode => claude_runtime::auth::login_args(),
+            Self::Antigravity => antigravity_runtime::executable::LOGIN_ARGS,
+        }
+    }
+
     /// What a person runs in a terminal to sign in with `program`: by name,
     /// or by its path for Rho's own copy, which no `PATH` finds.
     pub(crate) fn command(self, program: &CliExecutable) -> String {
-        let (name, args) = match self {
-            Self::ClaudeCode => (
-                claude_runtime::executable::ADAPTER_PROGRAM,
-                claude_runtime::auth::login_args(),
-            ),
-            Self::Antigravity => (
-                antigravity_runtime::executable::AGY_PROGRAM,
-                antigravity_runtime::executable::LOGIN_ARGS,
-            ),
+        let name = match self {
+            Self::ClaudeCode => claude_runtime::executable::ADAPTER_PROGRAM,
+            Self::Antigravity => antigravity_runtime::executable::AGY_PROGRAM,
         };
         let own_copy = claude_runtime::executable::own_copy();
         let program = match own_copy.as_deref() == Some(program.path()) {
             true => shell_quoted(program.path()),
             false => name.to_owned(),
         };
-        format!("{program} {}", args.join(" "))
+        format!("{program} {}", self.login_args().join(" "))
     }
 
     /// What a run that failed because nobody is signed in reports, for

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::cli_runtime::{run_bounded_probe, run_bounded_probe_in, CliExecutable, ProbeError};
+use crate::cli_runtime::{run_bounded_probe_in, CliExecutable, ProbeError};
 use crate::runtime_sign_in::SignInState;
 use crate::session_environment::Ambient;
 
@@ -83,7 +83,7 @@ fn classify_models(success: bool, output: &str) -> ModelsProbe {
 /// Probe the `agy` on `PATH`.
 pub(crate) async fn query() -> Result<AntigravityStatus, AntigravityProbeError> {
     let agy = executable::resolve(&Ambient::ThisProcess)?;
-    let version = supported_version(&agy).await?;
+    let version = supported_version(&agy, &Ambient::ThisProcess).await?;
     let signed_in = signed_in(&agy, &Ambient::ThisProcess).await?;
     Ok(AntigravityStatus { version, signed_in })
 }
@@ -131,9 +131,13 @@ async fn signed_in(
     }
 }
 
-/// `agy --version`, refusing releases without `agy acp`.
-async fn supported_version(agy: &CliExecutable) -> Result<String, AntigravityProbeError> {
-    let output = run_bounded_probe(agy, &["--version"], PROBE_TIMEOUT).await?;
+/// `agy --version`, run in `environment`, refusing releases without
+/// `agy acp`.
+pub(crate) async fn supported_version(
+    agy: &CliExecutable,
+    environment: &Ambient,
+) -> Result<String, AntigravityProbeError> {
+    let output = run_bounded_probe_in(agy, &["--version"], PROBE_TIMEOUT, environment).await?;
     if !output.status.success() {
         return Err(AntigravityProbeError::ExitStatus {
             command: "--version",
@@ -152,7 +156,7 @@ async fn supported_version(agy: &CliExecutable) -> Result<String, AntigravityPro
 /// hands it the terminal.
 pub(crate) async fn login_preflight() -> Result<CliExecutable, AntigravityProbeError> {
     let agy = executable::resolve(&Ambient::ThisProcess)?;
-    supported_version(&agy).await?;
+    supported_version(&agy, &Ambient::ThisProcess).await?;
     Ok(agy)
 }
 
