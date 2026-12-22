@@ -12,7 +12,10 @@ use crate::claude_runtime::{
 };
 
 use super::{
-    external_login::{CompleteAnnouncement, ExternalLoginSpec, LoginAuthCopy, LoginConfirm},
+    background_tasks::TaskId,
+    external_login::{
+        CompleteAnnouncement, ExternalLogin, ExternalLoginSpec, LoginAuthCopy, LoginConfirm,
+    },
     App, ComposerMode, Entry, InlineChoice, InlineChoiceModal, InlineChoiceOption,
     InlineChoicePending,
 };
@@ -113,6 +116,9 @@ impl App {
     }
 
     async fn run_claude_code_logout(&mut self) -> anyhow::Result<()> {
+        // A login's check still pending would report the sign-in this ends.
+        self.tasks
+            .abort(|id| *id == TaskId::ExternalLoginCheck(ExternalLogin::ClaudeCode));
         // Always run logout, then treat a fresh status query as the truth.
         // Child failure is extra detail only.
         let logout_result = auth::logout().await;
@@ -231,6 +237,7 @@ Cancel if you did not mean to sign in.",
 
 fn claude_login_spec() -> ExternalLoginSpec<ClaudeAuthStatus, ClaudeAuthError> {
     ExternalLoginSpec {
+        login: ExternalLogin::ClaudeCode,
         command_label: "claude-agent-acp --cli auth login",
         resolve: || executable::resolve(&Ambient::ThisProcess),
         login_args: auth::login_args(),
@@ -265,6 +272,5 @@ fn claude_login_spec() -> ExternalLoginSpec<ClaudeAuthStatus, ClaudeAuthError> {
         handoff_notice: auth::login_handoff_notice().into(),
         handoff_status: auth::login_handoff_status(),
         complete_announcement: CompleteAnnouncement::StatusOnly,
-        after_success: None,
     }
 }

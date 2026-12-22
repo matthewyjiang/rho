@@ -32,6 +32,8 @@ pub(super) enum TaskId {
     CustomModels,
     SyntaxWarmup,
     InteractiveLogin,
+    /// Whether the CLI a login handed the terminal to is signed in.
+    ExternalLoginCheck(super::external_login::ExternalLogin),
     GithubPr,
     UsageLimits(Option<rho_protocol::LimitsSectionId>),
     DoctorProbe(DoctorProbeId),
@@ -71,6 +73,7 @@ pub(super) enum SessionOutput {
     CustomModels,
     SyntaxWarmup,
     InteractiveLogin(Box<super::login_pending::FinishedInteractiveLogin>),
+    ExternalLoginCheck(super::external_login::CheckedLogin),
 }
 
 impl From<UiOutput> for TaskOutput {
@@ -342,6 +345,10 @@ impl App {
             SessionOutput::InteractiveLogin(finished) => {
                 self.apply_interactive_login(*finished, terminal).await?;
                 Ok(false)
+            }
+            SessionOutput::ExternalLoginCheck(checked) => {
+                self.apply_external_login_check(checked);
+                Ok(true)
             }
         }
     }

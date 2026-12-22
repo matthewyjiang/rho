@@ -14,7 +14,9 @@ use crate::tui::DefaultTerminal;
 use rho_providers::auth::browser::BrowserAvailability;
 
 use super::{
-    external_login::{CompleteAnnouncement, ExternalLoginSpec, LoginAuthCopy, LoginConfirm},
+    external_login::{
+        CompleteAnnouncement, ExternalLogin, ExternalLoginSpec, LoginAuthCopy, LoginConfirm,
+    },
     App, Entry,
 };
 
@@ -48,6 +50,7 @@ impl App {
 fn devin_login_spec(flow: LoginFlow) -> ExternalLoginSpec<DevinStatus, DevinProbeError> {
     let command = flow.command_line();
     ExternalLoginSpec {
+        login: ExternalLogin::Devin,
         command_label: command,
         resolve: || executable::resolve(&Ambient::ThisProcess).map_err(DevinProbeError::from),
         login_args: flow.args(),
@@ -65,7 +68,6 @@ fn devin_login_spec(flow: LoginFlow) -> ExternalLoginSpec<DevinStatus, DevinProb
         handoff_notice: format!("handing the terminal to {command}"),
         handoff_status: command.into(),
         complete_announcement: CompleteAnnouncement::NoticeAndStatus,
-        after_success: None,
     }
 }
 

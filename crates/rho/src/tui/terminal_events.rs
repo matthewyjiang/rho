@@ -1,8 +1,11 @@
-use std::io;
+#[cfg(not(windows))]
+use std::time::Duration;
+use std::{collections::VecDeque, io};
 
 use crossterm::event::{Event, EventStream};
 #[cfg(windows)]
 use futures_util::StreamExt;
+use ratatui::layout::Position;
 
 #[cfg(not(windows))]
 #[path = "wake_gated_stream.rs"]
@@ -65,6 +68,39 @@ impl TerminalEvents {
             }
         }
     }
+}
+
+/// Asks the terminal where the cursor is after a [`TerminalEvents`] was
+/// dropped. Input that is already waiting moves to `read_ahead`. `None` when
+/// the terminal does not say.
+///
+/// Dropping an `EventStream` wakes its thread. An idle thread never takes that
+/// wake-up, so the next read does: the cursor query would fail at once, and
+/// its late reply would answer the next query with an old position.
+#[cfg(not(windows))]
+pub(super) fn cursor_after_reader(
+    read_ahead: &mut VecDeque<io::Result<Event>>,
+) -> Option<Position> {
+    // Tripwire: `poll` returns at once, on waiting input or on the wake-up
+    // this drop leaves. It only waits if a stream dropped earlier takes both
+    // wake-ups, which clears them too. Same bound as crossterm's cursor query.
+    const LIMIT: Duration = Duration::from_secs(2);
+    // After bytes that decode to no event, such as a stray paste end, crossterm
+    // reads again without a timeout, which would block until the next key.
+    let _nonblocking = crate::stdio::NonblockingStdin::acquire().ok()?;
+    drop(EventStream::new());
+    while crossterm::event::poll(LIMIT).ok()? {
+        read_ahead.push_back(crossterm::event::read());
+    }
+    crossterm::cursor::position().ok().map(Position::from)
+}
+
+/// Windows answers from the console, not from input.
+#[cfg(windows)]
+pub(super) fn cursor_after_reader(
+    _read_ahead: &mut VecDeque<io::Result<Event>>,
+) -> Option<Position> {
+    crossterm::cursor::position().ok().map(Position::from)
 }
 
 fn event_result(event: Option<io::Result<Event>>) -> io::Result<Event> {

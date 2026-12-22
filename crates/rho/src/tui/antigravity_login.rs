@@ -13,7 +13,9 @@ use crate::antigravity_runtime::{
 };
 
 use super::{
-    external_login::{CompleteAnnouncement, ExternalLoginSpec, LoginAuthCopy, LoginConfirm},
+    external_login::{
+        CompleteAnnouncement, ExternalLogin, ExternalLoginSpec, LoginAuthCopy, LoginConfirm,
+    },
     App, Entry,
 };
 
@@ -45,6 +47,7 @@ impl App {
 
 fn antigravity_login_spec() -> ExternalLoginSpec<AntigravityStatus, AntigravityProbeError> {
     ExternalLoginSpec {
+        login: ExternalLogin::Antigravity,
         command_label: "agy acp --login",
         resolve: || executable::resolve(&Ambient::ThisProcess).map_err(AntigravityProbeError::from),
         login_args: executable::LOGIN_ARGS,
@@ -64,7 +67,6 @@ fn antigravity_login_spec() -> ExternalLoginSpec<AntigravityStatus, AntigravityP
         handoff_notice: "handing the terminal to agy acp --login".into(),
         handoff_status: "agy acp --login".into(),
         complete_announcement: CompleteAnnouncement::NoticeAndStatus,
-        after_success: None,
     }
 }
 

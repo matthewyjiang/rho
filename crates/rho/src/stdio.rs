@@ -33,6 +33,38 @@ pub(crate) fn stdin_is_foreground_terminal() -> bool {
     true
 }
 
+/// Makes reads of stdin return at once until dropped. The flag belongs to the
+/// open terminal, which stdout usually shares, so writes are affected too.
+#[cfg(unix)]
+pub(crate) struct NonblockingStdin {
+    flags: libc::c_int,
+}
+
+#[cfg(unix)]
+impl NonblockingStdin {
+    pub(crate) fn acquire() -> std::io::Result<Self> {
+        // SAFETY: these `fcntl` commands take no pointers.
+        let flags = unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_GETFL) };
+        if flags < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let set =
+            unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+        if set < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { flags })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for NonblockingStdin {
+    fn drop(&mut self) {
+        // SAFETY: as in `acquire`.
+        let _ = unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_SETFL, self.flags) };
+    }
+}
+
 /// True when stdin is a pipe, socket, or redirected file rather than a TTY or
 /// null device.
 ///
