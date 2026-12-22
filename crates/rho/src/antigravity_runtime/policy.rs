@@ -17,7 +17,7 @@ use agent_client_protocol::v1::schema::{
     AuthMethod, AuthMethodId, RequestPermissionRequest, SessionConfigOption, SessionModeId,
     ToolKind,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::{
     acp_runtime::{
@@ -38,7 +38,12 @@ use super::{
     ANTIGRAVITY_LABEL,
 };
 
-/// How agy 1.5.21 names an MCP server's tools: `mcp_rho_<tool>`.
+/// How agy names the tools of an MCP server it loads eagerly:
+/// `mcp_rho_<tool>`. Up to 1.5.25 it loaded every server so. From 1.5.26 it
+/// loads a server the client declares lazily, and the model calls its tools
+/// through agy's own `call_mcp_tool`, unless the session's `_meta` names the
+/// server in `antigravity.eagerMcpServers`, as a run that serves rho's tools
+/// does ([`RhoTools::mcp_servers`]). Recorded against agy 1.6.2.
 pub(crate) const MCP_TOOL_NAMING: McpToolNaming = McpToolNaming::separated_by("_");
 
 /// Bound Antigravity run policy. `prepare` must run before the session
@@ -54,7 +59,7 @@ pub(crate) struct AntigravityAcpPolicy {
     /// Recorded against agy 1.5.16 (ACP server 1.5.21).
     system_prompt: PromptPolicy,
     /// Whether the run serves its agent rho's tools, whose server its
-    /// agent file then lists.
+    /// agent file then lists and its session loads eagerly.
     rho_tools: RhoTools,
     /// Set by `prepare`; permission requests before it fail closed.
     prepared: Option<Prepared>,
@@ -68,7 +73,8 @@ enum RhoTools {
 }
 
 impl RhoTools {
-    /// The MCP servers the run's agent file lists.
+    /// The MCP servers the run's agent file lists, and the session's
+    /// `_meta.antigravity.eagerMcpServers` names.
     fn mcp_servers(self) -> &'static [&'static str] {
         match self {
             Self::Unserved => &[],
@@ -169,14 +175,22 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         &self,
         _nested: NestedAgents,
     ) -> Option<agent_client_protocol::v1::schema::Meta> {
+        let mut antigravity = Map::new();
         match &self.system_prompt {
             PromptPolicy::Extend(text) if !text.trim().is_empty() => {
-                json!({"antigravity": {"systemPrompt": {"append": text}}})
-                    .as_object()
-                    .cloned()
+                antigravity.insert("systemPrompt".into(), json!({"append": text}));
             }
-            PromptPolicy::Extend(_) | PromptPolicy::Replace(_) => None,
+            PromptPolicy::Extend(_) | PromptPolicy::Replace(_) => {}
         }
+        // Sent with each reopen too: agy does not keep it with the session.
+        let eager = self.rho_tools.mcp_servers();
+        if !eager.is_empty() {
+            antigravity.insert("eagerMcpServers".into(), json!(eager));
+        }
+        if antigravity.is_empty() {
+            return None;
+        }
+        Some(Map::from_iter([("antigravity".into(), antigravity.into())]))
     }
 
     fn session_mode(&self) -> Option<SessionModeId> {
@@ -209,13 +223,14 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             })
     }
 
-    /// agy 1.5.21 names an MCP tool's call as [`MCP_TOOL_NAMING`] says,
-    /// kind `other`, in its `tool_call`, its updates and its permission
-    /// ask, and puts no tool name in `_meta`. Its `_` is ambiguous: a
-    /// server `rho_watch`'s tool `pull_request` would read as rho's
-    /// `watch_pull_request`. That is safe only because the run's agent file
-    /// lists no server but `rho` ([`RhoTools::mcp_servers`]), so every MCP
-    /// call agy makes is to the run's.
+    /// agy names a call of an eagerly loaded MCP tool as
+    /// [`MCP_TOOL_NAMING`] says, kind `other`, in its `tool_call`, its
+    /// updates and its permission ask, and puts no tool name in `_meta`. Its
+    /// `_` is ambiguous: a server `rho_watch`'s tool `pull_request` would
+    /// read as rho's `watch_pull_request`. That is safe only because the
+    /// run's agent file lists no server but `rho`
+    /// ([`RhoTools::mcp_servers`]), so every MCP call agy makes is to the
+    /// run's.
     fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
         if call.kind != Some(ToolKind::Other) {
             return None;
