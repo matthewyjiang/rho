@@ -4,7 +4,8 @@
 //! down; the next prompt or attach reopens it from its file. A session that
 //! has saved nothing yet has no file to reopen from, so it is discarded
 //! instead: torn down the same way, and its job forgotten, so the daemon
-//! lists it no more and a request for it finds nothing saved. An unloaded
+//! lists it no more and a request for it finds nothing saved; the empty
+//! folder the daemon made for it goes too (see `dropped_folder`). An unloaded
 //! session that watches a pull request, whose client asked for daemon
 //! turns, leaves its opening in memory, so news can reopen it (see
 //! `pull_request_wake`).
@@ -32,7 +33,8 @@ use rho_sdk::SessionId;
 use tokio::time::Instant;
 
 use super::{
-    engine::Engine, self_questions::OwnQuestions, worktree::Prune, LoadedSession, Sessions,
+    dropped_folder::Dropped, engine::Engine, self_questions::OwnQuestions, worktree::Prune,
+    LoadedSession, Sessions,
 };
 use crate::app::{
     background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
@@ -223,6 +225,8 @@ impl Sessions {
                     "kept the worktree of a discarded unsaved session; cleanup checks it as one no session owns"
                 );
             }
+            self.remove_dropped_folders(vec![Dropped::of(session)])
+                .await;
             tracing::info!(
                 session = %id,
                 job = %session.job,

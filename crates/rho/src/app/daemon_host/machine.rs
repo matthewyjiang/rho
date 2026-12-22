@@ -93,6 +93,8 @@ pub(super) struct Machine {
     /// Answers `rho/mesh/*`.
     mesh: Mesh,
     sessions: std::sync::Weak<super::sessions::Sessions>,
+    /// Shared with the sessions, which remove those of dropped ones.
+    made_folders: std::sync::Arc<super::machine_fs::MadeFolders>,
     pub(super) uploads: super::sessions::uploads::Service,
 }
 
@@ -204,6 +206,7 @@ impl Machine {
         Self {
             uploads,
             sessions: std::sync::Arc::downgrade(sessions),
+            made_folders: std::sync::Arc::clone(sessions.made_folders()),
             ..Self::with_login(rho_home, login, daemon)
         }
     }
@@ -221,6 +224,20 @@ impl Machine {
     #[cfg(test)]
     pub(super) fn with_environment(rho_home: &Path, environment: ClientEnvironment) -> Self {
         Self::with(rho_home, Environment::Given(environment), Daemon::idle())
+    }
+
+    /// [`Self::without_login`], the machine of the daemon that hosts
+    /// `sessions`: for tests of what its calls leave the sessions.
+    #[cfg(test)]
+    pub(super) fn hosting(
+        rho_home: &Path,
+        sessions: &std::sync::Arc<super::sessions::Sessions>,
+    ) -> Self {
+        Self {
+            sessions: std::sync::Arc::downgrade(sessions),
+            made_folders: std::sync::Arc::clone(sessions.made_folders()),
+            ..Self::without_login(rho_home)
+        }
     }
 
     fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
@@ -248,6 +265,7 @@ impl Machine {
             // None; the daemon's machine hands over its identity.
             mesh: Mesh::default(),
             sessions: Default::default(),
+            made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             uploads: super::sessions::uploads::Service::default(),
         }
     }
@@ -356,6 +374,11 @@ async fn read_login(login: &Login) -> (ClientEnvironment, Origin) {
 }
 
 impl Machine {
+    /// The folders it made for sessions.
+    pub(super) fn made_folders(&self) -> &std::sync::Arc<super::machine_fs::MadeFolders> {
+        &self.made_folders
+    }
+
     fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
         self.sessions
             .upgrade()

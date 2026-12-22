@@ -103,6 +103,7 @@ mod child_questions;
 mod commands_refresh;
 mod configure;
 mod cost;
+mod dropped_folder;
 mod engine;
 mod engine_replay;
 mod errors;
@@ -246,6 +247,8 @@ pub(super) struct Sessions {
     unloading: tokio::sync::RwLock<()>,
     /// The daemon's Rho home, whose saved sessions [`marks`] marks.
     rho_home: PathBuf,
+    /// The folders the daemon made for sessions (see [`dropped_folder`]).
+    made_folders: Arc<super::machine_fs::MadeFolders>,
     /// Where the sessions' T3 wake watchers keep their files (see
     /// [`t3_wake`]).
     wakes: WakeDir,
@@ -785,6 +788,7 @@ impl Sessions {
             stop_told: std::sync::OnceLock::new(),
             unloading: tokio::sync::RwLock::new(()),
             rho_home: rho_home.to_path_buf(),
+            made_folders: Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             wakes: WakeDir::in_home(rho_home),
             worktrees: crate::worktree::root(rho_home),
             restart_resumes: RestartResumes::default(),
@@ -853,6 +857,9 @@ impl Sessions {
         first: FirstTurn,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let session = opened.engine.session_id().clone();
+        if let Some(runtime) = opened.engine.as_rho() {
+            self.keep_added_dirs(runtime.added_dirs().as_slice());
+        }
         let agent = opened.engine.job_agent();
         // A session new to the daemon leaves nothing saved if it is refused;
         // a reopened one keeps its file.

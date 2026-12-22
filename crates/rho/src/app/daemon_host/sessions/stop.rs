@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rho_protocol::{DetachReason, RpcError};
 
-use super::{errors::stopping, Sessions};
+use super::{dropped_folder::Dropped, errors::stopping, Sessions};
 
 /// How long the daemon's stop waits for its turns to save once it was
 /// asked to stop, before it records them interrupted and exits anyway.
@@ -37,6 +37,14 @@ impl Sessions {
         let told = *self.stop_told.get_or_init(|| told);
         self.stopping.cancel();
         for session in loaded.values() {
+            // A client that follows an unsaved session may open another in
+            // its folder once a daemon answers again, as the TUI does after
+            // a restart, so the folder stays. Under `loaded` still, so a
+            // second stop, which finds the feeds closed, cannot drain the
+            // sessions before this.
+            if session.feed.followed() {
+                self.made_folders.forget(&session.workspace);
+            }
             session.feed.close(told);
         }
     }
@@ -45,7 +53,8 @@ impl Sessions {
     /// [`Self::begin_stop`] has not. Stops each turn, waits until
     /// [`DRAIN_TIMEOUT`] after `stop_requested` for the turns to save and
     /// the runtimes to tear down, the idle unload's included, and records
-    /// every job still under way as interrupted. Returns whether every turn
+    /// every job still under way as interrupted. The empty folders the daemon
+    /// made for sessions that saved nothing go too. Returns whether every turn
     /// saved and every runtime was torn down in time.
     pub(in crate::app::daemon_host) async fn stop(
         &self,
@@ -63,7 +72,8 @@ impl Sessions {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
-                let staged = if engine.is_saved() {
+                let saved = engine.is_saved();
+                let staged = if saved {
                     Ok(None)
                 } else {
                     self.stage_discard(session).await
@@ -78,9 +88,9 @@ impl Sessions {
                     Err(_) => false,
                 };
                 engine.shutdown().await;
-                return retired;
+                return (retired, (!saved).then(|| Dropped::of(session)));
             }
-            true
+            (true, None)
         });
         let deadline = stop_requested + DRAIN_TIMEOUT;
         let (teardowns, unloads, pending) = tokio::join!(
@@ -95,8 +105,18 @@ impl Sessions {
                 "turns did not save within DRAIN_TIMEOUT of the stop request; exiting anyway"
             );
         }
-        if !matches!(pending, Ok(true)) || teardowns.is_ok_and(|retired| retired.contains(&false)) {
+        let (retired, dropped): (Vec<_>, Vec<_>) =
+            teardowns.unwrap_or_default().into_iter().unzip();
+        if !matches!(pending, Ok(true)) || retired.contains(&false) {
             tracing::warn!("could not retire discarded session uploads at shutdown");
+        }
+        // Only once every session is torn down: one cut off by the deadline
+        // may still work in a folder.
+        if drained {
+            let removed = self.remove_dropped_folders(dropped.into_iter().flatten().collect());
+            if tokio::time::timeout_at(deadline, removed).await.is_err() {
+                tracing::warn!("could not remove the folders of unsaved sessions in time");
+            }
         }
         // After the sessions, which close their contexts as they tear down.
         if let Some(browsers) = &self.browsers {

@@ -46,7 +46,7 @@ use super::{
     },
     engine::Engine,
     grant, mode_cap,
-    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder, Workspace},
+    open::{config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
     open_failed::{open_failed, ModeUnsupported},
     options, reopen,
     reopen::FirstTurn,
@@ -339,7 +339,9 @@ impl Sessions {
             AskedMode::Unasked | AskedMode::HeldTo(_) => None,
         };
         self.refuse_when_stopping()?;
-        let workspace = Workspace::parse("cwd", &cwd)?;
+        let (workspace, opening_in) = self.workspace_to_open(&cwd)?;
+        // Before the open resolves them, so one gone already fails it.
+        self.keep_added_dirs(&setup.additional_directories);
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
         let parent = parent.as_ref().map(reopen::parse_session).transpose()?;
@@ -573,6 +575,8 @@ impl Sessions {
             )
             .await
             .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
+        // The session's job names its workspace now.
+        drop(opening_in);
         tracing::info!(%session, %job, "opened session");
         let mut opened = SessionNewResponse {
             session: session_to_wire(session),

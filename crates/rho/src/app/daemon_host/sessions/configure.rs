@@ -124,6 +124,9 @@ impl Sessions {
             wire::SessionChange::ModelAfterCompaction { .. }
         );
         let change = Change::parse(params.change)?;
+        if let Change::AddDirectory(dir) = &change {
+            self.keep_added_dirs(std::slice::from_ref(dir));
+        }
         let (options, _) = self
             .apply_change(&params.session, change, after_compaction)
             .await?;
