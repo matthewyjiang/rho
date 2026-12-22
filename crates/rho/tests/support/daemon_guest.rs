@@ -50,7 +50,8 @@ fn feed(
         .json(&json!({"token":token,"prompt":prompt}))
 }
 
-// Covers: owner disconnect, idle unload or a stale revoke must not break the current link.
+// Covers: owner disconnect, idle unload, a stale revoke or running out of open files must not
+// break the current link.
 // Owner: daemon lifecycle and browser HTTP boundary. One test owns the production port.
 #[tokio::test]
 async fn guest_link_outlives_the_owner_but_not_revocation() {
@@ -199,6 +200,8 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
             .status(),
         200
     );
+    #[cfg(target_os = "linux")]
+    guest_waits_for_open_files(&sandbox, &http).await;
     next.request::<GuestRevoke>(&GuestRevokeParams::new(prompt.grant.id))
         .await
         .unwrap();
@@ -237,6 +240,25 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         .send()
         .await
         .is_err());
+}
+
+/// The guest who comes while the daemon is out of open files is served once
+/// some are free, and the link stays.
+#[cfg(target_os = "linux")]
+async fn guest_waits_for_open_files(sandbox: &Sandbox, http: &reqwest::Client) {
+    use super::open_files::set_open_file_limit;
+    let pid = sandbox.isolated.daemon_pid().unwrap();
+    let limit = set_open_file_limit(pid, 0);
+    let (response, ()) = tokio::join!(http.get(format!("http://{ADDRESS}/guest")).send(), async {
+        sandbox
+            .poll_until("the guest link to run out of open files", async || {
+                let log = sandbox.isolated.daemon_log();
+                log.contains("guest link: out of open files").then_some(())
+            })
+            .await;
+        set_open_file_limit(pid, limit);
+    });
+    assert_eq!(response.unwrap().status(), 200);
 }
 
 #[cfg(unix)]

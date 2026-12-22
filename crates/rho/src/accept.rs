@@ -207,4 +207,4 @@ impl<N: FnMut(Notice)> Accepting<N> {
 
 #[cfg(test)]
 #[path = "accept_tests.rs"]
-mod tests;
+pub(crate) mod tests;

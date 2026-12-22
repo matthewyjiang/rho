@@ -326,3 +326,7 @@ pub(crate) fn end_process(pid: u32, ends: &dyn Fn(&Path) -> bool) -> io::Result<
         _ => Err(io::Error::last_os_error()),
     }
 }
+
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;

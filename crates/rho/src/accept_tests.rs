@@ -15,7 +15,8 @@ const BROKEN: i32 = libc::EINVAL;
 #[cfg(windows)]
 const BROKEN: i32 = windows_sys::Win32::Networking::WinSock::WSAEINVAL;
 
-fn out_of_files() -> io::Error {
+/// What an accept fails with once this process has no file left.
+pub(crate) fn out_of_files() -> io::Error {
     io::Error::from_raw_os_error(OUT_OF_FILES)
 }
 

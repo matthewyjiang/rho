@@ -10,6 +10,7 @@ use std::{
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer};
 
 use super::pipe::{self, PipeServer};
+use crate::accept::Listen;
 
 /// The listener's end of a connection.
 pub(crate) type LocalAccepted = NamedPipeServer;
@@ -32,9 +33,13 @@ impl LocalListener {
         let pipe = PipeServer::create(&name)?;
         Ok((Self { pipe }, name))
     }
+}
+
+impl Listen for LocalListener {
+    type Connection = LocalAccepted;
 
     /// The next connection. Only this user can open the pipe. Cancel safe.
-    pub(crate) async fn accept(&mut self) -> io::Result<LocalAccepted> {
+    async fn accept(&mut self) -> io::Result<LocalAccepted> {
         self.pipe.accept().await
     }
 }

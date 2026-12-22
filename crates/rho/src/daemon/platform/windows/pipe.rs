@@ -82,6 +82,23 @@ impl PipeServer {
     }
 }
 
+#[cfg(test)]
+impl PipeServer {
+    /// [`Self::create`], but no second instance of the pipe can be made, as
+    /// when the system has nothing left to make one with.
+    pub(super) fn create_only(name: &OsStr) -> io::Result<Self> {
+        let next = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .create(name)?;
+        Ok(Self {
+            name: name.to_owned(),
+            security: OwnerOnly::new()?,
+            next: Some(next),
+        })
+    }
+}
+
 impl Drop for PipeServer {
     /// Leaves no instance a client could still connect to. Dropping the
     /// waiting instance only asks for its handle to be closed: it stays open,
