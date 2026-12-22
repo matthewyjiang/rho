@@ -99,9 +99,9 @@ pub(in super::super) fn check_agent_model(
     engine: AgentRuntime,
     asked: &wire::SetupModel,
 ) -> Result<(), RpcError> {
-    if engine == AgentRuntime::Rho {
+    let Some(own) = engine.model_provider() else {
         return Ok(());
-    }
+    };
     let wire::ModelRef { provider, model } = &asked.model;
     let refused = |why: String| {
         invalid(format!(
@@ -111,7 +111,7 @@ pub(in super::super) fn check_agent_model(
     if runtimes::model_runtime(&asked.model) != engine {
         let runtime = engine.display_name();
         return Err(refused(format!(
-            "it is not a model of {runtime}, which runs this session; leave `model` out for {runtime}'s default, or name one of {runtime}'s own models"
+            "it is not a model of {runtime}, which runs this session; leave `model` out for {runtime}'s default, or name one of its own as `{own}/<model>`"
         )));
     }
     match capabilities::unavailable(engine.into(), wire::SessionCapability::SwitchModel) {
