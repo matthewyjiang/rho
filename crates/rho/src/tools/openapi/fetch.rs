@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
+use crate::error_causes::with_causes;
+
 use super::{
     config::SpecLocation,
     response::{read_body, BodyError},
@@ -218,7 +220,7 @@ impl SpecFetch<'_> {
         let response = request
             .send()
             .await
-            .map_err(|error| error.without_url().to_string())?;
+            .map_err(|error| with_causes(&error.without_url()))?;
         let status = response.status();
         if status == StatusCode::NOT_MODIFIED {
             return Ok(Download::NotModified);
@@ -244,7 +246,7 @@ impl SpecFetch<'_> {
                 .await
                 .map_err(|error| match error {
                     BodyError::TooLarge { size, limit } => too_large(size, limit),
-                    BodyError::Transport(error) => error.without_url().to_string(),
+                    BodyError::Transport(error) => with_causes(&error.without_url()),
                 })?;
         Ok(Download::Fresh { meta, bytes })
     }

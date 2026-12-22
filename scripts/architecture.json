@@ -67,7 +67,7 @@
         ["reqwest", "::", "get"]
       ],
       "allow": [
-        "crates/rho/src/lib.rs",
+        "crates/rho/src/tls.rs",
         "crates/rho-providers/src/tls.rs"
       ],
       "reason": "reqwest rustls-no-provider panics unless ring is installed; use reqwest_client / reqwest_client_builder"

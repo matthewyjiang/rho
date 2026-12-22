@@ -10,6 +10,8 @@ use {
     rho_tools::tool::ToolError,
 };
 
+use crate::error_causes::with_causes;
+
 use super::{
     normalize_domain_filters, read_bounded_text, recency_label, search_error, SearchBackendConfig,
     SearchItem,
@@ -184,10 +186,12 @@ async fn send_openai_search_request(
         }
     }
 
-    let response =
-        request.json(body).send().await.map_err(|err| {
-            search_error(format!("OpenAI web search request failed: {err}"), secrets)
-        })?;
+    let response = request.json(body).send().await.map_err(|err| {
+        search_error(
+            format!("OpenAI web search request failed: {}", with_causes(&err)),
+            secrets,
+        )
+    })?;
     read_bounded_text(response, secrets).await
 }
 

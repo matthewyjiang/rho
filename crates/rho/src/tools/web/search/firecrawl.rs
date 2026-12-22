@@ -2,6 +2,8 @@ use serde_json::{json, Value};
 
 use rho_tools::tool::ToolError;
 
+use crate::error_causes::with_causes;
+
 use super::{
     normalize_domain_filters, read_bounded_text, search_error, SearchBackendConfig, SearchItem,
 };
@@ -51,7 +53,7 @@ pub(super) async fn search(
 
     let response = request.send().await.map_err(|error| {
         search_error(
-            format!("Firecrawl search request failed: {error}"),
+            format!("Firecrawl search request failed: {}", with_causes(&error)),
             &secrets,
         )
     })?;

@@ -213,7 +213,15 @@ fn provider_error_from_transport_request(error: TransportError) -> ProviderError
                 Some(cause) => format!("provider request failed to connect: {cause}"),
                 None => "provider request failed to connect".into(),
             },
-            Retryability::Retryable,
+            // Asking again installs no certificates.
+            if error
+                .os_cause()
+                .is_some_and(crate::tls::names_no_ca_certificates)
+            {
+                Retryability::Permanent
+            } else {
+                Retryability::Retryable
+            },
         ),
         TransportFailureKind::Other => ProviderError::new(
             ProviderErrorKind::Unavailable,

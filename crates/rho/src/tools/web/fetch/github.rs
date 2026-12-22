@@ -9,6 +9,8 @@ use url::Url;
 
 use rho_tools::tool::ToolError;
 
+use crate::error_causes::with_causes;
+
 use super::FetchedTarget;
 
 pub(in crate::tools::web) async fn fetch_via_api(
@@ -175,7 +177,9 @@ async fn github_api_json(
     request
         .send()
         .await
-        .map_err(|err| ToolError::Message(format!("GitHub API request failed: {err}")))?
+        .map_err(|err| {
+            ToolError::Message(format!("GitHub API request failed: {}", with_causes(&err)))
+        })?
         .error_for_status()
         .map_err(|err| ToolError::Message(format!("GitHub API request failed: {err}")))?
         .json()

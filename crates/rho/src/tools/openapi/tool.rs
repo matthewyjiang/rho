@@ -22,6 +22,8 @@ use rho_sdk::{
 use serde_json::Value;
 use url::{Origin, Url};
 
+use crate::error_causes::with_causes;
+
 use super::{
     config::SourceHeaders,
     request::{PlannedRequest, RequestShape},
@@ -182,7 +184,7 @@ impl OpenApiTool {
             let response = request
                 .send()
                 .await
-                .map_err(|error| self.failure(error.without_url().to_string()))?;
+                .map_err(|error| self.failure(with_causes(&error.without_url())))?;
             if response.status().is_redirection() {
                 if let Some(location) = response.headers().get(LOCATION) {
                     let target = location
@@ -223,7 +225,7 @@ impl OpenApiTool {
                     BodyError::TooLarge { size, limit } => self.failure(format!(
                         "response body is {size} bytes, over max_response_bytes ({limit} bytes)"
                     )),
-                    BodyError::Transport(error) => self.failure(error.without_url().to_string()),
+                    BodyError::Transport(error) => self.failure(with_causes(&error.without_url())),
                 })?
         };
         let credential = self.source.headers.query.as_ref().map(|(name, _)| name);
