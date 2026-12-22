@@ -16,10 +16,11 @@ fn the_methods_that_need_answer_are_in_name_order() {
     }
 }
 
-// Covers: only a person's frontend may inspect or commit inference setup or manage guest links.
-// Owner: daemon protocol admission, before decoding a proposed destination.
+// Covers: only a person's frontend may inspect or commit inference setup, manage guest links or
+// change plugins, while an agent may still list plugins.
+// Owner: daemon protocol admission, before params are decoded.
 #[test]
-fn inference_setup_and_guest_management_require_a_frontend_on_the_selected_machine() {
+fn only_a_persons_frontend_may_set_up_inference_manage_guests_or_change_plugins() {
     for (opener, role, capabilities, expected) in [
         (
             Opener::Device,
@@ -74,6 +75,10 @@ fn inference_setup_and_guest_management_require_a_frontend_on_the_selected_machi
             GUEST_CREATE,
             GUEST_STATUS,
             GUEST_REVOKE,
+            PLUGINS_INSTALL,
+            PLUGINS_REMOVE,
+            PLUGINS_SET_ENABLED,
+            PLUGINS_UPDATE,
         ] {
             assert_eq!(
                 client
@@ -83,5 +88,16 @@ fn inference_setup_and_guest_management_require_a_frontend_on_the_selected_machi
                 "{method} for {client:?}"
             );
         }
+        let list = match opener {
+            Opener::LinkedMachine => Err(ErrorCode::NotForLinkedMachines),
+            Opener::Device | Opener::Client => Ok(()),
+        };
+        assert_eq!(
+            client
+                .permit(PLUGINS_LIST)
+                .map_err(|error| error.error_code().unwrap()),
+            list,
+            "{PLUGINS_LIST} for {client:?}"
+        );
     }
 }
