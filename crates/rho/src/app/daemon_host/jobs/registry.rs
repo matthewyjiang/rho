@@ -624,6 +624,7 @@ impl JobRegistry {
         // The outcome kept was the last turn's.
         record.outcome = None;
         record.turn = Some(turn);
+        prompted::turn_started(record);
         // A session that owes its starter word is at work on it again: a
         // stop it was about to be told of no longer holds (see
         // `stop_unreported`, which this lock orders against).
@@ -715,7 +716,9 @@ impl JobRegistry {
 
     /// Records that job `id`'s turn ended as `end`, which its clients were
     /// told as `outcome`, if they were, and what it still owes its starter
-    /// (see `sessions/peer_wake.rs`), and returns where it left the job.
+    /// (see `sessions/peer_wake.rs`), and settles who was behind it by the
+    /// work it `left` (see `registry_prompted.rs`). Returns where it left
+    /// the job.
     pub(in crate::app::daemon_host) fn end_turn(
         &self,
         id: &JobId,
@@ -723,10 +726,12 @@ impl JobRegistry {
         outcome: Option<rho_protocol::TurnOutcome>,
         starter: StarterNotice,
         word: WordChange,
+        left: WorkLeft,
     ) -> Result<Moved, TransitionError> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
         self.transition(record, JobEvent::TurnEnded(end))?;
+        prompted::turn_ended(record, left);
         record.outcome = outcome;
         if let Some(turn) = record.turn.as_mut() {
             starter.record(turn);
@@ -955,6 +960,10 @@ pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQues
 #[path = "registry_hops.rs"]
 mod hops;
 pub(in crate::app::daemon_host) use hops::PeerHops;
+
+#[path = "registry_prompted.rs"]
+mod prompted;
+pub(in crate::app::daemon_host) use prompted::{PersonWaits, WorkLeft};
 
 #[path = "registry_seen.rs"]
 mod seen;

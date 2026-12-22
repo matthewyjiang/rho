@@ -20,7 +20,7 @@ use rho_protocol::{
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
 use super::{
-    super::jobs::{SentSteer, SessionJob},
+    super::jobs::{PersonWaits, SentSteer, SessionJob},
     acp_steer::{AcpSteerError, STEER_SLOTS},
     reopen::parse_session,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
@@ -59,6 +59,7 @@ impl Sessions {
         query: SessionSteerQuery,
         limit: Option<&SessionLimit>,
     ) -> Result<SessionSteerResponse, RpcError> {
+        let by_person = query.from_person();
         let attaches = query
             .attachments
             .iter()
@@ -106,7 +107,11 @@ impl Sessions {
         let written_by = self
             .prompter(limit, query.from)
             .and_then(|prompter| self.written_by(&prompter, limit));
-        let response = stage(&session, input, written_by, query.expected_turn.as_ref()).await?;
+        let staging = Staging {
+            expected: query.expected_turn.as_ref(),
+            by_person,
+        };
+        let response = stage(&session, input, written_by, staging).await?;
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
             let steer = response.id.clone();
@@ -193,7 +198,7 @@ async fn stage(
     session: &LoadedSession,
     input: UserInput,
     written_by: Option<MessageOrigin>,
-    expected_turn: Option<&TurnId>,
+    staging: Staging<'_>,
 ) -> Result<SessionSteerResponse, RpcError> {
     match session.runtime {
         AgentRuntime::Rho => {}
@@ -206,7 +211,7 @@ async fn stage(
             };
             let shown = prompt(&input)?.to_wire_blocks();
             let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
-            let id = stage_on_turn(session, expected_turn, || {
+            let id = staging.enqueue(session, || {
                 session
                     .acp_steers
                     .steer(content, shown)
@@ -215,7 +220,7 @@ async fn stage(
             return Ok(SessionSteerResponse { id });
         }
     }
-    let receipt = stage_on_turn(session, expected_turn, || {
+    let receipt = staging.enqueue(session, || {
         session
             .handle
             .steer(input.clone(), written_by.clone())
@@ -230,25 +235,43 @@ async fn stage(
     })
 }
 
-/// Hold the same lock as turn start and finish through the synchronous
-/// enqueue, never through the wait for a run's receipt. Neither the prompt
-/// gate nor the ACP inbox can switch to a later turn under this lock.
-fn stage_on_turn<T>(
-    session: &LoadedSession,
-    expected: Option<&TurnId>,
-    enqueue: impl FnOnce() -> Result<T, RpcError>,
-) -> Result<T, RpcError> {
-    let Some(expected) = expected else {
-        return enqueue();
-    };
-    let turn = session.turn();
-    if turn.active.as_ref() != Some(expected) {
-        return Err(RpcError::new(
-            ErrorCode::NotSteerable,
-            "the requested turn is no longer running",
-        ));
+/// What decides whether a steer is staged, and what staging it says of the
+/// turn that takes it.
+#[derive(Clone, Copy)]
+struct Staging<'a> {
+    /// The only turn it may join.
+    expected: Option<&'a TurnId>,
+    /// Whether a person sent it, which makes the turn theirs.
+    by_person: bool,
+}
+
+impl Staging<'_> {
+    /// Holds the same lock as turn start and finish through the synchronous
+    /// enqueue, never through the wait for a run's receipt. Neither the
+    /// prompt gate nor the ACP inbox can switch to a later turn under this
+    /// lock, so the turn a person's steer makes theirs is the one that
+    /// takes it. It is theirs even when its run refuses the steer after:
+    /// they turned to it.
+    fn enqueue<T>(
+        self,
+        session: &LoadedSession,
+        enqueue: impl FnOnce() -> Result<T, RpcError>,
+    ) -> Result<T, RpcError> {
+        let turn = session.turn();
+        if self.expected.is_some() && turn.active.as_ref() != self.expected {
+            return Err(RpcError::new(
+                ErrorCode::NotSteerable,
+                "the requested turn is no longer running",
+            ));
+        }
+        let staged = enqueue()?;
+        if self.by_person && turn.active.is_some() {
+            session
+                .jobs
+                .person_joined(&session.job, PersonWaits::NextTurn);
+        }
+        Ok(staged)
     }
-    enqueue()
 }
 
 /// The digest a steer of session `id` naming `key` is known by; an empty

@@ -33,9 +33,9 @@ mod store;
 
 pub(super) use registry::PeerHops;
 pub(super) use registry::{
-    AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing,
+    AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
     RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
-    TransitionError, UntoldEnd, Word, WordChange,
+    TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
@@ -300,6 +300,10 @@ pub(super) struct JobRecord {
     /// its next turn ends. See `registry_seen.rs`.
     #[serde(default, skip_serializing_if = "is_unseen")]
     pub(super) seen: rho_protocol::SessionSeen,
+    /// What a person still waits for from a session job's turns to come;
+    /// see `registry_prompted.rs`. [`PersonWaits::No`] for other jobs.
+    #[serde(default, skip_serializing_if = "PersonWaits::is_no")]
+    pub(super) person_waits: PersonWaits,
     /// How many hops a session job's session sent each peer it converses
     /// with since a person last prompted either of them (see
     /// `sessions/peer_hops.rs`), kept so a restart does not start the
@@ -388,6 +392,12 @@ pub(super) struct TurnRecord {
     /// answered (see `sessions/steer_keys.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) steer_keys: Vec<SentSteer>,
+    /// Who is behind the turn, a person included, where `prompter` names the
+    /// session that prompted it; see `registry_prompted.rs`. `None` in a
+    /// record an earlier daemon wrote. Read leniently: a kind a later
+    /// daemon recorded reads as unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) prompted_by: Option<rho_protocol::PromptedBy>,
 }
 
 /// A steer sent to a turn under an idempotency key, as its record keeps
@@ -413,6 +423,7 @@ impl TurnRecord {
             report: None,
             prompter: None,
             steer_keys: Vec::new(),
+            prompted_by: None,
         }
     }
 }
@@ -544,6 +555,7 @@ impl JobRecord {
             questions: Vec::new(),
             next_input_request: first_input_request(),
             seen: rho_protocol::SessionSeen::default(),
+            person_waits: PersonWaits::No,
             peer_hops: Vec::new(),
             keeping: Keeping::Stored,
         }

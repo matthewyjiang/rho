@@ -608,6 +608,19 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor stages a steer sent again twice, so a
     /// client tells one that takes the key by this name until then.
     SteerRetries,
+    /// It says who is behind each session's turn
+    /// ([`super::JobSummary::prompted_by`]). An earlier daemon never does,
+    /// so a client that alerts a person only for the turns they wait on
+    /// tells one that does by this name.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the PromptedBy feature gate; every daemon says who is behind a session's turn.
+    ///
+    /// The field is absent from a daemon of an earlier minor, as it is for a
+    /// session without a turn, so a client tells the two apart by this name
+    /// until then.
+    PromptedBy,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

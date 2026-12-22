@@ -245,7 +245,14 @@ async fn a_switch_refuses_to_move_past_a_turn_the_daemon_starts_behind_it() {
         grant: sessions.jobs.grant_of(&session.job).unwrap(),
     };
     let started = matches!(
-        sessions.start_turn(&session, &mut session.turn(), &with, None, None),
+        sessions.start_turn(
+            &session,
+            &mut session.turn(),
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            Some(rho_protocol::PromptedBy::Person)
+        ),
         Ok(Entered::Started(_))
     );
     drop(previous_turn);

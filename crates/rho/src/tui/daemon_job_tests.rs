@@ -30,6 +30,7 @@ fn subagent(run: Option<&str>, child: Option<ChildInfo>) -> JobSummary {
         worktree_stale: false,
         child,
         seen: Default::default(),
+        prompted_by: None,
     }
 }
 

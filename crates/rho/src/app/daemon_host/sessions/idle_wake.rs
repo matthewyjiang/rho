@@ -165,7 +165,12 @@ impl Sessions {
         // A busy session delivers at its turn's boundaries, and the watcher
         // looks again once that turn ended.
         let Ok(Entered::Started(turn)) = self.start_turn(
-            session, &mut slot, &with, /*key*/ None, /*limit*/ None,
+            session,
+            &mut slot,
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            Some(background.wakes_as()),
         ) else {
             return None;
         };

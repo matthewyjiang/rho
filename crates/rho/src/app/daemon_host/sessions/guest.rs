@@ -5,7 +5,7 @@ mod server;
 
 use rho_protocol::{
     Caller, ContentBlock, ErrorCode, GuestAccess, GuestCreateParams, GuestCreateResponse,
-    GuestGrant, GuestStatusResponse, IdempotencyKey, PromptAuthor, RpcError,
+    GuestGrant, GuestStatusResponse, IdempotencyKey, PromptAuthor, PromptedBy, RpcError,
 };
 use rho_sdk::CancellationToken;
 use std::{
@@ -283,7 +283,14 @@ impl Grant {
                 return Err(Closed);
             }
             let Entered::Started(started) = sessions
-                .start_turn(&session, &mut turn, &with, Some(key), None)
+                .start_turn(
+                    &session,
+                    &mut turn,
+                    &with,
+                    Some(key),
+                    /*limit*/ None,
+                    Some(PromptedBy::Person),
+                )
                 .map_err(|_| Busy)?
             else {
                 return Err(Busy);

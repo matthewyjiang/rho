@@ -344,6 +344,7 @@ impl Connection {
         }
         let mut caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
         caller.frontend = declared.permit(HOST_INFO).is_ok();
+        caller.role = Some(declared.role());
         // A linked machine's connection is no device's, whatever the hello
         // also says.
         match (bridge_peer, bridge_device) {

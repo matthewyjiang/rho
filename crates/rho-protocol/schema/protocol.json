@@ -4867,6 +4867,11 @@
           "type": "string"
         },
         {
+          "const": "prompted_by",
+          "description": "It says who is behind each session's turn\n([`super::JobSummary::prompted_by`]). An earlier daemon never does,\nso a client that alerts a person only for the turns they wait on\ntells one that does by this name.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptedBy feature gate; every daemon says who is behind a session's turn.\n\nThe field is absent from a daemon of an earlier minor, as it is for a\nsession without a turn, so a client tells the two apart by this name\nuntil then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -9708,6 +9713,17 @@
             }
           ],
           "description": "The session of another machine that started this one's session, for\na [`JobKind::Session`] job a linked machine started through session\ncontrol ([`super::SessionNewQuery::started_by`]); `parent` is then\n`None`. Absent for every other job.\n\nNEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address."
+        },
+        "prompted_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who is behind the turn under way, or the last one, of a\n[`JobKind::Session`] job. It may become [`PromptedBy::Person`] while\nthe turn runs and as it ends, so read it with the end. The turn that\ncontinues one a restart interrupted keeps that one's. Absent before\nthe first turn, for a turn an earlier daemon ran, for other jobs,\nand from a daemon that does not name\n[`super::DaemonFeature::PromptedBy`], which says nothing of who\nprompted."
         },
         "queue": {
           "anyOf": [
@@ -15945,6 +15961,31 @@
         }
       ],
       "description": "What a part of the system prompt is."
+    },
+    "PromptedBy": {
+      "anyOf": [
+        {
+          "const": "person",
+          "description": "A person, through a client of theirs on any device\n([`super::ClientRole::Frontend`]): they prompted the turn, steered\nit, answered a request of it or acted on a surface it shows, whoever\nstarted it, or did so between turns and this one takes it. Also a\nturn that leaves nothing running of the work a person was waiting\non: the one that gives them the result.",
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "Another agent alone: a session, of this machine or a linked one,\nthat prompted the turn, or whose turn's end, question or answer woke\nthis session; or an agent outside any session, as an MCP client of\n`rho mcp serve` is. Also a turn woken to hear that a question the\nsession asked timed out.",
+          "type": "string"
+        },
+        {
+          "const": "rho",
+          "description": "Rho, which started the turn for what happened outside the session's\nturns: a process, subagent or workflow run of the session's own that\nfinished, or news of a pull request it watches.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Who is behind a session's turn, as [`JobSummary::prompted_by`] says: who\nwaits on what it answers. Protocol minors may add kinds."
     },
     "ProtocolVersion": {
       "description": "A protocol version. Major 0 is the unstable protocol: every minor may\nchange anything. From major 1 on, minors add optional fields, methods,\nand error codes, and only majors may change anything.",

@@ -8,7 +8,8 @@ use super::{HeldBy, QuestionState, SavedQuestion};
 use crate::{
     app::{
         daemon_host::jobs::{
-            JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
+            JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord,
+            WordChange, WorkLeft,
         },
         mesh::addressed::Addressed,
         peer_sessions::Stop,
@@ -176,7 +177,14 @@ fn a_stop_names_the_open_question_it_waits_on() {
             answer: "asked".into(),
         };
         registry
-            .end_turn(&id, TurnEnd::Completed, None, StarterNotice::Nothing, ended)
+            .end_turn(
+                &id,
+                TurnEnd::Completed,
+                None,
+                StarterNotice::Nothing,
+                ended,
+                WorkLeft::Nothing,
+            )
             .unwrap();
         for (question, answered) in questions {
             registry.ask_question(&id, asked(question));

@@ -81,6 +81,10 @@ impl Declared {
         ))
     }
 
+    pub(crate) fn role(&self) -> ClientRole {
+        self.role
+    }
+
     /// Refuses `method` when a linked machine opened this connection and it
     /// is not session control, when the bridge opened it and the method
     /// serves this machine's own clients only, or when it needs a capability this

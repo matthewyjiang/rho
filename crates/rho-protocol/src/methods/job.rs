@@ -132,6 +132,36 @@ impl JobState {
     }
 }
 
+/// Who is behind a session's turn, as [`JobSummary::prompted_by`] says: who
+/// waits on what it answers. Protocol minors may add kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PromptedBy {
+    /// A person, through a client of theirs on any device
+    /// ([`super::ClientRole::Frontend`]): they prompted the turn, steered
+    /// it, answered a request of it or acted on a surface it shows, whoever
+    /// started it, or did so between turns and this one takes it. Also a
+    /// turn that leaves nothing running of the work a person was waiting
+    /// on: the one that gives them the result.
+    Person,
+    /// Another agent alone: a session, of this machine or a linked one,
+    /// that prompted the turn, or whose turn's end, question or answer woke
+    /// this session; or an agent outside any session, as an MCP client of
+    /// `rho mcp serve` is. Also a turn woken to hear that a question the
+    /// session asked timed out.
+    Agent,
+    /// Rho, which started the turn for what happened outside the session's
+    /// turns: a process, subagent or workflow run of the session's own that
+    /// finished, or news of a pull request it watches.
+    Rho,
+    /// A kind a newer daemon sends that this crate does not know: read it
+    /// as a daemon that does not say.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
 /// One job, as [`JOB_LIST`] reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobSummary {
@@ -243,6 +273,16 @@ pub struct JobSummary {
     /// [`super::DaemonFeature::SessionSeen`].
     #[serde(flatten)]
     pub seen: super::SessionSeen,
+    /// Who is behind the turn under way, or the last one, of a
+    /// [`JobKind::Session`] job. It may become [`PromptedBy::Person`] while
+    /// the turn runs and as it ends, so read it with the end. The turn that
+    /// continues one a restart interrupted keeps that one's. Absent before
+    /// the first turn, for a turn an earlier daemon ran, for other jobs,
+    /// and from a daemon that does not name
+    /// [`super::DaemonFeature::PromptedBy`], which says nothing of who
+    /// prompted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompted_by: Option<PromptedBy>,
 }
 
 /// What a job is to the job that started it, as [`JobSummary::child`]

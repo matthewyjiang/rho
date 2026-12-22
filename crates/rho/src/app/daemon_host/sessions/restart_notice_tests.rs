@@ -13,7 +13,8 @@ use super::super::{
 use crate::{
     app::{
         daemon_host::jobs::{
-            JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange,
+            JobId, JobRecord, JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord,
+            WordChange, WorkLeft,
         },
         mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerNotice},
@@ -118,7 +119,14 @@ async fn a_loading_starter_hears_once_of_a_reported_session_waiting_on_its_pull_
             .unwrap();
         sessions
             .jobs
-            .end_turn(&id, end, None, StarterNotice::Nothing, change)
+            .end_turn(
+                &id,
+                end,
+                None,
+                StarterNotice::Nothing,
+                change,
+                WorkLeft::Nothing,
+            )
             .unwrap();
         match child {
             KeptForNews => {

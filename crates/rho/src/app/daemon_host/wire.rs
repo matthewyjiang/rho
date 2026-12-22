@@ -134,7 +134,7 @@ pub(super) fn job_summary(
         created_at,
         updated_at,
         outcome: _,
-        turn: _,
+        turn,
         worktree,
         worktree_removed_at: _,
         worktree_git_dir: _,
@@ -151,6 +151,8 @@ pub(super) fn job_summary(
         // On the wire as the ids of the session's input requests.
         next_input_request: _,
         seen,
+        // On the wire once it makes a turn the person's.
+        person_waits: _,
         // Not on the wire: a prompt past the budget is refused.
         peer_hops: _,
     } = record;
@@ -207,6 +209,7 @@ pub(super) fn job_summary(
         worktree_stale,
         child,
         seen,
+        prompted_by: turn.and_then(|turn| turn.prompted_by),
     }
 }
 

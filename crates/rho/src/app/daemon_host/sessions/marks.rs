@@ -168,7 +168,8 @@ impl Sessions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sender {
     /// A prompt with no grant that limits it: the person's, through a
-    /// client, or an outside agent's, which the daemon cannot tell apart.
+    /// client, or an outside agent's, whose marks are alike. Who is behind
+    /// the turn is [`rho_protocol::PromptedBy`]'s to say.
     Person,
     /// Another session's agent through session control, as a lead's
     /// `sessions` tool does: a prompt whose grant limits it (see `grant`).

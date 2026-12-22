@@ -5,13 +5,13 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionCancel, SessionSurfaceAction},
-    Client, IdleWake, JobState, Seq, SessionAttachResponse, SessionCancelParams, SessionEvent,
-    SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId, ToolContent,
-    ToolStatus,
+    Client, IdleWake, JobState, PromptedBy, Seq, SessionAttachResponse, SessionCancelParams,
+    SessionEvent, SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId,
+    ToolContent, ToolStatus,
 };
 use serde_json::{json, Value};
 
-use super::sessions::{is_state, Follower, Sandbox, UNLOAD_SOON};
+use super::sessions::{is_state, settled_job, Follower, Sandbox, UNLOAD_SOON};
 
 /// The provider id of the `ui` call every test here prompts.
 const CALL: &str = "show";
@@ -280,7 +280,8 @@ async fn a_waiting_call_returns_the_users_action() {
 }
 
 // Covers: an action on a surface whose call returned must start a turn on
-// an idle session that wakes for results, and reach the model there
+// an idle session that wakes for results, and reach the model there; the
+// turn is the person's who acted, so a client alerts them when it ends
 // Owner: daemon session
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
@@ -322,9 +323,10 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
             serde_json::from_str(text.rsplit_once("\n\n")?.1).ok()
         })
         .collect();
+    let prompted_by = settled_job(&sandbox, &client, &session).await.prompted_by;
     assert_eq!(
-        delivered,
-        vec![action["action"].clone()],
+        (delivered, prompted_by),
+        (vec![action["action"].clone()], Some(PromptedBy::Person)),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

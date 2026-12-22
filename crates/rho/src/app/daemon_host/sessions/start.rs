@@ -10,8 +10,9 @@
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, IdleWake, ProjectTrustMismatch, PromptAuthor,
-    RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse,
-    SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
+    PromptedBy, RpcError, SessionCapability, SessionPromptAnswer, SessionPromptQuery,
+    SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionSetup,
+    TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
@@ -136,8 +137,8 @@ impl Sessions {
         query: SessionPromptQuery,
         limit: Option<&SessionLimit>,
     ) -> Result<SessionPromptAnswer, RpcError> {
-        let frontend =
-            query.from_frontend() && query.from.is_none() && query.from_address.is_none();
+        let answers = query.from_frontend();
+        let from_person = query.from_person();
         let from = query.from;
         let params = query.params;
         self.refuse_when_stopping()?;
@@ -180,6 +181,12 @@ impl Sessions {
         let prompter = match (sender, limit) {
             (marks::Sender::Person, _) => None,
             (marks::Sender::SessionControl, limit) => self.prompter(limit, from),
+        };
+        // An agent's connection, such as `rho mcp serve`'s, is no person's,
+        // though it names no session.
+        let prompted_by = match sender {
+            marks::Sender::Person if from_person => PromptedBy::Person,
+            marks::Sender::Person | marks::Sender::SessionControl => PromptedBy::Agent,
         };
         let mut written_by = prompter
             .as_ref()
@@ -225,11 +232,17 @@ impl Sessions {
                             self.tally(sender, prompter.as_ref(), session)?
                         };
                         let timeout = params.timeout_ms.map(TurnLimit::starting_now);
-                        let entered =
-                            self.start_turn(session, turn, &with, key.clone(), timeout)?;
+                        let entered = self.start_turn(
+                            session,
+                            turn,
+                            &with,
+                            key.clone(),
+                            timeout,
+                            Some(prompted_by),
+                        )?;
                         if let Entered::Started(started) = &entered {
-                            if frontend
-                                && sender == marks::Sender::Person
+                            if answers
+                                && prompted_by == PromptedBy::Person
                                 && params.author == PromptAuthor::Person
                             {
                                 session.feed.person_prompt(&params.content);
@@ -341,6 +354,8 @@ impl Sessions {
     /// Starts a turn of a prompt sent with `with`, naming `key`, under
     /// `limit`, on `session`, whose turn lock `turn` is held, unless the
     /// session is busy or being deleted, or the prompt was sent before.
+    /// `prompted_by` is who is behind the turn, `None` only for one that
+    /// continues a turn whose record does not say.
     pub(super) fn start_turn(
         &self,
         session: &LoadedSession,
@@ -348,6 +363,7 @@ impl Sessions {
         with: &OpenWith,
         key: Option<IdempotencyKey>,
         limit: Option<TurnLimit>,
+        prompted_by: Option<PromptedBy>,
     ) -> Result<Entered, RpcError> {
         // The turn queues on the runtime behind the changes, so they apply
         // first, the prompt waiting for them; not behind a switch under way.
@@ -376,6 +392,7 @@ impl Sessions {
             continues_after_restart: session.idle_wake.is_some()
                 && client_takes_turns
                 && limit.is_none(),
+            prompted_by,
             ..TurnRecord::starting(digest.clone())
         };
         let id = record.id.clone();
