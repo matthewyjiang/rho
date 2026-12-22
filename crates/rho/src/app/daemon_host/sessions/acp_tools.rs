@@ -48,10 +48,16 @@
 //! for a turn to deliver it, as the results of the work the tools start do
 //! (see `acp_background.rs`). The questions the session's subagents ask
 //! are the session's input requests (see `child_questions.rs`).
+//!
+//! A session that reports to the session that started it (see
+//! `app::starter_report`) is served `report_to_starter` besides, whatever
+//! its definition lists, and its `questionnaire` passes the form up and
+//! returns at once (see `self_questions.rs`), as on rho's loop.
 
 use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
 
 use rho_sdk::{
+    hooks::HookDispatcher,
     tool::{Tool, ToolInvocationSource},
     ApprovalRequestReceiver, ApprovalSession, SessionId, ToolHost, Workspace,
 };
@@ -78,6 +84,7 @@ use crate::{
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
+        starter_report::StarterReport,
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_pool::SubagentPool,
         workflow_cli::workflow_tool_service,
@@ -86,10 +93,11 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     hooks::HookPipeline,
     permission::PermissionMode,
-    prompt::agent_session::ServedToolGuide,
+    prompt::agent_session::{QuestionWait, ServedToolGuide},
     session::{Session as StoredSession, SessionPersistence},
     session_environment::SessionEnvironment,
     tools::{
+        report_to_starter::report_to_starter_bundle,
         sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
         ui::SurfaceHost,
         workflow_tracker::WorkflowRunTracker,
@@ -155,6 +163,9 @@ pub(super) struct ToolsSetup<'a> {
     /// Whether the daemon wakes the idle session for its results (see
     /// `acp_background::idle_delivery`).
     pub(super) idle: IdleDelivery,
+    /// Where the session reports and asks its own questions, when it
+    /// reports to the session that started it.
+    pub(super) report: Option<StarterReport>,
     /// The session's slot in the agent budget, which each of the agent's
     /// requests to the tools takes back for a turn that lent it before the
     /// request's answer goes back (see `budget`), and whose activity the
@@ -196,6 +207,7 @@ impl ToolsSetup<'_> {
             questions,
             surfaces,
             idle,
+            report,
             model_slot,
         } = self;
         let cwd = file.cwd().to_path_buf();
@@ -240,7 +252,13 @@ impl ToolsSetup<'_> {
                 subagent_pool,
                 environment.clone(),
             ));
-        let set = AppToolSet::new(&config, diagnostics, options);
+        let mut set = AppToolSet::new(&config, diagnostics, options);
+        if let Some(report) = &report {
+            set.add_bundle(report_to_starter_bundle(report.clone()));
+            // It asks without waiting: nothing below the top of a tree
+            // holds a turn open on a person.
+            set.bind_self_questions(report.questions().clone());
+        }
         set.bind_session_search(id.as_str());
         // Only a session the daemon wakes hears of the turns it starts in
         // other sessions, as a Rho session (see `peer_wake`).
@@ -314,6 +332,7 @@ impl ToolsSetup<'_> {
             child_questions,
             idle,
             peers,
+            report,
             client,
             claude_names: rho_tools.claude_names(),
         })
@@ -440,6 +459,9 @@ pub(super) struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
+    /// Where the session reports and asks its own questions, when it
+    /// reports to the session that started it.
+    report: Option<StarterReport>,
     /// The agent's MCP client.
     client: McpClient,
     /// Claude's tools for those of rho's its instructions name.
@@ -469,6 +491,10 @@ impl ServedTools {
         ServedToolGuide {
             tools,
             skills,
+            questions: match self.report {
+                Some(_) => QuestionWait::PassedUp,
+                None => QuestionWait::Held,
+            },
             idle: self.idle,
             naming: self.client.naming(),
             claude_names: self.claude_names.clone(),
@@ -625,6 +651,29 @@ impl ServedTools {
     /// other sessions, if the daemon wakes it for them.
     pub(super) fn peers(&self) -> Option<&PeerInbox> {
         self.peers.as_ref()
+    }
+
+    /// Where the session reports and asks its own questions, when it
+    /// reports to the session that started it.
+    pub(super) fn report(&self) -> Option<&StarterReport> {
+        self.report.as_ref()
+    }
+
+    /// Tells the session's hooks what waits on a person outside a call: a
+    /// question of the session's own, or of a subagent of its. It tells
+    /// nobody in a session without hooks.
+    pub(super) fn hook_dispatcher(&self) -> HookDispatcher {
+        let mut builder = ToolHost::builder();
+        if let Ok(workspace) = &self.workspace {
+            builder = builder.workspace(workspace.clone());
+        }
+        if let Some(hooks) = &self.hooks {
+            builder = hooks.attach_tool_host(builder);
+        }
+        builder
+            .build()
+            .expect("a host with no tools has no two of one name")
+            .hooks()
     }
 
     /// The children's notices the last turn left undelivered, held for the

@@ -3,10 +3,11 @@
 //!
 //! A session opened under a `parent` takes what a person chose for the
 //! sessions its choosing session starts (see `configure.rs`): its runtime,
-//! unless the `new` names its own runtime, agent or model, and its
-//! permission mode and model, before anything else can reach it, kept as
-//! its own settings, and a copy of the choice itself, kept as its own, in
-//! its folder on another runtime than rho's, so the sessions it starts take
+//! unless the `new` names its own runtime or model, or an agent that runs
+//! elsewhere (see `started_agent.rs`), and its permission mode and model,
+//! before anything else can reach it, kept as its own settings, and a copy
+//! of the choice itself, kept as its own, in its folder on another runtime
+//! than rho's, so the sessions it starts take
 //! it too. The choosing session is the nearest session a person or session
 //! control opened: the parent itself, or, for a subagent's or workflow
 //! node's session, the session whose turn runs that, found as the grant of
@@ -42,9 +43,10 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 
 use super::{
-    acp_turns,
+    acp_turns::{self, StartedAs},
     configure::{
-        parse_permission_mode, set_up_new_session, set_up_started_agent_session, NewModel,
+        parse_permission_mode, set_up_new_session, set_up_started_agent_session, AgentModel,
+        NewModel,
     },
     engine::Engine,
     grant, mode_cap,
@@ -52,7 +54,7 @@ use super::{
     open_failed::{open_failed, ModeUnsupported},
     options, reopen,
     reopen::FirstTurn,
-    started_agent::{OwnModel, StartRequest},
+    started_agent::{Names, RuntimeFrom, StartRequest, StartersModel},
     store::store_blocking,
     worktree, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
@@ -62,6 +64,7 @@ use crate::{
         agent_binding::{root_host_tools, AgentBinder, ExternalAgent, LaunchTools},
         daemon_host::{runtimes, wire::session_to_wire},
         mesh::addressed::Addressed,
+        session_runtime::StartedSessionDefaults,
     },
     permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
@@ -167,36 +170,6 @@ pub(super) fn apply_started_mode(
     Ok(())
 }
 
-/// What decides a new session's runtime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RuntimeFrom {
-    /// Its `new`: the runtime, agent, or model of rho's it names, or, with
-    /// no choice that applies, rho's loop.
-    Request,
-    /// The choice of its choosing session: another runtime, or `None` for
-    /// rho's loop.
-    Choice(Option<wire::AgentRuntime>),
-}
-
-impl RuntimeFrom {
-    /// A changed choice only invalidates a runtime picked by that choice.
-    fn check_choice(
-        self,
-        choosing: &SessionId,
-        now: Option<wire::AgentRuntime>,
-    ) -> Result<(), RpcError> {
-        match self {
-            Self::Choice(decided) if now != decided => Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!(
-                    "could not open the session: the runtime chosen for the sessions {choosing} starts changed while it opened; start it again"
-                ),
-            )),
-            Self::Request | Self::Choice(_) => Ok(()),
-        }
-    }
-}
-
 /// The session whose choice applies to the sessions a parent starts, as
 /// [`Sessions::choosing_session`] finds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,6 +251,7 @@ impl Sessions {
         opens_in: Option<PermissionMode>,
         choice: Option<(&Choosing, RuntimeFrom)>,
     ) -> Result<(), RpcError> {
+        let started = StartedAs::of(started, agent.agent().definition().starter_hears);
         let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
         let agent = agent.attended_as(attendance);
         let inherited = match choice {
@@ -288,20 +262,19 @@ impl Sessions {
             }
             None => None,
         };
+        if let Some((choosing, Some(mode))) = inherited {
+            let mode = PermissionMode::try_from(mode).map_err(|_| {
+                choice_refused(choosing, "in the permission mode", UNREADABLE_CHOICE)
+            })?;
+            apply_started_mode(choosing, Some(mode), opens_in, |mode| agent.admits(mode))?;
+            if opens_in.is_none() {
+                return Ok(());
+            }
+        }
         let mode = opens_in.unwrap_or(agent.permission_mode());
         agent
             .admits(mode)
-            .map_err(|error| open_failed(ModeUnsupported::of(&agent, mode, &error).into()))?;
-        if let Some((choosing, mode)) = inherited {
-            let mode = mode
-                .map(PermissionMode::try_from)
-                .transpose()
-                .map_err(|_| {
-                    choice_refused(choosing, "in the permission mode", UNREADABLE_CHOICE)
-                })?;
-            apply_started_mode(choosing, mode, opens_in, |mode| agent.admits(mode))?;
-        }
-        Ok(())
+            .map_err(|error| open_failed(ModeUnsupported::of(&agent, mode, &error).into()))
     }
 
     /// Opens a new session in `cwd`, or in a worktree added for it, as
@@ -375,16 +348,6 @@ impl Sessions {
             Some(choosing) => Some(self.chosen_by(choosing).await?),
             None => None,
         };
-        let names_runtime = runtime.is_some() || agent.is_some() || setup.model.is_some();
-        let runtime_from = match &chosen {
-            Some(chosen) if !names_runtime => RuntimeFrom::Choice(chosen.runtime),
-            _ => RuntimeFrom::Request,
-        };
-        let chosen_runtime = match runtime_from {
-            RuntimeFrom::Choice(runtime) => runtime,
-            RuntimeFrom::Request => None,
-        };
-        let (agent, engine) = runtime_agent(runtime.or(chosen_runtime), agent)?;
         // The session job whose turn runs the parent: the parent's own, or,
         // when a subagent run or workflow node writes the parent, that of
         // the session that started it. The new session opens with no more
@@ -407,6 +370,30 @@ impl Sessions {
         if let (Some(mode), Some(cap)) = (permission_mode, with.grant.scope.max_mode) {
             mode_cap::refuse_asked(mode, cap)?;
         }
+        // What decides the runtime of a session another starts, and what it
+        // takes from its starter.
+        let started_agent = match (&choosing, &chosen) {
+            (Some(choosing), Some(chosen)) => {
+                let request = StartRequest {
+                    workspace: workspace.path(),
+                    agent: agent.as_deref(),
+                    trust: with.environment.project_trusts(),
+                    choosing: &choosing.id,
+                    chosen: chosen.runtime,
+                    names: match (&with.setup.model, &runtime) {
+                        (Some(_), _) => Names::Model,
+                        (None, Some(_)) => Names::Runtime,
+                        (None, None) => Names::Neither,
+                    },
+                };
+                Some(self.started_agent(request).await)
+            }
+            _ => None,
+        };
+        let runtime_from = started_agent
+            .as_ref()
+            .map_or(RuntimeFrom::Request, |started| started.runtime_from);
+        let (agent, engine) = runtime_agent(runtime.or(runtime_from.runtime()), agent)?;
         // Refused now, as `rho/runtime/list` tells the client it would be,
         // whether `runtime` or `agent` chose the runtime, rather than by
         // the session's first turn, which may wait for a slot first; and
@@ -414,42 +401,24 @@ impl Sessions {
         // chose fails the same way, naming the choice, rather than open the
         // session on rho's loop.
         if let Some(reason) = runtimes::unavailable(engine, &with.environment) {
-            let message = match (chosen_runtime, &choosing) {
-                (Some(_), Some(choosing)) => format!(
-                    "could not open the session on {} chosen for the sessions {} starts: {reason}",
-                    engine.display_name(),
-                    choosing.id
+            let decided_by = choosing
+                .as_ref()
+                .and_then(|choosing| runtime_from.decided_by(&choosing.id));
+            let message = match decided_by {
+                Some(decided_by) => format!(
+                    "could not open the session on {}, {decided_by}: {reason}",
+                    engine.display_name()
                 ),
-                _ => format!("could not open session: {reason}"),
+                None => format!("could not open session: {reason}"),
             };
             return Err(RpcError::new(ErrorCode::SessionOpenFailed, message));
         }
         runtimes::check_runtime_options(engine, &runtime_options)
             .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
-        // What the agent it names takes from its starter, for a session
-        // another starts on rho's loop, refused when its starter's choice of
-        // runtime may not run it: read before a worktree is added, so a
-        // refusal adds none.
-        let own_model = match (&runtime, &with.setup.model) {
-            (_, Some(_)) => OwnModel::Named,
-            (Some(_), None) => OwnModel::OnNamedRuntime,
-            (None, None) => OwnModel::Undecided,
-        };
-        let started_agent = match (engine, &choosing) {
-            (AgentRuntime::Rho, Some(choosing)) => {
-                let request = StartRequest {
-                    workspace: workspace.path(),
-                    agent: agent.as_deref(),
-                    trust: with.environment.project_trusts(),
-                    choosing: &choosing.id,
-                    own_model,
-                };
-                let chosen_runtime = chosen.as_ref().and_then(|chosen| chosen.runtime);
-                self.started_agent(request, chosen_runtime).await?
-            }
-            _ => None,
-        };
         let global = config_for_new(&self.settings).await?;
+        if let (Some(started), Some(choosing)) = (&started_agent, &choosing) {
+            started.check_runs_on(engine, &choosing.id, &global.internal_agents)?;
+        }
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
         let (workspace, worktree) = match worktree {
@@ -463,7 +432,7 @@ impl Sessions {
                     self.check_worktree_modes(
                         bound,
                         &with,
-                        starter.is_some(),
+                        starter.is_some() || started_by.is_some(),
                         opens_in,
                         choosing.as_ref().map(|choosing| (choosing, runtime_from)),
                     )
@@ -478,7 +447,16 @@ impl Sessions {
         // The model its starter runs on, for an agent that opens on it.
         let starters = started_agent
             .as_ref()
-            .and_then(|started| started.starters.clone());
+            .and_then(|started| started.starters_on(engine));
+        // The chosen mode, which an agent on another runtime opens in, in
+        // place of the config's, which its runtime may not take.
+        let chosen_mode = match (engine, opens_in, &chosen) {
+            (AgentRuntime::Rho, ..) | (_, Some(_), _) | (_, _, None) => None,
+            // One that does not read is refused once it opened (below).
+            (_, None, Some(chosen)) => chosen
+                .permission_mode
+                .and_then(|mode| PermissionMode::try_from(mode).ok()),
+        };
         // A model the client names, else its starter's for an agent that
         // opens on it, else the one the starting session chose for rho's
         // loop, which the session switches to once it opens all the same
@@ -486,7 +464,9 @@ impl Sessions {
         // it opened.
         let opens_on = match (engine, &with.setup.model, starters, chosen) {
             (AgentRuntime::Rho, Some(asked), ..) => Some(OpensOn::Asked(asked.clone())),
-            (AgentRuntime::Rho, None, Some(starters), _) => Some(OpensOn::Starters(starters)),
+            (AgentRuntime::Rho, None, Some(StartersModel::Rho(model)), _) => {
+                Some(OpensOn::Starters(model.clone()))
+            }
             (AgentRuntime::Rho, None, None, Some(chosen)) if chosen.runtime.is_none() => {
                 chosen.model.map(OpensOn::Chosen)
             }
@@ -497,8 +477,6 @@ impl Sessions {
             (None, Some(OpensOn::Starters(_))) => NewModel::Starters,
             (None, Some(OpensOn::Asked(_) | OpensOn::Chosen(_)) | None) => NewModel::Chosen,
         };
-        // Named again once it opened, should the choice refuse it then.
-        let opened_agent = agent.clone();
         let job = JobId::generate();
         let mut opened = open_session(
             Opening::New {
@@ -507,7 +485,7 @@ impl Sessions {
                 runtime: engine,
                 started_by: starter.map(|starter| starter.session),
                 model: opens_on,
-                permission_mode: opens_in,
+                permission_mode: opens_in.or(chosen_mode),
             },
             &with,
             &self.subagents,
@@ -520,6 +498,14 @@ impl Sessions {
             },
         )
         .await
+        .map_err(|error| match (chosen_mode, &choosing) {
+            (Some(_), Some(choosing))
+                if error.error_code() == Some(ErrorCode::PermissionModeUnsupported) =>
+            {
+                choice_refused(&choosing.id, "in the permission mode", &error.message)
+            }
+            _ => error,
+        })
         .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
         // Read now, so a change a person made while the session opened
         // counts, and applied before it is added, so no prompt finds it on
@@ -532,32 +518,43 @@ impl Sessions {
             None => Ok(None),
         };
         // A runtime the choice decided that changed meanwhile fails the
-        // open rather than run the session on one nobody chose now; so does
-        // a choice of another runtime made meanwhile for an agent that runs
-        // only on rho's loop.
-        let started = match (&started_agent, started) {
-            (Some(started_agent), Ok(Some((choosing, now)))) => started_agent
-                .refused_under(opened_agent.as_deref(), choosing, now.runtime)
-                .map(|()| Some((choosing, now))),
-            (_, started) => started,
-        };
+        // open rather than run the session on one nobody chose now, and so
+        // does a chosen mode it opened in that was cleared meanwhile, which
+        // may be looser than the config's. Another mode replaces it (below).
         let started = started.and_then(|started| {
             if let Some((choosing, now)) = &started {
                 runtime_from.check_choice(choosing, now.runtime)?;
+                if chosen_mode.is_some() && now.permission_mode.is_none() {
+                    return Err(choice_refused(
+                        choosing,
+                        "in the permission mode",
+                        "it was cleared while the session opened; start it again",
+                    ));
+                }
             }
             Ok(started)
         });
-        let set_up = match (started, &mut opened.engine) {
-            (Err(error), _) => Err(error),
-            (Ok(started), Engine::Rho(runtime)) => {
-                set_up_new_session(runtime, &opened.config, started, new_model, opens_in).await
-            }
-            (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
-                set_up_started_agent_session(turns, engine, choosing, chosen, opens_in)
-                    .and_then(|()| open_with(turns, runtime_options, opens_in))
-            }
-            (Ok(None), Engine::Acp(turns)) => open_with(turns, runtime_options, opens_in),
-        };
+        let set_up =
+            match (started, &mut opened.engine) {
+                (Err(error), _) => Err(error),
+                (Ok(started), Engine::Rho(runtime)) => {
+                    set_up_new_session(runtime, &opened.config, started, new_model, opens_in).await
+                }
+                (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
+                    let model = match starters {
+                        Some(StartersModel::ClaudeCode(model)) => AgentModel::Starters(model),
+                        Some(StartersModel::Rho(_)) | None => AgentModel::Chosen,
+                    };
+                    set_up_started_agent_session(turns, engine, choosing, chosen, model, opens_in)
+                        .and_then(|()| open_with(turns, runtime_options, opens_in))
+                }
+                (Ok(None), Engine::Acp(turns)) => open_with(turns, runtime_options, opens_in)
+                    .and_then(|()| match (&opener, with.grant.is_root()) {
+                        // A person's own session, which nothing started.
+                        (Opener::Client, true) => keep_own_runtime(turns, engine),
+                        (Opener::Client, false) | (Opener::LinkedMachine(_), _) => Ok(()),
+                    }),
+            };
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
             opened.engine.discard_new().await;
@@ -761,6 +758,31 @@ fn open_with(
             format!("could not keep the session's settings: {error:#}"),
         )
     })
+}
+
+/// Has the sessions `turns`, an agent of rho's a person opened on `engine`,
+/// another runtime, starts open there too, as its own choice for them, so
+/// what a lead starts runs where the lead does until a person chooses
+/// otherwise. Its mode is not copied. A runtime's own agent chooses
+/// nothing, as before.
+fn keep_own_runtime(
+    turns: &mut super::acp_turns::AcpTurns,
+    engine: AgentRuntime,
+) -> Result<(), RpcError> {
+    if engine.session_agent() == Some(turns.agent_id()) {
+        return Ok(());
+    }
+    turns
+        .keep_started_sessions(StartedSessionDefaults {
+            runtime: engine,
+            ..StartedSessionDefaults::default()
+        })
+        .map_err(|error| {
+            RpcError::new(
+                ErrorCode::InternalError,
+                format!("could not keep what the sessions it starts open on: {error:#}"),
+            )
+        })
 }
 
 #[cfg(test)]

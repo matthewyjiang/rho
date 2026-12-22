@@ -384,6 +384,9 @@ struct LoadedSession {
     /// turn, which takes the session's results (see
     /// [`LoadedSession::hold_wake_for_prompt`]).
     wake_held_for_prompt: AtomicBool,
+    /// What a session on Claude Code runs on, for one its agent starts on
+    /// the same; `None` on another runtime.
+    claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
     /// Whether a turn of a session an agent runs started its agent's work,
     /// which opened the agent's session on its runtime options
     /// (`AcpTurns::turn_started`), as its clients are told
@@ -526,9 +529,9 @@ impl LoadedSession {
             engine,
         } = parts;
         let runtime = engine.runtime();
-        let turn_started = match &engine {
-            Engine::Rho(_) => false,
-            Engine::Acp(turns) => turns.turn_started(),
+        let (turn_started, claude_model) = match &engine {
+            Engine::Rho(_) => (false, None),
+            Engine::Acp(turns) => (turns.turn_started(), turns.claude_model()),
         };
         feed.seed_engine(capabilities::SessionEngine {
             runtime,
@@ -545,6 +548,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
+            claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
             push: std::sync::OnceLock::new(),

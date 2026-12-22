@@ -110,7 +110,11 @@ fn wait(idle: IdleDelivery) -> BackgroundWait {
 
 /// The work the session delivers, from the tools it is `served`.
 fn sources(served: &ServedTools) -> BackgroundSources<'_> {
-    sources_of(served.set(), served.idle(), served.peers())
+    BackgroundSources {
+        // The answers to the questions the session passed up.
+        answers: served.report().map(|report| report.questions().answers()),
+        ..sources_of(served.set(), served.idle(), served.peers())
+    }
 }
 
 /// The work a session woken as `idle` says delivers, from its tools `set`

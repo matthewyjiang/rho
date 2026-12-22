@@ -48,7 +48,7 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionSetup};
 use super::{
     super::{jobs::JobId, settings::ConfigStore, subagents::Subagents},
     acp_background, acp_tools,
-    acp_turns::{self, Opener},
+    acp_turns::{self, Opener, StartedAs},
     agent_fit,
     budget::ModelSlot,
     engine::Engine,
@@ -60,7 +60,7 @@ use super::{
 use crate::{
     agent::{
         session_agent_runtime, AgentCapabilities, AgentCatalog, AgentRuntime, SessionAge,
-        StarterHears, DEFAULT_AGENT_ID,
+        DEFAULT_AGENT_ID,
     },
     app::{
         agent_binding::{root_host_tools, AgentBinder, BoundAgent, ExternalAgent, LaunchTools},
@@ -197,7 +197,7 @@ pub(super) enum OpensOn {
     /// The one the session that starts it runs on, for an agent with
     /// `session_model: starter`: taken as that session resolved it, as a
     /// saved session restores its own, since it runs it already.
-    Starters(super::started_agent::StartersModel),
+    Starters(super::started_agent::RhoModel),
 }
 
 /// Puts on `config` the model the session `opening` opens on in place of
@@ -595,10 +595,10 @@ async fn open_runtime(
     let starter = starter
         .map(Addressed::Here)
         .or(remote_starter.map(Addressed::There));
-    let starter_report = match (starter, agent.definition().starter_hears) {
-        (Some(starter), StarterHears::Reports) => Some(StarterReport::to(starter)),
-        (Some(_), StarterHears::TurnEnds) | (None, _) => None,
-    };
+    let started = StartedAs::of(starter.is_some(), agent.definition().starter_hears);
+    let starter_report = starter
+        .filter(|_| started == StartedAs::Reporting)
+        .map(StarterReport::to);
     let idle_turns = match starter_report {
         Some(_) => IdleTurns::Host,
         None => idle_turns,
@@ -637,9 +637,10 @@ async fn open_runtime(
                 questions,
                 surfaces,
                 idle: acp_background::idle_delivery(background_wait),
+                report: starter_report,
                 model_slot: Arc::clone(&model_slot),
             };
-            let turns = acp_turns::open(opening, external, opener, tools)?;
+            let turns = acp_turns::open(opening, external, (opener, started), tools)?;
             return Ok(OpenedSession {
                 engine: Engine::Acp(Box::new(turns)),
                 config,

@@ -1,14 +1,17 @@
 //! Agents of rho's, such as `lead`, in sessions on Claude Code, through the
 //! real binary and daemon and a scripted `claude-agent-acp` (ACP v2). The
 //! adapter's shim plays one script per process, so per turn, named for the
-//! session's folder and the turn's number.
+//! session's folder and the turn's number. It waits for a turn's script, so
+//! a test can write one from what an earlier turn told it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionListDetailed, SessionNewQueried},
-    Client, ClientEnvironment, ClientError, ErrorCode, JobState, SessionId, SessionListParams,
+    methods::{JobList, SessionConfigure, SessionListDetailed, SessionNewQueried},
+    Client, ClientEnvironment, ClientError, ErrorCode, IdleWake, JobListParams, JobState,
+    JobSummary, SessionChange, SessionConfigureParams, SessionId, SessionListParams,
+    SessionOptions, SessionSetup,
 };
 use serde_json::{json, Value};
 
@@ -18,6 +21,11 @@ use super::{
     sessions::{settled_job, Sandbox},
 };
 
+#[path = "daemon_acp_leads_reports.rs"]
+mod reports;
+#[path = "daemon_acp_leads_runtimes.rs"]
+mod runtimes;
+
 /// A sandbox whose clients find the scripted adapter on their `PATH`.
 struct Stage {
     sandbox: Sandbox,
@@ -26,12 +34,34 @@ struct Stage {
     environment: ClientEnvironment,
 }
 
+/// The step that sends rho's served tools `method`, as request `id`.
+fn mcp(id: &str, method: &str, mut params: Value) -> Value {
+    params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+    json!({"step": "mcp", "envelope": {
+        "serverId": "$server", "sessionId": "$session", "toolCallId": format!("toolu_{id}"),
+        "requestId": id, "method": method, "params": params,
+    }})
+}
+
 /// The step that asks rho's served tools to list themselves.
 fn list_tools() -> Value {
-    json!({"step": "mcp", "envelope": {
-        "serverId": "$server", "sessionId": "$session", "toolCallId": "toolu_list",
-        "requestId": "list", "method": "tools/list",
-        "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}},
+    mcp("list", "tools/list", json!({}))
+}
+
+/// The step that calls rho's served `tool`, as request `id`.
+fn call(id: &str, tool: &str, arguments: Value) -> Value {
+    mcp(
+        id,
+        "tools/call",
+        json!({"name": tool, "arguments": arguments}),
+    )
+}
+
+/// The step that says `text`, a message of its own.
+fn say(text: &str) -> Value {
+    json!({"step": "update", "update": {
+        "sessionUpdate": "agent_message_chunk", "messageId": text,
+        "content": {"type": "text", "text": text},
     }})
 }
 
@@ -53,6 +83,8 @@ if [ "${1-}" = "--cli" ]; then printf '%s\n' '{"loggedIn":true}'; exit 0; fi
 turn="$(basename "$PWD")"
 n=1
 while ! mkdir "ROOT/$turn.turn$n" 2>/dev/null; do n=$((n+1)); done
+i=0
+while [ ! -e "ROOT/$turn.$n.json" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done
 RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.json" --journal "ROOT/$turn.$n.jsonl"
 "#;
         std::fs::write(
@@ -78,13 +110,31 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
 
     /// The file of turn `turn` of the session in the sandbox's workspace.
     fn file(&self, turn: usize, extension: &str) -> PathBuf {
-        let folder = self.sandbox.workspace.file_name().unwrap();
-        self.root
-            .join(format!("{}.{turn}.{extension}", folder.to_str().unwrap()))
+        self.file_in(&self.sandbox.workspace, turn, extension)
+    }
+
+    /// The file of turn `turn` of the session in `folder`.
+    fn file_in(&self, folder: &Path, turn: usize, extension: &str) -> PathBuf {
+        let folder = folder.file_name().unwrap().to_str().unwrap();
+        self.root.join(format!("{folder}.{turn}.{extension}"))
+    }
+
+    /// A folder of its own beside the sandbox's workspace, for a session
+    /// another one starts.
+    fn folder(&self, name: &str) -> PathBuf {
+        let folder = self.sandbox.workspace.parent().unwrap().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.canonicalize().unwrap()
     }
 
     /// Scripts turn `turn` of the session in the sandbox's workspace.
     fn script(&self, turn: usize, steps: Vec<Value>) {
+        self.script_in(&self.sandbox.workspace, turn, steps);
+    }
+
+    /// Scripts turn `turn` of the session in `folder`, whole at once for the
+    /// shim that waits for it.
+    fn script_in(&self, folder: &Path, turn: usize, steps: Vec<Value>) {
         let steps: Vec<Value> = [json!({"step": "running"})]
             .into_iter()
             .chain(steps)
@@ -99,7 +149,72 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
             "mcp_over_acp": true,
             "turns": [steps],
         }});
-        std::fs::write(self.file(turn, "json"), script.to_string()).unwrap();
+        let staged = self.file_in(folder, turn, "staged");
+        std::fs::write(&staged, script.to_string()).unwrap();
+        std::fs::rename(staged, self.file_in(folder, turn, "json")).unwrap();
+    }
+
+    /// The text of the prompt of turn `turn` of the session in `folder`,
+    /// once its agent got it.
+    async fn prompt_of(&self, folder: &Path, turn: usize) -> String {
+        let journal = self.file_in(folder, turn, "jsonl");
+        let blocks = self
+            .sandbox
+            .poll_until("the agent's prompt", async || {
+                journaled(&journal, "session/prompt", Part::Param("prompt")).pop()
+            })
+            .await;
+        let blocks = blocks.as_array().unwrap();
+        let texts = blocks.iter().filter_map(|block| block["text"].as_str());
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    /// How many turns the session in `folder` started: adapter processes.
+    fn turns(&self, folder: &Path) -> usize {
+        let folder = folder.file_name().unwrap().to_str().unwrap();
+        (1..)
+            .take_while(|turn| self.root.join(format!("{folder}.turn{turn}")).exists())
+            .count()
+    }
+
+    /// Opens a `lead` on Claude Code in the sandbox's workspace, which takes
+    /// the daemon's turns, as a person's client opens one.
+    async fn open_lead(&self, client: &Client) -> SessionId {
+        let mut opening = on_claude_code(
+            &self.sandbox,
+            self.environment.clone(),
+            /*parent*/ None,
+        );
+        opening.params.agent = Some("lead".to_owned());
+        opening.params.setup = taking_turns();
+        client
+            .request::<SessionNewQueried>(&opening)
+            .await
+            .expect("the lead opens on Claude Code")
+            .session
+    }
+
+    async fn job(&self, client: &Client, session: &SessionId) -> JobSummary {
+        let listed = client.request::<JobList>(&JobListParams {}).await.unwrap();
+        listed
+            .jobs
+            .into_iter()
+            .find(|job| job.session.as_ref() == Some(session))
+            .expect("the session has a job")
+    }
+
+    /// The session list's row of `session`.
+    async fn row(&self, client: &Client, session: &SessionId) -> Value {
+        let listed = client
+            .request::<SessionListDetailed>(&SessionListParams::default())
+            .await
+            .unwrap();
+        let row = listed
+            .sessions
+            .into_iter()
+            .find(|row| &row.summary.session == session)
+            .expect("the session is listed");
+        serde_json::to_value(row).unwrap()
     }
 
     /// What Claude Code was given as turn `turn` set its session up by
@@ -147,18 +262,33 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
 
     /// The agent and engine the session list reports of `session`.
     async fn listed(&self, client: &Client, session: &SessionId) -> Value {
-        let listed = client
-            .request::<SessionListDetailed>(&SessionListParams::default())
-            .await
-            .unwrap();
-        let row = listed
-            .sessions
-            .into_iter()
-            .find(|row| &row.summary.session == session)
-            .expect("the session is listed");
-        let row = serde_json::to_value(row).unwrap();
+        let row = self.row(client, session).await;
         json!([row["agent"], row["engine"]])
     }
+}
+
+/// How a client that takes the daemon's turns opens or attaches.
+fn taking_turns() -> SessionSetup {
+    SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    }
+}
+
+/// A change to `session`, or the code it is refused with.
+async fn configure(
+    client: &Client,
+    session: &SessionId,
+    change: SessionChange,
+) -> Result<SessionOptions, Option<ErrorCode>> {
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: session.clone(),
+            change,
+        })
+        .await
+        .map(|configured| configured.options)
+        .map_err(|error| error.error_code())
 }
 
 // Covers: a session opened as `lead` on `claude-cli` runs Claude Code with

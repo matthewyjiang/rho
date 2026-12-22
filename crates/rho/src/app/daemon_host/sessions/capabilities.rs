@@ -9,7 +9,8 @@
 //! included (see `runtime_switch.rs`). An agent of another runtime keeps
 //! its own conversation, tools and context, so rho can do none of what
 //! needs them (see `acp_turns.rs`), nor yet hand its session to another
-//! runtime; it takes image attachments, unless its adapter said it takes
+//! runtime; on Claude Code, the one of them that runs rho's own agents, it
+//! takes what the sessions it starts open with, and any takes image attachments, unless its adapter said it takes
 //! no images, steers once its adapter answered ACP v2, a model of its
 //! own runtime and a permission mode from its next turn on, and its
 //! runtime options until its first turn starts.
@@ -99,6 +100,9 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
         Can::ModelSettings => format!("{agent} sets its model's reasoning itself"),
         Can::AddDirectory => format!("{agent} reaches only the directories it opened with"),
         Can::AddContext => format!("{agent} reads only what its prompts say"),
+        // Its agent starts them through the tools rho serves it, and may be
+        // one of rho's that leads others.
+        Can::Delegation if runtime == AgentRuntime::ClaudeCli => return None,
         Can::Delegation => format!("{agent} can't start rho's subagents or sessions"),
         Can::McpReload => format!("{agent} runs its own MCP servers"),
         Can::Hooks => format!("rho's hooks don't run inside {agent}"),

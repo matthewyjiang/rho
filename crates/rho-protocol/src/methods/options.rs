@@ -148,8 +148,8 @@ pub enum SessionChange {
         model: Option<ModelRef>,
     },
     /// Open the sessions this session starts through session control on
-    /// `runtime`, as its built-in agent, and on `model`, one of the models
-    /// [`super::RUNTIME_LIST`] lists for it: for rho's own loop one of
+    /// `runtime`, as its built-in agent when the `new` names no agent, and
+    /// on `model`, one of the models [`super::RUNTIME_LIST`] lists for it: for rho's own loop one of
     /// [`ModelOptions::available`], for a [`super::RuntimeModels::Static`]
     /// or [`super::RuntimeModels::LastSeen`] list one that list carries,
     /// though the runtime may take others, and for an
@@ -164,9 +164,15 @@ pub enum SessionChange {
     /// runtime does not list, is [`crate::ErrorCode::InvalidParams`].
     ///
     /// The `new` call's own choices still win for its session: a `runtime`
-    /// or `agent` it names decides the runtime, and a chosen model of
-    /// another runtime then does not apply; a `model` it names, which is
-    /// rho's, replaces the chosen model and runtime. A chosen runtime the
+    /// it names decides the runtime, and a chosen model of another runtime
+    /// then does not apply; a `model` it names, which is rho's, replaces
+    /// the chosen model and runtime. Of a `new` that names only an `agent`,
+    /// an agent on its starter's model (`session_model: starter`) runs on
+    /// its starter's runtime where that is rho's loop or Claude Code, one
+    /// that reports to its starter (`starter_hears: reports`) on `runtime`,
+    /// and any other on rho's loop. An agent the runtime so decided cannot
+    /// run fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],
+    /// saying who decided it and why it cannot. A chosen runtime the
     /// client starting a session cannot run it on
     /// ([`super::RuntimeInfo::unavailable`]) fails that `new` with
     /// [`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than
@@ -366,7 +372,8 @@ pub struct StartedSessionDefaults {
     /// the daemon keeps as saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
-    /// The runtime they run on, as its built-in agent; absent for rho's own
+    /// The runtime they run on, as its built-in agent or the agent that
+    /// reports to its starter their `new` names; absent for rho's own
     /// loop, which the daemon never reports as `rho`, as from a daemon that
     /// does not name [`super::DaemonFeature::StartedSessionRuntimes`]. A
     /// client reads `rho` as absent, and shows `Unknown`, a runtime a newer
