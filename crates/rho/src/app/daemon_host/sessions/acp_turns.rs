@@ -714,6 +714,9 @@ impl AcpTurns {
             overrides.agent_tools = agent_tools;
             overrides.runtime_children = runtime_children;
             overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
+            // Only an agent of rho's has instructions that may name files.
+            overrides.reread_after_compaction =
+                agent.runtime().session_agent() != Some(agent.agent().id().as_str());
             let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
             if let Some(summary) = handoff_summary {
                 launch.overrides_mut().append_preamble(summary);
