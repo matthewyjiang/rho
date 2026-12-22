@@ -1,6 +1,7 @@
 //! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
-//! `rho/hooks/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each
-//! method hands its request to the module that owns it.
+//! `rho/hooks/*`, `rho/instructions/*`, `rho/prompt_templates/*`,
+//! `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
+//! request to the module that owns it.
 
 use super::*;
 
@@ -180,6 +181,43 @@ impl SettingsService for DaemonHost {
         params: HooksConfigSetParams,
     ) -> Result<HooksConfigSetResponse, RpcError> {
         hooks_config::set(&self.hooks_store, params).await
+    }
+
+    async fn read_instructions_file(
+        &self,
+        _params: InstructionsFileGetParams,
+    ) -> Result<InstructionsFileGetResponse, RpcError> {
+        self.global_files.read_instructions().await
+    }
+
+    async fn write_instructions_file(
+        &self,
+        params: InstructionsFileSetParams,
+    ) -> Result<InstructionsFileSetResponse, RpcError> {
+        self.global_files.write_instructions(params).await
+    }
+
+    async fn list_prompt_templates(
+        &self,
+        params: PromptTemplatesListParams,
+    ) -> Result<PromptTemplatesListResponse, RpcError> {
+        self.global_files
+            .list_templates(params, self.sessions.settings())
+            .await
+    }
+
+    async fn write_prompt_template_file(
+        &self,
+        params: PromptTemplatesFileSetParams,
+    ) -> Result<PromptTemplatesFileSetResponse, RpcError> {
+        self.global_files.write_template(params).await
+    }
+
+    async fn delete_prompt_template_file(
+        &self,
+        params: PromptTemplatesFileDeleteParams,
+    ) -> Result<PromptTemplatesFileDeleteResponse, RpcError> {
+        self.global_files.delete_template(params).await
     }
 
     async fn list_agents(&self, params: AgentsListParams) -> Result<AgentsListResponse, RpcError> {

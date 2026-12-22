@@ -190,6 +190,8 @@ mod config;
 mod config_tables;
 #[path = "support/daemon_configured.rs"]
 mod configured;
+#[path = "support/daemon_global_files.rs"]
+mod global_files;
 #[path = "support/daemon_hooks_config.rs"]
 mod hooks_config;
 #[path = "support/daemon_hooks_file.rs"]

@@ -1,7 +1,7 @@
 //! Transactional filesystem work for model prompt editing. Editors run without a catalog lock.
 
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
 };
@@ -199,13 +199,7 @@ fn editable_metadata(path: &Path) -> Result<fs::Metadata> {
     if !metadata.is_file() {
         bail!("model prompt is not a regular file: {}", path.display());
     }
-    if metadata.permissions().readonly() {
-        bail!("model prompt is read-only: {}", path.display());
-    }
-    // A writable parent directory must not bypass the target's own write permissions or ACLs.
-    OpenOptions::new()
-        .write(true)
-        .open(path)
+    crate::config_writer::ensure_writable(path)
         .with_context(|| format!("model prompt is not writable: {}", path.display()))?;
     Ok(metadata)
 }

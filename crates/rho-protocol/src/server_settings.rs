@@ -3,6 +3,8 @@
 //! and `rho/hooks/list`, the MCP servers and hooks the configuration sets
 //! up, `rho/hooks/file/*`, the user's hooks file as text,
 //! `rho/hooks/config/*`, a hooks file one hook at a time,
+//! `rho/instructions/file/*` and `rho/prompt_templates/*`, the user's
+//! global instructions and prompt templates,
 //! `rho/agents/*`, the agents and the user's agent files,
 //! `rho/plugins/*`, the agent plugins and managing them, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
@@ -23,8 +25,8 @@ use crate::{
 
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
 /// `rho/mcp/config/*`, `rho/mcp/secret/*`, `rho/mcp/probe`, `rho/mcp/login*`, `rho/hooks/list`, `rho/hooks/file/*`,
-/// `rho/hooks/config/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`,
-/// which
+/// `rho/hooks/config/*`, `rho/instructions/file/*`, `rho/prompt_templates/*`,
+/// `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`, which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
 /// in its own task, overlapping within a connection and across
 /// connections. Each method answers [`crate::ErrorCode::MethodNotFound`]
@@ -266,6 +268,56 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<HooksConfigSetResponse, RpcError>> + Send {
         let _ = params;
         unsupported(HOOKS_CONFIG_SET)
+    }
+
+    /// Answers `rho/instructions/file/get`: the user's global instructions
+    /// as text, with their revision.
+    fn read_instructions_file(
+        &self,
+        params: InstructionsFileGetParams,
+    ) -> impl Future<Output = Result<InstructionsFileGetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(INSTRUCTIONS_FILE_GET)
+    }
+
+    /// Handles `rho/instructions/file/set`: replace or delete the user's
+    /// global instructions when the params' revision is current.
+    fn write_instructions_file(
+        &self,
+        params: InstructionsFileSetParams,
+    ) -> impl Future<Output = Result<InstructionsFileSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(INSTRUCTIONS_FILE_SET)
+    }
+
+    /// Answers `rho/prompt_templates/list`: the user's global prompt
+    /// templates, and which of them a session would use.
+    fn list_prompt_templates(
+        &self,
+        params: PromptTemplatesListParams,
+    ) -> impl Future<Output = Result<PromptTemplatesListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(PROMPT_TEMPLATES_LIST)
+    }
+
+    /// Handles `rho/prompt_templates/file/set`: add a global prompt template
+    /// file, or edit or rename one when the params' revision is current.
+    fn write_prompt_template_file(
+        &self,
+        params: PromptTemplatesFileSetParams,
+    ) -> impl Future<Output = Result<PromptTemplatesFileSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(PROMPT_TEMPLATES_FILE_SET)
+    }
+
+    /// Handles `rho/prompt_templates/file/delete`: delete a global prompt
+    /// template file when the params' revision is current.
+    fn delete_prompt_template_file(
+        &self,
+        params: PromptTemplatesFileDeleteParams,
+    ) -> impl Future<Output = Result<PromptTemplatesFileDeleteResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(PROMPT_TEMPLATES_FILE_DELETE)
     }
 
     /// Answers `rho/agents/list`: the agents a session would load.

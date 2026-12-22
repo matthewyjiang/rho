@@ -73,10 +73,13 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/host/shell/resize`: a shell on the daemon's machine ([below](#a-shell-on-the-daemon-s-machine))
   - `rho/host/stream/close`: reading the daemon's machine ([below](#the-daemon-s-machine))
   - `rho/host/stream/read`: reading the daemon's machine ([below](#the-daemon-s-machine))
+  - `rho/instructions/file/set`: writing the global instructions ([below](#global-instructions-and-prompt-templates))
   - `rho/mcp/config/set`: writing MCP servers ([below](#copying-mcp-servers))
   - `rho/mcp/login`: signing an MCP server in ([below](#signing-in-to-an-mcp-server))
   - `rho/mcp/login/complete`: signing an MCP server in ([below](#signing-in-to-an-mcp-server))
   - `rho/mcp/probe`: starting an MCP server to test it ([below](#testing-an-mcp-server))
+  - `rho/prompt_templates/file/delete`: changing prompt templates ([below](#global-instructions-and-prompt-templates))
+  - `rho/prompt_templates/file/set`: changing prompt templates ([below](#global-instructions-and-prompt-templates))
   - `rho/runtime/install`: installing a runtime's program on the daemon's machine ([below](#installing-a-runtime))
   - `rho/session/answer`: answering a session's approvals and questions
   - `rho/session/export/begin`, `rho/session/export/read` and `rho/session/export/close`: [downloading a transcript](#downloading-a-transcript)
@@ -239,6 +242,11 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/hooks/file/set` | `revision`, `text`? | Replaces the user's hooks file with `text`, or deletes it when `text` is absent or `null`, and returns the new `revision` ([below](#the-user-s-hooks-file)). Needs capability `answer`. |
 | `rho/hooks/config/get` | `scope` | The user's or a project's hooks file one hook at a time: its `path`, its `revision`, and its `hooks`, each an `id` and a `value` ([below](#editing-hooks-one-at-a-time)). |
 | `rho/hooks/config/set` | `scope`, `revision`, `changes` | Puts or removes every hook, or none, and returns the file's new `revision` ([below](#editing-hooks-one-at-a-time)). Needs capability `answer`. |
+| `rho/instructions/file/get` | | The user's global instructions, `~/.rho/AGENTS.md`, as text: their `path`, `revision`, and `text`, absent when there is no file ([below](#global-instructions-and-prompt-templates)). |
+| `rho/instructions/file/set` | `revision`, `text`? | Replaces the global instructions with `text`, or deletes the file when `text` is absent or `null`, and returns the new `revision` ([below](#global-instructions-and-prompt-templates)). Needs capability `answer`. |
+| `rho/prompt_templates/list` | `workspace`? | The user's global prompt templates, each with whether a session uses it, those rho skips included: `directory` and `templates` ([below](#global-instructions-and-prompt-templates)). |
+| `rho/prompt_templates/file/set` | `replaces`?, `name`, `text` | Adds a global prompt template file, or edits or renames the one `replaces` names, and returns its `file` and new `revision` ([below](#global-instructions-and-prompt-templates)). Needs capability `answer`. |
+| `rho/prompt_templates/file/delete` | `file`, `revision` | Deletes a global prompt template file, and returns `{}` ([below](#global-instructions-and-prompt-templates)). Needs capability `answer`. |
 | `rho/agents/list` | `workspace`?, `environment`? | Every agent a session would load, as `/agents` shows it, and the files discovery skipped: `agents` and `skipped` ([below](#agents)). |
 | `rho/agents/model/set` | `id`, `model`?, `reasoning`?, `workspace`?, `environment`? | Sets or clears an internal or plugin agent's `[internal_agents.<id>]` model override and returns the `agent` as listed ([below](#agents)). Needs capability `answer`. |
 | `rho/agents/file/get` | `id`, `workspace`?, `environment`? | An agent's definition file as text: its `path`, absent for a built-in, its `text`, and its `revision` ([below](#agents)). |
@@ -1384,6 +1392,32 @@ The daemon then checks the whole new file as a session loads it, and writes it a
 
 Writing follows rho's trust rules and never changes them. A project's file loads in a session only when its client's environment sets `RHO_TRUST_PROJECT_HOOKS=1`, and a write needs no trust, so warn when adding a hook to a project the client does not trust. `rho/hooks/config/set` needs capability `answer`, so an `agent` connection gets `CapabilityRequired`: a hook runs a command with the user's authority. `rho/hooks/config/get` needs none. A daemon that predates them answers `MethodNotFound`.
 
+### Global instructions and prompt templates
+
+A settings screen edits the [global instructions](/configuration#project-and-global-instructions), `~/.rho/AGENTS.md`, and the global [prompt templates](/configuration#prompt-templates), the files of `~/.rho/prompts/`, on the daemon's machine. Both are in the home of the user the daemon runs as, wherever `RHO_HOME` points, as sessions read them. A project's files are never read as text or written.
+
+`rho/instructions/file/get` returns `path`, `revision`, and `text`, absent when there is no file. A file that is not UTF-8 text gets `ConfigInvalid`; fix it by hand. `rho/instructions/file/set` takes the `revision` the client read and the new `text`, absent or `null` to delete the file, and returns the new `revision`. New sessions use the change. An open session rho runs keeps the instructions it opened with until it is unloaded and reopened; one on another [runtime](#session-runtimes) gets them with its next turn.
+
+`rho/prompt_templates/list` returns `directory`, the folder, which may not exist yet, and `templates`: its `.md` and `.txt` files, then the `[prompt_templates]` of `config.toml`. Each has:
+
+- `name`: what follows `/prompt:`.
+- `text`: the whole text, absent when the file cannot be read as UTF-8 text.
+- `source`: `{"type": "file", "file", "path", "revision"}`, where `file` is the file's name in `directory`, or `{"type": "config"}`, which these methods do not change.
+- `status`: `{"type": "used"}`; `{"type": "overridden", "by"}`, when another template of the name, ignoring case, wins; or `{"type": "skipped", "message"}`, when rho cannot use the file and why, such as a name with a space, a built-in command's name, or no text. `by` is `{"type": "config"}`, `{"type": "project", "path"}`, or `{"type": "file", "file"}`.
+
+With `workspace`, the absolute path of a directory, the statuses say what a new session there would use, so a project's template may appear as `by`; without it, no project counts. The `config.toml` templates are those of the last file that loaded, and when none has since the daemon started, the list gets `ConfigInvalid`. A client reads a `type` it does not know as unknown.
+
+`rho/prompt_templates/file/set` without `replaces` adds `<name>.md`, and creates the folder. With `replaces`, `{"file", "revision"}` as listed, it edits that file, and renames it when `name` differs, keeping its extension; the new name may differ in case only. `name` may hold letters, numbers, `-` and `_`. It gets `InvalidParams`, and nothing is written, when `name` is not allowed, is a built-in command's, or is taken by another file of the folder, ignoring case; when `text` is empty or only whitespace; or when `file` is not the name of a `.md` or `.txt` file directly in the folder. It returns the file's name now as `file`, and its new `revision`. `rho/prompt_templates/file/delete` takes the `file` and its `revision`. The sessions rho runs, open ones too, use a change the next time they expand a template; those on another runtime expand none.
+
+For all three writes:
+
+- A `revision` is opaque: any byte of the file changes it, and absent instructions have one of their own. One the file no longer has gets `ConfigConflict`, and nothing is written: read again. So does a write while another rho process is changing the files, as `/remember global` does; for the instructions, only a process with the same `RHO_HOME` counts.
+- Text is written as sent, line endings included, and atomically. A failed write leaves the file as it was.
+- A link is kept and its target written, so files may live in a dotfiles repository. Deleting or renaming one acts on the link.
+- An existing file keeps its permissions, and a read-only one is refused with `InternalError`.
+
+The reads need no capability. An `agent` connection's write gets `CapabilityRequired`, since these texts steer every later session. An answer that would be over the 16 MiB a message may take gets `InternalError` naming its size and the limit. A daemon that predates the methods answers `MethodNotFound`.
+
 ### Copying MCP servers
 
 A client copying settings between daemons reads and writes `config.toml`'s `[mcp.servers]` with `rho/mcp/config/get` and `rho/mcp/config/set`, without ever holding a header or env value: those may hold tokens, so they travel sealed, as saved keys do ([above](#copying-saved-keys-to-another-daemon)). Plugins' servers are not part of it; they come with their plugin.
@@ -1791,8 +1825,8 @@ Errors use the JSON-RPC `code` and `message`. The first five codes are JSON-RPC'
 | -32058 | `BridgeNotSetUp` | `rho/device/pair` found no bridge set up with `rho daemon bridge setup`, or on an OS without a service manager none started by hand off loopback, to pair a device with, so it minted no code; or, from a daemon naming `devices_in_bridge_store`, no bridge has recorded which credential store it reads its tokens from, so a `rho/device/*` did nothing. The message says why and what to run ([pairing a device](#pairing-a-device)). |
 | -32096 | `CannotListen` | `rho/mesh/listen` could not turn this machine's bridge on, for a reason a person on this machine resolves. The message says what to do; `data` is `{"kind": ...}` naming it ([linking machines](#linking-machines)). |
 | -32023 | `CapabilityRequired` | The method needs a capability this connection's `rho/hello` did not declare, such as `rho/session/answer` from a connection of role `agent`. Nothing was done; a connection keeps what it declared. |
-| -32021 | `ConfigConflict` | The settings changed since the `revision` a `rho/config/set` sent, a hooks file since the one a `rho/hooks/file/set` or `rho/hooks/config/set` sent, the table since the one a `rho/config/table/set` sent, or the MCP servers since the one a `rho/mcp/config/set` sent, so nothing was written. Read them again, then resend. |
-| -32022 | `ConfigInvalid` | The settings file is not valid TOML, so the daemon cannot merge a change into it and wrote nothing. Fix it by hand; `rho/config/get` lists where it fails. For `rho/hooks/config/*`, the hooks file is not UTF-8 or valid TOML, or cannot be split into hooks by `id`, and for `rho/hooks/file/get` it is not UTF-8; fix it by hand. |
+| -32021 | `ConfigConflict` | The settings changed since the `revision` a `rho/config/set` sent, a hooks file since the one a `rho/hooks/file/set` or `rho/hooks/config/set` sent, the global instructions or a prompt template file since the one a `rho/instructions/file/set` or `rho/prompt_templates/file/*` sent, the table since the one a `rho/config/table/set` sent, or the MCP servers since the one a `rho/mcp/config/set` sent, so nothing was written. Read them again, then resend. |
+| -32022 | `ConfigInvalid` | The settings file is not valid TOML, so the daemon cannot merge a change into it and wrote nothing. Fix it by hand; `rho/config/get` lists where it fails. For `rho/hooks/config/*`, the hooks file is not UTF-8 or valid TOML, or cannot be split into hooks by `id`, and for `rho/hooks/file/get` it is not UTF-8; fix it by hand. For `rho/instructions/file/get`, the global instructions are not UTF-8. |
 | -32031 | `ConversationMoved` | The session's conversation moved on since the `tip` a `rho/session/rewind` names: a turn ended, a node was selected, or a change saved a row. Nothing was changed. Preview the rewind again and send the new `tip`. For `rho/session/history`: the conversation no longer holds the entry `through` names, as after a rewind; attach again. |
 | -32015 | `CredentialStoreUnavailable` | The credential store could not be opened, read, or written, as when the OS keyring is locked or the daemon has no session D-Bus to reach it. `rho/daemon/status` says why; `rho/auth/choose_store` chooses another store. |
 | -32007 | `DaemonStopping` | The daemon is stopping, or restarting in place, and starts nothing new. |

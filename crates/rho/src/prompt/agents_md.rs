@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, OpenOptions},
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
@@ -10,7 +10,10 @@ use anyhow::{ensure, Result};
 
 use sha2::{Digest, Sha256};
 
-use crate::config_writer::{self, edit_lock::acquire_lock_file};
+use crate::config_writer::{
+    self,
+    edit_lock::{acquire_lock_file, EditFileLock},
+};
 
 /// Append one instruction under a stable cross-process lock covering the entire
 /// read-modify-replace transaction, including creation of a missing file.
@@ -19,12 +22,7 @@ use crate::config_writer::{self, edit_lock::acquire_lock_file};
 /// The lock lives under `lock_dir` (Rho's data directory), not beside the
 /// file: a sidecar in a repository root would show up in `git status`.
 pub(crate) fn append_instruction(path: &Path, lock_dir: &Path, text: &str) -> Result<()> {
-    // Create the parent first so every caller canonicalizes the same
-    // directory into the same lock key, even on the first write.
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let _lock = acquire_lock_file(&instruction_lock_path(path, lock_dir)).map_err(|error| {
+    let _locks = lock_instructions(path, lock_dir).map_err(|error| {
         if error.kind() == ErrorKind::WouldBlock {
             anyhow::anyhow!("another session is saving instructions; retry")
         } else {
@@ -34,13 +32,7 @@ pub(crate) fn append_instruction(path: &Path, lock_dir: &Path, text: &str) -> Re
     let existing = match fs::symlink_metadata(path) {
         Ok(metadata) => {
             ensure!(metadata.is_file(), "destination is not a regular file");
-            ensure!(
-                !metadata.permissions().readonly(),
-                "destination is read-only"
-            );
-            // Match model prompt editing: a writable parent must not bypass
-            // the destination's own write permissions or ACLs.
-            OpenOptions::new().write(true).open(path)?;
+            config_writer::ensure_writable(path)?;
             Some(fs::read_to_string(path)?)
         }
         Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -54,6 +46,29 @@ pub(crate) fn append_instruction(path: &Path, lock_dir: &Path, text: &str) -> Re
     }
     config_writer::replace_regular_file_atomically(path, contents.as_bytes())?;
     Ok(())
+}
+
+/// Takes the lock every rho writer of the instructions at `path` with this
+/// `lock_dir`, which is under `RHO_HOME`, holds from its read through its
+/// write, without waiting: one held elsewhere fails with
+/// [`ErrorKind::WouldBlock`]. A link's target is locked too, since it
+/// may be a project's instructions that a session there appends to.
+pub(crate) fn lock_instructions(path: &Path, lock_dir: &Path) -> io::Result<Vec<EditFileLock>> {
+    // Create the parent first so every caller canonicalizes the same
+    // directory into the same lock key, even on the first write.
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let target = config_writer::link_destination(path);
+    let mut lock_paths = vec![
+        instruction_lock_path(path, lock_dir),
+        instruction_lock_path(&target, lock_dir),
+    ];
+    lock_paths.dedup();
+    lock_paths
+        .iter()
+        .map(|lock_path| acquire_lock_file(lock_path))
+        .collect()
 }
 
 /// One lock per destination. The parent is canonicalized so symlinked

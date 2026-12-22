@@ -130,7 +130,10 @@ error_codes! {
         /// made against, or the table since the one a `rho/config/table/set`
         /// was, or a hooks file since the one a `rho/hooks/file/set` or
         /// `rho/hooks/config/set` was, or an agent file since the one a
-        /// `rho/agents/file/set` or `rho/agents/file/delete` was, or
+        /// `rho/agents/file/set` or `rho/agents/file/delete` was, or the
+        /// global instructions or a global prompt template since the one a
+        /// `rho/instructions/file/set`, `rho/prompt_templates/file/set` or
+        /// `rho/prompt_templates/file/delete` was, or
         /// another writer holds the file, so the daemon wrote nothing. Read
         /// them again (`rho/config/get`, `rho/config/table/get`, or the
         /// file's get), then send the change again.
@@ -141,7 +144,8 @@ error_codes! {
         /// lists where it fails. For `rho/hooks/config/*`, the hooks file
         /// is not UTF-8 or valid TOML, or holds no `[[hook]]` tables to edit
         /// one by one, and for `rho/hooks/file/get` it is not UTF-8; fix it
-        /// by hand.
+        /// by hand. For `rho/instructions/file/get`, the global instructions
+        /// are not UTF-8.
         ConfigInvalid = -32022,
         /// The session's conversation moved on since the `tip` a
         /// `rho/session/rewind` request ([`crate::SESSION_REWIND`]) names,

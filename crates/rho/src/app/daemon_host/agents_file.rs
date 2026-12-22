@@ -13,12 +13,12 @@ use rho_protocol::{
     AgentsFileDeleteParams, AgentsFileDeleteResponse, AgentsFileGetParams, AgentsFileGetResponse,
     AgentsFileSetParams, AgentsFileSetResponse, ConfigRevision, ErrorCode, RpcError,
 };
-use sha2::{Digest, Sha256};
 
 use super::{
     agents::{blocking, place, wire_origin},
     configured::Place,
     sessions::Sessions,
+    text_file,
 };
 use crate::agent::{
     builtin_source, AgentFileError, AgentOrigin, SaveDefinitionError, UserAgentFile,
@@ -153,7 +153,7 @@ fn remove(
 
 /// The revision of an agent file holding `text`.
 fn revision(text: &str) -> ConfigRevision {
-    ConfigRevision::new(hex::encode(Sha256::digest(text.as_bytes())))
+    text_file::revision(Some(text.as_bytes()))
 }
 
 /// `error` as the `rho/agents/file/*` error a client tells apart by code.

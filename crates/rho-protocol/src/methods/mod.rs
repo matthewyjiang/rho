@@ -132,6 +132,11 @@
 //! | [`HOOKS_FILE_SET`] | [`HooksFileSetParams`] | [`HooksFileSetResponse`] |
 //! | [`HOOKS_CONFIG_GET`] | [`HooksConfigGetParams`] | [`HooksConfigGetResponse`] |
 //! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
+//! | [`INSTRUCTIONS_FILE_GET`] | [`InstructionsFileGetParams`] | [`InstructionsFileGetResponse`] |
+//! | [`INSTRUCTIONS_FILE_SET`] | [`InstructionsFileSetParams`] | [`InstructionsFileSetResponse`] |
+//! | [`PROMPT_TEMPLATES_LIST`] | [`PromptTemplatesListParams`] | [`PromptTemplatesListResponse`] |
+//! | [`PROMPT_TEMPLATES_FILE_SET`] | [`PromptTemplatesFileSetParams`] | [`PromptTemplatesFileSetResponse`] |
+//! | [`PROMPT_TEMPLATES_FILE_DELETE`] | [`PromptTemplatesFileDeleteParams`] | [`PromptTemplatesFileDeleteResponse`] |
 //! | [`AGENTS_LIST`] | [`AgentsListParams`] | [`AgentsListResponse`] |
 //! | [`AGENTS_MODEL_SET`] | [`AgentsModelSetParams`] | [`AgentsModelSetResponse`] |
 //! | [`AGENTS_FILE_GET`] | [`AgentsFileGetParams`] | [`AgentsFileGetResponse`] |
@@ -224,6 +229,7 @@ mod hooks_list;
 mod host;
 mod input;
 mod inspect;
+mod instructions_file;
 mod job;
 mod limits;
 mod login;
@@ -249,6 +255,7 @@ mod origin;
 mod outcome;
 mod plugins;
 mod process;
+mod prompt_templates;
 mod providers;
 mod pull_request;
 mod pull_request_detail;
@@ -301,6 +308,7 @@ pub use hooks_list::*;
 pub use host::*;
 pub use input::*;
 pub use inspect::*;
+pub use instructions_file::*;
 pub use job::*;
 pub use limits::*;
 pub use login::*;
@@ -326,6 +334,7 @@ pub use origin::*;
 pub use outcome::*;
 pub use plugins::*;
 pub use process::*;
+pub use prompt_templates::*;
 pub use providers::*;
 pub use pull_request::*;
 pub use pull_request_detail::*;
@@ -816,6 +825,11 @@ protocol! {
         HooksFileSet = HOOKS_FILE_SET: HooksFileSetParams => HooksFileSetResponse,
         HooksConfigGet = HOOKS_CONFIG_GET: HooksConfigGetParams => HooksConfigGetResponse,
         HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
+        InstructionsFileGet = INSTRUCTIONS_FILE_GET: InstructionsFileGetParams => InstructionsFileGetResponse,
+        InstructionsFileSet = INSTRUCTIONS_FILE_SET: InstructionsFileSetParams => InstructionsFileSetResponse,
+        PromptTemplatesList = PROMPT_TEMPLATES_LIST: PromptTemplatesListParams => PromptTemplatesListResponse,
+        PromptTemplatesFileSet = PROMPT_TEMPLATES_FILE_SET: PromptTemplatesFileSetParams => PromptTemplatesFileSetResponse,
+        PromptTemplatesFileDelete = PROMPT_TEMPLATES_FILE_DELETE: PromptTemplatesFileDeleteParams => PromptTemplatesFileDeleteResponse,
         AgentsList = AGENTS_LIST: AgentsListParams => AgentsListResponse,
         AgentsModelSet = AGENTS_MODEL_SET: AgentsModelSetParams => AgentsModelSetResponse,
         AgentsFileGet = AGENTS_FILE_GET: AgentsFileGetParams => AgentsFileGetResponse,

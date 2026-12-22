@@ -15,6 +15,7 @@ use crate::{
     jsonrpc::CompressionContext,
     methods::ClientInfo,
     server_device::DeviceCall,
+    server_global_files::GlobalFilesCall,
     server_host::HostCall,
     server_host_fs::FsCall,
     server_mesh::MeshCall,
@@ -141,18 +142,21 @@ pub(crate) fn choose(
 
 /// Methods whose answers, and notifications, may carry credentials:
 /// host details, streams and files, auth, settings sync, configuration,
-/// hooks, whose commands can hold tokens, MCP servers' configuration and
+/// hooks, whose commands can hold tokens, the user's global instructions
+/// and prompt templates, whose text may, MCP servers' configuration and
 /// secrets, device pairings, and machines' link codes.
-const SEALED_PREFIXES: [&str; 11] = [
+const SEALED_PREFIXES: [&str; 13] = [
     "rho/auth/",
     "rho/config/",
     DeviceCall::PREFIX,
     FsCall::PREFIX,
     "rho/hooks/",
     HostCall::PREFIX,
+    GlobalFilesCall::INSTRUCTIONS,
     "rho/mcp/config/",
     "rho/mcp/secret/",
     MeshCall::PREFIX,
+    GlobalFilesCall::PROMPT_TEMPLATES,
     "rho/session/export/",
     SyncCall::PREFIX,
 ];
