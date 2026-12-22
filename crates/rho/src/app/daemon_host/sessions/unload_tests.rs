@@ -238,15 +238,25 @@ async fn load_opened_in(
 }
 
 /// A process working in `folder` until it is killed: it waits for input
-/// that never comes.
+/// that never comes. Returns once the process has written something: on
+/// Windows it takes hold of its folder only as it starts up, after `spawn`
+/// has returned, and until then the folder can be removed.
 fn waiting_in(folder: &Path) -> std::process::Child {
+    use std::io::{Read as _, Write as _};
+
     let program = if cfg!(windows) { "cmd" } else { "cat" };
-    std::process::Command::new(program)
+    let mut process = std::process::Command::new(program)
         .current_dir(folder)
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .spawn()
-        .unwrap()
+        .unwrap();
+    // `cat` repeats the line; `cmd` prints its banner either way.
+    process.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+    let mut first = [0];
+    let output = process.stdout.as_mut().unwrap();
+    output.read_exact(&mut first).unwrap();
+    process
 }
 
 // Covers: a session dropped unsaved, by the idle sweep or the daemon's stop,
