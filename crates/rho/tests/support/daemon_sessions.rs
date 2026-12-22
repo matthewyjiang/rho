@@ -1459,7 +1459,7 @@ fn tool_result_status(records: &[serde_json::Value], id: &str) -> Option<serde_j
 
 /// Has `session` follow up the subagent run `first` with `call`, a call its
 /// `tool-call` fixture makes, and returns the follow-up's job once it ended.
-async fn follow_up(
+pub(super) async fn follow_up(
     sandbox: &Sandbox,
     client: &Client,
     session: &SessionId,

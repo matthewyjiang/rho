@@ -21,9 +21,9 @@ use crate::{
         agent_concurrency::RunSlot,
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         session_runtime::{
-            subagent_session, HostCapabilities, LeftOut, NodeSession, QuestionSupport, RunShape,
-            SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime, Turn,
-            TurnStart, UnattendedApprovals,
+            subagent_session, CurrentMcp, HostCapabilities, LeftOut, NodeSession, QuestionSupport,
+            RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime,
+            Turn, TurnStart, UnattendedApprovals,
         },
         shutdown_signal::ShutdownSignals,
         subagent_messaging::{NoticePoster, SteeringSlot, CHILD_COMMUNICATION_CONTRACT},
@@ -31,6 +31,7 @@ use crate::{
     },
     session::SessionPersistence,
     subagent::RunStatus,
+    tools::mcp::config::McpConfig,
 };
 
 /// The session a child runs in.
@@ -104,7 +105,9 @@ enum FirstTurn {
 
 /// One child run on the Rho runtime, after binding and permit acquisition.
 pub(crate) struct ChildRun {
-    /// A Rho agent, whose binding carries the config the child settles.
+    /// A Rho agent, whose binding carries the config the child settles,
+    /// all but its MCP servers: the child connects those the file at
+    /// `config_path` names as it starts.
     pub(crate) bound: BoundAgent,
     pub(crate) config_path: PathBuf,
     pub(crate) cwd: PathBuf,
@@ -130,6 +133,8 @@ pub(crate) struct ChildRun {
     pub(crate) approvals: UnattendedApprovals,
     pub(crate) session: ChildSession,
     pub(crate) added_dirs: crate::added_dirs::AddedDirs,
+    /// The MCP servers of the parent's host, on top of the config's.
+    pub(crate) host_mcp: McpConfig,
     pub(crate) environment: crate::session_environment::SessionEnvironment,
     /// Where the session's events go, when the host follows them.
     pub(crate) events: Option<ChildEventSender>,
@@ -157,6 +162,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         approvals,
         session,
         added_dirs,
+        host_mcp,
         environment,
         events,
     } = run;
@@ -166,7 +172,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("agent {} does not run on rho", bound.id()))?
         .clone();
     let SettledConfig {
-        config,
+        mut config,
         diagnostics,
     } = settle_bound_config(
         bound_config,
@@ -223,6 +229,8 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
             }
         },
     };
+    let CurrentMcp { servers, notice } = CurrentMcp::read(&config_path);
+    config.mcp = servers;
     let build = SessionBuild {
         launch: SessionLaunch {
             config_path,
@@ -260,7 +268,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     let opening = SessionOpening {
         build,
         process_config: &config,
-        host_mcp: Default::default(),
+        host_mcp,
         cwd: &cwd,
         added_dirs,
     };
@@ -287,6 +295,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
                     )
                 })?;
         }
+        runtime.notice_with_next_turn(notice);
         // The parent steers the child's model turns through its handle.
         if let Some(slot) = &steering_slot {
             slot.publish(runtime.handle());

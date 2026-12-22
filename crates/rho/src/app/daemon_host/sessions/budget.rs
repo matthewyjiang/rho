@@ -70,6 +70,7 @@
 use std::{
     convert::Infallible,
     future::Future,
+    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
@@ -177,11 +178,16 @@ impl Slot {
     /// Runs `turn`, the turn of `session`, lending the slot whenever the
     /// turn does not run alone and `lending` allows; the session's
     /// [`ModelSlot`] takes one again for the turn while it is lent.
+    ///
+    /// Boxed, since each layer around the turn holds copies of it on the
+    /// stack: unboxed, an agent's run, and `/agent:` starting MCP servers,
+    /// overflowed the daemon's worker stack in a debug build, which aborts
+    /// the daemon.
     pub(super) async fn run_budgeted<T>(
         self,
         session: &Arc<LoadedSession>,
         lending: Lending,
-        turn: impl Future<Output = T>,
+        turn: Pin<Box<impl Future<Output = T>>>,
     ) -> T {
         match self {
             Self::Unbudgeted => turn.await,

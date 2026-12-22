@@ -377,6 +377,11 @@ impl SubagentManager {
         self.executor.update_added_dirs(added_dirs);
     }
 
+    /// Updates the MCP servers of the session's host future launches connect.
+    pub(crate) fn update_host_mcp(&self, host_mcp: crate::tools::mcp::config::McpConfig) {
+        self.executor.update_host_mcp(host_mcp);
+    }
+
     /// Binds `definition` for a delegated run, before anything about the run
     /// exists.
     pub(crate) fn bind(
