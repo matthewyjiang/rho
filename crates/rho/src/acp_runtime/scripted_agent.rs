@@ -73,6 +73,11 @@ pub(crate) struct Script {
     pub(crate) steer_reply: Option<Value>,
     #[serde(default)]
     pub(crate) steer_error: Option<String>,
+    /// Refuse this method (`session/new`, `session/resume` or
+    /// `session/prompt`) with ACP's "Authentication required", on either
+    /// protocol version, as a signed-out agent does.
+    #[serde(default)]
+    pub(crate) wants_sign_in_at: Option<String>,
     pub(crate) turns: Vec<Vec<Step>>,
     /// Advertise `sessionCapabilities.resume`, and play these turns, instead
     /// of `turns`, in a process that resumed its session.
@@ -291,7 +296,7 @@ impl ScriptedAgent {
             signals,
         } = self;
         if let Some(v2) = script.v2 {
-            return v2::run(v2, record, signals, transport).await;
+            return v2::run(v2, script.wants_sign_in_at, record, signals, transport).await;
         }
         let closed = RunCancellation::new();
         let cancelled = RunCancellation::new();
@@ -301,6 +306,12 @@ impl ScriptedAgent {
         let authenticate_record = Arc::clone(&record);
         let new_record = Arc::clone(&record);
         let new_error = script.new_session_error;
+        let wants_sign_in = Arc::new(WantsSignIn(script.wants_sign_in_at));
+        let (new_sign_in, resume_sign_in, prompt_sign_in) = (
+            Arc::clone(&wants_sign_in),
+            Arc::clone(&wants_sign_in),
+            wants_sign_in,
+        );
         let setup_mcp = script.setup_mcp;
         let modes = script.modes;
         let mode_record = Arc::clone(&record);
@@ -406,6 +417,9 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: NewSessionRequest, responder, cx| {
                     record_request(&new_record, "session/new", &request);
+                    if new_sign_in.at("session/new") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     if let Some(message) = &new_error {
                         return responder.respond_with_error(fake_error(message));
                     }
@@ -439,6 +453,9 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: ResumeSessionRequest, responder, cx| {
                     record_request(&resume_record, "session/resume", &request);
+                    if resume_sign_in.at("session/resume") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     if refuse_resume_once.as_deref().is_some_and(first_to_mark) {
                         return responder
                             .respond_with_error(fake_error("could not restore the conversation"));
@@ -499,6 +516,9 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: PromptRequest, responder, cx| {
                     record_request(&prompt_record, "session/prompt", &request);
+                    if prompt_sign_in.at("session/prompt") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     let _ = prompt_signals.send(Signal::Prompt);
                     let steps = turns
                         .lock()
@@ -701,6 +721,15 @@ fn record_request(record: &Mutex<Record>, method: &str, request: &impl Serialize
         .lock()
         .expect("script record")
         .push_request(json!({"method": method, "params": request}));
+}
+
+/// [`Script::wants_sign_in_at`].
+struct WantsSignIn(Option<String>);
+
+impl WantsSignIn {
+    fn at(&self, method: &str) -> bool {
+        self.0.as_deref() == Some(method)
+    }
 }
 
 fn fake_error(message: &str) -> Error {

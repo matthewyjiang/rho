@@ -13,6 +13,11 @@ pub(super) enum TurnClassification {
     AgentFailed {
         message: Option<String>,
     },
+    /// The agent failed the turn because nobody is signed in to it, as
+    /// `message` tells people in Rho's words.
+    SignedOut {
+        message: String,
+    },
     Stopped,
     Invalid,
 }
@@ -53,6 +58,7 @@ impl TurnClassification {
                 message: Some(message),
             } => Some(format!("acp: the agent's turn failed: {message}")),
             Self::AgentFailed { message: None } => Some("acp: the agent's turn failed".into()),
+            Self::SignedOut { message } => Some(message.clone()),
             Self::Invalid => Some("acp: invalid stop reason".into()),
         }
     }

@@ -64,6 +64,9 @@ mod attended_tests;
 #[path = "process_tests.rs"]
 mod process_tests;
 #[cfg(test)]
+#[path = "sign_in_tests.rs"]
+mod sign_in_tests;
+#[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
 #[cfg(test)]

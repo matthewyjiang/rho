@@ -6,7 +6,7 @@
 use super::{
     agent_tools::Served,
     driver::{render, DriverOutcome},
-    handshake::error,
+    handshake,
 };
 use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
@@ -49,7 +49,7 @@ pub(super) fn reopen_refused(sink: &mut StatusSink, method: &str, refused: Error
     if refused.code != ErrorCode::AUTH_REQUIRED {
         sink.conversation_not_restored();
     }
-    error(format!("acp: {method}: {refused}"))
+    handshake::refused(method, &refused)
 }
 
 /// The blocks of the run's first prompt, in order: the messages it carries,
@@ -136,7 +136,8 @@ pub(super) fn delivered(sink: &mut StatusSink, message: ParentMessage, how: Deli
 /// How a connection that ended settles. Local cancellation is
 /// authoritative on every path, not only when a stop reason arrives: an
 /// agent that closes stdio, or a failed `session/cancel` send, still
-/// settles as stopped (`stopped`), with the diagnostic kept.
+/// settles as stopped (`stopped`), with the diagnostic kept. An agent that
+/// wants a sign-in fails the run as such.
 pub(super) fn ended<T>(
     outcome: Result<T, Error>,
     cancellation: &RunCancellation,
@@ -154,7 +155,12 @@ pub(super) fn ended<T>(
             );
             Ok(stopped(DriverOutcome::stopped(renderer, None)))
         }
-        Err(source) => Err(failure(&source)),
+        Err(source) => {
+            if source.code == ErrorCode::AUTH_REQUIRED {
+                sink.sign_in_required();
+            }
+            Err(failure(&source))
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 //! the updates it plays between the prompt's acknowledgement and an `idle`
 //! state.
 
-use super::{fake_error, record_request, send_mcp, Record, Signal};
+use super::{fake_error, record_request, send_mcp, Record, Signal, WantsSignIn};
 use agent_client_protocol::{
     schema::ProtocolVersion,
     v2::{schema as v2, ConnectionTo, Responder},
@@ -144,12 +144,19 @@ fn update_from_value<'de, D: serde::Deserializer<'de>>(
 
 pub(super) async fn run(
     script: V2Script,
+    wants_sign_in_at: Option<String>,
     record: Arc<Mutex<Record>>,
     signals: mpsc::UnboundedSender<Signal>,
     transport: impl ConnectTo<Agent> + 'static,
 ) -> Result<(), Error> {
     let options = Arc::new(Mutex::new(script.config_options));
     let turns = Arc::new(Mutex::new(VecDeque::from(script.turns)));
+    let wants_sign_in = Arc::new(WantsSignIn(wants_sign_in_at));
+    let (new_sign_in, resume_sign_in, prompt_sign_in) = (
+        Arc::clone(&wants_sign_in),
+        Arc::clone(&wants_sign_in),
+        wants_sign_in,
+    );
     let cancelled = RunCancellation::new();
     let sticky = script.sticky_config;
     let pages = script.config_pages;
@@ -201,6 +208,9 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::NewSessionRequest, responder, cx| {
                 record_request(&new_record, "session/new", &request);
+                if new_sign_in.at("session/new") {
+                    return responder.respond_with_error(Error::auth_required());
+                }
                 let options = new_options.lock().expect("script options").clone();
                 // Before its answer, as an agent that reports the options it
                 // starts with does.
@@ -212,6 +222,9 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::ResumeSessionRequest, responder, cx| {
                 record_request(&resume_record, "session/resume", &request);
+                if resume_sign_in.at("session/resume") {
+                    return responder.respond_with_error(Error::auth_required());
+                }
                 // A resume sends the session's state before it answers.
                 cx.send_notification(idle(None))?;
                 let options = resume_options.lock().expect("script options").clone();
@@ -261,6 +274,9 @@ pub(super) async fn run(
         .on_receive_request(
             async move |request: v2::PromptRequest, responder, cx| {
                 record_request(&prompt_record, "session/prompt", &request);
+                if prompt_sign_in.at("session/prompt") {
+                    return responder.respond_with_error(Error::auth_required());
+                }
                 if steering.playing.load(std::sync::atomic::Ordering::SeqCst) {
                     // The turn plays on either way.
                     steering.steered.notify_one();

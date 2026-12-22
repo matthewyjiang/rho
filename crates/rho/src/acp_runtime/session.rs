@@ -20,8 +20,9 @@ use crate::{
         BeforeSpawn, CliExecutable, CliPrompt, CliSessionOverrides, OwnedChild,
     },
     run_artifacts::RunArtifactIdentity,
+    runtime_sign_in::SignIn,
     session_environment::Ambient,
-    subagent::RunStatus,
+    subagent::{RunFailure, RunStatus},
 };
 use rho_tools::cancellation::RunCancellation;
 use std::{
@@ -140,6 +141,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     };
     let log_path = policy.log_path(&request.output_file);
     let asked = policy.protocol();
+    let sign_in = policy.sign_in();
     // Shared with the connection after setup; callers keep no mutable
     // policy while the agent is running.
     let policy = Arc::new(Mutex::new(policy));
@@ -154,12 +156,62 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         }),
     };
     let mut protocol = start_on(asked, &mut run);
-    loop {
-        let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await?;
-        match after_process(protocol, driven, &mut run) {
-            ControlFlow::Break(outcome) => return outcome,
-            ControlFlow::Continue(next) => protocol = next,
+    let outcome = loop {
+        let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await;
+        match driven.map(|driven| after_process(protocol, driven, &mut run)) {
+            Ok(ControlFlow::Break(outcome)) => break outcome,
+            Ok(ControlFlow::Continue(next)) => protocol = next,
+            Err(error) => break Err(error),
         }
+    };
+    match sign_in {
+        Some(sign_in) => {
+            // A frozen executable runs only as its launch checked it.
+            let asked = cached.then_some(&executable);
+            say_signed_out(outcome, sign_in, asked, request, sink).await
+        }
+        None => outcome,
+    }
+}
+
+/// `outcome`, said in Rho's words if the run failed because nobody is signed
+/// in to its agent: the agent said so, or its `executable`, when set, says so
+/// now of a failure that gave another reason. What the agent said is not
+/// quoted, since it may name an account.
+async fn say_signed_out(
+    outcome: Result<DriverOutcome, String>,
+    sign_in: SignIn,
+    executable: Option<&CliExecutable>,
+    request: &AcpSessionRequest,
+    sink: &mut StatusSink,
+) -> Result<DriverOutcome, String> {
+    let agent_failed = match &outcome {
+        Ok(ended) => matches!(ended.classification, TurnClassification::AgentFailed { .. }),
+        Err(_) => true,
+    };
+    if !agent_failed {
+        return outcome;
+    }
+    let signed_out = match (sink.failure(), executable) {
+        (Some(RunFailure::SignInRequired), _) => true,
+        (Some(RunFailure::ConversationNotRestored | RunFailure::Other), _) | (None, None) => false,
+        (None, Some(executable)) => tokio::select! {
+            biased;
+            () = request.cancellation.cancelled() => false,
+            missing = sign_in.is_missing_after_failure(executable, &request.environment) => missing,
+        },
+    };
+    if !signed_out {
+        return outcome;
+    }
+    sink.sign_in_required();
+    let message = sign_in.signed_out(&request.environment);
+    match outcome {
+        Ok(ended) => Ok(DriverOutcome {
+            classification: TurnClassification::SignedOut { message },
+            ..ended
+        }),
+        Err(_) => Err(message),
     }
 }
 
@@ -413,6 +465,7 @@ pub(super) async fn settle(mut sink: StatusSink, outcome: Result<DriverOutcome, 
         (
             TurnClassification::Failure { .. }
             | TurnClassification::AgentFailed { .. }
+            | TurnClassification::SignedOut { .. }
             | TurnClassification::Invalid,
             detail,
         ) => {

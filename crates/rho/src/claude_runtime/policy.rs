@@ -27,6 +27,7 @@ use crate::{
         CliExecutable,
     },
     permission::PermissionMode,
+    runtime_sign_in::SignIn,
 };
 
 use super::{
@@ -235,6 +236,10 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
     /// "Authentication required".
     fn auth_method(&self, _advertised: &[AuthMethod]) -> Option<AuthMethodId> {
         None
+    }
+
+    fn sign_in(&self) -> Option<SignIn> {
+        Some(SignIn::ClaudeCode)
     }
 
     fn session_mode(&self) -> Option<SessionModeId> {

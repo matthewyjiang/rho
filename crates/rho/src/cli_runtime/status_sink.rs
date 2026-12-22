@@ -227,6 +227,17 @@ impl StatusSink {
         self.inner.status.failure = Some(crate::subagent::RunFailure::ConversationNotRestored);
     }
 
+    /// Records that the agent wants a sign-in, which the run's failure then
+    /// carries.
+    pub(crate) fn sign_in_required(&mut self) {
+        self.inner.status.failure = Some(crate::subagent::RunFailure::SignInRequired);
+    }
+
+    /// What the run's failure carries so far.
+    pub(crate) fn failure(&self) -> Option<crate::subagent::RunFailure> {
+        self.inner.status.failure
+    }
+
     pub(crate) async fn fail(&mut self, error: impl Into<String>) {
         let error = error.into();
         self.tell_end(&AttachmentEvent::Failed(error.clone()), /*reply*/ None);

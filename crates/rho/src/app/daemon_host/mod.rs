@@ -82,6 +82,7 @@ mod plugins;
 mod providers;
 mod push;
 mod runtime_installs;
+mod runtime_sign_in;
 mod runtimes;
 mod sessions;
 mod settings;

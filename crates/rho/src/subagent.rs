@@ -177,6 +177,8 @@ pub enum RunFailure {
     /// (`session/resume` or `session/load`), so its conversation is not
     /// there to continue.
     ConversationNotRestored,
+    /// The external agent wants a sign-in it does not have.
+    SignInRequired,
     /// One a newer rho wrote.
     #[serde(other)]
     Other,

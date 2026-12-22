@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::auth::{ClaudeAuthStatus, PROBE_TIMEOUT};
+use super::auth::{ClaudeAuthStatus, PROBE_TIMEOUT, STATUS_ARGS};
 use super::rate_limit::{self, RateLimitState};
 use super::{executable, usage_report::ReportedLimits};
 use crate::usage_limits::{probe, UsageFailure};
@@ -89,7 +89,7 @@ pub(crate) fn installed() -> Option<crate::cli_runtime::CliExecutable> {
 pub(crate) async fn fetch_usage(
     adapter: &crate::cli_runtime::CliExecutable,
 ) -> Result<UsageProbeOutcome, UsageProbeError> {
-    let auth = probe::run(adapter, &[executable::CLI, "auth", "status"], PROBE_TIMEOUT)
+    let auth = probe::run(adapter, STATUS_ARGS, PROBE_TIMEOUT)
         .await
         .ok_or(UsageProbeError::Auth)?;
     // Signed out can exit nonzero with valid JSON, as in auth::query.
