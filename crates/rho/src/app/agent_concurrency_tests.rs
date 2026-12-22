@@ -29,10 +29,14 @@ async fn acquire(
     pool.join(class).acquire(cancellation).await
 }
 
+fn count(value: usize) -> NonZeroUsize {
+    NonZeroUsize::new(value).expect("a count above 0")
+}
+
 fn limits(total: usize, claude_requested: usize) -> ConcurrencyLimits {
     ConcurrencyLimits {
-        total,
-        claude_requested,
+        total: Some(count(total)),
+        claude_requested: count(claude_requested),
     }
 }
 
@@ -42,35 +46,20 @@ fn limits(total: usize, claude_requested: usize) -> ConcurrencyLimits {
 #[test]
 fn concurrency_limits_take_total_from_config_and_nested_cap_from_claude_env() {
     let huge = format!("{}0", usize::MAX);
+    let default = Some(DEFAULT_AGENT_CONCURRENCY);
+    let max = MAX_AGENT_CONCURRENCY;
+    let past_max = max.saturating_add(1);
+    let past_max_env = past_max.to_string();
     let cases = [
-        (None, 0, 1, 2),
-        (
-            Some("0"),
-            DEFAULT_AGENT_CONCURRENCY,
-            DEFAULT_AGENT_CONCURRENCY,
-            2,
-        ),
-        (
-            Some("-1"),
-            DEFAULT_AGENT_CONCURRENCY,
-            DEFAULT_AGENT_CONCURRENCY,
-            2,
-        ),
-        (
-            Some(""),
-            DEFAULT_AGENT_CONCURRENCY,
-            DEFAULT_AGENT_CONCURRENCY,
-            2,
-        ),
-        (Some(huge.as_str()), 1_000, MAX_AGENT_CONCURRENCY, 2),
-        (
-            Some("3"),
-            DEFAULT_AGENT_CONCURRENCY,
-            DEFAULT_AGENT_CONCURRENCY,
-            3,
-        ),
-        (Some("5"), 8, 8, 5),
-        (Some("90"), 8, 8, MAX_AGENT_CONCURRENCY),
+        (None, Some(count(1)), Some(count(1)), count(2)),
+        (Some("0"), default, default, count(2)),
+        (Some("-1"), default, default, count(2)),
+        (Some(""), default, default, count(2)),
+        (Some(huge.as_str()), Some(past_max), Some(max), count(2)),
+        (Some("3"), default, default, count(3)),
+        (Some("5"), Some(count(8)), Some(count(8)), count(5)),
+        (Some(past_max_env.as_str()), default, default, max),
+        (Some("3"), None, None, count(3)),
     ];
     for (claude_env, configured, total, claude_requested) in cases {
         assert_eq!(
@@ -79,7 +68,7 @@ fn concurrency_limits_take_total_from_config_and_nested_cap_from_claude_env() {
                 total,
                 claude_requested
             },
-            "{claude_env:?} with configured {configured}"
+            "{claude_env:?} with configured {configured:?}"
         );
     }
 }
@@ -305,7 +294,7 @@ async fn raising_total_unblocks_queued_run() {
     }
     assert!(!queued.is_finished());
 
-    pool.set_total(2);
+    pool.set_total(Some(count(2)));
     let extra = tokio::time::timeout(TEST_BUDGET, queued)
         .await
         .expect("raise should unblock within TEST_BUDGET (10 s)")
@@ -327,8 +316,8 @@ async fn lowering_total_does_not_preempt_active_runs() {
     let second = acquire(&pool, CapacityClass::Rho, &RunCancellation::new())
         .await
         .expect("second");
-    pool.set_total(1);
-    assert_eq!(pool.total_limit(), 1);
+    pool.set_total(Some(count(1)));
+    assert_eq!(pool.total_limit(), Some(count(1)));
     assert_eq!(pool.available_total(), 0);
 
     let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -480,9 +469,59 @@ async fn a_claude_run_reports_the_budget_it_waits_on() {
 async fn raising_total_restores_nested_claude_cap() {
     let pool = AgentConcurrency::new(limits(1, 2));
     assert_eq!(pool.available_claude(), 1);
-    pool.set_total(10);
+    pool.set_total(Some(count(10)));
     assert_eq!(pool.available_claude(), 2);
     assert_eq!(pool.available_total(), 10);
+}
+
+// Covers: lifting the cap starts every waiting run, past the highest number
+// it takes, while a Claude run past Claude's own cap still waits on that one;
+// a number set again leaves them running and queues the next run until enough
+// ended.
+// Owner: delegated agent concurrency
+#[tokio::test]
+async fn no_total_admits_every_run_but_claude_past_its_own_cap() {
+    let pool = AgentConcurrency::new(limits(1, 2));
+    let cancellation = RunCancellation::new();
+    let held = acquire(&pool, CapacityClass::Rho, &cancellation)
+        .await
+        .expect("a free slot");
+    let queued: Vec<_> = (0..MAX_AGENT_CONCURRENCY.get() + 1)
+        .map(|_| pool.join(CapacityClass::Rho))
+        .collect();
+    let claude: Vec<_> = (0..2).map(|_| pool.join(CapacityClass::Claude)).collect();
+
+    pool.set_total(None);
+
+    let mut running = vec![held];
+    for run in queued.into_iter().chain(claude) {
+        let permits = tokio::time::timeout(TEST_BUDGET, run.acquire(&cancellation))
+            .await
+            .expect("no cap starts the run within TEST_BUDGET (10 s)")
+            .expect("not cancelled");
+        running.push(permits);
+    }
+    assert_eq!(pool.available_claude(), 0);
+    let third_claude = pool.join(CapacityClass::Claude);
+    assert_eq!(
+        third_claude.watch().place(),
+        Some(QueuePlace {
+            budget: Budget::ClaudeAgentConcurrency,
+            limit: 2,
+            position: 1,
+        })
+    );
+
+    pool.set_total(Some(count(2)));
+
+    let next = pool.join(CapacityClass::Rho);
+    let place = next.watch();
+    while running.len() > 2 {
+        running.pop();
+        assert_eq!(place.place().map(|place| place.position), Some(1));
+    }
+    running.pop();
+    assert_eq!(place.place(), None, "granted once under the new cap");
 }
 
 // Covers: runs that rejoin the line after giving their slot back wait ahead

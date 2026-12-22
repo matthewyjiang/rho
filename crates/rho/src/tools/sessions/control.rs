@@ -22,6 +22,7 @@
 
 use std::{
     collections::BTreeMap,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -37,6 +38,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     app::{
+        agent_concurrency::AgentConcurrency,
         peer_sessions::PeerInbox,
         session_control::{
             self, ActedOn, Action, Caller, ControlError, Limits, DAEMON_MAX_SESSIONS,
@@ -85,24 +87,35 @@ impl Call {
 /// The operation acting calls report, beside reads.
 const CONTROL_OPERATION: &str = "session control";
 
-/// How many sessions each calling session may have running through the
-/// tool: [`DAEMON_MAX_SESSIONS`] in the daemon, else the first calling
-/// session's `agent_concurrency`.
-static SESSION_CAP: OnceLock<u32> = OnceLock::new();
-
-/// Leaves the turns of each session's sessions to queue in the daemon's
-/// shared agent budget, capping them only at the tripwire
-/// [`DAEMON_MAX_SESSIONS`]. The daemon calls it as it starts, before any
-/// session's tool calls.
-pub(crate) fn queue_in_agent_budget() {
-    // One daemon per process; a second one (in tests) finds the cap set.
-    let _ = SESSION_CAP.set(DAEMON_MAX_SESSIONS);
+/// What caps how many sessions each calling session may have running
+/// through the tool.
+enum SessionCap {
+    /// In the daemon: [`DAEMON_MAX_SESSIONS`], or nothing while its agent
+    /// budget has no cap.
+    AgentBudget(AgentConcurrency),
+    /// Elsewhere: the first calling session's `agent_concurrency`.
+    Fixed(Option<NonZeroUsize>),
 }
 
-/// The cap each calling session is held to, which a process other than the
-/// daemon sets on first use to the calling session's `agent_concurrency`.
-fn session_cap(agent_concurrency: usize) -> u32 {
-    *SESSION_CAP.get_or_init(|| u32::try_from(agent_concurrency).unwrap_or(u32::MAX))
+static SESSION_CAP: OnceLock<SessionCap> = OnceLock::new();
+
+/// Leaves the turns of each session's sessions to queue in `budget`, the
+/// daemon's shared agent budget, capping them only at the tripwire
+/// [`DAEMON_MAX_SESSIONS`], and not at all while `budget` has no cap. The
+/// daemon calls it as it starts, before any session's tool calls.
+pub(crate) fn queue_in_agent_budget(budget: AgentConcurrency) {
+    // One daemon per process; a second one (in tests) finds the cap set.
+    let _ = SESSION_CAP.set(SessionCap::AgentBudget(budget));
+}
+
+/// The cap each calling session is held to now, `None` for no cap. A process
+/// other than the daemon sets it on first use to the calling session's
+/// `agent_concurrency`.
+fn session_cap(agent_concurrency: Option<NonZeroUsize>) -> Option<u32> {
+    match SESSION_CAP.get_or_init(|| SessionCap::Fixed(agent_concurrency)) {
+        SessionCap::AgentBudget(budget) => budget.total_limit().map(|_| DAEMON_MAX_SESSIONS),
+        SessionCap::Fixed(cap) => cap.map(|cap| u32::try_from(cap.get()).unwrap_or(u32::MAX)),
+    }
 }
 
 /// Checks `call` from `session`, whose children see `environment`, and
@@ -115,7 +128,7 @@ fn session_cap(agent_concurrency: usize) -> u32 {
 pub(super) async fn prepare<'a>(
     call: Call,
     session: &str,
-    agent_concurrency: usize,
+    agent_concurrency: Option<NonZeroUsize>,
     max_session_depth: u32,
     peers: Option<PeerInbox>,
     environment: &SessionEnvironment,

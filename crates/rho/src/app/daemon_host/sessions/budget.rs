@@ -381,18 +381,19 @@ impl ModelSlot {
     /// turn's run shows, only as the turn first runs over: each of agy's
     /// `await`s of a long call may miss its deadline again, and the turn
     /// says nothing more until it holds a slot again. Nothing for a turn
-    /// that holds a slot after all, as when another request took it back.
+    /// that holds a slot after all, as when another request took it back,
+    /// or once the budget has no cap to run over.
     fn overdue(&self) -> Option<String> {
-        let (line, session) = {
+        let (limit, session) = {
             let mut state = self.state();
             let turn = state
                 .as_mut()
                 .filter(|turn| turn.held.is_none() && !turn.over_budget)?;
+            let limit = turn.line.limit()?;
             turn.over_budget = true;
-            (turn.line.clone(), turn.session.clone())
+            (limit, turn.session.clone())
         };
         let budget = Budget::AgentConcurrency.setting();
-        let limit = line.limit();
         let job = session.upgrade().map(|session| session.job.clone());
         tracing::warn!(
             budget,

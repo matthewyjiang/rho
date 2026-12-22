@@ -13,6 +13,7 @@
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`release_freed_memory`] |
+//! | Open files | [`raise_open_file_limit`] |
 //! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
 //! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
 //!
@@ -53,6 +54,9 @@
 //! - **Memory.** [`release_freed_memory`] returns memory the allocator holds
 //!   free to the system where the allocator keeps it otherwise; it may do
 //!   nothing.
+//! - **Open files.** [`raise_open_file_limit`] lets the daemon hold the files
+//!   and connections of every agent it runs at once, as far as the system
+//!   lets it; it may do nothing where nothing limits them.
 //! - **Install.** [`REPLACEABLE_WHILE_RUNNING`] says whether an installer can put a
 //!   new file at the daemon's path while the daemon runs, which decides
 //!   whether an update restarts the daemon after installing or stops it
@@ -77,9 +81,9 @@ use windows as imp;
 pub(crate) use imp::uploads;
 pub(crate) use imp::{
     account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
-    login_session, prepare_private_dir, release_freed_memory, session_of_new_daemon,
-    stderr_is_journal_stream, sync_dir, Accepted, DaemonPathError, FileIdentity, LocalConnected,
-    LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    login_session, prepare_private_dir, raise_open_file_limit, release_freed_memory,
+    session_of_new_daemon, stderr_is_journal_stream, sync_dir, Accepted, DaemonPathError,
+    FileIdentity, LocalConnected, LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,

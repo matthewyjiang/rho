@@ -343,6 +343,9 @@ async fn run_foreground(
         LogSink::File(file)
     };
     logging::install(&filter, sink);
+    if let Err(error) = daemon::raise_open_file_limit() {
+        tracing::warn!(%error, "could not raise the limit on open files; many agents at once may run out");
+    }
     // Every rho process refuses a store it does not know rather than pick
     // one, so the daemon does before serving anyone. An auto-spawned
     // daemon's stderr goes nowhere, so the log says why it stopped.

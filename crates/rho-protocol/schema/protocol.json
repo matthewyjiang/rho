@@ -3813,8 +3813,8 @@
       "description": "Identifies one state of what a read returned, such as a namespace's\nvalues. Opaque: compare it only for equality, and send back the one the\nread, or its change notification, gave. Each method that returns one\nsays what changes it.",
       "type": "string"
     },
-    "ConfigSchema": {
-      "description": "Result of [`CONFIG_SCHEMA`]: every agent setting, in display order.",
+    "ConfigSchemaAnswer": {
+      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
       "properties": {
         "categories": {
           "description": "The pages settings sit on, in display order.",
@@ -3833,6 +3833,13 @@
         "settings": {
           "items": {
             "$ref": "#/$defs/SettingSpec"
+          },
+          "type": "array"
+        },
+        "unlimited": {
+          "description": "The [`SettingKind::Integer`] settings that cap something and also\ntake [`SettingValue::UNLIMITED`], as [`SettingValue::Text`], for no\ncap. A daemon that predates it names none, and its settings take\nonly numbers.",
+          "items": {
+            "$ref": "#/$defs/SettingKey"
           },
           "type": "array"
         }
@@ -23913,7 +23920,7 @@
           "$ref": "#/$defs/ModelSelection"
         }
       ],
-      "description": "A setting's value; which variant a setting takes follows its\n[`SettingKind`]: a choice is [`Self::Text`]."
+      "description": "A setting's value; which variant a setting takes follows its\n[`SettingKind`]: a choice is [`Self::Text`]. A setting\n[`ConfigSchemaAnswer::unlimited`] names takes a whole number, or\n[`Self::UNLIMITED`] as [`Self::Text`]."
     },
     "SetupModel": {
       "description": "The model a [`SessionSetup::model`] opens a session on.",
@@ -27784,7 +27791,7 @@
         "$ref": "#/$defs/ConfigSchemaParams"
       },
       "result": {
-        "$ref": "#/$defs/ConfigSchema"
+        "$ref": "#/$defs/ConfigSchemaAnswer"
       }
     },
     "rho/config/set": {

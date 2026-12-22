@@ -173,9 +173,9 @@ async fn loaded_session_under(
         &WakeDir::in_home(root),
         &Arc::new(ConfigStore::new(
             root,
-            crate::app::agent_concurrency::AgentConcurrency::from_config(
+            crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
                 crate::config::DEFAULT_AGENT_CONCURRENCY,
-            ),
+            )),
         )),
     ))
 }

@@ -143,6 +143,7 @@ pub use crate::methods::ConfigRegisterParams;
 pub use crate::methods::ConfigRegisterResponse;
 pub use crate::methods::ConfigRevision;
 pub use crate::methods::ConfigSchema;
+pub use crate::methods::ConfigSchemaAnswer;
 pub use crate::methods::ConfigSchemaParams;
 pub use crate::methods::ConfigSetParams;
 pub use crate::methods::ConfigSetResponse;

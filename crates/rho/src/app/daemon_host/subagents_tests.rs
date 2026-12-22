@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use rho_sdk::CancellationToken;
@@ -183,7 +183,7 @@ async fn a_child_job_reports_its_queue_place_until_it_runs() {
     let registry = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let stopping = CancellationToken::new();
     let subagents = Subagents::new(Arc::clone(&registry), stopping.clone());
-    subagents.concurrency().set_total(1);
+    subagents.concurrency().set_total(Some(NonZeroUsize::MIN));
     let SubagentPool::Shared {
         concurrency,
         observer,

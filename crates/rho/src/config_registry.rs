@@ -5,6 +5,8 @@
 //! schema all walk [`AGENT_SETTINGS`]; the structured tables that stay
 //! hand-edited are listed in `config_load::FILE_ONLY`.
 
+use std::num::NonZeroUsize;
+
 use rho_protocol::{IntegerUnit, ModelRuntime};
 
 use super::setting::{
@@ -305,24 +307,24 @@ static ENABLE_SUBAGENTS: Setting<Config, bool> = Setting {
     validate: any_value,
 };
 
-static AGENT_CONCURRENCY: Setting<Config, u64> = Setting {
+static AGENT_CONCURRENCY: Setting<Config, Option<NonZeroUsize>> = Setting {
     key: "behavior.agent_concurrency",
     // It sizes this daemon.
     meta: per_machine(daemon_wide(meta(
         "agent",
         Some("Subagents"),
         "Concurrent agents",
-        "Maximum delegated agents running at once, including background ones.",
+        "Maximum delegated agents running at once, including background ones. \"unlimited\" turns the cap off.",
         Apply::Immediately,
     ))),
     // Receipt for the ceiling: `MAX_AGENT_CONCURRENCY`.
     spec: IntegerSpec {
         min: 1,
-        max: Some(super::MAX_AGENT_CONCURRENCY as u64),
+        max: Some(super::MAX_AGENT_CONCURRENCY.get() as u64),
         unit: None,
     },
-    get: |config| config.agent_concurrency as u64,
-    set: |config, slots| config.agent_concurrency = slots as usize,
+    get: |config| config.agent_concurrency,
+    set: |config, slots| config.agent_concurrency = slots,
     validate: any_value,
 };
 

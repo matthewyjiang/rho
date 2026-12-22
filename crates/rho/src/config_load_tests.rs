@@ -94,8 +94,16 @@ fn out_of_range_values_name_the_key_limit_and_value() {
             "`compaction.compact_target_percent`: must be at least 1; got 0",
         ),
         (
-            "[behavior]\nagent_concurrency = 65\n",
-            "`behavior.agent_concurrency`: must be at most 64; got 65",
+            "[behavior]\nagent_concurrency = 513\n",
+            "`behavior.agent_concurrency`: must be at most 512; got 513",
+        ),
+        (
+            "[behavior]\nagent_concurrency = 0\n",
+            "`behavior.agent_concurrency`: must be at least 1; got 0",
+        ),
+        (
+            "[behavior]\nagent_concurrency = \"lots\"\n",
+            "`behavior.agent_concurrency`: must be a whole number or \"unlimited\"; got \"lots\"",
         ),
         (
             "[output]\nmax_output_bytes = -1\n",
