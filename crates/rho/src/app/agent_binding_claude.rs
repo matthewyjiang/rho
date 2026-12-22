@@ -4,13 +4,19 @@
 //! root, takes a pass-through model and reasoning, and snapshots the host's
 //! permission mode and the shared step budget.
 
-use crate::{agent::AgentDefinition, config::Config};
+use crate::{
+    agent::{AgentDefinition, RhoTools},
+    config::Config,
+};
 
 use super::{AgentInvocation, AgentRole, BoundRuntime};
 
+/// Binds `definition` with `config`, its own or what stands in for it, and
+/// `rho_tools`.
 pub(super) fn bind_claude_runtime(
     definition: &AgentDefinition,
     config: &crate::agent::ClaudeAgentConfig,
+    rho_tools: RhoTools,
     invocation: &AgentInvocation,
     host_config: &Config,
 ) -> anyhow::Result<BoundRuntime> {
@@ -42,6 +48,7 @@ set a Claude model name or alias (for example opus), not '{model}'",
     Ok(BoundRuntime::ClaudeCli {
         model: config.model.clone(),
         tools: config.tools.clone().into_vec(),
+        rho_tools,
         inherit_claude_config: config.inherit_claude_config,
         permission_mode: host_config.permission_mode,
         max_turns: crate::app::sdk_config::run_step_limit()

@@ -50,14 +50,14 @@ pub(crate) struct SavedAgent {
     pub(crate) id: String,
     pub(crate) fingerprint: String,
     /// `None` in a file written before instructions were kept, or for an
-    /// agent an external runtime runs.
+    /// external runtime's own agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt: Option<PromptPolicy>,
 }
 
 impl SavedAgent {
-    /// An identity that keeps no instructions: an agent an external runtime
-    /// runs, which keeps its own.
+    /// An identity that keeps no instructions: an external runtime's own
+    /// agent, or a run nothing continues.
     pub(crate) fn named(id: &str, fingerprint: &str) -> Self {
         Self {
             id: id.to_owned(),

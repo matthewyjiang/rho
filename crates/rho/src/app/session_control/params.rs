@@ -321,14 +321,16 @@ pub(crate) struct NewParams {
     /// path.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
-    /// default agent when absent. Only an agent of rho's runtime: a session
-    /// on another runs as that runtime's own agent (see `runtime`).
+    /// default agent when absent. Only an agent of rho's runtime, which
+    /// `runtime` may run on Claude Code.
     #[serde(default)]
     pub(crate) agent: Option<String>,
     /// What runs the session: `rho`, the default, or `claude-cli`,
-    /// `antigravity` or `devin` (a preview), which run it as that runtime's own agent,
-    /// with its own tools, model and conversation; `agent` and `model` are
-    /// then left out.
+    /// `antigravity` or `devin` (a preview), which run it as that runtime's
+    /// own agent, with its own tools, model and conversation, when `agent`
+    /// is left out. `claude-cli` also runs an `agent` that adds instructions
+    /// to rho's, names no model of its own, and lists only tools Claude Code
+    /// or rho can give it there, such as `lead`. `model` is then left out.
     #[serde(default)]
     pub(crate) runtime: Option<Runtime>,
     /// The model, as `provider/model` or a model id one provider alone

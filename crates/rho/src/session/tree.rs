@@ -23,7 +23,7 @@ use super::persistence::{
     SessionEntry, StoredDisplayMessage, SESSION_VERSION,
 };
 use super::snapshot_delta::StoredSnapshotDelta;
-use super::{SessionIndexRecord, SessionOrigin, SessionSummary, SessionTarget};
+use super::{SessionEngine, SessionIndexRecord, SessionOrigin, SessionSummary, SessionTarget};
 use crate::display_transcript::{DisplayRow, DisplayTranscript, COMPACTION_TITLE};
 
 /// Where a projected display row was saved: row `row` of node `node`, a
@@ -414,6 +414,8 @@ pub(crate) struct SessionTree {
     /// The header's `agent_id`: the agent the session runs as.
     agent: Option<String>,
     started_by: Option<String>,
+    /// The runtime the header names ([`SessionEngine::runtime`]).
+    runtime: Option<rho_protocol::AgentRuntime>,
     created_at: Option<u64>,
     updated_at: Option<u64>,
     version: Option<u32>,
@@ -739,6 +741,7 @@ impl SessionTree {
             origin,
             parent_session,
             started_by,
+            engine,
             ..
         } = serde_json::from_str(&header)?
         else {
@@ -751,6 +754,7 @@ impl SessionTree {
             parent_session,
             agent: agent_id,
             started_by,
+            runtime: engine.as_ref().and_then(SessionEngine::runtime),
             created_at: parse_timestamp(&timestamp),
             version: Some(version),
             ..Self::default()
@@ -807,9 +811,10 @@ impl SessionTree {
                 origin: self.origin,
                 agent: self.agent.clone(),
                 started_by: self.started_by.clone(),
-                handed_off_to: self
+                runs_on: self
                     .latest_handoff()?
-                    .and_then(|handoff| super::engine_change::agent_runtime(handoff.to.runtime)),
+                    .map(|handoff| handoff.to.runtime)
+                    .or(self.runtime),
                 mark: None,
             },
             file_size,
@@ -840,6 +845,7 @@ impl SessionTree {
                 origin,
                 parent_session,
                 started_by,
+                engine,
                 ..
             } => {
                 validate_session_version(version, Path::new("session"))?;
@@ -859,6 +865,7 @@ impl SessionTree {
                 self.parent_session = parent_session;
                 self.agent = agent_id;
                 self.started_by = started_by;
+                self.runtime = engine.as_ref().and_then(SessionEngine::runtime);
                 if let Some(created) = parse_timestamp(&timestamp) {
                     self.created_at = Some(created);
                 }

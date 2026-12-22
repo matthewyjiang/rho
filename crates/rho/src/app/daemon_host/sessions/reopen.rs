@@ -365,7 +365,10 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
                     format!("session {id} ran on an engine this daemon does not know"),
                 ));
             }
-            Ok(None | Some(SessionEngine::AcpSession { .. })) | Err(_) => {}
+            Ok(
+                None | Some(SessionEngine::AcpSession { .. } | SessionEngine::AgentSession { .. }),
+            )
+            | Err(_) => {}
         }
     }
     let stored = open_exact(cwd, id).map_err(|not_opened| match (purpose, not_opened) {

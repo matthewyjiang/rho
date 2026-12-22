@@ -29,13 +29,17 @@
 //!
 //! No tool grants the agent more than its definition does: what reaches
 //! beyond the session is served only to a definition that gives the agent
-//! the same reach ([`Reach`], `SERVED`). What runs any command or starts
+//! the same reach ([`Reach`], `agent/served.rs`). What runs any command or starts
 //! agents or sessions that do (`process`, `agent`, `agents`, `sessions`,
 //! `workflow`, the browser) needs commands: Claude's `Bash`, listed bare,
 //! or agy's `run_command`; `get_search_content`, which reads what the web
 //! gave, needs web reads: Claude's `WebFetch` or agy's `search_web`;
 //! `fetch_content`, which also reads GitHub signed in with the session's
 //! token and clones with `git`, needs both.
+//!
+//! An agent of rho's that runs on Claude Code (`agent::on_runtime`) is served
+//! only what its definition lists besides, and its instructions say which
+//! tool stands in for each of rho's names.
 //!
 //! Each call draws the card a Rho session draws for its call of the same
 //! tool, in place of the agent's own (see `acp_tools/cards.rs`). The
@@ -61,7 +65,10 @@ use super::{
 use crate::{
     acp_runtime::agent_tools::{AgentTools, McpToolNaming},
     added_dirs::AddedDirs,
-    agent::{AgentCapabilities, AntigravityTool, ToolCapability},
+    agent::{
+        antigravity_reach, claude_reach, served_within, AgentCapabilities, ClaudeNames, Reach,
+        RhoTools, ToolCapability,
+    },
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
@@ -96,66 +103,6 @@ pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
 
-/// What a definition's own tools let its agent reach beyond the session,
-/// which bounds what rho serves it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reach {
-    /// Any command: Claude's bare `Bash`, agy's `run_command`.
-    Commands,
-    /// What the web gives: Claude's bare `WebFetch`, agy's `search_web`.
-    WebReads,
-}
-
-/// The capabilities whose tools the agent is served, as far as the
-/// session's config leaves them, each with the reach a definition must
-/// grant for its agent to get them: none for a tool that only reaches the
-/// person or reads rho's own state and the skills rho lists.
-const SERVED: [(ToolCapability, &[Reach]); 13] = [
-    (ToolCapability::Questionnaire, &[]),
-    (ToolCapability::Ui, &[]),
-    (ToolCapability::Rho, &[]),
-    (ToolCapability::Skill, &[]),
-    (ToolCapability::PullRequests, &[]),
-    // They run any command, or start agents or sessions that do.
-    (ToolCapability::Process, &[Reach::Commands]),
-    (ToolCapability::Agent, &[Reach::Commands]),
-    (ToolCapability::Agents, &[Reach::Commands]),
-    (ToolCapability::Sessions, &[Reach::Commands]),
-    (ToolCapability::Workflow, &[Reach::Commands]),
-    (ToolCapability::Browser, &[Reach::Commands]),
-    // It reads what the web gave.
-    (ToolCapability::GetSearchContent, &[Reach::WebReads]),
-    // It reads the web, and GitHub signed in with the session's token,
-    // cloning with `git`: what `gh` and `git` do through a shell.
-    (
-        ToolCapability::FetchContent,
-        &[Reach::Commands, Reach::WebReads],
-    ),
-];
-
-/// The reach of a Claude definition with `tools`. A grant counts only
-/// bare: `Bash(git *)` runs some commands, not any.
-fn claude_reach(tools: &[String]) -> Vec<Reach> {
-    let granted = |grant: &str| tools.iter().any(|tool| tool == grant);
-    [("Bash", Reach::Commands), ("WebFetch", Reach::WebReads)]
-        .into_iter()
-        .filter(|(grant, _)| granted(grant))
-        .map(|(_, reach)| reach)
-        .collect()
-}
-
-/// The reach of an Antigravity definition with `tools`.
-fn antigravity_reach(tools: &[AntigravityTool]) -> Vec<Reach> {
-    [
-        (AntigravityTool::RunCommand, Reach::Commands),
-        (AntigravityTool::SearchWeb, Reach::WebReads),
-    ]
-    .into_iter()
-    .filter(|(tool, _)| tools.contains(tool))
-    .map(|(_, reach)| reach)
-    .collect()
-}
-
 /// Whether a session's clients draw A2UI surfaces, which `ui` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SurfaceSupport {
@@ -174,10 +121,7 @@ fn served_capabilities(
     reach: &[Reach],
 ) -> AgentCapabilities {
     AgentCapabilities::new(
-        SERVED
-            .into_iter()
-            .filter(|(_, needs)| needs.iter().all(|need| reach.contains(need)))
-            .map(|(capability, _)| capability)
+        served_within(reach)
             .filter(|capability| available.contains(capability))
             .filter(|capability| match questions {
                 QuestionSupport::Available => true,
@@ -226,13 +170,17 @@ impl ToolsSetup<'_> {
         file: &StoredSession,
         agent: &ExternalAgent,
     ) -> Option<ServedTools> {
-        let (reach, client) = match agent.agent().runtime() {
-            BoundRuntime::ClaudeCli { tools, .. } => (claude_reach(tools), McpClient::ClaudeCode),
+        let (reach, client, rho_tools) = match agent.agent().runtime() {
+            BoundRuntime::ClaudeCli {
+                tools, rho_tools, ..
+            } => (claude_reach(tools), McpClient::ClaudeCode, rho_tools),
             // Over the stdio bridge: agy takes no MCP server over its
             // connection.
-            BoundRuntime::Antigravity { tools, .. } => {
-                (antigravity_reach(tools), McpClient::Antigravity)
-            }
+            BoundRuntime::Antigravity { tools, .. } => (
+                antigravity_reach(tools),
+                McpClient::Antigravity,
+                &RhoTools::Every,
+            ),
             // Rho's loop serves its own tools, and Devin's agent works on
             // its own cloud VM, which has no way back to them.
             BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return None,
@@ -255,6 +203,7 @@ impl ToolsSetup<'_> {
             Some(_) => SurfaceSupport::Available,
             None => SurfaceSupport::Unavailable,
         };
+        let available = rho_tools.of(available);
         let capabilities = served_capabilities(&available, questions, surface_support, &reach);
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
@@ -366,6 +315,7 @@ impl ToolsSetup<'_> {
             idle,
             peers,
             client,
+            claude_names: rho_tools.claude_names(),
         })
     }
 }
@@ -492,6 +442,8 @@ pub(super) struct ServedTools {
     peers: Option<PeerInbox>,
     /// The agent's MCP client.
     client: McpClient,
+    /// Claude's tools for those of rho's its instructions name.
+    claude_names: Option<ClaudeNames>,
 }
 
 /// The served tools' wiring for one mode.
@@ -510,30 +462,31 @@ impl ServedTools {
     /// found off the async runtime: finding them reads the skill folders.
     pub(super) async fn guide(&self) -> ServedToolGuide {
         let tools: Vec<String> = self.served.iter().map(|tool| tool.spec().name).collect();
-        if !tools.iter().any(|name| name == "skill") {
-            return ServedToolGuide {
-                tools,
-                skills: Vec::new(),
-                idle: self.idle,
-                naming: self.client.naming(),
-            };
+        let skills = match tools.iter().any(|name| name == "skill") {
+            true => self.skills().await,
+            false => Vec::new(),
+        };
+        ServedToolGuide {
+            tools,
+            skills,
+            idle: self.idle,
+            naming: self.client.naming(),
+            claude_names: self.claude_names.clone(),
         }
+    }
+
+    /// The skills rho finds for the session.
+    async fn skills(&self) -> Vec<crate::skills::Skill> {
         let cwd = self.cwd.clone();
         let trust = self.environment.project_trust();
-        let skills = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             crate::skills::discover_with_home(&cwd, crate::paths::home_dir().as_deref(), trust)
         })
         .await
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "could not find the session's skills");
             Vec::new()
-        });
-        ServedToolGuide {
-            tools,
-            skills,
-            idle: self.idle,
-            naming: self.client.naming(),
-        }
+        })
     }
 
     /// The tools for one turn in `mode`, whose commands find executables on

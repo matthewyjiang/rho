@@ -161,9 +161,9 @@ pub struct SessionNewParams {
     /// workspace does not define, or that cannot run as a session's own
     /// agent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose
     /// definition names another runtime than rho's, except that runtime's
-    /// built-in agent, is [`crate::ErrorCode::AgentNotForSessions`]: open
-    /// on another runtime with [`SessionNewQuery::runtime`]. A session
-    /// reopened later runs as the agent it was saved as.
+    /// built-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What
+    /// runs the agent is [`SessionNewQuery::runtime`]. A session reopened
+    /// later runs as the agent, and on the runtime, it was saved with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The client's choices for the session.
@@ -240,11 +240,12 @@ pub struct SessionNewQuery {
     /// What runs the session's turns ([`super::RUNTIME_LIST`] lists them).
     /// `rho` runs the agent `params` names on rho's own loop. Another
     /// runtime runs the session as its built-in agent, whose id is the
-    /// runtime's name: `params.agent` must then be absent or name that
-    /// agent, as it must not for `rho`, else
-    /// [`crate::ErrorCode::InvalidParams`]. Absent, the agent `params`
-    /// names runs on its own runtime. An agent of the user's whose runtime
-    /// is not rho never runs a session:
+    /// runtime's name, when `params` names none, and `claude-cli` also as
+    /// an agent of rho's that can run there
+    /// ([`super::AgentInfo::runtimes`]). An agent that cannot run on the
+    /// runtime is [`crate::ErrorCode::InvalidParams`], whose message says
+    /// why. Absent, the agent `params` names runs on its own runtime. An
+    /// agent of the user's whose runtime is not rho never runs a session:
     /// [`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does
     /// not know is [`crate::ErrorCode::InvalidParams`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

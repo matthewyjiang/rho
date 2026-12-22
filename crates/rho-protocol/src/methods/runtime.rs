@@ -4,8 +4,9 @@
 //!
 //! A session runs on rho's own loop, or on an agent of another runtime
 //! (Claude Code, Antigravity, Devin) over ACP, which keeps its own
-//! conversation. Such a session runs as that runtime's built-in agent,
-//! which the daemon picks from [`super::SessionNewQuery::runtime`]: an
+//! conversation. [`super::SessionNewQuery::runtime`] picks it. Such a
+//! session runs as that runtime's built-in agent, or, on Claude Code, as an
+//! agent of rho's that can run there ([`super::AgentInfo::runtimes`]). An
 //! agent definition of a user's whose runtime is not rho runs only through
 //! the `agent` tool.
 

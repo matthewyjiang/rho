@@ -676,6 +676,7 @@ pub(super) fn summary_to_wire(
     summary: SessionSummary,
     listing: JobListing,
 ) -> wire::DetailedSessionSummary {
+    let engine = summary.runtime();
     let SessionSummary {
         id,
         path: _,
@@ -690,7 +691,7 @@ pub(super) fn summary_to_wire(
         origin: _,
         agent,
         started_by,
-        handed_off_to,
+        runs_on: _,
         mark,
     } = summary;
     let summary = wire::SessionSummary {
@@ -706,12 +707,8 @@ pub(super) fn summary_to_wire(
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
-    // The runtime a handoff moved it to; else only a runtime's own session
-    // agent runs a session on it, under an id no definition of a user's
-    // takes.
-    let engine = handed_off_to.unwrap_or_else(|| crate::agent::session_engine(agent.as_deref()));
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
-        .on_engine(engine.into())
+        .on_engine(engine)
         .with_seen(listing.seen)
         .with_parent_address(listing.parent_address)
         .with_started_by_machine(listing.started_by_machine)

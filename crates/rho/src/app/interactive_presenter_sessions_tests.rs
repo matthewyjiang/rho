@@ -86,6 +86,18 @@ fn preview_names_the_target_in_the_running_tense() {
                 .with_facts(vec![meta("\"Port it\"")]),
         ),
         (
+            "new, as an agent of rho's on another runtime",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "lead", "runtime": "claude-cli"}),
+            running,
+            child(
+                running,
+                "lead (Claude Code)",
+                "starting session",
+                &["Port it"],
+            )
+            .with_facts(vec![meta("\"Port it\"")]),
+        ),
+        (
             "new, as a runtime's own agent",
             json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "antigravity"}),
             running,

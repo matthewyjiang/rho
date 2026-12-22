@@ -56,7 +56,7 @@ fn on_antigravity(
 
 /// A new daemon session on Claude Code in the sandbox's workspace, from
 /// `environment`, started by session `parent` if any.
-fn on_claude_code(
+pub(super) fn on_claude_code(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,

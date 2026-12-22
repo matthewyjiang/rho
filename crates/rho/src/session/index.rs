@@ -8,8 +8,8 @@ use super::persistence::{
     workspace_key,
 };
 use super::{
-    Session, SessionIndexRecord, SessionMark, SessionOrigin, SessionProvenance, SessionSummary,
-    SessionTarget,
+    Session, SessionEngine, SessionIndexRecord, SessionMark, SessionOrigin, SessionProvenance,
+    SessionSummary, SessionTarget,
 };
 
 #[path = "index_connection.rs"]
@@ -225,11 +225,13 @@ pub(super) fn sync_session_file(
     Ok(())
 }
 
-/// Records a session whose header was just written, running as `agent`.
+/// Records a session whose header was just written, running as `agent` on
+/// `engine`.
 pub(super) fn record_created(
     session: &Session,
     created_at: u64,
     agent: Option<&str>,
+    engine: Option<&SessionEngine>,
     provenance: SessionProvenance,
 ) -> anyhow::Result<()> {
     let connection = open_index(&session.session_root)?;
@@ -252,7 +254,7 @@ pub(super) fn record_created(
             origin: Some(provenance.origin),
             agent: agent.map(str::to_owned),
             started_by: provenance.started_by,
-            handed_off_to: None,
+            runs_on: engine.and_then(SessionEngine::runtime),
             mark: None,
         },
         file_size,
@@ -260,7 +262,7 @@ pub(super) fn record_created(
         node_count: 0,
         branch_count: 0,
         active_leaf_id: None,
-        effective_format_version: super::persistence::SESSION_VERSION,
+        effective_format_version: SessionEngine::header_version(engine),
         parent_session: provenance.parent,
     };
     upsert_record(&connection, &session.workspace_key, &record)
@@ -425,20 +427,30 @@ impl StampedDirs {
 /// later needs a column of its own: a new key here would read as current
 /// on every row this build stamped. The one key added since,
 /// `handed_off_to`, comes with `reads_handoff`, without which a row is
-/// stale, so a row an older build stamped is summarized again.
+/// stale, so a row an older build stamped is summarized again. It holds the
+/// runtime a header names too, with `reads_runtime`, which only a file whose
+/// format can name one needs, so no other row is summarized again.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct StampedAgentStarter {
     read_at: FileStamp,
     agent: Option<String>,
     started_by: Option<String>,
-    /// [`SessionSummary::handed_off_to`], a transcript fact read with these
-    /// at the same stamp.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    handed_off_to: Option<crate::agent::AgentRuntime>,
-    /// Whether the build that stamped the row read `handed_off_to`: an
-    /// older one leaves both out, at a stamp that may be the file's own.
+    /// [`SessionSummary::runs_on`], a transcript fact read with these at the
+    /// same stamp, under the name an older build reads it by.
+    #[serde(
+        default,
+        rename = "handed_off_to",
+        skip_serializing_if = "Option::is_none"
+    )]
+    runs_on: Option<rho_protocol::AgentRuntime>,
+    /// Whether the build that stamped the row read the runtime a handoff
+    /// moved the session to: an older one leaves both out, at a stamp that
+    /// may be the file's own.
     #[serde(default)]
     reads_handoff: bool,
+    /// Whether it read the runtime the header names, likewise.
+    #[serde(default)]
+    reads_runtime: bool,
 }
 
 impl StampedAgentStarter {
@@ -447,15 +459,17 @@ impl StampedAgentStarter {
             read_at: FileStamp(record.file_size, record.file_mtime),
             agent: record.summary.agent.clone(),
             started_by: record.summary.started_by.clone(),
-            handed_off_to: record.summary.handed_off_to,
+            runs_on: record.summary.runs_on,
             reads_handoff: true,
+            reads_runtime: true,
         }
     }
 
-    /// The stamp the row's facts are current at: none for a row a build
-    /// that did not read `handed_off_to` stamped.
-    fn current_at(self) -> Option<FileStamp> {
-        self.reads_handoff.then_some(self.read_at)
+    /// The stamp the facts of the row of a file of `format_version` are
+    /// current at: none for a row a build that did not read them all stamped.
+    fn current_at(self, format_version: u32) -> Option<FileStamp> {
+        let names_runtime = format_version >= super::persistence::ENGINE_CHANGE_VERSION;
+        (self.reads_handoff && (self.reads_runtime || !names_runtime)).then_some(self.read_at)
     }
 
     fn encode(&self) -> String {
@@ -470,6 +484,12 @@ impl StampedAgentStarter {
     }
 }
 
+/// The stamp the `agent_starter` `column` of the row of a file of
+/// `format_version` is current at, if it is.
+fn agent_starter_read_at(column: Option<String>, format_version: u32) -> Option<FileStamp> {
+    StampedAgentStarter::decode(column)?.current_at(format_version)
+}
+
 fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey, IndexedFile)> {
     Ok((
         (row.get(0)?, row.get(1)?),
@@ -479,8 +499,7 @@ fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey,
             file_size: row.get(4)?,
             file_mtime: row.get(5)?,
             added_dirs_read_at: StampedDirs::decode(row.get(6)?).map(|dirs| dirs.read_at),
-            agent_starter_read_at: StampedAgentStarter::decode(row.get(7)?)
-                .and_then(StampedAgentStarter::current_at),
+            agent_starter_read_at: agent_starter_read_at(row.get(7)?, row.get(8)?),
         },
     ))
 }
@@ -494,7 +513,7 @@ fn indexed_file(
     connection
         .prepare_cached(
             "select workspace_key, id, cwd, path, file_size, file_mtime,
-                    added_dirs, agent_starter
+                    added_dirs, agent_starter, effective_format_version
              from sessions where workspace_key = ?1 and id = ?2",
         )?
         .query_row(params![workspace_key, id], indexed_file_from_row)
@@ -630,8 +649,8 @@ const SUMMARY_COLUMNS: &str = "id, path, cwd, created_at, updated_at, message_co
     first_user_message, last_user_message, added_dirs, origin, agent_starter, mark";
 
 fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary> {
-    let (agent, started_by, handed_off_to) = StampedAgentStarter::decode(row.get(11)?)
-        .map(|stamped| (stamped.agent, stamped.started_by, stamped.handed_off_to))
+    let (agent, started_by, runs_on) = StampedAgentStarter::decode(row.get(11)?)
+        .map(|stamped| (stamped.agent, stamped.started_by, stamped.runs_on))
         .unwrap_or_default();
     Ok(SessionSummary {
         id: row.get(0)?,
@@ -649,7 +668,7 @@ fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary>
         origin: row.get::<_, Option<String>>(10)?.and_then(decode_origin),
         agent,
         started_by,
-        handed_off_to,
+        runs_on,
         mark: SessionMark::decode(row.get(12)?),
     })
 }

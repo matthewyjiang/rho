@@ -351,6 +351,7 @@ fn resolve_agent(
             max_turns,
             reasoning,
             options,
+            rho_tools: _,
         } => {
             let (executable, executable_identity) =
                 host.resolve_executable(crate::claude_runtime::executable::ADAPTER_PROGRAM)?;

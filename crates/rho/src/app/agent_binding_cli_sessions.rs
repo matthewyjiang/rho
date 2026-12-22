@@ -65,6 +65,9 @@ impl BoundAgent {
             BoundRuntime::Rho { .. } => Launch::Rho(self),
             BoundRuntime::ClaudeCli {
                 tools,
+                // What a session serves, and whether it records subagents,
+                // which the run's caller sets.
+                rho_tools: _,
                 inherit_claude_config,
                 permission_mode,
                 max_turns,
@@ -196,6 +199,15 @@ impl ExternalAgent {
     /// The runtime the agent runs on.
     pub(crate) fn runtime(&self) -> crate::agent::AgentRuntime {
         self.agent.runtime.runtime()
+    }
+
+    /// Whether the agent may start subagents of its runtime's own.
+    pub(crate) fn starts_subagents(&self) -> bool {
+        match &self.agent.runtime {
+            BoundRuntime::ClaudeCli { rho_tools, .. } => rho_tools.starts_subagents(),
+            BoundRuntime::Antigravity { .. } | BoundRuntime::Devin { .. } => true,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
     }
 
     /// The permission mode the agent's runs take: the one it was bound in,
