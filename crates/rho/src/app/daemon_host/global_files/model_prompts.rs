@@ -21,7 +21,8 @@ use crate::{
     prompt::{
         model_prompt_edit::{available_path, compose, lock_catalog},
         model_prompts::{
-            directory, ModelPromptCatalog, ModelPromptFile, ModelPromptMode, NamedModel,
+            directory, ModelPromptCatalog, ModelPromptFile, ModelPromptMode, ModelPromptProblem,
+            NamedModel,
         },
     },
 };
@@ -45,7 +46,11 @@ fn listed(catalog: &ModelPromptCatalog, file: &ModelPromptFile) -> ModelPrompt {
     let status = match catalog.problem_with(file) {
         None => ModelPromptStatus::Used,
         Some(problem) => ModelPromptStatus::Invalid {
-            message: problem.to_string(),
+            message: match problem {
+                // The entry has the file's path beside it.
+                ModelPromptProblem::Broken { reason, .. } => reason,
+                ModelPromptProblem::Duplicate { .. } => problem.to_string(),
+            },
         },
     };
     let mut prompt = ModelPrompt::new(

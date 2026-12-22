@@ -1481,7 +1481,7 @@ A settings screen edits the user's [per-model prompts](/configuration/model-prom
 - `provider` and `model`, present exactly when the file names a model: when both can be read from its frontmatter, even if the rest is wrong.
 - `mode`: `append` or `replace`, absent when it cannot be read.
 - `text`: the prompt without its frontmatter; the whole file when the frontmatter cannot be told apart from it; absent when the file cannot be read as UTF-8 text.
-- `status`: `{"type": "used"}` when the file is valid and the only one that names its model, else `{"type": "invalid", "message"}`.
+- `status`: `{"type": "used"}` when the file is valid and the only one that names its model, else `{"type": "invalid", "message"}`, where `message` says why: what is wrong with the file, without its path, or which files name the same model.
 
 This is the [rule sessions follow](/configuration/model-prompts#broken-files): an `invalid` prompt with a `provider` and `model` keeps that model's sessions from starting, and one without them affects none. A client reads a `mode` or a `type` it does not know as unknown. A folder that cannot be read gets `InternalError`.
 
