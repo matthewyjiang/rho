@@ -175,7 +175,7 @@ echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","
         home.path(),
         "claude-agent-acp",
         r#"
-if [ "$*" = '--cli auth status' ]; then
+if [ "$1 $2 $4 $5" = '--cli --settings auth status' ]; then
     if [ ! -f "$HOME/ready" ]; then echo '{"loggedIn":false}'; else echo '{"loggedIn":true}'; fi
     exit 0
 fi

@@ -449,9 +449,6 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         render(renderer, sink, AgentEvent::Notice(notice));
                     }
                 }
-                if end.wants_sign_in {
-                    sink.sign_in_required();
-                }
                 return Ok(DriverOutcome::ended(end.classification, renderer, session_id));
             }
             Some(event) = events_rx.recv() => render(renderer, sink, event),

@@ -136,8 +136,8 @@ pub(super) fn delivered(sink: &mut StatusSink, message: ParentMessage, how: Deli
 /// How a connection that ended settles. Local cancellation is
 /// authoritative on every path, not only when a stop reason arrives: an
 /// agent that closes stdio, or a failed `session/cancel` send, still
-/// settles as stopped (`stopped`), with the diagnostic kept. An agent that
-/// wants a sign-in fails the run as such.
+/// settles as stopped (`stopped`), with the diagnostic kept. That an
+/// agent wants a sign-in is noted in `sink`.
 pub(super) fn ended<T>(
     outcome: Result<T, Error>,
     cancellation: &RunCancellation,
@@ -157,7 +157,7 @@ pub(super) fn ended<T>(
         }
         Err(source) => {
             if source.code == ErrorCode::AUTH_REQUIRED {
-                sink.sign_in_required();
+                sink.note_agent_wants_sign_in();
             }
             Err(failure(&source))
         }

@@ -588,13 +588,7 @@ impl AcpTurns {
                 stop: wire::AnswerStop::EndTurn,
             })),
             RunState::Error => Err(wire::TurnError {
-                kind: match status.failure {
-                    Some(RunFailure::ConversationNotRestored) => {
-                        wire::TurnErrorKind::ConversationNotRestored
-                    }
-                    Some(RunFailure::SignInRequired) => wire::TurnErrorKind::Authentication,
-                    Some(RunFailure::Other) | None => wire::TurnErrorKind::Other,
-                },
+                kind: failure_kind(status.failure),
                 message: status
                     .error
                     .unwrap_or_else(|| "the agent's run failed".to_owned()),
@@ -989,4 +983,16 @@ fn model_of(agent: &ExternalAgent) -> ModelIdentity {
         identity.runtime.as_str(),
         runtime_model(identity.model.as_deref()),
     )
+}
+
+/// What clients are told of a failed run of an external agent's, from what
+/// its status says of the failure.
+pub(in crate::app::daemon_host) fn failure_kind(
+    failure: Option<RunFailure>,
+) -> wire::TurnErrorKind {
+    match failure {
+        Some(RunFailure::ConversationNotRestored) => wire::TurnErrorKind::ConversationNotRestored,
+        Some(RunFailure::SignInRequired) => wire::TurnErrorKind::Authentication,
+        Some(RunFailure::Other) | None => wire::TurnErrorKind::Other,
+    }
 }

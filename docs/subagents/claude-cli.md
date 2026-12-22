@@ -184,7 +184,7 @@ Claude can leave work running after its turn, such as a Bash command or a subage
 
 If a turn Claude starts on its own fails, or the adapter exits while Rho waits, the run ends with the reply from before it, plus a notice. A parent message that arrives while Rho waits goes to Claude as the next turn, and cancelling stops the run at once. On ACP v1 the adapter reports no background work, so Rho ends the run with the prompted turn.
 
-Rho does not check sign-in before a run. When Claude Code is signed out, or its service no longer takes the login, the run fails at the prompt. Rho then says that Claude Code is signed out and which command signs it in; `/login claude-code` does the same. Claude Code may report an ended login as another error, so after a failed run Rho asks `claude-agent-acp --cli auth status` whether anyone is still signed in. It does so on Linux only, and not where an administrator or an organization manages Claude Code's settings; there you see Claude's own error.
+Rho does not check sign-in before a run. When Claude Code is signed out, or its service no longer takes the login, the run fails at the prompt. Rho then says that Claude Code is signed out and which command signs it in; `/login claude-code` does the same. Claude Code may report an ended login as another error, so after a failed run Rho asks `claude-agent-acp --cli auth status` whether anyone is still signed in. It does so on Linux only, and not where an administrator or an organization manages Claude Code's settings, or where the project's `.claude` settings have an `env` or `apiKeyHelper`, whose credentials the status may miss; there you see Claude's own error.
 
 ### Parent messages
 

@@ -14,7 +14,7 @@ use super::acp_e2e::{path_with_fake, FakeAcpAgent};
 /// `--cli` probes a signed-in adapter answers during a run (`/info`,
 /// `/doctor`, pickers); anything else under `--cli` fails loudly.
 const SIGNED_IN_CLI_PRELUDE: &str = r#"if [ "${1-}" = "--cli" ]; then
-  if [ "${2-}" = "auth" ] && [ "${3-}" = "status" ]; then
+  if [ "${2-}" = "--settings" ] && [ "${4-} ${5-}" = "auth status" ]; then
     printf '%s\n' '{"loggedIn":true,"email":"fake@example.com","subscriptionType":"max"}'
     exit 0
   fi
@@ -64,7 +64,7 @@ if [ "$1" != "--cli" ]; then
   exit 1
 fi
 shift
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+if [ "$1" = "--settings" ] && [ "$3 $4" = "auth status" ]; then
   if [ -f "{marker}" ]; then
     printf '%s\n' '{{"loggedIn":true,"email":"fake@example.com","subscriptionType":"pro"}}'
   else

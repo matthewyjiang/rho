@@ -21,6 +21,7 @@ pub(crate) mod runtime_children;
 pub(crate) mod seen_models;
 pub(crate) mod seen_options;
 mod session;
+mod sign_in;
 mod steering;
 mod transport;
 mod turn;
@@ -63,9 +64,6 @@ mod attended_tests;
 #[cfg(all(test, unix))]
 #[path = "process_tests.rs"]
 mod process_tests;
-#[cfg(test)]
-#[path = "sign_in_tests.rs"]
-mod sign_in_tests;
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;

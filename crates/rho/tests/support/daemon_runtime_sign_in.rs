@@ -225,7 +225,8 @@ async fn failure(
 // authentication failure that says what to run and quotes nothing of the
 // agent's: where the agent asked for the sign-in, and where Claude Code gave
 // another reason and its own check then says it is signed out. The same
-// failure of a Claude Code that is signed in stays what it was.
+// failure stays what it was with a Claude Code that is signed in, and in a
+// project whose settings give Claude Code credentials the check does not see.
 // Owner: ACP runs of agents that keep their own sign-in (acp_runtime
 // session.rs, daemon acp_turns.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -271,10 +272,19 @@ async fn a_turn_that_fails_for_want_of_a_sign_in_is_an_authentication_failure() 
 
     // Claude Code's sign-in is read on Linux alone.
     let signed_out = cfg!(target_os = "linux");
-    for (name, status, authentication) in [
-        ("signed-out", CLAUDE_SIGNED_OUT, signed_out),
-        ("signed-in", CLAUDE_SIGNED_IN, false),
+    for (name, status, project, authentication) in [
+        ("signed-out", CLAUDE_SIGNED_OUT, json!({}), signed_out),
+        ("signed-in", CLAUDE_SIGNED_IN, json!({}), false),
+        (
+            "project-key",
+            CLAUDE_SIGNED_OUT,
+            json!({ "env": { "ANTHROPIC_API_KEY": "made-up" } }),
+            false,
+        ),
     ] {
+        let settings = sandbox.workspace.join(".claude/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(settings, project.to_string()).unwrap();
         let claude = StandIns::new(&sandbox, name).agent("claude-agent-acp", status, &ends);
         let query = on_claude_code(&sandbox, claude.environment.clone(), /*parent*/ None);
         let (kind, message) = failure(&sandbox, &client, &query, &claude.environment).await;

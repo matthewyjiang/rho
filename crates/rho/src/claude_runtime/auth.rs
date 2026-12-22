@@ -118,8 +118,8 @@ pub(crate) enum ClaudeAuthError {
 impl From<ProbeError> for ClaudeAuthError {
     fn from(error: ProbeError) -> Self {
         match error {
-            // Probes run only adapters resolved on this process's `PATH`;
-            // one resolved on a client's would need its owner here.
+            // Of a probe in this process's environment; `query_in` names a
+            // client's `PATH` itself.
             ProbeError::BinaryMissing => Self::BinaryMissing {
                 searched: PathOwner::ThisProcess,
             },
@@ -259,7 +259,14 @@ async fn query_in(
     executable: &CliExecutable,
     environment: &Ambient,
 ) -> Result<ClaudeAuthStatus, ClaudeAuthError> {
-    let output = run_bounded_probe_in(executable, STATUS_ARGS, PROBE_TIMEOUT, environment).await?;
+    let output = run_bounded_probe_in(executable, STATUS_ARGS, PROBE_TIMEOUT, environment)
+        .await
+        .map_err(|error| match error {
+            ProbeError::BinaryMissing => ClaudeAuthError::BinaryMissing {
+                searched: environment.path_owner(),
+            },
+            other => other.into(),
+        })?;
     parse_auth_status_output(&executable.display(), &output)
 }
 
@@ -294,6 +301,27 @@ async fn sign_in_state_managed_in(
             SignInState::Unknown
         }
     }
+}
+
+/// Whether a session in `workspace` may sign in with what its project's
+/// settings give it, which `auth status` does not tell of: with an API key in
+/// a project's `env`, a turn worked and the status said signed out (measured
+/// with Claude Code 2.1.355). The user's own settings, in `HOME`, it reads.
+pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bool {
+    let home = environment.read_os("HOME").map(std::path::PathBuf::from);
+    workspace
+        .ancestors()
+        .take_while(|folder| Some(*folder) != home.as_deref())
+        .flat_map(|folder| {
+            ["settings.json", "settings.local.json"].map(|name| folder.join(".claude").join(name))
+        })
+        .any(|file| match std::fs::read(file) {
+            Ok(settings) => serde_json::from_slice::<serde_json::Value>(&settings)
+                .map_or(true, |settings| {
+                    settings.get("env").is_some() || settings.get("apiKeyHelper").is_some()
+                }),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        })
 }
 
 /// Whether settings that may win over [`STATUS_ARGS`] apply: an
