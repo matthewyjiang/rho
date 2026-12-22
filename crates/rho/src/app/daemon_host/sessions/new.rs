@@ -33,6 +33,8 @@
 //! the config's. So does a session started without a parent, or under one
 //! nothing is saved under, as any new session does.
 
+use std::{future::Future, pin::Pin};
+
 use anyhow::Context as _;
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, SessionNewParams, SessionNewQuery, SessionNewResponse,
@@ -292,11 +294,15 @@ impl Sessions {
     /// Opens a new session in `cwd`, or in a worktree added for it, as
     /// `agent` on `runtime`, with the client's `setup`, and registers the
     /// job of its turns, for a client of this daemon.
-    pub(in crate::app::daemon_host) async fn open_new(
+    ///
+    /// Returns a boxed future rather than being an `async fn`: in a debug
+    /// build, each caller would otherwise keep room for the whole open on
+    /// the stack under it, which overflowed the daemon's worker stack.
+    pub(in crate::app::daemon_host) fn open_new(
         &self,
         query: SessionNewQuery,
-    ) -> Result<SessionNewResponse, RpcError> {
-        self.open_new_for(query, Opener::Client).await
+    ) -> Pin<Box<dyn Future<Output = Result<SessionNewResponse, RpcError>> + Send + '_>> {
+        Box::pin(self.open_new_for(query, Opener::Client))
     }
 
     /// [`Self::open_new`], for `opener`. A session that opens under a
