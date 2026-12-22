@@ -138,9 +138,9 @@ impl Row {
                 let more =
                     kept_by.unwrap_or_else(|| "`rho worktrees delete` deletes it".to_owned());
                 let reason = format!("left over, no longer a git worktree; {more}");
-                row(None, false, reason)
+                row(None, /*removable*/ false, reason)
             }
-            _ => row(None, false, kept_by.unwrap_or_default()),
+            _ => row(None, /*removable*/ false, kept_by.unwrap_or_default()),
         }
     }
 }
