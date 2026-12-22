@@ -397,10 +397,10 @@ impl Agent {
         environment.apply_full(&mut command);
         command
             // The client opens the link, so the agent opens no browser here.
-            // agy opens none over SSH. Claude Code does all the same where
-            // there is a display, but runs `BROWSER` when it is set, and
-            // goes on when there is no such program (both measured on Linux,
-            // 2.1.355 and 1.6.2).
+            // It takes both: agy opens none over SSH, whatever `BROWSER`
+            // says, and Claude Code opens one there all the same unless
+            // `BROWSER` names no program (measured on Linux, macOS and
+            // Windows with 2.1.355 and 1.6.2).
             .env("SSH_CONNECTION", "127.0.0.1 1 127.0.0.1 22")
             .env("BROWSER", "none")
             .stdin(Stdio::piped())
