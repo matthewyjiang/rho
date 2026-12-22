@@ -38,7 +38,7 @@ mod unowned;
 mod size;
 
 pub(crate) use size::size;
-pub(crate) use unowned::unowned;
+pub(crate) use unowned::{unowned, Unowned};
 
 /// The remote whose default branch [`Start::Remote`] starts from.
 const REMOTE: &str = "origin";
@@ -98,6 +98,20 @@ impl fmt::Display for Started {
             ),
         }
     }
+}
+
+/// How many worktrees cleanup checks at once: half the cores, so a pass
+/// leaves the daemon's live sessions the rest.
+///
+/// Each check runs its git commands one after another, nearly all CPU time
+/// once the disk is cached. Receipt: the git commands for 85 worktrees of two
+/// repositories took 10.7 s one at a time on a busy 24-core Linux machine,
+/// 3.4 s at 4 at once, 2.5 s at 8, 1.6 s at 12, and no less at 16 or 24
+/// (2026-12-22).
+pub(crate) fn checks_at_once() -> usize {
+    const MOST: usize = 12;
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    (cores / 2).clamp(2, MOST)
 }
 
 /// The directory under `rho_home` that holds session worktrees.
@@ -414,16 +428,21 @@ pub(crate) async fn inspect(worktree: &SessionWorktree) -> Result<Holds, Worktre
     let head = succeeded(&worktree.path, "rev-parse", ["rev-parse", "HEAD"]).await?;
     let origin = &worktree.origin;
     // One commit for every check, though the origin's `HEAD` moves meanwhile.
-    let base_commit = succeeded(origin, "rev-parse", ["rev-parse", "HEAD"]).await?;
-    let base = match succeeded(origin, "rev-parse", ["rev-parse", "--abbrev-ref", "HEAD"]).await? {
-        // A detached `HEAD`, which only its commit names.
-        detached if detached == "HEAD" => {
-            let short = ["rev-parse", "--short", base_commit.as_str()];
-            succeeded(origin, "rev-parse", short).await?
-        }
-        branch => branch,
+    let named = ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"];
+    let named = succeeded(origin, "rev-parse", named).await?;
+    let Some((base_commit, branch)) = named.split_once('\n') else {
+        return Err(WorktreeError::Git {
+            action: "rev-parse".to_owned(),
+            repository: origin.clone(),
+            detail: "git did not name the commit and branch checked out".to_owned(),
+        });
     };
-    if has_changes_of(origin, &base_commit, &head).await? {
+    let base = match branch {
+        // A detached `HEAD`, which only its commit names.
+        "HEAD" => succeeded(origin, "rev-parse", ["rev-parse", "--short", base_commit]).await?,
+        branch => branch.to_owned(),
+    };
+    if has_changes_of(origin, base_commit, &head).await? {
         return Ok(Holds::Merged { base, commit: head });
     }
     // A worktree started from the remote, or merged there, while the
@@ -440,18 +459,23 @@ pub(crate) async fn inspect(worktree: &SessionWorktree) -> Result<Holds, Worktre
     Ok(Holds::Unmerged { base })
 }
 
-/// Whether `base` already has the changes of `commit`, both in the
-/// repository at `dir`: it contains `commit`, as after a fast-forward or a
-/// merge commit; it has a commit with the same patch as each of
-/// `commit`'s own, as after a rebase merge or cherry-picks; or merging
+/// Whether `base` already has the changes of `commit`, both full commit
+/// IDs in the repository at `dir`: it contains `commit`, as after a
+/// fast-forward or a merge commit; it has a commit with the same patch as
+/// each of `commit`'s own, as after a rebase merge or cherry-picks; or merging
 /// `commit` into it would change nothing, as after a squash merge; or one
 /// of its commits since `commit` forked makes `commit`'s changes at once,
 /// as the squash commit of a merge does once `base` edited them again.
 async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, WorktreeError> {
-    let ancestor = ["merge-base", "--is-ancestor", commit, base];
-    if answered(dir, "merge-base", ancestor).await?.is_some() {
+    let fork = answered(dir, "merge-base", ["merge-base", base, commit]).await?;
+    if fork.as_deref() == Some(commit) {
         return Ok(true);
     }
+    // Whether `base` has commits `commit` lacks. With none, as when the
+    // checkout is behind the branch, no commit there can match a patch or be
+    // the squash commit, so only the tree check can find the changes, and no
+    // patches need printing, which take longest for a branch far ahead.
+    let base_moved = fork.as_deref() != Some(base);
     // One line for each commit `base` lacks, merge commits left out: `-`
     // when `base` has one with the same patch, `+` when not. Unlike the
     // tree check below, it still matches once `base` edits those lines
@@ -460,7 +484,7 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
     // one is checked this way.
     let range = format!("{base}..{commit}");
     let merges = ["rev-list", "--merges", "--max-count=1", range.as_str()];
-    if succeeded(dir, "rev-list", merges).await?.is_empty() {
+    if base_moved && succeeded(dir, "rev-list", merges).await?.is_empty() {
         let cherry = succeeded(dir, "cherry", ["cherry", base, commit]).await?;
         if !cherry.is_empty() && cherry.lines().all(|line| line.starts_with('-')) {
             return Ok(true);
@@ -490,8 +514,12 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
             );
         }
     }
+    // Unrelated histories, or nothing a squash commit could be among.
+    let Some(fork) = fork.filter(|_| base_moved) else {
+        return Ok(false);
+    };
     // A squash merge `base` edited again since, so merging conflicts.
-    match squash::squashed_into(dir, base, commit).await {
+    match squash::squashed_into(dir, &fork, base, commit).await {
         Ok(squashed) => Ok(squashed),
         // As on a git before 2.28, which has no `--no-relative`: the
         // worktree reads as unmerged and stays.

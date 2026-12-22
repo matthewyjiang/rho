@@ -5,9 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
+use futures_util::{stream, StreamExt as _};
 use rho_protocol::SessionWorktree;
 
-use super::{canonical, succeeded, WorktreeError};
+use super::{canonical, checks_at_once, succeeded, WorktreeError};
 
 /// A worktree no daemon session owns.
 #[derive(Debug)]
@@ -40,7 +41,7 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
             return Vec::new();
         }
     };
-    let mut found = Vec::new();
+    let mut linked = Vec::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -70,16 +71,25 @@ pub(crate) async fn unowned(root: &Path, owned: &[&Path]) -> Vec<Unowned> {
         if !is_dir || !path.join(".git").is_file() || owned.contains(&path.as_path()) {
             continue;
         }
-        match read(path.clone()).await {
-            Ok(unowned) => found.push(unowned),
-            Err(error) => tracing::warn!(
-                path = %path.display(),
-                %error,
-                "could not read a worktree no session owns; leaving it"
-            ),
-        }
+        linked.push(path);
     }
-    found
+    stream::iter(linked)
+        .map(|path| async move {
+            read(path.clone())
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        path = %path.display(),
+                        %error,
+                        "could not read a worktree no session owns; leaving it"
+                    );
+                })
+                .ok()
+        })
+        .buffered(checks_at_once())
+        .filter_map(std::future::ready)
+        .collect()
+        .await
 }
 
 pub(super) async fn read(path: PathBuf) -> Result<Unowned, WorktreeError> {

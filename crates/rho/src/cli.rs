@@ -405,6 +405,7 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         json: bool,
     },
     /// Inspect and clean up the git worktrees under the rho home.
+    #[command(alias = "worktree")]
     Worktrees {
         #[command(subcommand)]
         command: WorktreesCommand,

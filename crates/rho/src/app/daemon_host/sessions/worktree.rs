@@ -40,12 +40,13 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+use futures_util::{stream, StreamExt as _};
 use rho_protocol::{ErrorCode, RpcError, SessionWorktree, WorktreeReport, WorktreeVerdict};
 
 use super::{open::Workspace, Sessions};
 use crate::{
-    app::daemon_host::jobs::{unix_now, JobRecord, JobSubject},
-    worktree::{Checkout, Holds, Start, Started},
+    app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject},
+    worktree::{Checkout, Holds, Start, Started, Unowned},
 };
 
 /// How long a worktree sits on disk unused before it is stale: no change
@@ -286,36 +287,40 @@ impl Sessions {
     /// Runs one cleanup pass over every session worktree the daemon knows,
     /// then the others in its worktree directory, and reports each that
     /// was on disk.
+    ///
+    /// It surveys them all first, several at once, removing nothing. Those
+    /// the survey would remove it then takes one at a time, each checked
+    /// again from the start and removed right after: what the survey found
+    /// never removes one, and no two git commands change a repository's
+    /// worktrees at once.
     pub(in crate::app::daemon_host) async fn prune_worktrees(
         &self,
         pass: Pass,
     ) -> Vec<WorktreeReport> {
-        // Only a new session's job gets a worktree, and a reopen reuses
-        // that job, so one record holds each.
-        let mut reports = Vec::new();
-        for listed in self.jobs.list() {
-            let (Some(_), JobSubject::Session { session }) = (&listed.worktree, &listed.subject)
-            else {
-                continue;
+        let prune = pass.prune;
+        let surveyed: Vec<_> = stream::iter(self.worktree_targets().await)
+            .map(|target| async move {
+                let mut report = self.check_target(&target, prune, Stage::Survey).await?;
+                // Walked once the session may load again: a build's output
+                // takes long.
+                report.bytes = pass.measure(&report.worktree).await;
+                Some((target, report))
+            })
+            .buffered(crate::worktree::checks_at_once())
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
+        let mut reports = Vec::with_capacity(surveyed.len());
+        for (target, report) in surveyed {
+            let removes = match prune {
+                Prune::Daily | Prune::Now => report.verdict.removes(),
+                Prune::DryRun => false,
             };
-            let reopening = self.reopening.lock(session).await;
-            // Read again under the lock: the session may have run since.
-            let Some(record) = self.jobs.get(&listed.id) else {
-                continue;
-            };
-            if !pass.prune.checks(record.updated_at, unix_now()) {
-                continue;
+            match removes {
+                true => reports.extend(self.check_target(&target, prune, Stage::Remove).await),
+                false => reports.push(report),
             }
-            let Some(mut report) = self.prune_worktree(&record, pass.prune).await else {
-                continue;
-            };
-            drop(reopening);
-            // Walked once the session may load again: a build's output
-            // takes long.
-            report.bytes = pass.measure(&report.worktree).await;
-            reports.push(report);
         }
-        reports.extend(self.prune_unowned(pass).await);
         let removed = reports
             .iter()
             .filter(|report| report.verdict.removes())
@@ -327,6 +332,65 @@ impl Sessions {
             "pruned worktrees"
         );
         reports
+    }
+
+    /// Every worktree a pass checks: the sessions', in the order of their
+    /// jobs, then those in the worktree directory no session owns (see
+    /// [`crate::worktree::unowned`]).
+    async fn worktree_targets(&self) -> Vec<Target> {
+        let records = self.jobs.list();
+        let owned: Vec<&Path> = records
+            .iter()
+            .filter_map(|record| Some(record.worktree.as_ref()?.path.as_path()))
+            .collect();
+        let unowned = crate::worktree::unowned(&self.worktrees, &owned).await;
+        // Only a new session's job gets a worktree, and a reopen reuses
+        // that job, so one record holds each.
+        records
+            .iter()
+            .filter_map(|record| match (&record.worktree, &record.subject) {
+                (Some(_), JobSubject::Session { session }) => Some(Target::Session {
+                    job: record.id.clone(),
+                    session: session.clone(),
+                }),
+                _ => None,
+            })
+            .chain(unowned.into_iter().map(Target::Unowned))
+            .collect()
+    }
+
+    /// Checks `target` as it is now, and removes it when `stage` and
+    /// `prune` say so and it may; `None` when it is not on disk, or `prune`
+    /// skips it.
+    async fn check_target(
+        &self,
+        target: &Target,
+        prune: Prune,
+        stage: Stage,
+    ) -> Option<WorktreeReport> {
+        let action = match stage {
+            Stage::Survey => Prune::DryRun,
+            Stage::Remove => prune,
+        };
+        match target {
+            Target::Session { job, session } => {
+                let _reopening = self.reopening.lock(session).await;
+                // Read under the lock: the session may have run since.
+                let record = self.jobs.get(job)?;
+                if !prune.checks(record.updated_at, unix_now()) {
+                    return None;
+                }
+                self.prune_worktree(&record, action).await
+            }
+            Target::Unowned(unowned) => {
+                let report = self.prune_unowned(unowned, action).await?;
+                // The daemon's own pass skips what was used lately unreported.
+                match (&report.verdict, prune) {
+                    (WorktreeVerdict::Recent, Prune::Daily) => None,
+                    _ => Some(report),
+                }
+            }
+        }
     }
 
     /// Checks `record`'s worktree, and removes it as `prune` says when it
@@ -375,42 +439,52 @@ impl Sessions {
         })
     }
 
-    /// Checks each worktree in the worktree directory that no session owns
-    /// (see [`crate::worktree::unowned`]), and removes it as `pass` says
-    /// when it may. With no session's reopen lock to hold, it keeps one
-    /// [`Guard::Unowned`] keeps, checked again just before removing it.
-    async fn prune_unowned(&self, pass: Pass) -> Vec<WorktreeReport> {
-        let records = self.jobs.list();
-        let owned: Vec<&Path> = records
-            .iter()
-            .filter_map(|record| Some(record.worktree.as_ref()?.path.as_path()))
-            .collect();
-        let found = crate::worktree::unowned(&self.worktrees, &owned).await;
-        let mut reports = Vec::new();
-        for unowned in found {
-            let worktree = &unowned.worktree;
-            let guard = Guard::Unowned {
-                sessions: self,
-                path: &worktree.path,
-            };
-            let verdict = match (guard.verdict().await, pass.prune) {
-                // The daemon's own pass skips what was used lately unreported.
-                (Some(WorktreeVerdict::Recent), Prune::Daily) => continue,
-                (Some(verdict), _) => verdict,
-                (None, prune) => check_and_remove(worktree, prune, guard).await.verdict,
-            };
-            let bytes = pass.measure(worktree).await;
-            reports.push(WorktreeReport {
-                job: None,
-                worktree: worktree.clone(),
-                detached: unowned.detached,
-                verdict,
-                stale: false,
-                bytes,
-            });
+    /// Checks a worktree no session owns, and removes it as `prune` says
+    /// when it may; `None` when it is not on disk. With no session's reopen
+    /// lock to hold, it keeps one [`Guard::Unowned`] keeps, checked again
+    /// just before removing it.
+    async fn prune_unowned(&self, unowned: &Unowned, prune: Prune) -> Option<WorktreeReport> {
+        let worktree = &unowned.worktree;
+        // Gone since the pass listed it.
+        if matches!(crate::worktree::present(&worktree.path), Ok(false)) {
+            return None;
         }
-        reports
+        let guard = Guard::Unowned {
+            sessions: self,
+            path: &worktree.path,
+        };
+        let verdict = match guard.verdict().await {
+            Some(verdict) => verdict,
+            None => check_and_remove(worktree, prune, guard).await.verdict,
+        };
+        Some(WorktreeReport {
+            job: None,
+            worktree: worktree.clone(),
+            detached: unowned.detached,
+            verdict,
+            stale: false,
+            bytes: None,
+        })
     }
+}
+
+/// A worktree one cleanup pass checks.
+enum Target {
+    /// The worktree of `session`, which `job` names.
+    Session {
+        job: JobId,
+        session: rho_sdk::SessionId,
+    },
+    Unowned(Unowned),
+}
+
+/// Which half of a cleanup pass checks a worktree.
+#[derive(Clone, Copy)]
+enum Stage {
+    /// Reports what the pass would do, changing nothing.
+    Survey,
+    /// Checks again, and removes it as the pass says.
+    Remove,
 }
 
 /// One cleanup pass: what it does with the worktrees it may remove, and

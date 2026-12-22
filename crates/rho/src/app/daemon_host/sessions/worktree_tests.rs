@@ -1,9 +1,17 @@
+use std::sync::Arc;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::SessionWorktree;
 use tempfile::TempDir;
 
 use super::*;
-use crate::app::daemon_host::jobs::JobId;
+use crate::{
+    app::{
+        daemon_host::jobs::{JobRegistry, JobStore},
+        pull_requests::ScriptedForge,
+    },
+    git::test_git::git,
+};
 
 // Covers: a kept worktree turns stale once its session's job has not
 // changed for 14 days, and never while a job uses it or once it is gone
@@ -106,5 +114,72 @@ fn only_the_daemons_own_pass_waits_for_a_quiet_day() {
             .iter()
             .map(|(prune, idle, checks)| (*prune, *idle, *checks))
             .collect::<Vec<_>>()
+    );
+}
+
+// Covers: a prune's survey, which checks many worktrees at once, removes
+// none, though a person asked for a prune; and what it found is never what
+// removes one: a worktree that got new work after the survey found it
+// clean and merged is kept, while the one still so is removed.
+// Owner: daemon worktree cleanup (the check right before a removal).
+#[tokio::test]
+async fn work_done_after_the_survey_keeps_a_worktree() {
+    let home = TempDir::new().unwrap();
+    let repository = home.path().join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    let repository = crate::paths::canonicalize(&repository).unwrap();
+    git(&repository, &["init", "--quiet", "--initial-branch=main"]);
+    git(
+        &repository,
+        &["commit", "--quiet", "--allow-empty", "-m", "base"],
+    );
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(Arc::clone(&jobs), home.path(), ScriptedForge::new());
+    let mut paths = Vec::new();
+    for _ in 0..2 {
+        let added = crate::worktree::add(&sessions.worktrees, &repository, Start::Head)
+            .await
+            .unwrap();
+        paths.push(added.worktree.path.clone());
+        jobs.register(JobRecord {
+            worktree: Some(added.worktree),
+            ..JobRecord::new_session(JobId::generate(), added.cwd, rho_sdk::SessionId::new())
+        })
+        .unwrap();
+    }
+    let targets = sessions.worktree_targets().await;
+    let check = async |stage| {
+        let mut found = Vec::new();
+        for target in &targets {
+            let report = sessions
+                .check_target(target, Prune::Now, stage)
+                .await
+                .unwrap();
+            let path = report.worktree.path;
+            found.push((path.clone(), report.verdict, path.exists()));
+        }
+        found.sort_by_key(|(path, ..)| paths.iter().position(|known| known == path));
+        found
+    };
+    let merged = || WorktreeVerdict::Merged {
+        base: "main".to_owned(),
+    };
+
+    let surveyed = check(Stage::Survey).await;
+    std::fs::write(paths[0].join("notes.txt"), "work").unwrap();
+    let pruned = check(Stage::Remove).await;
+
+    assert_eq!(
+        (surveyed, pruned),
+        (
+            vec![
+                (paths[0].clone(), merged(), true),
+                (paths[1].clone(), merged(), true),
+            ],
+            vec![
+                (paths[0].clone(), WorktreeVerdict::Dirty, true),
+                (paths[1].clone(), merged(), false),
+            ],
+        )
     );
 }
