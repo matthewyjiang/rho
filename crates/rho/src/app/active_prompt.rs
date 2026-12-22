@@ -61,6 +61,13 @@ impl ActivePrompt {
         }
     }
 
+    /// The prompt of a session that must not stay on its model, whose own
+    /// prompt file has `problem`.
+    pub fn refusing(mut self, problem: ModelPromptProblem) -> Self {
+        self.refused = Some(problem);
+        self
+    }
+
     /// Keep host-added instructions and their source accounting together.
     pub fn append_retained(&mut self, text: &str) {
         if let SystemPrompt::Custom(system) = &mut self.system {

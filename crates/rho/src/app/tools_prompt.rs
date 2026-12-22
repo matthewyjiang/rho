@@ -437,10 +437,10 @@ pub(crate) async fn assemble_tools_and_prompt(
             let prompt = match template.build(&running) {
                 Ok(built) => ActivePrompt::from_prepared(built),
                 Err(error) => match error.downcast::<ModelPromptProblem>() {
-                    Ok(problem) => ActivePrompt {
-                        refused: Some(problem),
-                        ..ActivePrompt::from_prepared(template.render(&running, /*selected*/ None))
-                    },
+                    Ok(problem) => {
+                        ActivePrompt::from_prepared(template.render(&running, /*selected*/ None))
+                            .refusing(problem)
+                    }
                     Err(error) => {
                         if let Some(pending) = pending_tool_sources {
                             pending.abort();
