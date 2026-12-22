@@ -7158,6 +7158,13 @@
     "GitFolder": {
       "description": "What one folder is.",
       "properties": {
+        "error": {
+          "description": "Why the daemon could not look at this folder, for people, as for one\nthat is not absolute on its machine; the other folders answer all\nthe same. Absent for a folder that is gone or one git cannot read. A\ndaemon before rho 3.28 never sends it: it refuses the whole call.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "icon": {
           "anyOf": [
             {
@@ -7171,7 +7178,7 @@
         },
         "project": {
           "$ref": "#/$defs/HostPath",
-          "description": "The project it belongs to: the main checkout of its repository, a\nlinked worktree's included, or the worktree itself for a bare\nrepository's; outside a repository the folder with its symlinks\nresolved, as [`super::FS_LOOK`] resolves it, or as asked when it\ncannot be."
+          "description": "The project it belongs to: the main checkout of its repository, a\nlinked worktree's included, or the worktree itself for a bare\nrepository's; outside a repository the folder with its symlinks\nresolved, as [`super::FS_LOOK`] resolves it, or as asked when it\ncannot be or with an `error`."
         },
         "repo": {
           "anyOf": [
@@ -7182,7 +7189,7 @@
               "type": "null"
             }
           ],
-          "description": "The repository it is in; absent outside one, as for a folder that\nis gone or one git cannot read."
+          "description": "The repository it is in; absent outside one, as for a folder that\nis gone or one git cannot read, and with an `error`."
         }
       },
       "required": [
