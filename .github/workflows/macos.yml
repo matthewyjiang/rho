@@ -1,8 +1,8 @@
 name: macOS
 
 # The full macOS checks: Clippy for the macOS-only code Linux's Clippy never
-# compiles, and the whole test suite on one runner. With one shard, archiving
-# only adds a second wait for a macOS slot.
+# compiles, and the whole test suite. The tests are built on Intel and run on
+# Apple Silicon; the build job says why.
 #
 # The account runs at most 5 macOS jobs at once, shared with rho-ui and
 # rho-mobile, so pull requests and single merges start none. macos-batch.yml
@@ -55,27 +55,63 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
-  tests:
-    name: macOS workspace
-    runs-on: macos-latest
+  build:
+    name: macOS build
+    # Cross-builds the Apple Silicon tests. rustc needs 7 to 10 GiB for each of
+    # rho-coding-agent's library and unit tests (measured on Linux). The arm64
+    # runner has 7 GB and spent the build compressing memory: 15 to 45 min with
+    # a warm cache, against 9 here with 14 GB (run 51163688002).
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
-          shared-key: workspace-tests-macos-latest
+          shared-key: workspace-tests-macos-cross
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      - name: Build the workspace tests
+        run: >-
+          cargo nextest archive --workspace --all-targets --locked --build-jobs 8
+          --target aarch64-apple-darwin --archive-file nextest-archive.tar.zst
+      - name: Upload the test archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: nextest-archive-macos
+          path: nextest-archive.tar.zst
+          retention-days: 1
+          # Already zstd-compressed.
+          compression-level: 0
+
+  tests:
+    name: macOS workspace
+    needs: build
+    runs-on: macos-latest
+    steps:
+      # Tests read fixtures from the source tree.
+      - uses: actions/checkout@v7
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - uses: actions/download-artifact@v8
+        with:
+          name: nextest-archive-macos
       - name: Run workspace tests
+        # Extracts into this checkout so that the CARGO_BIN_EXE_rho path
+        # compiled into the tests resolves.
         env:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
         run: >-
-          cargo nextest run --workspace --all-targets --locked --build-jobs 8
+          cargo nextest run --archive-file nextest-archive.tar.zst
+          --workspace-remap . --extract-to . --extract-overwrite
           --profile ci-unix --test-threads 6 --no-fail-fast
       - name: Upload native PTY failure artifacts
         if: failure()
