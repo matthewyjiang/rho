@@ -24,7 +24,7 @@ fn repo(owner: &str, name: &str) -> RepoId {
 // any of its tabs and with an owner that holds `/`, and keep their form less
 // a user, query or fragment, which may hold a token; so does the form a
 // shorthand's link has. An issue's URL, or a repository named as such a
-// word, names none.
+// word, names none, and neither does one no client may open.
 // Owner: PR service
 #[test]
 fn an_adapter_host_url_names_a_pull_request() {
@@ -70,6 +70,12 @@ fn an_adapter_host_url_names_a_pull_request() {
         ("https://git.example.com/team/app/pulls", None),
         ("https://git.example.com/team/app/pulls/0", None),
         ("https://git.example.com/app#12", None),
+        (
+            "javascript://git.example.com/%0aalert(1)/app/pulls/12",
+            None,
+        ),
+        ("https://git.example.com/team/a\npp/pulls/12", None),
+        ("https://git.example.com/team/a\npp#12", None),
     ];
     for (text, expected) in cases {
         let expected = expected.map(|(owner, name, url)| named(owner, name, 12, url));
@@ -93,6 +99,7 @@ fn a_shorthand_is_read_on_the_workspaces_host() {
         ("lib#12", None),
         ("c/d/lib", None),
         ("#0", None),
+        ("c/li\nb#12", None),
     ];
     for (text, expected) in cases {
         assert_eq!(shorthand(text, &origin), expected, "{text}");

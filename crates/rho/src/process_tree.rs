@@ -7,7 +7,9 @@
 
 use std::{
     io,
+    pin::pin,
     process::{ExitStatus, Output, Stdio},
+    time::Duration,
 };
 
 use tokio::{
@@ -95,6 +97,11 @@ pub(crate) async fn supervised_output_with_input(
     run_supervised(command, Some(input)).await
 }
 
+/// How long after a command ended [`supervised_output_capped`] still reads.
+/// What it printed is in the pipe by then and takes milliseconds to read;
+/// only a process that left its tree keeps the pipe open longer.
+const DRAIN_DEADLINE: Duration = Duration::from_secs(1);
+
 /// How much of what a command prints [`supervised_output_capped`] reads.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OutputCaps {
@@ -116,7 +123,8 @@ pub(crate) enum CappedError {
 /// [`supervised_output_with_input`] for a program that may print anything:
 /// it reads no more than `caps` allows. Everything the command started is
 /// killed as soon as the command itself ends, so one it left behind holding
-/// its output open keeps no caller waiting.
+/// its output open keeps no caller waiting; one that left the tree, as a
+/// daemon does, holds it up for [`DRAIN_DEADLINE`].
 pub(crate) async fn supervised_output_capped(
     command: &mut Command,
     input: Vec<u8>,
@@ -131,60 +139,77 @@ pub(crate) async fn supervised_output_capped(
         .map_err(CappedError::Io)?;
     let mut tree = SupervisedTree::attach(&child).map_err(CappedError::Io)?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-    let write = async {
-        if let Some(mut stdin) = stdin {
-            // A child that exits without reading all of it says why itself.
-            let _ = stdin.write_all(&input).await;
+    let (mut printed, mut tail) = (Vec::new(), Vec::new());
+    let status = {
+        let write = async {
+            if let Some(mut stdin) = stdin {
+                // A child that exits without reading all of it says why itself.
+                let _ = stdin.write_all(&input).await;
+            }
+            Ok(())
+        };
+        let mut pipes = pin!(async {
+            tokio::try_join!(
+                write,
+                read_whole(stdout, caps.stdout, &mut printed),
+                read_tail(stderr, caps.stderr_tail, &mut tail),
+            )
+        });
+        let mut ended = pin!(async {
+            let status = child.wait().await.map_err(CappedError::Io);
+            tree.kill();
+            status
+        });
+        tokio::select! {
+            status = &mut ended => {
+                let status = status?;
+                if let Ok(read) = tokio::time::timeout(DRAIN_DEADLINE, pipes).await {
+                    read?;
+                }
+                status
+            }
+            read = &mut pipes => {
+                read?;
+                ended.await?
+            }
         }
-        Ok(())
     };
-    let ended = async {
-        let status = child.wait().await.map_err(CappedError::Io);
-        tree.kill();
-        status
-    };
-    let ((), status, stdout, stderr) = tokio::try_join!(
-        write,
-        ended,
-        read_whole(stdout, caps.stdout),
-        read_tail(stderr, caps.stderr_tail),
-    )?;
     Ok(Output {
         status,
-        stdout,
-        stderr,
+        stdout: printed,
+        stderr: tail,
     })
 }
 
-/// All `pipe` gives, unless it is over `most` bytes.
+/// Reads all `pipe` gives into `read`, unless it is over `most` bytes.
 async fn read_whole(
     pipe: Option<impl AsyncRead + Unpin>,
     most: usize,
-) -> Result<Vec<u8>, CappedError> {
-    let mut read = Vec::new();
+    read: &mut Vec<u8>,
+) -> Result<(), CappedError> {
     if let Some(pipe) = pipe {
         let one_more = u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1);
         let mut pipe = pipe.take(one_more);
-        pipe.read_to_end(&mut read).await.map_err(CappedError::Io)?;
+        pipe.read_to_end(read).await.map_err(CappedError::Io)?;
     }
     if read.len() > most {
         return Err(CappedError::TooLong);
     }
-    Ok(read)
+    Ok(())
 }
 
-/// The last `most` bytes `pipe` gives.
+/// Reads all `pipe` gives, keeping the last `most` bytes in `tail`.
 async fn read_tail(
     pipe: Option<impl AsyncRead + Unpin>,
     most: usize,
-) -> Result<Vec<u8>, CappedError> {
-    let mut tail = Vec::new();
+    tail: &mut Vec<u8>,
+) -> Result<(), CappedError> {
     if let Some(mut pipe) = pipe {
-        while pipe.read_buf(&mut tail).await.map_err(CappedError::Io)? > 0 {
+        while pipe.read_buf(tail).await.map_err(CappedError::Io)? > 0 {
             tail.drain(..tail.len().saturating_sub(most));
         }
     }
-    Ok(tail)
+    Ok(())
 }
 
 /// How `command` ended, run as [`supervised_output`] runs one but with what

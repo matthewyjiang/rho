@@ -82,7 +82,7 @@ pub(crate) enum FailedAs {
     NoProgram,
     /// The login environment lacks a variable the call needs.
     NoVariable,
-    /// The program didn't start.
+    /// The program didn't start, or the login shell that finds it failed.
     NotStarted,
     /// It ran past [`CALL_DEADLINE`].
     TimedOut,
@@ -160,11 +160,26 @@ impl Adapter {
         let (environment, origin) = self.login.environment_and_origin().await;
         let ready = self.ready_in(&environment);
         if ready.is_ok() || origin != Origin::LoginShell {
-            return ready;
+            return ready.map_err(|failed| self.for_want_of_a_shell(failed, origin));
         }
         let finds = |environment: &ClientEnvironment| self.ready_in(environment).is_ok();
-        let (environment, _) = self.login.environment_finding(finds).await;
+        let (environment, origin) = self.login.environment_finding(finds).await;
         self.ready_in(&environment)
+            .map_err(|failed| self.for_want_of_a_shell(failed, origin))
+    }
+
+    /// `failed`, unless the login shell failed and rho looked in what that
+    /// shell starts from: that says nothing about the adapter, so it is no
+    /// definite answer, as one that ends a watch is.
+    fn for_want_of_a_shell(&self, failed: AdapterFailed, origin: Origin) -> AdapterFailed {
+        if origin == Origin::LoginShell || self.login.account().is_none() {
+            return failed;
+        }
+        let why = format!(
+            "{} Your login shell gave rho no environment, so rho looked without it. Check the files that shell reads, then restart the daemon.",
+            failed.message
+        );
+        AdapterFailed::new(FailedAs::NotStarted, why)
     }
 
     fn ready_in(&self, environment: &ClientEnvironment) -> Result<Ready<'_>, AdapterFailed> {

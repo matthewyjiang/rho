@@ -10,8 +10,8 @@ use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
     forge_adapter::{
         read_branch, read_description, read_detail, read_status, read_summary, ActionKind,
-        AnswerError, BranchRequest, HostRequest, OptionalVerb, OrLater, PullRequestRequest, Repo,
-        Summary,
+        AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, HostRequest, OptionalVerb,
+        OrLater, PullRequestRequest, Repo, Rollup, Summary,
     },
     methods::PullRequestActionKind,
 };
@@ -61,7 +61,12 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
 
     let login = Arc::new(UserLogin::of_this_account());
     let adapter = Adapter::new(named.pr.repo.host.clone(), config, login);
-    let report = check(&adapter, &named).await;
+    let report = tokio::select! {
+        report = check(&adapter, &named) => report,
+        // The adapter has a session of its own, which Ctrl+C doesn't reach:
+        // dropping the check kills it.
+        _ = tokio::signal::ctrl_c() => bail!("interrupted"),
+    };
     print!("{}", escape_controls(&report.to_string(), LineBreaks::Keep));
     match report.wrong() {
         0 => Ok(()),
@@ -267,6 +272,18 @@ impl Check<'_> {
                 answer.posts.len(),
                 answer.threads.len()
             );
+            let failed = |check: &CheckAnswer| {
+                matches!(check.status, CheckStatus::Failed | CheckStatus::Cancelled)
+            };
+            if answer.summary.rollup == Some(Rollup::Failing)
+                && !answer.checks.is_empty()
+                && !answer.checks.iter().any(failed)
+            {
+                call.findings.ignored.push(
+                    "`rollup` is `failing` and no check in `checks` failed, so rho adds a failed one called \"all checks\""
+                        .to_owned(),
+                );
+            }
             if summary.is_some_and(|summary| *summary != answer.summary) {
                 call.findings.ignored.push(
                     "its summary fields differ from what `summary` said, so rho may read it again and again"

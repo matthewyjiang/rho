@@ -14,7 +14,7 @@ rho starts one process for each call. It runs your command with the verb as the 
 echo '{"host": "git.example.com"}' | rho-forge-gitea --url https://git.example.com describe
 ```
 
-An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds, and an answer may be up to 8 MiB. rho then stops the adapter and everything it started. It runs up to 8 calls of one adapter at once.
+An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds, and an answer may be up to 8 MiB. rho then stops the adapter and everything it started. It reads with up to 8 calls of one adapter at once, and what a person does, such as a merge, doesn't wait for those.
 
 You add an adapter under its host in `~/.rho/config.toml`, on the machine whose sessions use it:
 
@@ -359,7 +359,7 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 
 - **Links.** On a host with an adapter, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
 - **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
-- **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
+- **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
 - **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
 
 ## Checking an adapter

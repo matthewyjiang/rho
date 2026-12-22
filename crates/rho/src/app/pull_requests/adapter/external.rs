@@ -292,14 +292,14 @@ impl ExternalForge {
     }
 
     /// Asks everything in `plan`, [`CALLS_AT_ONCE`] at a time. Each failure
-    /// is its own branch's or pull request's. Once a call has hung while
-    /// none has come back, the forge is taken to be down, and the rest fail
+    /// is its own branch's or pull request's. While the last call to end is
+    /// one that hung, the forge is taken to be down, and the rest fail
     /// without a call: they would hold up the host's reads for a minute per
     /// [`CALLS_AT_ONCE`] of them.
     async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, AdapterFailed> {
         let ready = &self.adapter.ready().await?;
         let offers = &*self.offers(ready).await?;
-        let (hung, came_back) = (&AtomicBool::new(false), &AtomicBool::new(false));
+        let down = &AtomicBool::new(false);
         let branches = plan.branches.iter().map(Ask::Branch);
         let links = plan.links.iter().map(Ask::Summary);
         let details = plan.details.iter().map(Ask::Detail);
@@ -307,16 +307,11 @@ impl ExternalForge {
             .chain(links)
             .chain(details)
             .map(|ask| async move {
-                if hung.load(Ordering::Relaxed) && !came_back.load(Ordering::Relaxed) {
+                if down.load(Ordering::Relaxed) {
                     return ask.given_up();
                 }
                 let answered = self.answer(ready, offers, ask).await;
-                let outcome = if answered.timed_out() {
-                    hung
-                } else {
-                    came_back
-                };
-                outcome.store(true, Ordering::Relaxed);
+                down.store(answered.timed_out(), Ordering::Relaxed);
                 answered
             })
             .collect();
@@ -354,7 +349,8 @@ fn repo(repo: &RepoId) -> Repo {
 impl Ask<'_> {
     fn given_up(self) -> Answered {
         let failed = || {
-            let why = "The adapter answered none of rho's other calls in time, so rho didn't make this one.";
+            let why =
+                "The adapter didn't answer rho's last call in time, so rho didn't make this one.";
             AdapterFailed::new(FailedAs::TimedOut, why)
         };
         match self {

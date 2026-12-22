@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::OpenOptions,
     io::{BufRead as _, BufReader},
     sync::{Arc, Mutex},
@@ -29,9 +29,9 @@ use crate::{
             registry::ForgeRegistry,
             service::{Detailed, PullRequests},
         },
-        user_login::UserLogin,
+        user_login::{Login, UserLogin},
     },
-    config::{ForgeConfig, ForgesConfig},
+    config::{AdapterConfig, ForgeConfig, ForgesConfig},
     executable::write_program,
     git::test_git::git,
     process_tree::process_is_running,
@@ -235,7 +235,7 @@ esac"#,
 }
 
 // Covers: calls that hang are ended at the deadline with everything they
-// started, and while none came back the rest of the read fails without a
+// started, and after one the rest of the read fails without a
 // call, so a forge that is down holds up its host for one deadline.
 // Owner: forge adapters
 #[tokio::test]
@@ -286,7 +286,8 @@ async fn hung_calls_are_killed_and_end_the_read() {
 // Covers: an adapter runs in the home with only the base variables and those
 // its entry names, under the names it gives them, its arguments before the
 // verb and never through a shell; an entry whose program or variable is
-// missing says which; and an answer over the limit names it.
+// missing says which, but not for certain when the login shell failed; and
+// an answer over the limit names it.
 // Owner: forge adapters
 #[tokio::test]
 async fn an_adapter_gets_what_its_entry_names_and_nothing_else() {
@@ -328,6 +329,21 @@ printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
             }
             read => panic!("{read:?}"),
         }
+    }
+
+    // A login shell that fails says nothing about the adapter.
+    write_program(&fake.dir.path().join("shell"), "#!/bin/sh\nexit 1\n");
+    let login = Login {
+        home: fake.dir.path().to_owned(),
+        shell: fake.dir.path().join("shell"),
+        path: "/usr/bin:/bin".to_owned(),
+    };
+    let config = AdapterConfig::new(vec!["no-such-adapter".to_owned()], BTreeMap::new()).unwrap();
+    let login = Arc::new(UserLogin::new(Some(login)));
+    let forge = ExternalForge::new(HOST.to_owned(), config, login);
+    match forge.read(HOST, &plan).await {
+        Err(ReadError::Adapter(failed)) => assert_eq!(failed.kind, FailedAs::NotStarted),
+        read => panic!("{read:?}"),
     }
 
     let flood = fake.forge_of(command("flood", "SECRET"));
@@ -413,8 +429,9 @@ fn an_adapter_that_merges_gives_every_open_head() {
 }
 
 // Covers: checks agree with the rollup: with none listed, one check stands
-// for all of them; pending checks no list names are still to come, so listed
-// ones that all passed are never told as all; and an adapter that says
+// for all of them; pending checks no list names are still to come, and a
+// failed one no list names is added, so listed ones that all passed are
+// never told as all; and an adapter that says
 // nothing about checks has none, without saying there are none.
 // Owner: forge adapters
 #[test]
@@ -437,6 +454,11 @@ fn checks_never_read_better_than_the_rollup() {
             json!({ "rollup": "pending", "checks": passed }),
             vec![CheckStatus::Passed],
             true,
+        ),
+        (
+            json!({ "rollup": "failing", "checks": passed }),
+            vec![CheckStatus::Failed, CheckStatus::Passed],
+            false,
         ),
         (
             json!({ "rollup": "passing", "checks": passed, "checks_total": 2 }),

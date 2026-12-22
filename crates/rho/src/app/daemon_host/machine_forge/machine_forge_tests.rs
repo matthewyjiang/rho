@@ -522,7 +522,9 @@ async fn list_answers_though_a_forge_hangs() {
 // Covers: an adapter's entry says what `describe` and `status` do: its name,
 // version, accounts, a refused one with why, and actions; one whose program
 // is missing, or whose variable is, says so in its own entry; one that is
-// signed out has an account refused in its own words; none shows its arguments; and `act_by_host` acts through it.
+// signed out, by an error or by naming no account, has an account refused in
+// its own words if it gave any; none shows its arguments; and `act_by_host`
+// acts through it.
 // Owner: daemon host calls.
 #[tokio::test]
 async fn an_adapter_is_listed_and_acts_for_its_host() {
@@ -533,6 +535,7 @@ async fn an_adapter_is_listed_and_acts_for_its_host() {
         &format!(
             r#"#!/bin/sh
 case "$1 $2" in
+"--of=none status") echo '{{"accounts":[]}}' ;;
 "--of=out status") echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
 *describe) echo '{{"protocol":1,"name":"Gitea","verbs":["status"],"actions":["comment"]}}' ;;
 *status) echo '{{"version":"0.1","accounts":[{{"login":"ana"}},{{"login":"ben","active":false,"error":"Expired."}}]}}' ;;
@@ -552,6 +555,7 @@ esac
             r#"
 "a.example.com".command = ["{program}", "--of=in"]
 "b.example.com".command = ["{program}", "--of=out"]
+"b2.example.com".command = ["{program}", "--of=none"]
 "c.example.com".command = ["no-such-adapter", "--secret"]
 "d.example.com" = {{ command = ["{program}", "--of=in"], env_from_env = {{ TOKEN = "UNSET_TOKEN" }} }}
 "#
@@ -573,6 +577,9 @@ esac
     let signed_out = GhAuth::Refused {
         why: "Set TOKEN.".to_owned(),
     };
+    let no_account = GhAuth::Refused {
+        why: "The adapter says it is signed out.".to_owned(),
+    };
     let ready = ForgeState::Ready {
         version: Some("0.1".to_owned()),
     };
@@ -593,6 +600,14 @@ esac
                 ForgeState::Ready { version: None }
             )
             .with_accounts(vec![GhAccount::new("b.example.com", "", true, signed_out)])
+            .with_actions(comments()),
+            entry(
+                "b2.example.com",
+                "Gitea",
+                found(),
+                ForgeState::Ready { version: None }
+            )
+            .with_accounts(vec![GhAccount::new("b2.example.com", "", true, no_account)])
             .with_actions(comments()),
             entry(
                 "c.example.com",

@@ -245,10 +245,18 @@ struct Checks {
 
 impl Checks {
     /// Makes `listed`, of `total` when the adapter says, agree with the
-    /// rollup of `summary`: checks it says are pending are never read as
-    /// all passed, and with none listed one check stands for them all.
+    /// rollup of `summary`: checks it says are pending or failing are never
+    /// read as all passed. One check stands for them all when none is
+    /// listed, and for the failed one when only the others are.
     fn new(mut listed: Vec<CheckRun>, total: Option<u32>, summary: &PrSummary) -> Self {
         let rollup = summary.change.rollup;
+        let all = |status| CheckRun {
+            name: ALL_CHECKS.to_owned(),
+            workflow: None,
+            status,
+            url: Some(summary.url.clone()),
+            required: None,
+        };
         if listed.is_empty() {
             let status = match rollup {
                 Rollup::None | Rollup::Unsaid => {
@@ -263,16 +271,15 @@ impl Checks {
                 Rollup::Failing => CheckStatus::Failed,
             };
             return Self {
-                listed: vec![CheckRun {
-                    name: ALL_CHECKS.to_owned(),
-                    workflow: None,
-                    status,
-                    url: Some(summary.url.clone()),
-                    required: None,
-                }],
+                listed: vec![all(status)],
                 total: 1,
                 to_come: 0,
             };
+        }
+        let failed =
+            |check: &CheckRun| matches!(check.status, CheckStatus::Failed | CheckStatus::Cancelled);
+        if rollup == Rollup::Failing && !listed.iter().any(failed) {
+            listed.push(all(CheckStatus::Failed));
         }
         // What needs a look first, as the service lists them.
         listed.sort_by_key(|check| check.status);

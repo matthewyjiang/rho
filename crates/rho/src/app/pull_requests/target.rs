@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use rho_protocol::forge_adapter::WebUrl;
+
 use super::{
     checkout::origin, inbox::PullRequestError, model::PrId, model::RepoId, record::Link,
     registry::ForgeRegistry,
@@ -135,7 +137,7 @@ pub(crate) fn adapter_url(url: &str) -> Option<Named> {
     Some(Named {
         url: match found {
             Some(_) => page(url)?,
-            None => made_up(&repo, number),
+            None => made_up(&repo, number)?,
         },
         pr: PrId { repo, number },
     })
@@ -148,7 +150,12 @@ fn page(url: &str) -> Option<String> {
     let rest = rest.split(['?', '#']).next()?;
     let (authority, path) = rest.split_once('/')?;
     let host = without_user(authority);
-    Some(format!("{scheme}://{host}/{path}"))
+    web(format!("{scheme}://{host}/{path}"))
+}
+
+/// `url` if a client may open it: `http` or `https`, on one line.
+fn web(url: String) -> Option<String> {
+    WebUrl::try_from(url).ok().map(String::from)
 }
 
 /// The PR `#N`, `N` or `owner/name#N` names in a workspace whose `origin` is
@@ -172,14 +179,14 @@ fn shorthand(text: &str, origin: &RepoId) -> Option<Named> {
     };
     let number = number_of(number)?;
     Some(Named {
-        url: made_up(&repo, number),
+        url: made_up(&repo, number)?,
         pr: PrId { repo, number },
     })
 }
 
-fn made_up(repo: &RepoId, number: u32) -> String {
+fn made_up(repo: &RepoId, number: u32) -> Option<String> {
     let RepoId { host, owner, name } = repo;
-    format!("https://{host}/{owner}/{name}#{number}")
+    web(format!("https://{host}/{owner}/{name}#{number}"))
 }
 
 fn number_of(text: &str) -> Option<u32> {

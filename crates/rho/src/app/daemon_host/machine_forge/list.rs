@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use futures_util::future::join_all;
 use rho_protocol::{
+    forge_adapter::Status,
     methods::{
         ForgeKind, ForgeListParams, ForgeListResponse, ForgeSource, ForgeState, GhAccount, GhAuth,
         GhFoundBy, GhState, HostPath, ListedForge, FORGE_DEADLINE_SECS, FORGE_LIST,
@@ -112,23 +113,28 @@ impl Asked<'_> {
             let auth = refused.map_or(GhAuth::SignedIn, |why| GhAuth::Refused { why });
             GhAccount::new(host, login, active, auth)
         };
+        // It runs, and no sign-in of its works: an account without a login,
+        // as `gh` lists one whose token was refused.
+        let signed_out = |why| vec![account(String::new(), /*active*/ true, Some(why))];
         let (state, accounts) = match status {
-            Ok(status) => {
-                let (version, accounts) = status
-                    .map_or_else(Default::default, |status| (status.version, status.accounts));
-                let accounts = accounts.into_iter();
-                let accounts = accounts.map(|said| account(said.login, said.active, said.error));
-                (ForgeState::Ready { version }, accounts.collect())
+            Ok(None) => (ForgeState::Ready { version: None }, Vec::new()),
+            Ok(Some(Status {
+                version, accounts, ..
+            })) => {
+                let accounts = if accounts.is_empty() {
+                    signed_out("The adapter says it is signed out.".to_owned())
+                } else {
+                    let accounts = accounts.into_iter();
+                    accounts
+                        .map(|said| account(said.login, said.active, said.error))
+                        .collect()
+                };
+                (ForgeState::Ready { version }, accounts)
             }
-            // It runs, and no sign-in of its works: an account without a
-            // login, as `gh` lists one whose token was refused.
             Err(AdapterFailed {
                 kind: FailedAs::SignedOut,
                 message,
-            }) => (
-                ForgeState::Ready { version: None },
-                vec![account(String::new(), /*active*/ true, Some(message))],
-            ),
+            }) => (ForgeState::Ready { version: None }, signed_out(message)),
             Err(AdapterFailed {
                 kind: FailedAs::NoProgram,
                 ..

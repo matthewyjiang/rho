@@ -94,9 +94,9 @@ impl PrId {
     pub(crate) fn parse(text: &str, repo: Option<&RepoId>) -> Result<Self, &'static str> {
         const FORMS: &str = "Give the pull request's URL, owner/name#number, or #number.";
         // Such as a GitLab merge request's or a GitHub issue's URL.
-        const NOT_A_PR_URL: &str = "That URL is not a GitHub pull request's; rho reads GitHub \
-                                    pull requests only, by a URL such as \
-                                    https://github.com/owner/name/pull/12.";
+        const NOT_A_PR_URL: &str = "That URL is not a GitHub pull request's, such as \
+                                    https://github.com/owner/name/pull/12. For another forge, \
+                                    name an adapter under its host in [forges] in config.toml.";
         let text = text.trim();
         let number = |text: &str| text.parse::<u32>().ok().filter(|&number| number > 0);
         if let Some((_, rest)) = text.split_once("://") {
