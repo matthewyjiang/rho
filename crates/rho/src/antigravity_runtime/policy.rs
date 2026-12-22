@@ -108,7 +108,7 @@ impl AntigravityAcpPolicy {
     }
 
     /// The policy, for a run that serves its agent rho's tools: its agent
-    /// sees rho's MCP server.
+    /// sees rho's MCP server, whose tools its session loads eagerly.
     pub(crate) fn serving_rho_tools(self) -> Self {
         Self {
             rho_tools: RhoTools::Served,
@@ -227,10 +227,11 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
     /// [`MCP_TOOL_NAMING`] says, kind `other`, in its `tool_call`, its
     /// updates and its permission ask, and puts no tool name in `_meta`. Its
     /// `_` is ambiguous: a server `rho_watch`'s tool `pull_request` would
-    /// read as rho's `watch_pull_request`. That is safe only because the
-    /// run's agent file lists no server but `rho`
-    /// ([`RhoTools::mcp_servers`]), so every MCP call agy makes is to the
-    /// run's.
+    /// read as rho's `watch_pull_request`. That is safe only while agy runs
+    /// the run's own agent, whose file lists no server but `rho`
+    /// ([`RhoTools::mcp_servers`]), so that every MCP call agy makes is to
+    /// the run's. The default agent, which agy falls back to when it can't
+    /// load that file, sees the servers of the user's agy config too.
     fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
         if call.kind != Some(ToolKind::Other) {
             return None;
