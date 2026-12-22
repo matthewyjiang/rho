@@ -113,9 +113,9 @@ pub(super) fn workspace_key(cwd: &Path) -> String {
 /// Find the untitled foreign session by its Markdown first message's first
 /// line, as plain text. Reject direct and hub-based resume of it, then browse and
 /// resume a local session. Exercise directory-wide delete by cancelling,
-/// confirming, and verifying the current session survives. Finally, clean up
-/// the session whose directory is gone; the delete runs in the background and
-/// the hub refreshes without its cleanup row.
+/// confirming with a filter typed, and verifying the current session survives.
+/// Finally, clean up the session whose directory is gone; the delete runs in
+/// the background and the hub refreshes without its cleanup row.
 pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
     Step::Phase("create_saved_session"),
     Step::WaitText {
@@ -218,7 +218,7 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
     Step::Phase("cancel_directory_delete"),
     // Past the leading cleanup row to this directory's "All sessions".
     Step::Key(Key::Down),
-    Step::Key(Key::Char('d')),
+    Step::Key(Key::Delete),
     Step::WaitText {
         text: "Delete all sessions in",
         timeout: SETTLE,
@@ -230,7 +230,9 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
     },
     Step::AssertText("All sessions"),
     Step::Phase("confirm_directory_delete_keeps_current"),
-    Step::Key(Key::Char('d')),
+    // The directory row's badge.
+    Step::TypeIntoField("current dir"),
+    Step::Key(Key::Delete),
     Step::WaitText {
         text: "Delete all sessions in",
         timeout: SETTLE,
@@ -243,8 +245,20 @@ pub(super) const SESSIONS_HUB_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Phase("current_session_delete_is_refused"),
+    // Reopen without the filter.
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "All sessions",
+        timeout: SETTLE,
+    },
+    Step::SubmitText("/sessions"),
+    Step::WaitText {
+        text: "All sessions",
+        timeout: SETTLE,
+    },
     Step::Key(Key::Down),
-    Step::Key(Key::Char('d')),
+    Step::Key(Key::Down),
+    Step::Key(Key::Delete),
     Step::WaitText {
         text: "cannot delete the current session",
         timeout: SETTLE,

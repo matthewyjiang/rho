@@ -100,7 +100,7 @@ fn unsupported_run_item(record: &UnsupportedRecord<RunId>) -> PickerItem {
         Some("RUNS"),
         format!("Unsupported  ·  {short}"),
         format!(
-            "{}\nSaved by Rho before 2.15. Inspect it with Rho 2.x. Press d to delete.\nRun id {short}",
+            "{}\nSaved by Rho before 2.15. Inspect it with Rho 2.x. Press Del to delete.\nRun id {short}",
             record.name
         ),
         format!("{UNSUPPORTED_RUN_PREFIX}{id}"),
@@ -125,7 +125,7 @@ fn run_item(run: &RunInventoryItem) -> PickerItem {
     item(
         Some("RUNS"),
         format!("Watch  {label}  ·  {short}"),
-        format!("{}\n{label} · {}\nEnter opens the DAG watch screen. Press d to delete.\nRun id {short}", run.name, run_progress(run.done_steps, run.total_steps)),
+        format!("{}\n{label} · {}\nEnter opens the DAG watch screen. Press Del to delete.\nRun id {short}", run.name, run_progress(run.done_steps, run.total_steps)),
         format!("{RUN_PREFIX}{id}"),
         Some((label, tone)),
         Some("watch"),
@@ -223,7 +223,7 @@ pub(super) fn hub_picker(
     UiPicker::workflow("Workflows", items)
         .with_key_hints(super::PickerKeyHints {
             tab: super::TabKey::None,
-            row_delete: super::RowDeleteKeys::DOrDelete,
+            row_delete: true,
             ..Default::default()
         })
         .with_layout(PickerLayout::Overlay)

@@ -23,7 +23,7 @@ fn plans_picker(plans: &PlanInventory) -> UiPicker {
         items.push(item(
             Some("SAVED PLANS"),
             format!("{name} · {short}"),
-            format!("{name}\n{steps} steps frozen\nEnter starts a new run. Press d to delete. Existing runs keep their own graph copy.\nPlan id {short}"),
+            format!("{name}\n{steps} steps frozen\nEnter starts a new run. Press Del to delete. Existing runs keep their own graph copy.\nPlan id {short}"),
             format!("{PLAN_PREFIX}{id}"),
             Some(("saved".into(), PickerBadgeTone::Internal)),
             Some("run"),
@@ -37,7 +37,7 @@ fn plans_picker(plans: &PlanInventory) -> UiPicker {
         items.push(item(
             Some("SAVED PLANS"),
             format!("{name} · {short}"),
-            format!("{name}\nSaved by Rho before 2.15. Inspect it with Rho 2.x. Press d to delete.\nPlan id {short}"),
+            format!("{name}\nSaved by Rho before 2.15. Inspect it with Rho 2.x. Press Del to delete.\nPlan id {short}"),
             format!("{UNSUPPORTED_PLAN_PREFIX}{id}"),
             Some(("unsupported".into(), PickerBadgeTone::Warning)),
             Some("close"),
@@ -46,7 +46,7 @@ fn plans_picker(plans: &PlanInventory) -> UiPicker {
     UiPicker::workflow("Saved plans", items)
         .with_key_hints(crate::tui::PickerKeyHints {
             tab: crate::tui::TabKey::None,
-            row_delete: crate::tui::RowDeleteKeys::DOrDelete,
+            row_delete: true,
             ..Default::default()
         })
         .with_layout(PickerLayout::Overlay)

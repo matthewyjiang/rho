@@ -6,8 +6,9 @@ const STREAM: WaitTimeout = WaitTimeout::secs(20, "stream response");
 const SETTLE: WaitTimeout = WaitTimeout::secs(10, "ui settle");
 
 /// Create a saved session from a Markdown prompt, open the resume picker
-/// from a fresh session and find it by the prompt as plain text, cancel
-/// delete, then confirm delete.
+/// from a fresh session and find it by the prompt as plain text. Filtering by
+/// text with a `d` and a space only filters: neither opens nor confirms the
+/// delete question. With the filter typed, cancel delete, then confirm it.
 pub(super) const RESUME_PICKER_DELETE_STEPS: &[Step] = &[
     Step::Phase("create_saved_session"),
     Step::WaitText {
@@ -43,8 +44,11 @@ pub(super) const RESUME_PICKER_DELETE_STEPS: &[Step] = &[
         text: "resume delete target",
         timeout: SETTLE,
     },
+    Step::Phase("filter_with_a_d"),
+    Step::TypeIntoField("delete target"),
+    Step::AssertText("resume delete target"),
     Step::Phase("cancel_delete"),
-    Step::Key(Key::Char('d')),
+    Step::Key(Key::Delete),
     Step::WaitText {
         text: "Delete session",
         timeout: SETTLE,
@@ -59,7 +63,7 @@ pub(super) const RESUME_PICKER_DELETE_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Phase("confirm_delete"),
-    Step::Key(Key::Char('d')),
+    Step::Key(Key::Delete),
     Step::WaitText {
         text: "Delete session",
         timeout: SETTLE,

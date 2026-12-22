@@ -202,7 +202,7 @@ pub(in crate::tui) fn apply_picker_key(
             picker.pop_filter_char();
             PickerKeyEffect::Handled
         }
-        (KeyModifiers::NONE, code) if picker.key_hints.row_delete.deletes(code) => {
+        (KeyModifiers::NONE, KeyCode::Delete) if picker.key_hints.row_delete => {
             PickerKeyEffect::DeleteRow
         }
         (KeyModifiers::NONE, KeyCode::Char(' ')) if space_confirms => PickerKeyEffect::Submit,
