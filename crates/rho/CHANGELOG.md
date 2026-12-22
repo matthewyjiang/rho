@@ -1,5 +1,38 @@
 # Changelog
 
+## [3.29.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.28.0...rho-coding-agent-v3.29.0) (2026-12-22)
+
+
+### Features
+
+* **agents:** raise the concurrent agent cap to 512 and let it be turned off ([#2635](https://github.com/matthewyjiang/rho/issues/2635)) ([6df99ab](https://github.com/matthewyjiang/rho/commit/6df99ab59afe6ab3db9f974c181be9528c41b33d))
+* **daemon:** act on a pull request by its id alone, on GitHub Enterprise too ([#2627](https://github.com/matthewyjiang/rho/issues/2627)) ([8d28de6](https://github.com/matthewyjiang/rho/commit/8d28de6ebc46898339a84e149083d0a289cde327))
+* **daemon:** connect any source control forge with a small adapter program ([#2638](https://github.com/matthewyjiang/rho/issues/2638)) ([c85b92b](https://github.com/matthewyjiang/rho/commit/c85b92bc0e95fa8e4d80781e93c54a7bbabfeb8b))
+* **daemon:** read and edit global instructions and prompt templates from a frontend ([#2640](https://github.com/matthewyjiang/rho/issues/2640)) ([8e6e1be](https://github.com/matthewyjiang/rho/commit/8e6e1be0e6c06fd39162e68510f64878b49248d4))
+* **sessions:** give a lead started by another session its own folder ([#2632](https://github.com/matthewyjiang/rho/issues/2632)) ([b3e97c1](https://github.com/matthewyjiang/rho/commit/b3e97c123dc0e426ae7b80d59f88dab42e092d97))
+* **ui:** let external agents read the form notation when they need it ([#2652](https://github.com/matthewyjiang/rho/issues/2652)) ([1b45b2f](https://github.com/matthewyjiang/rho/commit/1b45b2f2ce57f846b7d8111d6e7c7d11c84a2059))
+* wait out provider outages with a configurable retry limit ([#2637](https://github.com/matthewyjiang/rho/issues/2637)) ([992a09f](https://github.com/matthewyjiang/rho/commit/992a09fe21ddf3a2102176a6c28c2557f9715f5e))
+
+
+### Bug Fixes
+
+* **browser:** keep a person's hold on the browser they drive ([#2629](https://github.com/matthewyjiang/rho/issues/2629)) ([c374d82](https://github.com/matthewyjiang/rho/commit/c374d8271717669f9c464c84a746b0f1e800db8d))
+* **daemon:** keep running when out of open files ([#2650](https://github.com/matthewyjiang/rho/issues/2650)) ([7512469](https://github.com/matthewyjiang/rho/commit/75124691b12010d918567720f6747b9572b990c8))
+* **session:** list sessions without the index's write lock ([#2639](https://github.com/matthewyjiang/rho/issues/2639)) ([ce2aef6](https://github.com/matthewyjiang/rho/commit/ce2aef646c0f90466f3bc057d00de9bf8585ce4a))
+
+
+### Performance Improvements
+
+* **worktree:** check worktrees in parallel and skip patches that cannot match ([#2648](https://github.com/matthewyjiang/rho/issues/2648)) ([17bc6dc](https://github.com/matthewyjiang/rho/commit/17bc6dc227065b037b25aa34541696b6a63a89a6))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-providers bumped from 3.17.0 to 3.18.0
+    * rho-browser bumped from 0.2.0 to 0.2.1
+
 ## [3.28.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.27.0...rho-coding-agent-v3.28.0) (2026-12-22)
 
 

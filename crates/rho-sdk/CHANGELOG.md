@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.8.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.7.0...rho-sdk-v6.8.0) (2026-12-22)
+
+
+### Features
+
+* wait out provider outages with a configurable retry limit ([#2637](https://github.com/matthewyjiang/rho/issues/2637)) ([992a09f](https://github.com/matthewyjiang/rho/commit/992a09fe21ddf3a2102176a6c28c2557f9715f5e))
+
 ## [6.7.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.6.0...rho-sdk-v6.7.0) (2026-12-14)
 
 

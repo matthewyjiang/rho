@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.28.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.27.0...rho-agent-tools-v2.28.0) (2026-12-22)
+
+
+### Features
+
+* **daemon:** act on a pull request by its id alone, on GitHub Enterprise too ([#2627](https://github.com/matthewyjiang/rho/issues/2627)) ([8d28de6](https://github.com/matthewyjiang/rho/commit/8d28de6ebc46898339a84e149083d0a289cde327))
+* wait out provider outages with a configurable retry limit ([#2637](https://github.com/matthewyjiang/rho/issues/2637)) ([992a09f](https://github.com/matthewyjiang/rho/commit/992a09fe21ddf3a2102176a6c28c2557f9715f5e))
+
 ## [2.27.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.26.0...rho-agent-tools-v2.27.0) (2026-12-22)
 
 

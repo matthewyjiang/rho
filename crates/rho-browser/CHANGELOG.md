@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.2.0...rho-browser-v0.2.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **browser:** keep a person's hold on the browser they drive ([#2629](https://github.com/matthewyjiang/rho/issues/2629)) ([c374d82](https://github.com/matthewyjiang/rho/commit/c374d8271717669f9c464c84a746b0f1e800db8d))
+
 ## [0.2.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.1.0...rho-browser-v0.2.0) (2026-12-04)
 
 
