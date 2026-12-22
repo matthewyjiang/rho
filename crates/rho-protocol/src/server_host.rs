@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
+    login_relay::LoginStream,
     server_codec::{decode_params, encode_result, unsupported},
     server_control::ControlService,
     server_device::{DeviceCall, DeviceService},
@@ -391,6 +392,31 @@ pub trait HostService: Send + Sync {
         unsupported(RUNTIME_SIGN_IN_STATUS)
     }
 
+    /// Handles `rho/runtime/login`: start the sign-in of the agent of
+    /// `params`' runtime in a task the host owns, which sends its prompts
+    /// and end through the [`crate::LoginRelay`] whose
+    /// [`crate::LoginStream`] this returns, as [`crate::Service::login`]
+    /// does. `rho/auth/login_cancel` stops it.
+    fn login_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginParams,
+    ) -> impl Future<Output = Result<(RuntimeLoginResponse, LoginStream), RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_LOGIN)
+    }
+
+    /// Handles `rho/runtime/login_code`: hand a login the code the person
+    /// pasted, without waiting for how it goes. Never log the code.
+    fn runtime_login_code(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginCodeParams,
+    ) -> impl Future<Output = Result<RuntimeLoginCodeResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(RUNTIME_LOGIN_CODE)
+    }
+
     /// What answers `rho/forge/*`. A host that keeps this answers each with
     /// [`ErrorCode::MethodNotFound`].
     fn forge(&self) -> &impl ForgeService {
@@ -509,6 +535,7 @@ pub(crate) enum HostCall {
     UpdateCheck(DaemonUpdateCheckParams),
     InstallRuntime(RuntimeInstallParams),
     RuntimeSignInStatus(RuntimeSignInStatusParams),
+    RuntimeLoginCode(RuntimeLoginCodeParams),
     Fs(FsCall),
     Git(GitCall),
     Forge(ForgeCall),
@@ -521,12 +548,13 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 5] = [
+    const ELSEWHERE: [&str; 6] = [
         DAEMON_UPDATE,
         DAEMON_UPDATE_RESULT,
         DAEMON_UPDATE_CHECK,
         RUNTIME_INSTALL,
         RUNTIME_SIGN_IN_STATUS,
+        RUNTIME_LOGIN_CODE,
     ];
 
     /// Whether `method` is a host call, of any area, by its prefix, or one
@@ -563,6 +591,7 @@ impl HostCall {
             | Self::UpdateCheck(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeSignInStatus(_)
+            | Self::RuntimeLoginCode(_)
             | Self::Fs(_)
             | Self::Git(_)
             | Self::Forge(_)
@@ -600,6 +629,18 @@ impl HostCall {
             }
             RUNTIME_SIGN_IN_STATUS => {
                 decode_params::<RuntimeSignInStatus>(params).map(Self::RuntimeSignInStatus)
+            }
+            RUNTIME_LOGIN_CODE => {
+                decode_params::<RuntimeLoginCode>(params)
+                    .map(Self::RuntimeLoginCode)
+                    // The decoder's own message quotes a value of the wrong
+                    // type, which may be the code.
+                    .map_err(|_| {
+                        RpcError::new(
+                            ErrorCode::InvalidParams,
+                            "`login` and `code` must be strings",
+                        )
+                    })
             }
             method if method.starts_with(FsCall::PREFIX) => {
                 FsCall::decode(method, params).map(Self::Fs)
@@ -659,6 +700,9 @@ impl HostCall {
             Self::RuntimeSignInStatus(params) => encode_result::<RuntimeSignInStatus>(
                 &host.runtime_sign_in_status(caller, params).await?,
             ),
+            Self::RuntimeLoginCode(params) => {
+                encode_result::<RuntimeLoginCode>(&host.runtime_login_code(caller, params).await?)
+            }
             Self::Fs(call) => call.run(host.fs(), caller).await,
             Self::Git(call) => call.run(host.git(), caller).await,
             Self::Forge(call) => call.run(host.forge(), caller).await,

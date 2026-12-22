@@ -4907,6 +4907,11 @@
           "type": "string"
         },
         {
+          "const": "runtime_sign_in",
+          "description": "It tells whether Claude Code or Antigravity is signed in on its\nmachine and runs their own sign-ins for a client: it serves\n[`super::RUNTIME_SIGN_IN_STATUS`], [`super::RUNTIME_LOGIN`] and\n[`super::RUNTIME_LOGIN_CODE`]. A daemon that does not name it may\nanswer them with [`crate::ErrorCode::MethodNotFound`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeSignIn feature gate; every daemon signs runtimes' agents in.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -11311,7 +11316,7 @@
       "description": "How a login ended. A login that saved a credential applies to every\nsession the daemon runs, as [`crate::methods::AUTH_KEY`] does: running\nsessions use it from their next prompt, and each attached client gets\nthe sessions' new options.\n\nA provider that sends no confirmation (Ollama Cloud's device key)\nsucceeds as soon as the daemon saved the login: its prompt's\n`instruction` already told the user what to approve."
     },
     "LoginPrompt": {
-      "description": "What the user must do to finish a login. The daemon opens no browser:\nthe client opens [`Self::url_with_code`], else [`Self::url`], where it\ncan, and always shows the URL too.\n\n`Debug` hides the device code, which signs in whoever enters it first.",
+      "description": "What the user must do to finish a login. The daemon opens no browser:\nthe client opens [`Self::url_with_code`], else [`Self::url`], where it\ncan, and always shows the URL too.\n\n`Debug` hides the device code, which signs in whoever enters it first,\nand the URL, which may be good for one sign-in and holds its state.",
       "properties": {
         "instruction": {
           "description": "What to do, in words, for a person.",
@@ -18456,6 +18461,57 @@
       },
       "required": [
         "runtimes"
+      ],
+      "type": "object"
+    },
+    "RuntimeLoginCodeParams": {
+      "description": "Params of [`RUNTIME_LOGIN_CODE`].",
+      "properties": {
+        "code": {
+          "description": "What the person pasted, as one line: a blank one, or one with a line\nbreak or another control character, is\n[`crate::ErrorCode::InvalidParams`], and the login keeps waiting.",
+          "type": "string"
+        },
+        "login": {
+          "$ref": "#/$defs/LoginId",
+          "description": "A login whose last [`super::AUTH_LOGIN_PROMPT`] had no code yet."
+        }
+      },
+      "required": [
+        "login",
+        "code"
+      ],
+      "type": "object"
+    },
+    "RuntimeLoginCodeResponse": {
+      "description": "Result of [`RUNTIME_LOGIN_CODE`]: the daemon took the code for the\nagent. How that went follows as another [`super::AUTH_LOGIN_PROMPT`] or\nas [`super::AUTH_LOGIN_FINISHED`]. An id that names no login waiting for\na code, one that already has its code included, is refused with\n[`crate::ErrorCode::LoginNotFound`].",
+      "type": "object"
+    },
+    "RuntimeLoginParams": {
+      "description": "Params of [`RUNTIME_LOGIN`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment. The daemon finds the runtime's\nprogram on its `PATH` and runs the sign-in in it, as a session that\nclient opens runs, so that session finds the sign-in."
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        }
+      },
+      "required": [
+        "runtime",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "RuntimeLoginResponse": {
+      "description": "Result of [`RUNTIME_LOGIN`]: the sign-in started. Its prompts and its\nend follow as notifications on this connection, never before this\nresponse. A second login to a runtime with one under way, from any\nclient, is refused with [`crate::ErrorCode::LoginBusy`].",
+      "properties": {
+        "login": {
+          "$ref": "#/$defs/LoginId"
+        }
+      },
+      "required": [
+        "login"
       ],
       "type": "object"
     },
@@ -29112,6 +29168,22 @@
       },
       "result": {
         "$ref": "#/$defs/RuntimeListResponse"
+      }
+    },
+    "rho/runtime/login": {
+      "params": {
+        "$ref": "#/$defs/RuntimeLoginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeLoginResponse"
+      }
+    },
+    "rho/runtime/login_code": {
+      "params": {
+        "$ref": "#/$defs/RuntimeLoginCodeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeLoginCodeResponse"
       }
     },
     "rho/runtime/sign_in_status": {

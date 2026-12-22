@@ -4,7 +4,7 @@
 //! read the user's files and environment outside any session's approvals.
 //! Updating rho there is `machine_update.rs`'s, and installing a runtime's
 //! program `runtime_installs.rs`'s. Asking whether its agent is signed in
-//! is `runtime_sign_in.rs`'s.
+//! is `runtime_sign_in.rs`'s, and signing it in `runtime_logins.rs`'s.
 
 use std::{
     future::Future,
@@ -14,23 +14,25 @@ use std::{
 use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO, RUNTIME_INSTALL, RUNTIME_SIGN_IN_STATUS,
+        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
-    HostStreamWriter, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
+    HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
+    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
     RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService,
 };
 
 use super::{
     devices::Devices,
+    logins::Logins,
     machine_forge::Web,
     machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
-    runtime_sign_in,
+    runtime_logins, runtime_sign_in,
     sessions::session_environment,
 };
 use crate::{
@@ -59,6 +61,8 @@ pub(super) struct Machine {
     updates: Updates,
     /// Answers `rho/runtime/install`.
     runtime_installs: std::sync::Arc<RuntimeInstalls>,
+    /// Runs `rho/runtime/login`.
+    logins: std::sync::Arc<Logins>,
     /// The shells `rho/host/shell/*` runs, by connection.
     shells: Shells,
     /// Answers `rho/device/*`, knowing the bridge devices connected now.
@@ -85,6 +89,12 @@ impl Machine {
             runtime_installs: installs,
             ..self
         }
+    }
+
+    /// The machine, whose `rho/runtime/login` takes its place among
+    /// `logins`, the daemon's.
+    pub(super) fn with_logins(self, logins: std::sync::Arc<Logins>) -> Self {
+        Self { logins, ..self }
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
@@ -171,6 +181,8 @@ impl Machine {
                 rho_home,
                 daemon.shutdown.clone(),
             )),
+            // Its own too.
+            logins: std::sync::Arc::new(Logins::new(daemon.shutdown.clone())),
             updates: Updates::new(RhoInstall, daemon),
             shells: Shells::default(),
             // Off; the daemon's machine hands over its push.
@@ -385,6 +397,26 @@ impl HostService for Machine {
             })
             .await?;
         Ok(RuntimeInstallResponse::default())
+    }
+
+    /// Runs the agent's own sign-in in the environment `params` carries,
+    /// not the login's, since it is where that client's sessions look.
+    async fn login_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginParams,
+    ) -> Result<(RuntimeLoginResponse, LoginStream), RpcError> {
+        log_runtime_call(&caller, RUNTIME_LOGIN, params.runtime);
+        runtime_logins::start(&self.logins, params).await
+    }
+
+    async fn runtime_login_code(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginCodeParams,
+    ) -> Result<RuntimeLoginCodeResponse, RpcError> {
+        log_call(&caller, RUNTIME_LOGIN_CODE, []);
+        runtime_logins::hand_code(&self.logins, params)
     }
 
     async fn runtime_sign_in_status(

@@ -170,6 +170,9 @@ impl Connection {
                         .map(|params| Route::Stream(StreamRequest::Login(params))),
                     MCP_LOGIN => decode_params::<McpLogin>(params)
                         .map(|params| Route::Stream(StreamRequest::McpLogin(params))),
+                    RUNTIME_LOGIN => decode_params::<RuntimeLogin>(params).map(|params| {
+                        Route::Stream(StreamRequest::RuntimeLogin(params, caller.for_call()))
+                    }),
                     CONFIG_GET => decode_params::<ConfigGet>(params).map(|params| {
                         Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
                     }),
