@@ -94,7 +94,9 @@ fn set_compact_threshold(harness: &mut PtyHarness) -> Result<()> {
 }
 
 fn turn_the_agent_cap_off(harness: &mut PtyHarness) -> Result<()> {
-    open_category(harness, "agent", "Concurrent agents")?;
+    // Every agent page matches "agent"; only this one has Delegation, and only
+    // the open page shows its Subagents section.
+    open_category(harness, "delegation", "Subagents")?;
     harness.type_into_field("concurrent agents")?;
     harness.inject_key(&Key::Enter)?;
     harness.wait_for_text("edit concurrent agents (1–512 or unlimited)", SETTLE)?;
