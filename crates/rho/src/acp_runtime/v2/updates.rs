@@ -14,7 +14,7 @@
 
 use super::{bridge, tool_calls::ToolCalls};
 use crate::acp_runtime::turn::{classify_stop, TurnClassification};
-use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error};
+use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error, ErrorCode};
 
 /// The v1 update rho renders for `update`, given the session's tool calls
 /// so far; `None` for a kind the v2 client does not render.
@@ -78,6 +78,10 @@ impl TurnEnd {
                     .error
                     .as_deref()
                     .map(|failure| failure.message.clone()),
+                wants_sign_in: stopped
+                    .error
+                    .as_deref()
+                    .is_some_and(|failure| ErrorCode::AUTH_REQUIRED == failure.code),
             },
             (None, _) => TurnClassification::Invalid,
         };

@@ -46,7 +46,7 @@ async fn new_agent_session(
 
 /// `rho/session/new` of a session on Antigravity in `sandbox`'s workspace,
 /// from `environment`, started by `parent`.
-fn on_antigravity(
+pub(super) fn on_antigravity(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,

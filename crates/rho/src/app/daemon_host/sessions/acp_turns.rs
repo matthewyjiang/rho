@@ -59,7 +59,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::{
         agent_binding::{CliRunInputs, ExternalAgent},
-        daemon_host::{jobs::JobRecord, wire::state_event},
+        daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
         session_events::{runtime_model, ExternalEvents},
         session_runtime::{
@@ -76,7 +76,7 @@ use crate::{
         Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
     session_environment::Ambient,
-    subagent::{self, RunFailure, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
+    subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
 mod attendance;
@@ -542,12 +542,7 @@ impl AcpTurns {
                 stop: wire::AnswerStop::EndTurn,
             })),
             RunState::Error => Err(wire::TurnError {
-                kind: match status.failure {
-                    Some(RunFailure::ConversationNotRestored) => {
-                        wire::TurnErrorKind::ConversationNotRestored
-                    }
-                    Some(RunFailure::Other) | None => wire::TurnErrorKind::Other,
-                },
+                kind: failure_kind(status.failure),
                 message: status
                     .error
                     .unwrap_or_else(|| "the agent's run failed".to_owned()),

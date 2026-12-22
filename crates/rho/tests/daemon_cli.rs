@@ -65,6 +65,12 @@ mod acp_sessions;
 #[path = "support/daemon_acp_steer.rs"]
 mod acp_steer;
 
+// Unix: its agents are shell shims, one of which execs the scripted ACP
+// agent.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_sign_in.rs"]
+mod runtime_sign_in;
+
 // Unix: its `devin` is a shell shim that execs the scripted ACP agent.
 #[cfg(unix)]
 #[path = "support/daemon_devin_sessions.rs"]

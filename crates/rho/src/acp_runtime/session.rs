@@ -4,6 +4,7 @@ use super::{
     adapters::{Adapter, ADAPTERS},
     driver::{self, DriverOutcome},
     policy::{AcpAgentPolicy, AcpProtocol},
+    sign_in::say_signed_out,
     transport::child_transport,
     turn::TurnClassification,
     v2::{self, Driven},
@@ -140,6 +141,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     };
     let log_path = policy.log_path(&request.output_file);
     let asked = policy.protocol();
+    let sign_in = policy.sign_in();
     // Shared with the connection after setup; callers keep no mutable
     // policy while the agent is running.
     let policy = Arc::new(Mutex::new(policy));
@@ -154,12 +156,30 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         }),
     };
     let mut protocol = start_on(asked, &mut run);
-    loop {
-        let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await?;
-        match after_process(protocol, driven, &mut run) {
-            ControlFlow::Break(outcome) => return outcome,
-            ControlFlow::Continue(next) => protocol = next,
+    let outcome = loop {
+        let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await;
+        match driven.map(|driven| after_process(protocol, driven, &mut run)) {
+            Ok(ControlFlow::Break(outcome)) => break outcome,
+            Ok(ControlFlow::Continue(next)) => protocol = next,
+            Err(error) => break Err(error),
         }
+    };
+    match sign_in {
+        Some(sign_in) => {
+            // A frozen executable runs only as its launch checked it.
+            let checkable = cached.then_some(&executable);
+            say_signed_out(
+                outcome,
+                sign_in,
+                checkable,
+                &request.cwd,
+                &request.environment,
+                &request.cancellation,
+                sink,
+            )
+            .await
+        }
+        None => outcome,
     }
 }
 
@@ -413,6 +433,7 @@ pub(super) async fn settle(mut sink: StatusSink, outcome: Result<DriverOutcome, 
         (
             TurnClassification::Failure { .. }
             | TurnClassification::AgentFailed { .. }
+            | TurnClassification::SignedOut { .. }
             | TurnClassification::Invalid,
             detail,
         ) => {
@@ -438,6 +459,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
         Ok(()) => {
             let mut prompt = sent_prompt(&mut request);
             let asked = policy.protocol();
+            let sign_in = policy.sign_in();
             let policy = Arc::new(Mutex::new(policy));
             let mut run = Run {
                 request: &mut request,
@@ -447,7 +469,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                 adapter,
             };
             let mut protocol = start_on(asked, &mut run);
-            loop {
+            let outcome = loop {
                 let driven = match drive(protocol, connect(), &policy, &mut run).await {
                     Ok(driven) => driven,
                     Err(error) => break Err(error),
@@ -456,6 +478,21 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                     ControlFlow::Break(outcome) => break outcome,
                     ControlFlow::Continue(next) => protocol = next,
                 }
+            };
+            match sign_in {
+                Some(sign_in) => {
+                    say_signed_out(
+                        outcome,
+                        sign_in,
+                        /*executable*/ None,
+                        &request.cwd,
+                        &request.environment,
+                        &request.cancellation,
+                        &mut sink,
+                    )
+                    .await
+                }
+                None => outcome,
             }
         }
         Err(error) => Err(error),

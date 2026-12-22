@@ -29,6 +29,7 @@ use crate::{
     agent::{AntigravityTool, PromptPolicy},
     cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
     permission::PermissionMode,
+    runtime_sign_in::SignIn,
 };
 
 use super::{
@@ -191,6 +192,10 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             return None;
         }
         Some(Map::from_iter([("antigravity".into(), antigravity.into())]))
+    }
+
+    fn sign_in(&self) -> Option<SignIn> {
+        Some(SignIn::Antigravity)
     }
 
     fn session_mode(&self) -> Option<SessionModeId> {

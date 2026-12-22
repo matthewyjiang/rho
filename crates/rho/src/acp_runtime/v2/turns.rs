@@ -52,7 +52,7 @@ use crate::acp_runtime::{
     connection,
     deciders::Deciders,
     driver::{render, DriverOutcome, CANCEL_DRAIN_BUDGET},
-    handshake::error,
+    handshake::{error, refused},
     person::Person,
     policy::AcpAgentPolicy,
     turn::TurnClassification,
@@ -310,7 +310,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                                 steer.drop_undelivered(renderer, sink);
                                 return Ok(DriverOutcome::stopped(renderer, Some(session_id)));
                             }
-                            Err(refused) => return Err(error(format!("acp: session/prompt: {refused}"))),
+                            Err(source) => return Err(refused("session/prompt", &source)),
                         }
                         continue;
                     }

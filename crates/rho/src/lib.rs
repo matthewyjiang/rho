@@ -62,6 +62,7 @@ pub mod pty;
 mod questionnaire;
 mod run_artifacts;
 mod runtime_options;
+mod runtime_sign_in;
 mod secrets;
 mod session;
 mod session_environment;

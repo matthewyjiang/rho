@@ -21,6 +21,7 @@ pub(crate) mod runtime_children;
 pub(crate) mod seen_models;
 pub(crate) mod seen_options;
 mod session;
+mod sign_in;
 mod steering;
 mod transport;
 mod turn;

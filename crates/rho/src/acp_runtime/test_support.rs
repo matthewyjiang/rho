@@ -12,6 +12,7 @@ use crate::{
         CliSessionOverrides,
     },
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    runtime_sign_in::SignIn,
     subagent::{self, RunStatus},
 };
 use agent_client_protocol::v1::schema::{
@@ -47,6 +48,8 @@ pub(super) struct TestPolicy {
     /// The `_meta` key whose `true` marks a message as a question asked
     /// after the turn ([`AcpAgentPolicy::asks_after_turn`]).
     pub(super) question_meta: Option<&'static str>,
+    /// [`AcpAgentPolicy::sign_in`].
+    pub(super) sign_in: Option<SignIn>,
 }
 
 impl TestPolicy {
@@ -64,11 +67,15 @@ impl TestPolicy {
             protocol: AcpProtocol::V1,
             after_cancel: None,
             question_meta: None,
+            sign_in: None,
         }
     }
 }
 
 impl AcpAgentPolicy for TestPolicy {
+    fn sign_in(&self) -> Option<SignIn> {
+        self.sign_in
+    }
     fn label(&self) -> RuntimeLabel {
         RuntimeLabel {
             starting_activity: "starting fake",

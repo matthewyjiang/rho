@@ -66,7 +66,15 @@ pub(super) async fn bounded<T>(
     tokio::time::timeout(HANDSHAKE_STEP_BUDGET, future)
         .await
         .map_err(|_| error(format!("acp: {step} exceeded handshake step budget 10 s")))?
-        .map_err(|source| error(format!("acp: {step}: {source}")))
+        .map_err(|source| refused(step, &source))
+}
+
+/// The run's error for `step`, which the agent refused with `source`. It
+/// keeps the agent's code, which says when the agent wants a sign-in.
+pub(super) fn refused(step: &str, source: &Error) -> Error {
+    let mut refused = error(format!("acp: {step}: {source}"));
+    refused.code = source.code;
+    refused
 }
 
 /// The `initialize` Rho sends as a client: it names Rho, with the version

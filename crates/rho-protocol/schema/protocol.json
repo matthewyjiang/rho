@@ -18620,6 +18620,67 @@
       ],
       "type": "object"
     },
+    "RuntimeSignInState": {
+      "anyOf": [
+        {
+          "const": "signed_in",
+          "description": "A sign-in is there. Its service may still refuse it, which only a\nturn shows.",
+          "type": "string"
+        },
+        {
+          "const": "expired",
+          "description": "A sign-in is stored, but past the date it was said to last: it may\nhave ended.",
+          "type": "string"
+        },
+        {
+          "const": "signed_out",
+          "description": "The agent said nobody is signed in. Antigravity also says so when it\ncannot reach its service to renew a sign-in.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a runtime's agent is signed in ([`RUNTIME_SIGN_IN_STATUS`]), as\nfar as the agent says without a turn. An API key counts as signed in\nwhere the agent takes one, whether or not its service accepts it.\nProtocol minors may add values."
+    },
+    "RuntimeSignInStatusParams": {
+      "description": "Params of [`RUNTIME_SIGN_IN_STATUS`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment. The daemon finds the runtime's\nprogram on its `PATH` and runs the check in it, as a session that\nclient opens runs, so the answer is about the sign-in that session\nwould use."
+        },
+        "runtime": {
+          "$ref": "#/$defs/AgentRuntime"
+        }
+      },
+      "required": [
+        "runtime",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "RuntimeSignInStatusResponse": {
+      "description": "Result of [`RUNTIME_SIGN_IN_STATUS`].",
+      "properties": {
+        "command": {
+          "description": "What a person runs in a terminal on that machine to sign in by hand,\nquoted for its shell. Present whenever the runtime's program is\nthere, whatever the state.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/RuntimeSignInState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
     "SealRecipient": {
       "description": "A one-time public key that secrets can be sealed to.",
       "properties": {
@@ -29051,6 +29112,14 @@
       },
       "result": {
         "$ref": "#/$defs/RuntimeListResponse"
+      }
+    },
+    "rho/runtime/sign_in_status": {
+      "params": {
+        "$ref": "#/$defs/RuntimeSignInStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeSignInStatusResponse"
       }
     },
     "rho/session/answer": {

@@ -4,15 +4,21 @@
 //! `claude-agent-acp` (run with `--cli`). Rho never stores these credentials;
 //! it only reports what that CLI reports.
 //!
+//! Every status probe runs with the CLI's network blocked ([`STATUS_ARGS`]):
+//! left open, the CLI may renew an expired sign-in or, refused, empty it.
+//!
 //! All probes are bounded: short timeout, capped stdout/stderr, and the child
 //! is killed and awaited on timeout when the host allows it.
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::cli_runtime::{run_bounded_probe, BoundedOutput, CliExecutable, ProbeError};
+use crate::cli_runtime::{
+    run_bounded_probe, run_bounded_probe_in, BoundedOutput, CliExecutable, ProbeError,
+};
+use crate::runtime_sign_in::SignInState;
 use crate::session_environment::{Ambient, PathOwner};
 
 #[cfg(all(test, unix))]
@@ -27,6 +33,30 @@ use super::executable::{self, CLI};
 /// Tests inject a shorter timeout via
 /// [`crate::cli_runtime::run_bounded_command_with_timeout`].
 pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `auth status` that leaves the stored sign-in as it is.
+///
+/// With an expired access token, a plain `auth status` in a new home, or the
+/// first after an update, sends the refresh token and rewrites
+/// `.credentials.json`; refused, it empties it. The status needs no network,
+/// so these settings point the CLI at a closed port. `--settings` wins over
+/// the environment and the user's settings, whose own proxy variables would
+/// undo this otherwise: the CLI reads both spellings, so all four are needed.
+/// Measured with Claude Code 2.1.355 on Linux (0 of 40 runs refreshed;
+/// without them every run in a new home did). Only settings an administrator
+/// manages win over it ([`settings_are_managed`]).
+pub(super) const STATUS_ARGS: &[&str] = &[
+    CLI,
+    "--settings",
+    r#"{"env":{"HTTPS_PROXY":"http://127.0.0.1:9","https_proxy":"http://127.0.0.1:9","NO_PROXY":"","no_proxy":""}}"#,
+    "auth",
+    "status",
+];
+
+/// Where an administrator manages Claude Code's settings on Linux: its own
+/// folder, and inside WSL the folder of Windows, whose policy may apply there
+/// too (from Claude Code's documentation).
+const MANAGED_SETTINGS_DIRS: [&str; 2] = ["/etc/claude-code", "/mnt/c/Program Files/ClaudeCode"];
 
 /// Parsed `claude auth status` payload.
 ///
@@ -48,6 +78,10 @@ pub(crate) struct ClaudeAuthStatus {
     pub(crate) org_name: Option<String>,
     #[serde(default)]
     pub(crate) subscription_type: Option<String>,
+    /// When the stored sign-in was said to end, in RFC 3339, for one that
+    /// says; the CLI goes on reporting it signed in after that.
+    #[serde(default)]
+    pub(crate) login_expires_at: Option<serde_json::Value>,
 }
 
 /// Failures when probing the Claude Code binary or its auth state.
@@ -86,8 +120,8 @@ pub(crate) enum ClaudeAuthError {
 impl From<ProbeError> for ClaudeAuthError {
     fn from(error: ProbeError) -> Self {
         match error {
-            // Probes run only adapters resolved on this process's `PATH`;
-            // one resolved on a client's would need its owner here.
+            // Of a probe in this process's environment; `query_in` names a
+            // client's `PATH` itself.
             ProbeError::BinaryMissing => Self::BinaryMissing {
                 searched: PathOwner::ThisProcess,
             },
@@ -127,6 +161,22 @@ impl ClaudeAuthError {
 }
 
 impl ClaudeAuthStatus {
+    /// What it says at `now`.
+    fn state(&self, now: chrono::DateTime<chrono::Utc>) -> SignInState {
+        if !self.logged_in {
+            return SignInState::SignedOut;
+        }
+        let expires_at = self
+            .login_expires_at
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+        match expires_at {
+            Some(at) if at < now => SignInState::Expired,
+            _ => SignInState::SignedIn,
+        }
+    }
+
     /// `claude code: signed in[ as EMAIL][ (PLAN)]`, the shared prefix of every
     /// signed-in summary.
     fn signed_in_summary(&self) -> String {
@@ -199,17 +249,111 @@ impl ClaudeProbeSnapshot {
     }
 }
 
-/// Run `claude auth status` (bundled CLI) and parse its JSON.
+/// Run `claude auth status` (bundled CLI) and parse its JSON, for a person
+/// who asked: unlike [`sign_in_state`], it runs whatever an administrator
+/// set and on every system.
 pub(crate) async fn query() -> Result<ClaudeAuthStatus, ClaudeAuthError> {
     let executable = executable::resolve(&Ambient::ThisProcess)?;
-    query_executable(&executable).await
+    query_in(&executable, &Ambient::ThisProcess).await
 }
 
-pub(crate) async fn query_executable(
+async fn query_in(
     executable: &CliExecutable,
+    environment: &Ambient,
 ) -> Result<ClaudeAuthStatus, ClaudeAuthError> {
-    let output = run_bounded_probe(executable, &[CLI, "auth", "status"], PROBE_TIMEOUT).await?;
+    let output = run_bounded_probe_in(executable, STATUS_ARGS, PROBE_TIMEOUT, environment)
+        .await
+        .map_err(|error| match error {
+            ProbeError::BinaryMissing => ClaudeAuthError::BinaryMissing {
+                searched: environment.path_owner(),
+            },
+            other => other.into(),
+        })?;
     parse_auth_status_output(&executable.display(), &output)
+}
+
+/// The sign-in a session of `executable` in `environment` uses, for a check
+/// nobody typed: it runs nothing where the stored sign-in might not stay as
+/// it is.
+pub(crate) async fn sign_in_state(
+    executable: &CliExecutable,
+    environment: &Ambient,
+) -> SignInState {
+    sign_in_state_managed_in(
+        &MANAGED_SETTINGS_DIRS.map(Path::new),
+        executable,
+        environment,
+    )
+    .await
+}
+
+/// [`sign_in_state`], with an administrator's settings in the folders `managed`.
+async fn sign_in_state_managed_in(
+    managed: &[&Path],
+    executable: &CliExecutable,
+    environment: &Ambient,
+) -> SignInState {
+    // The blocked network was measured on Linux alone.
+    if !cfg!(target_os = "linux") || settings_are_managed(managed, environment) {
+        return SignInState::Unknown;
+    }
+    match query_in(executable, environment).await {
+        Ok(status) => status.state(chrono::Utc::now()),
+        Err(error) => {
+            // The error may quote the program.
+            tracing::debug!(
+                timed_out = matches!(error, ClaudeAuthError::Probe(ProbeError::Timeout { .. })),
+                "could not read Claude Code's sign-in"
+            );
+            SignInState::Unknown
+        }
+    }
+}
+
+/// Whether a session in `workspace` may sign in with what its project's
+/// settings give it, which `auth status` does not tell of: with an API key in
+/// a project's `env`, a turn worked and the status said signed out (measured
+/// with Claude Code 2.1.355). The user's own settings, in `HOME`, it reads.
+pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bool {
+    let home = environment.read_os("HOME").map(std::path::PathBuf::from);
+    workspace
+        .ancestors()
+        .take_while(|folder| Some(*folder) != home.as_deref())
+        .flat_map(|folder| {
+            ["settings.json", "settings.local.json"].map(|name| folder.join(".claude").join(name))
+        })
+        .any(|file| match std::fs::read(file) {
+            Ok(settings) => serde_json::from_slice::<serde_json::Value>(&settings)
+                .map_or(true, |settings| {
+                    settings.get("env").is_some() || settings.get("apiKeyHelper").is_some()
+                }),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        })
+}
+
+/// Whether settings that may win over [`STATUS_ARGS`] apply: an
+/// administrator's in the folders `managed`, or at the path a variable names
+/// instead, or an organization's, which Claude Code keeps in its own folder.
+/// Only those in Linux's own folder were seen to win. The others are Claude
+/// Code's names for more of the same kind, so they count until they are known
+/// not to.
+fn settings_are_managed(managed: &[&Path], environment: &Ambient) -> bool {
+    // One that cannot be looked at may be there.
+    let exists = |path: &Path| {
+        !std::fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    let set = |name| environment.read_os(name).filter(|value| !value.is_empty());
+    let own_folder = set("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| set("HOME").map(|home| Path::new(&home).join(".claude")));
+    set("CLAUDE_CODE_MANAGED_SETTINGS_PATH").is_some()
+        || set("CLAUDE_CODE_REMOTE_SETTINGS_PATH").is_some()
+        || managed.iter().any(|folder| {
+            exists(&folder.join("managed-settings.json"))
+                || exists(&folder.join("managed-settings.d"))
+        })
+        || own_folder.is_some_and(|folder| exists(&folder.join("remote-settings.json")))
 }
 
 /// Run `claude auth logout`. Signs the user out of Claude Code globally.
