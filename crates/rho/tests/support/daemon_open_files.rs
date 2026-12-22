@@ -10,7 +10,7 @@ use super::sessions::Sandbox;
 
 /// Sets the soft limit on open files of process `pid` to `soft`; the one it
 /// had.
-fn set_open_file_limit(pid: u32, soft: libc::rlim_t) -> libc::rlim_t {
+pub(super) fn set_open_file_limit(pid: u32, soft: libc::rlim_t) -> libc::rlim_t {
     let pid = libc::pid_t::try_from(pid).unwrap();
     let mut limit = libc::rlimit {
         rlim_cur: 0,

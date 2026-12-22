@@ -53,7 +53,10 @@ use super::{
     parked::{Parked, ANSWER_BY},
     ToolCalls, SERVER_NAME,
 };
-use crate::daemon::{LocalConnected, LocalListener};
+use crate::{
+    accept::{Accepting, Listen},
+    daemon::{LocalConnected, LocalListener},
+};
 
 /// The hidden subcommand that relays the agent's stdio to the run.
 pub(crate) const RELAY_COMMAND: &str = "__session-tools";
@@ -217,12 +220,16 @@ impl Drop for AbortOnDrop {
 /// Accepts connections on `listener` until the run's calls are over,
 /// serving each that presents `token` the run's `calls`. The endpoint goes
 /// with the listener, as this returns or is aborted.
-async fn listen(mut listener: LocalListener, token: Arc<str>, calls: Arc<BridgeCalls>) {
+async fn listen<L>(mut listener: L, token: Arc<str>, calls: Arc<BridgeCalls>)
+where
+    L: Listen<Connection: AsyncRead + AsyncWrite + Send + 'static>,
+{
+    let mut accepting = Accepting::new(|notice| tracing::warn!("rho's tools: {notice}"));
     let over = calls.calls.over.clone();
     loop {
         let stream = tokio::select! {
             () = over.cancelled() => return,
-            accepted = listener.accept() => match accepted {
+            accepted = accepting.next(&mut listener) => match accepted {
                 Ok(stream) => stream,
                 Err(error) => {
                     tracing::warn!(%error, "rho's tools stopped taking the agent's connections");

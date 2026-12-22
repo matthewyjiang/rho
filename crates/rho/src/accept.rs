@@ -1,7 +1,8 @@
 //! The rule every accept loop that serves people follows when an accept
 //! fails: whether that was one connection's doing, a shortage the server
 //! waits out, or a broken listener, which ends the server. The daemon's
-//! endpoint, `rho daemon serve --http` and `rho mcp serve --http` share it.
+//! endpoint, the HTTP servers, guest links and the agents' tools bridge share
+//! it.
 
 use std::{fmt, future::Future, io, net::SocketAddr, time::Duration};
 
@@ -207,4 +208,4 @@ impl<N: FnMut(Notice)> Accepting<N> {
 
 #[cfg(test)]
 #[path = "accept_tests.rs"]
-mod tests;
+pub(crate) mod tests;
