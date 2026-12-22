@@ -31,6 +31,8 @@ pub struct SessionSteerParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct SessionSteerQuery {
+    #[serde(skip)]
+    pub(crate) role: Option<crate::methods::ClientRole>,
     #[serde(flatten)]
     pub params: SessionSteerParams,
     /// Blocks the steer's user message carries after `params.text`, as a
@@ -82,7 +84,16 @@ pub struct SessionSteerQuery {
 }
 
 impl SessionSteerQuery {
-    /// `params`, its message followed by `attachments`, from the person.
+    /// Whether a person's client sent the steer, as
+    /// [`crate::methods::SessionPromptQuery::from_person`] says of a prompt.
+    pub fn from_person(&self) -> bool {
+        self.role == Some(crate::methods::ClientRole::Frontend)
+            && self.from.is_none()
+            && self.from_address.is_none()
+    }
+
+    /// `params`, its message followed by `attachments`, naming no session
+    /// as their sender.
     pub fn new(params: SessionSteerParams, attachments: Vec<ContentBlock>) -> Self {
         Self {
             params,
@@ -91,6 +102,7 @@ impl SessionSteerQuery {
             from_address: None,
             idempotency_key: None,
             expected_turn: None,
+            role: None,
         }
     }
 

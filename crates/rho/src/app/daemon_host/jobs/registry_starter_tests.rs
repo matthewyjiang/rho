@@ -6,7 +6,9 @@ use tempfile::TempDir;
 use super::{Delivered, OwedWord, StarterNotice, Word, WordChange};
 use crate::{
     app::{
-        daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord},
+        daemon_host::jobs::{
+            JobId, JobRecord, JobRegistry, JobStore, TurnEnd, TurnRecord, WorkLeft,
+        },
         mesh::addressed::Addressed,
     },
     caller_context::CallerContext,
@@ -195,7 +197,9 @@ fn a_reporting_sessions_word_is_kept_until_its_notice_is_delivered() {
                 }
                 Step::End(end, word) => {
                     let notice = StarterNotice::Owed { report: None };
-                    registry.end_turn(&id, end, None, notice, word).unwrap();
+                    registry
+                        .end_turn(&id, end, None, notice, word, WorkLeft::Nothing)
+                        .unwrap();
                 }
                 Settle => stops.push(
                     registry
@@ -319,7 +323,14 @@ fn a_prompters_notice_is_kept_beside_the_starters_until_each_is_delivered() {
         registry.owe_starter(&id, &turn, &starter);
         registry.owe_prompter(&id, &turn, &prompter);
         registry
-            .end_turn(&id, TurnEnd::Completed, None, notice, WordChange::Keep)
+            .end_turn(
+                &id,
+                TurnEnd::Completed,
+                None,
+                notice,
+                WordChange::Keep,
+                WorkLeft::Nothing,
+            )
             .unwrap();
         for to in delivered {
             let starter = match to {

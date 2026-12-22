@@ -517,6 +517,7 @@ pub use crate::methods::ProcessStream;
 pub use crate::methods::ProjectTrustMismatch;
 pub use crate::methods::PromptAuthor;
 pub use crate::methods::PromptSourceKind;
+pub use crate::methods::PromptedBy;
 pub use crate::methods::ProviderContextBlockId;
 pub use crate::methods::ProviderEntry;
 pub use crate::methods::ProviderListParams;

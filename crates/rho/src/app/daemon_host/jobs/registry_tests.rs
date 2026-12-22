@@ -5,6 +5,7 @@ use tempfile::TempDir;
 
 use super::{
     JobRegistry, RegisterError, RunsUnder, SessionJob, StartTurnError, StarterNotice, WordChange,
+    WorkLeft,
 };
 use crate::app::daemon_host::jobs::{
     Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
@@ -312,6 +313,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
                         None,
                         StarterNotice::Owed { report: None },
                         WordChange::Keep,
+                        WorkLeft::Nothing,
                     )
                     .unwrap();
             }

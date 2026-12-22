@@ -51,7 +51,7 @@ use crate::{
 };
 
 use super::{
-    super::jobs::{HeldBy, JobEvent},
+    super::jobs::{HeldBy, JobEvent, PersonWaits},
     LoadedSession,
 };
 
@@ -122,6 +122,17 @@ pub(super) enum Asker {
     /// `self_questions`): only an answer ends the request, and no turn
     /// waits on it.
     Session(QuestionId),
+}
+
+impl Asker {
+    /// What a person who answered the request with no turn under way waits
+    /// for: a subagent takes its answer itself, and any other the next turn.
+    pub(super) fn answer_waits_for(&self) -> PersonWaits {
+        match self {
+            Self::Subagent(_) => PersonWaits::Result,
+            Self::Turn | Self::Session(_) => PersonWaits::NextTurn,
+        }
+    }
 }
 
 /// A request as the runtime knows it, with what checking an answer needs.
@@ -529,13 +540,14 @@ impl Inputs {
     /// Takes request `id` out with `answer`, for [`Self::send_answers`]
     /// to hand to the turn that waits for it. An answer the request does
     /// not take, or one echoing a `fingerprint` the request does not ask
-    /// ([`Self::check_fingerprint`]), leaves it open.
+    /// ([`Self::check_fingerprint`]), leaves it open. Returns whose request
+    /// it was.
     pub(super) fn answer(
         &mut self,
         id: InputRequestId,
         answer: InputAnswer,
         fingerprint: Option<&wire::AskFingerprint>,
-    ) -> Result<(), RpcError> {
+    ) -> Result<Asker, RpcError> {
         self.check_fingerprint(id, fingerprint)?;
         let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
         if matches!(&open.waiting, Waiting::Secret(asked) if asked.storing) {
@@ -573,7 +585,7 @@ impl Inputs {
                 )))
             }
         };
-        self.hand_over(id, answer, by.resolution())
+        self.hand_over(id, answer, by.resolution()).map(drop)
     }
 
     /// Marks secret ask `id` as storing the value a person gave, which the
@@ -604,36 +616,38 @@ impl Inputs {
     /// Ends storing a value for secret ask `id`. A stored value answers it,
     /// and the turn learns only that it was stored; one the store refused
     /// leaves it open for another value or a decline. An ask the turn
-    /// withdrew meanwhile is gone, and nothing happens.
-    pub(super) fn end_secret(&mut self, id: InputRequestId, stored: bool) {
+    /// withdrew meanwhile is gone, and nothing happens. Returns whose ask it
+    /// answered, if it did.
+    pub(super) fn end_secret(&mut self, id: InputRequestId, stored: bool) -> Option<Asker> {
         let Some(Open {
             waiting: Waiting::Secret(asked),
             ..
         }) = self.open.get_mut(&id)
         else {
-            return;
+            return None;
         };
         if !stored {
             asked.storing = false;
-            return;
+            return None;
         }
         let answer = TurnControl::AnswerSecret {
             id: asked.id,
             outcome: SecretOutcome::Given,
         };
         // A turn that ended meanwhile finds it withdrawn instead.
-        let _ = self.hand_over(id, answer, Resolution::Answered);
+        self.hand_over(id, answer, Resolution::Answered).ok()
     }
 
     /// Takes open request `id` out, resolved as `resolution`, for
-    /// [`Self::send_answers`] to hand `answer` to whoever waits for it.
+    /// [`Self::send_answers`] to hand `answer` to whoever waits for it, and
+    /// returns whose it was.
     fn hand_over(
         &mut self,
         id: InputRequestId,
         answer: TurnControl,
         resolution: Resolution,
-    ) -> Result<(), RpcError> {
-        let Open { control, .. } = self.open.remove(&id).ok_or_else(|| not_open(id))?;
+    ) -> Result<Asker, RpcError> {
+        let Open { asker, control, .. } = self.open.remove(&id).ok_or_else(|| not_open(id))?;
         // The model turn that asked ended, so nobody waits for the request;
         // its withdrawal may still be on the way, and will find it gone.
         if control.is_closed() {
@@ -642,7 +656,7 @@ impl Inputs {
         }
         self.events.push(resolved(id, resolution));
         self.answers.push((control, answer));
-        Ok(())
+        Ok(asker)
     }
 }
 

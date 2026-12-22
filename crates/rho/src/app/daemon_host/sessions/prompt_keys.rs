@@ -197,6 +197,7 @@ impl PromptKeys {
             report: _,
             prompter: _,
             steer_keys: _,
+            prompted_by: _,
         }) = job.turn.clone()
         {
             // A saved row names the turn's message as well as the record.

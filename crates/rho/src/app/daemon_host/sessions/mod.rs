@@ -651,6 +651,7 @@ impl LoadedSession {
             _ => None,
         };
         let word = self.jobs.word_of(&self.job);
+        let left = self.background.left();
         // A daemon that stops ends every turn so: the holder did not leave
         // its questions, and their saved holders must outlive the stop.
         let passes_on = !matches!(end, TurnEnd::Interrupted);
@@ -678,7 +679,7 @@ impl LoadedSession {
         self.feed.publish_change(|| {
             let moved = self
                 .jobs
-                .end_turn(&self.job, end, outcome, starter, word)
+                .end_turn(&self.job, end, outcome, starter, word, left)
                 .inspect_err(|error| {
                     tracing::warn!(job = %self.job, %error, "could not record a turn's end");
                 })

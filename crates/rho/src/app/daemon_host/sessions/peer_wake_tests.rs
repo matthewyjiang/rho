@@ -26,7 +26,7 @@ use crate::{
         daemon_host::{
             jobs::{
                 JobId, JobRecord, JobRegistry, JobStore, OwedWord, StarterNotice, TurnEnd,
-                TurnRecord, Word, WordChange,
+                TurnRecord, Word, WordChange, WorkLeft,
             },
             wire::session_to_wire,
         },
@@ -894,7 +894,14 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         let notice = StarterNotice::Nothing;
         sessions
             .jobs
-            .end_turn(&id, TurnEnd::Completed, None, notice, answer)
+            .end_turn(
+                &id,
+                TurnEnd::Completed,
+                None,
+                notice,
+                answer,
+                WorkLeft::Nothing,
+            )
             .unwrap();
         match child {
             Child::Unloaded => {}
@@ -1002,6 +1009,7 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
                 None,
                 notice,
                 WordChange::Keep,
+                WorkLeft::Nothing,
             )
             .unwrap();
 

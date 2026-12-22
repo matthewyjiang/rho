@@ -43,6 +43,9 @@ pub struct Caller {
     bridged: Option<Bridged>,
     pub(crate) bridge_generation: Option<String>,
     pub(crate) frontend: bool,
+    /// The role its hello declared; `None` for a caller a service's own
+    /// tests made.
+    pub(crate) role: Option<ClientRole>,
 }
 
 /// Whose bridge token opened a [`Caller`]'s connection: one or the other,
@@ -75,6 +78,7 @@ impl Caller {
             opened: Arc::default(),
             bridged: None,
             frontend: false,
+            role: None,
             bridge_generation: None,
         }
     }
@@ -164,6 +168,7 @@ impl Caller {
         Self {
             bridged: self.bridged.clone(),
             frontend: self.frontend,
+            role: self.role,
             bridge_generation: self.bridge_generation.clone(),
             ..Self::with_streams(self.connection, self.client.clone(), self.streams.clone())
         }

@@ -369,6 +369,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "PromptSourceKind",
             reads_as(unseen(), PromptSourceKind::Unknown),
         ),
+        ("PromptedBy", reads_as(unseen(), PromptedBy::Unknown)),
         (
             "PullRequestCheckStatus",
             reads_as(unseen(), PullRequestCheckStatus::Unknown),

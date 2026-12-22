@@ -33,6 +33,7 @@ fn drive(id: &str, run: RunId, created_at: u64, state: JobState) -> JobSummary {
         worktree_stale: false,
         child: None,
         seen: Default::default(),
+        prompted_by: None,
     }
 }
 

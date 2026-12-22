@@ -32,6 +32,14 @@ pub(super) fn answer(
         .environment
         .give_secret(name, Zeroizing::new(value.expose().to_owned()), turn)
         .map_err(|refused| RpcError::new(ErrorCode::InvalidParams, refused.to_string()));
-    session.change_inputs(|inputs| inputs.end_secret(request, given.is_ok()));
+    session.change_inputs(|inputs| {
+        // The turn is the person's before it has their answer. One that
+        // withdrew the ask meanwhile takes none.
+        if let Some(asker) = inputs.end_secret(request, given.is_ok()) {
+            session
+                .jobs
+                .person_joined(&session.job, asker.answer_waits_for());
+        }
+    });
     given
 }

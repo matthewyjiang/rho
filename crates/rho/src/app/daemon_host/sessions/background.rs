@@ -21,6 +21,7 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
+    super::jobs::WorkLeft,
     awaited::{self, AwaitedWork},
     background_history::{LoadHistory, Sighting},
     LoadedSession, Sessions,
@@ -184,6 +185,12 @@ impl SessionBackground {
             self.workflows.clone(),
             self.sources(),
         )
+    }
+
+    /// What is left of the session's own work, of what it waits on.
+    pub(super) fn left(&self) -> WorkLeft {
+        self.awaited()
+            .map_or(WorkLeft::Nothing, |awaited| awaited.left())
     }
 
     fn sources(&self) -> Sources {

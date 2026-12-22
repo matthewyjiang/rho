@@ -29,6 +29,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>, session: Option<&str>) -> 
         worktree_stale: false,
         child: None,
         seen: Default::default(),
+        prompted_by: None,
     }
 }
 

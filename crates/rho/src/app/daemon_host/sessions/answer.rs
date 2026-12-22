@@ -38,7 +38,16 @@ impl Sessions {
                 secret_answer::answer(&session, request, fingerprint, value)?;
             }
             answer => {
-                session.change_inputs(|inputs| inputs.answer(request, answer, fingerprint))?;
+                session.change_inputs(|inputs| {
+                    let asker = inputs.answer(request, answer, fingerprint)?;
+                    // A person's: no agent's connection may call this. The
+                    // answer is sent as this change ends, so the turn is
+                    // theirs before it has it.
+                    session
+                        .jobs
+                        .person_joined(&session.job, asker.answer_waits_for());
+                    Ok::<_, RpcError>(())
+                })?;
             }
         }
         Ok(SessionAnswerResponse {})

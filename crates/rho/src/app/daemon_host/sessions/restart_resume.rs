@@ -143,6 +143,7 @@ impl Sessions {
         };
         // The interrupted turn's, read before the continuing turn replaces it.
         let starter = self.jobs.starter_of(&session.job);
+        let prompted_by = self.jobs.prompted_by(&session.job);
         let with = OpenWith {
             environment: session.environment.current(),
             // Unread: `start_turn` takes the environment and grant alone,
@@ -150,7 +151,14 @@ impl Sessions {
             setup: SessionSetup::default(),
             grant,
         };
-        match self.start_turn(session, turn, &with, /*key*/ None, /*limit*/ None) {
+        match self.start_turn(
+            session,
+            turn,
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            prompted_by,
+        ) {
             Ok(Entered::Started(started)) => {
                 if let Some(starter) = starter {
                     self.carry_starter(session, &started.id, starter);

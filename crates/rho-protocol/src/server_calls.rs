@@ -596,6 +596,7 @@ impl ServiceCall {
             }
             Self::PromptSession(mut query) => {
                 query.frontend = caller.frontend;
+                query.role = caller.role;
                 encode_result::<SessionPromptAnswered>(&service.answer_prompt_query(query).await?)
             }
             Self::PromptSent(params) => {
@@ -604,7 +605,8 @@ impl ServiceCall {
             Self::CancelSession(params) => {
                 encode_result::<SessionCancel>(&service.cancel_session(params).await?)
             }
-            Self::SteerSession(query) => {
+            Self::SteerSession(mut query) => {
+                query.role = caller.role;
                 encode_result::<SessionSteer>(&service.steer_session_query(query).await?)
             }
             Self::UnsteerSession(params) => {
