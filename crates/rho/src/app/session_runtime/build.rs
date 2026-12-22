@@ -515,7 +515,7 @@ pub(super) fn with_plan_exit(
 /// How a session built from `build` in `workspace`, with `host_mcp` from
 /// its host, finds its MCP servers when they reload: as opening it did, the
 /// host's on top of config's, and the plugins its project trust loads.
-pub(super) fn mcp_discovery(
+fn mcp_discovery(
     build: &SessionBuild,
     host_mcp: &McpConfig,
     workspace: &Path,
@@ -531,6 +531,24 @@ pub(super) fn mcp_discovery(
         )
         .merged()
     })
+}
+
+/// Tells the tools of `built`, built from `build` in `workspace`, where the
+/// session's MCP servers come from: a reload finds them as opening did, and
+/// the subagents it starts get `host_mcp`, its host's, as it does.
+pub(super) fn bind_mcp_sources(
+    built: &BuiltSession,
+    build: &SessionBuild,
+    host_mcp: &McpConfig,
+    workspace: &Path,
+) {
+    built
+        .tools
+        .mcp_host()
+        .set_discovery(mcp_discovery(build, host_mcp, workspace));
+    if let Some(subagents) = built.tools.subagents() {
+        subagents.update_host_mcp(host_mcp.clone());
+    }
 }
 
 /// The process config with the host's MCP servers merged in.

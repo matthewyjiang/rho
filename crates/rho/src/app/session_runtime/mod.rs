@@ -54,6 +54,7 @@ mod codemode;
 mod compact;
 mod context;
 mod credentials;
+mod current_mcp;
 mod delegation;
 mod events;
 mod handle;
@@ -100,6 +101,7 @@ pub(crate) use build::{
 };
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;
+pub(crate) use current_mcp::CurrentMcp;
 pub(crate) use delegation::BackgroundWait;
 pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
@@ -232,9 +234,10 @@ pub(crate) struct SessionRuntime {
     /// Later prompts are refused so the session never diverges further
     /// from its file; a reload starts a fresh runtime from storage.
     unsaved_compaction: bool,
-    /// A notice found while reopening, reported with the first turn, because
-    /// hosts such as T3 Code discard live updates while a load is in flight.
-    reopen_notice: Option<String>,
+    /// Notices found while opening or rebinding, reported with the next turn,
+    /// because hosts such as T3 Code discard live updates while a load is in
+    /// flight.
+    opening_notices: Vec<String>,
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
     /// Where the questions of the session's subagents go when the host
@@ -254,6 +257,11 @@ pub(crate) struct SessionRuntime {
 }
 
 impl SessionRuntime {
+    /// Reports `notice`, if any, with the next turn.
+    pub(crate) fn notice_with_next_turn(&mut self, notice: Option<String>) {
+        self.opening_notices.extend(notice);
+    }
+
     /// A runtime for `opened`.
     fn new(opened: OpenedSession) -> Self {
         let OpenedSession {
@@ -292,7 +300,7 @@ impl SessionRuntime {
             completed_runs: 0,
             title: TitleState::Unasked,
             unsaved_compaction: false,
-            reopen_notice,
+            opening_notices: Vec::from_iter(reopen_notice),
             held_notices: None,
             child_questions: None,
             settings,

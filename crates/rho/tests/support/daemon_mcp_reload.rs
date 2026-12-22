@@ -1,6 +1,7 @@
-//! Reloading a daemon session's MCP servers in place, through the real
-//! binary: from a client (`rho/session/mcp/reload`) and from the agent's
-//! `mcp_reload` tool.
+//! A daemon session's MCP servers after `config.toml` changed, through the
+//! real binary: reloaded in place, from a client
+//! (`rho/session/mcp/reload`) and from the agent's `mcp_reload` tool, and
+//! those of the agents the session starts.
 
 use std::path::{Path, PathBuf};
 
@@ -8,16 +9,23 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, McpSecretSet, SessionAnswer, SessionMcp, SessionMcpReload,
-        SessionMcpReloadAnswered,
+        SessionMcpReloadAnswered, SessionObserve,
     },
-    Ask, Client, InputAnswer, JobListParams, JobState, McpSecretKind, McpSecretSetParams,
-    McpSecretSlot, SecretAsks, SecretValue, SessionAnswerParams, SessionId, SessionMcpParams,
-    SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpStatus, SessionSecretAsk,
-    SessionSetup,
+    Ask, Client, DaemonNotification, InputAnswer, JobKind, JobListParams, JobState, McpSecretKind,
+    McpSecretSetParams, McpSecretSlot, McpServer, SecretAsks, SecretValue, SessionAnswerParams,
+    SessionEvent, SessionEventParams, SessionId, SessionMcpParams, SessionMcpReloadOutcome,
+    SessionMcpReloadParams, SessionMcpStatus, SessionObserveParams, SessionSecretAsk, SessionSetup,
+    TurnOutcome,
 };
 use serde_json::json;
 
-use super::sessions::{files_holding, settled_job, through_codemode, Sandbox};
+use super::{
+    sessions::{
+        delegate_and_deliver, files_holding, follow_up, settled, settled_job, through_codemode,
+        Sandbox, DEADLINE, WORKFLOW_AGENT,
+    },
+    setup::turn,
+};
 
 /// A stdio MCP server serving one tool, `search`, that appends the `TOKEN`
 /// it started with to the log beside it.
@@ -56,6 +64,14 @@ for line in sys.stdin:
         )
         .unwrap();
         probe
+    }
+
+    /// The same server at another place: it logs to `log`, beside this one's.
+    fn moved(&self, log: &str) -> Self {
+        Self {
+            server: self.server.clone(),
+            log: self.log.with_file_name(log),
+        }
     }
 
     /// Its `[mcp.servers.probe]` table, with `extra` lines.
@@ -285,6 +301,348 @@ if stored["is_error"]:
                 "home/.rho/credentials/secrets.json".to_owned(),
                 "mcp.txt".to_owned(),
             ],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Holds a turn's shell command until the test opens it.
+struct Gate {
+    /// Made by the command as it reaches the gate.
+    reached: PathBuf,
+    /// The named pipe the command reads a line from.
+    pipe: PathBuf,
+    /// Its other end, open for both so that opening it never blocks.
+    opener: std::fs::File,
+}
+
+impl Gate {
+    fn new(sandbox: &Sandbox) -> Self {
+        let root = sandbox.workspace.parent().unwrap();
+        let pipe = root.join("gate");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success(), "mkfifo makes the gate");
+        Self {
+            reached: root.join("reached"),
+            opener: std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&pipe)
+                .unwrap(),
+            pipe,
+        }
+    }
+
+    /// The call that waits at the gate.
+    fn call(&self) -> serde_json::Value {
+        let command = format!(
+            "touch {:?} && read -r _ < {:?}",
+            path(&self.reached),
+            path(&self.pipe)
+        );
+        json!({"id": "gate", "name": "bash", "arguments": {"command": command}})
+    }
+
+    /// Returns once the call waits at the gate.
+    async fn reached(&self, sandbox: &Sandbox) {
+        sandbox
+            .poll_until("a call to reach the gate", async || {
+                self.reached.exists().then_some(())
+            })
+            .await;
+    }
+
+    fn open(&self) {
+        use std::io::Write;
+
+        (&self.opener).write_all(b"\n").unwrap();
+    }
+}
+
+/// Points the config's server `probe` at `to` and stores `token` for it, as
+/// a person moving the server does.
+async fn move_probe(sandbox: &Sandbox, client: &Client, to: &Probe, token: &str) {
+    sandbox.set_config("bypass", &to.table("env_from_secret = [\"TOKEN\"]"));
+    client
+        .request::<McpSecretSet>(&McpSecretSetParams::new("probe", "TOKEN", token))
+        .await
+        .unwrap();
+}
+
+/// A new session that started the config's server at `probe`, with `setup`.
+async fn session_running(
+    sandbox: &Sandbox,
+    client: &Client,
+    probe: &Probe,
+    setup: SessionSetup,
+) -> SessionId {
+    let session = sandbox.new_session_with_setup(client, setup).await;
+    // Opening does not wait for the server.
+    sandbox
+        .poll_until("the session's server to start", async || {
+            (!probe.starts().is_empty()).then_some(())
+        })
+        .await;
+    session
+}
+
+// Covers: a subagent, and a follow-up of it, start the MCP servers config
+// names when each starts, not those it named when their parent opened, so a
+// secret stored for a server that moved never reaches the place it left.
+// Owner: subagent launch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_and_its_follow_up_start_the_servers_config_names_then() {
+    let sandbox = Sandbox::new();
+    let first = Probe::new(&sandbox);
+    let (second, third) = (first.moved("second.txt"), first.moved("third.txt"));
+    let client = sandbox.start_daemon("tool-call").await;
+    move_probe(&sandbox, &client, &first, "token-1").await;
+    let session = session_running(&sandbox, &client, &first, SessionSetup::default()).await;
+
+    move_probe(&sandbox, &client, &second, "token-2").await;
+    let (_, run) = delegate_and_deliver(&sandbox, &client, &session, "worker").await;
+    move_probe(&sandbox, &client, &third, "token-3").await;
+    let followed = follow_up(&sandbox, &client, &session, &run, &bash_true()).await;
+
+    assert_eq!(
+        (
+            (run.state, followed.state),
+            [first.starts(), second.starts(), third.starts()],
+        ),
+        (
+            (JobState::Completed, JobState::Completed),
+            ["token-1\n", "token-2\n", "token-3\n"].map(str::to_owned),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `/agent:<name>` starts the MCP servers config names when the
+// command runs, not those it named when the session opened. Starting them
+// within the turn once overflowed the daemon's worker stack, which stopped
+// the daemon.
+// Owner: daemon session commands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_command_starts_the_servers_config_names_then() {
+    let sandbox = Sandbox::new();
+    let first = Probe::new(&sandbox);
+    let second = first.moved("second.txt");
+    let client = sandbox.start_daemon("tool-call").await;
+    move_probe(&sandbox, &client, &first, "token-1").await;
+    let session = session_running(&sandbox, &client, &first, SessionSetup::default()).await;
+
+    move_probe(&sandbox, &client, &second, "token-2").await;
+    let command = format!("/agent:worker {}", bash_true());
+    let (outcome, _) = turn(&sandbox, &client, &session, &command).await;
+
+    assert!(
+        matches!(outcome, TurnOutcome::Answered { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        [first.starts(), second.starts()],
+        ["token-1\n", "token-2\n"].map(str::to_owned),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a workflow run's agent node starts the MCP servers config names
+// when the node starts, not those it named when the run did.
+// Owner: workflow agent node launch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workflow_node_starts_the_servers_config_names_then() {
+    let sandbox = Sandbox::new();
+    let first = Probe::new(&sandbox);
+    let second = first.moved("second.txt");
+    let gate = Gate::new(&sandbox);
+    let workflows = sandbox.workspace.join("wf");
+    std::fs::create_dir_all(workflows.join("agents")).unwrap();
+    std::fs::write(workflows.join("agents/fixture.md"), WORKFLOW_AGENT).unwrap();
+    let node = |name: &str, after: &str, call: serde_json::Value| {
+        format!(
+            "agent(name = {name:?}, agent = \"fixture\", prompt = {:?}, needs = [{after}], \
+             access = \"mutating\", timeout_seconds = 600, max_output_bytes = 100000),",
+            call.to_string()
+        )
+    };
+    std::fs::write(
+        workflows.join("main.star"),
+        format!(
+            "def build(inputs):\n    return workflow(name = \"moved\", nodes = [{} {}])\n\n\
+             WORKFLOW = define(inputs = {{}}, build = build)\n",
+            node("waits", "", gate.call()),
+            node("after", "\"waits\"", bash_true()),
+        ),
+    )
+    .unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    move_probe(&sandbox, &client, &first, "token-1").await;
+    let session = session_running(&sandbox, &client, &first, SessionSetup::default()).await;
+    let start = through_codemode(
+        "start",
+        "workflow",
+        json!({"action": "start", "file": "wf/main.star"}),
+    );
+    // The turn that started the run may wait for its result.
+    sandbox.prompt_tool_call(&client, &session, &start).await;
+
+    // The first node, which started the server where it was, holds the run
+    // until the server moved.
+    gate.reached(&sandbox).await;
+    move_probe(&sandbox, &client, &second, "token-2").await;
+    gate.open();
+    let workflow = settled(&sandbox, &client, |job| job.kind == JobKind::Workflow).await;
+
+    assert_eq!(
+        (workflow.state, [first.starts(), second.starts()]),
+        (
+            JobState::Completed,
+            // The session's start, then the first node's.
+            ["token-1\ntoken-1\n", "token-2\n"].map(str::to_owned),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// A session whose `config.toml` stopped loading since it opened.
+struct BrokenConfig {
+    session: SessionId,
+    /// The server its client passed in, which logged `token-host` once.
+    hosted: Probe,
+    /// The server config named, which logged `token-1` once.
+    configured: Probe,
+}
+
+impl BrokenConfig {
+    async fn open(sandbox: &Sandbox, client: &Client) -> Self {
+        let configured = Probe::new(sandbox);
+        let hosted = configured.moved("hosted.txt");
+        move_probe(sandbox, client, &configured, "token-1").await;
+        let setup = SessionSetup {
+            mcp_servers: vec![McpServer::Stdio {
+                name: "hosted".into(),
+                command: "python3".into(),
+                args: vec![path(&hosted.server), path(&hosted.log)],
+                env: [("TOKEN".to_owned(), "token-host".to_owned())]
+                    .into_iter()
+                    .collect(),
+            }],
+            ..SessionSetup::default()
+        };
+        let session = session_running(sandbox, client, &configured, setup).await;
+        sandbox
+            .poll_until("the client's server to start", async || {
+                (!hosted.starts().is_empty()).then_some(())
+            })
+            .await;
+        sandbox.set_config("bypass", "[mcp");
+        Self {
+            session,
+            hosted,
+            configured,
+        }
+    }
+
+    /// What the client's server and config's logged.
+    fn starts(&self) -> [String; 2] {
+        [self.hosted.starts(), self.configured.starts()]
+    }
+}
+
+/// Whether `event` is a notice that names the config file.
+fn names_the_config(sandbox: &Sandbox, event: &SessionEvent) -> bool {
+    let config = path(&sandbox.shown_config_path());
+    matches!(event, SessionEvent::Notice { text } if text.contains(&config))
+}
+
+// Covers: a subagent started while config does not load starts none of its
+// servers, rather than the ones it named earlier, and its transcript says
+// so; it still gets the server its parent's client passed in.
+// Owner: subagent launch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subagent_starts_no_configured_server_while_config_does_not_load() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let broken = BrokenConfig::open(&sandbox, &client).await;
+    let gate = Gate::new(&sandbox);
+    let delegate = json!({"id": "delegate", "name": "agent",
+        "arguments": {"agent_id": "worker", "prompt": gate.call().to_string()}});
+    sandbox
+        .prompt_tool_call(&client, &broken.session, &delegate)
+        .await;
+
+    // Held in its turn, so its transcript is still the live one.
+    gate.reached(&sandbox).await;
+    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let child = jobs
+        .jobs
+        .into_iter()
+        .find(|job| job.kind == JobKind::Subagent)
+        .and_then(|job| job.session)
+        .expect("the subagent runs in a session");
+    let (observer, mut notifications) = sandbox.connect_following().await;
+    observer
+        .request::<SessionObserve>(&SessionObserveParams {
+            session: child.clone(),
+            after: None,
+        })
+        .await
+        .unwrap();
+    let told = async {
+        while let Some(notification) = notifications.recv().await {
+            if let DaemonNotification::SessionEvent(SessionEventParams { event, .. }) = notification
+            {
+                if names_the_config(&sandbox, &event) {
+                    return;
+                }
+            }
+        }
+        panic!("the connection stays open");
+    };
+    tokio::time::timeout(DEADLINE, told)
+        .await
+        .expect("the subagent's transcript says config does not load");
+    gate.open();
+    settled_job(&sandbox, &client, &child).await;
+
+    assert_eq!(
+        broken.starts(),
+        ["token-host\ntoken-host\n", "token-1\n"].map(str::to_owned),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `/agent:<name>` while config does not load starts none of its
+// servers, says so in the turn, and still starts the server the session's
+// client passed in.
+// Owner: daemon session commands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_command_starts_no_configured_server_while_config_does_not_load() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let broken = BrokenConfig::open(&sandbox, &client).await;
+
+    let command = format!("/agent:worker {}", bash_true());
+    let (outcome, events) = turn(&sandbox, &client, &broken.session, &command).await;
+
+    let notices = events
+        .iter()
+        .filter(|event| names_the_config(&sandbox, event))
+        .count();
+    assert!(
+        matches!(outcome, TurnOutcome::Answered { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        (notices, broken.starts()),
+        (
+            1,
+            ["token-host\ntoken-host\n", "token-1\n"].map(str::to_owned),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

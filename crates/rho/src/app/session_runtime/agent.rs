@@ -8,7 +8,8 @@ use rho_sdk::{SessionOptions, UserInput};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    build::{build_session, mcp_discovery, session_config},
+    build::{bind_mcp_sources, build_session, session_config},
+    current_mcp::CurrentMcp,
     model_scoped_config,
     open::session_options_for_id,
     CommandRejected, PromptScope, SessionPermission, SessionRuntime, SessionUse,
@@ -133,10 +134,11 @@ impl SessionRuntime {
     }
 
     /// Rebuilds a fresh child for `task` within `prompt`, with its selected
-    /// model and definition's prompt and tools. The host then submits only
-    /// the task to the model as the prompt's turn; the original command
-    /// remains in display history so the host can show how the child was
-    /// launched.
+    /// model and definition's prompt and tools, and the MCP servers the
+    /// config file names now rather than `process_config`'s. The host then
+    /// submits only the task to the model as the prompt's turn; the original
+    /// command remains in display history so the host can show how the child
+    /// was launched.
     pub(crate) async fn rebind_agent(
         &mut self,
         prompt: &PromptScope,
@@ -154,10 +156,15 @@ impl SessionRuntime {
         let added_dirs = self.added_dirs.clone();
         let build = self.build.clone();
         let host_mcp = self.host_mcp.clone();
+        let CurrentMcp { servers, notice } = CurrentMcp::read(&build.launch.config_path);
+        let process_config = Config {
+            mcp: servers,
+            ..process_config.clone()
+        };
         self.rebind_agent_with(
             prompt,
             task,
-            process_config,
+            &process_config,
             |base| {
                 let mut bound = bind_delegated_agent(
                     definition,
@@ -183,14 +190,13 @@ impl SessionRuntime {
                 ))
                 .await
                 .inspect(|(built, _)| {
-                    built
-                        .tools
-                        .mcp_host()
-                        .set_discovery(mcp_discovery(&build, &host_mcp, &cwd));
+                    bind_mcp_sources(built, &build, &host_mcp, &cwd);
                 })
             },
         )
-        .await
+        .await?;
+        self.notice_with_next_turn(notice);
+        Ok(())
     }
 
     /// Keep the rebind transaction independent of credential/provider discovery

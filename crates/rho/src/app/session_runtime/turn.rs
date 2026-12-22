@@ -242,7 +242,7 @@ impl SessionRuntime {
             {
                 io.emit(SessionEvent::TitleRequested(Box::new(job)));
             }
-            for text in self.reopen_notice.take().into_iter().chain(paused) {
+            for text in self.opening_notices.drain(..).chain(paused) {
                 io.emit(SessionEvent::Notice { text });
             }
             self.drive_run(prompt, &checkpoint, input, displays, io)

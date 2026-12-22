@@ -235,6 +235,11 @@ impl<'a> HeadlessView<'a> {
                     token.cancel();
                 }
             }
+            SessionEvent::Notice { text } => {
+                if let Some(reporter) = self.reporter.as_deref_mut() {
+                    reporter.notice(text);
+                }
+            }
             // A headless run is not named: the job is dropped unrun.
             SessionEvent::TitleRequested(_)
             | SessionEvent::MessageInserted(_)
@@ -243,7 +248,6 @@ impl<'a> HeadlessView<'a> {
             | SessionEvent::ApprovalWithdrawn { .. }
             | SessionEvent::PlanApprovalWithdrawn { .. }
             | SessionEvent::SecretWithdrawn { .. }
-            | SessionEvent::Notice { .. }
             | SessionEvent::RunClosed
             | SessionEvent::RunFinished { .. } => {}
         }

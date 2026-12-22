@@ -8,6 +8,7 @@ use {
     crate::config::Config,
     crate::session::SessionPersistence,
     crate::subagent::{self, RunState, RunStatus},
+    crate::tools::mcp::config::McpConfig,
     rho_tools::cancellation::RunCancellation,
 };
 
@@ -44,6 +45,9 @@ pub(crate) struct AgentExecutor {
     /// The parent session's added workspace directories, inherited by future
     /// Rho runtime launches.
     added_dirs: Arc<std::sync::RwLock<crate::added_dirs::AddedDirs>>,
+    /// The MCP servers of the parent session's host, which a Rho child
+    /// connects on top of those config names when it starts.
+    host_mcp: Arc<std::sync::RwLock<McpConfig>>,
     /// The parent's environment, shared by Rho runtime launches. CLI runtime
     /// launches take it as it is when they start (#1659); a workflow run's
     /// handle is its own and never changes.
@@ -326,6 +330,7 @@ impl AgentExecutor {
             notices,
             approvals: UnattendedApprovals::Alone,
             added_dirs: Arc::default(),
+            host_mcp: Arc::default(),
             environment: Default::default(),
         }
     }
@@ -378,6 +383,11 @@ impl AgentExecutor {
     /// agents keep the scope they started with.
     pub(crate) fn update_added_dirs(&self, added_dirs: crate::added_dirs::AddedDirs) {
         *self.added_dirs.write().expect("delegated added dirs lock") = added_dirs;
+    }
+
+    /// Updates the host's MCP servers future launches connect.
+    pub(crate) fn update_host_mcp(&self, host_mcp: McpConfig) {
+        *self.host_mcp.write().expect("delegated host MCP lock") = host_mcp;
     }
 
     pub(crate) fn update_permission_mode(&self, mode: crate::permission::PermissionMode) {
@@ -622,6 +632,11 @@ impl AgentExecutor {
             .read()
             .expect("delegated added dirs lock")
             .clone();
+        let host_mcp = self
+            .host_mcp
+            .read()
+            .expect("delegated host MCP lock")
+            .clone();
         let config_path = self.config_path.clone();
         let environment = self.environment.clone();
         let host_input = self.host_input.clone();
@@ -754,6 +769,7 @@ impl AgentExecutor {
                         approvals,
                         session,
                         added_dirs,
+                        host_mcp,
                         environment,
                         events,
                     })

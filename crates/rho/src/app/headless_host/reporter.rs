@@ -86,6 +86,12 @@ impl RunReporter {
         self.adapter.set_mcp_tools(mcp_tools);
     }
 
+    /// Keeps `text`, a notice of the session's, for whoever attaches.
+    pub(super) fn notice(&mut self, text: String) {
+        self.sink
+            .record_attachment(crate::run_artifacts::AttachmentEvent::Notice(text));
+    }
+
     pub(super) fn on_event(&mut self, event: &rho_sdk::RunEvent) {
         use rho_sdk::RunEvent;
 

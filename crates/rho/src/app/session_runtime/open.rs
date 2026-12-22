@@ -19,7 +19,7 @@ use rho_sdk::{
 
 use super::{
     agent::loaded_agent,
-    build::{build_session, mcp_discovery, session_config},
+    build::{bind_mcp_sources, build_session, session_config},
     credentials::SessionCredentials,
     OpenedSession, SessionBuild, SessionRuntime, SessionStorage, SessionTools,
 };
@@ -266,10 +266,7 @@ impl SessionRuntime {
             session_options,
         )
         .await?;
-        built
-            .tools
-            .mcp_host()
-            .set_discovery(mcp_discovery(&build, &host_mcp, cwd));
+        bind_mcp_sources(&built, &build, &host_mcp, cwd);
         let credentials = SessionCredentials::opened(read, built.provider_credentials);
         let storage = match persistence {
             SessionPersistence::Saved => SessionStorage::deferred(
@@ -341,10 +338,7 @@ impl SessionRuntime {
             },
         )
         .await?;
-        built
-            .tools
-            .mcp_host()
-            .set_discovery(mcp_discovery(&build, &host_mcp, cwd));
+        bind_mcp_sources(&built, &build, &host_mcp, cwd);
         let credentials = SessionCredentials::opened(read, built.provider_credentials);
         // Reported with the first turn, because hosts such as T3 Code
         // discard live updates while a load is in flight.

@@ -398,7 +398,11 @@ impl TurnTask {
                                 }
                             }
                         };
-                        slot.run_budgeted(&session, Lending::WhileWaiting, turn)
+                        // Boxed: each layer around it holds copies of it on
+                        // the stack, and unboxed, `/agent:` starting MCP
+                        // servers within them overflowed the daemon's worker
+                        // stack in a debug build, which aborts the daemon.
+                        slot.run_budgeted(&session, Lending::WhileWaiting, Box::pin(turn))
                             .await
                     };
                     let guarded = within_reasoning_deadline(&session, deadline.as_ref(), turn);
