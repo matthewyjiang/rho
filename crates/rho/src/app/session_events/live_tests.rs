@@ -870,9 +870,10 @@ fn a_discarded_response_drops_what_it_proposed() {
 
 // Covers: each time the run asks the provider again, clients hear why and
 // how long the provider said to wait, and a wait long enough to look like a
-// hang says which retry it is for and how long it lasts. A stream reset discards the response
-// first only when its attempt streamed some: an attempt that failed before
-// streaming, as one that could not connect, restarted nothing.
+// hang says which retry it is for and how long it lasts. A stream reset
+// discards the response first only when its attempt streamed some: an attempt
+// that failed before streaming, as one that could not connect, restarted
+// nothing.
 // Owner: session event live mapping
 #[test]
 fn a_retry_says_why() {

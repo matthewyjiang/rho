@@ -93,8 +93,8 @@ fn failed(message: String) -> Option<TurnOutcome> {
 
 // Covers: a provider whose connection is refused, or whose host does not
 // resolve, ends the turn with one provider error naming the provider, its
-// base URL, and the OS cause, after the one retry the config allows, with no "restarted its
-// response" notice for attempts that streamed nothing.
+// base URL, and the OS cause, after the one retry the config allows, with no
+// "restarted its response" notice for attempts that streamed nothing.
 // Owner: daemon session turn failure, over the real socket and HTTP.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreachable_provider_ends_the_turn_with_one_error() {

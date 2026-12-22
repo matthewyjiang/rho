@@ -98,25 +98,6 @@ fn step_started_clears_stream_state_without_clearing_model_performance() {
     assert_eq!(app.turn.session_ui(), SessionUiPhase::ProviderTurn);
 }
 
-// Covers: a provider-reported retry-after delay must reach the retry status.
-// Owner: tui activity status
-#[test]
-fn provider_retry_status_includes_retry_after_delay() {
-    let delay = Duration::from_secs(12);
-    let label = ProviderRetryHint {
-        reason: ProviderStreamResetReason::RetryableFailure {
-            kind: rho_sdk::ProviderErrorKind::RateLimit,
-            retry_after: Some(delay),
-        },
-    }
-    .status_label();
-
-    assert!(
-        label.contains(&rho_sdk::format_retry_after(delay)),
-        "{label}"
-    );
-}
-
 fn complete_model_call(app: &mut App) {
     app.record_agent_event(ViewModelEvent::ModelCallCompleted {
         profile: app.info.runtime.model_call_profile(),

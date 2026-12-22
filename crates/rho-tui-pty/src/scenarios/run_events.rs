@@ -6,6 +6,7 @@ use anyhow::Result;
 
 use crate::{
     harness::PtyHarness,
+    keys::Key,
     scenario::{Scenario, Step},
 };
 
@@ -22,6 +23,17 @@ pub(super) const PROVIDER_RETRY_SCENARIO: Scenario = Scenario::new(
     "Show a rate-limited provider retry, then its reply",
     DEFAULT_SIZE,
     PROVIDER_RETRY_STEPS,
+    /*smoke*/ false,
+);
+
+// Covers: when the provider breaks off mid-reply, the TUI says at once which
+// retry it waits for and how long, not after the wait, and Esc ends the wait.
+// Owner: interactive TUI
+pub(super) const PROVIDER_OUTAGE_SCENARIO: Scenario = Scenario::new(
+    "provider_outage",
+    "Show a long wait to retry the provider, then cancel it",
+    DEFAULT_SIZE,
+    PROVIDER_OUTAGE_STEPS,
     /*smoke*/ false,
 );
 
@@ -67,6 +79,27 @@ const PROVIDER_RETRY_STEPS: &[Step] = &[
         text: "reply after provider retry",
         timeout: STREAM,
     },
+    Step::WaitText {
+        text: IDLE_COMPOSER,
+        timeout: SETTLE,
+    },
+    Step::ExitCommand,
+];
+
+const PROVIDER_OUTAGE_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("wait"),
+    Step::SubmitText("fixture provider outage"),
+    Step::WaitText {
+        text: "retry 1 of 9 in 5m",
+        timeout: STREAM,
+    },
+    Step::Phase("cancel"),
+    Step::Key(Key::Esc),
     Step::WaitText {
         text: IDLE_COMPOSER,
         timeout: SETTLE,

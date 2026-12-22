@@ -229,29 +229,18 @@ pub(super) struct ProviderRetryHint {
 }
 
 impl ProviderRetryHint {
+    /// Leaves out the provider's `retry_after`: the run may wait far longer
+    /// than it, or less, and a notice says how long a long wait is.
     pub(super) fn status_label(self) -> String {
-        let (kind, retry_after) = match self.reason {
-            ProviderStreamResetReason::RetryableFailure { kind, retry_after } => {
-                (Some(kind), retry_after.filter(|delay| !delay.is_zero()))
-            }
-            ProviderStreamResetReason::InvalidResponse => (None, None),
-            // Compaction events follow at once and own the status line.
-            ProviderStreamResetReason::ContextOverflow => (None, None),
-            // Required while the SDK enum stays `#[non_exhaustive]`.
-            _ => (None, None),
-        };
-        let rate_limited = kind == Some(ProviderErrorKind::RateLimit);
-        match (rate_limited, retry_after) {
-            (true, Some(delay)) => format!(
-                "rate limited · retry in {}",
-                rho_sdk::format_retry_after(delay)
-            ),
-            (true, None) => "rate limited · retrying".into(),
-            (false, Some(delay)) => format!(
-                "retrying provider · in {}",
-                rho_sdk::format_retry_after(delay)
-            ),
-            (false, None) => "retrying provider response".into(),
+        match self.reason {
+            ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::RateLimit,
+                ..
+            } => "rate limited · retrying".into(),
+            // Compaction events follow a context overflow at once and own
+            // the status line. The wildcard is required while the SDK enum
+            // stays `#[non_exhaustive]`.
+            _ => "retrying provider response".into(),
         }
     }
 }

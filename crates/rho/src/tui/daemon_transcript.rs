@@ -306,6 +306,9 @@ impl App {
                     self.turn
                         .set_activity_phase(ActivityPhase::RetryingProvider);
                     if let Some(hint) = hint {
+                        // The attempt's reply is over, so a notice of the
+                        // wait shows now rather than after it.
+                        self.finish_streams();
                         self.set_status(hint.status_label());
                         self.turn.set_provider_retry(hint);
                     }

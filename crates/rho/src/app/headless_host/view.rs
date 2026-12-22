@@ -14,7 +14,7 @@ use futures_util::{stream::FuturesUnordered, StreamExt};
 use rho_protocol::{SessionEvent as WireEvent, TurnOutcome};
 use rho_sdk::{
     CancellationToken, HostInputId, HostInputRefusal, HostInputRequest, HostInputResponse,
-    RunEvent, UserInput,
+    UserInput,
 };
 use tokio::sync::{
     mpsc::{self, UnboundedReceiver, UnboundedSender},
@@ -208,14 +208,8 @@ impl<'a> HeadlessView<'a> {
         }
         match event {
             SessionEvent::Run(event) => {
-                if let RunEvent::ProviderRetryScheduled {
-                    retry,
-                    max_retries,
-                    wait,
-                } = &event
-                {
-                    let notice = retry_wait::long_wait_notice(*retry, *max_retries, *wait);
-                    if let Some(text) = notice.filter(|_| self.waits_on_stderr) {
+                if self.waits_on_stderr {
+                    if let Some(text) = retry_wait::long_wait_notice(&event) {
                         eprintln!("rho: {text}");
                     }
                 }

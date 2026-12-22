@@ -227,6 +227,7 @@ pub(super) async fn intercept(
         )
         .with_diagnostic("fixture diagnostic detail"))),
         "fixture provider retry" => Some(provider_retry(request, events).await),
+        "fixture provider outage" => Some(provider_outage(events).await),
         "fixture bulk one" | "fixture bulk two" => Some(stream_bulk(prompt, events).await),
         _ => None,
     }
@@ -705,6 +706,20 @@ async fn provider_retry(
     let reply = "reply after provider retry";
     events.send(ModelEvent::OutputDelta(reply.into())).await?;
     completed(reply)
+}
+
+/// Breaks off mid-reply and asks for the longest wait before a retry, which
+/// the scenario cancels.
+async fn provider_outage(events: &ProviderEventSender) -> Result<ModelResponse, ProviderError> {
+    events
+        .send(ModelEvent::OutputDelta("reply cut off".into()))
+        .await?;
+    Err(ProviderError::new(
+        ProviderErrorKind::Unavailable,
+        "deterministic outage",
+        Retryability::Retryable,
+    )
+    .with_retry_after(std::time::Duration::from_secs(300)))
 }
 
 async fn stream_bulk(

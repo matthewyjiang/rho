@@ -1651,6 +1651,14 @@ fn provider_retry_shows_its_status_then_the_reply() {
     assert_pass("provider_retry");
 }
 
+// Covers: a long wait to retry a provider that broke off mid-reply shows
+// at once, and Esc ends it.
+// Owner: interactive TUI
+#[test]
+fn provider_outage_shows_the_wait_and_cancels() {
+    assert_pass("provider_outage");
+}
+
 // Covers: the provider's own web search shows as a finished card with its
 // query.
 // Owner: interactive TUI

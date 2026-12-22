@@ -153,7 +153,7 @@ impl RunReporter {
                 max_retries,
                 wait,
             } => {
-                if let Some(text) = retry_wait::long_wait_notice(*retry, *max_retries, *wait) {
+                if let Some(text) = retry_wait::long_wait_notice(event) {
                     self.notice(text);
                 }
                 self.sink.status.last_activity =
