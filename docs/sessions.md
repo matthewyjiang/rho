@@ -353,7 +353,7 @@ Limits apply:
   started never count. See
   [peer conversations](/daemon#sessions-other-sessions-start).
 - A session can have at most 512 sessions it started or prompted running or
-  queued at once.
+  queued at once, or any number while `agent_concurrency` is `"unlimited"`.
 - The tool needs a daemon that is already running. It never starts one.
 
 ### Starting a lead
@@ -388,7 +388,7 @@ What the other machine lets this one do there decides what the agent may do, as 
 - It, and every session it starts, use `sessions` on their own machine only, and never open in a more permissive mode than the cap. So a session one machine started on a second can't reach a third, or back.
 - The cap holds a prompt but not yet a steer: such a session may steer a turn running in a more permissive mode, which a person here set. Every call it makes waits for that person's approval first, as its own mode is below bypass.
 - A session whose own grant is limited to some folders can't reach another machine, as its folders name this machine's paths.
-- The session counts against the agent's 512 running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each prompt.
+- The session counts against the agent's limit on running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each prompt.
 - `answer` answers the questions of a session the agent started there, which the agent is told of as they open.
 - This machine's session list keeps each session an agent started elsewhere under the session that started it, as last heard of, even while that machine is asleep.
 - The agent is told how a turn it started or prompted there ended, what such a session reports, and the questions it asks, as for a session on this machine, once each, even across dropped links and restarts ([Hearing from the other machine](/mesh#hearing-from-the-other-machine)). One call at a time reads such a session: a `read`, `wait` or `answer` behind another call's `wait` on it fails after 10 seconds, saying the session is busy.

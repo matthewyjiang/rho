@@ -171,10 +171,8 @@ pub const DEFAULT_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(10).unwrap
 /// The highest number `behavior.agent_concurrency` takes; `"unlimited"`
 /// turns the cap off instead.
 ///
-/// Receipt (2026-12-22, a release build on Linux, a fixture provider): 512
-/// subagents at once took the daemon to 436 MiB, 1,563 open files and 550
-/// threads, and 1,000 with no cap to 754 MiB, 3,027 and 1,039, all of them
-/// running. A typo like 100000 still fails at check time instead of
+/// Receipt (2026-12-22): one daemon ran 512 subagents at once in under
+/// 500 MiB. A typo like 100000 still fails at check time instead of
 /// spawning.
 pub const MAX_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(512).unwrap();
 

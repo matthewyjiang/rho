@@ -48,10 +48,6 @@ impl SettingsService for DaemonHost {
         .await
     }
 
-    async fn config_schema(&self) -> Result<ConfigSchema, RpcError> {
-        Ok(self.sessions.settings().schema().schema)
-    }
-
     async fn answer_config_schema(&self) -> Result<ConfigSchemaAnswer, RpcError> {
         Ok(self.sessions.settings().schema())
     }

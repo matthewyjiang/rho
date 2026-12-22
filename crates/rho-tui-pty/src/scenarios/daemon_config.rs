@@ -108,6 +108,8 @@ fn turn_the_agent_cap_off(harness: &mut PtyHarness) -> Result<()> {
         screen
             .rows_text()
             .iter()
+            // The help beside the row quotes the word; its badge does not.
+            .map(|row| row.replace("\"unlimited\"", ""))
             .any(|row| row.contains("Concurrent agents") && row.contains("unlimited"))
     })?;
     close_config(harness)

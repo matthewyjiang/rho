@@ -530,6 +530,8 @@ struct AutomationStartup<'a> {
 }
 
 async fn run_automation_startup(startup: AutomationStartup<'_>) -> anyhow::Result<()> {
+    // Its subagents run in this process, as many as the config allows.
+    crate::daemon::raise_open_file_limit();
     let persistence = match &startup.cli.command {
         Some(Command::Run { no_save: true, .. }) => SessionPersistence::Ephemeral,
         _ => SessionPersistence::Saved,
