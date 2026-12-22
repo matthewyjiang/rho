@@ -25941,7 +25941,7 @@
           "type": "object"
         },
         {
-          "description": "It restarts once the `waiting_for` things in progress finish, as [`super::DAEMON_STATUS`]'s `upgrade` reports.",
+          "description": "It restarts once the `waiting_for` things in progress finish, as\n[`super::DAEMON_STATUS`]'s `upgrade` reports.",
           "properties": {
             "kind": {
               "const": "when_idle",

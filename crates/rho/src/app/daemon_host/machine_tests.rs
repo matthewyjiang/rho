@@ -142,7 +142,16 @@ async fn an_install_finds_the_npm_a_login_gained_since_it_was_read() {
     let node = Install::new().with_npm(RUNS, "");
     let dir = tempfile::tempdir().unwrap();
     let profile = dir.path().join("profile");
-    let body = format!("[ ! -f '{0}' ] || . '{0}'", profile.display());
+    // Only `env`, which reading the login needs: the system's folders may
+    // have an npm.
+    let tools = dir.path().join("tools");
+    std::fs::create_dir(&tools).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", tools.join("env")).unwrap();
+    let body = format!(
+        "export PATH='{}'\n[ ! -f '{1}' ] || . '{1}'",
+        tools.display(),
+        profile.display()
+    );
     let machine = Machine::with_login(
         &node.rho_home(),
         Some(fake_login(dir.path(), &body)),
@@ -156,7 +165,7 @@ async fn an_install_finds_the_npm_a_login_gained_since_it_was_read() {
     };
 
     let without = install().await.map(drop);
-    let path = format!("{}:{STANDARD_PATH}", node.bin().display());
+    let path = format!("{}:{}", node.bin().display(), tools.display());
     std::fs::write(&profile, format!("export PATH='{path}'")).unwrap();
     let with = install().await.map(drop);
 

@@ -19,10 +19,7 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
-use super::{
-    machine::{failed, Origin},
-    machine_update::stopping,
-};
+use super::{machine::failed, machine_update::stopping};
 use crate::{
     agent::AgentRuntime,
     claude_runtime::{
@@ -55,10 +52,11 @@ fn is_over(install: &Over) -> bool {
     install.has_changed().is_err() || install.borrow().is_some()
 }
 
-/// The login's environment npm runs in, and where it came from.
+/// The login's environment npm runs in.
 pub(super) struct LoginEnvironment {
     pub(super) variables: Ambient,
-    pub(super) origin: Origin,
+    /// What a person does when it has no npm.
+    pub(super) without_npm: &'static str,
 }
 
 /// What a person runs to install the program of `runtime`, where
@@ -162,16 +160,11 @@ async fn run(rho_home: &Path, login: &LoginEnvironment, stop: &CancellationToken
         }
         Err(error) => error,
     };
-    tracing::warn!(%error, login = ?login.origin, "could not install Claude Code's adapter");
-    Err(match (&error, login.origin) {
-        // It may well be installed where only the login's `PATH` says.
-        (InstallError::NpmMissing, Origin::Fallback | Origin::Hung) => {
-            "npm was not found, and rho could not read the PATH your login sets; install Node.js if it is missing, then restart the rho daemon".to_owned()
-        }
-        _ => match error.output() {
-            Some(output) => format!("{error}\nthe end of its output:\n{output}"),
-            None => error.to_string(),
-        },
+    tracing::warn!(%error, "could not install Claude Code's adapter");
+    Err(match (&error, error.output()) {
+        (InstallError::NpmMissing, _) => login.without_npm.to_owned(),
+        (_, Some(output)) => format!("{error}\nthe end of its output:\n{output}"),
+        (_, None) => error.to_string(),
     })
 }
 

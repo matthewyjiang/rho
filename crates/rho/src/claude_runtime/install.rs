@@ -56,9 +56,7 @@ const WORK_PREFIX: &str = ".claude-agent-acp-";
 /// is apart ([`Self::output`]), as a log must not hold it.
 #[derive(Debug, Error)]
 pub(crate) enum InstallError {
-    #[error(
-        "Node.js must be installed on this machine first: npm was not found on the login PATH"
-    )]
+    #[error("npm was not found on the login PATH")]
     NpmMissing,
     #[error("npm could not install {PACKAGE}: {why}")]
     Npm { why: String, output: String },

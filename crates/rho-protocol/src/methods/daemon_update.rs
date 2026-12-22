@@ -268,7 +268,8 @@ pub enum UpdateRestarting {
     /// [`super::DAEMON_STOPPING`] first, where the daemon names
     /// [`super::DaemonFeature::StoppingNotice`].
     Now,
-    /// It restarts once the `waiting_for` things in progress finish, as [`super::DAEMON_STATUS`]'s `upgrade` reports.
+    /// It restarts once the `waiting_for` things in progress finish, as
+    /// [`super::DAEMON_STATUS`]'s `upgrade` reports.
     #[non_exhaustive]
     WhenIdle { waiting_for: u64 },
     /// The new rho is installed at another path than the daemon's own,

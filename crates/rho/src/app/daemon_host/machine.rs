@@ -136,7 +136,7 @@ enum Environment {
     /// The user's login, as the passwd database names it, which sshd starts
     /// too: an auto-started daemon's environment has no `SHELL`. The lock
     /// keeps what its shell printed the first time a call needed it, until
-    /// the daemon restarts or [`Machine::login_environment_again`] reads it
+    /// the daemon restarts or [`Machine::login_environment_finding`] reads it
     /// anew. A shell that failed fast is asked again; one that hung keeps
     /// its fallback, so no call waits on it twice.
     Login(Login, Mutex<Option<(ClientEnvironment, Origin)>>),
@@ -158,7 +158,7 @@ pub(super) enum Origin {
     /// programs this `PATH` doesn't, and the shell is asked again next time.
     Fallback,
     /// The login shell hung, and this is what it starts from until the
-    /// daemon restarts: only [`Machine::login_environment_again`] asks that
+    /// daemon restarts: only [`Machine::login_environment_finding`] asks that
     /// shell again.
     Hung,
 }
@@ -310,14 +310,24 @@ impl Machine {
         answer
     }
 
-    /// [`Self::login_environment_and_origin`], asking the login shell anew:
-    /// for a call that found a program missing which the user may have
-    /// installed since. Later calls get what it prints now.
-    async fn login_environment_again(&self) -> (ClientEnvironment, Origin) {
+    /// The login's environment, for a call that needs a program in it. When
+    /// `finds` misses that program in the environment kept from an earlier
+    /// call, the login shell is asked anew, as the user may have installed
+    /// it since; later calls get what it prints now.
+    async fn login_environment_finding(
+        &self,
+        finds: impl Fn(&ClientEnvironment) -> bool,
+    ) -> (ClientEnvironment, Origin) {
         let Environment::Login(login, read) = &self.environment else {
             return self.login_environment_and_origin().await;
         };
-        // Not under the lock: calls meanwhile have the last answer.
+        let kept = read.lock().await.clone();
+        match kept {
+            None => return self.login_environment_and_origin().await,
+            Some(kept) if finds(&kept.0) => return kept,
+            Some(_) => {}
+        }
+        // Not under the lock: calls meanwhile have the kept answer.
         let answer = read_login(login).await;
         if answer.1 == Origin::LoginShell {
             *read.lock().await = Some(answer.clone());
@@ -461,16 +471,30 @@ impl HostService for Machine {
         log_call(&caller, RUNTIME_INSTALL, []);
         RuntimeInstalls::check(params.runtime)?;
         // npm runs as in a login there, as an update's installer does.
-        let (environment, mut origin) = self.login_environment_and_origin().await;
-        let mut variables = session_environment(&environment)?;
-        if !has_npm(&variables) {
-            // Told to install Node.js, a person asks again once they did, and
-            // it may have changed what their login files set.
-            let again = self.login_environment_again().await;
-            (variables, origin) = (session_environment(&again.0)?, again.1);
-        }
+        let (environment, origin) = self
+            .login_environment_finding(|environment| {
+                session_environment(environment).is_ok_and(|environment| has_npm(&environment))
+            })
+            .await;
+        // Asking again reads a login's environment anew, but a daemon that
+        // reads none has the `PATH` it was started with, which one it
+        // restarts into inherits.
+        let without_npm = match (self.login(), origin) {
+            (Some(_), Origin::LoginShell) => {
+                "Node.js must be installed on this machine first: npm was not found on the login PATH"
+            }
+            (Some(_), Origin::Fallback | Origin::Hung) => {
+                "npm was not found, and your login shell did not print its PATH; check that the shell's login files work and that Node.js is installed, then try again"
+            }
+            (None, _) => {
+                "npm was not found on the rho daemon's PATH; install Node.js if it is missing, then run `rho daemon stop` and open rho again from a new terminal or app"
+            }
+        };
         self.runtime_installs
-            .claude(LoginEnvironment { variables, origin })
+            .claude(LoginEnvironment {
+                variables: session_environment(&environment)?,
+                without_npm,
+            })
             .await?;
         Ok(RuntimeInstallResponse::default())
     }

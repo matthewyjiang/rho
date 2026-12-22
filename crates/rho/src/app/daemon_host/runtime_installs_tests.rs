@@ -44,7 +44,7 @@ impl Held {
     fn login(&self) -> LoginEnvironment {
         LoginEnvironment {
             variables: self.login.environment(),
-            origin: Origin::LoginShell,
+            without_npm: "no npm",
         }
     }
 
