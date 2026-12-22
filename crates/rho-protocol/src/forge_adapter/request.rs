@@ -1,0 +1,160 @@
+//! What rho writes to an adapter's stdin.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::CommitId;
+
+/// What `describe` and `status` read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostRequest {
+    /// The forge's host as the person configured it, such as
+    /// `git.example.com`.
+    pub host: String,
+}
+
+impl HostRequest {
+    pub fn new(host: impl Into<String>) -> Self {
+        Self { host: host.into() }
+    }
+}
+
+/// What `branch` reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BranchRequest {
+    /// The forge's host.
+    pub host: String,
+    /// The repository the branch is in.
+    pub repo: Repo,
+    /// The branch, such as `fix/login`.
+    pub branch: String,
+}
+
+impl BranchRequest {
+    pub fn new(host: impl Into<String>, repo: Repo, branch: impl Into<String>) -> Self {
+        Self {
+            host: host.into(),
+            repo,
+            branch: branch.into(),
+        }
+    }
+}
+
+/// What `summary` and `detail` read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct PullRequestRequest {
+    /// The forge's host.
+    pub host: String,
+    /// The repository the pull request is in.
+    pub repo: Repo,
+    /// The pull request's number in its repository.
+    pub number: u32,
+}
+
+impl PullRequestRequest {
+    pub fn new(host: impl Into<String>, repo: Repo, number: u32) -> Self {
+        Self {
+            host: host.into(),
+            repo,
+            number,
+        }
+    }
+}
+
+/// What `act` reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ActRequest {
+    /// The forge's host.
+    pub host: String,
+    /// The repository the pull request is in.
+    pub repo: Repo,
+    /// The pull request's number in its repository.
+    pub number: u32,
+    pub action: Action,
+}
+
+impl ActRequest {
+    pub fn new(host: impl Into<String>, repo: Repo, number: u32, action: Action) -> Self {
+        Self {
+            host: host.into(),
+            repo,
+            number,
+            action,
+        }
+    }
+}
+
+/// A repository on the forge.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct Repo {
+    /// Everything before the repository's name. It may contain `/`, as for
+    /// a GitLab subgroup: `group/subgroup`.
+    pub owner: String,
+    /// The repository's name, without `.git`.
+    pub name: String,
+}
+
+impl Repo {
+    pub fn new(owner: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            owner: owner.into(),
+            name: name.into(),
+        }
+    }
+}
+
+/// What to do to a pull request. rho asks only for the kinds the adapter's
+/// `describe` lists in `actions`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Action {
+    /// Comment on it.
+    #[non_exhaustive]
+    Comment {
+        /// The comment, in Markdown.
+        body: String,
+    },
+    /// Mark it ready for review.
+    Ready,
+    /// Turn it back into a draft.
+    Draft,
+    /// Merge it, only if its head is still the commit `head_oid`.
+    #[non_exhaustive]
+    Merge {
+        method: MergeMethod,
+        /// The commit the person saw, as the adapter's `head_oid` gave it.
+        /// Pass it to the forge, so a commit pushed since is never merged.
+        /// For a forge that takes none, read the head again right before
+        /// merging, and fail if it differs.
+        head_oid: CommitId,
+    },
+}
+
+impl Action {
+    pub fn comment(body: impl Into<String>) -> Self {
+        Self::Comment { body: body.into() }
+    }
+
+    pub fn merge(method: MergeMethod, head_oid: CommitId) -> Self {
+        Self::Merge { method, head_oid }
+    }
+}
+
+/// A way to merge a pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MergeMethod {
+    /// With a merge commit.
+    Merge,
+    /// As one new commit.
+    Squash,
+    /// By putting its commits on top of the base branch.
+    Rebase,
+}
