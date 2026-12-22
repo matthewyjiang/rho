@@ -262,7 +262,12 @@ impl StandIn {
         let home = self.path("home");
         let base = [("HOME", home.to_str().unwrap()), ("PATH", "/usr/bin:/bin")];
         let environment = Ambient::client(&[&base, variables].concat());
-        sign_in_state_managed_in(&self.path("managed"), &adapter, &environment).await
+        sign_in_state_managed_in(
+            &[&self.path("managed"), &self.path("windows")],
+            &adapter,
+            &environment,
+        )
+        .await
     }
 
     /// The arguments its last run got, a line each, if it ran.
@@ -334,6 +339,7 @@ async fn the_sign_in_is_not_checked_under_managed_settings() {
     let cases = [
         (Some("managed/managed-settings.json"), None),
         (Some("managed/managed-settings.d/10-proxy.json"), None),
+        (Some("windows/managed-settings.json"), None),
         (Some("home/.claude/remote-settings.json"), None),
         (None, Some(("CLAUDE_CONFIG_DIR", elsewhere))),
         (
