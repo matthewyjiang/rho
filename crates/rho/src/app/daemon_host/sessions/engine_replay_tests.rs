@@ -32,7 +32,7 @@ fn a_replayed_run_ends_as_its_job_or_status_did() {
             &[],
             &[],
             Path::new("/work"),
-            wire::PermissionMode::Bypass,
+            (wire::PermissionMode::Bypass, Vec::new()),
             job,
         )
         .attach(crate::app::daemon_host::sessions::feed::ResumeFrom::default())
@@ -88,7 +88,7 @@ fn a_replay_closes_the_calls_a_cut_off_journal_left_running() {
             &events,
             /*earlier*/ &[],
             Path::new("/work"),
-            wire::PermissionMode::Bypass,
+            (wire::PermissionMode::Bypass, Vec::new()),
             /*ended*/ None,
         )
         .buffered_for_tests()
@@ -150,7 +150,7 @@ fn a_replayed_journal_shows_no_terminal_of_a_served_process() {
         &events,
         /*earlier*/ &[],
         Path::new("/work"),
-        wire::PermissionMode::Bypass,
+        (wire::PermissionMode::Bypass, Vec::new()),
         /*ended*/ None,
     )
     .buffered_for_tests()
@@ -181,7 +181,7 @@ fn a_replayed_journal_shows_a_steer_as_a_plain_user_message() {
         &events,
         /*earlier*/ &[],
         Path::new("/work"),
-        wire::PermissionMode::Bypass,
+        (wire::PermissionMode::Bypass, Vec::new()),
         /*ended*/ None,
     )
     .buffered_for_tests()
@@ -265,14 +265,14 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
         /*title*/ None,
         "antigravity",
         workspace,
-        wire::PermissionMode::Plan,
+        (wire::PermissionMode::Plan, Vec::new()),
     );
     let after = replay(
         &status,
         &journal,
         &earlier,
         workspace,
-        wire::PermissionMode::Plan,
+        (wire::PermissionMode::Plan, Vec::new()),
         /*ended*/ None,
     );
 

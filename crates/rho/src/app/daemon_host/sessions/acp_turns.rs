@@ -56,7 +56,7 @@ use super::{
 };
 use crate::{
     acp_runtime::person::{Attendance, Heard, Person},
-    added_dirs::AddedDirs,
+    added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
     app::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
@@ -104,6 +104,8 @@ pub(super) fn open(
 ) -> anyhow::Result<AcpTurns> {
     let agent = agent.attended_as(attendance(started, opener));
     let workspace = opening.cwd().to_path_buf();
+    let fresh = matches!(opening, Opening::New { .. });
+    let added_dirs = tools.added_dirs.clone();
     let mut turns = match opening {
         Opening::New {
             started_by,
@@ -138,6 +140,13 @@ pub(super) fn open(
             "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
         ),
     }?;
+    if let Err(error) = turns.add_dirs(added_dirs) {
+        // A new session whose open fails leaves nothing saved.
+        if fresh {
+            turns.discard();
+        }
+        return Err(error);
+    }
     // Without one, the agent's own subagent tools stay off.
     turns.children = match turns.agent.starts_subagents() {
         true => tools.subagent_pool.child_observer(),
@@ -153,6 +162,9 @@ pub(super) struct AcpTurns {
     workspace: PathBuf,
     agent: ExternalAgent,
     file: StoredSession,
+    /// The directories the session added beside its workspace, which the
+    /// agent gets each time its conversation opens.
+    added_dirs: AddedDirs,
     /// The agent's status and attach journal.
     artifacts: PathBuf,
     /// The conversation the file holds: each prompt, and each reply.
@@ -206,6 +218,7 @@ impl AcpTurns {
             workspace,
             agent,
             file,
+            added_dirs: AddedDirs::default(),
             artifacts,
             history: Vec::new(),
             agent_session: None,
@@ -283,6 +296,7 @@ impl AcpTurns {
             model: model_of(&agent),
             agent,
             file,
+            added_dirs: AddedDirs::default(),
             artifacts,
             history,
             prompted: agent_session.is_some(),
@@ -295,6 +309,24 @@ impl AcpTurns {
             handoff_summary,
             earlier,
         })
+    }
+
+    /// Runs the session with `added`, the directories it opens with. Those
+    /// its file does not name yet are saved now: every later save keeps what
+    /// the file last named, and the session may close before its next turn.
+    fn add_dirs(&mut self, added: AddedDirs) -> anyhow::Result<()> {
+        let saved = saved_dirs(self.file.session_metadata(METADATA_KEY)?.as_deref());
+        if added.as_slice().iter().any(|dir| !saved.contains(dir)) {
+            self.file
+                .save_engine_dirs(&added, &self.history, self.model.clone())?;
+        }
+        self.added_dirs = added;
+        Ok(())
+    }
+
+    /// The directories the session added beside its workspace.
+    pub(super) fn added_dirs(&self) -> &AddedDirs {
+        &self.added_dirs
     }
 
     /// Deletes the session, its file and the agent's artifacts, as for a
@@ -570,7 +602,7 @@ impl AcpTurns {
                 config: (*config).clone(),
                 config_path: session.settings.agent_path().to_path_buf(),
                 cwd: self.workspace.clone(),
-                added_dirs: AddedDirs::default(),
+                added_dirs: self.added_dirs.clone(),
                 environment: session.environment.clone(),
                 session: self.id.clone(),
                 input: crate::title::session_input(first),
@@ -697,12 +729,14 @@ impl AcpTurns {
         let mut left_plan_for = None;
         let agent = &self.agent;
         let artifacts = &self.artifacts;
+        let added_dirs = self.added_dirs.as_slice().to_vec();
         let allowed = &mut self.allowed;
         let run = async move {
             let mut launch = agent.launch(inputs);
             let overrides = launch.overrides_mut();
             overrides.observer = Some(observer);
             overrides.resume = resume;
+            overrides.added_dirs = added_dirs;
             overrides.journal = journal;
             overrides.prompt_record = record;
             overrides.person = person;

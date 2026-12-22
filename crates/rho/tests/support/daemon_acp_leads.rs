@@ -21,6 +21,8 @@ use super::{
     sessions::{settled_job, Sandbox},
 };
 
+#[path = "daemon_acp_leads_dirs.rs"]
+mod dirs;
 #[path = "daemon_acp_leads_reports.rs"]
 mod reports;
 #[path = "daemon_acp_leads_runtimes.rs"]
@@ -147,6 +149,7 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
                 "options": [mode("default"), mode("plan"), mode("bypassPermissions")],
             }],
             "mcp_over_acp": true,
+            "added_dirs": true,
             "turns": [steps],
         }});
         let staged = self.file_in(folder, turn, "staged");

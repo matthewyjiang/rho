@@ -224,8 +224,8 @@ impl super::AcpTurns {
         self.keep(next)
     }
 
-    /// The options the session shows: the agent's model, and its mode
-    /// among those its runtime's fence takes.
+    /// The options the session shows: the agent's model, its mode among
+    /// those its runtime's fence takes, and its added directories.
     pub(in crate::app::daemon_host::sessions) fn options(&self) -> wire::SessionOptions {
         let identity = self.agent.agent().artifact_identity();
         let mut options = external_options(
@@ -239,6 +239,7 @@ impl super::AcpTurns {
             .into_iter()
             .map(wire::PermissionMode::from)
             .collect();
+        options.added_dirs = self.added_dirs.as_slice().to_vec();
         options
     }
 

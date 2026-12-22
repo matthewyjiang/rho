@@ -36,7 +36,7 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     future::Future,
-    path::Path,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
@@ -132,6 +132,9 @@ pub(super) struct DriverContext<'a> {
     pub(super) cwd: &'a Path,
     /// The agent's session to reopen instead of starting one.
     pub(super) resume: Option<&'a str>,
+    /// The directories beside `cwd` the session opens with
+    /// ([`crate::cli_runtime::CliSessionOverrides::added_dirs`]).
+    pub(super) added_dirs: &'a [PathBuf],
     pub(super) cancellation: &'a RunCancellation,
     pub(super) inbox: &'a mut Option<ParentMessageInbox>,
     pub(super) renderer: &'a mut EventRenderer,
@@ -175,6 +178,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         prompt,
         cwd,
         resume,
+        added_dirs,
         cancellation,
         inbox,
         renderer,
@@ -236,6 +240,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise promptCapabilities.image",
                 ));
             }
+            let added_dirs = connection::added_dirs(added_dirs, features.added_dirs, "sessionCapabilities.additionalDirectories", &policy)?;
             let served = connection::serve(served.as_deref(), features.mcp_over_acp, "mcpCapabilities.acp", renderer, sink);
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
             // Only startup is bounded: once the session exists, turns have
@@ -244,7 +249,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 None => {
                     // A v1 agent reports no children it starts.
                     let meta = policy.lock().expect("ACP policy").session_meta(NestedAgents::Off);
-                    let request = NewSessionRequest::new(cwd).meta(meta).mcp_servers(mcp_servers);
+                    let request = NewSessionRequest::new(cwd).meta(meta).additional_directories(added_dirs).mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
@@ -265,7 +270,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let reopened = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        reopened = reopen::reopen(&cx, how, id, cwd, mcp_servers, &policy, &replay) => reopened?,
+                        reopened = reopen::reopen(&cx, how, id, (cwd, added_dirs), mcp_servers, &policy, &replay) => reopened?,
                     };
                     reopened.map_err(|refused| connection::reopen_refused(sink, how.method(), refused))?
                 }
@@ -283,7 +288,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, &set_up, &policy, runtime_options).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, after_compaction, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, /* sent already */ added_dirs: &[], cancellation, inbox, renderer, sink, person, prompt_results, after_compaction, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }

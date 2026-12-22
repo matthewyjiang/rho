@@ -328,6 +328,7 @@ async fn drive<P: AcpAgentPolicy>(
         prompt: &prompt.prompt,
         cwd: &request.cwd,
         resume: request.overrides.resume.as_deref(),
+        added_dirs: &request.overrides.added_dirs,
         cancellation: &request.cancellation,
         inbox: &mut request.parent_messages,
         renderer,

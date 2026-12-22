@@ -113,6 +113,9 @@ pub(super) struct AgentFeatures {
     /// The agent takes image content blocks in `session/prompt`
     /// (`promptCapabilities.image`).
     pub(super) image: bool,
+    /// The agent takes directories beside its session's own
+    /// (`sessionCapabilities.additionalDirectories`).
+    pub(super) added_dirs: bool,
 }
 
 /// What a session set up with, new or reopened: the modes and config
@@ -231,6 +234,11 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
         reopen: Reopen::offered(&response.agent_capabilities),
         mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,
         image,
+        added_dirs: response
+            .agent_capabilities
+            .session_capabilities
+            .additional_directories
+            .is_some(),
     })
 }
 
