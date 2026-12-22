@@ -4,13 +4,14 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use rho_protocol::{
-    methods::SessionAttach, ClientEnvironment, ErrorCode, ModelRef, SessionAttachParams,
-    SessionAttachResponse, SessionChange, SessionId, SessionNewParams, SessionOptions, SetupModel,
+    methods::SessionAttach, ClientEnvironment, ErrorCode, ModelOptions, ModelRef,
+    SessionAttachParams, SessionAttachResponse, SessionChange, SessionId, SessionNewParams,
+    SessionOptions, SetupModel,
 };
 use tokio::sync::mpsc;
 
 use super::{
-    initial_settings::{carry, changes_between, open_new, ModelChange},
+    initial_settings::{carry, changes_between, open_new, ModelChange, Refused},
     tool_sources::ToolSources,
     DaemonSettings,
 };
@@ -129,26 +130,7 @@ impl Relink {
                         })
                         .unwrap_or_default();
                     let refused = carry(&link, &session, changes).await;
-                    let lost_model = refused.iter().find_map(|refused| match &refused.change {
-                        SessionChange::Model { model, auth, .. } => {
-                            let runs_on = &created.options.model;
-                            let named =
-                                |model: &ModelRef| format!("{}/{}", model.provider, model.model);
-                            let (lost, instead) = if *model == runs_on.current {
-                                let auth = auth.as_deref().unwrap_or_default();
-                                let on =
-                                    |auth: &str| format!("{} on the auth {auth}", named(model));
-                                (on(auth), on(&runs_on.auth))
-                            } else {
-                                (named(model), named(&runs_on.current))
-                            };
-                            Some(format!(
-                                "could not keep {lost}, so this session runs on {instead}: {}",
-                                refused.error
-                            ))
-                        }
-                        _ => None,
-                    });
+                    let lost_model = lost_model(&refused, &created.options.model);
                     let routed = daemon.route_channel(&session);
                     let attach = SessionAttachParams {
                         session: session.clone(),
@@ -173,4 +155,25 @@ impl Relink {
             },
         }
     }
+}
+
+/// Why a session opened on `runs_on` could not take the model it was to
+/// keep, if that is among the changes it `refused`.
+fn lost_model(refused: &[Refused], runs_on: &ModelOptions) -> Option<String> {
+    refused.iter().find_map(|refused| {
+        let SessionChange::Model { model, auth, .. } = &refused.change else {
+            return None;
+        };
+        let named = |model: &ModelRef| format!("{}/{}", model.provider, model.model);
+        let (mut lost, mut instead) = (named(model), named(&runs_on.current));
+        // Only the auth changes then, which the model alone would not say.
+        if let Some(auth) = auth.as_ref().filter(|_| *model == runs_on.current) {
+            lost = format!("{lost} on the auth {auth}");
+            instead = format!("{instead} on the auth {}", runs_on.auth);
+        }
+        Some(format!(
+            "could not keep {lost}, so this session runs on {instead}: {}",
+            refused.error
+        ))
+    })
 }

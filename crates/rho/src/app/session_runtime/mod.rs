@@ -313,7 +313,9 @@ impl SessionRuntime {
 
     /// Tells the person, with the next turn, which other models' prompt files
     /// the prompt just installed ignored, each problem once a session. A
-    /// subagent only logs them: its parent's session reads the same folder.
+    /// subagent only logs them, not to repeat its parent's: a parent that
+    /// never reads the folder, as one on another runtime, tells nobody, but
+    /// `rho doctor` lists them all the same.
     fn report_ignored_model_prompts(&mut self) {
         for problem in std::mem::take(&mut self.built.prompt.ignored) {
             if self.reported_model_prompts.contains(&problem) {

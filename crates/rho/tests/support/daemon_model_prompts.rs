@@ -5,9 +5,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttach, SessionObserve},
-    Client, ClientError, ModelRef, RpcError, SessionAttachParams, SessionChange, SessionEvent,
-    SessionId, SessionObserveParams, SessionSetup,
+    methods::{SessionAttach, SessionNew, SessionObserve},
+    Client, ClientError, ErrorCode, ModelRef, RpcError, SessionAttachParams, SessionChange,
+    SessionEvent, SessionId, SessionNewParams, SessionObserveParams, SessionSetup, SetupModel,
 };
 
 use super::{
@@ -174,4 +174,57 @@ async fn a_broken_prompt_file_stops_only_the_sessions_of_its_model() {
     break_prompt_of(&sandbox, "own.md", "grok-4.5");
     let refused = attach(&sandbox, &client, &session).await.unwrap_err();
     assert!(refused.message.contains("own.md"), "{refused:?}");
+}
+
+// Covers: a client that opens a session on a model whose prompt file is
+// broken must get the same error whether or not the agent names a model of
+// its own, since the TUI falls back by it; and the agent's own model, which
+// the client's replaces, must not stop the session.
+// Owner: daemon session opening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clients_model_decides_which_broken_prompt_file_stops_its_new_session() {
+    let sandbox = Sandbox::new();
+    let agents = sandbox.isolated.rho_home().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("pinned.md"),
+        "---\nid: pinned\ndescription: Names its model\nprovider: xai\nmodel: grok-4.5\nauth: xai-api-key\n---\nbody\n",
+    )
+    .unwrap();
+    let client = sandbox.start_daemon("inspect").await;
+    let open = async |agent: Option<&str>| {
+        let asked = ModelRef {
+            provider: "xai".into(),
+            model: "grok-4.6".into(),
+        };
+        client
+            .request::<SessionNew>(&SessionNewParams {
+                cwd: sandbox.workspace.clone(),
+                environment: with_xai_key(&sandbox),
+                agent: agent.map(Into::into),
+                setup: SessionSetup {
+                    model: Some(SetupModel::new(asked).with_auth("xai-api-key")),
+                    ..SessionSetup::default()
+                },
+                parent: None,
+                grant: None,
+                worktree: false,
+            })
+            .await
+            .map(|opened| opened.options.model.current.model)
+            .map_err(|error| error.error_code())
+    };
+
+    break_prompt_of(&sandbox, "model.md", "grok-4.6");
+    let refused = (open(None).await, open(Some("pinned")).await);
+    break_prompt_of(&sandbox, "model.md", "grok-4.5");
+    let replaced = open(Some("pinned")).await;
+
+    let failed = || Err(Some(ErrorCode::SessionOpenFailed));
+    assert_eq!(
+        (refused, replaced),
+        ((failed(), failed()), Ok("grok-4.6".to_owned())),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
 }
