@@ -1,0 +1,54 @@
+name: macOS batch
+
+# Starts macos.yml on main once 8 merges have landed since its last run there.
+# It counts from GitHub's list of macOS runs, so a missed or cancelled run
+# only means the next merge starts one. Any API error fails this job.
+on:
+  push:
+    branches:
+      - main
+
+# One count at a time: two merges at once would both start a run. A newer
+# pending count replaces an older one, and it counts the older one's merges.
+concurrency:
+  group: macos-batch-${{ github.ref }}
+
+permissions: {}
+
+jobs:
+  start:
+    name: start macOS if due
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # list and start macOS runs
+      contents: read # compare commits
+    steps:
+      - name: Count merges since the last macOS run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD: ${{ github.sha }}
+        run: |
+          # The newest run that tested its commit or still will: a cancelled
+          # run doesn't count, a queued one does.
+          last=$(gh api --method GET "repos/$GH_REPO/actions/workflows/macos.yml/runs" \
+            -f branch="$BRANCH" -f event=workflow_dispatch -F per_page=100 \
+            --jq '[.workflow_runs[]
+              | select(.status != "completed" or .conclusion == "success" or .conclusion == "failure")
+              ][0].head_sha // ""')
+          if [[ -z "$last" ]]; then
+            echo "No macOS run on $BRANCH to count from: starting one." | tee -a "$GITHUB_STEP_SUMMARY"
+            gh workflow run macos.yml --ref "$BRANCH"
+            exit
+          fi
+
+          merges=$(gh api "repos/$GH_REPO/compare/$last...$HEAD?per_page=1" --jq .ahead_by)
+          range="$merges merges since the last macOS run: $GITHUB_SERVER_URL/$GH_REPO/compare/$last...$HEAD"
+          # Anything but 0 to 7 starts a run, so a bad count can't skip one.
+          if [[ "$merges" == [0-7] ]]; then
+            echo "Not due. $range" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Starting macOS. $range" | tee -a "$GITHUB_STEP_SUMMARY"
+            gh workflow run macos.yml --ref "$BRANCH" -f since="$last"
+          fi

@@ -125,6 +125,39 @@ python3 scripts/pin_chrome_headless_shell.py --latest-stable
 cargo test -p rho-browser --test live_install -- --ignored   # downloads about 130 MB
 ```
 
+## macOS checks
+
+Pull requests run no macOS job, because the account can run only 5 at once. `.github/workflows/macos.yml` runs Clippy and the whole test suite on macOS, and `.github/workflows/macos-batch.yml` starts it on `main` once 8 merges have landed since the last run there. The run's summary links the merges it covers.
+
+For a change that could break macOS, such as code behind `cfg(target_os = "macos")` or `cfg(unix)`, run the checks on its branch before it merges:
+
+```bash
+gh workflow run macos.yml --ref <branch>
+```
+
+### Before a release
+
+The commit a release is cut from needs a green macOS run. Before merging the release PR:
+
+1. Merge everything else the release should have, then hold other merges and start a run on `main`:
+
+   ```bash
+   gh workflow run macos.yml --ref main
+   ```
+
+2. When it is green, check that it covers `main`. This lists the commits on `main` that the newest green run did not test, and prints nothing when it tested them all:
+
+   ```bash
+   git fetch origin main
+   covered=$(gh run list --workflow macos.yml --branch main --event workflow_dispatch \
+     --status success --limit 1 --json headSha --jq '.[0].headSha')
+   git log --oneline "${covered:?no green macOS run on main}..origin/main"
+   ```
+
+3. If it prints nothing, merge the release PR, which adds only versions, changelogs, and lockfiles. After that merge the same command prints only the release commit.
+
+If the run is red, fix `main` and start again from step 1.
+
 ## Crate publish preparation
 
 CI runs `scripts/check_crate_publish_prep.sh` before release packaging. That
@@ -263,7 +296,7 @@ Smoke scenarios cover startup/stream/exit, cancel-and-resubmit, resize-during-st
 
 On Linux, the startup smoke test launches Rho with a 1 MiB main-thread stack, matching the [Windows linker default](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations). This catches debug async-frame overflows that Linux's larger default stack would hide.
 
-The native smoke test runs in the Linux and Windows workspace CI jobs on every pull request, and in the macOS workspace tests on pushes to `main`:
+The native smoke test runs in the Linux and Windows workspace CI jobs on every pull request, and in the [macOS checks](#macos-checks):
 
 ```bash
 cargo test -p rho-coding-agent --test tui_pty_native --jobs 8

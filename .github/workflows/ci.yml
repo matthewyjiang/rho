@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    # windows.yml and macos.yml list the same branches; keep them in sync.
+    # windows.yml lists the same branches; keep them in sync.
     branches:
       - main
       - daemon-v3
