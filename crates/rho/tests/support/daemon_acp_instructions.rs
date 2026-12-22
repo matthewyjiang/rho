@@ -11,7 +11,7 @@ use rho_protocol::SessionEvent;
 use super::{
     conversation, fake_antigravity_journal, fake_antigravity_playing, fake_claude_journal,
     fake_claude_playing, journaled, new_agent_session, new_claude_session, prompt, settled_job,
-    Follower, Part, Sandbox,
+    tools::new_drawn_claude_session, Follower, Part, Sandbox,
 };
 
 /// Marks the user's `~/.rho/AGENTS.md`, which only rho reads.
@@ -143,7 +143,8 @@ async fn a_claude_session_gets_rhos_instructions_and_their_changes() {
 
 // Covers: instructions a Claude Code session got in a prompt, since they
 // changed after it started, go to the agent again in the turn that compacts
-// the conversation holding them, once, while the ones it started with,
+// the conversation holding them, once and whole, with how to use a served
+// tool such as `ui`, while the ones it started with,
 // which Claude Code keeps, do not; clients see rho's notices, live and
 // replayed alike, and no message of the person's.
 // Owner: daemon sessions on an external runtime (instructions).
@@ -153,7 +154,7 @@ async fn a_claude_session_gets_changed_instructions_again_after_a_compaction() {
     let environment = fake_claude_playing(&sandbox, "session_v2_answers.json");
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
-    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let session = new_drawn_claude_session(&sandbox, &client, environment.clone()).await;
     prompt(&client, &session, "First.", &environment).await;
     settled_job(&sandbox, &client, &session).await;
     // The same agent, whose next turn compacts and waits to be steered.
@@ -178,6 +179,8 @@ async fn a_claude_session_gets_changed_instructions_again_after_a_compaction() {
     }
     let replayed = shown(follower.leave().await);
     let prompts = prompts(&fake_claude_journal(&sandbox));
+    // All that the second turn's prompt held but the person's text.
+    let changed = prompts[1].strip_suffix("\n\nSecond.").unwrap_or_default();
     let person = |text: &str| {
         let text = text.to_owned();
         format!("{:?}", [rho_protocol::ContentBlock::Text { text }])
@@ -191,10 +194,18 @@ async fn a_claude_session_gets_changed_instructions_again_after_a_compaction() {
                 .iter()
                 .map(|text| text.contains(CHANGED_PROJECT_RULE))
                 .collect::<Vec<_>>(),
+            changed.contains("mcp__rho__ui"),
+            prompts[2].contains(changed),
             live,
             replayed,
         ),
-        (vec![false, true, true], expected.clone(), expected),
+        (
+            vec![false, true, true],
+            true,
+            true,
+            expected.clone(),
+            expected
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
