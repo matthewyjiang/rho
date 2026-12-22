@@ -361,14 +361,18 @@ fn place_invalid_servers(doc: &ConfigDocument, mcp: &mut McpConfig) {
             server.identity = format!("(misnamed {misnamed})");
             continue;
         }
-        let setting = doc
+        let wrong = doc
             .get_at(&path)
             .and_then(super::mcp_servers::wrong_setting);
-        server.error = match &setting {
-            Some((setting, reason)) => doc.placed(
-                &["mcp", "servers", &server.identity, setting.as_str()],
-                reason,
-            ),
+        server.error = match &wrong {
+            Some(wrong) => {
+                let path = ["mcp", "servers", &server.identity, wrong.name.as_str()];
+                if wrong.unknown {
+                    doc.placed_name(&path, &wrong.reason)
+                } else {
+                    doc.placed(&path, &wrong.reason)
+                }
+            }
             None => doc.placed_name(&path, &server.error),
         };
     }

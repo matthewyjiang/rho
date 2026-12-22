@@ -236,6 +236,15 @@ fn problems_name_a_line_and_never_quote_the_file() {
             "`command`: expected a string (line 3, column 11)",
         ),
         (
+            // The `url` is right only beside `allow_insecure_http`.
+            "[mcp.servers.gh]\ntransport = \"streamable_http\"\nurl = \"http://10.0.0.5/mcp\"\nallow_insecure_http = true\nheaders = \"{}\"\n".to_owned(),
+            "`headers`: expected a map (line 5, column 11)",
+        ),
+        (
+            format!("{stdio}cmd = \"{{}}\"\nargs = \"{{}}\"\n"),
+            "unknown field `cmd`, expected one of `enabled`, `tools`, `log_level`, `sampling`, `command`, `args`, `cwd`, `env`, `env_from_env`, `env_from_secret` (line 4, column 1)",
+        ),
+        (
             format!("{stdio}env = {{ A = \"{{}}\" }}\nenv_from_env = {{ A = \"B\" }}\n"),
             "stdio env repeats child variable `A` across env and env_from_env (line 1, column 14)",
         ),
